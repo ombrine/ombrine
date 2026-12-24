@@ -13,7 +13,7 @@ func TestSecurityPolicyViolationEventConstructor(t *testing.T) {
 	check(t, e,
 		`typeof SecurityPolicyViolationEvent + ',' + SecurityPolicyViolationEvent.length + ',' + (Object.getPrototypeOf(SecurityPolicyViolationEvent.prototype) === Event.prototype)`, "function,1,true",
 		`Object.getOwnPropertyNames(SecurityPolicyViolationEvent.prototype).join()`,
-		"constructor,documentURI,referrer,blockedURI,violatedDirective,effectiveDirective,originalPolicy,disposition,sourceFile,statusCode,lineNumber,columnNumber,sample",
+		"documentURI,referrer,blockedURI,violatedDirective,effectiveDirective,originalPolicy,disposition,sourceFile,statusCode,lineNumber,columnNumber,sample,constructor",
 		// the consent-manager probe: isTrusted is an own accessor of each instance
 		`typeof Object.getOwnPropertyDescriptor(new SecurityPolicyViolationEvent('securitypolicyviolation'), 'isTrusted').get`, "function",
 		`var d0 = new SecurityPolicyViolationEvent('x'); [d0.documentURI, d0.referrer, d0.blockedURI, d0.violatedDirective, d0.effectiveDirective, d0.originalPolicy, d0.disposition, d0.sourceFile, d0.statusCode, d0.lineNumber, d0.columnNumber, d0.sample, d0.isTrusted, d0.bubbles, d0.cancelable, d0.composed].join('|')`,

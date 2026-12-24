@@ -1,0 +1,3108 @@
+{
+"AbortController": {
+"#n": 2
+},
+"AbortSignal": {
+"#n": 5
+},
+"AbsoluteOrientationSensor": {
+"#n": 0
+},
+"AbstractRange": {
+"#n": 3
+},
+"Accelerometer": {
+"#n": 3
+},
+"AnalyserNode": {
+"#n": 13
+},
+"Animation": {
+"#n": 36,
+"g:finished": "reject TypeError: Failed to read the 'finished' property from 'Animation': Illegal invocation",
+"g:ready": "reject TypeError: Failed to read the 'ready' property from 'Animation': Illegal invocation"
+},
+"AnimationEffect": {
+"#n": 3
+},
+"AnimationEvent": {
+"#n": 5
+},
+"AnimationPlaybackEvent": {
+"#n": 2
+},
+"AnimationTimeline": {
+"#n": 2
+},
+"AnimationTrigger": {
+"#n": 3
+},
+"Attr": {
+"#n": 8
+},
+"AudioBuffer": {
+"#n": 7
+},
+"AudioBufferSourceNode": {
+"#n": 11
+},
+"AudioContext": {
+"#n": 16,
+"m:close": "reject TypeError: Failed to execute 'close' on 'AudioContext': Illegal invocation",
+"m:resume": "reject TypeError: Failed to execute 'resume' on 'AudioContext': Illegal invocation",
+"m:setSinkId": "reject TypeError: Failed to execute 'setSinkId' on 'AudioContext': Illegal invocation",
+"m:suspend": "reject TypeError: Failed to execute 'suspend' on 'AudioContext': Illegal invocation"
+},
+"AudioData": {
+"#n": 10
+},
+"AudioDecoder": {
+"#n": 9,
+"m:flush": "reject TypeError: Failed to execute 'flush' on 'AudioDecoder': Illegal invocation"
+},
+"AudioDestinationNode": {
+"#n": 1
+},
+"AudioEncoder": {
+"#n": 9,
+"m:flush": "reject TypeError: Failed to execute 'flush' on 'AudioEncoder': Illegal invocation"
+},
+"AudioListener": {
+"#n": 11
+},
+"AudioNode": {
+"#n": 11
+},
+"AudioParam": {
+"#n": 14
+},
+"AudioParamMap": {
+"#n": 7
+},
+"AudioPlaybackStats": {
+"#n": 8
+},
+"AudioProcessingEvent": {
+"#n": 3
+},
+"AudioScheduledSourceNode": {
+"#n": 4
+},
+"AudioSinkInfo": {
+"#n": 1
+},
+"AudioWorklet": {
+"#n": 0
+},
+"AudioWorkletNode": {
+"#n": 4
+},
+"AuthenticatorAssertionResponse": {
+"#n": 3
+},
+"AuthenticatorAttestationResponse": {
+"#n": 5
+},
+"AuthenticatorResponse": {
+"#n": 1
+},
+"B": {
+"#n": 0
+},
+"BackgroundFetchManager": {
+"#n": 3,
+"m:fetch": "reject TypeError: Failed to execute 'fetch' on 'BackgroundFetchManager': Illegal invocation",
+"m:get": "reject TypeError: Failed to execute 'get' on 'BackgroundFetchManager': Illegal invocation",
+"m:getIds": "reject TypeError: Failed to execute 'getIds' on 'BackgroundFetchManager': Illegal invocation"
+},
+"BackgroundFetchRecord": {
+"#n": 2,
+"g:responseReady": "reject TypeError: Failed to read the 'responseReady' property from 'BackgroundFetchRecord': Illegal invocation"
+},
+"BackgroundFetchRegistration": {
+"#n": 13,
+"m:abort": "reject TypeError: Failed to execute 'abort' on 'BackgroundFetchRegistration': Illegal invocation",
+"m:match": "reject TypeError: Failed to execute 'match' on 'BackgroundFetchRegistration': Illegal invocation",
+"m:matchAll": "reject TypeError: Failed to execute 'matchAll' on 'BackgroundFetchRegistration': Illegal invocation"
+},
+"BarProp": {
+"#n": 1
+},
+"BaseAudioContext": {
+"#n": 28,
+"m:decodeAudioData": "reject TypeError: Failed to execute 'decodeAudioData' on 'BaseAudioContext': Illegal invocation"
+},
+"BatteryManager": {
+"#n": 12
+},
+"BeforeInstallPromptEvent": {
+"#n": 3,
+"g:userChoice": "reject TypeError: Failed to read the 'userChoice' property from 'BeforeInstallPromptEvent': Illegal invocation",
+"m:prompt": "reject TypeError: Failed to execute 'prompt' on 'BeforeInstallPromptEvent': Illegal invocation"
+},
+"BeforeUnloadEvent": {
+"#n": 2
+},
+"BiquadFilterNode": {
+"#n": 7
+},
+"Blob": {
+"#n": 8,
+"m:arrayBuffer": "reject TypeError: Failed to execute 'arrayBuffer' on 'Blob': Illegal invocation",
+"m:bytes": "reject TypeError: Failed to execute 'bytes' on 'Blob': Illegal invocation",
+"m:text": "reject TypeError: Failed to execute 'text' on 'Blob': Illegal invocation"
+},
+"BlobEvent": {
+"#n": 2
+},
+"BroadcastChannel": {
+"#n": 7
+},
+"BrowserCaptureMediaStreamTrack": {
+"#n": 2,
+"m:cropTo": "reject TypeError: Failed to execute 'cropTo' on 'BrowserCaptureMediaStreamTrack': Illegal invocation",
+"m:restrictTo": "reject TypeError: Failed to execute 'restrictTo' on 'BrowserCaptureMediaStreamTrack': Illegal invocation"
+},
+"ByteLengthQueuingStrategy": {
+"#n": 2
+},
+"C": {
+"#n": 0
+},
+"CDATASection": {
+"#n": 0
+},
+"CSPViolationReportBody": {
+"#n": 12
+},
+"CSSAnimation": {
+"#n": 1
+},
+"CSSConditionRule": {
+"#n": 1
+},
+"CSSContainerRule": {
+"#n": 3
+},
+"CSSCounterStyleRule": {
+"#n": 22
+},
+"CSSFontFaceRule": {
+"#n": 1
+},
+"CSSFontFeatureValuesRule": {
+"#n": 8
+},
+"CSSFontPaletteValuesRule": {
+"#n": 4
+},
+"CSSFunctionDeclarations": {
+"#n": 2
+},
+"CSSFunctionDescriptors": {
+"#n": 2
+},
+"CSSFunctionRule": {
+"#n": 3
+},
+"CSSGroupingRule": {
+"#n": 3
+},
+"CSSImageValue": {
+"#n": 0
+},
+"CSSImportRule": {
+"#n": 6
+},
+"CSSKeyframeRule": {
+"#n": 4
+},
+"CSSKeyframesRule": {
+"#n": 7
+},
+"CSSKeywordValue": {
+"#n": 2
+},
+"CSSLayerBlockRule": {
+"#n": 1
+},
+"CSSLayerStatementRule": {
+"#n": 1
+},
+"CSSMarginRule": {
+"#n": 3
+},
+"CSSMathClamp": {
+"#n": 3
+},
+"CSSMathInvert": {
+"#n": 1
+},
+"CSSMathMax": {
+"#n": 1
+},
+"CSSMathMin": {
+"#n": 1
+},
+"CSSMathNegate": {
+"#n": 1
+},
+"CSSMathProduct": {
+"#n": 1
+},
+"CSSMathSum": {
+"#n": 1
+},
+"CSSMathValue": {
+"#n": 1
+},
+"CSSMatrixComponent": {
+"#n": 2
+},
+"CSSMediaRule": {
+"#n": 2
+},
+"CSSNamespaceRule": {
+"#n": 2
+},
+"CSSNestedDeclarations": {
+"#n": 2
+},
+"CSSNumericArray": {
+"#n": 5,
+"m:entries": "no throw",
+"m:forEach": "throw TypeError: undefined is not a function",
+"m:keys": "no throw",
+"m:values": "no throw"
+},
+"CSSNumericValue": {
+"#n": 10
+},
+"CSSPageRule": {
+"#n": 4
+},
+"CSSPerspective": {
+"#n": 2
+},
+"CSSPositionTryDescriptors": {
+"#n": 140
+},
+"CSSPositionTryRule": {
+"#n": 3
+},
+"CSSPositionValue": {
+"#n": 4
+},
+"CSSPropertyRule": {
+"#n": 4
+},
+"CSSPseudoElement": {
+"#n": 4
+},
+"CSSRotate": {
+"#n": 8
+},
+"CSSRule": {
+"#n": 5
+},
+"CSSRuleList": {
+"#n": 2
+},
+"CSSScale": {
+"#n": 6
+},
+"CSSScopeRule": {
+"#n": 2
+},
+"CSSSkew": {
+"#n": 4
+},
+"CSSSkewX": {
+"#n": 2
+},
+"CSSSkewY": {
+"#n": 2
+},
+"CSSStartingStyleRule": {
+"#n": 0
+},
+"CSSStyleDeclaration": {
+"#n": 11
+},
+"CSSStyleRule": {
+"#n": 8
+},
+"CSSStyleSheet": {
+"#n": 9,
+"m:replace": "reject TypeError: Failed to execute 'replace' on 'CSSStyleSheet': Illegal invocation"
+},
+"CSSStyleValue": {
+"#n": 1
+},
+"CSSSupportsRule": {
+"#n": 0
+},
+"CSSTransformComponent": {
+"#n": 4
+},
+"CSSTransformValue": {
+"#n": 7,
+"m:entries": "no throw",
+"m:forEach": "throw TypeError: undefined is not a function",
+"m:keys": "no throw",
+"m:values": "no throw"
+},
+"CSSTransition": {
+"#n": 1
+},
+"CSSTranslate": {
+"#n": 6
+},
+"CSSUnitValue": {
+"#n": 3
+},
+"CSSUnparsedValue": {
+"#n": 5,
+"m:entries": "no throw",
+"m:forEach": "throw TypeError: undefined is not a function",
+"m:keys": "no throw",
+"m:values": "no throw"
+},
+"CSSVariableReferenceValue": {
+"#n": 3
+},
+"CSSViewTransitionRule": {
+"#n": 2
+},
+"Cache": {
+"#n": 7,
+"m:add": "reject TypeError: Failed to execute 'add' on 'Cache': Illegal invocation",
+"m:addAll": "reject TypeError: Failed to execute 'addAll' on 'Cache': Illegal invocation",
+"m:delete": "reject TypeError: Failed to execute 'delete' on 'Cache': Illegal invocation",
+"m:keys": "reject TypeError: Failed to execute 'keys' on 'Cache': Illegal invocation",
+"m:match": "reject TypeError: Failed to execute 'match' on 'Cache': Illegal invocation",
+"m:matchAll": "reject TypeError: Failed to execute 'matchAll' on 'Cache': Illegal invocation",
+"m:put": "reject TypeError: Failed to execute 'put' on 'Cache': Illegal invocation"
+},
+"CacheStorage": {
+"#n": 5,
+"m:delete": "reject TypeError: Failed to execute 'delete' on 'CacheStorage': Illegal invocation",
+"m:has": "reject TypeError: Failed to execute 'has' on 'CacheStorage': Illegal invocation",
+"m:keys": "reject TypeError: Failed to execute 'keys' on 'CacheStorage': Illegal invocation",
+"m:match": "reject TypeError: Failed to execute 'match' on 'CacheStorage': Illegal invocation",
+"m:open": "reject TypeError: Failed to execute 'open' on 'CacheStorage': Illegal invocation"
+},
+"CanvasCaptureMediaStreamTrack": {
+"#n": 2
+},
+"CanvasGradient": {
+"#n": 1
+},
+"CanvasPattern": {
+"#n": 1
+},
+"CanvasRenderingContext2D": {
+"#n": 100
+},
+"CaptureController": {
+"#n": 9,
+"m:decreaseZoomLevel": "reject TypeError: Failed to execute 'decreaseZoomLevel' on 'CaptureController': Illegal invocation",
+"m:forwardWheel": "reject TypeError: Failed to execute 'forwardWheel' on 'CaptureController': Illegal invocation",
+"m:increaseZoomLevel": "reject TypeError: Failed to execute 'increaseZoomLevel' on 'CaptureController': Illegal invocation",
+"m:resetZoomLevel": "reject TypeError: Failed to execute 'resetZoomLevel' on 'CaptureController': Illegal invocation"
+},
+"CaretPosition": {
+"#n": 3
+},
+"ChannelMergerNode": {
+"#n": 0
+},
+"ChannelSplitterNode": {
+"#n": 0
+},
+"ChapterInformation": {
+"#n": 3
+},
+"CharacterBoundsUpdateEvent": {
+"#n": 2
+},
+"CharacterData": {
+"#n": 14
+},
+"Clipboard": {
+"#n": 6,
+"m:read": "reject TypeError: Failed to execute 'read' on 'Clipboard': Illegal invocation",
+"m:readText": "reject TypeError: Failed to execute 'readText' on 'Clipboard': Illegal invocation",
+"m:write": "reject TypeError: Failed to execute 'write' on 'Clipboard': Illegal invocation",
+"m:writeText": "reject TypeError: Failed to execute 'writeText' on 'Clipboard': Illegal invocation"
+},
+"ClipboardChangeEvent": {
+"#n": 2
+},
+"ClipboardEvent": {
+"#n": 1
+},
+"ClipboardItem": {
+"#n": 2,
+"m:getType": "reject TypeError: Failed to execute 'getType' on 'ClipboardItem': Illegal invocation"
+},
+"CloseEvent": {
+"#n": 3
+},
+"CloseWatcher": {
+"#n": 7
+},
+"CommandEvent": {
+"#n": 2
+},
+"Comment": {
+"#n": 0
+},
+"CompositionEvent": {
+"#n": 2
+},
+"CompressionStream": {
+"#n": 2
+},
+"ConstantSourceNode": {
+"#n": 1
+},
+"ContentVisibilityAutoStateChangeEvent": {
+"#n": 1
+},
+"ConvolverNode": {
+"#n": 4
+},
+"CookieChangeEvent": {
+"#n": 2
+},
+"CookieStore": {
+"#n": 6,
+"m:delete": "reject TypeError: Failed to execute 'delete' on 'CookieStore': 1 argument required, but only 0 present.",
+"m:get": "reject TypeError: Failed to execute 'get' on 'CookieStore': Illegal invocation",
+"m:getAll": "reject TypeError: Failed to execute 'getAll' on 'CookieStore': Illegal invocation",
+"m:set": "reject TypeError: Failed to execute 'set' on 'CookieStore': 1 argument required, but only 0 present."
+},
+"CookieStoreManager": {
+"#n": 3,
+"m:getSubscriptions": "reject TypeError: Failed to execute 'getSubscriptions' on 'CookieStoreManager': Illegal invocation",
+"m:subscribe": "reject TypeError: Failed to execute 'subscribe' on 'CookieStoreManager': Illegal invocation",
+"m:unsubscribe": "reject TypeError: Failed to execute 'unsubscribe' on 'CookieStoreManager': Illegal invocation"
+},
+"CountQueuingStrategy": {
+"#n": 2
+},
+"CrashReportContext": {
+"#n": 3,
+"m:initialize": "reject TypeError: Failed to execute 'initialize' on 'CrashReportContext': Illegal invocation"
+},
+"CreateMonitor": {
+"#n": 2
+},
+"Credential": {
+"#n": 2
+},
+"CredentialsContainer": {
+"#n": 4,
+"m:create": "reject TypeError: Failed to execute 'create' on 'CredentialsContainer': Illegal invocation",
+"m:get": "reject TypeError: Failed to execute 'get' on 'CredentialsContainer': Illegal invocation",
+"m:preventSilentAccess": "reject TypeError: Failed to execute 'preventSilentAccess' on 'CredentialsContainer': Illegal invocation",
+"m:store": "reject TypeError: Failed to execute 'store' on 'CredentialsContainer': Illegal invocation"
+},
+"CropTarget": {
+"#n": 0
+},
+"Crypto": {
+"#n": 3
+},
+"CryptoKey": {
+"#n": 4
+},
+"CustomElementRegistry": {
+"#n": 6,
+"m:whenDefined": "reject TypeError: Failed to execute 'whenDefined' on 'CustomElementRegistry': Illegal invocation"
+},
+"CustomEvent": {
+"#n": 2
+},
+"CustomStateSet": {
+"#n": 9
+},
+"DOMError": {
+"#n": 2
+},
+"DOMException": {
+"#n": 3
+},
+"DOMImplementation": {
+"#n": 4
+},
+"DOMMatrix": {
+"#n": 56
+},
+"DOMMatrixReadOnly": {
+"#n": 42
+},
+"DOMParser": {
+"#n": 1
+},
+"DOMPoint": {
+"#n": 8
+},
+"DOMPointReadOnly": {
+"#n": 6
+},
+"DOMQuad": {
+"#n": 6
+},
+"DOMRect": {
+"#n": 8
+},
+"DOMRectList": {
+"#n": 2
+},
+"DOMRectReadOnly": {
+"#n": 9
+},
+"DOMStringList": {
+"#n": 3
+},
+"DOMStringMap": {
+"#n": 0
+},
+"DOMTokenList": {
+"#n": 15,
+"m:entries": "no throw",
+"m:forEach": "throw TypeError: undefined is not a function",
+"m:keys": "no throw",
+"m:values": "no throw"
+},
+"DataTransfer": {
+"#n": 11
+},
+"DataTransferItem": {
+"#n": 6,
+"m:getAsFileSystemHandle": "reject TypeError: Failed to execute 'getAsFileSystemHandle' on 'DataTransferItem': Illegal invocation"
+},
+"DataTransferItemList": {
+"#n": 4
+},
+"DecompressionStream": {
+"#n": 2
+},
+"DelayNode": {
+"#n": 1
+},
+"DelegatedInkTrailPresenter": {
+"#n": 2
+},
+"DeviceMotionEvent": {
+"#n": 4
+},
+"DeviceMotionEventAcceleration": {
+"#n": 3
+},
+"DeviceMotionEventRotationRate": {
+"#n": 3
+},
+"DeviceOrientationEvent": {
+"#n": 4
+},
+"DevicePosture": {
+"#n": 3
+},
+"DigitalCredential": {
+"#n": 3
+},
+"Document": {
+"#n": 383,
+"g:onmouseenter": "no throw",
+"g:onmouseleave": "no throw",
+"g:onreadystatechange": "no throw",
+"m:browsingTopics": "reject TypeError: Failed to execute 'browsingTopics' on 'Document': Illegal invocation",
+"m:exitFullscreen": "reject TypeError: Failed to execute 'exitFullscreen' on 'Document': Illegal invocation",
+"m:exitPictureInPicture": "reject TypeError: Failed to execute 'exitPictureInPicture' on 'Document': Illegal invocation",
+"m:hasPrivateToken": "reject TypeError: Failed to execute 'hasPrivateToken' on 'Document': Illegal invocation",
+"m:hasRedemptionRecord": "reject TypeError: Failed to execute 'hasRedemptionRecord' on 'Document': Illegal invocation",
+"m:hasStorageAccess": "reject TypeError: Failed to execute 'hasStorageAccess' on 'Document': Illegal invocation",
+"m:hasUnpartitionedCookieAccess": "reject TypeError: Failed to execute 'hasUnpartitionedCookieAccess' on 'Document': Illegal invocation",
+"m:requestStorageAccess": "reject TypeError: Failed to execute 'requestStorageAccess' on 'Document': Illegal invocation",
+"s:onmouseenter": "no throw",
+"s:onmouseleave": "no throw",
+"s:onreadystatechange": "no throw"
+},
+"DocumentFragment": {
+"#n": 11
+},
+"DocumentPictureInPicture": {
+"#n": 4,
+"m:requestWindow": "reject TypeError: Failed to execute 'requestWindow' on 'DocumentPictureInPicture': Illegal invocation"
+},
+"DocumentPictureInPictureEvent": {
+"#n": 1
+},
+"DocumentTimeline": {
+"#n": 0
+},
+"DocumentType": {
+"#n": 7
+},
+"DragEvent": {
+"#n": 1
+},
+"DynamicsCompressorNode": {
+"#n": 6
+},
+"EditContext": {
+"#n": 21
+},
+"Element": {
+"#n": 222,
+"m:requestFullscreen": "reject TypeError: Failed to execute 'requestFullscreen' on 'Element': Illegal invocation",
+"m:requestPointerLock": "reject TypeError: Failed to execute 'requestPointerLock' on 'Element': Illegal invocation",
+"m:scroll": "reject TypeError: Failed to execute 'scroll' on 'Element': Illegal invocation",
+"m:scrollBy": "reject TypeError: Failed to execute 'scrollBy' on 'Element': Illegal invocation",
+"m:scrollIntoView": "reject TypeError: Failed to execute 'scrollIntoView' on 'Element': Illegal invocation",
+"m:scrollTo": "reject TypeError: Failed to execute 'scrollTo' on 'Element': Illegal invocation"
+},
+"ElementInternals": {
+"#n": 115
+},
+"EncodedAudioChunk": {
+"#n": 5
+},
+"EncodedVideoChunk": {
+"#n": 5
+},
+"ErrorEvent": {
+"#n": 5
+},
+"Event": {
+"#n": 19
+},
+"EventCounts": {
+"#n": 7
+},
+"EventSource": {
+"#n": 10
+},
+"EventTarget": {
+"#n": 4
+},
+"External": {
+"#n": 2
+},
+"EyeDropper": {
+"#n": 1,
+"m:open": "reject TypeError: Failed to execute 'open' on 'EyeDropper': Illegal invocation"
+},
+"FederatedCredential": {
+"#n": 4
+},
+"Fence": {
+"#n": 3
+},
+"FencedFrameConfig": {
+"#n": 0
+},
+"FetchLaterResult": {
+"#n": 1
+},
+"File": {
+"#n": 4
+},
+"FileList": {
+"#n": 2
+},
+"FileReader": {
+"#n": 20
+},
+"FileSystemDirectoryHandle": {
+"#n": 7,
+"m:getDirectoryHandle": "reject TypeError: Failed to execute 'getDirectoryHandle' on 'FileSystemDirectoryHandle': Illegal invocation",
+"m:getFileHandle": "reject TypeError: Failed to execute 'getFileHandle' on 'FileSystemDirectoryHandle': Illegal invocation",
+"m:removeEntry": "reject TypeError: Failed to execute 'removeEntry' on 'FileSystemDirectoryHandle': Illegal invocation",
+"m:resolve": "reject TypeError: Failed to execute 'resolve' on 'FileSystemDirectoryHandle': Illegal invocation"
+},
+"FileSystemFileHandle": {
+"#n": 3,
+"m:createWritable": "reject TypeError: Failed to execute 'createWritable' on 'FileSystemFileHandle': Illegal invocation",
+"m:getFile": "reject TypeError: Failed to execute 'getFile' on 'FileSystemFileHandle': Illegal invocation",
+"m:move": "reject TypeError: Failed to execute 'move' on 'FileSystemFileHandle': 1 argument required, but only 0 present."
+},
+"FileSystemHandle": {
+"#n": 6,
+"m:isSameEntry": "reject TypeError: Failed to execute 'isSameEntry' on 'FileSystemHandle': Illegal invocation",
+"m:queryPermission": "reject TypeError: Failed to execute 'queryPermission' on 'FileSystemHandle': Illegal invocation",
+"m:remove": "reject TypeError: Failed to execute 'remove' on 'FileSystemHandle': Illegal invocation",
+"m:requestPermission": "reject TypeError: Failed to execute 'requestPermission' on 'FileSystemHandle': Illegal invocation"
+},
+"FileSystemObserver": {
+"#n": 2,
+"m:observe": "reject TypeError: Failed to execute 'observe' on 'FileSystemObserver': Illegal invocation"
+},
+"FileSystemWritableFileStream": {
+"#n": 4,
+"m:seek": "reject TypeError: Failed to execute 'seek' on 'FileSystemWritableFileStream': Illegal invocation",
+"m:truncate": "reject TypeError: Failed to execute 'truncate' on 'FileSystemWritableFileStream': Illegal invocation",
+"m:write": "reject TypeError: Failed to execute 'write' on 'FileSystemWritableFileStream': Illegal invocation"
+},
+"FocusEvent": {
+"#n": 1
+},
+"FontData": {
+"#n": 5,
+"m:blob": "reject TypeError: Failed to execute 'blob' on 'FontData': Illegal invocation"
+},
+"FontFace": {
+"#n": 31,
+"g:loaded": "reject TypeError: Failed to read the 'loaded' property from 'FontFace': Illegal invocation",
+"m:load": "reject TypeError: Failed to execute 'load' on 'FontFace': Illegal invocation"
+},
+"FontFaceSet": {
+"#n": 19,
+"g:ready": "reject TypeError: Failed to read the 'ready' property from 'FontFaceSet': Illegal invocation",
+"m:load": "reject TypeError: Failed to execute 'load' on 'FontFaceSet': Illegal invocation"
+},
+"FontFaceSetLoadEvent": {
+"#n": 1
+},
+"FormData": {
+"#n": 10
+},
+"FormDataEvent": {
+"#n": 1
+},
+"FragmentDirective": {
+"#n": 0
+},
+"GPU": {
+"#n": 3,
+"m:requestAdapter": "reject TypeError: Failed to execute 'requestAdapter' on 'GPU': Illegal invocation"
+},
+"GPUAdapter": {
+"#n": 4,
+"m:requestDevice": "reject TypeError: Failed to execute 'requestDevice' on 'GPUAdapter': Illegal invocation"
+},
+"GPUAdapterInfo": {
+"#n": 7
+},
+"GPUBindGroup": {
+"#n": 2
+},
+"GPUBindGroupLayout": {
+"#n": 2
+},
+"GPUBuffer": {
+"#n": 9,
+"m:mapAsync": "reject TypeError: Failed to execute 'mapAsync' on 'GPUBuffer': Illegal invocation"
+},
+"GPUCanvasContext": {
+"#n": 5
+},
+"GPUCommandBuffer": {
+"#n": 2
+},
+"GPUCommandEncoder": {
+"#n": 14
+},
+"GPUCompilationInfo": {
+"#n": 1
+},
+"GPUCompilationMessage": {
+"#n": 6
+},
+"GPUComputePassEncoder": {
+"#n": 12
+},
+"GPUComputePipeline": {
+"#n": 3
+},
+"GPUDevice": {
+"#n": 27,
+"g:lost": "reject TypeError: Failed to read the 'lost' property from 'GPUDevice': Illegal invocation",
+"m:createComputePipelineAsync": "reject TypeError: Failed to execute 'createComputePipelineAsync' on 'GPUDevice': Illegal invocation",
+"m:createRenderPipelineAsync": "reject TypeError: Failed to execute 'createRenderPipelineAsync' on 'GPUDevice': Illegal invocation",
+"m:popErrorScope": "reject TypeError: Failed to execute 'popErrorScope' on 'GPUDevice': Illegal invocation"
+},
+"GPUDeviceLostInfo": {
+"#n": 2
+},
+"GPUError": {
+"#n": 1
+},
+"GPUExternalTexture": {
+"#n": 2
+},
+"GPUInternalError": {
+"#n": 0
+},
+"GPUOutOfMemoryError": {
+"#n": 0
+},
+"GPUPipelineError": {
+"#n": 1
+},
+"GPUPipelineLayout": {
+"#n": 2
+},
+"GPUQuerySet": {
+"#n": 5
+},
+"GPUQueue": {
+"#n": 7,
+"m:onSubmittedWorkDone": "reject TypeError: Failed to execute 'onSubmittedWorkDone' on 'GPUQueue': Illegal invocation"
+},
+"GPURenderBundle": {
+"#n": 2
+},
+"GPURenderBundleEncoder": {
+"#n": 15
+},
+"GPURenderPassEncoder": {
+"#n": 23
+},
+"GPURenderPipeline": {
+"#n": 3
+},
+"GPUSampler": {
+"#n": 2
+},
+"GPUShaderModule": {
+"#n": 3,
+"m:getCompilationInfo": "reject TypeError: Failed to execute 'getCompilationInfo' on 'GPUShaderModule': Illegal invocation"
+},
+"GPUSupportedFeatures": {
+"#n": 6
+},
+"GPUSupportedLimits": {
+"#n": 36
+},
+"GPUTexture": {
+"#n": 13
+},
+"GPUTextureView": {
+"#n": 2
+},
+"GPUUncapturedErrorEvent": {
+"#n": 1
+},
+"GPUValidationError": {
+"#n": 0
+},
+"GainNode": {
+"#n": 1
+},
+"Gamepad": {
+"#n": 8
+},
+"GamepadButton": {
+"#n": 3
+},
+"GamepadEvent": {
+"#n": 1
+},
+"GamepadHapticActuator": {
+"#n": 4,
+"m:playEffect": "reject TypeError: Failed to execute 'playEffect' on 'GamepadHapticActuator': Illegal invocation",
+"m:reset": "reject TypeError: Failed to execute 'reset' on 'GamepadHapticActuator': Illegal invocation"
+},
+"Geolocation": {
+"#n": 3
+},
+"GeolocationCoordinates": {
+"#n": 8
+},
+"GeolocationPosition": {
+"#n": 3
+},
+"GeolocationPositionError": {
+"#n": 2
+},
+"GravitySensor": {
+"#n": 0
+},
+"Gyroscope": {
+"#n": 3
+},
+"HID": {
+"#n": 6,
+"m:getDevices": "reject TypeError: Failed to execute 'getDevices' on 'HID': Illegal invocation",
+"m:requestDevice": "reject TypeError: Failed to execute 'requestDevice' on 'HID': Illegal invocation"
+},
+"HIDConnectionEvent": {
+"#n": 1
+},
+"HIDDevice": {
+"#n": 13,
+"m:close": "reject TypeError: Failed to execute 'close' on 'HIDDevice': Illegal invocation",
+"m:forget": "reject TypeError: Failed to execute 'forget' on 'HIDDevice': Illegal invocation",
+"m:open": "reject TypeError: Failed to execute 'open' on 'HIDDevice': Illegal invocation",
+"m:receiveFeatureReport": "reject TypeError: Failed to execute 'receiveFeatureReport' on 'HIDDevice': Illegal invocation",
+"m:sendFeatureReport": "reject TypeError: Failed to execute 'sendFeatureReport' on 'HIDDevice': Illegal invocation",
+"m:sendReport": "reject TypeError: Failed to execute 'sendReport' on 'HIDDevice': Illegal invocation"
+},
+"HIDInputReportEvent": {
+"#n": 3
+},
+"HTMLAllCollection": {
+"#n": 3
+},
+"HTMLAnchorElement": {
+"#n": 56
+},
+"HTMLAreaElement": {
+"#n": 46
+},
+"HTMLAudioElement": {
+"#n": 0
+},
+"HTMLBRElement": {
+"#n": 2
+},
+"HTMLBaseElement": {
+"#n": 4
+},
+"HTMLBodyElement": {
+"#n": 60
+},
+"HTMLButtonElement": {
+"#n": 36
+},
+"HTMLCameraElement": {
+"#n": 9
+},
+"HTMLCanvasElement": {
+"#n": 9
+},
+"HTMLCollection": {
+"#n": 3
+},
+"HTMLDListElement": {
+"#n": 2
+},
+"HTMLDataElement": {
+"#n": 2
+},
+"HTMLDataListElement": {
+"#n": 1
+},
+"HTMLDetailsElement": {
+"#n": 4
+},
+"HTMLDialogElement": {
+"#n": 10
+},
+"HTMLDirectoryElement": {
+"#n": 2
+},
+"HTMLDivElement": {
+"#n": 2
+},
+"HTMLDocument": {
+"#n": 0
+},
+"HTMLElement": {
+"#n": 271,
+"g:onmouseenter": "no throw",
+"g:onmouseleave": "no throw",
+"s:onmouseenter": "no throw",
+"s:onmouseleave": "no throw"
+},
+"HTMLEmbedElement": {
+"#n": 13
+},
+"HTMLFencedFrameElement": {
+"#n": 10
+},
+"HTMLFieldSetElement": {
+"#n": 13
+},
+"HTMLFontElement": {
+"#n": 6
+},
+"HTMLFormControlsCollection": {
+"#n": 1
+},
+"HTMLFormElement": {
+"#n": 29
+},
+"HTMLFrameElement": {
+"#n": 18
+},
+"HTMLFrameSetElement": {
+"#n": 52
+},
+"HTMLGeolocationElement": {
+"#n": 20
+},
+"HTMLHRElement": {
+"#n": 10
+},
+"HTMLHeadElement": {
+"#n": 0
+},
+"HTMLHeadingElement": {
+"#n": 2
+},
+"HTMLHtmlElement": {
+"#n": 2
+},
+"HTMLIFrameElement": {
+"#n": 48
+},
+"HTMLImageElement": {
+"#n": 51,
+"m:decode": "reject TypeError: Failed to execute 'decode' on 'HTMLImageElement': Illegal invocation"
+},
+"HTMLInputElement": {
+"#n": 103
+},
+"HTMLLIElement": {
+"#n": 4
+},
+"HTMLLabelElement": {
+"#n": 4
+},
+"HTMLLegendElement": {
+"#n": 3
+},
+"HTMLLinkElement": {
+"#n": 39
+},
+"HTMLMapElement": {
+"#n": 3
+},
+"HTMLMarqueeElement": {
+"#n": 24
+},
+"HTMLMediaElement": {
+"#n": 63,
+"m:play": "reject TypeError: Failed to execute 'play' on 'HTMLMediaElement': Illegal invocation",
+"m:setMediaKeys": "reject TypeError: Failed to execute 'setMediaKeys' on 'HTMLMediaElement': Illegal invocation",
+"m:setSinkId": "reject TypeError: Failed to execute 'setSinkId' on 'HTMLMediaElement': Illegal invocation"
+},
+"HTMLMenuElement": {
+"#n": 2
+},
+"HTMLMetaElement": {
+"#n": 10
+},
+"HTMLMeterElement": {
+"#n": 13
+},
+"HTMLMicrophoneElement": {
+"#n": 9
+},
+"HTMLModElement": {
+"#n": 4
+},
+"HTMLOListElement": {
+"#n": 8
+},
+"HTMLObjectElement": {
+"#n": 42
+},
+"HTMLOptGroupElement": {
+"#n": 4
+},
+"HTMLOptionElement": {
+"#n": 14
+},
+"HTMLOptionsCollection": {
+"#n": 6
+},
+"HTMLOutputElement": {
+"#n": 17
+},
+"HTMLParagraphElement": {
+"#n": 2
+},
+"HTMLParamElement": {
+"#n": 8
+},
+"HTMLPictureElement": {
+"#n": 0
+},
+"HTMLPreElement": {
+"#n": 2
+},
+"HTMLProgressElement": {
+"#n": 6
+},
+"HTMLQuoteElement": {
+"#n": 2
+},
+"HTMLScriptElement": {
+"#n": 34
+},
+"HTMLSelectElement": {
+"#n": 34
+},
+"HTMLSelectedContentElement": {
+"#n": 0
+},
+"HTMLSlotElement": {
+"#n": 5
+},
+"HTMLSourceElement": {
+"#n": 14
+},
+"HTMLSpanElement": {
+"#n": 0
+},
+"HTMLStyleElement": {
+"#n": 9
+},
+"HTMLTableCaptionElement": {
+"#n": 2
+},
+"HTMLTableCellElement": {
+"#n": 29
+},
+"HTMLTableColElement": {
+"#n": 12
+},
+"HTMLTableElement": {
+"#n": 35
+},
+"HTMLTableRowElement": {
+"#n": 15
+},
+"HTMLTableSectionElement": {
+"#n": 11
+},
+"HTMLTemplateElement": {
+"#n": 17
+},
+"HTMLTextAreaElement": {
+"#n": 48
+},
+"HTMLTimeElement": {
+"#n": 2
+},
+"HTMLTitleElement": {
+"#n": 2
+},
+"HTMLTrackElement": {
+"#n": 12
+},
+"HTMLUListElement": {
+"#n": 4
+},
+"HTMLUnknownElement": {
+"#n": 0
+},
+"HTMLUserMediaElement": {
+"#n": 9
+},
+"HTMLVideoElement": {
+"#n": 22,
+"m:requestPictureInPicture": "reject TypeError: Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': Illegal invocation"
+},
+"HashChangeEvent": {
+"#n": 2
+},
+"Headers": {
+"#n": 10
+},
+"Highlight": {
+"#n": 13
+},
+"HighlightRegistry": {
+"#n": 11
+},
+"History": {
+"#n": 9
+},
+"IDBCursor": {
+"#n": 10
+},
+"IDBCursorWithValue": {
+"#n": 1
+},
+"IDBDatabase": {
+"#n": 15
+},
+"IDBFactory": {
+"#n": 4,
+"m:databases": "reject TypeError: Failed to execute 'databases' on 'IDBFactory': Illegal invocation"
+},
+"IDBIndex": {
+"#n": 14
+},
+"IDBKeyRange": {
+"#n": 5
+},
+"IDBObjectStore": {
+"#n": 21
+},
+"IDBOpenDBRequest": {
+"#n": 4
+},
+"IDBRecord": {
+"#n": 3
+},
+"IDBRequest": {
+"#n": 9
+},
+"IDBTransaction": {
+"#n": 14
+},
+"IDBVersionChangeEvent": {
+"#n": 4
+},
+"IIRFilterNode": {
+"#n": 1
+},
+"IdentityCredential": {
+"#n": 3
+},
+"IdentityCredentialError": {
+"#n": 3
+},
+"IdentityProvider": {
+"#n": 0
+},
+"IdleDeadline": {
+"#n": 2
+},
+"IdleDetector": {
+"#n": 5,
+"m:start": "reject TypeError: Failed to execute 'start' on 'IdleDetector': Illegal invocation"
+},
+"ImageBitmap": {
+"#n": 3
+},
+"ImageBitmapRenderingContext": {
+"#n": 2
+},
+"ImageCapture": {
+"#n": 5,
+"m:getPhotoCapabilities": "reject TypeError: Failed to execute 'getPhotoCapabilities' on 'ImageCapture': Illegal invocation",
+"m:getPhotoSettings": "reject TypeError: Failed to execute 'getPhotoSettings' on 'ImageCapture': Illegal invocation",
+"m:grabFrame": "reject TypeError: Failed to execute 'grabFrame' on 'ImageCapture': Illegal invocation",
+"m:takePhoto": "reject TypeError: Failed to execute 'takePhoto' on 'ImageCapture': Illegal invocation"
+},
+"ImageData": {
+"#n": 5
+},
+"ImageDecoder": {
+"#n": 7,
+"g:completed": "reject TypeError: Failed to read the 'completed' property from 'ImageDecoder': Illegal invocation",
+"m:decode": "reject TypeError: Failed to execute 'decode' on 'ImageDecoder': Illegal invocation"
+},
+"ImageTrack": {
+"#n": 5
+},
+"ImageTrackList": {
+"#n": 4,
+"g:ready": "reject TypeError: Failed to read the 'ready' property from 'ImageTrackList': Illegal invocation"
+},
+"Ink": {
+"#n": 1,
+"m:requestPresenter": "reject TypeError: Failed to execute 'requestPresenter' on 'Ink': Illegal invocation"
+},
+"InputDeviceCapabilities": {
+"#n": 1
+},
+"InputDeviceInfo": {
+"#n": 1
+},
+"InputEvent": {
+"#n": 5
+},
+"IntegrityViolationReportBody": {
+"#n": 5
+},
+"InteractionContentfulPaint": {
+"#n": 5
+},
+"InterestEvent": {
+"#n": 1
+},
+"IntersectionObserver": {
+"#n": 10
+},
+"IntersectionObserverEntry": {
+"#n": 8
+},
+"Keyboard": {
+"#n": 3,
+"m:getLayoutMap": "reject TypeError: Failed to execute 'getLayoutMap' on 'Keyboard': Illegal invocation",
+"m:lock": "reject TypeError: Failed to execute 'lock' on 'Keyboard': Illegal invocation"
+},
+"KeyboardEvent": {
+"#n": 13
+},
+"KeyboardLayoutMap": {
+"#n": 7
+},
+"KeyframeEffect": {
+"#n": 8
+},
+"LanguageDetector": {
+"#n": 5,
+"m:detect": "reject TypeError: Failed to execute 'detect' on 'LanguageDetector': Illegal invocation",
+"m:measureInputUsage": "reject TypeError: Failed to execute 'measureInputUsage' on 'LanguageDetector': Illegal invocation"
+},
+"LanguageModel": {
+"#n": 10,
+"m:append": "reject TypeError: Failed to execute 'append' on 'LanguageModel': Illegal invocation",
+"m:clone": "reject TypeError: Failed to execute 'clone' on 'LanguageModel': Illegal invocation",
+"m:measureContextUsage": "reject TypeError: Failed to execute 'measureContextUsage' on 'LanguageModel': Illegal invocation",
+"m:prompt": "reject TypeError: Failed to execute 'prompt' on 'LanguageModel': Illegal invocation"
+},
+"LargestContentfulPaint": {
+"#n": 9
+},
+"LaunchParams": {
+"#n": 2
+},
+"LaunchQueue": {
+"#n": 1
+},
+"LayoutShift": {
+"#n": 5
+},
+"LayoutShiftAttribution": {
+"#n": 4
+},
+"LinearAccelerationSensor": {
+"#n": 0
+},
+"Location": {
+"#n": 0
+},
+"Lock": {
+"#n": 2
+},
+"LockManager": {
+"#n": 2,
+"m:query": "reject TypeError: Failed to execute 'query' on 'LockManager': Illegal invocation",
+"m:request": "reject TypeError: Failed to execute 'request' on 'LockManager': 2 arguments required, but only 0 present."
+},
+"MIDIAccess": {
+"#n": 5
+},
+"MIDIConnectionEvent": {
+"#n": 1
+},
+"MIDIInput": {
+"#n": 2
+},
+"MIDIInputMap": {
+"#n": 7
+},
+"MIDIMessageEvent": {
+"#n": 1
+},
+"MIDIOutput": {
+"#n": 1
+},
+"MIDIOutputMap": {
+"#n": 7
+},
+"MIDIPort": {
+"#n": 11,
+"m:close": "reject TypeError: Failed to execute 'close' on 'MIDIPort': Illegal invocation",
+"m:open": "reject TypeError: Failed to execute 'open' on 'MIDIPort': Illegal invocation"
+},
+"MathMLElement": {
+"#n": 220,
+"g:onmouseenter": "no throw",
+"g:onmouseleave": "no throw",
+"s:onmouseenter": "no throw",
+"s:onmouseleave": "no throw"
+},
+"MediaCapabilities": {
+"#n": 2,
+"m:decodingInfo": "reject TypeError: Failed to execute 'decodingInfo' on 'MediaCapabilities': Illegal invocation",
+"m:encodingInfo": "reject TypeError: Failed to execute 'encodingInfo' on 'MediaCapabilities': Illegal invocation"
+},
+"MediaDeviceInfo": {
+"#n": 5
+},
+"MediaDevices": {
+"#n": 7,
+"m:enumerateDevices": "reject TypeError: Failed to execute 'enumerateDevices' on 'MediaDevices': Illegal invocation",
+"m:getDisplayMedia": "reject TypeError: Failed to execute 'getDisplayMedia' on 'MediaDevices': Illegal invocation",
+"m:getUserMedia": "reject TypeError: Failed to execute 'getUserMedia' on 'MediaDevices': Illegal invocation"
+},
+"MediaElementAudioSourceNode": {
+"#n": 1
+},
+"MediaEncryptedEvent": {
+"#n": 2
+},
+"MediaError": {
+"#n": 2
+},
+"MediaKeyMessageEvent": {
+"#n": 2
+},
+"MediaKeySession": {
+"#n": 13,
+"g:closed": "reject TypeError: Failed to read the 'closed' property from 'MediaKeySession': Illegal invocation",
+"m:close": "reject TypeError: Failed to execute 'close' on 'MediaKeySession': Illegal invocation",
+"m:generateRequest": "reject TypeError: Failed to execute 'generateRequest' on 'MediaKeySession': Illegal invocation",
+"m:load": "reject TypeError: Failed to execute 'load' on 'MediaKeySession': Illegal invocation",
+"m:remove": "reject TypeError: Failed to execute 'remove' on 'MediaKeySession': Illegal invocation",
+"m:update": "reject TypeError: Failed to execute 'update' on 'MediaKeySession': Illegal invocation"
+},
+"MediaKeyStatusMap": {
+"#n": 7
+},
+"MediaKeySystemAccess": {
+"#n": 3,
+"m:createMediaKeys": "reject TypeError: Failed to execute 'createMediaKeys' on 'MediaKeySystemAccess': Illegal invocation"
+},
+"MediaKeys": {
+"#n": 3,
+"m:getStatusForPolicy": "reject TypeError: Failed to execute 'getStatusForPolicy' on 'MediaKeys': Illegal invocation",
+"m:setServerCertificate": "reject TypeError: Failed to execute 'setServerCertificate' on 'MediaKeys': Illegal invocation"
+},
+"MediaList": {
+"#n": 7
+},
+"MediaMetadata": {
+"#n": 9
+},
+"MediaQueryList": {
+"#n": 6
+},
+"MediaQueryListEvent": {
+"#n": 2
+},
+"MediaRecorder": {
+"#n": 23
+},
+"MediaSession": {
+"#n": 8
+},
+"MediaSource": {
+"#n": 16
+},
+"MediaSourceHandle": {
+"#n": 0
+},
+"MediaStream": {
+"#n": 17
+},
+"MediaStreamAudioDestinationNode": {
+"#n": 1
+},
+"MediaStreamAudioSourceNode": {
+"#n": 1
+},
+"MediaStreamEvent": {
+"#n": 1
+},
+"MediaStreamTrack": {
+"#n": 25,
+"m:applyConstraints": "reject TypeError: Failed to execute 'applyConstraints' on 'MediaStreamTrack': Illegal invocation"
+},
+"MediaStreamTrackAudioStats": {
+"#n": 10
+},
+"MediaStreamTrackEvent": {
+"#n": 1
+},
+"MediaStreamTrackGenerator": {
+"#n": 1
+},
+"MediaStreamTrackProcessor": {
+"#n": 3
+},
+"MediaStreamTrackVideoStats": {
+"#n": 4
+},
+"MessageChannel": {
+"#n": 2
+},
+"MessageEvent": {
+"#n": 7
+},
+"MessagePort": {
+"#n": 7
+},
+"MimeType": {
+"#n": 4
+},
+"MimeTypeArray": {
+"#n": 3
+},
+"MouseEvent": {
+"#n": 25
+},
+"MutationObserver": {
+"#n": 3
+},
+"MutationRecord": {
+"#n": 9
+},
+"NamedNodeMap": {
+"#n": 8
+},
+"NavigateEvent": {
+"#n": 13
+},
+"Navigation": {
+"#n": 20
+},
+"NavigationActivation": {
+"#n": 3
+},
+"NavigationCurrentEntryChangeEvent": {
+"#n": 2
+},
+"NavigationDestination": {
+"#n": 6
+},
+"NavigationHistoryEntry": {
+"#n": 8
+},
+"NavigationPrecommitController": {
+"#n": 2
+},
+"NavigationPreloadManager": {
+"#n": 4,
+"m:disable": "reject TypeError: Failed to execute 'disable' on 'NavigationPreloadManager': Illegal invocation",
+"m:enable": "reject TypeError: Failed to execute 'enable' on 'NavigationPreloadManager': Illegal invocation",
+"m:getState": "reject TypeError: Failed to execute 'getState' on 'NavigationPreloadManager': Illegal invocation",
+"m:setHeaderValue": "reject TypeError: Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': Illegal invocation"
+},
+"NavigationTransition": {
+"#n": 5,
+"g:committed": "reject TypeError: Failed to read the 'committed' property from 'NavigationTransition': Illegal invocation",
+"g:finished": "reject TypeError: Failed to read the 'finished' property from 'NavigationTransition': Illegal invocation"
+},
+"Navigator": {
+"#n": 80,
+"m:clearAppBadge": "reject TypeError: Failed to execute 'clearAppBadge' on 'Navigator': Illegal invocation",
+"m:clearOriginJoinedAdInterestGroups": "reject TypeError: Failed to execute 'clearOriginJoinedAdInterestGroups' on 'Navigator': Illegal invocation",
+"m:createAuctionNonce": "reject TypeError: Failed to execute 'createAuctionNonce' on 'Navigator': Illegal invocation",
+"m:deprecatedReplaceInURN": "reject TypeError: Failed to execute 'deprecatedReplaceInURN' on 'Navigator': Illegal invocation",
+"m:deprecatedURNToURL": "reject TypeError: Failed to execute 'deprecatedURNToURL' on 'Navigator': Illegal invocation",
+"m:getBattery": "reject TypeError: Failed to execute 'getBattery' on 'Navigator': Illegal invocation",
+"m:getInstalledRelatedApps": "reject TypeError: Failed to execute 'getInstalledRelatedApps' on 'Navigator': Illegal invocation",
+"m:getInterestGroupAdAuctionData": "reject TypeError: Failed to execute 'getInterestGroupAdAuctionData' on 'Navigator': Illegal invocation",
+"m:joinAdInterestGroup": "reject TypeError: Failed to execute 'joinAdInterestGroup' on 'Navigator': Illegal invocation",
+"m:leaveAdInterestGroup": "reject TypeError: Failed to execute 'leaveAdInterestGroup' on 'Navigator': Illegal invocation",
+"m:requestMIDIAccess": "reject TypeError: Failed to execute 'requestMIDIAccess' on 'Navigator': Illegal invocation",
+"m:requestMediaKeySystemAccess": "reject TypeError: Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': Illegal invocation",
+"m:runAdAuction": "reject TypeError: Failed to execute 'runAdAuction' on 'Navigator': Illegal invocation",
+"m:setAppBadge": "reject TypeError: Failed to execute 'setAppBadge' on 'Navigator': Illegal invocation"
+},
+"NavigatorLogin": {
+"#n": 1,
+"m:setStatus": "reject TypeError: Failed to execute 'setStatus' on 'NavigatorLogin': 1 argument required, but only 0 present."
+},
+"NavigatorManagedData": {
+"#n": 3,
+"m:getManagedConfiguration": "reject TypeError: Failed to execute 'getManagedConfiguration' on 'NavigatorManagedData': Illegal invocation"
+},
+"NavigatorUAData": {
+"#n": 5,
+"m:getHighEntropyValues": "reject TypeError: Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation"
+},
+"NetworkInformation": {
+"#n": 6
+},
+"Node": {
+"#n": 31
+},
+"NodeIterator": {
+"#n": 8
+},
+"NodeList": {
+"#n": 6,
+"m:entries": "no throw",
+"m:forEach": "throw TypeError: undefined is not a function",
+"m:keys": "no throw",
+"m:values": "no throw"
+},
+"NodeRange": {
+"#n": 2
+},
+"NotRestoredReasonDetails": {
+"#n": 2
+},
+"NotRestoredReasons": {
+"#n": 7
+},
+"Notification": {
+"#n": 24
+},
+"OTPCredential": {
+"#n": 1
+},
+"Observable": {
+"#n": 19,
+"m:every": "reject TypeError: Failed to execute 'every' on 'Observable': Illegal invocation",
+"m:find": "reject TypeError: Failed to execute 'find' on 'Observable': Illegal invocation",
+"m:first": "reject TypeError: Failed to execute 'first' on 'Observable': Illegal invocation",
+"m:forEach": "reject TypeError: Failed to execute 'forEach' on 'Observable': Illegal invocation",
+"m:last": "reject TypeError: Failed to execute 'last' on 'Observable': Illegal invocation",
+"m:reduce": "reject TypeError: Failed to execute 'reduce' on 'Observable': Illegal invocation",
+"m:some": "reject TypeError: Failed to execute 'some' on 'Observable': Illegal invocation",
+"m:toArray": "reject TypeError: Failed to execute 'toArray' on 'Observable': Illegal invocation"
+},
+"OfflineAudioCompletionEvent": {
+"#n": 1
+},
+"OfflineAudioContext": {
+"#n": 6,
+"m:resume": "reject TypeError: Failed to execute 'resume' on 'OfflineAudioContext': Illegal invocation",
+"m:startRendering": "reject TypeError: Failed to execute 'startRendering' on 'OfflineAudioContext': Illegal invocation",
+"m:suspend": "reject TypeError: Failed to execute 'suspend' on 'OfflineAudioContext': Illegal invocation"
+},
+"OffscreenCanvas": {
+"#n": 11,
+"m:convertToBlob": "reject TypeError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': Illegal invocation"
+},
+"OffscreenCanvasRenderingContext2D": {
+"#n": 99
+},
+"OpaqueRange": {
+"#n": 3
+},
+"OrientationSensor": {
+"#n": 2
+},
+"Origin": {
+"#n": 3
+},
+"OscillatorNode": {
+"#n": 5
+},
+"OverconstrainedError": {
+"#n": 1
+},
+"PageRevealEvent": {
+"#n": 1
+},
+"PageSwapEvent": {
+"#n": 2
+},
+"PageTransitionEvent": {
+"#n": 1
+},
+"PannerNode": {
+"#n": 24
+},
+"PasswordCredential": {
+"#n": 3
+},
+"Path2D": {
+"#n": 11
+},
+"PaymentAddress": {
+"#n": 11
+},
+"PaymentManager": {
+"#n": 3,
+"m:enableDelegations": "reject TypeError: Failed to execute 'enableDelegations' on 'PaymentManager': Illegal invocation"
+},
+"PaymentMethodChangeEvent": {
+"#n": 2
+},
+"PaymentRequest": {
+"#n": 14,
+"m:abort": "reject TypeError: Failed to execute 'abort' on 'PaymentRequest': Illegal invocation",
+"m:canMakePayment": "reject TypeError: Failed to execute 'canMakePayment' on 'PaymentRequest': Illegal invocation",
+"m:hasEnrolledInstrument": "reject TypeError: Failed to execute 'hasEnrolledInstrument' on 'PaymentRequest': Illegal invocation",
+"m:show": "reject TypeError: Failed to execute 'show' on 'PaymentRequest': Illegal invocation"
+},
+"PaymentRequestUpdateEvent": {
+"#n": 1
+},
+"PaymentResponse": {
+"#n": 13,
+"m:complete": "reject TypeError: Failed to execute 'complete' on 'PaymentResponse': Illegal invocation",
+"m:retry": "reject TypeError: Failed to execute 'retry' on 'PaymentResponse': Illegal invocation"
+},
+"Performance": {
+"#n": 19
+},
+"PerformanceElementTiming": {
+"#n": 12
+},
+"PerformanceEntry": {
+"#n": 6
+},
+"PerformanceEventTiming": {
+"#n": 6
+},
+"PerformanceLongAnimationFrameTiming": {
+"#n": 8
+},
+"PerformanceLongTaskTiming": {
+"#n": 2
+},
+"PerformanceMark": {
+"#n": 1
+},
+"PerformanceMeasure": {
+"#n": 1
+},
+"PerformanceNavigation": {
+"#n": 3
+},
+"PerformanceNavigationTiming": {
+"#n": 15
+},
+"PerformanceObserver": {
+"#n": 3
+},
+"PerformanceObserverEntryList": {
+"#n": 3
+},
+"PerformancePaintTiming": {
+"#n": 3
+},
+"PerformanceResourceTiming": {
+"#n": 30
+},
+"PerformanceScriptTiming": {
+"#n": 11
+},
+"PerformanceServerTiming": {
+"#n": 4
+},
+"PerformanceSoftNavigation": {
+"#n": 5
+},
+"PerformanceTiming": {
+"#n": 22
+},
+"PerformanceTimingConfidence": {
+"#n": 3
+},
+"PeriodicSyncManager": {
+"#n": 3,
+"m:getTags": "reject TypeError: Failed to execute 'getTags' on 'PeriodicSyncManager': Illegal invocation",
+"m:register": "reject TypeError: Failed to execute 'register' on 'PeriodicSyncManager': Illegal invocation",
+"m:unregister": "reject TypeError: Failed to execute 'unregister' on 'PeriodicSyncManager': Illegal invocation"
+},
+"PeriodicWave": {
+"#n": 0
+},
+"PermissionStatus": {
+"#n": 4
+},
+"Permissions": {
+"#n": 1,
+"m:query": "reject TypeError: Failed to execute 'query' on 'Permissions': Illegal invocation"
+},
+"PermissionsPolicy": {
+"#n": 4
+},
+"PictureInPictureEvent": {
+"#n": 1
+},
+"PictureInPictureWindow": {
+"#n": 4
+},
+"Plugin": {
+"#n": 6
+},
+"PluginArray": {
+"#n": 4
+},
+"PointerEvent": {
+"#n": 15
+},
+"PopStateEvent": {
+"#n": 2
+},
+"Presentation": {
+"#n": 3
+},
+"PresentationAvailability": {
+"#n": 3
+},
+"PresentationConnection": {
+"#n": 16
+},
+"PresentationConnectionAvailableEvent": {
+"#n": 1
+},
+"PresentationConnectionCloseEvent": {
+"#n": 2
+},
+"PresentationConnectionList": {
+"#n": 3
+},
+"PresentationReceiver": {
+"#n": 1,
+"g:connectionList": "reject TypeError: Failed to read the 'connectionList' property from 'PresentationReceiver': Illegal invocation"
+},
+"PresentationRequest": {
+"#n": 5,
+"m:getAvailability": "reject TypeError: Failed to execute 'getAvailability' on 'PresentationRequest': Illegal invocation",
+"m:reconnect": "reject TypeError: Failed to execute 'reconnect' on 'PresentationRequest': Illegal invocation",
+"m:start": "reject TypeError: Failed to execute 'start' on 'PresentationRequest': Illegal invocation"
+},
+"PressureObserver": {
+"#n": 4,
+"m:observe": "reject TypeError: Failed to execute 'observe' on 'PressureObserver': Illegal invocation"
+},
+"PressureRecord": {
+"#n": 4
+},
+"ProcessingInstruction": {
+"#n": 9
+},
+"Profiler": {
+"#n": 3,
+"m:stop": "reject TypeError: Failed to execute 'stop' on 'Profiler': Illegal invocation"
+},
+"ProgressEvent": {
+"#n": 3
+},
+"PromiseRejectionEvent": {
+"#n": 2
+},
+"ProtectedAudience": {
+"#n": 1
+},
+"PublicKeyCredential": {
+"#n": 5
+},
+"PushManager": {
+"#n": 3,
+"m:getSubscription": "reject TypeError: Failed to execute 'getSubscription' on 'PushManager': Illegal invocation",
+"m:permissionState": "reject TypeError: Failed to execute 'permissionState' on 'PushManager': Illegal invocation",
+"m:subscribe": "reject TypeError: Failed to execute 'subscribe' on 'PushManager': Illegal invocation"
+},
+"PushSubscription": {
+"#n": 6,
+"m:unsubscribe": "reject TypeError: Failed to execute 'unsubscribe' on 'PushSubscription': Illegal invocation"
+},
+"PushSubscriptionOptions": {
+"#n": 2
+},
+"QuotaExceededError": {
+"#n": 2
+},
+"RTCCertificate": {
+"#n": 2
+},
+"RTCDTMFSender": {
+"#n": 5
+},
+"RTCDTMFToneChangeEvent": {
+"#n": 1
+},
+"RTCDataChannel": {
+"#n": 28
+},
+"RTCDataChannelEvent": {
+"#n": 1
+},
+"RTCDtlsTransport": {
+"#n": 7
+},
+"RTCEncodedAudioFrame": {
+"#n": 5
+},
+"RTCEncodedVideoFrame": {
+"#n": 6
+},
+"RTCError": {
+"#n": 6
+},
+"RTCErrorEvent": {
+"#n": 1
+},
+"RTCIceCandidate": {
+"#n": 17
+},
+"RTCIceTransport": {
+"#n": 14
+},
+"RTCPeerConnection": {
+"#n": 56,
+"m:addIceCandidate": "reject TypeError: Failed to execute 'addIceCandidate' on 'RTCPeerConnection': Illegal invocation",
+"m:createAnswer": "reject TypeError: Failed to execute 'createAnswer' on 'RTCPeerConnection': Illegal invocation",
+"m:createOffer": "reject TypeError: Failed to execute 'createOffer' on 'RTCPeerConnection': Illegal invocation",
+"m:getStats": "reject TypeError: Failed to execute 'getStats' on 'RTCPeerConnection': Illegal invocation",
+"m:setLocalDescription": "reject TypeError: Failed to execute 'setLocalDescription' on 'RTCPeerConnection': Illegal invocation",
+"m:setRemoteDescription": "reject TypeError: Failed to execute 'setRemoteDescription' on 'RTCPeerConnection': 1 argument required, but only 0 present."
+},
+"RTCPeerConnectionIceErrorEvent": {
+"#n": 6
+},
+"RTCPeerConnectionIceEvent": {
+"#n": 1
+},
+"RTCRtpReceiver": {
+"#n": 14,
+"m:getStats": "reject TypeError: Failed to execute 'getStats' on 'RTCRtpReceiver': Illegal invocation"
+},
+"RTCRtpScriptTransform": {
+"#n": 0
+},
+"RTCRtpSender": {
+"#n": 12,
+"m:getStats": "reject TypeError: Failed to execute 'getStats' on 'RTCRtpSender': Illegal invocation",
+"m:replaceTrack": "reject TypeError: Failed to execute 'replaceTrack' on 'RTCRtpSender': Illegal invocation",
+"m:setParameters": "reject TypeError: Failed to execute 'setParameters' on 'RTCRtpSender': Illegal invocation"
+},
+"RTCRtpTransceiver": {
+"#n": 12
+},
+"RTCSctpTransport": {
+"#n": 6
+},
+"RTCSessionDescription": {
+"#n": 5
+},
+"RTCStatsReport": {
+"#n": 7
+},
+"RTCTrackEvent": {
+"#n": 4
+},
+"RadioNodeList": {
+"#n": 2
+},
+"Range": {
+"#n": 26
+},
+"ReadableByteStreamController": {
+"#n": 5
+},
+"ReadableStream": {
+"#n": 7,
+"m:cancel": "reject TypeError: Failed to execute 'cancel' on 'ReadableStream': Illegal invocation",
+"m:pipeTo": "reject TypeError: Failed to execute 'pipeTo' on 'ReadableStream': Illegal invocation"
+},
+"ReadableStreamBYOBReader": {
+"#n": 4,
+"g:closed": "reject TypeError: Failed to read the 'closed' property from 'ReadableStreamBYOBReader': Illegal invocation",
+"m:cancel": "reject TypeError: Failed to execute 'cancel' on 'ReadableStreamBYOBReader': Illegal invocation",
+"m:read": "reject TypeError: Failed to execute 'read' on 'ReadableStreamBYOBReader': Illegal invocation"
+},
+"ReadableStreamBYOBRequest": {
+"#n": 3
+},
+"ReadableStreamDefaultController": {
+"#n": 4
+},
+"ReadableStreamDefaultReader": {
+"#n": 4,
+"g:closed": "reject TypeError: Failed to read the 'closed' property from 'ReadableStreamDefaultReader': Illegal invocation",
+"m:cancel": "reject TypeError: Failed to execute 'cancel' on 'ReadableStreamDefaultReader': Illegal invocation",
+"m:read": "reject TypeError: Failed to execute 'read' on 'ReadableStreamDefaultReader': Illegal invocation"
+},
+"RelativeOrientationSensor": {
+"#n": 0
+},
+"RemotePlayback": {
+"#n": 10,
+"m:cancelWatchAvailability": "reject TypeError: Failed to execute 'cancelWatchAvailability' on 'RemotePlayback': Illegal invocation",
+"m:prompt": "reject TypeError: Failed to execute 'prompt' on 'RemotePlayback': Illegal invocation",
+"m:watchAvailability": "reject TypeError: Failed to execute 'watchAvailability' on 'RemotePlayback': Illegal invocation"
+},
+"ReportBody": {
+"#n": 1
+},
+"ReportingObserver": {
+"#n": 3
+},
+"Request": {
+"#n": 27,
+"m:arrayBuffer": "reject TypeError: Failed to execute 'arrayBuffer' on 'Request': Illegal invocation",
+"m:blob": "reject TypeError: Failed to execute 'blob' on 'Request': Illegal invocation",
+"m:bytes": "reject TypeError: Failed to execute 'bytes' on 'Request': Illegal invocation",
+"m:formData": "reject TypeError: Failed to execute 'formData' on 'Request': Illegal invocation",
+"m:json": "reject TypeError: Failed to execute 'json' on 'Request': Illegal invocation",
+"m:text": "reject TypeError: Failed to execute 'text' on 'Request': Illegal invocation"
+},
+"ResizeObserver": {
+"#n": 3
+},
+"ResizeObserverEntry": {
+"#n": 5
+},
+"ResizeObserverSize": {
+"#n": 2
+},
+"Response": {
+"#n": 17,
+"m:arrayBuffer": "reject TypeError: Failed to execute 'arrayBuffer' on 'Response': Illegal invocation",
+"m:blob": "reject TypeError: Failed to execute 'blob' on 'Response': Illegal invocation",
+"m:bytes": "reject TypeError: Failed to execute 'bytes' on 'Response': Illegal invocation",
+"m:formData": "reject TypeError: Failed to execute 'formData' on 'Response': Illegal invocation",
+"m:json": "reject TypeError: Failed to execute 'json' on 'Response': Illegal invocation",
+"m:text": "reject TypeError: Failed to execute 'text' on 'Response': Illegal invocation"
+},
+"RestrictionTarget": {
+"#n": 0
+},
+"SVGAElement": {
+"#n": 18
+},
+"SVGAngle": {
+"#n": 9
+},
+"SVGAnimateElement": {
+"#n": 0
+},
+"SVGAnimateMotionElement": {
+"#n": 0
+},
+"SVGAnimateTransformElement": {
+"#n": 0
+},
+"SVGAnimatedAngle": {
+"#n": 2
+},
+"SVGAnimatedBoolean": {
+"#n": 3
+},
+"SVGAnimatedEnumeration": {
+"#n": 3
+},
+"SVGAnimatedInteger": {
+"#n": 3
+},
+"SVGAnimatedLength": {
+"#n": 2
+},
+"SVGAnimatedLengthList": {
+"#n": 2
+},
+"SVGAnimatedNumber": {
+"#n": 3
+},
+"SVGAnimatedNumberList": {
+"#n": 2
+},
+"SVGAnimatedPreserveAspectRatio": {
+"#n": 2
+},
+"SVGAnimatedRect": {
+"#n": 2
+},
+"SVGAnimatedString": {
+"#n": 3
+},
+"SVGAnimatedTransformList": {
+"#n": 2
+},
+"SVGAnimationElement": {
+"#n": 16
+},
+"SVGCircleElement": {
+"#n": 3
+},
+"SVGClipPathElement": {
+"#n": 2
+},
+"SVGComponentTransferFunctionElement": {
+"#n": 7
+},
+"SVGDefsElement": {
+"#n": 0
+},
+"SVGDescElement": {
+"#n": 0
+},
+"SVGElement": {
+"#n": 223,
+"g:onmouseenter": "no throw",
+"g:onmouseleave": "no throw",
+"s:onmouseenter": "no throw",
+"s:onmouseleave": "no throw"
+},
+"SVGEllipseElement": {
+"#n": 4
+},
+"SVGFEBlendElement": {
+"#n": 8
+},
+"SVGFEColorMatrixElement": {
+"#n": 8
+},
+"SVGFEComponentTransferElement": {
+"#n": 6
+},
+"SVGFECompositeElement": {
+"#n": 12
+},
+"SVGFEConvolveMatrixElement": {
+"#n": 17
+},
+"SVGFEDiffuseLightingElement": {
+"#n": 10
+},
+"SVGFEDisplacementMapElement": {
+"#n": 10
+},
+"SVGFEDistantLightElement": {
+"#n": 2
+},
+"SVGFEDropShadowElement": {
+"#n": 11
+},
+"SVGFEFloodElement": {
+"#n": 5
+},
+"SVGFEFuncAElement": {
+"#n": 0
+},
+"SVGFEFuncBElement": {
+"#n": 0
+},
+"SVGFEFuncGElement": {
+"#n": 0
+},
+"SVGFEFuncRElement": {
+"#n": 0
+},
+"SVGFEGaussianBlurElement": {
+"#n": 9
+},
+"SVGFEImageElement": {
+"#n": 7
+},
+"SVGFEMergeElement": {
+"#n": 5
+},
+"SVGFEMergeNodeElement": {
+"#n": 1
+},
+"SVGFEMorphologyElement": {
+"#n": 9
+},
+"SVGFEOffsetElement": {
+"#n": 8
+},
+"SVGFEPointLightElement": {
+"#n": 3
+},
+"SVGFESpecularLightingElement": {
+"#n": 11
+},
+"SVGFESpotLightElement": {
+"#n": 8
+},
+"SVGFETileElement": {
+"#n": 6
+},
+"SVGFETurbulenceElement": {
+"#n": 11
+},
+"SVGFilterElement": {
+"#n": 7
+},
+"SVGForeignObjectElement": {
+"#n": 4
+},
+"SVGGElement": {
+"#n": 0
+},
+"SVGGeometryElement": {
+"#n": 5
+},
+"SVGGradientElement": {
+"#n": 4
+},
+"SVGGraphicsElement": {
+"#n": 8
+},
+"SVGImageElement": {
+"#n": 11,
+"m:decode": "reject TypeError: Failed to execute 'decode' on 'SVGImageElement': Illegal invocation"
+},
+"SVGLength": {
+"#n": 9
+},
+"SVGLengthList": {
+"#n": 9
+},
+"SVGLineElement": {
+"#n": 4
+},
+"SVGLinearGradientElement": {
+"#n": 4
+},
+"SVGMPathElement": {
+"#n": 1
+},
+"SVGMarkerElement": {
+"#n": 11
+},
+"SVGMaskElement": {
+"#n": 8
+},
+"SVGMatrix": {
+"#n": 23
+},
+"SVGMetadataElement": {
+"#n": 0
+},
+"SVGNumber": {
+"#n": 2
+},
+"SVGNumberList": {
+"#n": 9
+},
+"SVGPathElement": {
+"#n": 0
+},
+"SVGPatternElement": {
+"#n": 12
+},
+"SVGPoint": {
+"#n": 5
+},
+"SVGPointList": {
+"#n": 9
+},
+"SVGPolygonElement": {
+"#n": 2
+},
+"SVGPolylineElement": {
+"#n": 2
+},
+"SVGPreserveAspectRatio": {
+"#n": 4
+},
+"SVGRadialGradientElement": {
+"#n": 6
+},
+"SVGRect": {
+"#n": 8
+},
+"SVGRectElement": {
+"#n": 6
+},
+"SVGSVGElement": {
+"#n": 34
+},
+"SVGScriptElement": {
+"#n": 5
+},
+"SVGSetElement": {
+"#n": 0
+},
+"SVGStopElement": {
+"#n": 1
+},
+"SVGStringList": {
+"#n": 9
+},
+"SVGStyleElement": {
+"#n": 9
+},
+"SVGSwitchElement": {
+"#n": 0
+},
+"SVGSymbolElement": {
+"#n": 2
+},
+"SVGTSpanElement": {
+"#n": 0
+},
+"SVGTextContentElement": {
+"#n": 11
+},
+"SVGTextElement": {
+"#n": 0
+},
+"SVGTextPathElement": {
+"#n": 4
+},
+"SVGTextPositioningElement": {
+"#n": 5
+},
+"SVGTitleElement": {
+"#n": 0
+},
+"SVGTransform": {
+"#n": 9
+},
+"SVGTransformList": {
+"#n": 11
+},
+"SVGUnitTypes": {
+"#n": 0
+},
+"SVGUseElement": {
+"#n": 5
+},
+"SVGViewElement": {
+"#n": 4
+},
+"Sanitizer": {
+"#n": 11
+},
+"Scheduler": {
+"#n": 2,
+"m:postTask": "reject TypeError: Failed to execute 'postTask' on 'Scheduler': Illegal invocation",
+"m:yield": "reject TypeError: Failed to execute 'yield' on 'Scheduler': Illegal invocation"
+},
+"Scheduling": {
+"#n": 1
+},
+"Screen": {
+"#n": 12
+},
+"ScreenDetailed": {
+"#n": 6
+},
+"ScreenDetails": {
+"#n": 6
+},
+"ScreenOrientation": {
+"#n": 6,
+"m:lock": "reject TypeError: Failed to execute 'lock' on 'ScreenOrientation': Illegal invocation"
+},
+"ScriptProcessorNode": {
+"#n": 3
+},
+"ScrollTimeline": {
+"#n": 2
+},
+"SecurityPolicyViolationEvent": {
+"#n": 12
+},
+"Selection": {
+"#n": 29
+},
+"Sensor": {
+"#n": 11
+},
+"SensorErrorEvent": {
+"#n": 1
+},
+"Serial": {
+"#n": 6,
+"m:getPorts": "reject TypeError: Failed to execute 'getPorts' on 'Serial': Illegal invocation",
+"m:requestPort": "reject TypeError: Failed to execute 'requestPort' on 'Serial': Illegal invocation"
+},
+"SerialPort": {
+"#n": 13,
+"m:close": "reject TypeError: Failed to execute 'close' on 'SerialPort': Illegal invocation",
+"m:forget": "reject TypeError: Failed to execute 'forget' on 'SerialPort': Illegal invocation",
+"m:getSignals": "reject TypeError: Failed to execute 'getSignals' on 'SerialPort': Illegal invocation",
+"m:open": "reject TypeError: Failed to execute 'open' on 'SerialPort': Illegal invocation",
+"m:setSignals": "reject TypeError: Failed to execute 'setSignals' on 'SerialPort': Illegal invocation"
+},
+"ServiceWorker": {
+"#n": 7
+},
+"ServiceWorkerContainer": {
+"#n": 12,
+"g:ready": "reject TypeError: Failed to read the 'ready' property from 'ServiceWorkerContainer': Illegal invocation",
+"m:getRegistration": "reject TypeError: Failed to execute 'getRegistration' on 'ServiceWorkerContainer': Illegal invocation",
+"m:getRegistrations": "reject TypeError: Failed to execute 'getRegistrations' on 'ServiceWorkerContainer': Illegal invocation",
+"m:register": "reject TypeError: Failed to execute 'register' on 'ServiceWorkerContainer': Illegal invocation"
+},
+"ServiceWorkerRegistration": {
+"#n": 18,
+"m:getNotifications": "reject TypeError: Failed to execute 'getNotifications' on 'ServiceWorkerRegistration': Illegal invocation",
+"m:showNotification": "reject TypeError: Failed to execute 'showNotification' on 'ServiceWorkerRegistration': Illegal invocation",
+"m:unregister": "reject TypeError: Failed to execute 'unregister' on 'ServiceWorkerRegistration': Illegal invocation",
+"m:update": "reject TypeError: Failed to execute 'update' on 'ServiceWorkerRegistration': Illegal invocation"
+},
+"ShadowRoot": {
+"#n": 28
+},
+"SharedWorker": {
+"#n": 3
+},
+"SnapEvent": {
+"#n": 2
+},
+"SourceBuffer": {
+"#n": 24
+},
+"SourceBufferList": {
+"#n": 5
+},
+"SpeechGrammar": {
+"#n": 4
+},
+"SpeechGrammarList": {
+"#n": 4
+},
+"SpeechRecognition": {
+"#n": 43
+},
+"SpeechRecognitionErrorEvent": {
+"#n": 2
+},
+"SpeechRecognitionEvent": {
+"#n": 2
+},
+"SpeechRecognitionPhrase": {
+"#n": 2
+},
+"SpeechSynthesis": {
+"#n": 10
+},
+"SpeechSynthesisErrorEvent": {
+"#n": 1
+},
+"SpeechSynthesisEvent": {
+"#n": 5
+},
+"SpeechSynthesisUtterance": {
+"#n": 26
+},
+"SpeechSynthesisVoice": {
+"#n": 5
+},
+"StaticRange": {
+"#n": 0
+},
+"StereoPannerNode": {
+"#n": 1
+},
+"Storage": {
+"#n": 6
+},
+"StorageBucket": {
+"#n": 9,
+"m:estimate": "reject TypeError: Failed to execute 'estimate' on 'StorageBucket': Illegal invocation",
+"m:expires": "reject TypeError: Failed to execute 'expires' on 'StorageBucket': Illegal invocation",
+"m:getDirectory": "reject TypeError: Failed to execute 'getDirectory' on 'StorageBucket': Illegal invocation",
+"m:persist": "reject TypeError: Failed to execute 'persist' on 'StorageBucket': Illegal invocation",
+"m:persisted": "reject TypeError: Failed to execute 'persisted' on 'StorageBucket': Illegal invocation",
+"m:setExpires": "reject TypeError: Failed to execute 'setExpires' on 'StorageBucket': Illegal invocation"
+},
+"StorageBucketManager": {
+"#n": 3,
+"m:delete": "reject TypeError: Failed to execute 'delete' on 'StorageBucketManager': Illegal invocation",
+"m:keys": "reject TypeError: Failed to execute 'keys' on 'StorageBucketManager': Illegal invocation",
+"m:open": "reject TypeError: Failed to execute 'open' on 'StorageBucketManager': Illegal invocation"
+},
+"StorageEvent": {
+"#n": 6
+},
+"StorageManager": {
+"#n": 4,
+"m:estimate": "reject TypeError: Failed to execute 'estimate' on 'StorageManager': Illegal invocation",
+"m:getDirectory": "reject TypeError: Failed to execute 'getDirectory' on 'StorageManager': Illegal invocation",
+"m:persist": "reject TypeError: Failed to execute 'persist' on 'StorageManager': Illegal invocation",
+"m:persisted": "reject TypeError: Failed to execute 'persisted' on 'StorageManager': Illegal invocation"
+},
+"StylePropertyMap": {
+"#n": 4
+},
+"StylePropertyMapReadOnly": {
+"#n": 8
+},
+"StyleSheet": {
+"#n": 9
+},
+"StyleSheetList": {
+"#n": 2
+},
+"SubmitEvent": {
+"#n": 1
+},
+"Subscriber": {
+"#n": 6
+},
+"SubtleCrypto": {
+"#n": 17,
+"m:decapsulateBits": "reject TypeError: Failed to execute 'decapsulateBits' on 'SubtleCrypto': Illegal invocation",
+"m:decapsulateKey": "reject TypeError: Failed to execute 'decapsulateKey' on 'SubtleCrypto': Illegal invocation",
+"m:decrypt": "reject TypeError: Failed to execute 'decrypt' on 'SubtleCrypto': Illegal invocation",
+"m:deriveBits": "reject TypeError: Failed to execute 'deriveBits' on 'SubtleCrypto': Illegal invocation",
+"m:deriveKey": "reject TypeError: Failed to execute 'deriveKey' on 'SubtleCrypto': Illegal invocation",
+"m:digest": "reject TypeError: Failed to execute 'digest' on 'SubtleCrypto': Illegal invocation",
+"m:encapsulateBits": "reject TypeError: Failed to execute 'encapsulateBits' on 'SubtleCrypto': Illegal invocation",
+"m:encapsulateKey": "reject TypeError: Failed to execute 'encapsulateKey' on 'SubtleCrypto': Illegal invocation",
+"m:encrypt": "reject TypeError: Failed to execute 'encrypt' on 'SubtleCrypto': Illegal invocation",
+"m:exportKey": "reject TypeError: Failed to execute 'exportKey' on 'SubtleCrypto': Illegal invocation",
+"m:generateKey": "reject TypeError: Failed to execute 'generateKey' on 'SubtleCrypto': Illegal invocation",
+"m:getPublicKey": "reject TypeError: Failed to execute 'getPublicKey' on 'SubtleCrypto': Illegal invocation",
+"m:importKey": "reject TypeError: Failed to execute 'importKey' on 'SubtleCrypto': Illegal invocation",
+"m:sign": "reject TypeError: Failed to execute 'sign' on 'SubtleCrypto': Illegal invocation",
+"m:unwrapKey": "reject TypeError: Failed to execute 'unwrapKey' on 'SubtleCrypto': Illegal invocation",
+"m:verify": "reject TypeError: Failed to execute 'verify' on 'SubtleCrypto': Illegal invocation",
+"m:wrapKey": "reject TypeError: Failed to execute 'wrapKey' on 'SubtleCrypto': Illegal invocation"
+},
+"Summarizer": {
+"#n": 12,
+"m:measureInputUsage": "reject TypeError: Failed to execute 'measureInputUsage' on 'Summarizer': Illegal invocation",
+"m:summarize": "reject TypeError: Failed to execute 'summarize' on 'Summarizer': Illegal invocation"
+},
+"SyncManager": {
+"#n": 2,
+"m:getTags": "reject TypeError: Failed to execute 'getTags' on 'SyncManager': Illegal invocation",
+"m:register": "reject TypeError: Failed to execute 'register' on 'SyncManager': Illegal invocation"
+},
+"TaskAttributionTiming": {
+"#n": 5
+},
+"TaskController": {
+"#n": 1
+},
+"TaskPriorityChangeEvent": {
+"#n": 1
+},
+"TaskSignal": {
+"#n": 3
+},
+"Text": {
+"#n": 3
+},
+"TextDecoder": {
+"#n": 4
+},
+"TextDecoderStream": {
+"#n": 5
+},
+"TextEncoder": {
+"#n": 3
+},
+"TextEncoderStream": {
+"#n": 3
+},
+"TextEvent": {
+"#n": 2
+},
+"TextFormat": {
+"#n": 4
+},
+"TextFormatUpdateEvent": {
+"#n": 1
+},
+"TextMetrics": {
+"#n": 10
+},
+"TextTrack": {
+"#n": 12
+},
+"TextTrackCue": {
+"#n": 13
+},
+"TextTrackCueList": {
+"#n": 2
+},
+"TextTrackList": {
+"#n": 8
+},
+"TextUpdateEvent": {
+"#n": 5
+},
+"TimeRanges": {
+"#n": 3
+},
+"TimelineTrigger": {
+"#n": 1
+},
+"TimelineTriggerRange": {
+"#n": 5
+},
+"TimelineTriggerRangeList": {
+"#n": 6,
+"m:entries": "no throw",
+"m:forEach": "throw TypeError: undefined is not a function",
+"m:keys": "no throw",
+"m:values": "no throw"
+},
+"ToggleEvent": {
+"#n": 3
+},
+"Touch": {
+"#n": 12
+},
+"TouchEvent": {
+"#n": 7
+},
+"TouchList": {
+"#n": 2
+},
+"TrackEvent": {
+"#n": 1
+},
+"TransformStream": {
+"#n": 2
+},
+"TransformStreamDefaultController": {
+"#n": 4
+},
+"TransitionEvent": {
+"#n": 5
+},
+"Translator": {
+"#n": 7,
+"m:measureInputUsage": "reject TypeError: Failed to execute 'measureInputUsage' on 'Translator': Illegal invocation",
+"m:translate": "reject TypeError: Failed to execute 'translate' on 'Translator': Illegal invocation"
+},
+"TreeWalker": {
+"#n": 12
+},
+"TrustedHTML": {
+"#n": 2
+},
+"TrustedScript": {
+"#n": 2
+},
+"TrustedScriptURL": {
+"#n": 2
+},
+"TrustedTypePolicy": {
+"#n": 4
+},
+"TrustedTypePolicyFactory": {
+"#n": 10
+},
+"UIEvent": {
+"#n": 6
+},
+"URL": {
+"#n": 24
+},
+"URLPattern": {
+"#n": 11
+},
+"URLSearchParams": {
+"#n": 13
+},
+"USB": {
+"#n": 6,
+"m:getDevices": "reject TypeError: Failed to execute 'getDevices' on 'USB': Illegal invocation",
+"m:requestDevice": "reject TypeError: Failed to execute 'requestDevice' on 'USB': Illegal invocation"
+},
+"USBAlternateInterface": {
+"#n": 6
+},
+"USBConfiguration": {
+"#n": 3
+},
+"USBConnectionEvent": {
+"#n": 1
+},
+"USBDevice": {
+"#n": 32,
+"m:claimInterface": "reject TypeError: Failed to execute 'claimInterface' on 'USBDevice': Illegal invocation",
+"m:clearHalt": "reject TypeError: Failed to execute 'clearHalt' on 'USBDevice': Illegal invocation",
+"m:close": "reject TypeError: Failed to execute 'close' on 'USBDevice': Illegal invocation",
+"m:controlTransferIn": "reject TypeError: Failed to execute 'controlTransferIn' on 'USBDevice': Illegal invocation",
+"m:controlTransferOut": "reject TypeError: Failed to execute 'controlTransferOut' on 'USBDevice': Illegal invocation",
+"m:forget": "reject TypeError: Failed to execute 'forget' on 'USBDevice': Illegal invocation",
+"m:isochronousTransferIn": "reject TypeError: Failed to execute 'isochronousTransferIn' on 'USBDevice': Illegal invocation",
+"m:isochronousTransferOut": "reject TypeError: Failed to execute 'isochronousTransferOut' on 'USBDevice': Illegal invocation",
+"m:open": "reject TypeError: Failed to execute 'open' on 'USBDevice': Illegal invocation",
+"m:releaseInterface": "reject TypeError: Failed to execute 'releaseInterface' on 'USBDevice': Illegal invocation",
+"m:reset": "reject TypeError: Failed to execute 'reset' on 'USBDevice': Illegal invocation",
+"m:selectAlternateInterface": "reject TypeError: Failed to execute 'selectAlternateInterface' on 'USBDevice': Illegal invocation",
+"m:selectConfiguration": "reject TypeError: Failed to execute 'selectConfiguration' on 'USBDevice': Illegal invocation",
+"m:transferIn": "reject TypeError: Failed to execute 'transferIn' on 'USBDevice': Illegal invocation",
+"m:transferOut": "reject TypeError: Failed to execute 'transferOut' on 'USBDevice': Illegal invocation"
+},
+"USBEndpoint": {
+"#n": 4
+},
+"USBInTransferResult": {
+"#n": 2
+},
+"USBInterface": {
+"#n": 4
+},
+"USBIsochronousInTransferPacket": {
+"#n": 2
+},
+"USBIsochronousInTransferResult": {
+"#n": 2
+},
+"USBIsochronousOutTransferPacket": {
+"#n": 2
+},
+"USBIsochronousOutTransferResult": {
+"#n": 1
+},
+"USBOutTransferResult": {
+"#n": 2
+},
+"UserActivation": {
+"#n": 2
+},
+"VTTCue": {
+"#n": 15
+},
+"ValidityState": {
+"#n": 11
+},
+"VideoColorSpace": {
+"#n": 5
+},
+"VideoDecoder": {
+"#n": 9,
+"m:flush": "reject TypeError: Failed to execute 'flush' on 'VideoDecoder': Illegal invocation"
+},
+"VideoEncoder": {
+"#n": 9,
+"m:flush": "reject TypeError: Failed to execute 'flush' on 'VideoEncoder': Illegal invocation"
+},
+"VideoFrame": {
+"#n": 17,
+"m:copyTo": "reject TypeError: Failed to execute 'copyTo' on 'VideoFrame': Illegal invocation"
+},
+"VideoPlaybackQuality": {
+"#n": 4
+},
+"ViewTimeline": {
+"#n": 3
+},
+"ViewTransition": {
+"#n": 7,
+"g:finished": "reject TypeError: Failed to read the 'finished' property from 'ViewTransition': Illegal invocation",
+"g:ready": "reject TypeError: Failed to read the 'ready' property from 'ViewTransition': Illegal invocation",
+"g:updateCallbackDone": "reject TypeError: Failed to read the 'updateCallbackDone' property from 'ViewTransition': Illegal invocation"
+},
+"ViewTransitionTypeSet": {
+"#n": 9
+},
+"Viewport": {
+"#n": 1
+},
+"VirtualKeyboard": {
+"#n": 7
+},
+"VirtualKeyboardGeometryChangeEvent": {
+"#n": 0
+},
+"VisibilityStateEntry": {
+"#n": 0
+},
+"VisualViewport": {
+"#n": 13
+},
+"W": {
+"#n": 0
+},
+"WGSLLanguageFeatures": {
+"#n": 6
+},
+"WakeLock": {
+"#n": 1,
+"m:request": "reject TypeError: Failed to execute 'request' on 'WakeLock': Illegal invocation"
+},
+"WakeLockSentinel": {
+"#n": 5,
+"m:release": "reject TypeError: Failed to execute 'release' on 'WakeLockSentinel': Illegal invocation"
+},
+"WaveShaperNode": {
+"#n": 4
+},
+"WebGL2RenderingContext": {
+"#n": 234,
+"m:makeXRCompatible": "reject TypeError: Failed to execute 'makeXRCompatible' on 'WebGL2RenderingContext': Illegal invocation"
+},
+"WebGLActiveInfo": {
+"#n": 3
+},
+"WebGLBuffer": {
+"#n": 0
+},
+"WebGLContextEvent": {
+"#n": 1
+},
+"WebGLFramebuffer": {
+"#n": 0
+},
+"WebGLObject": {
+"#n": 0
+},
+"WebGLProgram": {
+"#n": 0
+},
+"WebGLQuery": {
+"#n": 0
+},
+"WebGLRenderbuffer": {
+"#n": 0
+},
+"WebGLRenderingContext": {
+"#n": 146,
+"m:makeXRCompatible": "reject TypeError: Failed to execute 'makeXRCompatible' on 'WebGLRenderingContext': Illegal invocation"
+},
+"WebGLSampler": {
+"#n": 0
+},
+"WebGLShader": {
+"#n": 0
+},
+"WebGLShaderPrecisionFormat": {
+"#n": 3
+},
+"WebGLSync": {
+"#n": 0
+},
+"WebGLTexture": {
+"#n": 0
+},
+"WebGLTransformFeedback": {
+"#n": 0
+},
+"WebGLUniformLocation": {
+"#n": 0
+},
+"WebGLVertexArrayObject": {
+"#n": 0
+},
+"WebSocket": {
+"#n": 17
+},
+"WebSocketError": {
+"#n": 2
+},
+"WebSocketStream": {
+"#n": 4,
+"g:closed": "reject TypeError: Failed to read the 'closed' property from 'WebSocketStream': Illegal invocation",
+"g:opened": "reject TypeError: Failed to read the 'opened' property from 'WebSocketStream': Illegal invocation"
+},
+"WebTransport": {
+"#n": 9,
+"g:closed": "reject TypeError: Failed to read the 'closed' property from 'WebTransport': Illegal invocation",
+"g:ready": "reject TypeError: Failed to read the 'ready' property from 'WebTransport': Illegal invocation",
+"m:createBidirectionalStream": "reject TypeError: Failed to execute 'createBidirectionalStream' on 'WebTransport': Illegal invocation",
+"m:createUnidirectionalStream": "reject TypeError: Failed to execute 'createUnidirectionalStream' on 'WebTransport': Illegal invocation"
+},
+"WebTransportBidirectionalStream": {
+"#n": 2
+},
+"WebTransportDatagramDuplexStream": {
+"#n": 15
+},
+"WebTransportError": {
+"#n": 2
+},
+"WheelEvent": {
+"#n": 8
+},
+"Window": {
+"#n": 0
+},
+"WindowControlsOverlay": {
+"#n": 4
+},
+"WindowControlsOverlayGeometryChangeEvent": {
+"#n": 2
+},
+"Worker": {
+"#n": 6
+},
+"Worklet": {
+"#n": 1,
+"m:addModule": "reject TypeError: Failed to execute 'addModule' on 'Worklet': Illegal invocation"
+},
+"WritableStream": {
+"#n": 4,
+"m:abort": "reject TypeError: Failed to execute 'abort' on 'WritableStream': Illegal invocation",
+"m:close": "reject TypeError: Failed to execute 'close' on 'WritableStream': Illegal invocation"
+},
+"WritableStreamDefaultController": {
+"#n": 2
+},
+"WritableStreamDefaultWriter": {
+"#n": 7,
+"g:closed": "reject TypeError: Failed to read the 'closed' property from 'WritableStreamDefaultWriter': Illegal invocation",
+"g:ready": "reject TypeError: Failed to read the 'ready' property from 'WritableStreamDefaultWriter': Illegal invocation",
+"m:abort": "reject TypeError: Failed to execute 'abort' on 'WritableStreamDefaultWriter': Illegal invocation",
+"m:close": "reject TypeError: Failed to execute 'close' on 'WritableStreamDefaultWriter': Illegal invocation",
+"m:write": "reject TypeError: Failed to execute 'write' on 'WritableStreamDefaultWriter': Illegal invocation"
+},
+"XMLDocument": {
+"#n": 0
+},
+"XMLHttpRequest": {
+"#n": 25
+},
+"XMLHttpRequestEventTarget": {
+"#n": 14
+},
+"XMLHttpRequestUpload": {
+"#n": 0
+},
+"XMLSerializer": {
+"#n": 1
+},
+"XPathEvaluator": {
+"#n": 3
+},
+"XPathExpression": {
+"#n": 1
+},
+"XPathResult": {
+"#n": 9
+},
+"XRAnchor": {
+"#n": 2
+},
+"XRAnchorSet": {
+"#n": 6
+},
+"XRBoundedReferenceSpace": {
+"#n": 1
+},
+"XRCPUDepthInformation": {
+"#n": 2
+},
+"XRCamera": {
+"#n": 2
+},
+"XRCompositionLayer": {
+"#n": 10
+},
+"XRCubeLayer": {
+"#n": 6
+},
+"XRCylinderLayer": {
+"#n": 12
+},
+"XRDOMOverlayState": {
+"#n": 1
+},
+"XRDepthInformation": {
+"#n": 6
+},
+"XREquirectLayer": {
+"#n": 14
+},
+"XRFrame": {
+"#n": 13,
+"m:createAnchor": "reject TypeError: Failed to execute 'createAnchor' on 'XRFrame': Illegal invocation"
+},
+"XRHand": {
+"#n": 6
+},
+"XRHitTestResult": {
+"#n": 2,
+"m:createAnchor": "reject TypeError: Failed to execute 'createAnchor' on 'XRHitTestResult': Illegal invocation"
+},
+"XRHitTestSource": {
+"#n": 1
+},
+"XRInputSource": {
+"#n": 7
+},
+"XRInputSourceArray": {
+"#n": 5,
+"m:entries": "no throw",
+"m:forEach": "throw TypeError: undefined is not a function",
+"m:keys": "no throw",
+"m:values": "no throw"
+},
+"XRInputSourceEvent": {
+"#n": 2
+},
+"XRInputSourcesChangeEvent": {
+"#n": 3
+},
+"XRJointPose": {
+"#n": 1
+},
+"XRJointSpace": {
+"#n": 1
+},
+"XRLayer": {
+"#n": 0
+},
+"XRLayerEvent": {
+"#n": 1
+},
+"XRLightEstimate": {
+"#n": 3
+},
+"XRLightProbe": {
+"#n": 3
+},
+"XRPlane": {
+"#n": 5
+},
+"XRPlaneSet": {
+"#n": 6
+},
+"XRPose": {
+"#n": 2
+},
+"XRProjectionLayer": {
+"#n": 8
+},
+"XRQuadLayer": {
+"#n": 10
+},
+"XRRay": {
+"#n": 3
+},
+"XRReferenceSpace": {
+"#n": 3
+},
+"XRReferenceSpaceEvent": {
+"#n": 2
+},
+"XRRenderState": {
+"#n": 5
+},
+"XRRigidTransform": {
+"#n": 4
+},
+"XRSession": {
+"#n": 44,
+"m:end": "reject TypeError: Failed to execute 'end' on 'XRSession': Illegal invocation",
+"m:initiateRoomCapture": "reject TypeError: Failed to execute 'initiateRoomCapture' on 'XRSession': Illegal invocation",
+"m:requestHitTestSource": "reject TypeError: Failed to execute 'requestHitTestSource' on 'XRSession': Illegal invocation",
+"m:requestHitTestSourceForTransientInput": "reject TypeError: Failed to execute 'requestHitTestSourceForTransientInput' on 'XRSession': Illegal invocation",
+"m:requestLightProbe": "reject TypeError: Failed to execute 'requestLightProbe' on 'XRSession': Illegal invocation",
+"m:requestReferenceSpace": "reject TypeError: Failed to execute 'requestReferenceSpace' on 'XRSession': Illegal invocation"
+},
+"XRSessionEvent": {
+"#n": 1
+},
+"XRSpace": {
+"#n": 0
+},
+"XRSubImage": {
+"#n": 1
+},
+"XRSystem": {
+"#n": 4,
+"m:isSessionSupported": "reject TypeError: Failed to execute 'isSessionSupported' on 'XRSystem': Illegal invocation",
+"m:requestSession": "reject TypeError: Failed to execute 'requestSession' on 'XRSystem': Illegal invocation"
+},
+"XRTransientInputHitTestResult": {
+"#n": 2
+},
+"XRTransientInputHitTestSource": {
+"#n": 1
+},
+"XRView": {
+"#n": 8
+},
+"XRViewerPose": {
+"#n": 1
+},
+"XRViewport": {
+"#n": 4
+},
+"XRVisibilityMaskChangeEvent": {
+"#n": 5
+},
+"XRWebGLBinding": {
+"#n": 12
+},
+"XRWebGLDepthInformation": {
+"#n": 1
+},
+"XRWebGLLayer": {
+"#n": 6
+},
+"XRWebGLSubImage": {
+"#n": 10
+},
+"XSLTProcessor": {
+"#n": 8
+}
+}

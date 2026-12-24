@@ -1,0 +1,27 @@
+{
+  "title": "async arrow functions with destructured parameters that have defaults",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.parsed"
+    },
+    {
+      "js": "R.f1"
+    },
+    {
+      "js": "R.f2"
+    },
+    {
+      "js": "R.f3"
+    },
+    {
+      "js": "R.inCall"
+    },
+    {
+      "js": "R.callForm"
+    },
+    {
+      "js": "R.newlineArrow"
+    }
+  ]
+}

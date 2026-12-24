@@ -105,12 +105,11 @@ func (w *Window) swRelease() {
 	}
 }
 
-// post runs fn as a task of the realm.
+// post runs fn as a task of the realm. Any goroutine (the registry's
+// jobs): w.closed belongs to w's own goroutine, so only the task reads
+// it; hosts drop tasks posted after they stopped.
 func (o *swObjects) post(fn func()) {
 	w := o.w
-	if w.closed {
-		return
-	}
 	w.Post("dom-manipulation", func() {
 		if !w.closed {
 			fn()
@@ -383,7 +382,8 @@ func (w *Window) installSWObjectClasses(r *SWRegistry, key SWKey) {
 
 	// SyncManager (Background Sync): tags are accepted and fired once at
 	// the worker right away (the network is assumed up), as Chromium
-	// does when online.
+	// does when online, through the registration's sync queue
+	// (queueSync, sw_scope.go).
 	sc := w.DefineClass("SyncManager", "", nil, 0)
 	sc.PromiseMethod("register", 1, func(c *Call) js.Value {
 		c.Need(1)
@@ -398,7 +398,13 @@ func (w *Window) installSWObjectClasses(r *SWRegistry, key SWKey) {
 		if len(tag) > 1024 {
 			return w.RejectedPromise(TypeErr("The tag is too long."))
 		}
-		go r.fireSync(active, tag)
+		switch err := r.queueSync(ro.reg, tag); err {
+		case nil:
+		case errSyncQueueFull:
+			return w.RejectedPromise(DOMErr("QuotaExceededError", "Registration failed - too many pending sync registrations"))
+		default:
+			return w.RejectedPromise(DOMErr("InvalidStateError", "Registration failed - no active Service Worker"))
+		}
 		return w.ResolvedPromise(js.Undefined)
 	})
 	sc.PromiseMethod("getTags", 0, func(c *Call) js.Value { return w.ResolvedPromise(w.NewArray()) })

@@ -480,6 +480,9 @@ func (b *Browser) paintMenus(p *painter) {
 			if e.focusable() && (i == m.hover || i == m.focus || i == m.childAt) {
 				p.rect(r, colPopHover)
 			}
+			if e.focusable() && i == m.focus {
+				p.strokeRound(r.Inset(2, 1, 2, 1), 4, 2, colFocus)
+			}
 			x := r.Min.X + 12
 			cy := r.Min.Y + r.H()/2
 			right := r.Max.X - 12

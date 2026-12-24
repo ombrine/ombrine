@@ -119,6 +119,10 @@ var knownThirdParty = map[string]string{
 	"pdffont/agl_data.go":                    "Adobe Glyph List",
 	"pdffont/gen_agl.go":                     "Adobe Glyph List",
 	"imagecodec/internal/jpeg/idct.go":       "libjpeg",
+	"js/builtins_date.go":                    "V8",
+	"js/callprinter.go":                      "V8",
+	"media/webaudio/blink_compressor.go":     "Blink Web Audio",
+	"media/webaudio/blink_oscillator.go":     "Blink Web Audio",
 }
 
 func TestThirdPartyNoticesKnown(t *testing.T) {

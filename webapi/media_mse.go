@@ -6,9 +6,11 @@ package webapi
 
 import (
 	"math"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
+	"weak"
 
 	"browser/dom"
 	"browser/js"
@@ -76,8 +78,9 @@ func (l *sbList) items() []*sourceBuffer {
 var msURLs = struct {
 	sync.Mutex
 	m     map[string]*mediaSource
-	perWn map[*Window]int // live entries per creating window
-}{m: map[string]*mediaSource{}, perWn: map[*Window]int{}}
+	perWn map[*Window]int       // live entries per creating window
+	owner map[string]blobClient // storage identity of the URL's creator (revokeObjectURL, FF-2)
+}{m: map[string]*mediaSource{}, perWn: map[*Window]int{}, owner: map[string]blobClient{}}
 
 // MediaSource object URL table caps: per window, so that one page
 // cannot fill the table for every other tab (security review 3, M8),
@@ -86,6 +89,26 @@ const (
 	maxMSURLsPerWindow = 4096
 	maxMSURLs          = 1 << 18
 )
+
+// mseBudgets maps a page's netBudget (shared by its windows) to the
+// memory budget of its SourceBuffers (media/mse budget.go: one budget
+// for every MediaSource of the page, under a process ceiling; security
+// re-audit MR-2).
+var mseBudgets sync.Map // weak.Pointer[netBudget] -> *mse.Budget
+
+func (w *Window) mseBudget() *mse.Budget {
+	nb := w.netBudget()
+	k := weak.Make(nb)
+	if b, ok := mseBudgets.Load(k); ok {
+		return b.(*mse.Budget)
+	}
+	b, loaded := mseBudgets.LoadOrStore(k, mse.NewBudget())
+	if !loaded {
+		// the entry goes when the page's netBudget is collected
+		runtime.AddCleanup(nb, func(k weak.Pointer[netBudget]) { mseBudgets.Delete(k) }, k)
+	}
+	return b.(*mse.Budget)
+}
 
 func lookupMediaSourceURL(u string) *mediaSource {
 	msURLs.Lock()
@@ -100,6 +123,7 @@ func (w *Window) registerMediaSourceURL(ms *mediaSource) string {
 	if len(msURLs.m) < maxMSURLs && msURLs.perWn[ms.w] < maxMSURLsPerWindow {
 		msURLs.m[u] = ms
 		msURLs.perWn[ms.w]++
+		msURLs.owner[u] = w.blobClient() // network_blob.go
 	}
 	msURLs.Unlock()
 	if w.blobURLs == nil {
@@ -110,17 +134,39 @@ func (w *Window) registerMediaSourceURL(ms *mediaSource) string {
 	return u
 }
 
-// revokeMediaSourceURL drops a MediaSource object URL (revokeObjectURL,
-// window teardown).
+// revokeMediaSourceURL drops a MediaSource object URL unconditionally:
+// trusted window teardown only (revokeOwnBlobURLs). Script revocation
+// goes through revokeMediaSourceURLFor.
 func revokeMediaSourceURL(u string) {
 	msURLs.Lock()
+	revokeMediaSourceURLLocked(u)
+	msURLs.Unlock()
+}
+
+// revokeMediaSourceURLFor implements URL.revokeObjectURL for a
+// MediaSource URL: only a caller with the creator's storage identity
+// (origin, profile namespace, storage partition) revokes it; any other
+// call is ignored, as in Chromium (Firefox audit FF-2). Reports whether
+// u named a MediaSource URL the caller may revoke.
+func revokeMediaSourceURLFor(u string, c blobClient) bool {
+	msURLs.Lock()
+	defer msURLs.Unlock()
+	if msURLs.m[u] == nil || !blobClientMatches(msURLs.owner[u], c) {
+		return false
+	}
+	revokeMediaSourceURLLocked(u)
+	return true
+}
+
+// revokeMediaSourceURLLocked removes an entry. msURLs locked.
+func revokeMediaSourceURLLocked(u string) {
 	if ms := msURLs.m[u]; ms != nil {
 		delete(msURLs.m, u)
+		delete(msURLs.owner, u)
 		if msURLs.perWn[ms.w]--; msURLs.perWn[ms.w] <= 0 {
 			delete(msURLs.perWn, ms.w)
 		}
 	}
-	msURLs.Unlock()
 }
 
 func (ms *mediaSource) fire(name string) {
@@ -169,6 +215,7 @@ func (ms *mediaSource) detach() {
 		b.removed = true
 		b.updating = false
 		b.opGen++
+		b.sb.Release() // its frames go: the page budget gets them back
 	}
 	ms.buffers = nil
 	ms.fire("sourceclose")
@@ -456,6 +503,8 @@ func (w *Window) installMediaSource() {
 			c.DOMError("InvalidStateError", "Failed to execute 'appendBuffer' on 'SourceBuffer': The HTMLMediaElement.error attribute is not null.")
 		}
 		b.ms.reopen()
+		// per-SourceBuffer quota, then the page's budget (reserved
+		// until the append ran or was cancelled)
 		if err := b.sb.PrepareAppend(len(data)); err != nil {
 			c.DOMError("QuotaExceededError", "Failed to execute 'appendBuffer' on 'SourceBuffer': The SourceBuffer is full, and cannot free space to append additional buffers.")
 		}
@@ -465,11 +514,13 @@ func (w *Window) installMediaSource() {
 		gen := b.opGen
 		w.Post("media", func() {
 			if b.opGen != gen {
+				b.sb.CancelAppend(len(buf))
 				return
 			}
 			w.FireEvent(b, "updatestart", false, false)
 			w.Post("media", func() {
 				if b.opGen != gen {
+					b.sb.CancelAppend(len(buf))
 					return
 				}
 				b.runAppend(buf)
@@ -631,6 +682,7 @@ func (w *Window) installMediaSource() {
 		}
 		f, essence, codecs := support.MSEContainer(t)
 		b := &sourceBuffer{w: w, ms: ms, sb: mse.New(essence, codecs, f), mode: "segments"}
+		b.sb.SetBudget(w.mseBudget())
 		if b.sb.GenerateTimestamps() {
 			b.mode = "sequence"
 		}
@@ -688,6 +740,7 @@ func (w *Window) installMediaSource() {
 		}
 		ms.buffers = slices.Delete(ms.buffers, idx, idx+1)
 		b.removed = true
+		b.sb.Release() // its frames go: the page budget gets them back
 		l := listOf(ms, false)
 		w.Post("media", func() { w.FireEvent(l.Object().Host().(*sbList), "removesourcebuffer", false, false) })
 		return js.Undefined

@@ -377,7 +377,7 @@ func (f *fakeModel) xlCalls() int {
 // xlWaitText polls the text of element id (off the UI goroutine).
 func xlWaitText(t *testing.T, h *tabsHarness, id, want string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(uiWait)
 	got := ""
 	for time.Now().Before(deadline) {
 		if got = xlElemText(t, h, id); got == want {

@@ -212,13 +212,27 @@ func printOnUI(b *Browser, fn func()) {
 	b.postUser(func() { fn(); close(done) })
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(uiWait):
 	}
+}
+
+// waitShown waits until the print preview shows the pages of its current
+// settings: before that, Save and Enter do nothing (printSave).
+func (h *printHarness) waitShown(what string) {
+	h.t.Helper()
+	printWaitFor(h.t, what, func() bool {
+		ok := false
+		printOnUI(h.b, func() {
+			p := h.b.cur().print
+			ok = p != nil && len(p.pages) > 0 && !p.loading && p.err == nil
+		})
+		return ok
+	})
 }
 
 func printWaitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(uiWait)
 	for time.Now().Before(deadline) {
 		if ok() {
 			return
@@ -457,6 +471,7 @@ func TestPrintPreviewUI(t *testing.T) {
 	printShot(t, h.img(), "print-preview-custom.png")
 
 	// Enter saves to the downloads folder and closes the preview
+	h.waitShown("range previewed")
 	h.key("Enter", "", 0)
 	want := filepath.Join(h.dir, "Quarterly Report_ Q3_2026.pdf")
 	printWaitFor(t, "PDF saved", func() bool { _, err := os.Stat(want); return err == nil && !h.open() })
@@ -489,7 +504,7 @@ func TestPrintPreviewUI(t *testing.T) {
 	// a save error is shown and keeps the preview open
 	fake.pdfErr = errors.New("disk on fire")
 	h.key("p", "p", accelMod())
-	printWaitFor(t, "reopened", func() bool { return h.open() })
+	h.waitShown("reopened")
 	h.click(printCenter(h.ctlRect("save")))
 	printWaitFor(t, "error", func() bool {
 		printOnUI(h.b, func() {
@@ -639,6 +654,7 @@ func TestPrintToPrinter(t *testing.T) {
 	})
 	time.Sleep(50 * time.Millisecond)
 	printShot(t, h.img(), "print-printer.png")
+	h.waitShown("printer previewed")
 	h.key("Enter", "", 0)
 	select {
 	case job := <-got:

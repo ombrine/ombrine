@@ -90,9 +90,11 @@ func (w *Window) imageDataObject(h *imageDataHost) js.Value {
 	return w.rt.NewHostObject(w.classes["ImageData"].JS, h).Value()
 }
 
-// newImageData wraps a Go ImageData; its Data becomes the backing store
-// of the new Uint8ClampedArray (no copy: the caller gives it up).
-func (w *Window) newImageData(c *Call, id *canvas.ImageData) js.Value {
+// newImageDataCharged wraps a Go ImageData whose pixels were already
+// charged to ch; its Data becomes the backing store of the new
+// Uint8ClampedArray (no copy) and ch is released when Data is collected.
+func (w *Window) newImageDataCharged(id *canvas.ImageData, ch *canvasCharge) js.Value {
+	ch.attach(id.Data)
 	arr := w.rt.NewUint8ClampedArray(id.Data).Value()
 	cs := id.ColorSpace
 	if cs == "" {
@@ -186,7 +188,13 @@ func (w *Window) installImageData() {
 		if sw > canvas.MaxPixels || sh > canvas.MaxPixels || sw*sh > canvas.MaxPixels {
 			c.RangeError("Out of memory at ImageData creation.")
 		}
-		arr := w.rt.NewUint8ClampedArray(make([]byte, sw*sh*4)).Value()
+		ch, ok := w.chargeImageDataPixels(sw * sh)
+		if !ok {
+			c.RangeError("Out of memory at ImageData creation.")
+		}
+		buf := make([]byte, sw*sh*4)
+		ch.attach(buf)
+		arr := w.rt.NewUint8ClampedArray(buf).Value()
 		o.SetHost(&imageDataHost{w: int(sw), h: int(sh), data: arr, cs: cs})
 		return js.Undefined
 	}, 2)
@@ -245,10 +253,13 @@ func (w *Window) installImageData() {
 	}, func(v any) js.Value {
 		switch x := v.(type) {
 		case *imageDataClone:
-			arr, err := w.NewUint8ClampedArray(x.data)
-			if err != nil {
+			ch, ok := w.chargeImageDataPixels(max(int64(x.w)*int64(x.h), int64(len(x.data)/4)))
+			if !ok {
 				return js.Null
 			}
+			buf := bytes.Clone(x.data)
+			ch.attach(buf)
+			arr := w.rt.NewUint8ClampedArray(buf).Value()
 			return w.imageDataObject(&imageDataHost{w: x.w, h: x.h, data: arr, cs: x.cs})
 		case *imageBitmapClone:
 			// the copy is canvas memory of this window: within its budget
@@ -698,6 +709,7 @@ func (w *Window) videoImageSource(n *dom.Node) imgSrc {
 	if !ok || m.w != w || m.readyState < haveCurrentData {
 		return imgSrc{}
 	}
+	w.noteVideoPixelRead(n)
 	img, _ := w.VideoFrame(n)
 	if img == nil || img.Bounds().Empty() {
 		return imgSrc{}

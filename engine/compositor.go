@@ -65,14 +65,16 @@ import (
 //     that it is hit-tested at the offset it was aimed at.
 //
 // Smooth scrolling. As in Chromium, a mouse wheel notch the compositor
-// scrolls is animated (scrollAnim: Chromium's ease-in-out curve and
+// scrolls can be animated (scrollAnim: Chromium's ease-in-out curve and
 // inverse-delta duration, about 200 ms for a notch; notches arriving
-// during the animation retarget it, keeping its speed), unless
-// Config.NoSmoothScroll or prefers-reduced-motion. The compositor
-// goroutine presents a frame per frame interval at the animated offset
-// (whole device pixels) and the loop takes each step like any
-// compositor scroll. Small (touchpad) deltas are not animated. Wheel
-// scrolls the loop makes itself are not animated yet.
+// during the animation retarget it, keeping its speed). It is controlled
+// by the Smooth scrolling preference (off by default in a profile;
+// Page.SetSmoothScroll), ORed with Config.NoSmoothScroll and
+// prefers-reduced-motion. The compositor goroutine presents a frame per
+// frame interval at the animated offset (whole device pixels) and the
+// loop takes each step like any compositor scroll. Small (touchpad)
+// deltas are not animated. Wheel scrolls the loop makes itself are not
+// animated yet.
 //
 // The engine has no scroll snapping, scroll-driven animations or
 // scroll anchoring yet; when those land, the commit must decline (or
@@ -118,9 +120,13 @@ type compositor struct {
 	latchDS *docState
 
 	// anim: the running smooth scroll of wheel scrolls (scrollAnim);
-	// noSmooth: wheel scrolls jump (MediaPrefs.ReducedMotion)
-	anim     scrollAnim
-	noSmooth atomic.Bool
+	// smoothReduced (MediaPrefs.ReducedMotion) and smoothPrefOff
+	// (Smooth scrolling preference off) are ORed with Config.NoSmoothScroll
+	// into noSmooth (under mu).
+	anim          scrollAnim
+	smoothReduced bool
+	smoothPrefOff bool
+	noSmooth      atomic.Bool
 	// lastSY: the offset shown by the last dropped commit (without pend),
 	// where a smooth scroll that loses its commit continues from
 	lastSY struct {
@@ -151,9 +157,12 @@ type compositor struct {
 	// lastDecline: why scrollWheelLocked last declined (statistics)
 	lastDecline string
 	// compShown: prev is a compositor frame of compDS at offset compY
-	compShown bool
-	compDS    *docState // identity only
-	compY     float64
+	// (compComplete: zero missing/low/stale rows; compGen: commit gen)
+	compShown    bool
+	compComplete bool
+	compGen      uint64
+	compDS       *docState // identity only
+	compY        float64
 	// vel: velocity of the compositor's own scrolls (device px/s,
 	// positive downwards, smoothed), for the raster priorities of a
 	// fling (tiles.go flingPlan); velAcc: device px moved since velAt;
@@ -370,14 +379,17 @@ type compCommit struct {
 	bar     compBar
 	regions []compRegion
 	// lo, hi: the root offsets (CSS px) the commit's viewport layer is
-	// valid for (viewport-sticky content stays put)
+	// valid for (viewport-sticky content stays put, or moves per sticky)
 	lo, hi float64
+	sticky vlSticky
 	noFast string // non-empty: why the fast path is declined
 	// blocking: a non-passive wheel listener on the window, document,
 	// root or body: every wheel event is dispatched by the loop first,
 	// which hands the scroll back here once it is not canceled
 	// (ackedWheel)
 	blocking bool
+	// vlayers: active hardware video layers at committed offset c.sy
+	vlayers []compVideoLayer
 }
 
 // compSeg is a viewport layer segment starting at a backdrop-filter
@@ -426,7 +438,7 @@ func (cp *compositor) invalidate() {
 		cp.gen++
 		cp.stats.drops++
 	}
-	cp.compShown, cp.compDS = false, nil
+	cp.compShown, cp.compComplete, cp.compGen, cp.compDS = false, false, 0, nil
 	d := cp.drag
 	cp.drag = nil
 	cp.mu.Unlock()
@@ -588,6 +600,44 @@ const smoothMinDelta = 40
 // smoothLocked reports whether a wheel scroll by dy is animated.
 func (cp *compositor) smoothLocked(dy float64) bool {
 	return !cp.p.cfg.NoSmoothScroll && !cp.noSmooth.Load() && math.Abs(dy) >= smoothMinDelta
+}
+
+func (cp *compositor) initSmooth(cfgNoSmooth, reducedMotion, prefOff bool) {
+	cp.mu.Lock()
+	cp.smoothReduced = reducedMotion
+	cp.smoothPrefOff = prefOff
+	cp.noSmooth.Store(cfgNoSmooth || reducedMotion || prefOff)
+	cp.mu.Unlock()
+}
+
+func (cp *compositor) setReducedMotion(on bool) {
+	cp.mu.Lock()
+	cp.smoothReduced = on
+	cp.noSmooth.Store(cp.p.cfg.NoSmoothScroll || cp.smoothReduced || cp.smoothPrefOff)
+	cp.mu.Unlock()
+}
+
+func (cp *compositor) setSmoothScroll(on bool) {
+	cp.mu.Lock()
+	cp.smoothPrefOff = !on
+	cp.noSmooth.Store(cp.p.cfg.NoSmoothScroll || cp.smoothReduced || cp.smoothPrefOff)
+	cp.mu.Unlock()
+}
+
+// SetSmoothScroll turns compositor smooth wheel scrolling on or off for
+// the page (the Smooth scrolling setting). Config.NoSmoothScroll and
+// MediaPrefs.ReducedMotion still disable animation while set. It does
+// not alter prefers-reduced-motion or CSS/JS scroll-behavior.
+// Goroutine-safe.
+func (p *Page) SetSmoothScroll(on bool) {
+	p.comp.setSmoothScroll(on)
+}
+
+// SmoothScroll reports whether compositor smooth wheel scrolling is
+// currently active on the page (combining the preference,
+// MediaPrefs.ReducedMotion and Config.NoSmoothScroll).
+func (d *Doc) SmoothScroll() bool {
+	return d.ds != nil && !d.ds.p.comp.noSmooth.Load()
 }
 
 // scrollAnim is a smooth scroll of the root scroller from shown offset
@@ -1004,6 +1054,8 @@ type vlCache struct {
 	planID    uint64
 	bar       compBar
 	lo, hi    float64
+	sticky    vlSticky
+	captureY  float64 // scrollY at which vl/at were captured
 	ok, valid bool
 	seen      int // tileStats.frames of the last tiled frame it was the viewport layer of
 	// stale: a capture skipped (churn) left this one out of date; cost:
@@ -1057,6 +1109,9 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 	_, sh, _, ch := tree.ScrollInfo(nil)
 	c := &compCommit{ds: ds, w: w, h: h, dpr: dpr, sx: ds.scrollX, sy: ds.scrollY,
 		maxY: math.Max(0, sh-ch), vw: vp.W, vh: vp.H, bg: ds.canvasColor()}
+	if len(p.vlayers.comm) > 0 {
+		c.vlayers = append([]compVideoLayer(nil), p.vlayers.comm...)
+	}
 	if ds.overlaysActive() {
 		c.noFast = "overlays"
 	}
@@ -1090,7 +1145,12 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 		if same {
 			vc.tree, vc.dgen = tree, tree.DisplayGen()
 			if st := ds.wheel.sticky; len(st) > 0 {
-				vc.lo, vc.hi = ds.stickyRange(tree, st, c.maxY)
+				if sm, ok := ds.stickyModel(tree, &ds.wheel, vc.vl, vc.at, w, h, dpr, c.maxY, tc.nScroll, vc.segs, vc.captureY); ok {
+					vc.sticky, vc.lo, vc.hi = sm, 0, c.maxY
+				} else {
+					vc.sticky = vlSticky{}
+					vc.lo, vc.hi = ds.stickyRange(tree, st, c.maxY)
+				}
 			}
 		}
 		reuse := same || scrollOnly && vc.valid && !vc.stale && vc.tree == tree && vc.dgen == tree.DisplayGen() && vc.escGen == ds.elemScrollGen && vc.planID == tc.planID &&
@@ -1122,22 +1182,28 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 		default:
 			vl, at, segs, vls, bar, ok := p.captureViewportLayer(ds, tree)
 			lo, hi := 0.0, c.maxY
+			var sm vlSticky
 			if st := ds.wheel.sticky; len(st) > 0 {
-				lo, hi = ds.stickyRange(tree, st, c.maxY)
+				if m, mok := ds.stickyModel(tree, &ds.wheel, vl, at, w, h, dpr, c.maxY, tc.nScroll, segs, ds.scrollY); mok {
+					sm, lo, hi = m, 0, c.maxY
+				} else {
+					lo, hi = ds.stickyRange(tree, st, c.maxY)
+				}
 			}
 			next := time.Time{}
 			if churn {
 				next = now.Add(vlChurnGap)
 			}
 			*vc = vlCache{tree: tree, dgen: tree.DisplayGen(), escGen: ds.elemScrollGen, loadGen: ds.loadGen, sx: ds.scrollX,
-				w: w, h: h, dpr: dpr, vl: vl, at: at, segs: segs, vls: vls, planID: tc.planID, bar: bar, lo: lo, hi: hi, ok: ok, valid: true,
+				w: w, h: h, dpr: dpr, vl: vl, at: at, segs: segs, vls: vls, planID: tc.planID, bar: bar,
+				lo: lo, hi: hi, sticky: sm, captureY: ds.scrollY, ok: ok, valid: true,
 				cost: time.Since(now), next: next}
 		}
 	}
 	if c.noFast == "" {
 		vc := &p.vlLast
 		vc.seen = tc.stats.frames
-		c.vl, c.vlAt, c.segs, c.bar, c.lo, c.hi = vc.vl, vc.at, vc.segs, vc.bar, vc.lo, vc.hi
+		c.vl, c.vlAt, c.segs, c.bar, c.lo, c.hi, c.sticky = vc.vl, vc.at, vc.segs, vc.bar, vc.lo, vc.hi, vc.sticky
 		// (the layers in paint order hold over the range paintTiled
 		// planned them for: the whole scroll range, or a few viewports)
 		c.lo, c.hi = math.Max(c.lo, tc.planLo), math.Min(c.hi, tc.planHi)
@@ -1259,13 +1325,59 @@ func (p *Page) present(frame *image.RGBA) {
 		cp.prevSeq = p.paintSeq
 		return
 	}
-	cp.presentLocked(frame)
+	dirty := cp.diffLocked(frame)
+	if !dirty.Empty() && cp.p.cfg.OnFrame != nil {
+		cp.p.cfg.OnFrame(frame, dirty)
+	}
 	if ds := p.cur; ds != nil {
 		cp.lat.presented(ds, ds.scrollY, true)
 	}
 	cp.stats.noteShown(0, time.Now())
-	cp.compShown = false
+	if !dirty.Empty() {
+		cp.compShown, cp.compComplete = false, false
+	}
 	cp.prevLoop, cp.prevSeq = true, p.paintSeq
+}
+
+const (
+	skipLoopAlreadyShown = 1
+	skipLoopSuperseded   = 2
+)
+
+// trySkipLoopPresent reports whether paintTiled can skip composing into
+// p.frame and presenting from the loop:
+//   - skipLoopAlreadyShown: the compositor already presented the exact
+//     complete frame for (ds, ds.scrollY) and no visible band or viewport
+//     layer changed, so p.frame would be pixel-identical to cp.prev;
+//   - skipLoopSuperseded: the compositor already scrolled past ds.scrollY,
+//     so p.present would discard p.frame and ask the compositor to present.
+func (p *Page) trySkipLoopPresent(ds *docState, tree *layout.Tree, scrollOnly, visDirty bool) int {
+	if !scrollOnly || ds.parent != nil || len(ds.frames) > 0 || ds.overlaysActive() || len(p.tiles.sel) > 0 {
+		return 0
+	}
+	cp := &p.comp
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	c := cp.c
+	if c == nil || c.noFast != "" || c.ds != ds || c.w != p.devW || c.h != p.devH || c.dpr != p.dpr || c.sx != ds.scrollX {
+		return 0
+	}
+	if cp.pend != 0 && cp.pendDS == ds {
+		cp.stats.replaced++
+		cp.prevLoop = false
+		return skipLoopSuperseded
+	}
+	if visDirty || !cp.compShown || !cp.compComplete || cp.compDS != ds || cp.compY != ds.scrollY || cp.compGen != c.gen {
+		return 0
+	}
+	vc := &p.vlLast
+	if !vc.valid || vc.stale || !vc.ok || vc.tree != tree || vc.dgen != tree.DisplayGen() ||
+		vc.escGen != ds.elemScrollGen || vc.planID != p.tiles.planID || vc.loadGen != ds.loadGen ||
+		vc.sx != ds.scrollX || vc.w != p.devW || vc.h != p.devH || vc.dpr != p.dpr ||
+		ds.scrollY < c.lo || ds.scrollY > c.hi {
+		return 0
+	}
+	return skipLoopAlreadyShown
 }
 
 // setFrameDamage records that this rendering step changed the frame
@@ -1292,7 +1404,7 @@ func (cp *compositor) presentLocked(frame *image.RGBA) {
 // buffer (frame: no commit).
 func (cp *compositor) dropPresented() {
 	cp.mu.Lock()
-	cp.prev, cp.prevLoop, cp.compShown = nil, false, false
+	cp.prev, cp.prevLoop, cp.compShown, cp.compComplete, cp.compGen = nil, false, false, false, 0
 	if cp.using == nil { // (else the compositor goroutine is composing into it)
 		frames.put(cp.buf) // framemem.go
 	}
@@ -1323,9 +1435,13 @@ func (cp *compositor) diffLocked(f *image.RGBA) image.Rectangle {
 		return f.Rect
 	}
 	r := diffRect(cp.prev, f)
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		o := y*f.Stride + 4*r.Min.X
-		copy(cp.prev.Pix[o:o+4*r.Dx()], f.Pix[o:o+4*r.Dx()])
+	if r.Dx() == f.Rect.Dx() && f.Stride == cp.prev.Stride {
+		copy(cp.prev.Pix[r.Min.Y*f.Stride:r.Max.Y*f.Stride], f.Pix[r.Min.Y*f.Stride:r.Max.Y*f.Stride])
+	} else {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			o := y*f.Stride + 4*r.Min.X
+			copy(cp.prev.Pix[o:o+4*r.Dx()], f.Pix[o:o+4*r.Dx()])
+		}
 	}
 	cp.readDirty = cp.readDirty.Union(r)
 	return r
@@ -1385,6 +1501,12 @@ func (cp *compositor) frame() {
 		}
 		y := c.sy + cp.infl + cp.pend
 		gen := cp.gen
+		if cp.compShown && cp.compComplete && cp.compDS == c.ds && cp.compY == y && cp.compGen == gen {
+			// already presented this exact commit completely at offset y
+			cp.want = false
+			cp.mu.Unlock()
+			return
+		}
 		buf := cp.buf
 		cp.using = c
 		cp.mu.Unlock()
@@ -1429,14 +1551,20 @@ func (cp *compositor) frame() {
 			old := cp.prev
 			cp.prev, cp.buf = buf, old
 			cp.readDirty = buf.Rect
+			if len(c.vlayers) > 0 {
+				cp.p.emitVideoLayers(c.shiftedVideoLayers(y))
+			}
 			if cp.p.cfg.OnFrame != nil {
 				cp.p.cfg.OnFrame(buf, buf.Rect)
 			}
 			cp.stats.swaps++
 		} else {
+			if len(c.vlayers) > 0 {
+				cp.p.emitVideoLayers(c.shiftedVideoLayers(y))
+			}
 			cp.presentLocked(buf)
 		}
-		cp.compShown, cp.compDS, cp.compY = true, c.ds, y
+		cp.compShown, cp.compComplete, cp.compGen, cp.compDS, cp.compY = true, !missing && !stale, gen, c.ds, y
 		cp.lat.presented(c.ds, y, false)
 		cp.prevLoop = false
 		cp.mu.Unlock()
@@ -1499,13 +1627,19 @@ func (c *compCommit) composeCount(dst *image.RGBA, y float64, cnt *composeRows) 
 				continue
 			}
 		}
-		for k := 0; k < n; k++ {
-			do := (row + k) * dst.Stride
-			if b != nil {
-				bo := (docRow + k - i*tileBandDev) * b.Stride
-				copy(dst.Pix[do:do+4*w], b.Pix[bo:bo+4*w])
-			} else {
-				fillRowColor(dst.Pix[do:do+4*w], c.bg)
+		if b != nil && dst.Stride == 4*w && b.Stride == 4*w {
+			do := row * dst.Stride
+			bo := (docRow - i*tileBandDev) * b.Stride
+			copy(dst.Pix[do:do+n*dst.Stride], b.Pix[bo:bo+n*b.Stride])
+		} else {
+			for k := 0; k < n; k++ {
+				do := (row + k) * dst.Stride
+				if b != nil {
+					bo := (docRow + k - i*tileBandDev) * b.Stride
+					copy(dst.Pix[do:do+4*w], b.Pix[bo:bo+4*w])
+				} else {
+					fillRowColor(dst.Pix[do:do+4*w], c.bg)
+				}
 			}
 		}
 		if b == nil {
@@ -1527,12 +1661,28 @@ func (c *compCommit) composeCount(dst *image.RGBA, y float64, cnt *composeRows) 
 		for _, bd := range l.bds {
 			layout.ApplyBackdrop(gfx.NewCanvas(dst), bd)
 		}
+		for _, cv := range c.vlayers {
+			if cv.inViewport && cv.active && !cv.hole.Empty() {
+				clearRectRGBA(dst, cv.hole)
+			}
+		}
 		if l.img != nil {
 			compositeOver(dst, l.img, l.at)
 		}
 	}
+	for _, cv := range c.vlayers {
+		if cv.inViewport && cv.active && !cv.hole.Empty() {
+			// Punch fixed/sticky hardware video holes through scrolling
+			// content before compositing the viewport layer (controls/overlays).
+			clearRectRGBA(dst, cv.hole)
+		}
+	}
 	if c.vl != nil {
-		compositeOver(dst, c.vl, c.vlAt)
+		at := c.vlAt
+		if c.sticky.on {
+			at.Y += int(math.Round((c.sticky.vpY(y) - c.sticky.refY) * c.dpr))
+		}
+		compositeOver(dst, c.vl, at)
 	}
 	for i := range c.segs {
 		sg := &c.segs[i]
@@ -1932,9 +2082,11 @@ type wheelState struct {
 	all     bool // wheel events must all go through the loop (limits)
 	// blockAll: a blocking listener on the window, document, root or
 	// body (compCommit.blocking)
-	blockAll bool
-	sticky   []*dom.Node // viewport-sticky elements
-	anyWheel bool
+	blockAll     bool
+	sticky       []*dom.Node // viewport-sticky elements
+	hasFixed     bool        // any position:fixed, top-layer, or anchored box
+	stickyRegion bool        // a wheel region lies inside a viewport-sticky box
+	anyWheel     bool
 }
 
 // wheelRefresh bounds how long a change the cache keys do not cover can
@@ -2020,16 +2172,23 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 		b        *layout.Box
 		scroller bool // inside a nested scroll container
 		fixed    bool // inside position:fixed content
+		inSticky bool // inside a viewport-sticky box
 		block    int  // region index of the blocking-listener subtree, -1
+	}
+	if len(ds.doc.ModalDialogs()) > 0 {
+		ws.hasFixed = true
 	}
 	stack := []entry{{b: t.Root, block: -1}}
 	boxes := 0
 	// add appends a region and returns its index; fixed content gets a
 	// second region with its viewport position right after it (and keeps
 	// the document one, in case it is fixed to a transformed ancestor)
-	add := func(r geom.Rect, fixed, listener bool) int {
+	add := func(r geom.Rect, fixed, inSticky, listener bool) int {
 		if r.Empty() || !finiteRectE(r) {
 			return -1
+		}
+		if inSticky {
+			ws.stickyRegion = true
 		}
 		ws.regions = append(ws.regions, compRegion{r: r, listener: listener})
 		i := len(ws.regions) - 1
@@ -2046,17 +2205,23 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 			return
 		}
 		b, n := e.b, e.b.Node
-		scroller, fixed, block := e.scroller, e.fixed, e.block
+		scroller, fixed, inSticky, block := e.scroller, e.fixed, e.inSticky, e.block
 		if n != nil && n.Type == dom.ElementNode && b.Style != nil {
 			cs := b.Style
 			// (overflow visible both ways: never a scroll container;
 			// saves the box lookup for most elements)
 			isSC := (cs.OverflowX != css.OverflowVisible || cs.OverflowY != css.OverflowVisible) && t.IsScrollContainer(n)
+			if cs.Position == css.PositionFixed || (cs.PositionAnchor.Kind != css.PositionAnchorNormal && cs.PositionAnchor.Kind != css.PositionAnchorNone) {
+				ws.hasFixed = true
+			}
 			if cs.Position == css.PositionFixed {
 				fixed = true
 			}
-			if cs.Position == css.PositionSticky && !scroller && len(ws.sticky) < maxSticky {
-				ws.sticky = append(ws.sticky, n)
+			if cs.Position == css.PositionSticky && !scroller {
+				inSticky = true
+				if len(ws.sticky) < maxSticky {
+					ws.sticky = append(ws.sticky, n)
+				}
 			}
 			var bb geom.Rect
 			var bbOK bool
@@ -2090,18 +2255,18 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 				}
 				if blocking && block < 0 {
 					if r, ok := border(); ok {
-						block = add(r, fixed, true)
+						block = add(r, fixed, inSticky, true)
 					}
 				}
 				if _, isFrame := ds.frames[n]; isFrame {
 					if r, ok := border(); ok {
-						add(r, fixed, false)
+						add(r, fixed, inSticky, false)
 					}
 				}
 				if !isSC && n.IsHTMLElement("select") && isListBox(n) {
 					// a list box scrolls its rows on the loop (listbox.go)
 					if r, ok := border(); ok {
-						add(r, fixed, false)
+						add(r, fixed, inSticky, false)
 					}
 				}
 				if isSC {
@@ -2114,7 +2279,7 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 					containY := cs.OverscrollBehaviorY != css.OverscrollBehaviorAuto
 					if userY || containY {
 						if r, ok := border(); ok {
-							add(r, fixed, false)
+							add(r, fixed, inSticky, false)
 						}
 					}
 				}
@@ -2135,7 +2300,7 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 		}
 		for i := len(b.Kids) - 1; i >= 0; i-- {
 			if k := b.Kids[i]; k != nil {
-				stack = append(stack, entry{b: k, scroller: scroller, fixed: fixed, block: block})
+				stack = append(stack, entry{b: k, scroller: scroller, fixed: fixed, inSticky: inSticky, block: block})
 			}
 		}
 	}
@@ -2143,6 +2308,110 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 
 func shiftRect(r geom.Rect, dx, dy float64) geom.Rect {
 	return geom.Rect{Min: geom.Pt(r.Min.X+dx, r.Min.Y+dy), Max: geom.Pt(r.Max.X+dx, r.Max.Y+dy)}
+}
+
+// vlSticky models a viewport layer whose only non-scrollbar content is
+// one vertical viewport-sticky box (e.g. a sticky sidebar or sticky
+// sub-header below a top banner). Its document Y is clamp(y + stickY,
+// minDocY, maxDocY), so its viewport Y is docY(y) - y. Translating the
+// cached vl bitmap by (vpY(y) - refY)*dpr lets the compositor scroll
+// smoothly across the entire page including the unstuck-to-stuck range.
+type vlSticky struct {
+	on      bool
+	refY    float64 // vpY at captureY
+	minDocY float64 // doc Y before sticking
+	maxDocY float64 // doc Y at bottom of containing block
+	stickY  float64 // viewport Y while stuck
+}
+
+func (s vlSticky) vpY(y float64) float64 {
+	docY := y + s.stickY
+	if docY < s.minDocY {
+		docY = s.minDocY
+	}
+	if docY > s.maxDocY {
+		docY = s.maxDocY
+	}
+	return docY - y
+}
+
+// stickyModel checks whether the viewport layer vl is fully described by
+// one unclipped vertical viewport-sticky box whose motion matches
+// vlSticky over [0, maxY].
+func (ds *docState) stickyModel(t *layout.Tree, ws *wheelState, vl *image.RGBA, vlAt image.Point, w, h int, dpr, maxY float64, nScroll int, segs []compSeg, captureY float64) (vlSticky, bool) {
+	if ws == nil || ws.hasFixed || ws.stickyRegion || len(ws.sticky) != 1 || nScroll > 1 || len(segs) > 0 ||
+		vl == nil || vl.Rect.Empty() || !(maxY > 0) || dpr != math.Trunc(dpr) {
+		return vlSticky{}, false
+	}
+	// vl must not have been clipped by the top or bottom viewport edges
+	// when captured, so translating it never reveals missing pixels
+	if vlAt.Y <= 0 || vlAt.Y+vl.Rect.Dy() >= h {
+		return vlSticky{}, false
+	}
+	n := ws.sticky[0]
+	root, body := ds.doc.DocumentElement(), ds.doc.Body()
+	for p, d := n.Parent, 0; p != nil && d < 1000; p, d = p.Parent, d+1 {
+		if p.Type != dom.ElementNode || p == root || p == body {
+			continue
+		}
+		if cs := ds.res.Style(p); cs != nil &&
+			(cs.OverflowX != css.OverflowVisible || cs.OverflowY != css.OverflowVisible || cs.ClipPath.Kind != css.ShapeNone) {
+			return vlSticky{}, false
+		}
+	}
+	sx, sy := t.ScrollPosition(nil)
+	defer t.SetScroll(nil, sx, sy)
+	boxAt := func(y float64) (geom.Rect, float64, bool) {
+		t.SetScroll(nil, sx, y)
+		_, ay := t.ScrollPosition(nil)
+		r, ok := t.BorderBox(n)
+		return r, ay, ok && !r.Empty() && finiteRectE(r)
+	}
+	r0, _, ok0 := boxAt(0)
+	r1, _, ok1 := boxAt(maxY)
+	rRef, ayRef, okRef := boxAt(captureY)
+	if !ok0 || !ok1 || !okRef {
+		return vlSticky{}, false
+	}
+	minDocY, maxDocY := r0.Min.Y, r1.Min.Y
+	if maxDocY < minDocY {
+		return vlSticky{}, false
+	}
+	stickY := rRef.Min.Y - ayRef
+	if maxDocY > minDocY {
+		found := false
+		for _, cy := range [...]float64{captureY, maxY / 2, min(maxY, 100), max(0, maxY-100), 0, maxY} {
+			r, ay, ok := boxAt(cy)
+			if ok && r.Min.Y > minDocY+0.5 && r.Min.Y < maxDocY-0.5 {
+				stickY = r.Min.Y - ay
+				found = true
+				break
+			}
+		}
+		if !found {
+			return vlSticky{}, false
+		}
+	}
+	m := vlSticky{on: true, refY: rRef.Min.Y - ayRef, minDocY: minDocY, maxDocY: maxDocY, stickY: stickY}
+	clampY := func(y float64) float64 { return math.Max(0, math.Min(maxY, y)) }
+	sStart := clampY(minDocY - stickY)
+	sEnd := clampY(maxDocY - stickY)
+	probes := [...]float64{
+		0, maxY, captureY, maxY / 2,
+		sStart, clampY(sStart / 2), clampY(sStart - 1), clampY(sStart + 1),
+		sEnd, clampY((sEnd + maxY) / 2), clampY(sEnd - 1), clampY(sEnd + 1),
+		(sStart + sEnd) / 2,
+	}
+	for _, ty := range probes {
+		r, ay, ok := boxAt(ty)
+		if !ok || math.Abs(r.Min.X-rRef.Min.X) > 1e-6 || math.Abs(r.W()-rRef.W()) > 1e-6 || math.Abs(r.H()-rRef.H()) > 1e-6 {
+			return vlSticky{}, false
+		}
+		if math.Abs((r.Min.Y-ay)-m.vpY(ay)) > 1e-4 {
+			return vlSticky{}, false
+		}
+	}
+	return m, true
 }
 
 // maxSticky bounds the viewport-sticky elements a commit probes; past it

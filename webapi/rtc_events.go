@@ -301,9 +301,9 @@ func (w *Window) rtcErrValue(iface, op, defName string, err error) js.Value {
 	}
 	switch name {
 	case "TypeError":
-		return w.ErrorValue(&jsErr{js.TypeError, msg})
+		return w.ErrorValue(&jsErr{kind: js.TypeError, msg: msg})
 	case "RangeError":
-		return w.ErrorValue(&jsErr{js.RangeError, msg})
+		return w.ErrorValue(&jsErr{kind: js.RangeError, msg: msg})
 	}
 	return w.newDOMException(name, msg)
 }

@@ -8,6 +8,7 @@ import (
 
 	"browser/a11y"
 	"browser/contentblock"
+	"browser/engine"
 	"browser/gfx"
 	"browser/internal/geom"
 	"browser/internal/i18n"
@@ -31,23 +32,43 @@ func (b *Browser) contentBlocker() *contentblock.Service {
 	return s
 }
 
+// testListFetch, set by tests, gives test windows (Config.Window) the
+// profile's content blocker, downloading lists with it.
+var testListFetch contentblock.FetchFunc
+
 // setupContentBlocking installs the content blocker on the run's loader
 // before any page uses it: Config.ContentBlock, or for a real window the
 // profile's (lists in the profile, downloaded and kept up to date in the
-// background). Windows opened later share the first window's loader. The
-// returned func stops the list updates (end of the run).
+// background, from when the first-run network gate is open:
+// firstrun.go). Windows opened later share the first window's loader.
+// The returned func stops the list updates (end of the run).
 func (b *Browser) setupContentBlocking() (stop func()) {
 	stop = func() {}
+	if b.cfg.app == nil {
+		b.holdFirstRunNetwork() // firstrun.go: a new profile connects nowhere until the user acts
+		prof := b.prof
+		stop = func() { engine.FirstRunRelease(prof) } // the run's hold ends with it
+	}
+	release := stop
 	if b.cfg.app != nil || b.loader == nil || b.loader.Blocker != nil {
 		return stop
 	}
 	svc := b.cfg.ContentBlock
-	if svc == nil && b.cfg.Window == nil {
+	if svc == nil && (b.cfg.Window == nil || testListFetch != nil) {
+		fetch := testListFetch
+		if fetch == nil {
+			fetch = contentblock.HTTPFetcher(contentblock.ListLoader(b.prof))
+		}
 		var unsub func()
-		svc, unsub = contentblock.NewForProfile(b.prof, contentblock.HTTPFetcher(contentblock.ListLoader(b.prof)))
+		svc, unsub = contentblock.NewForProfile(b.prof, fetch)
 		ctx, cancel := context.WithCancel(context.Background())
-		svc.Start(ctx)
-		stop = func() { cancel(); unsub() }
+		wait := func() {}
+		if b.firstRunApplies() {
+			wait = whenNetworkConsented(b.prof, func() { svc.Start(ctx) })
+		} else {
+			svc.Start(ctx) // runs that show no welcome page never wait (-no-first-run, agents)
+		}
+		stop = func() { wait(); cancel(); unsub(); release() }
 	}
 	if svc != nil {
 		b.loader.Blocker = svc

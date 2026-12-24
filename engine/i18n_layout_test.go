@@ -44,6 +44,7 @@ func TestI18nInternalPagesLayout(t *testing.T) {
 		{"welcome", "about:welcome", nil},
 		{"version", "about:version", nil},
 		{"help", "about:help", nil},
+		{"ombrine", "about:ombrine", map[i18n.Lang]string{i18n.French: "Tambourine", i18n.Spanish: "Tamborilea"}},
 		{"passwords", "about:passwords", nil},
 	}
 	english := map[string]string{}

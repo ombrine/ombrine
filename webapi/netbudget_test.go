@@ -223,7 +223,9 @@ func TestNetReservationRetry(t *testing.T) {
 	e.Run(`var ok = 0, err = 0;
 	  for (let i = 0; i < 30; i++) fetch("/r?" + i).then(r => r.arrayBuffer()).then(b => { ok += b.byteLength === 4194304 }, () => err++);`)
 	if !e.Wait(60*time.Second, func() bool { return e.String(`String(ok + err)`) == "30" }) {
-		t.Fatalf("fetches did not settle: %s", e.String(`ok + "/" + err`))
+		held, reserved, inflight, queued, _ := e.W.NetBudgetUsageForTest()
+		t.Fatalf("fetches did not settle: %s (ok/err); held %d KiB, reserved %d KiB, in flight %d, queued %d",
+			e.String(`ok + "/" + err`), held>>10, reserved>>10, inflight, queued)
 	}
 	if got := e.String(`ok + "/" + err`); got != "30/0" {
 		t.Errorf("got %s (ok/err), want 30/0", got)

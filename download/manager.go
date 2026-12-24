@@ -3,6 +3,7 @@ package download
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"browser/netload"
+	"browser/profile"
 )
 
 // Limits.
@@ -66,9 +68,24 @@ type Config struct {
 	AskWhereToSave func() bool
 	// AskSave shows the save dialog; nil never asks.
 	AskSave func(SaveRequest)
-	// AskPermission asks whether origin may download multiple files
-	// automatically; nil refuses. reply may be called on any goroutine.
-	AskPermission func(origin string, reply func(allow bool))
+	// AskPermission asks whether origin may download files automatically
+	// (the answer is remembered); nil refuses. reply may be called on any
+	// goroutine. AskTabPermission, if set, is used instead: it also gets
+	// the tab whose page asks (Request.Tab), so that the prompt shows
+	// only while that tab is shown, and decide's user=false refuses this
+	// request without remembering anything (no window to ask in, the tab
+	// closed).
+	AskPermission    func(origin string, reply func(allow bool))
+	AskTabPermission func(tab any, origin string, decide func(allow, user bool))
+	// Permissions stores the user's per-site automatic-download
+	// decisions (sitepref.go): the profile's permission prefs, in memory
+	// for a private profile. nil keeps the answers for the session.
+	Permissions *profile.PrefStore
+	// OneFreeDownload reports whether a page may start one download per
+	// tab without a user gesture (Chromium's behaviour: the user's
+	// setting, off by default, see the package function of the same
+	// name). nil: never.
+	OneFreeDownload func() bool
 	// Store persists the list; nil (and Private) keep it in memory.
 	Store Store
 	// Private: a private profile. Nothing is persisted, and downloaded
@@ -442,11 +459,19 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 	}
 	decision := limitAllow
 	key, origin, remember := limiterKey(&req)
+	store := req.Permissions
+	if store == nil {
+		store = m.cfg.Permissions
+	}
+	if !remember {
+		store = nil // no web origin: this tab only, never kept for a site
+	}
 	if !req.UserInitiated {
 		if !remember {
 			key = m.lim.tabKey(req.Tab)
 		}
-		decision = m.lim.check(req.Tab, req.Activation, key)
+		free := m.cfg.OneFreeDownload != nil && m.cfg.OneFreeDownload()
+		decision = m.lim.check(req.Tab, req.Activation, key, AutoDownloadDecision(store, key), free)
 	}
 	if decision == limitBlock {
 		m.mu.Unlock()
@@ -466,13 +491,13 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 	j.cancel = cancel
 	j.abortReq = abort
 	if decision == limitAsk {
-		j.it.Waiting = "Waiting for permission to download multiple files"
+		j.it.Waiting = "Waiting for permission to download files automatically"
 		j.asking, j.dropAsk = true, drop
 	}
 	snap := j.snapshot()
 	m.mu.Unlock()
 	if decision == limitAsk {
-		m.askPermission(key, origin, func(ok bool) {
+		m.askPermission(req.Tab, key, origin, store, func(ok bool) {
 			m.mu.Lock()
 			if !j.asking || j.gen != gen {
 				// cancelled (or the manager closed) while asking
@@ -501,29 +526,45 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 	return nil
 }
 
-// askPermission asks once per key at a time (concurrent requests share
-// the answer); origin is the site the prompt names.
-func (m *Manager) askPermission(key, origin string, reply func(bool)) {
+// askPermission asks once per key and store at a time (concurrent
+// requests share the answer); origin is the site the prompt names. The
+// user's answer is kept in store (the profile), or for the session when
+// store is nil.
+func (m *Manager) askPermission(tab any, key, origin string, store *profile.PrefStore, reply func(bool)) {
+	waitKey := key
+	if store != nil {
+		waitKey += "\x00" + fmt.Sprintf("%p", store)
+	}
 	m.mu.Lock()
-	first := m.lim.addWaiter(key, reply)
+	first := m.lim.addWaiter(waitKey, reply)
 	m.mu.Unlock()
 	if !first {
 		return
 	}
-	answer := func(ok bool) {
+	decide := func(ok, user bool) {
+		if user && store != nil {
+			v := profile.ToggleBlock
+			if ok {
+				v = profile.ToggleAllow
+			}
+			_ = SetAutoDownloadDecision(store, key, v)
+		}
 		m.mu.Lock()
-		ws := m.lim.answer(key, ok)
+		ws := m.lim.answer(waitKey, key, ok, user && store == nil)
 		m.mu.Unlock()
 		for _, w := range ws {
 			w(ok)
 		}
 	}
-	if m.cfg.AskPermission == nil {
-		go answer(false)
-		return
-	}
 	var once sync.Once
-	m.cfg.AskPermission(origin, func(ok bool) { once.Do(func() { answer(ok) }) })
+	switch {
+	case m.cfg.AskTabPermission != nil:
+		m.cfg.AskTabPermission(tab, origin, func(ok, user bool) { once.Do(func() { decide(ok, user) }) })
+	case m.cfg.AskPermission != nil:
+		m.cfg.AskPermission(origin, func(ok bool) { once.Do(func() { decide(ok, true) }) })
+	default:
+		go decide(false, false)
+	}
 }
 
 // removeDenied drops a download the user refused (multiple downloads):

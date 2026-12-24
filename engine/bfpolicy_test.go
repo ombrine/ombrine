@@ -39,6 +39,7 @@ func TestTrimMemoryFlushesBFCache(t *testing.T) {
 
 // TestMobileBFCacheBounds: phones keep fewer documents and for less time.
 func TestMobileBFCacheBounds(t *testing.T) {
+	bfSaveState(t) // bfbudget_test.go
 	tb, lb, pc, bf, sq := tileBudget, lowBudget, paintCacheMax, bfProcBudget, scratchQuiet
 	pi, pr, pf, prf := pageImageBudget.Load(), procImageBudget.Load(), pageFontBudget.Load(), procFontBudget.Load()
 	me, mt := bfMaxEntries, bfTimeout
@@ -55,9 +56,21 @@ func TestMobileBFCacheBounds(t *testing.T) {
 	if bfMaxEntries != 6 || bfTimeout != 10*time.Minute {
 		t.Fatalf("scale 1: %d entries, %v", bfMaxEntries, bfTimeout)
 	}
+	if !bfPressureLowers || bfProcBudget != bf {
+		t.Fatalf("scale 1: budget %d (was %d), halved under pressure %v", bfProcBudget, bf, bfPressureLowers)
+	}
+	base := bfMobileBase // the rule phones were tuned with, not the desktop budget
 	scaleBudgets(1.0 / 6)
 	if bfMaxEntries != 3 || bfTimeout != 3*time.Minute {
 		t.Errorf("phone: %d entries for %v, want 3 for 3m0s", bfMaxEntries, bfTimeout)
+	}
+	if want := max(int64(float64(base)*(1.0/6)), min(base, 96<<20)); bfProcBudget != want || bfPressureLowers {
+		t.Errorf("phone: budget %d, want %d (a sixth of %d, at least 96 MiB); halved under pressure %v, want false",
+			bfProcBudget, want, base, bfPressureLowers)
+	}
+	bfNotePressure()
+	if l := bfLimitsFor(BFCacheAuto, bfProcBudget, bfMaxEntries, bfPressured()); l.bytes != bfProcBudget || l.entries != 3 {
+		t.Errorf("phone under memory pressure: limits %+v, want %d bytes and 3 entries", l, bfProcBudget)
 	}
 	s := newBFServer(t, bfPages(""))
 	tp := newWebPage(t)

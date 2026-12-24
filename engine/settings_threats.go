@@ -51,6 +51,7 @@ func renderThreatSettings(c *SettingsContext) htmltemplate.HTML {
 	now := time.Now()
 	var lists []threatListView
 	on := 0
+	held := FirstRunNetworkHeld(c.Profile) || FirstRunHeldNow()
 	for _, l := range st.Lists {
 		if l.Threat == contentblock.ThreatNone {
 			continue
@@ -63,7 +64,7 @@ func renderThreatSettings(c *SettingsContext) htmltemplate.HTML {
 		if l.Homepage != "" {
 			v.Home = safeLink(l.Homepage)
 		}
-		v.Detail, v.Status, v.Err, v.OK = threatListState(st.Storage, l, ts.Lists[l.ID], now)
+		v.Detail, v.Status, v.Err, v.OK = threatListStateHeld(st.Storage, l, ts.Lists[l.ID], now, held)
 		if l.Enabled {
 			on++
 		}
@@ -88,6 +89,10 @@ func renderThreatSettings(c *SettingsContext) htmltemplate.HTML {
 
 // threatListState describes one threat list's state.
 func threatListState(storage string, l contentblock.ListStatus, ts contentblock.ThreatListStats, now time.Time) (detail, status, errText string, ok bool) {
+	return threatListStateHeld(storage, l, ts, now, false)
+}
+
+func threatListStateHeld(storage string, l contentblock.ListStatus, ts contentblock.ThreatListStats, now time.Time, held bool) (detail, status, errText string, ok bool) {
 	var parts []string
 	if n := ts.Entries(); n > 0 {
 		parts = append(parts, i18n.T("settings.threat_protection.entries", "{n, plural, one {# entry} other {# entries}}", "n", n))
@@ -113,6 +118,8 @@ func threatListState(storage string, l contentblock.ListStatus, ts contentblock.
 	case storage == "read-only":
 		status = listStatusNotDownloaded()
 		parts = append(parts, listRegularWindows())
+	case held:
+		status = listStatusNotDownloaded()
 	default:
 		status = listStatusQueued()
 	}

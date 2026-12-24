@@ -405,7 +405,7 @@ func (w *Window) installWebAudio() {
 			if v := c.Get(o, "sampleRate"); !v.IsUndefined() {
 				rate = w.toNum(v)
 				if !(rate >= webaudio.MinSampleRate && rate <= webaudio.MaxSampleRate) {
-					c.Throw(DOMErr("NotSupportedError", "The sample rate provided is outside the range [3000, 768000]."))
+					c.Throw(DOMErr("NotSupportedError", "The hardware sample rate provided ("+w.toStr(Num(rate))+") is outside the range [3000, 768000]."))
 				}
 			}
 		} else if c.Has(0) && !c.Arg(0).IsNull() {
@@ -520,7 +520,7 @@ func (w *Window) installWebAudio() {
 		w.waCharge(waBufferBytes(ch, length), func() bool { return wc.Value() != nil })
 		w.waInitContext(c.This.Object(), ctx, true)
 		return js.Undefined
-	}, 3)
+	}, 1)
 	oac.Getter("length", func(c *Call) js.Value { return Int(ctxOf(c).ctx.Length()) })
 	oac.Handlers("complete")
 	oac.PromiseMethod("startRendering", 0, func(c *Call) js.Value {
@@ -706,7 +706,7 @@ func (w *Window) installWebAudio() {
 		if math.IsNaN(f) || math.IsInf(f, 0) {
 			c.TypeError("Failed to set the 'value' property on 'AudioParam': The provided float value is non-finite.")
 		}
-		h.ch.ctx.Do(func() { h.p.SetValue(float64(float32(f))) })
+		h.ch.ctx.Do(func() { h.p.SetValueAttribute(float64(float32(f))) })
 	})
 	ap.Getter("defaultValue", func(c *Call) js.Value { return Num(float64(float32(paramOf(c).p.Default))) })
 	ap.Getter("minValue", func(c *Call) js.Value { return Num(float64(float32(paramOf(c).p.Min))) })
@@ -1220,6 +1220,9 @@ func (w *Window) installWebAudio() {
 func (w *Window) waAllowedToStart() bool {
 	if w.mediaSt().autoplayOK {
 		return true
+	}
+	if blocksAutoplay(w.autoplayPolicy()) { // site setting (autoplay.go): a direct gesture, or a call
+		return w.captureExempt() || w.hasTransientActivation()
 	}
 	if h, ok := w.host.(StickyActivationHost); ok && h.HasStickyActivation() {
 		return true

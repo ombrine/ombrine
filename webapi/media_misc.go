@@ -367,11 +367,11 @@ func (w *Window) mediaSessionUpdate() {
 	if state == "none" || state == "" {
 		state = "paused"
 		if w.media != nil {
-			for m := range w.media.els {
+			w.media.each(func(m *mediaEl) {
 				if !m.paused {
 					state = "playing"
 				}
-			}
+			})
 		}
 	}
 	h.MediaSessionChanged(title, artist, album, state)

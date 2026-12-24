@@ -249,12 +249,29 @@ func (p *Page) flingFinish(ds *docState, tree *layout.Tree, fs flingStep, scroll
 	p.direct.valid = false // (the frame buffer was not painted)
 	p.vpc.invalidate()
 	p.commitCompositor(ds, tree, scrollOnly)
-	tc.noPresent = true
+	if scrollOnly && p.comp.shownCompleteAtCurrent(ds) {
+		tc.skipPresent = true
+	} else {
+		tc.noPresent = true
+	}
 	if c := p.comp.current(); c == nil || c.noFast != "" {
 		// the compositor cannot show it: a normal frame next
 		p.scrolled = true
 	}
 	flingNote(&tc.fling.step, time.Since(start).Seconds())
+}
+
+// shownCompleteAtCurrent reports whether the compositor has already
+// presented a complete frame (no missing, low-res, or stale rows) for ds
+// at the compositor's current offset.
+func (cp *compositor) shownCompleteAtCurrent(ds *docState) bool {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	c := cp.c
+	if c == nil || c.noFast != "" || c.ds != ds || !cp.compShown || !cp.compComplete || cp.compDS != ds {
+		return false
+	}
+	return cp.compY == c.sy+cp.infl+cp.pend
 }
 
 // current returns the commit (nil: none).

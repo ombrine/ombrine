@@ -62,6 +62,32 @@ func TestI18nPopupsFit(t *testing.T) {
 	}
 }
 
+// TestI18nSiteInfoPopupFitsOnHTTPS checks the site information popup
+// while on an https:// page (which includes the Autoplay and Browser
+// identity rows) in every language so labels are not truncated.
+func TestI18nSiteInfoPopupFitsOnHTTPS(t *testing.T) {
+	old := i18n.Current()
+	t.Cleanup(func() { i18n.SetLanguage(old) })
+	h := startTouch(t, 1280, 870, 1, false, Config{})
+	for _, l := range i18n.Languages {
+		i18n.SetLanguage(l)
+		var over []string
+		h.call(func() {
+			t0 := h.b.cur()
+			t0.url = "https://example.com/"
+			h.b.openPopup(popupSiteInfo, false)
+			if h.b.popupOpen() {
+				over = popupOverflow(h.b)
+			}
+			h.b.closePopup()
+		})
+		for _, o := range over {
+			t.Errorf("%s siteinfo(https): label clipped: %s", l, o)
+		}
+	}
+	i18n.SetLanguage(i18n.English)
+}
+
 // popupOverflow returns the rows of the open popup whose label is wider
 // than the space paintPopItem gives it (it would be elided).
 func popupOverflow(b *Browser) []string {

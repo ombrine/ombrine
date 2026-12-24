@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>style.sheet in documents without a browsing context</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<p id="p">text</p>
+<script>
+// the safe-CSS pattern of Closure-based sites: parse one rule through a
+// fresh inert document and read it back
+T("createHTMLDocument",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");d.head.appendChild(s);var sh=s.sheet;if(!sh)return null;sh.insertRule(".a { color: red }",0);return [sh instanceof CSSStyleSheet,sh.cssRules.length,sh.cssRules[0] instanceof CSSStyleRule,sh.cssRules[0].cssText,sh.ownerNode===s,sh.href]});
+T("detachedNull",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");return s.sheet});
+T("textParsed",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");s.textContent="p { color: blue } @media print { b { color: green } }";d.head.appendChild(s);return [s.sheet.cssRules.length,s.sheet.cssRules[0].selectorText]});
+T("sameObject",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");d.head.appendChild(s);return s.sheet===s.sheet});
+T("newTextNewSheet",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");s.textContent="a{}";d.head.appendChild(s);var a=s.sheet;s.textContent="a{} b{}";return [a===s.sheet,s.sheet.cssRules.length]});
+T("domParser",function(){var d=new DOMParser().parseFromString("<style>i { color: red }</style>","text/html");var s=d.querySelector("style");return [s.sheet!==null,s.sheet&&s.sheet.cssRules.length]});
+T("wrongType",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");s.type="text/plain";d.head.appendChild(s);return s.sheet});
+T("linkNull",function(){var d=document.implementation.createHTMLDocument("");var l=d.createElement("link");l.rel="stylesheet";l.href="data:text/css,a{}";d.head.appendChild(l);return l.sheet});
+T("noEffectOnPage",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");d.head.appendChild(s);s.sheet.insertRule("#p { color: rgb(255, 0, 0) }",0);return [getComputedStyle(document.getElementById("p")).color,document.styleSheets.length]});
+T("deleteRule",function(){var d=document.implementation.createHTMLDocument("");var s=d.createElement("style");s.textContent="a{} b{}";d.head.appendChild(s);s.sheet.deleteRule(0);return [s.sheet.cssRules.length,s.sheet.cssRules[0].selectorText]});
+</script>
+</body></html>

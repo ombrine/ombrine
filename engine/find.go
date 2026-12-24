@@ -121,15 +121,21 @@ type findState struct {
 // Find searches the current document for query; an empty query clears the
 // find state. Goroutine-safe (posts to the page loop). Results go to
 // Config.OnFind.
+//
+// Find and StopFind are queued with input (the find bar drives them from
+// keys and clicks): input tasks run ahead of other page tasks, so a key
+// typed right after Escape must find the focus that StopFind moved to the
+// active match, and Find and StopFind keep their order among themselves.
+// Later search steps are page tasks that drop once their search is over.
 func (p *Page) Find(query string, opts FindOptions) {
-	p.post("find", func() { p.find(query, opts) })
+	p.post("user-interaction", func() { p.find(query, opts) })
 }
 
 // StopFind ends find-in-page: highlights are removed; if selectActive, the
 // active match becomes the document selection (Chrome keeps it selected
 // when the find bar is closed with Escape).
 func (p *Page) StopFind(selectActive bool) {
-	p.post("find", func() { p.stopFind(selectActive) })
+	p.post("user-interaction", func() { p.stopFind(selectActive) })
 }
 
 func (p *Page) find(query string, o FindOptions) {

@@ -397,6 +397,10 @@ func (p *Page) a11yAction(a a11y.Action) {
 			ds.dispatch(el, dom.NewEvent("input", true, false))
 			ds.dispatch(el, dom.NewEvent("change", true, false))
 			p.dirty = true
+			return
+		}
+		if ds.pdf != nil && ds.pdf.a11ySetValue(el, a.Str) {
+			return
 		}
 	case a11y.DoSetSelection, a11y.DoSetCaret:
 		end := a.End
@@ -426,6 +430,9 @@ func (p *Page) a11yAction(a a11y.Action) {
 	case a11y.DoScrollIntoView:
 		ds.scrollIntoViewIfNeeded(el)
 	case a11y.DoIncrement, a11y.DoDecrement:
+		if ds.pdf != nil && ds.pdf.a11yStep(el, a.Kind == a11y.DoIncrement) {
+			return
+		}
 		if el.IsHTMLElement("input") && (el.InputType() == "range" || el.InputType() == "number") {
 			key := "ArrowUp"
 			if a.Kind == a11y.DoDecrement {

@@ -16,6 +16,7 @@ package webapi
 // stack, and the store bounds JS<->Wasm re-entry (Config.MaxHostDepth).
 
 import (
+	"bytes"
 	"errors"
 	"math"
 	"math/big"
@@ -35,12 +36,13 @@ type wasmState struct {
 
 	module, instance, memory, table, global, tag, exception *Class
 
-	errorCtor js.Value      // %Error%, captured at install
-	errCtors  [3]*js.Object // CompileError, LinkError, RuntimeError
-	then      js.Value      // %Promise.prototype.then%
-	jsTagObj  *js.Object    // WebAssembly.JSTag (jsTag)
-	pending   int           // bytes waiting for asynchronous compilation (compileLater)
-	refs      wasmRefCaches // GC object wrappers, uncatchable errors (wasm_refs.go)
+	errorCtor    js.Value      // %Error%, captured at install
+	errCtors     [3]*js.Object // CompileError, LinkError, RuntimeError
+	then         js.Value      // %Promise.prototype.then%
+	jsTagObj     *js.Object    // WebAssembly.JSTag (jsTag)
+	pending      int           // bytes waiting for asynchronous compilation (compileLater)
+	pendingCount int           // number of compilations in flight (compileLater)
+	refs         wasmRefCaches // GC object wrappers, uncatchable errors (wasm_refs.go)
 }
 
 const (
@@ -105,20 +107,24 @@ func (*wasmModuleClone) notForStorage() {}
 func (ws *wasmState) st() *wasm.Store {
 	if ws.store == nil {
 		rt := ws.w.rt
-		ws.store = wasm.NewStore(wasm.Config{Poll: rt.CheckInterrupt, Agent: rt.Agent()})
+		cfg := wasm.Config{Poll: rt.CheckInterrupt, Agent: rt.Agent()}
+		if lim := ws.w.opts.MemoryLimit; lim > 0 {
+			cfg.MaxStoreMemory = lim
+		}
+		ws.store = wasm.NewStore(cfg)
 	}
 	return ws.store
 }
 
-// agentCluster is the realm's agent cluster key: the site of its origin
-// (no origin-keyed agent clusters, as originAgentCluster reports).
+// agentCluster is the realm's agent cluster key (delegates to Window).
 func (ws *wasmState) agentCluster() string {
-	return ws.w.opts.StorageNamespace + "\x00" + siteKey(ws.w.effOrigin())
+	return ws.w.agentClusterKey()
 }
 
 func (w *Window) installWasm() {
 	rt := w.rt
 	ws := &wasmState{w: w}
+	w.wasm = ws
 	ws.errorCtor, _ = w.global.Get(rt, "Error")
 	if pv, _ := w.global.Get(rt, "Promise"); pv.IsObject() {
 		if proto, _ := pv.Object().Get(rt, "prototype"); proto.IsObject() {
@@ -134,12 +140,12 @@ func (w *Window) installWasm() {
 
 	ws.nsMethod("validate", 1, false, func(c *Call) js.Value {
 		c.Need(1)
-		b := ws.bytesArg(c, 0)
+		b := ws.nonSharedBufferSource(c, 0)
 		return js.Bool(wasm.Validate(b) == nil)
 	})
 	ws.nsMethod("compile", 1, true, func(c *Call) js.Value {
 		c.Need(1)
-		b := ws.bytesArg(c, 0)
+		b := ws.nonSharedBufferSource(c, 0)
 		c.Check(ws.cspCheck("WebAssembly.compile()"))
 		p, resolve, reject := rt.NewPromise()
 		ws.compileLater(b, reject, func(m *wasm.Module) {
@@ -168,7 +174,7 @@ func (w *Window) installWasm() {
 				return p.Value()
 			}
 		}
-		b := ws.bytesArg(c, 0)
+		b := ws.nonSharedBufferSource(c, 0)
 		c.Check(ws.cspCheck("WebAssembly.instantiate()"))
 		p, resolve, reject := rt.NewPromise()
 		ws.compileLater(b, reject, func(m *wasm.Module) {
@@ -233,7 +239,7 @@ func (ws *wasmState) registerMemoryClone() {
 		return &wasmMemoryClone{typ: h.mem.Type(), b: sb, cluster: ws.agentCluster()}, true
 	}, func(v any) js.Value {
 		mc, ok := v.(*wasmMemoryClone)
-		if !ok || mc.cluster != ws.agentCluster() {
+		if !ok || !ws.w.sabTransferAllowed() || mc.cluster != ws.agentCluster() {
 			return js.Undefined
 		}
 		mem, err := ws.st().NewSharedMemory(mc.typ, mc.b)
@@ -316,30 +322,49 @@ func (ws *wasmState) inEntry(fn func()) {
 // each compile()/instantiate() call copies its buffer.
 var wasmCompileSlots = make(chan struct{}, max(1, min(4, runtime.GOMAXPROCS(0)/2)))
 
-const maxPendingCompileBytes = 512 << 20
+const (
+	maxPendingCompileBytes = 512 << 20
+	maxPendingCompiles     = 64
+)
 
 // compileLater compiles b asynchronously, then runs then(m) in a task of
-// the realm (inside a JS entry); a failure rejects.
+// the realm (inside a JS entry); a failure rejects. b may alias a JS
+// ArrayBuffer and is copied only after the size and concurrency caps pass.
 func (ws *wasmState) compileLater(b []byte, reject func(js.Value), then func(*wasm.Module)) {
 	n := len(b)
 	switch {
 	case n > wasm.MaxModuleSize:
 		ws.later(func() { ws.rejectWith(reject, &wasm.CompileError{Msg: "module too large"}) })
 		return
-	case ws.pending+n > maxPendingCompileBytes:
+	case ws.pendingCount >= maxPendingCompiles || ws.pending+n > maxPendingCompileBytes:
 		ws.later(func() {
-			ws.rejectWith(reject, RangeErr("WebAssembly: too many bytes waiting for compilation"))
+			ws.rejectWith(reject, RangeErr("WebAssembly: too many compilations in progress"))
 		})
 		return
 	}
+	cp := bytes.Clone(b)
 	ws.pending += n
+	ws.pendingCount++
 	w := ws.w
+	ctx := w.ctx
 	go func() {
-		wasmCompileSlots <- struct{}{}
-		m, err := wasm.Compile(b)
+		select {
+		case wasmCompileSlots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		var m *wasm.Module
+		var err error
+		if !w.halted() {
+			m, err = wasm.Compile(cp)
+		}
 		<-wasmCompileSlots
+		if w.halted() {
+			return
+		}
 		w.Post("wasm", func() {
 			ws.pending -= n
+			ws.pendingCount--
 			ws.inEntry(func() {
 				if err != nil {
 					ws.rejectWith(reject, err)
@@ -361,14 +386,29 @@ func (ws *wasmState) rejectWith(reject func(js.Value), err error) {
 	reject(ws.w.ErrorValue(err))
 }
 
-// bytesArg copies a BufferSource argument (TypeError if it is none).
-func (ws *wasmState) bytesArg(c *Call, i int) []byte {
-	b, ok, err := ws.w.BytesOf(c.Arg(i))
-	c.Check(err)
+// nonSharedBufferSource returns the bytes of a non-shared WebIDL
+// BufferSource (aliasing the backing store; TypeError for SharedArrayBuffer
+// or views on one, per WebAssembly JS API §5.1).
+func (ws *wasmState) nonSharedBufferSource(c *Call, i int) []byte {
+	v := c.Arg(i)
+	if o := v.Object(); o != nil {
+		if o.SharedBuffer() != nil {
+			c.TypeError("Argument %d must be a buffer source (SharedArrayBuffer is not allowed)", i)
+		}
+		if vb := o.ViewedBuffer(); vb != nil && vb.SharedBuffer() != nil {
+			c.TypeError("Argument %d must be a buffer source (SharedArrayBuffer view is not allowed)", i)
+		}
+	}
+	b, ok := ws.w.bufferSource(v)
 	if !ok {
 		c.TypeError("Argument %d must be a buffer source", i)
 	}
 	return b
+}
+
+// bytesArg copies a non-shared BufferSource argument (TypeError if it is none).
+func (ws *wasmState) bytesArg(c *Call, i int) []byte {
+	return bytes.Clone(ws.nonSharedBufferSource(c, i))
 }
 
 // ---- errors ----
@@ -444,7 +484,11 @@ func (ws *wasmState) jsErr(err error) error {
 		}
 		return ws.markUncatchable(ws.newError(wasmRuntimeError, msg))
 	case *wasm.ErrInternal:
-		return rt.NewError(js.GenericError, "%s", e.Error())
+		msg := "WebAssembly internal error"
+		if ws.w.opts.Debug {
+			msg = e.Error()
+		}
+		return ws.markUncatchable(rt.NewError(js.GenericError, "%s", msg))
 	case *wasmLinkErr:
 		return ws.newError(wasmLinkError, e.msg)
 	case *jsErr:

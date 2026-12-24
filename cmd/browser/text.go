@@ -226,7 +226,7 @@ func runDump(target string, cols int, timeout time.Duration, scripting, quiet bo
 	p := engine.NewPage(engine.Config{
 		Loader: loader, Profile: dumpProfile,
 		Width: int(float64(cols) * textgrid.CellW), Height: 50 * int(textgrid.CellH), DPR: 1,
-		ScriptingEnabled: scripting, Fonts: engine.TextFonts(), TextMode: true, TextImages: *textImages,
+		ScriptingEnabled: scripting, PrefersDark: headlessPrefersDark(dumpProfile), Fonts: engine.TextFonts(), TextMode: true, TextImages: *textImages,
 		OnConsole: func(level, msg string) {
 			if !quiet {
 				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, engine.TerminalSafe(msg))

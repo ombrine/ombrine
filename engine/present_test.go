@@ -128,12 +128,18 @@ func TestPartialPresentAfterCompositorFrames(t *testing.T) {
 		})
 	}
 	tp.idle()
-	for i := 0; i < 6; i++ {
+	// at least 6 more loop frames, and on until the compositor has
+	// presented frames in between (a loaded machine may run it late)
+	deadline := time.Now().Add(testTimeout)
+	for i := 0; ; i++ {
 		time.Sleep(30 * time.Millisecond)
 		tp.do(func(d *Doc) {
 			d.ds.p.renderStep()
 			m.check(t, d.ds.p, fmt.Sprintf("still %d", i))
 		})
+		if st := compStatsOf(tp); i >= 5 && (st.frames > 0 && st.partialPresents > 0 || time.Now().After(deadline)) {
+			break
+		}
 	}
 	if st := compStatsOf(tp); st.frames == 0 || st.partialPresents == 0 {
 		t.Errorf("compositor frames %d, partial presents %d: want both", st.frames, st.partialPresents)

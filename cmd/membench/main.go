@@ -55,6 +55,7 @@ func main() {
 	trim := fs.Bool("trim", false, "run, nav: report memory pressure to the pages before closing, and sample")
 	boostMax := fs.Int64("gc-boost-max", 0, "run, nav: gctune.Config.BoostMax in MB (0: the browser's default)")
 	boostPct := fs.Int("gc-boost-percent", 0, "run, nav: gctune.Config.BoostPercent (0: default; negative: no load boost)")
+	headMax := fs.Int64("gc-headroom-max", 0, "run, nav: gctune.Config.MaxHeadroom in MB (0: the browser's default; negative: no cap)")
 	hidLayout := fs.Duration("hidden-layout", 0, "run: hidden tabs give their layout back after this long (0: never, as the browser, which waits for memory pressure: -trim)")
 	behind := fs.Bool("behind", false, "run: open an empty tab in front before measuring (every page hidden)")
 	show := fs.Bool("show", false, "run: at the end show every hidden tab again and time its first frame")
@@ -108,7 +109,7 @@ func main() {
 		runtime.MemProfileRate = *rate
 		if !*nogctune {
 			// as cmd/browser does, unless a variant of the policy is measured
-			gctune.Start(gctune.Config{BoostMax: *boostMax << 20, BoostPercent: *boostPct})
+			gctune.Start(gctune.Config{BoostMax: *boostMax << 20, BoostPercent: *boostPct, MaxHeadroom: *headMax << 20})
 		}
 		err = membench.Run(ctx, c)
 	case "report":

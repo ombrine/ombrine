@@ -60,8 +60,9 @@ func TestFrameDownloadCookieContext(t *testing.T) {
 	start := func() *testPage {
 		dir := t.TempDir()
 		dm := download.NewManager(download.Config{Loader: prof.NewLoader(), Dir: func() string { return dir },
-			MarkFromWeb: func(string, string, string) error { return nil },
-			Space:       func(string) (int64, bool) { return 1 << 40, true }})
+			MarkFromWeb:     func(string, string, string) error { return nil },
+			Space:           func(string) (int64, bool) { return 1 << 40, true },
+			OneFreeDownload: func() bool { return true }}) // Chromium's limit (the frame's own download)
 		t.Cleanup(dm.Close)
 		return newWebPage(t, withProfile(prof), func(c *Config) { c.Downloads = dm })
 	}

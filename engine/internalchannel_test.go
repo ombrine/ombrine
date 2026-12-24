@@ -127,7 +127,9 @@ func pastInputDelay(d *Doc) {
 	if d.ds.ipage == nil {
 		return
 	}
-	if past := time.Now().Add(-time.Second); d.ds.shownAt.After(past) {
+	// (zero: no rendering step has shown it yet, which a loaded machine
+	// may run after this task)
+	if past := time.Now().Add(-time.Second); d.ds.shownAt.IsZero() || d.ds.shownAt.After(past) {
 		d.ds.shownAt = past
 	}
 	d.ds.ipage.shiftAt = time.Time{}
@@ -381,6 +383,7 @@ func TestInternalChannelSecurity(t *testing.T) {
 	// guarded button right after it appeared: ignored
 	tp.load("about:history?host=a.example")
 	ipAct(tp, formWith("op", "confirmhost"), nil, "op=confirmhost")
+	tp.waitFor("the delete dialog", func(d *Doc) bool { return findForm(d, formWith("op", "delhost")) != nil })
 	tp.do(func(d *Doc) {
 		form := findForm(d, formWith("op", "delhost"))
 		var btn *dom.Node
@@ -389,15 +392,21 @@ func TestInternalChannelSecurity(t *testing.T) {
 				btn = el
 			}
 		}
+		if d.ds.ipage == nil || d.ds.ipage.guardAt.IsZero() {
+			t.Error("the update that inserted the guarded button set no guard time")
+			return
+		}
 		d.ds.shownAt = time.Now().Add(-time.Minute)
-		d.ds.notifyActivation() // within the input delay of the dialog
+		// within the input delay of the dialog (as if it had just been
+		// inserted: a loaded machine may run this task later than that)
+		d.ds.ipage.guardAt = time.Now()
+		d.ds.notifyActivation()
 		d.ds.submitForm(form, btn, false)
 	})
 	tp.idle()
 	if h.Len() != 1 {
 		t.Fatal("guarded button acted within its input delay")
 	}
-	time.Sleep(interstitialInputDelay + 50*time.Millisecond)
 	tp.do(func(d *Doc) {
 		form := findForm(d, formWith("op", "delhost"))
 		var btn *dom.Node
@@ -406,6 +415,8 @@ func TestInternalChannelSecurity(t *testing.T) {
 				btn = el
 			}
 		}
+		// after the delay
+		d.ds.ipage.guardAt = time.Now().Add(-interstitialInputDelay - 50*time.Millisecond)
 		d.ds.notifyActivation()
 		d.ds.submitForm(form, btn, false)
 	})
@@ -540,7 +551,9 @@ func TestHistoryActionsInPlace(t *testing.T) {
 	target := rowKey(base.Local().Format("2006-01-02"), "https://r.example/10")
 	clickWhere(tp, named("button", "rm", target))
 	sy := scrollY(tp)
-	_, aboveY, _, _ := nodeBox(tp, func(n *dom.Node) bool { return n.GetAttr("id") == rowID(rowKey(base.Local().Format("2006-01-02"), "https://r.example/11")) }, false)
+	_, aboveY, _, _ := nodeBox(tp, func(n *dom.Node) bool {
+		return n.GetAttr("id") == rowID(rowKey(base.Local().Format("2006-01-02"), "https://r.example/11"))
+	}, false)
 	if countVisits(h, "https://r.example/10") != 0 || h.Len() != 59 {
 		t.Fatalf("row not removed (%d visits)", h.Len())
 	}
@@ -558,7 +571,9 @@ func TestHistoryActionsInPlace(t *testing.T) {
 	if got := scrollY(tp); got != sy {
 		t.Fatalf("scroll moved %v -> %v", sy, got)
 	}
-	_, y2, _, _ := nodeBox(tp, func(n *dom.Node) bool { return n.GetAttr("id") == rowID(rowKey(base.Local().Format("2006-01-02"), "https://r.example/11")) }, false)
+	_, y2, _, _ := nodeBox(tp, func(n *dom.Node) bool {
+		return n.GetAttr("id") == rowID(rowKey(base.Local().Format("2006-01-02"), "https://r.example/11"))
+	}, false)
 	if y2 != aboveY {
 		t.Fatalf("row above moved %v -> %v", aboveY, y2)
 	}

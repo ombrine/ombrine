@@ -14,10 +14,10 @@ package webapi
 // waDecodeConcurrency at a time in the process.
 
 import (
-	"runtime"
 	"sync"
 	"weak"
 
+	"browser/internal/gctune"
 	"browser/media/webaudio"
 )
 
@@ -105,7 +105,9 @@ func (w *Window) waFits(n int64) bool {
 	if ok {
 		return true
 	}
-	runtime.GC()
+	if ran, _ := gctune.ForceGC(); !ran {
+		return false
+	}
 	waBudgetMu.Lock()
 	defer waBudgetMu.Unlock()
 	waPruneLocked()

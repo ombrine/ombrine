@@ -274,6 +274,12 @@ func (s *tabCaptureSource) grab() {
 	if s.isEnded() || s.busy {
 		return
 	}
+	if len(p.vlayers.comm) > 0 {
+		// hardware video layers are holes in p.frame: repaint, and
+		// updateVideoLayers puts the videos back in software while the
+		// tab is captured (videolayer.go)
+		p.invalidate()
+	}
 	fr := p.frame
 	if p.hidden || fr == nil {
 		s.setMuted(true)

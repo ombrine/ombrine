@@ -153,10 +153,15 @@ func (p *Page) dropFrameBuffers() {
 	p.vpc.invalidate()
 	p.vpc.frame = nil
 	p.direct.valid = false
-	frames.put(p.frame)
+	if !p.exitClose.Load() {
+		frames.put(p.frame)
+	}
 	p.frame = nil
 	p.barStrips = [3]*image.RGBA{}
 	p.vlLast = vlCache{}
+	for _, d := range p.allDocs() {
+		d.tree.DropPaintMemos() // band scan and view item memos (layout)
+	}
 }
 
 // ReadFrame calls fn with the frame last handed to Config.OnFrame and

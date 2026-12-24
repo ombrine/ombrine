@@ -65,6 +65,11 @@ type tabStrip struct {
 
 	lastCheck time.Time     // last memory-saver check
 	blink     time.Duration // caret blink phase of the tab overlays
+
+	// checkEvery, discardAfter (tests): this window's memory-saver check
+	// interval and idle time, when > 0 (per window, so a browser left
+	// running by another test does not see them)
+	checkEvery, discardAfter time.Duration
 }
 
 // pressState is a mouse press on the tab strip that may turn into a drag.

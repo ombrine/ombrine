@@ -33,6 +33,23 @@ func writeFileAtomic(path string, data []byte) error {
 // fsyncs (the rename stays atomic, but the new contents may be lost in a
 // crash: for data that can be fetched again, such as cache entries).
 func writeFileAtomicOpt(path string, data []byte, sync bool) error {
+	if err := writeFileAtomicFile(path, data, sync); err != nil {
+		return err
+	}
+	if sync {
+		syncDir(filepath.Dir(path))
+	}
+	return nil
+}
+
+// writeFileAtomicNoDirSync writes data atomically with a file fsync before
+// rename, leaving the directory fsync to the caller (for batching many files
+// in one directory with a single syncDir call).
+func writeFileAtomicNoDirSync(path string, data []byte) error {
+	return writeFileAtomicFile(path, data, true)
+}
+
+func writeFileAtomicFile(path string, data []byte, sync bool) error {
 	dir := filepath.Dir(path)
 	var rnd [8]byte
 	rand.Read(rnd[:])
@@ -55,14 +72,14 @@ func writeFileAtomicOpt(path string, data []byte, sync bool) error {
 		os.Remove(tmp)
 		return err
 	}
-	if !sync {
-		return nil
-	}
+	return nil
+}
+
+func syncDir(dir string) {
 	if d, err := os.Open(dir); err == nil {
-		d.Sync() // best effort: persist the rename
+		d.Sync() // best effort: persist the rename(s)
 		d.Close()
 	}
-	return nil
 }
 
 // readFileLimited reads a state file, refusing files larger than limit.

@@ -332,6 +332,9 @@ func (b *Browser) toolbarTooltip(name string) string {
 		}
 		return i18n.T("toolbar_layout.menu_tip", "Customize and control {name} (Alt+F)", "name", brand.Name)
 	case "siteinfo":
+		if b.tabSecurityKind(t) == siteSecureUserCA { // siteinfo.go
+			return i18n.T("siteinfo.secure_user_ca", "Secure connection, verified by a certificate you added")
+		}
 		return i18n.T("toolbar_layout.siteinfo_tip", "View site information")
 	}
 	return ""

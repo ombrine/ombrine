@@ -155,7 +155,7 @@ func (w *Window) installImageDecoder() {
 			if len(b) > wcImageMaxBytes {
 				c.RangeError("%sThe image data is too large.", ctorPfx)
 			}
-			h.data = append([]byte{}, b...)
+			h.data = w.chunkAlloc(c, b, ctorPfx) // charged (webcodecs_data.go)
 			h.complete = true
 		}
 		wcDetach(transfer)
@@ -163,7 +163,20 @@ func (w *Window) installImageDecoder() {
 		o.SetHost(h)
 		h.completedP, h.completedRes, h.completedRej = w.NewPromise()
 		h.readyP, h.readyRes, h.readyRej = w.NewPromise()
-		h.tracksObj = w.rt.NewHostObject(w.classes["ImageTrackList"].JS, &imageTrackListHost{d: h})
+		h.tracksObj = w.NewList(w.classes["ImageTrackList"], &imageTrackListHost{d: h}, &ListHooks{
+			Length: func() int {
+				if h.track != nil && h.trackObj != nil {
+					return 1
+				}
+				return 0
+			},
+			Item: func(i int) js.Value {
+				if i == 0 && h.track != nil && h.trackObj != nil {
+					return h.trackObj.Value()
+				}
+				return js.Undefined
+			},
+		})
 		if h.format == "" {
 			// unsupported type: closed with NotSupportedError
 			w.Post("webcodecs", func() { h.fail(DOMErr("NotSupportedError", "The provided image type ("+typ+") is not supported.")) })
@@ -394,8 +407,8 @@ func (h *imageDecoderHost) fail(err error) {
 // markHandled marks a rejected promise as handled (script may never read
 // it; an unhandled rejection would be reported).
 func markHandled(w *Window, p *js.Object) {
-	if then, _ := p.Get(w.rt, "then"); then.IsCallable() {
-		w.rt.Call(then, p.Value(), js.Undefined, w.Func("", 1, func(c *Call) js.Value { return js.Undefined }).Value())
+	if w.promiseThen.IsCallable() {
+		w.rt.Call(w.promiseThen, p.Value(), js.Undefined, w.Func("", 1, func(c *Call) js.Value { return js.Undefined }).Value())
 	}
 }
 

@@ -383,6 +383,8 @@ func (p *Page) touchStart(e platform.TouchEvent, tp platform.TouchPoint) {
 		t.ack.Prevented = true
 	} else if !t.compatOff && d.current() && p.rangeTouchStart(pt) {
 		t.ack.Allow &= TouchZoom // the drag moves the thumb (rangeinput.go)
+	} else if !t.compatOff && d.current() && d.pdf != nil && d.pdf.startSidebarTouchDrag(pt) {
+		t.ack.Allow = 0 // the drag resizes the PDF sidebar (pdfview.go)
 	}
 }
 
@@ -421,6 +423,9 @@ func (p *Page) touchMove(e platform.TouchEvent) {
 			p.firePtr(pt, "pointermove", target, e.Mods, -1, 1)
 		}
 		p.rangeTouchMove(pt) // rangeinput.go
+		if pt.ds.current() && pt.ds.pdf != nil {
+			pt.ds.pdf.moveSidebarTouchDrag(pt) // pdfview.go
+		}
 	}
 	// one touchmove per target
 	for len(moved) > 0 {
@@ -459,6 +464,9 @@ func (p *Page) touchEnd(e platform.TouchEvent, tp platform.TouchPoint) {
 	}
 	t.remove(pt)
 	p.rangeTouchEnd(pt) // rangeinput.go
+	if pt.ds.current() && pt.ds.pdf != nil {
+		pt.ds.pdf.endSidebarTouchDrag(pt, true) // pdfview.go
+	}
 	if pt.ds.current() && p.fireTouch(pt, "touchend", []*touchPt{pt}, e.Mods, !t.panning) {
 		t.seqPrevented = true
 		t.ack.Prevented = true
@@ -471,6 +479,11 @@ func (p *Page) touchCancel(e platform.TouchEvent) {
 	t.pts = nil
 	t.seqPrevented = true
 	p.rangeTouchEnd(nil) // rangeinput.go
+	for _, d := range p.allDocs() {
+		if d.pdf != nil {
+			d.pdf.endSidebarTouchDrag(nil, false) // pdfview.go
+		}
+	}
 	for _, pt := range pts {
 		if !pt.ptrGone && pt.ds.current() {
 			p.ptrCancel(pt, e.Mods)

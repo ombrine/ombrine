@@ -6,6 +6,7 @@ import (
 	"browser/internal/geom"
 	"browser/internal/i18n"
 	"browser/platform"
+	"browser/profile"
 )
 
 // The bookmark editor: the bubble under the star ("Bookmark added" /
@@ -31,7 +32,7 @@ type bmEditor struct {
 	name     textField
 	url      textField
 	folder   int64
-	focus    int // 0 name, 1 url
+	focus    int // index into controls()
 	rect     geom.Rect
 	hover    string
 	press    string
@@ -86,6 +87,8 @@ func (b *Browser) openEditor(id int64, added, dialog bool) {
 	if b.addrFocus {
 		b.blurAddress()
 	}
+	b.acc.kfocus = ""
+	b.dirtyCh = true
 	e := &bmEditor{id: id, added: added, dialog: dialog, isFolder: x.Folder, folder: x.Parent, tab: b.cur()}
 	e.name.max, e.url.max = 1024, 8192
 	e.name.set(x.Title)
@@ -159,11 +162,32 @@ func (e *bmEditor) fieldLabels() []string {
 	return []string{i18n.T("bmedit.name", "Name"), i18n.T("bmedit.url", "URL"), i18n.T("bmedit.folder", "Folder")}
 }
 
+func (e *bmEditor) leftRemoves() bool { return e.added || !e.dialog }
+
 func (e *bmEditor) leftLabel() string {
-	if e.added || !e.dialog {
+	if e.leftRemoves() {
 		return i18n.T("common.remove", "Remove")
 	}
 	return i18n.T("common.cancel", "Cancel")
+}
+
+// bookmarkFolderDisplayName localizes the built-in root folders while keeping
+// user-created folder titles verbatim.
+func bookmarkFolderDisplayName(id int64, title string) string {
+	switch id {
+	case profile.BarFolderID:
+		return i18n.T("bmedit.bar", "Bookmarks bar")
+	case profile.OtherFolderID:
+		return i18n.T("bookmarkbar.other", "Other bookmarks")
+	}
+	return title
+}
+
+// isModifierKey reports whether key is a standalone modifier keydown.
+// Overlays that close on unhandled browser shortcuts must ignore bare
+// modifiers so Ctrl+A/C/V/X still reach their text fields.
+func isModifierKey(key string) bool {
+	return key == "Control" || key == "Meta" || key == "Shift" || key == "Alt"
 }
 
 func (e *bmEditor) rightLabel() string {
@@ -232,6 +256,38 @@ func (b *Browser) saveEditor(e *bmEditor) {
 	}
 }
 
+func (e *bmEditor) controls() []string {
+	out := []string{"name"}
+	if e.dialog && !e.isFolder {
+		out = append(out, "url")
+	}
+	if !e.isFolder || e.dialog {
+		out = append(out, "folder")
+	}
+	return append(out, "left", "right")
+}
+
+func (e *bmEditor) curFocus() string {
+	cs := e.controls()
+	if e.focus < 0 || e.focus >= len(cs) {
+		return cs[0]
+	}
+	return cs[e.focus]
+}
+
+func (b *Browser) activateEditorLeft(e *bmEditor) {
+	if e.leftRemoves() {
+		b.fx.edit = nil
+		if bm := b.bookmarks(); bm != nil {
+			bm.Remove(e.id)
+		}
+		b.dirtyCh = true
+		b.fxDirty()
+		return
+	}
+	b.closeEditor(false)
+}
+
 // editKey handles keys while the editor is open (it takes them all,
 // except browser shortcuts that close it first).
 func (b *Browser) editKey(ev platform.KeyEvent) bool {
@@ -240,27 +296,52 @@ func (b *Browser) editKey(ev platform.KeyEvent) bool {
 		return true
 	}
 	b.fxDirty()
-	switch ev.Key {
-	case "Escape":
+	cf := e.curFocus()
+	switch {
+	case ev.Key == "Escape":
 		b.closeEditor(!e.dialog)
 		return true
-	case "Enter":
-		b.closeEditor(true)
+	case ev.Key == "Tab" && !accelMods(ev.Mods) && !ev.Mods.Alt() && !ev.Mods.Meta():
+		cs := e.controls()
+		d := 1
+		if ev.Mods.Shift() {
+			d = -1
+		}
+		e.focus = (e.focus + d + len(cs)) % len(cs)
 		return true
-	case "Tab":
-		if e.dialog && !e.isFolder {
-			e.focus = 1 - e.focus
+	case ev.Key == "Enter":
+		switch cf {
+		case "folder":
+			_, _, fr := e.rows()
+			b.openFolderPicker(e, fr)
+		case "left":
+			b.activateEditorLeft(e)
+		default:
+			b.closeEditor(true)
+		}
+		return true
+	case (ev.Key == " " || ev.Code == "Space") && !accelMods(ev.Mods) && !ev.Mods.Alt() && cf != "name" && cf != "url":
+		switch cf {
+		case "folder":
+			_, _, fr := e.rows()
+			b.openFolderPicker(e, fr)
+		case "left":
+			b.activateEditorLeft(e)
+		case "right":
+			b.closeEditor(true)
 		}
 		return true
 	}
-	f := &e.name
-	if e.focus == 1 {
-		f = &e.url
+	if cf == "name" || cf == "url" {
+		f := &e.name
+		if cf == "url" {
+			f = &e.url
+		}
+		if used, _ := f.key(ev, b.clip); used {
+			return true
+		}
 	}
-	if used, _ := f.key(ev, b.clip); used {
-		return true
-	}
-	if accelMods(ev.Mods) {
+	if accelMods(ev.Mods) && !isModifierKey(ev.Key) {
 		b.closeEditor(true)
 		return false // the shortcut runs
 	}
@@ -321,6 +402,7 @@ func (b *Browser) editMouse(ev platform.MouseEvent) bool {
 				f.anchor = f.caret
 			}
 		case "folder":
+			e.focus = indexOf(e.controls(), "folder")
 			b.openFolderPicker(e, fr)
 		}
 		b.fxDirty()
@@ -341,16 +423,7 @@ func (b *Browser) editMouse(ev platform.MouseEvent) bool {
 		}
 		switch hit {
 		case "left":
-			if e.leftLabel() == "Remove" {
-				b.fx.edit = nil
-				if bm := b.bookmarks(); bm != nil {
-					bm.Remove(e.id)
-				}
-				b.dirtyCh = true
-				b.fxDirty()
-			} else {
-				b.closeEditor(false)
-			}
+			b.activateEditorLeft(e)
 		case "right":
 			b.closeEditor(true)
 		}
@@ -370,7 +443,7 @@ func (b *Browser) openFolderPicker(e *bmEditor, row geom.Rect) {
 		if e.isFolder && b.isAncestor(e.id, f.ID) {
 			continue // not into itself
 		}
-		label := strings.Repeat("    ", min(f.Depth, 8)) + f.Title
+		label := strings.Repeat("    ", min(f.Depth, 8)) + bookmarkFolderDisplayName(f.ID, f.Title)
 		entries = append(entries, menuEntry{label: label, glyph: glyphFolder, bold: f.ID == e.folder, act: func() {
 			e.folder = f.ID
 			b.fxDirty()
@@ -412,23 +485,29 @@ func (b *Browser) paintBookmarkEditor(p *painter) {
 		f.paint(p, r.Inset(8, 2, 8, 2), focused, "")
 	}
 	labels := e.fieldLabels()
+	cf := e.curFocus()
+	menuClosed := b.fx.menu == nil
 	label(labels[0], nr)
-	field(&e.name, nr, e.focus == 0 && b.fx.menu == nil)
+	field(&e.name, nr, cf == "name" && menuClosed)
 	if !ur.Empty() {
 		label(labels[1], ur)
-		field(&e.url, ur, e.focus == 1 && b.fx.menu == nil)
+		field(&e.url, ur, cf == "url" && menuClosed)
 	}
 	if !fr.Empty() {
 		label(labels[2], fr)
 		p.round(fr, 4, colField)
-		p.strokeRound(fr.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+		if cf == "folder" && menuClosed {
+			p.strokeRound(fr.Inset(1, 1, 1, 1), 4, 2, colFocus)
+		} else {
+			p.strokeRound(fr.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+		}
 		if e.hover == "folder" {
 			p.round(fr, 4, colHover)
 		}
 		name := i18n.T("bmedit.bar", "Bookmarks bar")
 		if bm := b.bookmarks(); bm != nil {
 			if f, ok := bm.Get(e.folder); ok {
-				name = f.Title
+				name = bookmarkFolderDisplayName(f.ID, f.Title)
 			}
 		}
 		b.paintIcon(p, nil, glyphFolder, fr.Min.X+8, fr.Min.Y+(fr.H()-16)/2)
@@ -443,11 +522,17 @@ func (b *Browser) paintBookmarkEditor(p *painter) {
 	if e.hover == "left" {
 		p.round(lb, 15, colHover)
 	}
+	if cf == "left" && menuClosed {
+		p.strokeRound(lb.Inset(-2, -2, -2, -2), 17, 2, colFocus)
+	}
 	lw := p.measure(e.leftLabel())
 	p.text(e.leftLabel(), lb.Min.X+max(0, (lb.W()-lw)/2), p.baseline(lb.Min.Y, lb.H()), lb.W(), colFocus)
 	p.round(rb, 15, colFocus)
 	if e.hover == "right" {
 		p.round(rb, 15, colHover)
+	}
+	if cf == "right" && menuClosed {
+		p.strokeRound(rb.Inset(-2, -2, -2, -2), 17, 2, colFocus)
 	}
 	rw := p.measure(e.rightLabel())
 	p.text(e.rightLabel(), rb.Min.X+max(0, (rb.W()-rw)/2), p.baseline(rb.Min.Y, rb.H()), rb.W(), colOnAccent)

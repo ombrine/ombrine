@@ -1,0 +1,7 @@
+{
+  "title": "A wrapper of Element.prototype.getAttribute (or script src) that calls a clean iframe's member on this realm's element runs the platform implementation and does not recurse",
+  "source": "original (found on a consent manager script that overflowed the stack)",
+  "probes": [
+    {"js": "R"}
+  ]
+}

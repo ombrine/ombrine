@@ -278,9 +278,7 @@ func (w *Window) installRTCStatsReport() {
 				}
 			}
 			arr := w.rt.NewArray(vals...)
-			fn, err := arr.Get(w.rt, "values")
-			c.Check(err)
-			return c.Call(fn, arr.Value())
+			return c.Call(w.arrayValues.Value(), arr.Value())
 		}
 	}
 	cl.Method("keys", 0, iter(0))

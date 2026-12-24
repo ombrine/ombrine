@@ -767,6 +767,9 @@ func (w *Window) newDOMException(name, msg string) js.Value {
 	} else {
 		o = w.rt.NewHostObject(w.classes["DOMException"].JS, &dom.DOMException{Name: name, Message: msg})
 	}
+	// A DOMException the platform throws carries an own "stack" (Blink
+	// attaches one); one made by script with new DOMException() has none.
+	w.rt.CaptureStackTrace(o)
 	return o.Value()
 }
 
@@ -912,6 +915,9 @@ func (w *Window) installCore() {
 		if cb.IsNullish() {
 			return js.Undefined
 		}
+		if w.scr != nil && w.scriptletBlockAEL(t, typ, cb) {
+			return js.Undefined
+		}
 		l.Callback = cb.Object()
 		l.Owner = w
 		if signal != nil && signal.Aborted {
@@ -947,8 +953,11 @@ func (w *Window) installCore() {
 		if !ok {
 			c.TypeError("parameter 1 is not of type 'Event'.")
 		}
-		if ev.Dispatching() || !ev.Initialized() {
-			c.DOMError("InvalidStateError", "The event is already being dispatched or was not initialized.")
+		if !ev.Initialized() {
+			c.DOMError("InvalidStateError", "The event provided is uninitialized.")
+		}
+		if ev.Dispatching() {
+			c.DOMError("InvalidStateError", "The event is already being dispatched.")
 		}
 		ev.IsTrusted = false
 		return Bool(dom.DispatchTo(t, ev, w.invoke))
@@ -1097,7 +1106,9 @@ func (w *Window) installEventClasses() {
 			// all members of the class chain
 			for cc := ec; ; {
 				for _, m := range cc.members {
+					old := c.enterMember(cc.name+"Init", m.name)
 					w.initMember(c, e, d, m, dict)
+					c.member = old
 				}
 				p := findEvClass(cc.parent)
 				if p == nil {
@@ -1107,7 +1118,7 @@ func (w *Window) installEventClasses() {
 			}
 			if ec.name == "PromiseRejectionEvent" {
 				if d.value("promise").IsUndefined() {
-					c.TypeError("Failed to construct 'PromiseRejectionEvent': required member promise is undefined.")
+					c.RequiredMember("PromiseRejectionEventInit", "promise")
 				}
 			}
 			c.This.Object().SetHost(e)
@@ -1299,7 +1310,7 @@ func (w *Window) initMember(c *Call, e *dom.Event, d *EventData, m evMember, dic
 			v = w.frozenArray(ports)
 		}
 		if m.name == "storageArea" && !v.IsNullish() && !isStorageObject(v) {
-			c.TypeError("Failed to construct 'StorageEvent': Failed to read the 'storageArea' property from 'StorageEventInit': Failed to convert value to 'Storage'.")
+			c.TypeError("Failed to convert value to 'Storage'.")
 		}
 		if v.IsUndefined() && (m.name == "data" || m.name == "detail" || m.name == "state" || m.name == "source" ||
 			m.name == "dataTransfer" || m.name == "clipboardData" || m.name == "storageArea" || m.name == "formData") {
@@ -1327,7 +1338,10 @@ func (w *Window) initMember(c *Call, e *dom.Event, d *EventData, m evMember, dic
 		}
 		t := w.targetOf(v)
 		if t == nil {
-			c.TypeError("member %s is not of type 'EventTarget'.", m.name)
+			if m.name == "submitter" {
+				c.TypeError("Failed to convert value to 'HTMLElement'.")
+			}
+			c.TypeError("Failed to convert value to 'EventTarget'.")
 		}
 		if m.name == "relatedTarget" {
 			e.RelatedTarget = t
@@ -1338,7 +1352,7 @@ func (w *Window) initMember(c *Call, e *dom.Event, d *EventData, m evMember, dic
 	case 'w':
 		if !v.IsNullish() {
 			if o := v.Object(); o == nil || o != w.global {
-				c.TypeError("member view is not of type 'Window'.")
+				c.TypeError("Failed to convert value to 'Window'.")
 			}
 			d.setValue("view", v)
 		}
@@ -1362,7 +1376,11 @@ func (w *Window) initMember(c *Call, e *dom.Event, d *EventData, m evMember, dic
 	}
 	switch m.kind {
 	case 'd':
-		f.SetFloat(w.toNum(v))
+		n := w.toNum(v)
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			c.TypeError("The provided double value is non-finite.")
+		}
+		f.SetFloat(n)
 	case 'l':
 		f.SetInt(int64(toInt32(w.toNum(v))))
 	case 'b':

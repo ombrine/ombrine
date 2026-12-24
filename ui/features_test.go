@@ -90,9 +90,14 @@ func (f *fancyWindow) SetIcon(img image.Image) error {
 
 const addrX = 6 + 3*btnW + 8
 
+// uiWait bounds the tests' waits for the UI and its pages: generous,
+// since waits end as soon as their condition holds and a loaded machine
+// (go test ./... runs many packages at once) can stall them for seconds.
+const uiWait = 30 * time.Second * raceSlowdown
+
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(uiWait)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

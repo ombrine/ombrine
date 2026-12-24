@@ -79,6 +79,10 @@ type ipCtx struct {
 	// history entry) after the update: the view changed (another
 	// bookmark folder) or a dialog that had a URL closed.
 	NewURL string
+	// GoTo, set by the builder of an action, navigates the tab to another
+	// internal page after the update (about:welcome's "Start browsing"
+	// goes to about:newtab); only about: URLs are followed.
+	GoTo string
 }
 
 // channelPages are the internal pages whose actions go through the
@@ -394,6 +398,12 @@ func (ds *docState) ipageRender(ic *ipCtx, vals url.Values, scope ...*dom.Node) 
 	}
 	if ic.NewURL != "" {
 		ds.ipageReplaceURL(ic.NewURL)
+	}
+	if ic.GoTo != "" && ic.Action {
+		if u, err := url.Parse(ic.GoTo); err == nil && strings.EqualFold(u.Scheme, "about") {
+			p, raw := ds.p, u.String()
+			p.post("navigation", func() { p.navigate(navRequest{url: raw, userTyped: true}) })
+		}
 	}
 }
 
@@ -756,7 +766,7 @@ func (ds *docState) ipageStartTicker() {
 // internal pages (part of internalCSS), light and dark (Chromium's
 // cr-toast and cr-dialog).
 const channelCSS = `
-.toast{position:fixed;left:24px;bottom:24px;max-width:min(560px,calc(100% - 48px));box-sizing:border-box;background:#323232;color:#fff;padding:12px 20px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:14px;z-index:20;word-break:break-word}
+.toast{position:fixed;left:24px;bottom:24px;max-width:min(560px,calc(100% - 48px));box-sizing:border-box;background:#323232;color:#fff;padding:12px 20px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:14px;z-index:20;word-break:break-word;pointer-events:none}
 .modal{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:30}
 .dlg{background:#fff;color:#202124;border-radius:8px;box-shadow:0 4px 24px rgba(0,0,0,.35);padding:20px 24px 16px;width:540px;max-width:calc(100% - 48px);max-height:calc(100% - 48px);overflow:auto;box-sizing:border-box;font-size:14px}
 .dlg h2{font-size:18px;font-weight:normal;margin:0 0 16px}
@@ -771,6 +781,7 @@ const channelCSS = `
 .dlg .acts2{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 .dlg button{font-size:14px;padding:7px 16px;border-radius:4px;border:1px solid #dadce0;background:#fff;color:#1a73e8;cursor:pointer}
 .dlg button.primary{background:#1a73e8;border-color:#1a73e8;color:#fff}
+.dlg button.primary:disabled{background:#dadce0;border-color:#dadce0;color:#80868b;cursor:default}
 button.link{background:none;border:0;padding:0;margin:0;font:inherit;color:#1a73e8;cursor:pointer;text-align:left}
 button.link:hover{text-decoration:underline}
 button.link.danger{color:#c5221f}
@@ -782,6 +793,7 @@ form.inl{display:inline;margin:0}
 :root .dlg label .d{color:#9aa0a6}
 :root .dlg button{background:#292a2d;border-color:#5f6368;color:#8ab4f8}
 :root .dlg button.primary{background:#8ab4f8;border-color:#8ab4f8;color:#202124}
+:root .dlg button.primary:disabled{background:#3c4043;border-color:#3c4043;color:#80868b}
 :root button.link{color:#8ab4f8}
 :root button.link.danger{color:#f28b82}
 }

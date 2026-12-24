@@ -4,7 +4,6 @@ import (
 	"runtime"
 	"strings"
 
-	"browser/internal/brand"
 	"browser/js"
 	"browser/netload"
 )
@@ -12,7 +11,9 @@ import (
 // navigator.userAgentData (User-Agent Client Hints, NavigatorUAData).
 //
 // Exposed like Chromium does: only in secure contexts, and only when the
-// UA string is Chromium-format (the default, netload.DefaultUserAgent). The
+// UA string is Chromium-format (the default, netload.DefaultUserAgent, and
+// the Chrome and Edge identities: netload/uaidentity.go; Firefox, Safari,
+// iOS browsers and the command-line tools have none). The
 // brand list and platform match the Sec-CH-UA* headers netload sends
 // (netload/clienthints.go), so script and server see the same values.
 
@@ -50,7 +51,7 @@ func (w *Window) navigatorLanguages() []string {
 
 // navigatorPlatform is navigator.platform for this window's UA string.
 func (w *Window) navigatorPlatform() string {
-	return netload.NavigatorPlatformOf(w.navigatorUA(), runtime.GOARCH)
+	return netload.UAProfileOf(w.navigatorUA()).NavPlatform
 }
 
 type uaData struct {
@@ -63,31 +64,25 @@ func (w *Window) installUAData() {
 		nav = w.classes["WorkerNavigator"]
 	}
 	ua := w.navigatorUA()
-	if nav == nil || !strings.Contains(ua, "Chrome/") || !w.secureContext() {
+	prof := netload.UAProfileOf(ua) // Chromium strings only (identities: uaidentity.go)
+	if nav == nil || !prof.ClientHints || !w.secureContext() {
 		return
 	}
-	major := netload.ChromeMajorOf(ua)
-	platform := netload.UAPlatformOf(ua)
-	mobile := netload.UAMobile(ua)
+	platform := prof.CHPlatform
+	mobile := prof.Mobile
 	arch, bitness := netload.UAArchBitness(ua, runtime.GOARCH) // "" for Android/iOS, as Chrome
 	freeze := func(v js.Value) js.Value {
 		w.rt.Call(w.helper("freeze"), js.Undefined, v)
 		return v
 	}
 	brandList := func(full bool) js.Value {
+		bs := prof.Brands
+		if full {
+			bs = prof.FullBrands
+		}
 		var vals []js.Value
-		for _, b := range netload.UABrands {
-			v := b.Version
-			if b.Brand == "Chromium" {
-				v = major
-			}
-			switch {
-			case full && b.Brand == brand.Name:
-				v = netload.ProductVersion + ".0.0" // major.minor only (coarse)
-			case full:
-				v += ".0.0.0"
-			}
-			vals = append(vals, freeze(w.PlainObject("brand", b.Brand, "version", v).Value()))
+		for _, b := range bs {
+			vals = append(vals, freeze(w.PlainObject("brand", b.Brand, "version", b.Version).Value()))
 		}
 		return freeze(w.NewArray(vals...))
 	}
@@ -101,7 +96,7 @@ func (w *Window) installUAData() {
 		return w.PlainObject("brands", d.brands, "mobile", mobile, "platform", platform)
 	}
 	cl.Method("toJSON", 0, func(c *Call) js.Value { return lowEntropy().Value() })
-	cl.Method("getHighEntropyValues", 1, func(c *Call) js.Value {
+	cl.PromiseMethod("getHighEntropyValues", 1, func(c *Call) js.Value {
 		c.Need(1)
 		hints := c.Sequence(c.Arg(0))
 		o := lowEntropy()
@@ -120,12 +115,16 @@ func (w *Window) installUAData() {
 				v = w.StrArray([]string{ff})
 			case "fullVersionList":
 				v = brandList(true)
+			// Stub: model and platformVersion are "" and wow64 false
+			// for every machine; a real implementation would report the
+			// OS version (and the device model on Android), as Chromium
+			// does, subject to the privacy policy for client hints.
 			case "model":
 				v = ""
 			case "platformVersion":
 				v = ""
 			case "uaFullVersion":
-				v = major + ".0.0.0"
+				v = prof.FullVersion
 			case "wow64":
 				v = false
 			default:

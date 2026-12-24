@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"math"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"browser/html"
 	"browser/js"
 	"browser/netload"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // Referrerer is an optional Host extension supplying document.referrer.
@@ -164,9 +167,7 @@ func (w *Window) installDocument() {
 		}
 		return Str(u.Hostname())
 	}, func(c *Call, v js.Value) {
-		// document.domain is deliberately unsupported: origins have no
-		// domain, so same origin-domain is same origin
-		c.DOMError("SecurityError", "Setting document.domain is not supported.")
+		w.setDocumentDomain(c, doc(c), w.toStr(v))
 	})
 	d.Getter("referrer", func(c *Call) js.Value {
 		if r, ok := w.host.(Referrerer); ok && doc(c) == w.doc {
@@ -412,6 +413,40 @@ func (w *Window) installDocument() {
 	})
 	// [LegacyLenientSetter]: a setter that does nothing
 	lenientSet := func(c *Call, v js.Value) {}
+	// Chromium's XML declaration attributes: an HTML document has none,
+	// and this parser keeps none for XML documents either (null/false)
+	d.Getter("xmlEncoding", func(c *Call) js.Value { doc(c); return js.Null })
+	d.Prop("xmlVersion", func(c *Call) js.Value { doc(c); return js.Null }, func(c *Call, v js.Value) {
+		if doc(c).IsHTML {
+			c.DOMError("NotSupportedError", "This document does not support XML.")
+		}
+	})
+	d.Prop("xmlStandalone", func(c *Call) js.Value { doc(c); return Bool(false) }, func(c *Call, v js.Value) {
+		if doc(c).IsHTML {
+			c.DOMError("NotSupportedError", "This document does not support XML.")
+		}
+	})
+	// pages are neither discarded and restored nor prerendered here
+	d.Getter("wasDiscarded", func(c *Call) js.Value { doc(c); return Bool(false) })
+	d.Getter("prerendering", func(c *Call) js.Value { doc(c); return Bool(false) })
+	// SVG's Document.rootElement: the document element when it is an
+	// SVG svg element
+	d.Getter("rootElement", func(c *Call) js.Value {
+		if de := doc(c).DocumentElement(); de != nil && de.IsSVG() && de.LocalName == "svg" {
+			return w.Wrap(de)
+		}
+		return js.Null
+	})
+	// Text fragments: the FragmentDirective object (no members in
+	// Chromium 156), [SameObject] per document
+	fd := w.DefineClass("FragmentDirective", "", nil, 0)
+	d.Getter("fragmentDirective", func(c *Call) js.Value {
+		n := c.Node()
+		doc(c)
+		return w.cachedObject(n, "webapi.fragmentDirective", func() js.Value {
+			return w.rt.NewHostObject(fd.JS, &struct{ dummy byte }{}).Value()
+		})
+	})
 	// Fullscreen API: through the host (FullscreenHost) for the window's
 	// own document
 	fsHost := func(c *Call) FullscreenHost {
@@ -739,11 +774,17 @@ func (w *Window) FireLifecycle(name string) {
 			d.ReadyState = "interactive"
 			w.FireEvent(d, "readystatechange", false, false)
 		}
+		if w.scr != nil {
+			w.onScriptletLifecycle(name)
+		}
 		w.FireEvent(d, "DOMContentLoaded", true, false)
 	case "load":
 		if d.ReadyState != "complete" {
 			d.ReadyState = "complete"
 			w.FireEvent(d, "readystatechange", false, false)
+		}
+		if w.scr != nil {
+			w.onScriptletLifecycle(name)
 		}
 		ev := dom.NewEvent("load", false, false)
 		w.DispatchTo(w, ev)
@@ -835,3 +876,35 @@ func (w *Window) installImplementation() {
 }
 
 var _ = time.Second
+
+// setDocumentDomain is the document.domain setter. Origins never get a
+// domain here: every agent cluster is origin-keyed (Chromium's default
+// since it deprecated the setter), so after the spec's checks, which
+// throw as before for documents without a browsing context, opaque
+// origins and values that are not a registrable domain suffix of the
+// host, setting it changes nothing: same origin-domain stays same
+// origin. Sites still set it in inline scripts, which must not throw.
+func (w *Window) setDocumentDomain(c *Call, d *dom.Document, val string) {
+	host := ""
+	if d == w.doc && d.Window != nil && !w.effOrigin().IsOpaque() {
+		if u, err := netload.ParseURL(d.URL); err == nil {
+			host = strings.ToLower(u.Hostname())
+		}
+	}
+	if host == "" {
+		c.DOMError("SecurityError", "Assignment is forbidden for sandboxed iframes.")
+	}
+	nd := strings.ToLower(strings.TrimSpace(val))
+	if nd == host {
+		return
+	}
+	ok := nd != "" && net.ParseIP(host) == nil && strings.HasSuffix(host, "."+nd)
+	if ok {
+		if ps, _ := publicsuffix.PublicSuffix(nd); ps == nd {
+			ok = false
+		}
+	}
+	if !ok {
+		c.DOMError("SecurityError", "'"+val+"' is not a suffix of '"+host+"'.")
+	}
+}

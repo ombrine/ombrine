@@ -103,6 +103,10 @@ type SWConfig struct {
 	NotificationPermission func(key SWKey) string
 	// Console receives the workers' console output.
 	Console func(key SWKey, level, msg string)
+	// UserAgent is the User-Agent of key's workers (navigator.userAgent
+	// and their fetches): the browser identity of its top-level site
+	// (netload/uaidentity.go). nil or "": Options.UserAgent.
+	UserAgent func(key SWKey) string
 }
 
 // SWRegistry holds the service worker registrations of one profile.
@@ -175,6 +179,10 @@ type swRegistration struct {
 	removed                     bool
 	softTimer                   *time.Timer
 	gen                         uint64 // bumped by each Update Registration State
+	// Background Sync (sw_scope.go queueSync): tags waiting for their
+	// sync event, and whether the registration's dispatcher runs
+	syncTags    []string
+	syncRunning bool
 }
 
 // versions returns the registration's versions (r.mu held).
@@ -216,6 +224,10 @@ type swVersion struct {
 	installedAt time.Time
 	worker      *swWorker
 	evaluated   bool // the initial evaluation ran (set of event types known)
+
+	// msgWaiting counts message events posted to the version that have
+	// not reached its worker yet (swPostToWorker admission)
+	msgWaiting atomic.Int32
 }
 
 // ServiceWorkerVersion identifies a service worker for the embedder (a

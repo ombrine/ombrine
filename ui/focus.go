@@ -536,14 +536,16 @@ func (b *Browser) chromeFocusKey(e platform.KeyEvent) bool {
 }
 
 // paneCycle implements F6: address bar -> bookmarks bar (when shown) ->
-// page -> address bar; Shift+F6 goes the other way.
+// infobars -> permission / downloads bubble (when shown) -> page ->
+// AI assistant panel -> address bar; Shift+F6 goes the other way.
 func (b *Browser) paneCycle(back bool) {
 	if !b.chromeShown() {
 		b.focusPage(0)
 		return
 	}
 	// Chromium's pane order: the toolbar's address bar, the bookmarks
-	// bar, the infobars, the page (then the side panel)
+	// bar, the infobars, open chrome bubbles (permission / downloads),
+	// the page (then the side panel)
 	panes := []string{"addr"}
 	if bar := b.barItems(); len(bar) > 0 {
 		panes = append(panes, bar[0])
@@ -553,20 +555,36 @@ func (b *Browser) paneCycle(back bool) {
 		infobar = len(panes)
 		panes = append(panes, ib[0])
 	}
+	permPane := -1
+	if b.perm.bubble != nil {
+		permPane = len(panes)
+		panes = append(panes, "permbubble")
+	}
+	dlPane := -1
+	if b.dl.open {
+		dlPane = len(panes)
+		panes = append(panes, "dlbubble")
+	}
+	pageIdx := len(panes)
 	panes = append(panes, "")
 	if b.as.open && b.assistW() > 0 {
 		panes = append(panes, "assistpane") // assistant_a11y.go: the AI assistant panel
 	}
 	cur := b.focusedItem()
-	i := len(panes) - 1 // the page
-	if panes[i] == "assistpane" {
-		i--
-	}
+	i := pageIdx
 	switch {
 	case b.as.focus && b.as.open:
 		i = len(panes) - 1
 		b.as.focus = false
 		b.as.dirty = true
+	case b.perm.bubble != nil && b.perm.bubble.focused && permPane >= 0:
+		i = permPane
+		b.perm.bubble.focused = false
+		b.fxDirty()
+	case b.dl.open && b.dl.focus != "" && dlPane >= 0:
+		i = dlPane
+		b.dl.focus = ""
+		b.dl.dirty = true
 	case isBarItem(cur):
 		i = 1
 	case isInfobarItem(cur) && infobar >= 0:
@@ -579,15 +597,26 @@ func (b *Browser) paneCycle(back bool) {
 	} else {
 		i = (i + 1) % len(panes)
 	}
-	if panes[i] == "assistpane" {
+	switch panes[i] {
+	case "assistpane":
 		b.focusAssistPane()
-		return
-	}
-	if panes[i] == "" {
+	case "permbubble":
+		b.setChromeFocus("")
+		if bb := b.perm.bubble; bb != nil {
+			bb.focused = true
+			if bb.focus == "" {
+				bb.focus = "block"
+			}
+			b.fxDirty()
+		}
+	case "dlbubble":
+		b.setChromeFocus("")
+		b.dlFocusFirst()
+	case "":
 		b.focusPage(0)
-		return
+	default:
+		b.setChromeFocus(panes[i])
 	}
-	b.setChromeFocus(panes[i])
 }
 
 // chromeFocusMouse drops the keyboard focus ring on a mouse press.

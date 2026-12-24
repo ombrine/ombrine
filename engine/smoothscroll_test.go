@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"browser/platform"
+	"browser/profile"
 )
 
 // scrollLog returns the scroll offsets stripesPage's scroll listener saw.
@@ -143,4 +144,178 @@ func TestSmoothCurve(t *testing.T) {
 	if v2 := b.velocity(mid.Add(4 * time.Millisecond)); math.Abs(v2-v)/v > 0.2 {
 		t.Errorf("retargeted speed %v, was %v", v2, v)
 	}
+}
+
+// TestSmoothScrollDefaultOff checks that a page attached to a default
+// profile does not animate mouse-wheel notches (owner decision: off by
+// default).
+func TestSmoothScrollDefaultOff(t *testing.T) {
+	prof := profile.OpenInMemory()
+	fl := &frameLog{}
+	tp := newCompPage(t, stripesPage("", ""), fl, smoothOn, withProfile(prof))
+	tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+	tp.idle()
+	if got := evalJS(tp, `scrollY`); got != "100" {
+		t.Fatalf("scrollY %s, want 100", got)
+	}
+	if st := compStatsOf(tp); st.animated != 0 || st.fast != 1 {
+		t.Errorf("stats %+v: want one compositor scroll, not animated with default profile", st)
+	}
+}
+
+// TestSmoothScrollPrefAndToggle checks the profile preference, live
+// toggling, OR semantics with prefers-reduced-motion and
+// Config.NoSmoothScroll, touchpad non-animation, and preservation of
+// CSS scroll-behavior: smooth and programmatic smooth scroll options.
+func TestSmoothScrollPrefAndToggle(t *testing.T) {
+	t.Run("toggle-and-media-prefs", func(t *testing.T) {
+		prof := profile.OpenInMemory()
+		fl := &frameLog{}
+		tp := newCompPage(t, stripesPage("", ""), fl, smoothOn, withProfile(prof))
+
+		active := func() bool {
+			var on bool
+			tp.do(func(d *Doc) { on = d.SmoothScroll() })
+			return on
+		}
+		if active() {
+			t.Fatal("SmoothScroll active with default profile, want false")
+		}
+		// Off by default: wheel notch jumps.
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if st := compStatsOf(tp); st.animated != 0 || st.fast != 1 {
+			t.Fatalf("default off: stats %+v", st)
+		}
+
+		// Live toggle ON: wheel notch animates.
+		tp.SetSmoothScroll(true)
+		if !active() {
+			t.Fatal("SmoothScroll inactive after SetSmoothScroll(true)")
+		}
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if got := evalJS(tp, `scrollY`); got != "200" {
+			t.Fatalf("scrollY %s, want 200", got)
+		}
+		st := compStatsOf(tp)
+		if st.animated != 1 || st.animFrames < 5 {
+			t.Fatalf("after toggle on: stats %+v, want 1 animation with >=5 frames", st)
+		}
+
+		// Touchpad small deltas still do not animate while smooth scrolling is on.
+		for i := 0; i < 4; i++ {
+			tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 10, DeltaMode: platform.DeltaPixel})
+		}
+		tp.idle()
+		if got := evalJS(tp, `scrollY`); got != "240" {
+			t.Fatalf("scrollY after touchpad %s, want 240", got)
+		}
+		if st := compStatsOf(tp); st.animated != 1 {
+			t.Fatalf("touchpad animated while smooth scroll on: %+v", st)
+		}
+
+		// prefers-reduced-motion overrides SmoothScroll ON.
+		tp.SetMediaPrefs(MediaPrefs{ReducedMotion: true})
+		tp.idle()
+		if active() {
+			t.Fatal("SmoothScroll still active with ReducedMotion=true")
+		}
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if st := compStatsOf(tp); st.animated != 1 {
+			t.Fatalf("animated while ReducedMotion=true: %+v", st)
+		}
+
+		// Clearing ReducedMotion restores smooth scrolling because pref is ON.
+		tp.SetMediaPrefs(MediaPrefs{ReducedMotion: false})
+		tp.idle()
+		if !active() {
+			t.Fatal("SmoothScroll not restored after clearing ReducedMotion")
+		}
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if st := compStatsOf(tp); st.animated != 2 {
+			t.Fatalf("did not animate after clearing ReducedMotion: %+v", st)
+		}
+
+		// Live toggle OFF: wheel notch jumps, and clearing ReducedMotion does
+		// not accidentally turn smooth scrolling back on.
+		tp.SetSmoothScroll(false)
+		tp.SetMediaPrefs(MediaPrefs{ReducedMotion: false})
+		tp.idle()
+		if active() {
+			t.Fatal("SmoothScroll active after SetSmoothScroll(false)")
+		}
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if st := compStatsOf(tp); st.animated != 2 {
+			t.Fatalf("animated after toggle off: %+v", st)
+		}
+	})
+
+	t.Run("config-no-smooth-wins", func(t *testing.T) {
+		prof := profile.OpenInMemory()
+		_ = prof.Prefs().Update(func(p *profile.Prefs) { p.SmoothScroll = true })
+		fl := &frameLog{}
+		// newCompPage sets Config.NoSmoothScroll = true.
+		tp := newCompPage(t, stripesPage("", ""), fl, withProfile(prof))
+		tp.SetSmoothScroll(true)
+		var on bool
+		tp.do(func(d *Doc) { on = d.SmoothScroll() })
+		if on {
+			t.Fatal("Config.NoSmoothScroll overridden by pref/SetSmoothScroll")
+		}
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if st := compStatsOf(tp); st.animated != 0 || st.fast != 1 {
+			t.Fatalf("Config.NoSmoothScroll animated: %+v", st)
+		}
+	})
+
+	t.Run("profile-starts-on", func(t *testing.T) {
+		prof := profile.OpenInMemory()
+		_ = prof.Prefs().Update(func(p *profile.Prefs) { p.SmoothScroll = true })
+		fl := &frameLog{}
+		tp := newCompPage(t, stripesPage("", ""), fl, smoothOn, withProfile(prof))
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if st := compStatsOf(tp); st.animated != 1 || st.animFrames < 5 {
+			t.Fatalf("profile with SmoothScroll=true did not animate: %+v", st)
+		}
+	})
+
+	t.Run("css-and-programmatic-smooth-unaffected", func(t *testing.T) {
+		prof := profile.OpenInMemory() // SmoothScroll == false
+		fl := &frameLog{}
+		tp := newCompPage(t, stripesPage(
+			`<style>html{scroll-behavior:smooth}#target{position:absolute;top:1200px;height:40px}</style>`,
+			`<div id=target></div>`,
+		), fl, smoothOn, withProfile(prof))
+		// The Smooth scrolling preference does not spoof prefers-reduced-motion
+		// and keeps CSS scroll-behavior: smooth intact.
+		if got := evalJS(tp, `[matchMedia('(prefers-reduced-motion: reduce)').matches, getComputedStyle(document.documentElement).scrollBehavior]`); got != `[false,"smooth"]` {
+			t.Fatalf("got %s, want [false,\"smooth\"]", got)
+		}
+		// Programmatic smooth scrollTo and scrollIntoView still work cleanly.
+		tp.Eval(`window.scrollTo({top: 400, behavior: 'smooth'})`)
+		tp.idle()
+		if got := evalJS(tp, `scrollY`); got != "400" {
+			t.Fatalf("scrollY after scrollTo(smooth) = %s, want 400", got)
+		}
+		tp.Eval(`document.getElementById('target').scrollIntoView({behavior: 'smooth', block: 'start'})`)
+		tp.idle()
+		if got := evalJS(tp, `scrollY`); got != "1200" {
+			t.Fatalf("scrollY after scrollIntoView(smooth) = %s, want 1200", got)
+		}
+		// Wheel scroll still jumps because Smooth scrolling pref is off.
+		tp.SendInput(platform.WheelEvent{X: 400, Y: 300, DY: 100, DeltaMode: platform.DeltaPixel})
+		tp.idle()
+		if got := evalJS(tp, `scrollY`); got != "1300" {
+			t.Fatalf("scrollY after wheel = %s, want 1300", got)
+		}
+		if st := compStatsOf(tp); st.animated != 0 {
+			t.Fatalf("wheel animated with pref off on scroll-behavior:smooth page: %+v", st)
+		}
+	})
 }

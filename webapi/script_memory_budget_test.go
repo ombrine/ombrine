@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/gctune"
 	"browser/webapi"
 	"browser/webapi/webapitest"
 )
@@ -21,6 +22,10 @@ func budgetEnv(t *testing.T, u string, limit int64) *webapitest.Env {
 	t.Helper()
 	e := webapitest.New(t, "<!doctype html><body></body>", webapitest.Options{URL: u})
 	e.W.SetNetBudgetLimitForTest(limit)
+	// BroadcastChannels and blob URLs live in process-wide registries
+	// keyed by origin: a window left open would receive (and be charged
+	// for) the messages of the same test's next run (-count=N)
+	t.Cleanup(e.W.Close)
 	return e
 }
 
@@ -53,9 +58,18 @@ func TestBlobBytesChargedToPageBudget(t *testing.T) {
 		t.Fatalf("held=%d MiB, want the kept blobs charged (24..32 MiB)", h>>20)
 	}
 	e.Expect(`(function () { try { return new File([new Uint8Array(16 << 20)], 'f').size } catch (x) { return x.name } })()`, "RangeError") // over budget too
-	// dropped blobs are collected and their charges returned
+	// dropped blobs are collected and their charges returned; this test
+	// allocates 100 MiB of temporary Blobs in a tight loop under a tiny
+	// 32 MiB budget, which requires back-to-back forced collections when
+	// the test binary's live heap is large enough that automatic GC does
+	// not run every 32 MiB.
+	oldInt := gctune.ForceGCInterval()
+	gctune.SetForceGCInterval(0)
+	t.Cleanup(func() {
+		gctune.SetForceGCInterval(oldInt)
+		gctune.ResetForceGC()
+	})
 	e.Run(`keep = null`)
-	time.Sleep(150 * time.Millisecond) // collections at a full budget are rate-limited
 	e.Expect(`var n = 0; for (var i = 0; i < 100; i++) { n += new Blob([new Uint8Array(1 << 20)]).size; } n`, "104857600")
 	// a small slice of a big blob copies: it neither pins nor hides the parent
 	e.Run(`var big = new Blob(['x'.repeat(16 << 20)]); var small = big.slice(1, 3); big = null;`)

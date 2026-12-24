@@ -127,7 +127,10 @@ func runMCP(profileDir string, w, h int, dpr float64, scripting bool, target str
 		return 0, true
 	}
 
-	host := agent.NewHeadless(agent.HeadlessConfig{Profile: prof, Width: w, Height: h, DPR: dpr, Scripting: scripting})
+	host := agent.NewHeadless(agent.HeadlessConfig{
+		Profile: prof, Width: w, Height: h, DPR: dpr, Scripting: scripting,
+		PrefersDark: headlessPrefersDark(prof), UserAgent: headlessUA(), // -ua (mobileflag.go)
+	})
 	defer closeHostBounded(host)
 	ctl := agent.NewController(agent.ControllerConfig{
 		Host: host, Mode: agent.Isolated, UploadDir: *mcpUploadDir, AllowFile: *mcpAllowFile,

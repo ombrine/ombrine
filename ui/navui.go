@@ -62,6 +62,7 @@ func addrInput(t *tab, typed string) string {
 
 // applyURL applies an OnURL update of t (UI goroutine).
 func (b *Browser) applyURL(t *tab, s string) {
+	prev := t.url
 	t.url = s
 	if t.print != nil {
 		// re-render the preview: it closes if the page navigated to
@@ -71,6 +72,11 @@ func (b *Browser) applyURL(t *tab, s string) {
 	b.siteZoomOnURL(t, s) // settings.go
 	if b.cur() == t && !b.addrFocus {
 		b.addr = addrText(s)
+		if prev == welcomeURL && s == newTabURL && b.phoneStartFocus() {
+			// "Start browsing" on about:welcome goes to about:newtab:
+			// focus the address bar so the user can type right away
+			b.focusAddress()
+		}
 	}
 	b.dirtyCh = true
 }

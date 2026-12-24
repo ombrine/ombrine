@@ -22,7 +22,7 @@ type renderingObserver interface {
 
 // layoutTree brings style and layout up to date and returns the tree.
 func (ds *docState) layoutTree() *layout.Tree {
-	if ds.unloaded {
+	if ds.unloaded || ds.p.aborting() {
 		return ds.tree
 	}
 	if ds.p.hl.held.Load() {
@@ -124,6 +124,11 @@ func (ds *docState) layoutTree() *layout.Tree {
 	t.SetScroll(nil, ds.scrollX, ds.scrollY)
 	if ds.parseDone || ds.loadFired {
 		ds.scrollX, ds.scrollY = t.ScrollPosition(nil)
+	}
+	if ds.tree != t {
+		// the old tree paints no more: its paint memos go (they hold an
+		// entry per display item)
+		ds.tree.DropPaintMemos()
 	}
 	ds.tree, ds.treeVer, ds.treeRes, ds.treeSheets, ds.treeVP = t, ver, res, sheets, vp
 	ds.treeAnim = anim
@@ -304,6 +309,9 @@ func (p *Page) wantsLightFrame() bool {
 
 // maybeRender runs a rendering step if one is due.
 func (p *Page) maybeRender(force bool) bool {
+	if p.closing.Load() {
+		return false
+	}
 	if !force && !p.wantsFrame() {
 		return false
 	}
@@ -527,10 +535,19 @@ func (p *Page) renderStep() {
 			tree.SetScroll(nil, fx, fy)
 		}()
 	}
-	p.tiles.noPresent = false
+	p.updateVideoLayers(ds, tree)
+	p.tiles.noPresent, p.tiles.skipPresent = false, false
 	if p.paintTiled(ds, tree, content, animRect, animFull) {
+		if p.tiles.skipPresent {
+			// the compositor already presented the exact complete frame for
+			// this offset (tiles.go / compositor.go)
+			p.tiles.skipPresent = false
+			p.hl.pending.Store(false)
+			return
+		}
 		if p.tiles.noPresent {
-			// a fling raster step: the compositor presents (tilefling.go)
+			// a fling raster step or superseded loop frame: the compositor
+			// presents (tilefling.go / compositor.go)
 			p.tiles.noPresent = false
 			p.comp.requestFrame()
 			return
@@ -782,13 +799,30 @@ func (p *Page) ScreenshotFull(ctx context.Context) (*image.RGBA, error) {
 	return p.capture(ctx, true)
 }
 
+const (
+	// lazyCaptureWait bounds how long a full-page capture waits for
+	// loading="lazy" images in the captured area to finish loading.
+	lazyCaptureWait      = 5 * time.Second
+	maxLazyCaptureRounds = 4
+)
+
 func (p *Page) capture(ctx context.Context, full bool) (*image.RGBA, error) {
 	_ = p.WaitIdle(ctx)
-	return p.Snapshot(full)
+	return p.snapshotWith(ctx, full)
 }
 
 // Snapshot renders the current state immediately (no waiting for load).
+// For full-page captures (full == true), deferred loading="lazy" images
+// inside the captured area are started and awaited (bounded) before
+// painting, and the viewport scrollbar is omitted.
 func (p *Page) Snapshot(full bool) (*image.RGBA, error) {
+	return p.snapshotWith(context.Background(), full)
+}
+
+func (p *Page) snapshotWith(ctx context.Context, full bool) (*image.RGBA, error) {
+	if full {
+		p.prepareForFullCapture(ctx)
+	}
 	ch := make(chan *image.RGBA, 1)
 	if !p.post("rendering", func() {
 		var out *image.RGBA
@@ -812,6 +846,97 @@ func (p *Page) Snapshot(full bool) (*image.RGBA, error) {
 	}
 }
 
+// fullCaptureHeight returns the CSS height and device pixel height of a
+// full-page capture of ds's layout tree (capped at 16384 CSS px and
+// 120M device pixels).
+func (p *Page) fullCaptureHeight(ds *docState, tree *layout.Tree) (cssH float64, devH int) {
+	_, dh := tree.DocumentSize()
+	dh = math.Min(math.Max(dh, ds.viewport().H), 16384)
+	hpx := int(math.Ceil(dh * p.dpr))
+	if p.devW > 0 && int64(p.devW)*int64(hpx) > 120_000_000 {
+		hpx = 120_000_000 / p.devW
+	}
+	if hpx < 1 {
+		hpx = 1
+	}
+	return float64(hpx) / p.dpr, hpx
+}
+
+// startCaptureLazyImages starts deferred loading="lazy" images whose
+// boxes intersect the full-page capture area [0, vp.W] x [0, capH]
+// (treating the whole capture area as the viewport for lazy-load
+// purposes, as Chromium's full-page screenshot does).
+func (p *Page) startCaptureLazyImages() int {
+	ds := p.cur
+	if ds == nil || ds.unloaded || ds.aborted {
+		return 0
+	}
+	// Lay out with NoScrollbars so box positions and capture height match
+	// the full-page screenshot (no scrollbar gutter narrowing lines).
+	prev := p.captureNoScrollbars
+	p.captureNoScrollbars = true
+	defer func() { p.captureNoScrollbars = prev }()
+	tree := ds.layoutTree()
+	if tree == nil {
+		return 0
+	}
+	vp := ds.viewport()
+	capH, _ := p.fullCaptureHeight(ds, tree)
+	area := geom.RectXYWH(0, 0, vp.W, capH)
+	started := ds.startLazyImagesIn(area)
+	for _, sub := range p.allDocs() {
+		if sub == ds || sub.unloaded || len(sub.lazy.pending) == 0 {
+			continue
+		}
+		if sub.frameInCaptureArea(area) {
+			if st := sub.layoutTree(); st != nil {
+				svp := sub.viewport()
+				sarea := geom.RectXYWH(sub.scrollX, sub.scrollY, svp.W, svp.H)
+				started += sub.startLazyImagesIn(sarea)
+			}
+		}
+	}
+	return started
+}
+
+// prepareForFullCapture starts loading deferred lazy images in the
+// full-page capture area and waits a bounded time for them to finish,
+// re-checking a few times in case arrived images shift layout.
+func (p *Page) prepareForFullCapture(ctx context.Context) {
+	deadline := time.Now().Add(lazyCaptureWait)
+	for round := 0; round < maxLazyCaptureRounds; round++ {
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return
+		}
+		started := 0
+		if !p.do(ctx, "rendering", func(d *Doc) {
+			started = p.startCaptureLazyImages()
+		}) || started == 0 {
+			return
+		}
+		for time.Now().Before(deadline) {
+			loading := false
+			if !p.do(ctx, "rendering", func(d *Doc) {
+				for _, doc := range p.allDocs() {
+					if doc.imagesLoading() {
+						loading = true
+						return
+					}
+				}
+			}) || !loading {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.done:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+}
+
 func (p *Page) snapshot(full bool) *image.RGBA {
 	ds := p.cur
 	w, h := p.devW, p.devH
@@ -825,23 +950,34 @@ func (p *Page) snapshot(full bool) *image.RGBA {
 		ds.win.RunAnimationFrameCallbacks(float64(time.Since(ds.start).Microseconds()) / 1000)
 		ds.checkpoint()
 	}
+	if !full {
+		tree := ds.layoutTree()
+		if tree == nil {
+			img := image.NewRGBA(image.Rect(0, 0, w, h))
+			fillWhite(img)
+			return img
+		}
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		ds.paintInto(img, tree, ds.scrollX, ds.scrollY, true)
+		return img
+	}
+	// Full-page captures omit the viewport scrollbar (no gutter narrowing
+	// text and no scrollbar painted over only the top viewport height).
+	prevNoSB := p.captureNoScrollbars
+	p.captureNoScrollbars = true
+	defer func() {
+		p.captureNoScrollbars = prevNoSB
+		if !prevNoSB && !p.cfg.NoScrollbars && !p.vv.on {
+			p.invalidate()
+		}
+	}()
 	tree := ds.layoutTree()
 	if tree == nil {
 		img := image.NewRGBA(image.Rect(0, 0, w, h))
 		fillWhite(img)
 		return img
 	}
-	if !full {
-		img := image.NewRGBA(image.Rect(0, 0, w, h))
-		ds.paintInto(img, tree, ds.scrollX, ds.scrollY, true)
-		return img
-	}
-	_, dh := tree.DocumentSize()
-	dh = math.Min(math.Max(dh, ds.viewport().H), 16384)
-	hpx := int(math.Ceil(dh * p.dpr))
-	if int64(w)*int64(hpx) > 120_000_000 {
-		hpx = 120_000_000 / w
-	}
+	_, hpx := p.fullCaptureHeight(ds, tree)
 	img := image.NewRGBA(image.Rect(0, 0, w, hpx))
 	ox, oy := ds.scrollX, ds.scrollY
 	tree.SetScroll(nil, 0, 0)

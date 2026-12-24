@@ -66,6 +66,10 @@ func (ds *docState) zoomWheel(e platform.WheelEvent) bool {
 		child.in.mods = e.Mods
 		return child.zoomWheel(ce)
 	}
+	if ds.parent == nil && ds.pdf != nil && !ds.pdf.closed.Load() {
+		ds.pdf.zoomWheel(e, in.mx, in.my)
+		return true
+	}
 	target, local := ds.hit(in.mx, in.my)
 	d := ds.mouseDetail(0, local)
 	d.DeltaX, d.DeltaY, d.DeltaMode = e.DX, e.DY, e.DeltaMode

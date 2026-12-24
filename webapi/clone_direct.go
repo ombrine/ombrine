@@ -1,8 +1,6 @@
 package webapi
 
 import (
-	"strings"
-
 	"browser/js"
 )
 
@@ -60,7 +58,7 @@ func (c *directClone) clone(v js.Value, depth int) (js.Value, error) {
 		return js.Undefined, err
 	}
 	if v.IsSymbol() {
-		return js.Undefined, dataCloneErr("Symbol()")
+		return js.Undefined, w.uncloneable(v)
 	}
 	o := v.Object()
 	if o == nil {
@@ -114,7 +112,7 @@ func (c *directClone) clone(v js.Value, depth int) (js.Value, error) {
 	b := o.Brand()
 	switch {
 	case o.IsFunction():
-		return js.Undefined, dataCloneErr("function")
+		return js.Undefined, w.uncloneable(v)
 	case b == js.BrandOrdinary, b == js.BrandArray:
 		keys, err := o.EnumerableOwnKeys(w.rt) // no script runs (not a Proxy)
 		if err != nil {
@@ -277,11 +275,7 @@ func (c *directClone) clone(v js.Value, depth int) (js.Value, error) {
 	case b == js.BrandProxy:
 		return js.Undefined, dataCloneErr("#<Object>")
 	}
-	name := "#<Object>"
-	if cn, err := w.rt.Call(w.helper("tag"), js.Undefined, v); err == nil {
-		name = strings.TrimSuffix(strings.TrimPrefix(cn.StringValue(), "[object "), "]")
-	}
-	return js.Undefined, dataCloneErr(name + " object")
+	return js.Undefined, w.uncloneable(v)
 }
 
 // platformObject clones a serializable platform object (DOMException,
@@ -324,11 +318,7 @@ func (c *directClone) platformObject(o *js.Object, h any, v js.Value) (js.Value,
 		return js.Undefined, errDeserialize
 	}
 	if _, isWin := h.(*Window); isWin {
-		return js.Undefined, dataCloneErr("Window object")
+		return js.Undefined, w.uncloneable(v)
 	}
-	name := "#<Object>"
-	if cn, err := w.rt.Call(w.helper("tag"), js.Undefined, v); err == nil {
-		name = strings.TrimSuffix(strings.TrimPrefix(cn.StringValue(), "[object "), "]")
-	}
-	return js.Undefined, dataCloneErr(name + " object")
+	return js.Undefined, w.uncloneable(v)
 }

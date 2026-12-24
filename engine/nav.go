@@ -270,6 +270,7 @@ func (p *Page) install(ds *docState) {
 	p.comp.invalidate()
 	p.cur = ds
 	p.running.Store(ds)
+	p.pdfSyncTop()                          // pdfzoom.go: restore page DPR / PDF viewer state on document swap
 	p.unloadHint.Store(ds.stickyActivation) // beforeunload.go
 	p.urlStr = ds.url.String()
 	p.notifyURL(true) // a new document: always correct the address bar
@@ -329,6 +330,11 @@ func (p *Page) navigate(req navRequest) {
 	if err := navigationAllowed(req.initiator, u, true); err != nil {
 		p.console("error", err.Error()+": "+redactURL(u))
 		return
+	}
+	if u.Scheme == "http" || u.Scheme == "https" {
+		// opening a site opens a new profile's first-run network gate
+		// (firstrun.go; no page that could script this loads before)
+		FirstRunUserNavigated()
 	}
 	switch u.Scheme {
 	case "javascript":

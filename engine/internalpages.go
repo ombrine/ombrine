@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -139,6 +140,11 @@ header h1{font-size:20px;margin:0}
 header nav a{margin-right:14px;color:#1a73e8;text-decoration:none}
 header nav a:hover{text-decoration:underline}
 header nav a[aria-current=page]{color:inherit;font-weight:bold;text-decoration:none}
+header a.btn{flex:none;font-size:14px;padding:6px 14px;border:1px solid #dadce0;border-radius:4px;background:#fff;color:#1a73e8;text-decoration:none;white-space:nowrap}
+@media (prefers-color-scheme: dark){:root header a.btn{background:#292a2d;border-color:#5f6368;color:#8ab4f8}}
+header.top{flex-wrap:wrap;row-gap:8px}
+header.top h1{flex-basis:100%}
+header h1.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 header form{display:flex;gap:8px;flex:1;max-width:420px}
 header input[type=text]{flex:1;font-size:15px;padding:5px 8px}
 main{max-width:860px;padding:8px 24px 32px}
@@ -158,11 +164,26 @@ label{display:block;margin:6px 0}
 dt{font-weight:bold;margin-top:8px}
 ` + channelCSS + internalDarkCSS + internalMobileCSS // internaldark.go, internalmobile.go
 
+// internalHeaderNav opens the header of the browser's own pages: the
+// page's h1, then the nav of the pages listed in it (Help, History,
+// Bookmarks, Downloads, Settings) with the current one marked
+// aria-current="page". On a listed page the h1 is visually hidden (the
+// nav's current item stands for it, rather than the title repeated
+// beside it); other pages show it on a row of its own above the nav.
+// Text mode does not put its initial focus on an aria-current link.
+// The caller closes the header, after its own controls.
+const internalHeaderNav = `{{$k := pageKey .}}<header class="top"><h1{{if $k}} class="vh"{{end}}>{{.Title}}</h1><nav aria-label="{{T "abouthelp.your_pages" "Your pages"}}">` +
+	`<a href="about:help"{{if eq $k "help"}} aria-current="page"{{end}}>{{T "abouthelp.title" "Help"}}</a>` +
+	`<a href="about:history"{{if eq $k "history"}} aria-current="page"{{end}}>{{T "internalpages.nav_history" "History"}}</a>` +
+	`<a href="about:bookmarks"{{if eq $k "bookmarks"}} aria-current="page"{{end}}>{{T "internalpages.nav_bookmarks" "Bookmarks"}}</a>` +
+	`<a href="about:downloads"{{if eq $k "downloads"}} aria-current="page"{{end}}>{{T "internalpages.nav_downloads" "Downloads"}}</a>` +
+	`<a href="about:settings"{{if eq $k "settings"}} aria-current="page"{{end}}>{{T "common.settings" "Settings"}}</a></nav>`
+
 var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Funcs(i18n.Funcs()).Funcs(htmltemplate.FuncMap{"pageKey": internalPageKey}).Parse(`{{define "head"}}<!DOCTYPE html>
 <html lang="{{Lang}}"><head><meta charset="utf-8">` + internalViewportMeta + `<title>{{.Title}}</title><style>` + internalCSS + `</style></head><body>
-<header><h1>{{.Title}}</h1><nav>{{$k := pageKey .}}<a href="about:history"{{if eq $k "history"}} aria-current="page"{{end}}>{{T "internalpages.nav_history" "History"}}</a><a href="about:bookmarks"{{if eq $k "bookmarks"}} aria-current="page"{{end}}>{{T "internalpages.nav_bookmarks" "Bookmarks"}}</a><a href="about:downloads">{{T "internalpages.nav_downloads" "Downloads"}}</a><a href="about:settings"{{if eq $k "settings"}} aria-current="page"{{end}}>{{T "common.settings" "Settings"}}</a></nav>{{end}}
+` + internalHeaderNav + `{{end}}
 
-{{define "history"}}{{template "head" .}}<form action="about:history" method="get">{{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}<input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="{{T "internalpages.history_search_ph" "Search history"}}"><input type="submit" value="{{T "common.search" "Search"}}"></form></header>
+{{define "history"}}{{template "head" .}}<form action="about:history" method="get">{{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}<input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="{{T "internalpages.history_search_ph" "Search history"}}"><input type="submit" value="{{T "common.search" "Search"}}"></form>{{if not .NoProfile}}<a href="about:settings#clear-data"{{if .ClearKey}} class="btn" title="{{.ClearKey}}" aria-keyshortcuts="{{.ClearAria}}"{{end}}>{{T "internalpages.history_clear_data" "Clear browsing data…"}}</a>{{end}}</header>
 <style>` + browseCSS + `</style>
 <main>
 {{if .NoProfile}}<p class="note">{{T "internalpages.history_off" "History is not recorded in this window."}}</p>{{else}}
@@ -174,8 +195,7 @@ var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Funcs(i18n.Fu
 {{range .Rows}}<div class="hrow" id="{{.ID}}"><input type="checkbox" name="sel" value="{{.Key}}" aria-label="{{T "internalpages.history_select_row" "Select {title}" "title" .Title}}"><span class="time">{{.Time}}</span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}<div class="u">{{.URL}}</div></div><span class="acts">{{if .HostLink}}<a href="{{.HostLink}}">{{T "internalpages.history_more_site" "More from this site"}}</a>{{end}}<button type="submit" class="link danger" name="rm" value="{{.Key}}">{{T "common.remove" "Remove"}}</button></span></div>
 {{end}}</section>
 {{end}}</form>
-<div class="pager">{{if .Newer}}<a href="{{.Newer}}">‹ {{T "internalpages.history_newest" "Newest"}}</a>{{end}}{{if .Older}}<a href="{{.Older}}">{{T "internalpages.history_older" "Older"}} ›</a>{{end}}</div>{{end}}
-<p><a href="about:settings#clear-data">{{T "internalpages.history_clear_data" "Clear browsing data…"}}</a></p>{{end}}
+<div class="pager">{{if .Newer}}<a href="{{.Newer}}">‹ {{T "internalpages.history_newest" "Newest"}}</a>{{end}}{{if .Older}}<a href="{{.Older}}">{{T "internalpages.history_older" "Older"}} ›</a>{{end}}</div>{{end}}{{end}}
 </main>
 {{with .ConfirmDay}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{.Title}}</h2>
 <p>{{.Text}} {{T "internalpages.cannot_undo" "This cannot be undone."}}</p>
@@ -189,12 +209,12 @@ var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Funcs(i18n.Fu
 {{define "bookmarks"}}{{template "head" .}}<form action="about:bookmarks" method="get"><input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="{{T "internalpages.bm_search_ph" "Search bookmarks"}}"><input type="submit" value="{{T "common.search" "Search"}}"></form></header>
 <style>` + browseCSS + `</style>
 {{if .NoProfile}}<main><p class="note">{{T "internalpages.bm_off" "Bookmarks are not available in this window."}}</p></main>{{else}}
-<div class="bmwrap"><nav class="tree">{{range .Tree}}<a href="{{.Link}}" style="padding-left:{{.Indent}}px"{{if .Cur}} class="cur"{{end}}><span class="ico fold"></span>{{.Title}}</a>{{end}}{{if .TreeTruncated}}<p class="note">{{T "internalpages.bm_tree_truncated" "More folders are not listed."}}</p>{{end}}</nav>
-<div class="bmmain">
+<div class="bmwrap"><nav class="tree" aria-label="{{T "internalpages.nav_bookmarks" "Bookmarks"}}">{{range .Tree}}<a href="{{.Link}}" style="padding-left:{{.Indent}}px"{{if .Cur}} class="cur"{{end}}><span class="ico fold"></span>{{.Title}}</a>{{end}}{{if .TreeTruncated}}<p class="note">{{T "internalpages.bm_tree_truncated" "More folders are not listed."}}</p>{{end}}</nav>
+<main class="bmmain">
 {{if .Searching}}<div class="crumbs"><span>{{.SearchText}}</span><a class="clear" href="about:bookmarks">{{T "internalpages.bm_clear_search" "Clear search"}}</a></div>
 {{else}}<div class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}}<span class="sep">›</span>{{end}}<a href="{{$c.Link}}">{{$c.Title}}</a>{{end}}</div>
 <div class="tools"><form action="about:bookmarks" method="post"><input type="hidden" name="op" value="newfolder"><input type="text" name="title" value="{{.NewFolder}}" maxlength="1024" placeholder="{{T "internalpages.bm_new_folder_ph" "New folder name"}}" required><input type="submit" value="{{T "internalpages.bm_new_folder" "New folder"}}"></form>
-<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="add"><input type="text" name="url" value="{{.AddURL}}" maxlength="8192" placeholder="https://…" required><input type="text" name="title" value="{{.AddTitle}}" maxlength="1024" placeholder="{{T "internalpages.bm_name" "Name"}}"><input type="submit" value="{{T "internalpages.bm_add_page" "Add page"}}"></form></div>{{end}}
+<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="add"><input type="text" name="url" value="{{.AddURL}}" maxlength="8192" placeholder="https://…" aria-label="{{T "bmedit.url" "URL"}}" required><input type="text" name="title" value="{{.AddTitle}}" maxlength="1024" placeholder="{{T "internalpages.bm_name" "Name"}}"><input type="submit" value="{{T "internalpages.bm_add_page" "Add page"}}"></form></div>{{end}}
 <section class="card">
 {{if not .Rows}}<p class="note pad">{{if .Searching}}{{T "internalpages.bm_no_match" "No bookmarks match."}}{{else}}{{T "internalpages.bm_folder_empty" "This folder is empty."}}{{end}}</p>{{end}}
 {{range .Rows}}<div class="brow" id="b{{.ID}}"><span class="ico {{if .Folder}}fold{{else}}page{{end}}"></span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}
@@ -208,7 +228,7 @@ var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Funcs(i18n.Fu
 <form action="about:bookmarks" method="post"><input type="hidden" name="op" value="export"><label>{{.ExportText}}<span class="line"><input type="submit" value="{{T "internalpages.bm_export" "Export"}}"></span></label></form>
 {{if .Private}}<p class="note">{{T "internalpages.bm_private_note" "This is a private profile: bookmarks are kept in memory only. Export writes a file only when you click Export."}}</p>{{end}}
 </section>
-</div></div>
+</main></div>
 {{with .ConfirmDel}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{T "internalpages.bm_confirm_del_title" "Delete the folder “{name}”?" "name" .Title}}</h2>
 <p>{{T "internalpages.bm_confirm_del_text" "The folder and everything in it ({n, plural, one {# item} other {# items}}) are deleted." "n" $.ConfirmCount}} {{T "internalpages.cannot_undo" "This cannot be undone."}}</p>
 <form action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="confirm" value="1"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>{{T "common.cancel" "Cancel"}}</button><button type="submit" class="primary" name="op" value="delete" data-guard>{{T "internalpages.bm_delete_folder" "Delete folder"}}</button></div></form></div></div>{{end}}
@@ -253,7 +273,7 @@ span.t{font-size:14px}
 .dlg label.f{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:0;margin:0 0 12px}
 .acts a.danger{color:#c5221f}
 .tools{display:flex;gap:16px;align-items:center;margin:12px 0;flex-wrap:wrap}
-.tools form{display:flex;gap:6px;align-items:center}
+.tools form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:100%}
 .filter{display:flex;gap:18px;align-items:center;background:#e8f0fe;border:1px solid #c6dafc;border-radius:8px;padding:8px 14px;margin:12px 0}
 .filter span{flex:1}
 .pager{display:flex;gap:18px;justify-content:center;margin:12px 0}
@@ -276,9 +296,19 @@ span.t{font-size:14px}
 .brow.editing label{display:flex;gap:6px;align-items:center;margin:0}
 .io form{padding:10px 16px}
 .io label{display:block;margin:0}
-.io .line{display:flex;gap:8px;margin-top:6px}
-.io .line input[type=text]{flex:1;max-width:520px}
+.io .line{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+.io .line input[type=text]{flex:1 1 200px;min-width:0;max-width:520px}
 .io .note{padding:0 16px 8px}
+@media (max-width:760px){
+.bmwrap{display:block}
+.tree{width:auto;display:flex;flex-wrap:wrap;gap:6px;padding:12px 12px 0}
+.tree a{display:inline-block;padding:4px 10px!important;border:1px solid #ddd;border-radius:14px;font-size:13px}
+.bmmain{padding:4px 12px 32px;max-width:none}
+.tools form input[type=text]{min-width:0;flex:1 1 140px}
+}
+@media (prefers-color-scheme: dark) and (max-width:760px){
+:root .tree a{border-color:#5f6368}
+}
 `
 
 // internalData is the common part of the settings page data.
@@ -298,8 +328,9 @@ func renderInternal(name string, d any) string {
 	return buf.String()
 }
 
-// internalPageKey names the page a template's data belongs to, for the
-// nav's aria-current (the displayed title is translated).
+// internalPageKey names the page of internalHeaderNav a template's data
+// belongs to ("": a page not in the nav), for its aria-current (the
+// displayed title is translated).
 func internalPageKey(d any) string {
 	switch d.(type) {
 	case historyData, *historyData:
@@ -308,6 +339,10 @@ func internalPageKey(d any) string {
 		return "bookmarks"
 	case settingsPageData, *settingsPageData:
 		return "settings"
+	case helpPageData, *helpPageData:
+		return "help"
+	case dlPage, *dlPage:
+		return "downloads"
 	}
 	return ""
 }
@@ -529,6 +564,10 @@ type historyData struct {
 	Older, Newer        htmltemplate.URL
 	ConfirmHost         string
 	ConfirmDay          *histConfirmDay // "Delete this day" asks first
+	// ClearKey and ClearAria: the Clear browsing data shortcut, as a
+	// hint and as aria-keyshortcuts, on a button-styled link (graphical
+	// browser only: text mode shows a plain link, without a box).
+	ClearKey, ClearAria string
 }
 
 // histConfirmDay is the confirmation dialog of "Delete this day".
@@ -566,6 +605,12 @@ func (p *Page) historyPage(q url.Values, ic *ipCtx) string {
 	if ms, err := strconv.ParseInt(q.Get("before"), 10, 64); err == nil && ms > 0 && ms < 1<<50 {
 		before = time.UnixMilli(ms)
 		beforeStr, d.Paged = strconv.FormatInt(ms, 10), true
+	}
+	if !p.cfg.TextMode {
+		d.ClearKey, d.ClearAria = "Ctrl+Shift+Delete", "Control+Shift+Delete"
+		if runtime.GOOS == "darwin" {
+			d.ClearKey, d.ClearAria = "⇧⌘Delete", "Shift+Meta+Delete"
+		}
 	}
 	prof := p.cfg.Profile
 	if prof == nil {

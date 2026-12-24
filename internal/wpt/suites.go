@@ -12,7 +12,7 @@ import (
 // to the WPT root and may contain glob patterns; a leading '-' excludes a
 // path prefix (see Exclude).
 var Suites = map[string][]string{
-	"dom": {"dom"},
+	"dom": {"dom", "domxpath"},
 	// media-elements is excluded: no audio/video decoding, nearly every
 	// test there runs into its (long) timeout.
 	"html": {"html/semantics/forms", "html/semantics/scripting-1", "html/semantics/embedded-content", "html/dom", "html/syntax",

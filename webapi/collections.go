@@ -505,8 +505,12 @@ func (w *Window) dataset(el *dom.Node) js.Value {
 					return true, err
 				}
 				// [CEReactions] named setter/deleter (ceReactions)
-				w.ceReactions(func() { err = w.toJSError(el.DatasetSet(name, s)) })
-				return true, err
+				w.ceReactions(func() { err = el.DatasetSet(name, s) })
+				if de, ok := err.(*dom.DOMException); ok && de != nil {
+					// Blink's context of a named property setter
+					err = &dom.DOMException{Name: de.Name, Message: "Failed to set a named property '" + name + "' on 'DOMStringMap': '" + name + "' is not a valid property name."}
+				}
+				return true, w.toJSError(err)
 			},
 			DeleteNamed: func(name string) bool {
 				if _, ok := datasetGet(el, name); !ok {

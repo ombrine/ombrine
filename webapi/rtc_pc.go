@@ -393,7 +393,6 @@ func (w *Window) rtcLegacyCallbacksAt(c *Call, op string, at int) (js.Value, js.
 func (p *rtcPeerConnection) legacy(prom, success, failure js.Value, withValue bool) js.Value {
 	w := p.w
 	out, resolve, _ := w.NewPromise()
-	po := prom.Object()
 	onOK := w.Func("", 1, func(c *Call) js.Value {
 		if withValue {
 			// Chromium passes an RTCSessionDescription, not the init dict
@@ -420,8 +419,8 @@ func (p *rtcPeerConnection) legacy(prom, success, failure js.Value, withValue bo
 		resolve(js.Undefined)
 		return js.Undefined
 	})
-	if then, err := po.Get(w.rt, "then"); err == nil && then.IsCallable() {
-		_, _ = w.rt.Call(then, prom, onOK.Value(), onErr.Value())
+	if w.promiseThen.IsCallable() {
+		_, _ = w.rt.Call(w.promiseThen, prom, onOK.Value(), onErr.Value())
 	}
 	return out.Value()
 }

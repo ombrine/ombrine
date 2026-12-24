@@ -2,7 +2,6 @@ package ui
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"net/url"
 	"strings"
@@ -324,9 +323,11 @@ func (b *Browser) pwKeyShown() bool {
 func (b *Browser) pwKeyRect() geom.Rect {
 	ar := b.addressRect()
 	x := ar.Max.X - 32
-	if t := b.cur(); t != nil && math.Abs(t.zoom-b.cfg.DPR) > 0.01 {
-		z := fmt.Sprintf("%d%%", int(math.Round(t.zoom/b.cfg.DPR*100)))
-		x -= b.painter(nil).measure(z) + 8
+	if t := b.cur(); t != nil {
+		if pct := b.tabZoomPercent(t); pct != 100 {
+			z := i18n.Format(i18n.Percent(pct))
+			x -= b.painter(nil).measure(z) + 8
+		}
 	}
 	return geom.RectXYWH(x, ar.Min.Y+3, 28, ar.H()-6)
 }
@@ -841,7 +842,7 @@ func (b *Browser) pwKey(ev platform.KeyEvent) bool {
 			return true
 		}
 	}
-	if accelMods(ev.Mods) {
+	if accelMods(ev.Mods) && !isModifierKey(ev.Key) {
 		b.pwCloseBubble()
 		return false // the shortcut runs
 	}

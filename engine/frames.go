@@ -361,11 +361,12 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 		}
 		return
 	case "blob":
-		// a frame may load a blob: URL only for an initiator that is same
-		// origin with the blob's creator (effective origins; top-level
-		// navigations are not restricted, as in Chrome)
+		// a frame may load a blob: URL only for an initiator with the
+		// blob creator's storage identity: same effective origin, profile
+		// and storage partition (Chromium's blob URL partitioning; FF-1);
+		// top-level navigations are not restricted, as in Chrome
 		// (an unknown or revoked blob URL fails in the loader)
-		if key, ok := webapi.BlobURLOriginKey(u.String()); ok && (req.source == nil || key != req.source.org.Key()) {
+		if known, ok := req.source.blobURLAccess(u); known && !ok {
 			ds.p.console("error", "Not allowed to load a blob: URL of another origin in a frame: "+redactURL(u))
 			return
 		}
@@ -733,3 +734,16 @@ func (p *Page) keyTarget() *docState {
 
 // paintFrameOverlay re-enables the old overlay fallback (debugging only).
 var paintFrameOverlay = false
+
+// blobURLAccess is webapi.BlobURLAccess for ds's script window: whether
+// u is a registered blob: URL and whether ds may use it (a nil ds or a
+// document without a script window may not).
+func (ds *docState) blobURLAccess(u *url.URL) (known, ok bool) {
+	var w *webapi.Window
+	if ds != nil {
+		if x, isWeb := ds.win.(*webWindow); isWeb {
+			w = x.Window
+		}
+	}
+	return webapi.BlobURLAccess(u.String(), w)
+}

@@ -37,6 +37,15 @@ type SpellChecker interface {
 	Generation() uint64
 }
 
+// SpellFieldNoter is an optional interface of a SpellChecker:
+// SpellFieldFocused is called on the page's event loop (it must not
+// block) when a field that is spell-checked (spellTextControl, or a
+// contenteditable host with spellcheck on) gains focus, so that missing
+// dictionaries are fetched only once someone is about to type.
+type SpellFieldNoter interface {
+	SpellFieldFocused()
+}
+
 const (
 	maxSpellFields   = 16
 	maxSpellText     = 1 << 20 // bytes of a field checked
@@ -76,7 +85,8 @@ type spellField struct {
 
 type spellState struct {
 	fields map[*dom.Node]*spellField
-	gen    uint64 // checker generation seen last
+	gen    uint64    // checker generation seen last
+	noted  *dom.Node // the checked field SpellFieldFocused was called for last
 }
 
 // spellEnabledFor reports whether n's text is spell-checked: the
@@ -152,6 +162,7 @@ func (ds *docState) spellTick() {
 	}
 	foc := ds.doc.Focused()
 	if foc == nil {
+		st.noted = nil
 		return
 	}
 	in := &ds.in
@@ -159,8 +170,10 @@ func (ds *docState) spellTick() {
 	case foc == in.editNode && isTextControl(foc):
 		if !spellTextControl(foc) {
 			delete(st.fields, foc)
+			st.noted = nil
 			return
 		}
+		ds.spellNoteFocus(sc, foc)
 		f := ds.spellFieldFor(foc, false)
 		text := foc.Value()
 		if text != f.want || f.gen != gen && !f.pending {
@@ -171,8 +184,10 @@ func (ds *docState) spellTick() {
 		host := in.ceHost
 		if !spellAttrOn(host) {
 			delete(st.fields, host)
+			st.noted = nil
 			return
 		}
+		ds.spellNoteFocus(sc, host)
 		f := ds.spellFieldFor(host, true)
 		if f.ceVer == ds.doc.Version && f.gen == gen {
 			return
@@ -188,6 +203,20 @@ func (ds *docState) spellTick() {
 			}
 			ds.spellStart(sc, f, text, spellLangTag(host.Lang()), segs)
 		}
+	default:
+		st.noted = nil
+	}
+}
+
+// spellNoteFocus tells a SpellFieldNoter that checked field n has focus
+// (once per focus).
+func (ds *docState) spellNoteFocus(sc SpellChecker, n *dom.Node) {
+	if ds.spell.noted == n {
+		return
+	}
+	ds.spell.noted = n
+	if fn, ok := sc.(SpellFieldNoter); ok {
+		fn.SpellFieldFocused()
 	}
 }
 

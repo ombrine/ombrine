@@ -388,3 +388,60 @@ func TestSiteKeyMigration(t *testing.T) {
 		t.Fatalf("sites = %+v", sites)
 	}
 }
+
+func TestSmoothScrollPref(t *testing.T) {
+	if DefaultPrefs().SmoothScroll {
+		t.Fatal("DefaultPrefs().SmoothScroll = true, want false")
+	}
+	dir := t.TempDir()
+	p, err := Open(Options{Dir: dir, CacheBytes: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := p.Prefs()
+	if ps.Get().SmoothScroll {
+		t.Fatal("new profile SmoothScroll = true, want false")
+	}
+	var gotChange PrefsChange
+	var notified int
+	ps.Subscribe(func(c PrefsChange) {
+		notified++
+		gotChange = c
+	})
+	if err := ps.Update(func(p *Prefs) { p.SmoothScroll = true }); err != nil {
+		t.Fatal(err)
+	}
+	if notified != 1 || gotChange.Old.SmoothScroll || !gotChange.New.SmoothScroll {
+		t.Fatalf("notify = %d, change = %+v", notified, gotChange)
+	}
+	p.Close()
+
+	// Persists across reload.
+	p2, err := Open(Options{Dir: dir, CacheBytes: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p2.Prefs().Get().SmoothScroll {
+		t.Fatal("reloaded SmoothScroll = false, want true")
+	}
+	// Reset restores default (false).
+	if err := p2.Prefs().Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if p2.Prefs().Get().SmoothScroll {
+		t.Fatal("after Reset SmoothScroll = true, want false")
+	}
+	p2.Close()
+
+	// Invalid JSON type falls back to default (false).
+	dir2 := t.TempDir()
+	os.WriteFile(filepath.Join(dir2, "prefs.json"), []byte(`{"version":1,"smoothScroll":"yes"}`), 0o600)
+	p3, err := Open(Options{Dir: dir2, CacheBytes: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p3.Close()
+	if p3.Prefs().Get().SmoothScroll {
+		t.Fatal("corrupt smoothScroll field did not fall back to false")
+	}
+}

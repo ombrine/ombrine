@@ -63,7 +63,9 @@ for (var i = 0; i < %d; i++) { var s = document.createElement('script'); s.type 
 </script></head><body>x</body></html>`, n, k, typ, k, typ),
 			"/dep.js": "window.dep=1",
 		})
-		tp := newWebPage(t)
+		// (memory is measured here, not time: 16 compiles of 1 MB can take
+		// longer than the default time limit on a loaded machine)
+		tp := newWebPage(t, func(c *Config) { c.ScriptTimeLimit = 2 * time.Minute })
 		defer tp.Close()
 		// start cold: with the script already in the code cache (an
 		// earlier run of this test in the process), the classic half

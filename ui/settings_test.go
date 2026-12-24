@@ -1,13 +1,16 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"browser/engine"
 	"browser/profile"
 )
 
@@ -159,4 +162,68 @@ func TestSiteZoomAndLiveSettings(t *testing.T) {
 		})
 		return ok
 	})
+}
+
+func TestSmoothScrollLiveSetting(t *testing.T) {
+	srv := titleServer(t)
+	prof := profile.OpenInMemory()
+	h := startUIWith(t, Config{Profile: prof, Home: srv.URL + "/a"})
+	h.waitTitle("T/a")
+	h.call(func() { h.b.newTab(srv.URL + "/b") })
+	h.waitTitle("T/b")
+
+	allTabsSmooth := func(want bool) bool {
+		var pages []*engine.Page
+		h.call(func() {
+			for _, tb := range h.b.tabs {
+				pages = append(pages, tb.page)
+			}
+		})
+		if len(pages) == 0 {
+			return false
+		}
+		for _, p := range pages {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			var on bool
+			ok := p.Do(ctx, func(d *engine.Doc) { on = d.SmoothScroll() })
+			cancel()
+			if !ok || on != want {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Off by default across all open tabs.
+	if !allTabsSmooth(false) {
+		t.Fatal("tabs did not start with SmoothScroll=false")
+	}
+
+	// Turning the preference on applies live to all open tabs.
+	if err := prof.Prefs().Update(func(p *profile.Prefs) { p.SmoothScroll = true }); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "smooth scroll enabled on open tabs", func() bool { return allTabsSmooth(true) })
+
+	// A new tab inherits the active preference.
+	h.call(func() { h.b.newTab(srv.URL + "/c") })
+	h.waitTitle("T/c")
+	waitUntil(t, "new tab has smooth scroll enabled", func() bool { return allTabsSmooth(true) })
+
+	// OS reduced motion disables smooth scrolling while on, and restores it when off.
+	h.call(func() { h.b.setMediaPrefs(engine.MediaPrefs{ReducedMotion: true}) })
+	waitUntil(t, "reduced motion disables smooth scroll", func() bool { return allTabsSmooth(false) })
+	h.call(func() { h.b.setMediaPrefs(engine.MediaPrefs{ReducedMotion: false}) })
+	waitUntil(t, "clearing reduced motion restores smooth scroll", func() bool { return allTabsSmooth(true) })
+
+	// Turning the preference off applies live to all open tabs and stays off
+	// even if OS media preferences change.
+	if err := prof.Prefs().Update(func(p *profile.Prefs) { p.SmoothScroll = false }); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "smooth scroll disabled on open tabs", func() bool { return allTabsSmooth(false) })
+	h.call(func() { h.b.setMediaPrefs(engine.MediaPrefs{ReducedMotion: false}) })
+	if !allTabsSmooth(false) {
+		t.Fatal("media prefs update re-enabled smooth scroll while pref is off")
+	}
 }

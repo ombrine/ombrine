@@ -8,7 +8,6 @@ import (
 
 	"browser/internal/brand"
 	"browser/internal/i18n"
-	"browser/netload"
 )
 
 // The "Your profile" section (You and your data) and the "About
@@ -35,7 +34,7 @@ func init() {
 		Keywords: "version",
 		Render: func(c *SettingsContext) htmltemplate.HTML {
 			return execAbout("s-about", map[string]any{"Name": brand.Name, "Website": brand.Website, "Version": buildVersion(), "Go": runtime.Version(),
-				"Platform": runtime.GOOS + "/" + runtime.GOARCH, "UA": netload.DefaultUserAgent, "Contacts": selfContactsText(c.Prefs)})
+				"Platform": runtime.GOOS + "/" + runtime.GOARCH, "UA": defaultIdentityUA(c.Prefs), "Contacts": selfContactsText(c.Prefs)})
 		}})
 }
 

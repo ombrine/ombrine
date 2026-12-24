@@ -56,6 +56,7 @@ type xhr struct {
 
 	cached    js.Value
 	hasCached bool
+	scrPlan   *fetchResponsePlan // matched XHR response scriptlets (scriptlets_json.go)
 }
 
 func (x *xhr) terminate() {
@@ -148,6 +149,10 @@ func (x *xhr) requestError(event, exception string) error {
 
 // handleResponse processes a completed fetch (async or sync).
 func (x *xhr) handleResponse(resp *netResponse) {
+	if x.scrPlan != nil && resp != nil {
+		resp.body = x.w.transformResponseBody(resp, x.scrPlan)
+		x.scrPlan = nil
+	}
 	gen := x.gen
 	x.resp = resp
 	x.hasCached = false
@@ -283,6 +288,7 @@ func (w *Window) installXHR() {
 		x.headers = &headers{}
 		x.resp = nil
 		x.hasCached = false
+		x.scrPlan = nil
 		if x.state != xhrOpened {
 			x.state = xhrOpened
 			w.FireEvent(x, "readystatechange", false, false)
@@ -417,7 +423,8 @@ func (w *Window) installXHR() {
 		nr := &netRequest{url: u, method: x.method, header: hdr, body: data, mode: "cors", credentials: cred,
 			cache: "default", redirect: "follow", referrer: w.clientReferrer("client"), docURL: docURL, origin: org.Serialize(), org: org,
 			topURL: w.topDocURL(), preflight: x.uploadListeners && hasBody, loader: w.host.Loader(), space: w.addrSpace(),
-			crossSite: w.crossSiteAncestor(), refPolicy: w.docReferrerPolicy()} // referrer.go
+			crossSite: w.crossSiteAncestor(), refPolicy: w.docReferrerPolicy(), // referrer.go
+			blobClient: w.blobClient()} // network_blob.go
 		if !hasBody {
 			nr.body = nil
 		}
@@ -428,6 +435,28 @@ func (w *Window) installXHR() {
 		x.sendFlag = true
 		x.resp = nil
 		x.hasCached = false
+		x.scrPlan = nil
+
+		if w.scr != nil {
+			if synth, blocked := w.scriptletPreventXHR(x, data); blocked {
+				if !x.async {
+					x.handleResponse(synth)
+					return js.Undefined
+				}
+				gen := x.gen
+				x.progress(x, "loadstart", 0, 0)
+				if x.gen != gen || x.state != xhrOpened || !x.sendFlag {
+					return js.Undefined
+				}
+				w.Post("networking", func() {
+					if x.gen == gen && x.sendFlag {
+						x.handleResponse(synth)
+					}
+				})
+				return js.Undefined
+			}
+			x.scrPlan = w.matchXHRResponseRules(x, data)
+		}
 
 		if !x.async {
 			if !w.cspAllowsRequest(csp.ConnectSrc, u) {

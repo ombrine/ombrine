@@ -4,10 +4,12 @@ import (
 	"image/color"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"browser/internal/i18n"
 	"browser/platform"
 	"browser/profile"
 )
@@ -34,7 +36,7 @@ func onUI(t *testing.T, b *Browser, fn func()) {
 	b.postUser(func() { fn(); close(ok) })
 	select {
 	case <-ok:
-	case <-time.After(5 * time.Second):
+	case <-time.After(uiWait):
 		t.Fatal("UI loop stuck")
 	}
 }
@@ -130,7 +132,14 @@ func TestMenuButtonKeyboardAndOutsideClick(t *testing.T) {
 	pressKey(win, "Enter", 0)
 	waitUntil(t, "new tab", func() bool { return strings.HasPrefix(win.Title(), "New Tab") })
 	var n int
-	waitUntil(t, "two tabs", func() bool { onUI(t, b, func() { n = len(b.tabs) }); return n == 2 })
+	// (and the new tab loaded: a blank tab still loading is not reused;
+	// loadStart tells that its load has started, loading stays false
+	// until the engine reports it)
+	waitUntil(t, "two tabs", func() bool {
+		loaded := false
+		onUI(t, b, func() { c := b.cur(); n = len(b.tabs); loaded = c != nil && !c.loadStart.IsZero() && !c.loading })
+		return n == 2 && loaded
+	})
 	if n != 2 {
 		t.Fatalf("%d tabs", n)
 	}
@@ -271,4 +280,18 @@ func TestMenuPasswordsEntry(t *testing.T) {
 		return strings.HasPrefix(u, "about:passwords")
 	})
 	quitUI(t, win, done)
+}
+
+func TestAssistShortcutLocalized(t *testing.T) {
+	old := i18n.Current()
+	t.Cleanup(func() { i18n.SetLanguage(old) })
+	i18n.SetLanguage(i18n.French)
+	got := assistShortcut()
+	want := accelLabel(true, "Y")
+	if got != want {
+		t.Errorf("assistShortcut() in French = %q, want %q", got, want)
+	}
+	if runtime.GOOS != "darwin" && got != "Ctrl+Maj+Y" {
+		t.Errorf("assistShortcut() in French = %q, want Ctrl+Maj+Y", got)
+	}
 }

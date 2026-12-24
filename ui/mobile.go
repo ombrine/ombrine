@@ -44,6 +44,8 @@ func (b *Browser) handleLifecycle(e platform.LifecycleEvent) {
 	t := b.cur()
 	switch e.State {
 	case platform.LifecycleStopped:
+		b.vlStopped = true
+		b.syncVideoLayers()
 		if t != nil {
 			t.page.SetVisible(false)
 		}
@@ -52,9 +54,11 @@ func (b *Browser) handleLifecycle(e platform.LifecycleEvent) {
 			go b.prof.Flush()
 		}
 	case platform.LifecycleStarted:
+		b.vlStopped = false
 		if t != nil {
 			t.page.SetVisible(!b.winHidden) // winstate.go
 		}
+		b.syncVideoLayers()
 		b.dirtyCh, b.dirtyPg = true, true
 	}
 }

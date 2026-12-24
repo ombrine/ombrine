@@ -36,14 +36,12 @@ func (w *Window) installWindow() {
 	// configurable. Their getters check `this` like any other attribute.
 	attr := func(name string, get Fn, set SetFn, configurable bool) {
 		var gf, sf *js.Object
-		gf = w.rt.NewFunction("get "+name, 0, w.wrapFn("Window."+name, win.branded(name, get)))
+		gf = w.rt.NewFunction("get "+name, 0, w.wrapFn("Window."+name, win.brandedGet(name, get)))
 		if set != nil {
-			sf = w.rt.NewFunction("set "+name, 1, w.wrapFn("Window."+name, win.branded(name, func(c *Call) js.Value {
-				set(c, c.Arg(0))
-				return js.Undefined
-			})))
+			sf = w.rt.NewFunction("set "+name, 1, w.wrapFn("Window."+name, win.attrSetter(name, set)))
 		}
 		g.DefineAccessor(name, gf, sf, true, configurable)
+		win.keepPristine(g, name, pristineMember{get: gf, set: sf})
 	}
 	attr("window", self, nil, false)
 	attr("self", self, func(c *Call, v js.Value) { // [Replaceable]
@@ -173,6 +171,11 @@ func (w *Window) installWindow() {
 	})
 	win.Method("open", 0, func(c *Call) js.Value {
 		u, target := c.StrOr(0, ""), c.StrOr(1, "_blank")
+		if w.scr != nil {
+			if repl, blocked := w.scriptletPreventOpen(u); blocked {
+				return repl
+			}
+		}
 		if u != "" {
 			// window open steps: a URL that does not parse throws
 			if _, err := w.resolveURLEnc(u); err != nil {
@@ -656,44 +659,40 @@ func (w *Window) installNavigator(win *Class) {
 	lang := langs[0]
 	w.rt.SetDefaultLocale(lang) // Intl follows navigator.language, as in Chromium
 	str := func(name, v string) { n.Getter(name, func(c *Call) js.Value { return Str(v) }) }
+	// the navigator values that go with the UA string: Chromium's
+	// shape for the default (vendor "Google Inc.", no Gecko-only
+	// oscpu), the named browser's for an identity
+	// (netload/uaidentity.go)
+	prof := netload.UAProfileOf(ua)
 	str("userAgent", ua)
-	str("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
+	str("appVersion", prof.AppVersion)
 	str("appName", "Netscape")
 	str("appCodeName", "Mozilla")
 	str("product", "Gecko")
-	str("productSub", "20030107")
-	// a Chromium-format UA (the default) comes with Chromium's navigator
-	// shape: vendor "Google Inc." and no Gecko-only oscpu (uadata.go)
-	chromeUA := strings.Contains(ua, "Chrome/")
-	if chromeUA {
-		str("vendor", "Google Inc.")
-	} else {
-		str("vendor", "")
-	}
+	str("productSub", prof.ProductSub)
+	str("vendor", prof.Vendor)
 	str("vendorSub", "")
-	str("platform", w.navigatorPlatform())
-	if !chromeUA {
-		str("oscpu", w.navigatorPlatform())
+	str("platform", prof.NavPlatform)
+	if prof.HasOSCPU {
+		str("oscpu", prof.OSCPU)
 	}
 	str("language", lang)
-	n.Getter("languages", func(c *Call) js.Value {
-		a := w.StrArray(langs)
-		c.Call(w.helper("freeze"), js.Undefined, a)
-		return a
-	})
+	n.Getter("languages", func(c *Call) js.Value { return w.navLanguages(c, langs) }) // plugins.go
 	n.Getter("onLine", func(c *Call) js.Value { return Bool(true) })
 	n.Getter("cookieEnabled", func(c *Call) js.Value { return Bool(true) })
 	n.Getter("hardwareConcurrency", func(c *Call) js.Value { return Int(runtime.NumCPU()) })
+	// Stub: maxTouchPoints is always 0; a real implementation needs the
+	// platform's touch digitizer count (Android, touch screens on
+	// desktops).
 	n.Getter("maxTouchPoints", func(c *Call) js.Value { return Int(0) })
 	n.Getter("webdriver", func(c *Call) js.Value { return Bool(false) })
 	n.Getter("doNotTrack", func(c *Call) js.Value { return js.Null })
 	// Global Privacy Control: the same per-request setting as the
 	// Sec-GPC header the loader sends (netload.Loader.GPC)
 	n.Getter("globalPrivacyControl", func(c *Call) js.Value { return Bool(gpcEnabled(w.host.Loader())) })
-	n.Getter("pdfViewerEnabled", func(c *Call) js.Value { return Bool(false) })
-	n.Getter("deviceMemory", func(c *Call) js.Value { return Int(8) })
-	n.Getter("plugins", func(c *Call) js.Value { return w.NewArray() })
-	n.Getter("mimeTypes", func(c *Call) js.Value { return w.NewArray() })
+	n.Getter("deviceMemory", func(c *Call) js.Value { return deviceMemory() }) // plugins.go
+	// plugins, mimeTypes, pdfViewerEnabled (plugins.go)
+	w.installPlugins(n)
 	n.Method("javaEnabled", 0, func(c *Call) js.Value { return Bool(false) })
 	n.Method("sendBeacon", 1, func(c *Call) js.Value {
 		c.Need(1)
@@ -755,6 +754,7 @@ func (w *Window) installNavigator(win *Class) {
 	w.navigatorObj = obj
 	win.Getter("navigator", func(c *Call) js.Value { return w.navigatorObj.Value() })
 	win.Replaceable("clientInformation", func(c *Call) js.Value { return w.navigatorObj.Value() })
+	w.installChromeObject(prof.Family) // window.chrome (chromeobject.go: ExposeWindowChrome)
 }
 
 // ---------------------------------------------------------------------------
@@ -776,23 +776,7 @@ func (w *Window) installScreen(win *Class) {
 	num("pixelDepth", 24)
 	s.Getter("isExtended", func(c *Call) js.Value { return Bool(false) })
 	s.Handlers("change")
-	so := w.rt.NewObject()
-	so.DefineAccessor("type", w.Func("get type", 0, func(c *Call) js.Value {
-		if si := w.screenInfo(); si.Height > si.Width {
-			return Str("portrait-primary")
-		}
-		return Str("landscape-primary")
-	}), nil, true, true)
-	so.DefineDataProperty("angle", Int(0), false, true, true)
-	so.DefineDataProperty("onchange", js.Null, true, true, true)
-	for _, m := range []string{"addEventListener", "removeEventListener"} {
-		so.DefineDataProperty(m, w.Func(m, 2, func(c *Call) js.Value { return js.Undefined }).Value(), true, false, true)
-	}
-	so.DefineDataProperty("lock", w.Func("lock", 1, func(c *Call) js.Value {
-		return w.RejectedPromise(DOMErr("NotSupportedError", "screen.orientation.lock() is not available on this device."))
-	}).Value(), true, false, true)
-	so.DefineDataProperty("unlock", w.Func("unlock", 0, func(c *Call) js.Value { return js.Undefined }).Value(), true, false, true)
-	s.Getter("orientation", func(c *Call) js.Value { return so.Value() })
+	w.installScreenOrientation(s) // screen.orientation (screenorientation.go)
 	t := &Target{}
 	w.screenObj = w.rt.NewHostObject(s.JS, t)
 	t.obj = w.screenObj
@@ -847,7 +831,13 @@ func (w *Window) installCrypto(win *Class) {
 		c.Need(1)
 		v := c.Arg(0)
 		notInt := func() {
-			c.DOMError("TypeMismatchError", "The provided ArrayBufferView is of type which is not an integer array type.")
+			// Blink names the view's type: "Float32", "Float64",
+			// "Float16" or "DataView"
+			t := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(c.Call(w.helper("tag"), js.Undefined, v).StringValue(), "[object "), "]"), "Array")
+			if t == "" || !w.IsBufferSource(v) || strings.Contains(t, " ") {
+				c.DOMError("TypeMismatchError", "The provided ArrayBufferView is of type which is not an integer array type.")
+			}
+			c.DOMError("TypeMismatchError", "The provided ArrayBufferView is of type '"+t+"', which is not an integer array type.")
 		}
 		o := v.Object()
 		if o == nil {

@@ -160,11 +160,22 @@ func (m docMipCache) StoreScaled(k gfx.ScaledKey, s *gfx.Scaled) {
 
 // svgRaster returns the raster of SVG image document doc at w×h device
 // pixels, from the cache when possible. The result must not be modified.
+//
+// The size comes from CSS (layout caps it with gfx.FitRaster); anything
+// beyond gfx.MaxRasterSide per side or gfx.MaxRasterPixels in area is
+// scaled down here too. The raster is admitted through the page and
+// process image budgets before it is allocated: when it does not fit even
+// after dropping cached paint, it is rendered at a quarter of the area,
+// down to svgRasterMinPixels, and not cached; nil when even that does not
+// fit. A smaller raster is drawn scaled into the same destination.
 func (ds *docState) svgRaster(doc *dom.Document, w, h int) *image.RGBA {
-	render := func() (img *image.RGBA) {
-		ds.p.safely("svg image", func() { img = svg.RenderDocument(doc, w, h, restrictSVGImage(provider{ds})) })
-		return img
+	if !gfx.RasterFits(w, h, gfx.MaxRasterSide, gfx.MaxRasterPixels) {
+		var ok bool
+		if w, h, ok = gfx.FitRaster(float64(w), float64(h), gfx.MaxRasterSide, gfx.MaxRasterPixels); !ok {
+			return nil
+		}
 	}
+	render := func() *image.RGBA { return ds.renderSVGRaster(doc, w, h) }
 	if ds.unloaded || doc == nil || ds.svgImageClock(doc).animated {
 		return render()
 	}
@@ -179,8 +190,8 @@ func (ds *docState) svgRaster(doc *dom.Document, w, h int) *image.RGBA {
 		delete(pc.svgs, k)
 	}
 	img := render()
-	if img == nil {
-		return nil
+	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
+		return img // a reduced raster (budget) is not cached
 	}
 	if pc.svgs == nil {
 		pc.svgs = map[svgRasterKey]*paintCacheEnt{}
@@ -189,6 +200,36 @@ func (ds *docState) svgRaster(doc *dom.Document, w, h int) *image.RGBA {
 	if pc.add(ds, ent, int64(len(img.Pix))) {
 		pc.svgs[k] = ent
 	}
+	return img
+}
+
+// svgRasterMinPixels is the area below which an SVG raster that does not
+// fit the image budget is not reduced further (skipped).
+const svgRasterMinPixels = 256 * 256
+
+// renderSVGRaster renders doc at w×h (within gfx.RasterFits) once its
+// bytes are reserved in the image budgets, reducing the size while they do
+// not fit. The bytes are held only while rendering: a cached raster is
+// then charged by pc.add, an uncached one lives only for this paint.
+func (ds *docState) renderSVGRaster(doc *dom.Document, w, h int) (img *image.RGBA) {
+	for {
+		need, ok := gfx.RasterBytes(w, h) // at most 64 MiB
+		if !ok {
+			return nil
+		}
+		// cached paint goes first (never the bitmaps of this paint pass)
+		if ds.reserveImageBytes(need) || ds.p.trimPaintCaches(need) && ds.reserveImageBytes(need) {
+			defer ds.releaseImageBytes(need)
+			break
+		}
+		if w*h <= svgRasterMinPixels { // w*h <= MaxRasterPixels: no overflow
+			return nil
+		}
+		if w, h, ok = gfx.FitRaster(float64(w)/2, float64(h)/2, gfx.MaxRasterSide, gfx.MaxRasterPixels); !ok {
+			return nil
+		}
+	}
+	ds.p.safely("svg image", func() { img = svg.RenderDocument(doc, w, h, restrictSVGImage(provider{ds})) })
 	return img
 }
 

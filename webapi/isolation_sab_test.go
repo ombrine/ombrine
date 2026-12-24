@@ -77,8 +77,14 @@ func sabEnv(t *testing.T, s *httptest.Server, iso bool) *webapitest.Env {
 
 func sabLog(t *testing.T, e *webapitest.Env, cond string) string {
 	t.Helper()
-	if !e.WaitJS(10*time.Second, cond) {
-		t.Fatalf("timeout waiting for %s: log=%s\nconsole=%s", cond, e.String("log.join('|')"), e.ConsoleText())
+	// the page's timers (the setTimeout retries of poke) run on the
+	// virtual clock: move it on while waiting, or a retry never comes
+	deadline := time.Now().Add(30 * time.Second)
+	for !e.WaitJS(10*time.Millisecond, cond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout waiting for %s: log=%s\nconsole=%s", cond, e.String("log.join('|')"), e.ConsoleText())
+		}
+		e.Advance(time.Millisecond)
 	}
 	return e.String("log.join('|')")
 }
@@ -93,7 +99,7 @@ func TestSABNotIsolated(t *testing.T) {
 	e.Run(`var mem = new WebAssembly.Memory({initial: 1, maximum: 2, shared: true})`)
 	e.Expect(`Object.prototype.toString.call(mem.buffer) + " " + Object.isFrozen(mem.buffer) + " " + mem.buffer.growable`, "[object SharedArrayBuffer] true false")
 	e.Expect(`try { structuredClone(mem.buffer); "cloned" } catch (x) { x.name + ": " + x.message }`,
-		"DataCloneError: SharedArrayBuffer transfer requires self.crossOriginIsolated.")
+		"DataCloneError: Failed to execute 'structuredClone' on 'Window': SharedArrayBuffer transfer requires self.crossOriginIsolated.")
 	e.Expect(`try { structuredClone(mem); "cloned" } catch (x) { x.name }`, "DataCloneError")
 	e.Expect(`try { new Worker("/w.js").postMessage(mem.buffer); "posted" } catch (x) { x.name }`, "DataCloneError")
 	// Atomics on the shared buffer of a Wasm memory work everywhere

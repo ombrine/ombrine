@@ -10,6 +10,7 @@ import (
 	"browser/dom"
 	htmlp "browser/html"
 	"browser/internal/origin"
+	"browser/netload"
 	"browser/profile"
 	"browser/webapi"
 )
@@ -32,16 +33,18 @@ func newWebWindow(h *host) scriptWindow {
 	ds := h.ds
 	ds.ccPart = ds.codeCachePartition()
 	swReg, swClient := ds.swWindowOptions() // serviceworker.go
+	ua := ds.docUA()
 	opts := webapi.Options{
 		TimeLimit:          p.cfg.ScriptTimeLimit,
-		UserAgent:          p.pageUA(), // viewport.go: desktop site
+		UserAgent:          ua,         // uaidentity.go: the site's browser identity, desktop site
 		DevicePixelRatio:   p.cssDPR(), // viewport.go: without the page scale
 		CodeCachePartition: ds.ccPart,
 		StorageNamespace:   p.cfg.Profile.Namespace(), // private and container profiles (profile/containers.go)
 		// fetch/XHR sign-in prompts (httpauth.go); the document's
 		// content-blocking page, so that the blocker judges (and counts)
 		// the window's requests for this very page (contentblock.go)
-		NetContext: contentblock.WithPage(p.authContext(context.Background()), ds.cb.page),
+		// (and the document's User-Agent: uaidentity.go)
+		NetContext: netload.WithUserAgent(contentblock.WithPage(p.authContext(context.Background()), ds.cb.page), ua),
 		// the first-party tier for webapi's own script fetches
 		// (module imports, importScripts, worklets: sitesettings.go)
 		ScriptURLAllowed: ds.scriptURLGate(),
@@ -53,9 +56,26 @@ func newWebWindow(h *host) scriptWindow {
 		// embedder policy of webapi's own no-cors fetches
 		CrossOriginIsolated: ds.coi.isolated,
 		EmbedderPolicy:      ds.coi.coep,
+		// content-blocker scriptlets (contentblock.go): only when JS is
+		// enabled for this document and blocking is active for the site
+		Scriptlets: ds.cbScriptlets(),
+		OnSkippedScriptlet: func(_ string) {
+			if ds.cb.page != nil {
+				recordCBScriptletSkipped(ds.cb.page.ID())
+			}
+		},
+		OnDisallowedScriptlet: func(_ string) {
+			if ds.cb.page != nil {
+				recordCBScriptletDisallowed(ds.cb.page.ID())
+			}
+		},
 	}
 	ds.throttleOptions(&opts) // background timer throttling (timerthrottle.go)
 	w := webapi.NewWindow(webHost{h}, opts)
+	if ds.cb.page != nil && len(opts.Scriptlets) > 0 {
+		st := w.ScriptletStats()
+		recordCBScriptletStats(ds.cb.page.ID(), st.Applied, st.Unknown)
+	}
 	w.OnScriptInserted = func(el *dom.Node) { ds.prepareScript(el, false) }
 	w.OnImageRequest = func(el *dom.Node) { ds.updateImage(el) }
 	w.OnStylesheetChange = func(el *dom.Node) { ds.linkChanged(el) }

@@ -751,6 +751,12 @@ func (m *storageManager) evict() []StorageKey {
 	}()
 	var out []StorageKey
 	for round := 0; round < 3; round++ {
+		m.mu.Lock()
+		closed := m.closed
+		m.mu.Unlock()
+		if closed {
+			break
+		}
 		keys := m.evictPass()
 		if len(keys) == 0 {
 			break
@@ -901,14 +907,41 @@ func (m *storageManager) close() error {
 		}
 	}
 	m.mu.Unlock()
+	var tasks []func()
 	for _, f := range fs {
-		f.Close()
+		f := f
+		tasks = append(tasks, f.Close)
 	}
 	for _, cs := range css {
-		cs.Close()
+		cs := cs
+		tasks = append(tasks, func() { _ = cs.Close() })
 	}
 	for _, sw := range sws {
-		sw.Close()
+		sw := sw
+		tasks = append(tasks, func() { _ = sw.Close() })
+	}
+	if len(tasks) <= 1 {
+		for _, fn := range tasks {
+			fn()
+		}
+	} else {
+		workers := min(len(tasks), 8)
+		ch := make(chan func(), len(tasks))
+		for _, fn := range tasks {
+			ch <- fn
+		}
+		close(ch)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				for fn := range ch {
+					fn()
+				}
+			}()
+		}
+		wg.Wait()
 	}
 	err := m.saver.close()
 	if m.dir == "" {

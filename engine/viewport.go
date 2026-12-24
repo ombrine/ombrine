@@ -1,13 +1,11 @@
 package engine
 
 import (
-	"context"
 	"image"
 	"math"
 	"sync"
 	"time"
 
-	"browser/netload"
 	"browser/platform"
 )
 
@@ -146,6 +144,40 @@ func (p *Page) vvInit() {
 			f(r.Sub(image.Pt(ox, 0)), ok)
 		}
 	}
+	if f := p.cfg.OnVideoLayers; f != nil {
+		p.cfg.OnVideoLayers = func(layers []VideoLayer) {
+			if len(layers) == 0 {
+				f(nil)
+				return
+			}
+			vv.mu.Lock()
+			ox, winW, winH := vv.ox, vv.winW, vv.winH
+			g := vv.g
+			vv.mu.Unlock()
+			vp := image.Rect(0, 0, winW, winH)
+			out := make([]VideoLayer, len(layers))
+			for i, l := range layers {
+				if g.on {
+					xform := func(r image.Rectangle) image.Rectangle {
+						return image.Rect(
+							int(math.Round(float64(r.Min.X)*g.k+g.tx)),
+							int(math.Round(float64(r.Min.Y)*g.k+g.ty)),
+							int(math.Round(float64(r.Max.X)*g.k+g.tx)),
+							int(math.Round(float64(r.Max.Y)*g.k+g.ty)),
+						)
+					}
+					l.Dst = xform(l.Dst)
+					l.Clip = xform(l.Clip).Intersect(vp)
+				} else {
+					l.Dst = l.Dst.Sub(image.Pt(ox, 0))
+					l.Clip = l.Clip.Sub(image.Pt(ox, 0)).Intersect(vp)
+				}
+				l.Visible = l.Visible && !l.Clip.Empty() && !l.Dst.Empty()
+				out[i] = l
+			}
+			f(out)
+		}
+	}
 	vv.spec = p.vvSpec("", false)
 	vv.scale = vv.spec.Initial
 	p.dpr, p.devW = p.vvGeometry(vv.scale)
@@ -217,7 +249,11 @@ func (p *Page) vvCheck(ds *docState) {
 	vv.ds, vv.ver = ds, ds.doc.Version
 	content, has := findViewportMeta(ds.doc)
 	vv.internal = false
-	if u := ds.url; u != nil && u.Scheme == "about" && u.Opaque != "blank" && u.Opaque != "srcdoc" {
+	if ds.pdf != nil && !ds.pdf.closed.Load() {
+		// built-in PDF viewer: keep the viewer UI at device width and 100%;
+		// pinch zoom zooms the PDF pages instead (pdfzoom.go)
+		content, has, vv.internal = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no", true, true
+	} else if u := ds.url; u != nil && u.Scheme == "about" && u.Opaque != "blank" && u.Opaque != "srcdoc" {
 		// internal pages are laid out for the screen whatever their head
 		content, has, vv.internal = "width=device-width, initial-scale=1", true, true
 	}
@@ -377,8 +413,9 @@ func (p *Page) PageScale() (scale, minScale, maxScale float64) {
 // SetDesktopSite shows the page as "Desktop site" does in mobile
 // browsers: <meta name="viewport"> is ignored (a 980 CSS px layout
 // viewport, zoomable) and documents loaded from now on send and report
-// Chrome's desktop User-Agent (netload.DesktopSiteUA) instead of the
-// mobile one. The ui reloads the page after a change. Goroutine-safe; no
+// the desktop form of the page's browser identity (Chrome's desktop
+// User-Agent, netload.DesktopSiteUA, by default; uaidentity.go) instead
+// of the mobile one. The ui reloads the page after a change. Goroutine-safe; no
 // effect without a mobile viewport.
 func (p *Page) SetDesktopSite(on bool) {
 	if !p.vv.on {
@@ -403,21 +440,7 @@ func (p *Page) desktopSite() bool {
 	return p.vv.desktop
 }
 
-// pageUA is navigator.userAgent for the page's new documents.
-func (p *Page) pageUA() string {
-	if p.desktopSite() {
-		return netload.DesktopSiteUA()
-	}
-	return p.loader.UserAgent
-}
-
-// uaContext gives the fetches of a desktop-site page the desktop UA.
-func (p *Page) uaContext(ctx context.Context) context.Context {
-	if p.desktopSite() {
-		return netload.WithUserAgent(ctx, netload.DesktopSiteUA())
-	}
-	return ctx
-}
+// (The UA of desktop-site pages: uaForTop, uaidentity.go.)
 
 // DesktopSite reports SetDesktopSite's setting.
 func (p *Page) DesktopSite() bool { return p.desktopSite() }
@@ -511,6 +534,9 @@ func (ds *docState) visualPan(dx, dy float64) (restDX, restDY float64) {
 // PinchEnd. Goroutine-safe; no effect without a mobile viewport or when
 // the page is not zoomable.
 func (p *Page) PinchZoom(scaleDelta, fx, fy float64) {
+	if p.pdfPinchZoom(scaleDelta, fx, fy) {
+		return
+	}
 	if !p.vv.on || !(scaleDelta > 0) || math.IsInf(scaleDelta, 0) || math.IsNaN(fx) || math.IsNaN(fy) {
 		return
 	}

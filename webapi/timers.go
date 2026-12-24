@@ -386,7 +386,16 @@ func (w *Window) installTimers(win *Class) {
 					return Int(0)
 				}
 			}
-			t := w.newTimer(c.NumOr(1, 0), repeat)
+			delay := c.NumOr(1, 0)
+			if w.scr != nil {
+				var blocked bool
+				delay, blocked = w.scriptletCheckTimer(repeat, h, src, delay)
+				if blocked {
+					w.timers.nextID++
+					return Int(w.timers.nextID)
+				}
+			}
+			t := w.newTimer(delay, repeat)
 			if h.IsCallable() {
 				t.fn = h
 				if len(c.Args) > 2 {
@@ -429,6 +438,10 @@ func (w *Window) installTimers(win *Class) {
 		fn := c.Arg(0)
 		if !fn.IsCallable() {
 			c.TypeError("parameter 1 is not of type 'Function'.")
+		}
+		if w.scr != nil && w.scriptletBlockRAF(fn) {
+			w.raf.nextID++
+			return Int(w.raf.nextID)
 		}
 		if len(w.raf.list) > maxTimers {
 			return Int(0)

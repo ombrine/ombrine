@@ -46,6 +46,7 @@ package webapi
 
 import (
 	"image"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -71,10 +72,16 @@ const maxLinkBuffers = linkReaders + 2
 
 // canvasShared is a page's canvas budget, shared by its window and the
 // dedicated workers it starts (nested ones included): each realm publishes
-// the pixels of its live canvas bitmaps (reservePixels), and placeholder
-// link buffers are charged directly. Goroutine-safe.
+// the pixels of its live canvas bitmaps (reservePixels), placeholder link
+// buffers and temporary filter/shadow layers reserve/release directly, and
+// ImageData backing stores hold a canvasCharge released by runtime.AddCleanup.
+// Goroutine-safe.
 type canvasShared struct {
-	px atomic.Int64
+	px        atomic.Int64
+	cleanupPx atomic.Int64 // subset held by runtime.AddCleanup charges
+
+	mu      sync.Mutex
+	changed chan struct{} // closed and replaced when a cleanup releases pixels
 }
 
 // reserve charges n pixels if they fit in the budget.
@@ -82,7 +89,11 @@ func (b *canvasShared) reserve(n int64) bool {
 	if b == nil || n <= 0 {
 		return true
 	}
-	if b.px.Add(n) > canvasBudget {
+	limit := canvasBudget.Load()
+	if n > limit {
+		return false
+	}
+	if b.px.Add(n) > limit {
 		b.px.Add(-n)
 		return false
 	}
@@ -94,6 +105,62 @@ func (b *canvasShared) release(n int64) {
 	if b != nil && n != 0 {
 		b.px.Add(-n)
 	}
+}
+
+func (b *canvasShared) notify() {
+	b.mu.Lock()
+	if b.changed != nil {
+		close(b.changed)
+		b.changed = nil
+	}
+	b.mu.Unlock()
+}
+
+func (b *canvasShared) changeChan() <-chan struct{} {
+	b.mu.Lock()
+	if b.changed == nil {
+		b.changed = make(chan struct{})
+	}
+	ch := b.changed
+	b.mu.Unlock()
+	return ch
+}
+
+// canvasCharge tracks a pixel charge in a page's canvasShared budget
+// until released explicitly or by runtime.AddCleanup when its backing
+// buffer is collected.
+type canvasCharge struct {
+	b       *canvasShared
+	n       int64
+	cleanup bool
+	done    atomic.Bool
+}
+
+func (c *canvasCharge) release() {
+	if c == nil || !c.done.CompareAndSwap(false, true) {
+		return
+	}
+	b := c.b
+	if b == nil || c.n == 0 {
+		return
+	}
+	b.px.Add(-c.n)
+	if c.cleanup {
+		b.cleanupPx.Add(-c.n)
+		b.notify()
+	}
+}
+
+// attach binds the lifetime of c to buf's backing array.
+func (c *canvasCharge) attach(buf []byte) {
+	if c == nil {
+		return
+	}
+	if len(buf) == 0 {
+		c.release()
+		return
+	}
+	runtime.AddCleanup(&buf[0], (*canvasCharge).release, c)
 }
 
 // offscreenLink joins a placeholder <canvas> and its OffscreenCanvas.

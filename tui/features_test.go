@@ -185,12 +185,12 @@ func TestTUIHints(t *testing.T) {
 	r.waitText("no such hint")
 	r.ft.send("s")
 	r.waitText("This is page two.")
-	r.ft.send(keyLeft)
+	r.ft.send(keyAltLeft)
 	r.waitText("first link")
 	// numbers: 3 is unique among 1..3
 	r.ft.send("f3")
 	r.waitText("This is page three.")
-	r.ft.send(keyLeft)
+	r.ft.send(keyBackspace)
 	r.waitText("first link")
 	// Esc cancels
 	r.ft.send("f")
@@ -232,7 +232,7 @@ func TestTUIEnterKeepsValues(t *testing.T) {
 	r.waitText("Editing")
 	r.ft.send(keyEnter) // submit unchanged
 	r.waitText("got a=alpha&b=beta")
-	r.ft.send(keyLeft)
+	r.ft.send(keyAltLeft)
 	r.waitText("alpha")
 	r.waitText("text field")
 	r.ft.send(keyEnter)
@@ -320,7 +320,7 @@ func TestTUINewTabPolicy(t *testing.T) {
 	r.waitText("weblink")
 	for i, name := range []string{"filelink", "aboutlink", "datalink"} {
 		if i > 0 {
-			r.ft.send(keyDown)
+			r.ft.send(keyRight)
 		}
 		r.waitRev(name)
 		r.ft.send("T")
@@ -330,7 +330,7 @@ func TestTUINewTabPolicy(t *testing.T) {
 			t.Fatalf("%s opened a tab:\n%s", name, sc)
 		}
 	}
-	r.ft.send(keyDown)
+	r.ft.send(keyRight)
 	r.waitRev("weblink")
 	r.ft.send("T")
 	r.waitText("opened in tab 2")

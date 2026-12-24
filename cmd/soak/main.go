@@ -52,6 +52,7 @@ func main() {
 	tabs := fs.Int("tabs", 0, "run, chrome: override the profile's tab count")
 	seed := fs.Uint64("seed", 1, "run, chrome: session seed")
 	interval := fs.Duration("interval", 15*time.Second, "run: sampling period")
+	closeUse := fs.Duration("close-use", 0, "run: keep the tab left after close-all in use during the watch (scroll or reload at this period)")
 	thpOff := fs.Duration("thp-off-after-close", 0, "run: turn transparent huge pages off this long into the close-all watch (experiment)")
 	jsLimit := fs.String("js-limit", "", "run: override the JS process ceiling (e.g. 4G, the old fixed value)")
 	machine := fs.String("memory", "", "run: simulate a machine with this much memory (e.g. 8G): the soft memory limit and DOM budget it would get")
@@ -111,7 +112,7 @@ func main() {
 			break
 		}
 		gctune.Start(gctune.Config{}) // as cmd/browser does
-		err = soak.Run(ctx, soak.Config{Out: *out, Replay: *replay, Profile: p, Seed: *seed, Interval: *interval, LowMem: lm, JSLimit: jl, THPOffAfterClose: *thpOff, Logf: logf})
+		err = soak.Run(ctx, soak.Config{Out: *out, Replay: *replay, Profile: p, Seed: *seed, Interval: *interval, LowMem: lm, JSLimit: jl, THPOffAfterClose: *thpOff, CloseUse: *closeUse, Logf: logf})
 	case "report":
 		err = soak.WriteReport(*out)
 	case "record":

@@ -65,6 +65,15 @@ func TestFirstRunWelcome(t *testing.T) {
 		t.Errorf("first run with a URL: %d tabs, want 2", n)
 	}
 	quitUI(t, win, done)
+	// an internal page is no consent: the network gate stays closed, so
+	// the welcome page would open again (firstrun_network_test.go); the
+	// user acts
+	if !engine.FirstRunNetworkHeld(prof) || !engine.FirstRunWelcomeDue(prof) {
+		t.Errorf("after a first run without action: held %v, welcome due %v", engine.FirstRunNetworkHeld(prof), engine.FirstRunWelcomeDue(prof))
+	}
+	if err := engine.FirstRunConsent(prof); err != nil {
+		t.Fatal(err)
+	}
 	prof.Close()
 
 	prof, err = profile.Open(profile.Options{Dir: dir})
@@ -123,5 +132,30 @@ func TestFirstRunNotForAutomation(t *testing.T) {
 	b.openFirstRun()
 	if len(b.tabs) != 0 {
 		t.Fatalf("in-memory profile opened a tab")
+	}
+}
+
+// TestStartBrowsingFocusesAddressBar: navigating the active tab from
+// about:welcome to about:newtab ("Start browsing") focuses the address
+// bar on desktop so the user can type immediately.
+func TestStartBrowsingFocusesAddressBar(t *testing.T) {
+	prof, err := profile.Open(profile.Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prof.Close()
+	win := newFancy(1000, 700, 1)
+	b, done := startMenuUI(t, Config{Window: win, Profile: prof, Quiet: true, FirstRun: true})
+	defer quitUI(t, win, done)
+	waitUntil(t, "welcome page", func() bool { return strings.HasPrefix(win.Title(), "Welcome") })
+
+	var focused bool
+	onUI(t, b, func() {
+		b.blurAddress()
+		b.applyURL(b.cur(), newTabURL)
+		focused = b.addrFocus
+	})
+	if !focused {
+		t.Error("address bar did not receive focus when transitioning from about:welcome to about:newtab")
 	}
 }

@@ -377,7 +377,9 @@ func (c *DiskCache) writer() {
 		e.elem = c.lru.PushFront(e)
 		c.index[p.key] = e
 		c.size += size
-		c.evictLocked()
+		if !c.closed {
+			c.evictLocked() // skip cache trimming at exit (OpenDiskCache evicts on startup)
+		}
 	}
 }
 
@@ -489,6 +491,21 @@ func (c *DiskCache) Size() int64 {
 func (c *DiskCache) close() {
 	c.mu.Lock()
 	c.closed = true
+	for c.writerOn {
+		c.cond.Wait()
+	}
+	c.mu.Unlock()
+}
+
+// closeFast stops accepting changes and drops not-yet-started queued writes
+// (HTTP cache entries are best-effort and OpenDiskCache cleans up and trims
+// on next start), waiting only for an already in-flight file write to finish.
+func (c *DiskCache) closeFast() {
+	c.mu.Lock()
+	c.closed = true
+	c.queue = nil
+	c.queueBytes = 0
+	c.pending = map[string]*pendingSave{}
 	for c.writerOn {
 		c.cond.Wait()
 	}

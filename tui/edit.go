@@ -274,6 +274,7 @@ func (a *app) startEdit(i int, typed string) {
 	fe := &fieldEdit{idx: i, node: e.Node, ed: newLineEditor(e.Value), orig: e.Value, mask: e.Type == "password", max: e.MaxLength}
 	a.edit = fe
 	a.mode = modeEdit
+	a.status, a.statusErr = "", false
 	n := e.Node
 	a.do(func(d *engine.Doc) { d.TextFocus(n) })
 	if typed != "" {
@@ -396,6 +397,7 @@ func (a *app) startArea(i int) {
 	r := []rune(e.Value)
 	a.area = &areaEdit{idx: i, node: e.Node, buf: r, pos: len(r), orig: e.Value}
 	a.mode = modeArea
+	a.status, a.statusErr = "", false
 	n := e.Node
 	a.do(func(d *engine.Doc) { d.TextFocus(n) })
 }

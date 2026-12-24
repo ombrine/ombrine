@@ -11,9 +11,11 @@ import (
 )
 
 // about:settings "Hardware video" (Site settings; hwvpolicy.go): the
-// global hardware video setting (Off, Allowed sites, All sites), the
-// built-in list (each entry can be removed and restored), and the sites
-// with a saved "Hardware video" decision, each changeable or reset, plus
+// global hardware video setting (Off, Allowed sites, All sites) and a
+// summary of the site lists with a link to the sub-page
+// about:settings?page=hwvideo (settings_subpage.go), which holds the
+// built-in list (each entry can be removed and restored), the sites
+// with a saved "Hardware video" decision, each changeable or reset, and
 // a field to allow another site. Changes apply to new videos and calls;
 // a tab whose video was refused reloads when it may now play.
 
@@ -25,7 +27,9 @@ var hwvSettingsT = htmltemplate.Must(htmltemplate.New("hwv").Funcs(i18n.Funcs())
 <label><input type="radio" name="mode" value="sites"{{if eq .Mode "sites"}} checked{{end}}> {{T "settings.hwvideo.sites_mode" "Allowed sites: the list below and the sites you allow (recommended)"}}</label>
 <label><input type="radio" name="mode" value="all"{{if eq .Mode "all"}} checked{{end}}> {{T "settings.hwvideo.all" "All sites"}}</label>
 </form>
-<h3 class="sub">{{T "settings.hwvideo.builtin" "Built-in list"}}</h3>
+<div class="opt" id="hwv-summary"><span class="lab"><a href="{{.Manage}}">{{T "settings.hwvideo.manage" "Manage sites"}}</a><div class="desc">{{T "settings.hwvideo.summary" "{builtin, plural, one {# built-in site} other {# built-in sites}}, {allowed, plural, one {# you allowed} other {# you allowed}}, {blocked, plural, one {# you blocked} other {# you blocked}}." "builtin" .NBuiltin "allowed" .NAllowed "blocked" .NBlocked}}</div></span></div>{{end}}
+
+{{define "p-hwvideo"}}<h3 class="sub">{{T "settings.hwvideo.builtin" "Built-in list"}}</h3>
 <p class="note">{{T "settings.hwvideo.builtin_note" "Untick a site to remove it from the list. Each entry covers its subdomains."}}</p>
 {{range .Builtins}}<form action="about:settings" method="get" data-apply="change" class="opt" id="hwvb-{{.ID}}">{{$.C.Hidden}}<input type="hidden" name="op" value="builtin"><input type="hidden" name="host" value="{{.Host}}">
 <label><input type="checkbox" name="v" value="on"{{if .Active}} checked{{end}}> {{.Host}}</label></form>
@@ -61,6 +65,27 @@ func hwvEnvNote() string {
 }
 
 func renderHWVideoSettings(c *SettingsContext) htmltemplate.HTML {
+	nb, na, nk := 0, 0, 0
+	for _, b := range HWVideoBuiltins(c.Prefs) {
+		if b.Active {
+			nb++
+		}
+	}
+	for _, s := range HWVideoPermissionSites(c.Prefs) {
+		switch s.Value {
+		case profile.ToggleAllow:
+			na++
+		case profile.ToggleBlock:
+			nk++
+		}
+	}
+	data := map[string]any{"C": c, "Mode": string(HWVideoModeOf(c.Prefs)), "Env": hwvEnvNote(),
+		"NBuiltin": nb, "NAllowed": na, "NBlocked": nk, "Manage": SettingsSubPageURL("hwvideo", nil)}
+	return execHWVideo("s-hwvideo", data)
+}
+
+// renderHWVideoSitesPage is the sub-page about:settings?page=hwvideo.
+func renderHWVideoSitesPage(c *SettingsContext) htmltemplate.HTML {
 	var rows []gpuSiteRow
 	for i, s := range HWVideoPermissionSites(c.Prefs) {
 		rows = append(rows, gpuSiteRow{ID: itoa(i), Site: s.Site, Value: string(s.Value)})
@@ -74,10 +99,12 @@ func renderHWVideoSettings(c *SettingsContext) htmltemplate.HTML {
 		bl = append(bl, hwvBuiltinRow{ID: itoa(i), Host: b.Host, Active: b.Active})
 		anyRemoved = anyRemoved || !b.Active
 	}
+	return execHWVideo("p-hwvideo", map[string]any{"C": c, "Sites": rows, "Builtins": bl, "AnyRemoved": anyRemoved})
+}
+
+func execHWVideo(name string, data any) htmltemplate.HTML {
 	var b strings.Builder
-	data := map[string]any{"C": c, "Mode": string(HWVideoModeOf(c.Prefs)), "Env": hwvEnvNote(), "Sites": rows,
-		"Builtins": bl, "AnyRemoved": anyRemoved}
-	if err := hwvSettingsT.ExecuteTemplate(&b, "s-hwvideo", data); err != nil {
+	if err := hwvSettingsT.ExecuteTemplate(&b, name, data); err != nil {
 		return ""
 	}
 	return htmltemplate.HTML(b.String())
@@ -149,4 +176,6 @@ func init() {
 	RegisterSettingsSection(SettingsSection{ID: "hwvideo", Title: "Hardware video", TitleMsg: i18n.M("settings.section.hwvideo", "Hardware video"), Group: SettingsGroupSites, Order: 616,
 		Keywords: "hardware video decoding encoding codec h264 vaapi gpu acceleration youtube calls permission",
 		Render:   renderHWVideoSettings, Action: hwvSettingsAction})
+	RegisterSettingsSubPage(SettingsSubPage{ID: "hwvideo", Section: "hwvideo",
+		TitleMsg: i18n.M("settings.hwvideo.page_title", "Hardware video sites"), Render: renderHWVideoSitesPage})
 }

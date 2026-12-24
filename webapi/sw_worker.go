@@ -34,7 +34,9 @@ type swWorker struct {
 	err   error         // evaluation failure, set before ready closes
 
 	// guarded by r.mu
-	pending   int // events dispatched or queued, not finished
+	pending   int  // events dispatched or queued, not finished
+	waiting   int  // events waiting for readiness (runEvent, beginWait)
+	watchdog  bool // a start timeout is armed for an abandoned wait
 	idle      *time.Timer
 	stopped   bool
 	stopOnce  sync.Once
@@ -51,6 +53,7 @@ func (e *swEvalError) Error() string { return "evaluation failed: " + e.msg }
 
 var (
 	errSWStopped  = errors.New("the service worker was stopped")
+	errSWBusy     = errors.New("too many events are waiting for the service worker")
 	errSWBlocked  = errors.New("JavaScript is blocked for the service worker's site")
 	errSWTimedOut = errors.New("the service worker did not respond in time")
 )
@@ -98,6 +101,17 @@ func (r *SWRegistry) newHandle(v *swVersion) *workerHandle {
 		cfg.bucket = r.cfg.Bucket(key)
 	}
 	o := r.cfg.Options
+	if f := r.cfg.UserAgent; f != nil {
+		if ua := f(key); ua != "" {
+			// the site's browser identity, for navigator and fetches
+			o.UserAgent = ua
+			base := o.NetContext
+			if base == nil {
+				base = context.Background()
+			}
+			o.NetContext = netload.WithUserAgent(base, ua)
+		}
+	}
 	if o.UserAgent == "" && r.cfg.Loader != nil {
 		o.UserAgent = r.cfg.Loader.UserAgent
 	}
@@ -111,6 +125,13 @@ func (r *SWRegistry) newHandle(v *swVersion) *workerHandle {
 
 // waitReady waits for the initial evaluation.
 func (sw *swWorker) waitReady(d time.Duration) error {
+	return sw.waitReadyCtx(context.Background(), d)
+}
+
+// waitReadyCtx is waitReady, giving up early when ctx is done. A worker
+// still starting when its waiter gives up is stopped at the end of the
+// start timeout all the same (one timer per worker, no goroutine).
+func (sw *swWorker) waitReadyCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -126,7 +147,43 @@ func (sw *swWorker) waitReady(d time.Duration) error {
 	case <-t.C:
 		sw.stop("start timeout")
 		return errSWTimedOut
+	case <-ctx.Done():
+		sw.r.mu.Lock()
+		arm := !sw.watchdog
+		sw.watchdog = true
+		sw.r.mu.Unlock()
+		if arm {
+			time.AfterFunc(d, func() {
+				select {
+				case <-sw.ready:
+				case <-sw.h.done:
+				default:
+					sw.stop("start timeout")
+				}
+			})
+		}
+		return ctx.Err()
 	}
+}
+
+// beginWait admits an event waiting for the worker's readiness; false
+// past swMaxQueued waiters. endWait undoes it.
+func (sw *swWorker) beginWait() bool {
+	sw.r.mu.Lock()
+	defer sw.r.mu.Unlock()
+	if sw.stopped || sw.waiting >= swMaxQueued {
+		return false
+	}
+	sw.waiting++
+	return true
+}
+
+func (sw *swWorker) endWait() {
+	sw.r.mu.Lock()
+	if sw.waiting > 0 {
+		sw.waiting--
+	}
+	sw.r.mu.Unlock()
 }
 
 // run is the worker goroutine.
@@ -350,13 +407,14 @@ func (r *SWRegistry) runEvent(ctx context.Context, v *swVersion, startTimeout ti
 	if err != nil {
 		return nil, err
 	}
-	rc := make(chan error, 1)
-	go func() { rc <- sw.waitReady(startTimeout) }()
-	select {
-	case err = <-rc:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	// admission before any wait (security re-audit W2): at most
+	// swMaxQueued events wait for one worker's readiness, each on its
+	// caller's goroutine (the wait starts none)
+	if !sw.beginWait() {
+		return nil, errSWBusy
 	}
+	err = sw.waitReadyCtx(ctx, startTimeout)
+	sw.endWait()
 	if err != nil {
 		return nil, err
 	}

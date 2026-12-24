@@ -53,6 +53,11 @@ const tabsPerWindow = 30
 
 // session runs a Profile through the driver.
 type session struct {
+	// closeUse, if positive, keeps the tab left after close-all in use
+	// during the watch: a page scrolled (every other time reloaded) at
+	// this period, instead of an idle about:blank.
+	closeUse time.Duration
+
 	d     *driver
 	p     Profile
 	cat   *catalog
@@ -567,7 +572,27 @@ func (s *session) closeAll(watch time.Duration, mark func(string)) {
 	s.d.navigate(0, "about:blank")
 	s.d.ev.log("closed-all", "closed", n, "left", s.openTabs())
 	mark("closed")
-	sleep(s.d.ctx, watch)
+	site, ok := s.cat.probeSite()
+	if s.closeUse <= 0 || !ok {
+		sleep(s.d.ctx, watch)
+		return
+	}
+	end := time.Now().Add(watch)
+	s.d.navigate(0, site.URL)
+	for i := 0; time.Now().Before(end) && s.d.ctx.Err() == nil; i++ {
+		sleep(s.d.ctx, min(s.closeUse, time.Until(end)))
+		if !time.Now().Before(end) {
+			break
+		}
+		if i%2 == 1 {
+			s.d.navigate(0, site.URL)
+			s.d.ev.log("close-use", "do", "reload")
+			continue
+		}
+		s.d.scroll(0, 5, false, false)
+		s.d.scroll(0, 5, true, false)
+		s.d.ev.log("close-use", "do", "scroll")
+	}
 }
 
 var errNoTarget = fmt.Errorf("no target element")

@@ -166,6 +166,41 @@ func dataCloneErr(what string) error {
 	return DOMErr("DataCloneError", what+" could not be cloned.")
 }
 
+// uncloneable is the DataCloneError for a value no clone exists of, named
+// as V8 names it: a function by its source text, a symbol as
+// "Symbol(description)", a platform object as "Interface object", any
+// other object as "#<Class>".
+func (w *Window) uncloneable(v js.Value) error {
+	o := v.Object()
+	switch {
+	case v.IsSymbol():
+		if s, err := w.callHelper("symbolString", v); err == nil && s.IsString() {
+			return dataCloneErr(s.StringValue())
+		}
+		return dataCloneErr("Symbol()")
+	case o == nil:
+		return dataCloneErr("Value")
+	case o.IsFunction():
+		if s, err := w.callHelper("fnSource", v); err == nil && s.IsString() {
+			return dataCloneErr(s.StringValue())
+		}
+		return dataCloneErr("function")
+	case o.Brand() == js.BrandProxy:
+		return dataCloneErr("#<Object>")
+	}
+	name := "Object"
+	if cn, err := w.callHelper("tag", v); err == nil && cn.IsString() {
+		name = strings.TrimSuffix(strings.TrimPrefix(cn.StringValue(), "[object "), "]")
+	}
+	if h := o.Host(); h != nil {
+		if _, isWin := h.(*Window); !isWin {
+			return dataCloneErr(name + " object")
+		}
+		name = "Window"
+	}
+	return dataCloneErr("#<" + name + ">")
+}
+
 type cloneable struct {
 	serialize   func(o *js.Object) (any, bool)
 	deserialize func(v any) js.Value
@@ -493,7 +528,7 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 		}
 		return &sval{kind: svBigInt, s: s}, nil
 	case v.IsSymbol():
-		return nil, dataCloneErr("Symbol()")
+		return nil, w.uncloneable(v)
 	}
 	o := v.Object()
 	if o == nil {
@@ -562,20 +597,16 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 			}
 		}
 		if _, isWin := h.(*Window); !isWin {
-			name := "#<Object>"
-			if cn, err := w.rt.Call(w.helper("tag"), js.Undefined, v); err == nil {
-				name = strings.TrimSuffix(strings.TrimPrefix(cn.StringValue(), "[object "), "]")
-			}
-			return nil, dataCloneErr(name + " object")
+			return nil, w.uncloneable(v)
 		}
-		return nil, dataCloneErr("Window object")
+		return nil, w.uncloneable(v)
 	}
 	// the kind of object comes from its internal slots (no script runs,
 	// nothing thrown: this is the hot path of every clone)
 	var kind string
 	switch b := o.Brand(); {
 	case o.IsFunction():
-		return nil, dataCloneErr("function")
+		return nil, w.uncloneable(v)
 	case b == js.BrandOrdinary:
 		kind = "object"
 	case b == js.BrandArray:
@@ -601,11 +632,7 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 		// a Proxy has no serializable internal slots; its traps never run
 		return nil, dataCloneErr("#<Object>")
 	default: // Symbol wrappers, WeakMap/WeakSet/WeakRef, Promise, generators...
-		name := "#<Object>"
-		if cn, err := w.rt.Call(w.helper("tag"), js.Undefined, v); err == nil {
-			name = strings.TrimSuffix(strings.TrimPrefix(cn.StringValue(), "[object "), "]")
-		}
-		return nil, dataCloneErr(name + " object")
+		return nil, w.uncloneable(v)
 	}
 	s := st.newSval(0)
 	st.memo[o] = s
@@ -941,7 +968,9 @@ func (w *Window) installStructuredClone(cl *Class, iface string) {
 			if o == nil {
 				c.TypeError("Failed to execute 'structuredClone' on '%s': The provided value is not of type 'StructuredSerializeOptions'.", iface)
 			}
+			old := c.enterMember("StructuredSerializeOptions", "transfer")
 			transfer = c.transferList(c.Get(o, "transfer"))
+			c.member = old
 		}
 		if len(transfer) == 0 {
 			v, err := w.cloneDirect(c.Arg(0)) // clone_direct.go

@@ -33,7 +33,7 @@ import (
 
 const maxDownloadRows = 500
 
-var downloadsTemplate = htmltemplate.Must(htmltemplate.New("downloads").Funcs(i18n.Funcs()).Parse(`<!DOCTYPE html>
+var downloadsTemplate = htmltemplate.Must(htmltemplate.New("downloads").Funcs(i18n.Funcs()).Funcs(htmltemplate.FuncMap{"pageKey": internalPageKey}).Parse(`<!DOCTYPE html>
 <html lang="{{Lang}}"><head><meta charset="utf-8">` + internalViewportMeta + `<title>{{.Title}}</title><style>` + internalCSS + `
 .dl{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #eee}
 .dl .ic{flex:none;width:36px;height:44px;border:1px solid #bbb;border-radius:3px;background:#f4f6f8;font-size:10px;color:#555;text-align:center;line-height:44px;overflow:hidden}
@@ -54,7 +54,7 @@ var downloadsTemplate = htmltemplate.Must(htmltemplate.New("downloads").Funcs(i1
 .bar div{height:4px;background:#1a73e8}
 .tools{display:flex;gap:16px;align-items:center;margin:10px 0;color:#555;font-size:13px}
 </style></head><body>
-<header><h1>{{.Title}}</h1><nav><a href="about:history">{{T "internalpages.nav_history" "History"}}</a><a href="about:bookmarks">{{T "internalpages.nav_bookmarks" "Bookmarks"}}</a><a href="about:downloads" aria-current="page">{{T "internalpages.nav_downloads" "Downloads"}}</a><a href="about:settings">{{T "common.settings" "Settings"}}</a></nav>
+` + internalHeaderNav + `
 <form action="about:downloads" method="get"><input type="text" name="q" value="{{.Q}}" placeholder="{{T "downloadspage.search_ph" "Search downloads"}}"><input type="submit" value="{{T "common.search" "Search"}}"></form></header>
 <main>
 {{if .NoManager}}<p class="note">{{T "downloadspage.unavailable" "Downloads are not available in this window."}}</p>{{else}}

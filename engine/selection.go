@@ -453,6 +453,7 @@ func (ds *docState) selectedText() string {
 	sn, so, en, eo := r.StartContainer(), r.StartOffset(), r.EndContainer(), r.EndOffset()
 	root := r.CommonAncestorContainer()
 	needNL := false
+	space := false // collapsible white space seen since the last text: one space before the next
 	count := 0
 	root.Walk(func(n *dom.Node) bool {
 		count++
@@ -495,15 +496,22 @@ func (ds *docState) selectedText() string {
 				pre = true
 			}
 		}
+		trail := false
 		if !pre {
+			lead, last := isCollapsible(rune(u[a])), isCollapsible(rune(u[z-1]))
 			s = strings.Join(strings.Fields(s), " ")
+			if s == "" || lead {
+				space = space || b.Len() > 0
+			}
 			if s == "" {
 				return false
 			}
-			if t := n.Data; len(t) > 0 && isCollapsible(rune(t[0])) && a == 0 && b.Len() > 0 && !needNL {
+			if space && !needNL {
 				s = " " + s
 			}
+			trail = last // "one <a>two</a>": the space after "one" separates it
 		}
+		space = trail
 		if needNL {
 			cur := b.String()
 			b.Reset()

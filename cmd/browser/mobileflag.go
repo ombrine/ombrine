@@ -16,16 +16,27 @@ import (
 // default layout width), as a touch screen, and sends Chrome for
 // Android's User-Agent unless -ua says otherwise.
 var (
-	uaFlag     = flag.String("ua", "", "headless: User-Agent for this run (\"android\" = Chrome for Android's string the Android app sends; default: desktop Chrome's for the host OS)")
+	uaFlag     = flag.String("ua", "", "headless and -mcp: browser identity or User-Agent for this run: an identity name such as chrome-windows, edge-macos, firefox-linux, safari-ios, auto-android (\"android\" = the Android app's string), chrome (this device's system), curl or wget (see about:settings, Site compatibility), or any other string sent as is; default: the profile's setting, else desktop Chrome's string for the host OS")
 	mobileFlag = flag.Bool("mobile", false, "headless: emulate the Android app's phone page setup (mobile viewport, touch screen, Chrome for Android User-Agent unless -ua is given); use with -w 412 -h 915 -dpr 2.625")
 )
 
 // headlessUA is the User-Agent of a headless run ("": the loader's
-// default).
+// default, or the profile's browser identity). -ua takes an identity
+// name (netload.ParseUAIdentity: "firefox-linux", "safari-ios", "curl",
+// "android" for the Android app's own string) or a literal string.
 func headlessUA() string {
 	ua := strings.TrimSpace(*uaFlag)
-	if strings.EqualFold(ua, "android") || (ua == "" && *mobileFlag) {
+	if ua == "" && *mobileFlag {
 		return netload.AndroidUA()
+	}
+	if id, ok := netload.ParseUAIdentity(ua); ok && ua != "" {
+		if id.IsAuto() {
+			return ""
+		}
+		if !id.Valid(netload.DeviceUAOS()) { // "safari" on Linux: Safari on macOS
+			id = engine.NormalizeUAIdentity(id)
+		}
+		return id.Resolve(false).UA
 	}
 	return ua
 }

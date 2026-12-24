@@ -15,6 +15,12 @@
 
 ## Engine gaps
 
+- membudget.go `showOutOfMemory`: the `Recount(true)` retries at +1 s and
+  +5 s ask for a collection through the process-wide limiter
+  (internal/gctune.ForceGC, one forced collection per 5 s). The collection
+  that ended just before (the budget's own) usually makes both skip, so
+  the stopped page's weight drops at the next automatic collection
+  instead. Schedule the last retry after `gctune.ForceGCDelay()`.
 - Referrer policy (done 2026-12-24, referrer.go; SECURITY.md "Referrer
   policy"). Open, all minor:
   - Requests a style sheet makes (@import, url() images, fonts) use the
@@ -1064,10 +1070,16 @@ Not done / gaps:
 - Chromium gives no-store pages a shorter cache lifetime; not done.
 - A frozen document's CSS animations and document timeline keep wall-clock
   time (they jump forward on restore, as the timeline is time-based).
-- Byte budget (bfbudget.go, 2026-12-23): bfProcBudget is a tenth of
+- Byte budget (bfbudget.go, 2026-12-24): bfProcBudget is a sixteenth of
   physical memory (internal/gctune.PhysicalMemory), clamped to
-  640 MB-1.5 GB (the floor keeps one 523 MB Washington Post page
-  restorable; unknown memory keeps 1 GiB). The budget is process-wide but
+  256 MB-1.5 GB (unknown memory keeps 1 GiB; phones keep the earlier
+  tenth, 640 MB-1.5 GB, scaled by mobilemem.go). The user's setting
+  (Automatic, Smaller, Off: settings_bfcache.go) and ten minutes after a
+  memory pressure report (TrimMemory) lower it. An entry over the budget
+  by itself is evicted once measured, after the page's older entries: a
+  523 MB Washington Post page is no longer restorable with 8 GB or less,
+  and leaving such a page also costs the tab's older entries (evicting
+  the oversized entry alone would keep them). The budget is process-wide but
   enforced by the page that adds an entry, which evicts its own oldest
   entries: another tab's older entries are not evicted first. A
   process-wide list of entries (page, time) with eviction posted to the
@@ -1523,6 +1535,18 @@ element whose controls were used last (dom does not make `<video controls>` focu
 - Per frame, only the video's item repaints (its volatile signature changes); the frame rate drives
   `p.dirty` (MediaFrameChanged). Leftover: frames are scheduled by the webapi media timer (Update at
   the next frame due time), not aligned to the platform vsync.
+- Video repaint cost (mh-android, 2026-12-24; m.youtube.com on the Android emulator, ~3-4 fps
+  presented): a frame costs ~115 ms of loop CPU plus stripe painting at the phone's 2.6x scale;
+  decoding is cheap (the frame path is under 1%). The fix is video as its own composited layer
+  (on Android its own hardware layer: in progress, after the release), so a frame does not
+  repaint the bands and layers it touches. Done meanwhile: frames converted at the painted size
+  when enlarged (media/pipeline), and rectangle clip paths (this engine's dirty-region clip in
+  paintRegions, SVG viewports) clipped by row bands instead of masks (gfx clipRectAA), which also
+  keeps clips nested in them mask-free. Tried and dropped as video-specific: a per-document cache
+  of curved clip coverage across repaints (it hit on every video frame, but pays off only while
+  something repaints inside the same rounded clip every frame). Seen once, not reproduced: images around the video (a 640x480 thumbnail, a 130x130 image in
+  a scaled, blurred layer) rescaled by the bilinear shader on every frame, ~13% of the CPU, in a
+  transient page state; in the steady state the scaled-image cache hits.
 - Controls auto-hide while playing follows hover only (no 3 s idle timeout yet); no drag on the
   seek bar/volume slider (click-to-position only); no context menu entries (loop, PiP, download).
 
@@ -2604,3 +2628,24 @@ worker frame).
 - A transform animation of the last box of the document changes the scrollable overflow every frame,
   so the viewport scrollbar thumb is repainted at the frame rate (Chromium does not relayout for
   composited transform animations).
+- Idle CPU (2026-12-24, 14 replayed tabs, one visible): the visible amazon.fr home page runs a
+  skeleton shimmer at 60 rendering steps a second whose boxes are not on screen (no frame is
+  presented). Each step rehashed every visible band (0.13 of a core); the layout band scan memo
+  brought the steps from ~200 to ~80 ms per second. What is left is the animation itself (style,
+  restyle patch, layer split, volatile items, rendering observers): see the item above on
+  animations that cannot be seen. Background tabs paint nothing; their 1 Hz steps cost under
+  5 ms/s each except pages that keep animating (stripe.com: 30-45 ms/s, a layout every second
+  or two; ikea: ~10 ms/s).
+- Wheel scrolls lost during a smooth scroll (2026-12-24): when the loop scrolls the viewport for
+  a wheel event itself (ackedWheel declined: a horizontal or modified wheel, a region) while a
+  compositor smooth scroll runs, mainScrolled cancels the animation where it is, so the rest of
+  the earlier notches' distance is lost (TestWheelCoalescing under heavy load with smooth
+  scrolling on: final offset 147 or 267 instead of 307, about 1 run in 50). A user wheel scroll
+  taken by the loop should start from the animation's target (or add to it), as in Chromium;
+  only script scrolls should cut the animation short. The test now runs without smooth scrolling.
+
+- Headless -full screenshots: images with loading="lazy" below the first
+  viewport stay unloaded and are captured blank (seen on the website's
+  features page). Before a full-page capture, treat the whole page as in
+  the viewport for lazy-loading (as Chrome's full-page capture does) and
+  wait for those images.

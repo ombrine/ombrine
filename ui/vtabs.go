@@ -131,6 +131,13 @@ func (b *Browser) vtReload() {
 	if b.set.prefs == nil {
 		return
 	}
+	if ps := b.mainPrefs(); ps != nil && vtWriting(ps) {
+		// our own writes are still landing: the store may hold an older
+		// state of ours (collapsing right after turning the list on
+		// flipped back for a while); the change of the last write comes
+		// after it is done
+		return
+	}
 	b.vtLoad()
 	p := parseVTabsPrefs(b.set.prefs.Extra(vtabsPrefsKey))
 	if p == b.vt.prefs {
@@ -190,6 +197,13 @@ var vtWrites struct {
 	sync.Mutex
 	pending map[*profile.PrefStore][]byte
 	running map[*profile.PrefStore]bool
+}
+
+// vtWriting reports whether writes to ps are queued or in progress.
+func vtWriting(ps *profile.PrefStore) bool {
+	vtWrites.Lock()
+	defer vtWrites.Unlock()
+	return vtWrites.running[ps]
 }
 
 func vtPersist(ps *profile.PrefStore, raw []byte) {

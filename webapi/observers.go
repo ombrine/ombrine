@@ -272,9 +272,11 @@ func (w *Window) installObservers() {
 		af, hasAF := has(oo, "attributeFilter")
 		if hasAF {
 			opts.attributeFilter = map[string]bool{}
+			old := c.enterMember("MutationObserverInit", "attributeFilter")
 			for _, s := range c.Sequence(af) {
 				opts.attributeFilter[w.toStr(s)] = true
 			}
+			c.member = old
 		}
 		if (hasAOV || hasAF) && !attrSet {
 			opts.attributes = true
@@ -283,14 +285,14 @@ func (w *Window) installObservers() {
 			opts.characterData = true
 		}
 		const pre = "Failed to execute 'observe' on 'MutationObserver': "
-		if !opts.childList && !opts.attributes && !opts.characterData {
-			c.TypeError(pre + "The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.")
-		}
 		if opts.attributeOldValue && !opts.attributes {
 			c.TypeError(pre + "The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.")
 		}
 		if hasAF && !opts.attributes {
 			c.TypeError(pre + "The options object may only set 'attributeFilter' when 'attributes' is true or not present.")
+		}
+		if !opts.childList && !opts.attributes && !opts.characterData {
+			c.TypeError(pre + "The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.")
 		}
 		if opts.characterDataOldValue && !opts.characterData {
 			c.TypeError(pre + "The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.")
@@ -479,7 +481,8 @@ func (w *Window) installResizeObserver() {
 			if v := c.Get(oo, "box"); !v.IsUndefined() {
 				box = w.toStr(v)
 				if box != "content-box" && box != "border-box" && box != "device-pixel-content-box" {
-					c.TypeError("Failed to execute 'observe' on 'ResizeObserver': The provided value '%s' is not a valid enum value of type ResizeObserverBoxOptions.", box)
+					c.enterMember("ResizeObserverOptions", "box")
+					c.TypeError("The provided value '%s' is not a valid enum value of type ResizeObserverBoxOptions.", box)
 				}
 			}
 		}
@@ -599,7 +602,8 @@ func (w *Window) installIntersectionObserver() {
 			if v := c.Get(oo, "root"); !v.IsNullish() {
 				n := w.nodeOf(v)
 				if n == nil || (n.Type != dom.ElementNode && n.Type != dom.DocumentNode) {
-					c.TypeError("Failed to construct 'IntersectionObserver': The provided value is not of type '(Document or Element)'.")
+					c.enterMember("IntersectionObserverInit", "root")
+					c.TypeError("The provided value is not of type '(Document or Element)'.")
 				}
 				if n.Type == dom.ElementNode {
 					o.root = n
@@ -608,19 +612,20 @@ func (w *Window) installIntersectionObserver() {
 			if v := c.Get(oo, "rootMargin"); !v.IsUndefined() {
 				m, text, ok := parseRootMargin(w.toStr(v))
 				if !ok {
-					c.DOMError("SyntaxError", "Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.")
+					c.DOMError("SyntaxError", "Failed to construct 'IntersectionObserver': rootMargin must be specified in absolute length units or percent.")
 				}
 				o.rootMargin, o.marginText = m, text
 			}
 			if v := c.Get(oo, "scrollMargin"); !v.IsUndefined() {
 				m, text, ok := parseRootMargin(w.toStr(v))
 				if !ok {
-					c.DOMError("SyntaxError", "Failed to construct 'IntersectionObserver': scrollMargin must be specified in pixels or percent.")
+					c.DOMError("SyntaxError", "Failed to construct 'IntersectionObserver': scrollMargin must be specified in absolute length units or percent.")
 				}
 				o.scrollMargin, o.scrollText = m, text
 			}
 			if v := c.Get(oo, "threshold"); !v.IsUndefined() {
 				var ts []float64
+				old := c.enterMember("IntersectionObserverInit", "threshold")
 				if v.IsObject() {
 					for _, x := range c.Sequence(v) {
 						ts = append(ts, w.toNum(x))
@@ -628,6 +633,12 @@ func (w *Window) installIntersectionObserver() {
 				} else {
 					ts = []float64{w.toNum(v)}
 				}
+				for _, t := range ts {
+					if math.IsNaN(t) || math.IsInf(t, 0) {
+						c.TypeError("The provided double value is non-finite.")
+					}
+				}
+				c.member = old
 				for _, t := range ts {
 					if !(t >= 0 && t <= 1) {
 						c.RangeError("Failed to construct 'IntersectionObserver': Threshold values must be numbers between 0 and 1")

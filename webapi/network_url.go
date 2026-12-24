@@ -213,8 +213,7 @@ func (w *Window) installURL() {
 	})
 	u.Static("revokeObjectURL", 1, func(c *Call) js.Value {
 		c.Need(1)
-		revokeMediaSourceURL(c.Str(0))
-		w.revokeBlobURL(c.Str(0))
+		w.revokeObjectURL(c.Str(0)) // network_blob.go: the caller's storage identity (FF-1, FF-2)
 		return js.Undefined
 	})
 

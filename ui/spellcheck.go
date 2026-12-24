@@ -36,6 +36,14 @@ import (
 // private profile keeps downloads in memory and reads the regular
 // profile's dictionaries.
 //
+// Downloads wait for the first text field (spell.ManagerConfig
+// FetchOnDemand): nothing is fetched when a tab opens; when someone first
+// focuses a checked field (the engine's SpellFieldFocused, spellField)
+// and the profile's first-run network gate is open (firstrun.go), the
+// missing dictionaries are downloaded and a dismissable bar names the
+// server (spellDownloadNote, a note kind of the site bar,
+// gpuinfobar.go).
+//
 // Right clicks the page does not cancel open the context menu
 // (engine.Config.OnContextMenu), with Chromium's entries: spelling
 // suggestions, Add to dictionary and the edit commands for fields; link
@@ -71,7 +79,7 @@ var newSpellManager = func(prof *profile.Profile, injected bool) *spell.Manager 
 	if injected {
 		return spell.NewManager(spell.ManagerConfig{})
 	}
-	cfg := spell.ManagerConfig{Fetch: spellFetcher(prof), ExtraDirs: systemDictDirs()}
+	cfg := spell.ManagerConfig{Fetch: spellFetcher(prof), FetchOnDemand: true, ExtraDirs: systemDictDirs()}
 	if prof != nil && prof.Dir() != "" {
 		cfg.Dir = prof.Dir()
 	} else if d, err := profile.DefaultDir(); err == nil {
@@ -289,7 +297,7 @@ func (b *Browser) stopSpell() {
 // menu.
 func (b *Browser) spellConfigure(t *tab, cfg *engine.Config) {
 	if m := b.spellManager(); m != nil {
-		cfg.Spell = m
+		cfg.Spell = spellField{Manager: m, t: t}
 	}
 	cfg.OnContextMenu = func(m engine.ContextMenu) {
 		t.post(func(b *Browser) {
@@ -297,6 +305,67 @@ func (b *Browser) spellConfigure(t *tab, cfg *engine.Config) {
 				b.openPageMenu(t, m)
 			}
 		})
+	}
+}
+
+// spellField is a tab's page view of the window's spell manager: it
+// passes the engine's "a checked field got focus" on.
+type spellField struct {
+	*spell.Manager
+	t *tab
+}
+
+// SpellFieldFocused implements engine.SpellFieldNoter (on the page's
+// event loop: it only posts).
+func (s spellField) SpellFieldFocused() {
+	m := s.Manager
+	s.t.post(func(b *Browser) { b.spellFieldFocused(s.t, m) })
+}
+
+// spellFieldFocused lets the manager download the dictionaries it lacks
+// once the network gate is open, and names the server in a bar.
+func (b *Browser) spellFieldFocused(t *tab, m *spell.Manager) {
+	if m == nil || !b.hasTab(t) || !m.Enabled() || engine.FirstRunHeldNow() {
+		return
+	}
+	go func() {
+		if w := m.AllowDownloads(); len(w) > 0 {
+			t.post(func(b *Browser) { b.spellDownloadNote(t, w) })
+		}
+	}()
+}
+
+// spellDownloadNote shows the bar about the dictionaries now downloading.
+func (b *Browser) spellDownloadNote(t *tab, w []spell.LangStatus) {
+	if !b.hasTab(t) || len(w) == 0 {
+		return
+	}
+	b.siteBarAdd(t, gpuBarReq{kind: barSpellDL, site: barNoteKey(t.url), msg: spellNoteMessages(w)})
+}
+
+// spellNoteMessages are the forms of the download note, longest first.
+func spellNoteMessages(w []spell.LangStatus) []string {
+	var names []string
+	server := ""
+	for _, st := range w {
+		n := st.Name
+		if n == "" {
+			n = st.Lang
+		}
+		names = append(names, n)
+		if e := spell.CatalogFor(st.Lang); e != nil && server == "" {
+			if u, err := url.Parse(e.Aff.URL()); err == nil {
+				server = u.Hostname()
+			}
+		}
+	}
+	if server == "" {
+		server = "raw.githubusercontent.com"
+	}
+	lang := strings.Join(names, ", ")
+	return []string{
+		i18n.T("spellcheck.dl_note", "Downloading a spelling dictionary for {lang} from {server} (LibreOffice dictionaries)", "lang", lang, "server", server),
+		i18n.T("spellcheck.dl_note_short", "Downloading a spelling dictionary from {server}", "server", server),
 	}
 }
 
@@ -491,6 +560,8 @@ func spellStateLabel(st spell.LangState) string {
 		return i18n.T("spellcheck.state_loading", "loading")
 	case spell.LangReady:
 		return i18n.T("spellcheck.state_ready", "ready")
+	case spell.LangWaiting:
+		return i18n.T("spellcheck.state_waiting", "downloaded when you first type in a text field")
 	}
 	return i18n.T("spellcheck.state_failed", "failed")
 }

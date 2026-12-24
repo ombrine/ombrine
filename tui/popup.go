@@ -48,9 +48,14 @@ func (a *app) openPopup(i int) {
 // as the longest option.
 func (a *app) popupBox() (x, y, w, h int) {
 	pp := a.popup
-	w = 4
+	markW := 2
+	if pp.multiple {
+		markW = 4 // "[ ] "
+	}
+	w = markW + 3
 	for _, o := range pp.opts {
-		w = max(w, textWidth(o.Label)+4)
+		// borders (2) + mark + label + 1 cell right margin
+		w = max(w, textWidth(o.Label)+markW+3)
 	}
 	w = min(w, a.cols-2)
 	h = min(len(pp.opts)+2, a.rows-2)

@@ -135,7 +135,10 @@ func trustedOf(v js.Value, k ttKind) (string, bool) {
 	if o == nil {
 		return "", false
 	}
-	if t, ok := o.Host().(*trustedValue); ok && t.kind == k {
+	// a trusted value of another same-origin realm passes as well: the
+	// brand is the internal slot, not the realm (dataHost sees through
+	// the membrane)
+	if t, ok := dataHost(o).(*trustedValue); ok && t.kind == k {
 		return t.s, true
 	}
 	return "", false
@@ -418,7 +421,7 @@ func (w *Window) TrustedJavaScriptURL(src string) (string, bool) {
 // sign-in) tests eval(policy.createScript("1")) === 1 under
 // require-trusted-types-for 'script' and fails without it.
 func ttCodeLike(o *js.Object) (string, bool) {
-	if t, ok := o.Host().(*trustedValue); ok && t.kind == ttScript {
+	if t, ok := dataHost(o).(*trustedValue); ok && t.kind == ttScript {
 		return t.s, true
 	}
 	return "", false
@@ -476,6 +479,18 @@ func (w *Window) ttCheckEval(req *js.CompileRequest) error {
 		return nil
 	}
 	return w.rt.NewError(js.EvalError, "%s", csp.TTMessageEvalError)
+}
+
+// evalBlockedMessage is the message of the EvalError for eval or a
+// Function constructor that the CSP directive d blocks. Chromium words it
+// as a Trusted Types refusal in a document that enforces Trusted Types,
+// also when the source got past the default policy (as measured in
+// Chromium 156).
+func (w *Window) evalBlockedMessage(d string) string {
+	if w.CSPList().EnforcesTrustedTypes() {
+		return csp.TTMessageEvalError
+	}
+	return cspEvalErrorMessage(d)
 }
 
 // ttTimerSource converts a string timer handler (setTimeout(string))

@@ -468,7 +468,7 @@ Not fixed (left for their owners):
   the frame (`frames.renamed` after the child's `window.name = 'renamed'`);
   the cross-origin path (`childByTargetName`) does.
 - APIs these scripts probe that Chromium, Firefox and Safari all have:
-  `document.evaluate` (XPath), `navigator.mediaDevices`
+  `navigator.mediaDevices`
   (enumerateDevices), `speechSynthesis`, `navigator.credentials`,
   `HTMLVideoElement.getVideoPlaybackQuality`, `AudioContext` /
   `OfflineAudioContext`, `MediaSource`. Chrome-only probes (window.chrome,
@@ -878,8 +878,16 @@ Left:
 - Cross-realm callback errors are reported in the caller's realm
   (dom/events/EventListener-handleEvent-cross-realm,
   dom/traversal/TreeWalker-acceptNode-filter-cross-realm).
+- A removed frame's WindowProxy acts as a cross-origin one
+  (sameOriginWith is false for a closed window), so
+  detachedWin.setTimeout is undefined: browsers keep the Window's
+  members, setTimeout returns an id and the callback never runs
+  (html/webappapis/timers/settimeout-detached-iframe; the callback part
+  holds). Cross-realm timer exceptions are likewise reported in the
+  timer's window, not the callback's
+  (settimeout/setinterval-cross-realm-callback-report-exception).
 - idlharness: the rest are missing interfaces, not binding bugs:
-  XPathResult/XPathExpression, SVG typed DOM (SVGLength,
+  SVG typed DOM (SVGLength,
   SVGAngle, SVGTransform, the list and animated types, SVG constants),
   Navigation API, FileReaderSync, CSSMarginRule/CSSPageDescriptors,
   TextTrack and track lists, Sanitizer/setHTML/streamHTML, CloseWatcher,
@@ -1101,6 +1109,22 @@ same `netload.Loader.GPC` knob as the Sec-GPC header (no Host method).
   queue, drained window by window at the checkpoint (not one FIFO across
   realms); posted-message and other task sources are not ordered across
   windows (the engine runs each document's tasks as they come).
+- Entries into another window's realm (the membrane, forwarded window
+  members) go through inRealm, which restores the entry depth when a
+  panic unwinds past it: a depth stuck above zero marked the window as
+  running script for good, and every checkpoint of the frame tree then
+  waited (no promise settled again; 2026-12-24, a proxy trap that read
+  through the other realm inside defineProperty).
+- A microtask that follows a timer task still inherits that task's
+  timer nesting level (checkpointOwn runs inside runTimer), so a
+  setTimeout from a promise callback after five nested timers is
+  clamped to 4 ms (html/webappapis/timers/
+  timer-nesting-not-inherited-in-microtask). Resetting the level in
+  checkpointOwn fixes the test; it was left out of the 2026-12-24 fix
+  because promise-scheduled zero-delay timers then run unclamped, and
+  the amazon-search "load home" step (bimodal: about 2.2 s or 3.6 s of
+  main-thread CPU) landed in its slow mode in every paired run with it.
+  Check the timer pass limits and that step first.
 
 ## Web Audio (webaudio.go, audio agent, 2026-12-23)
 Engine in media/webaudio. Implemented: AudioContext (autoplay policy:
@@ -1180,8 +1204,11 @@ belong to containers, see media/TODO.md) and webapi/media_test.go.
   MediaSource URL cap per window (M8). Tests: engine/sec3_media_test.go.
   Leftovers (M4): no budget yet for DelayNode/ConvolverNode lines,
   progressive ByteSource buffers (up to 512 MiB per element, also with
-  preload=metadata) or MSE frames per document; a detached MediaSource
-  keeps its frames while script holds the SourceBuffers. When
+  preload=metadata). MSE frames are budgeted per page and process since
+  the 2026-12-24 re-audit (MR-2: media/mse budget.go, mseBudget in
+  media_mse.go, limits scaled in engine/membudget.go); detach and
+  removeSourceBuffer drop the frames. Not yet charged: bytes a segment
+  parser holds for an incomplete segment. When
   drawImage(video), HTMLMediaElement.captureStream or VideoFrame land
   they must check the element's `mediaProv` (Chromium: captureStream of
   cross-origin media throws NotSupportedError). MediaRecorder
@@ -1586,3 +1613,187 @@ RTCRtpScriptTransform, RTCRtpScriptTransformer, RTCTransformEvent and RTCEncoded
   serialized text on the rule wrapper (`ruleHost`) and drop it where the
   wrapper's rule is replaced (`replaceWith`, `setDecls`, `replaceKeyframe`,
   insertRule/deleteRule inside the rule).
+
+## Removed media elements and unrevoked MediaSource URLs (2026-12-24)
+
+- media_gc.go lets a removed, idle, unreferenced <video>/<audio> be
+  collected and closes its player. An element whose MediaSource object URL
+  was never revoked stays alive: msURLs -> mediaSource -> el is strong (a
+  20-player rotation without revokeObjectURL still keeps about 11 MB of
+  frames per 720p player). Fix idea: hold mediaSource.el weakly and detach
+  the MediaSource (releasing its SourceBuffers) from a task posted by the
+  element's cleanup.
+
+## Chromium-shaped stubs (report unavailable)
+
+APIs that are present, with Chromium 156's shape, but return a constant
+or "unavailable" answer instead of real behaviour. Each has a `// Stub:`
+comment at its definition. Listed so that a real implementation can
+follow.
+
+- `battery.go` (navigator.getBattery, BatteryManager): always charging,
+  level 1, chargingTime 0, dischargingTime Infinity; no change events.
+  Needs a battery backend per platform (UPower, IOKit, the Windows power
+  API, Android BatteryManager) that pushes changes to windows.
+- `chromeobject.go` (window.chrome): chrome.app always says no app is
+  installed (isInstalled false, getDetails null, installState
+  "not_installed", runningState "cannot_run"); would need Chrome app
+  support, which is out of scope. loadTimes() and csi() report real
+  timings, except firstPaintAfterLoadTime (always 0) and
+  wasAlternateProtocolAvailable (always false), which need the engine to
+  record a paint after load and Alt-Svc availability. chrome.runtime and
+  the other extension APIs are absent, as on ordinary pages.
+- `plugins.go` (navigator.plugins, navigator.mimeTypes): the standard's
+  fixed PDF viewer lists (five plugins, two MIME types), shown when the
+  host has an inline PDF viewer. No plugin can be loaded; nothing more is
+  planned (the platform has no plugins).
+- `permissions.go` (navigator.permissions.query): "denied" for features
+  that are not implemented (geolocation, MIDI, sensors, wake locks, local
+  fonts, idle detection, window management, keyboard and pointer lock,
+  payment handlers, background fetch, push, captured-surface-control,
+  local network access). Each needs the feature, then a prompt and a
+  stored decision.
+- `screenorientation.go` (screen.orientation): angle always 0, lock()
+  always rejects with NotSupportedError. Needs the display rotation from
+  the platform, and an orientation lock on Android.
+- `uadata.go` (navigator.userAgentData.getHighEntropyValues): model and
+  platformVersion are "", wow64 false, on every machine. Chromium reports
+  the OS version (and the model on Android); would need the platform
+  version from each OS backend, subject to the client-hints privacy
+  policy.
+- `globals.go` (navigator.maxTouchPoints): always 0. Needs the touch
+  digitizer count from the platform.
+- `netload/clienthints.go` ChromeFullVersion (Sec-CH-UA-Full-Version and
+  userAgentData full versions): a fixed Chrome 156 build number, part of
+  the Chrome identity rather than a measurement; it moves with the
+  Chrome major version the identity claims.
+- `webgl/params.go` (WebGL VENDOR, RENDERER and the
+  WEBGL_debug_renderer_info strings): fixed SwiftShader strings, the same
+  for every user (privacy), not the real GPU. A real report would come
+  from the GPU helper's driver, which would make users identifiable; any
+  change is an owner decision. (webgl package: noted here, no comment
+  added there.)
+
+APIs that Chromium 156 exposes on desktop, added with Chromium's
+interfaces, members and gating but answering as Chromium does on a machine
+without the hardware, model, engine or permission. `grep -n "Stub:"
+webapi/*.go` finds them. Common code: chromeapis.go (installChromiumAPIs,
+installChromiumWorkerAPIs, featureEnabled, ifaceShell); interface shells
+in chromeshells.go.
+
+- navigator.gpu (WebGPU). Today: requestAdapter() resolves null (after
+  Chromium's option validation); getPreferredCanvasFormat() "rgba8unorm"
+  ("bgra8unorm" for Windows/macOS identities); wgslLanguageFeatures is
+  Chromium's 13-entry set; GPUAdapter, GPUDevice, ... exist without
+  instances; GPUBufferUsage etc. constants. Where: gpu.go installGPU,
+  chromeshells.go gpuShells. Real implementation: a WebGPU stack (WGSL
+  compiler, validation, a GPU backend in the sandboxed GPU helper with
+  Vulkan/Metal/D3D12), adapter info privacy review (Chromium buckets
+  vendor/architecture). Missing even as a stub: canvas.getContext('webgpu')
+  (Chromium returns a GPUCanvasContext even without an adapter; canvas
+  owner), and the constructible GPUValidationError, GPUOutOfMemoryError,
+  GPUInternalError, GPUPipelineError, GPUUncapturedErrorEvent. Sites:
+  WebGPU demos and engines (three.js, Babylon.js, ML runtimes like
+  transformers.js/ONNX Runtime Web), which fall back to WebGL on null.
+- navigator.keyboard (Keyboard Map / Keyboard Lock). Today: getLayoutMap()
+  resolves Chromium's US-layout map (48 entries, its order) unless the
+  host implements KeyboardLayoutHost; lock() validates and resolves but
+  never captures keys; frames: Chromium's SecurityError /
+  InvalidStateError. Where: keyboard.go installKeyboardMap. Real
+  implementation: the platform layers report the OS layout
+  (KeyboardLayoutHost: XKB keymap on Linux, TIS on macOS,
+  GetKeyboardLayout on Windows; platform owner) and the engine captures
+  system keys (Escape, Alt+Tab) while a locked document is fullscreen,
+  with the usual hold-Escape exit. Sites: games and remote desktops
+  (keyboard hints, key capture in fullscreen), Cloudflare-style probes.
+- Summarizer, Translator, LanguageDetector, LanguageModel (built-in AI;
+  Writer, Rewriter and Proofreader are not in Chromium 156 desktop by
+  default, not added). Today: availability() validates options and
+  resolves "unavailable"; create() rejects NotSupportedError with
+  Chromium's messages (NotAllowedError in frames without allow=).
+  Chromium on a capable desktop says "downloadable" instead (measured);
+  we say what Chromium says on a device that cannot run the model. Where:
+  builtinai.go installBuiltinAI. Real implementation: an on-device model
+  (download, storage, quota, execution off the main thread), a language
+  pack service for Translator/LanguageDetector, user activation for
+  downloads, per-site Permissions Policy features in the engine, a
+  privacy review (inputs stay local). Sites: summarization/translation
+  widgets, chat features that fall back to a server.
+- speechSynthesis (Web Speech synthesis). Today: getVoices() empty,
+  voiceschanged once; speak() errors "not-allowed" without sticky
+  activation, else each queued utterance fails "synthesis-failed".
+  Where: speech.go installSpeech. Real implementation: a TTS backend
+  (speech-dispatcher over D-Bus on Linux, AVSpeechSynthesizer on macOS,
+  SAPI/WinRT on Windows, Android TextToSpeech), voice list (fingerprinting
+  surface: Chromium exposes it), audio output through the media stack.
+  Sites: accessibility readers, language learning, games. Not added:
+  SpeechRecognition (Chromium exposes it; needs a recognizer).
+- navigator.hid / .usb / .serial (WebHID, WebUSB, Web Serial). Today:
+  getDevices()/getPorts() resolve []; request* reject SecurityError
+  without a user gesture, else end as a closed chooser (USB/Serial
+  NotFoundError, HID []); "hid"/"usb"/"serial" Permissions Policy
+  (default 'self'); device interfaces exist without instances. Where:
+  devices.go installDevices, chromeshells.go deviceShells. Real
+  implementation: a device chooser UI, per-origin grants in the profile,
+  OS access (hidraw/usbfs/tty with udev permissions on Linux, IOKit on
+  macOS, SetupAPI/WinUSB on Windows) in a separate process, a security
+  review (device firmware attack surface). Sites: microcontroller IDEs,
+  firmware flashers, security keys tools, 3D printers. navigator.bluetooth
+  is not exposed by Chromium 156 on Linux desktop by default: not added.
+- Element.computedStyleMap() (CSS Typed OM, partial). Today: a live
+  StylePropertyMapReadOnly over our computed styles (our longhands in
+  Chromium's order, then custom properties); CSSKeywordValue /
+  CSSUnitValue for the properties Chromium reifies so (typedOMReified,
+  measured), CSSUnparsedValue for custom properties, plain CSSStyleValue
+  otherwise; CSSNumericValue math for one unit only. Where: typedom.go
+  installTypedOM, computedStyleMap. Missing: CSSTransformValue (and its
+  components), CSSPositionValue, CSSImageValue, CSSMathValue family
+  (mixed-unit math then works), CSSVariableReferenceValue, CSSUnparsedValue
+  indexed access, attributeStyleMap / CSSStyleRule.styleMap
+  (StylePropertyMap writes), parseAll splitting list values. Sites: Houdini
+  demos, animation libraries that read typed values.
+  Known value differences from Chromium (measured): transform reads as our
+  computed matrix() (Chromium keeps the function list, as a
+  CSSTransformValue); border-*-width of a style-none border is 0px (spec
+  computed value; Chromium reports 3px); the default font-family is the
+  engine's ("serif" vs Chromium's "Times New Roman").
+- Permissions Policy: featureEnabled asks a host implementing
+  PolicyFeatures/PolicyAllows when it lists the feature, else applies the
+  default allowlist 'self' (disabled in cross-origin frames, allow= not
+  evaluated). engine/permpolicy.go knows only the capture, autoplay and
+  passkey features: it needs "keyboard-map", "hid", "usb", "serial",
+  "summarizer", "translator", "language-detector", "language-model"
+  (default 'self') so that allow= enables them in frames (engine owner).
+- Not added (Chromium 156 desktop has them): navigator.xr (isSessionSupported('immersive-vr') false,
+  'inline' true), navigator.wakeLock (request() resolves a sentinel),
+  navigator.virtualKeyboard, navigator.presentation, navigator.ink,
+  navigator.devicePosture, navigator.login, navigator.managed,
+  navigator.windowControlsOverlay, navigator.scheduling,
+  navigator.storageBuckets.
+- Permissions Policy features the host does not enforce (featurepolicy.go):
+  the document's policy lists Chromium 156's feature names
+  (chromiumPolicyFeatures) with the default allowlist 'self' (allowed in
+  the top-level document and same-origin frames; allow= not evaluated);
+  iframe element policies report only the host's features. Real
+  implementation: the engine's policy (engine/permpolicy.go) knowing every
+  feature with its default allowlist ('*' for sync-xhr, ch-ua, ch-ua-mobile,
+  ch-ua-platform, ...) and parsing allow= for them (engine owner).
+- performance.memory (memoryinfo.go): the owning window/runtime's
+  approximate memory use, bucketized and cached per window for 20 minutes
+  (cleared on Window.Close) as Chromium does without
+  --enable-precise-memory-info; totalJSHeapSize is used + 25% (no separate
+  committed-heap figure); jsHeapSizeLimit is Chromium's 64-bit desktop
+  constant.
+- Content-blocker scriptlets (scriptlets*.go, scriptlets_safety.go):
+  "list content is never code" is enforced unconditionally for trusted
+  and untrusted lists alike. `trusted-replace-node-text` never edits
+  executable `<script>` elements (classic, module, SVG, importmap,
+  speculationrules; the former 64-byte edit threshold is removed) while
+  remaining allowed on non-executable data blocks; `set-attr` /
+  `trusted-set-attr` rejects `on*`, `srcdoc`, executable URL schemes
+  (case/whitespace/entity-insensitive via `whatwgurl`), dangerous `style`
+  values, and script-loading element attributes; response-rewriting and
+  argument-replacing trusted scriptlets reject executable resources and
+  code/HTML/attribute sinks. Skipped rules are counted in
+  `Window.ScriptletStats().SkippedExecutable` and reported via
+  `Options.OnSkippedScriptlet`.

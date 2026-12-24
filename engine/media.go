@@ -89,8 +89,16 @@ func (ds *docState) mediaWin() mediaWindow {
 	if ds == nil || ds.unloaded {
 		return nil
 	}
-	mw, _ := ds.win.(mediaWindow)
-	return mw
+	if mw, ok := ds.win.(mediaWindow); ok {
+		return mw
+	}
+	if ds.ipage != nil {
+		if ds.imedia == nil {
+			ds.imedia = &internalMedia{ds: ds}
+		}
+		return ds.imedia
+	}
+	return nil
 }
 
 // OpenAudio implements webapi.MediaHost.
@@ -159,9 +167,10 @@ func SetAutoplayWithoutGesture(on bool) { autoplayNoGesture.Store(on) }
 // 'self'): same-origin frames inherit it, a cross-origin frame needs
 // allow="autoplay" (security review 3, M5). Without the gesture
 // requirement (Chromium's --autoplay-policy=no-user-gesture-required)
-// the feature still decides for frames (WPT autoplay-*-permissions-policy).
+// the feature still decides for frames (WPT autoplay-*-permissions-policy);
+// the site setting "Allow audio and video" (autoplay.go) is the same.
 func (h webHost) HasStickyActivation() bool {
-	if autoplayNoGesture.Load() || h.ds.p.cfg.AutoplayWithoutGesture {
+	if h.ds.autoplayMode() == AutoplayAllow {
 		return h.ds.parent == nil || h.ds.featureEnabled(featAutoplay)
 	}
 	for d, i := h.ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
@@ -255,8 +264,19 @@ func (ds *docState) controlsState(n *dom.Node) (*controls.State, bool) {
 	return s, true
 }
 
+// MediaHardwareLayer implements layout.MediaHardwareLayerer.
+func (pr provider) MediaHardwareLayer(n *dom.Node) bool {
+	if pr.ds == nil || pr.ds.parent != nil || n == nil {
+		return false
+	}
+	return pr.ds.p.vlayers.active[n]
+}
+
 // MediaFrameOpaque implements layout.MediaFrameOpaquer.
 func (pr provider) MediaFrameOpaque(n *dom.Node) bool {
+	if pr.MediaHardwareLayer(n) {
+		return true
+	}
 	ow, ok := pr.ds.mediaWin().(interface{ VideoFrameOpaque(*dom.Node) bool })
 	return ok && ow.VideoFrameOpaque(n)
 }
@@ -267,8 +287,13 @@ func (pr provider) MediaState(n *dom.Node) uint64 {
 	if mw == nil {
 		return 1
 	}
+	hw := pr.MediaHardwareLayer(n)
 	var gen uint64
-	if sw, ok := mw.(scaledMediaWindow); ok {
+	if hw {
+		// Hardware layer: frames bypass page paint, so keep a stable
+		// sentinel to avoid invalidating tile bands on each video frame.
+		gen = 1 << 62
+	} else if sw, ok := mw.(scaledMediaWindow); ok {
 		gen = sw.VideoFrameGen(n) // without converting the frame
 	} else {
 		_, gen = mw.VideoFrame(n)
@@ -276,6 +301,18 @@ func (pr provider) MediaState(n *dom.Node) uint64 {
 	s, ok := pr.ds.controlsState(n)
 	if !ok {
 		return 1 + gen
+	}
+	if hw && !s.Audio && len(s.CueLines) == 0 {
+		// No browser-drawn overlay over this hardware video (no controls,
+		// or auto-hidden default controls during steady playback): do not
+		// hash Current/Buffered so timeupdate never invalidates the video
+		// band or overlapping CSS filter groups.
+		if !s.Controls {
+			return gen
+		}
+		if s.Started && !s.Waiting && !s.Error && !s.Visible && !s.Paused {
+			return gen + 1
+		}
 	}
 	return controls.Sig(s)*31 + gen
 }

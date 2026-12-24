@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A wrapper of Element.prototype.getAttribute that calls a clean iframe's getAttribute does not recurse</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}iframe{width:20px;height:20px;border:0}</style></head>
+<body>
+<script>
+var R = {};
+var f = document.createElement("iframe");
+document.body.appendChild(f);
+var W = f.contentWindow, b = document.body;
+b.setAttribute("data-x", "1");
+var cleanGet = Object.getOwnPropertyDescriptor(W.Element.prototype, "getAttribute").value;
+var cleanHas = W.Element.prototype.hasAttribute;
+var cleanSrc = Object.getOwnPropertyDescriptor(W.HTMLScriptElement.prototype, "src");
+var wraps = 0;
+var origGet = Element.prototype.getAttribute, origSrc = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, "src");
+function t(fn) { try { return fn(); } catch (e) { return e.name; } }
+// consent-manager style: the page's members call the clean frame's members
+Element.prototype.getAttribute = function (n) { wraps++; return cleanGet.call(this, n); };
+Object.defineProperty(HTMLScriptElement.prototype, "src", {configurable: true, enumerable: true,
+  get: function () { wraps++; return typeof cleanGet.call(this, "src") === "string" ? cleanSrc.get.call(this) : ""; },
+  set: function (v) { wraps++; cleanSrc.set.call(this, v); }});
+delete Element.prototype.hasAttribute;
+var s = document.createElement("script");
+s.type = "text/plain";
+R.get = t(function () { return [b.getAttribute("data-x"), b.getAttribute("nope")]; });
+R.src = t(function () { s.src = "https://example.invalid/a.js"; return [s.src, s.getAttribute("src")]; });
+R.noSrc = t(function () { return document.createElement("script").src; });
+R.has = t(function () { return [cleanHas.call(b, "data-x"), cleanHas.call(b, "nope")]; });
+R.brand = t(function () { return cleanGet.call(document, "x"); });
+R.wraps = wraps;
+// put the members back (the hasAttribute that was deleted, from the frame)
+Element.prototype.getAttribute = origGet;
+Object.defineProperty(HTMLScriptElement.prototype, "src", origSrc);
+Element.prototype.hasAttribute = cleanHas;
+R.after = t(function () { return [b.getAttribute("data-x"), b.hasAttribute("data-x")]; });
+</script>
+</body></html>

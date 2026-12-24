@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"browser/netload"
+	"browser/profile"
 )
 
 // State is the state of a download.
@@ -147,13 +148,15 @@ type Request struct {
 	Suggested string
 
 	// Page-initiated downloads go through the automatic-downloads
-	// limiter (Chromium's DownloadRequestLimiter): Tab identifies the
-	// page (any comparable value), Activation is the time of its last
-	// user activation (zero: never). A browser-initiated download
-	// (UserInitiated) is never limited.
+	// limiter (limiter.go): Tab identifies the page (any comparable
+	// value), Activation is the time of its last user activation (zero:
+	// never). A browser-initiated download (UserInitiated) is never
+	// limited. Permissions, if set, holds the page's per-site decisions
+	// in place of Config.Permissions (a container tab's own).
 	Tab           any
 	Activation    time.Time
 	UserInitiated bool
+	Permissions   *profile.PrefStore
 	// SaveAs always asks where to save, whatever Prefs.AskWhereToSave
 	// says (the context menu's "Save link as…", "Save image as…" and
 	// "Save as…", like Chromium's save-as downloads).

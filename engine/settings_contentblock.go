@@ -58,6 +58,7 @@ func renderContentBlocking(c *SettingsContext) htmltemplate.HTML {
 	var lists []cbListView
 	var last time.Time
 	total, done, busy := 0, 0, st.Building
+	held := FirstRunNetworkHeld(c.Profile) || FirstRunHeldNow()
 	for _, l := range st.Lists {
 		if l.Threat != contentblock.ThreatNone {
 			continue // phishing and malware lists: their own section (settings_threats.go)
@@ -66,7 +67,7 @@ func renderContentBlocking(c *SettingsContext) htmltemplate.HTML {
 		if l.Homepage != "" {
 			v.Home = safeLink(l.Homepage)
 		}
-		v.Detail, v.Status, v.Err, v.OK = cbListState(st, l, now)
+		v.Detail, v.Status, v.Err, v.OK = cbListStateHeld(st, l, now, held)
 		if l.Enabled {
 			total++
 			if l.Stored && !l.Downloading {
@@ -82,6 +83,9 @@ func renderContentBlocking(c *SettingsContext) htmltemplate.HTML {
 	es := st.Engine
 	sum := i18n.T("settings.content_blocking.summary", "{net, plural, one {# network rule} other {# network rules}} and {cos, plural, one {# cosmetic rule} other {# cosmetic rules}} in use (about {mem} of memory); {blocked, plural, one {# request} other {# requests}} blocked since the browser started.",
 		"net", es.Network, "cos", es.Cosmetic, "mem", approxMem(es.ApproxMemBytes), "blocked", st.BlockedTotal)
+	if es.Scriptlets > 0 {
+		sum += " " + i18n.T("settings.content_blocking.scriptlets", "Also {n, plural, one {# scriptlet rule} other {# scriptlet rules}}, applied on pages where JavaScript is on.", "n", es.Scriptlets)
+	}
 	switch st.Storage {
 	case "read-only":
 		sum += " " + i18n.T("settings.content_blocking.read_only", "Private window: the lists of your regular profile are used; nothing is written to disk.")
@@ -94,7 +98,7 @@ func renderContentBlocking(c *SettingsContext) htmltemplate.HTML {
 		pending = pending || l.Enabled && (l.Downloading || !l.Stored && l.Error == "")
 	}
 	switch {
-	case st.Enabled && st.Storage != "read-only" && pending && total > 0:
+	case st.Enabled && st.Storage != "read-only" && !held && pending && total > 0:
 		prog = &cbProgress{Text: i18n.T("settings.content_blocking.progress", "Downloading filter lists: {done} of {total} ready.", "done", done, "total", total),
 			Done: done, Total: total, Pct: done * 100 / total}
 		if st.Building {
@@ -115,8 +119,12 @@ func renderContentBlocking(c *SettingsContext) htmltemplate.HTML {
 // last and next update), the status word, an error line and whether the
 // list is in use.
 func cbListState(st contentblock.Status, l contentblock.ListStatus, now time.Time) (detail, status, errText string, ok bool) {
+	return cbListStateHeld(st, l, now, false)
+}
+
+func cbListStateHeld(st contentblock.Status, l contentblock.ListStatus, now time.Time, held bool) (detail, status, errText string, ok bool) {
 	var parts []string
-	if n := l.Network + l.Cosmetic; n > 0 {
+	if n := l.Network + l.Cosmetic + l.Scriptlets; n > 0 {
 		parts = append(parts, i18n.T("settings.lists.rules", "{n, plural, one {# rule} other {# rules}}", "n", n))
 	}
 	if !l.Updated.IsZero() {
@@ -146,6 +154,8 @@ func cbListState(st contentblock.Status, l contentblock.ListStatus, now time.Tim
 	case st.Storage == "read-only":
 		status = listStatusNotDownloaded()
 		parts = append(parts, listRegularWindows())
+	case held:
+		status = listStatusNotDownloaded()
 	case !l.NextUpdate.IsZero() && l.NextUpdate.After(now):
 		status = listStatusQueued()
 		parts = append(parts, i18n.T("settings.content_blocking.starts", "download starts {when}", "when", until(now, l.NextUpdate)))
@@ -221,6 +231,8 @@ func contentBlockingAction(c *SettingsContext, f url.Values) string {
 		if c.ContentBlocker == nil {
 			return cbUnavailableMsg()
 		}
+		// Asking to update lists is explicit consent to connect (firstrun.go).
+		firstRunActed(c.Profile)
 		c.ContentBlocker.UpdateNow()
 		return i18n.T("settings.content_blocking.updating_msg", "Updating the filter lists.")
 	}

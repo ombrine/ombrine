@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -17,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"browser/css"
 	"browser/dom"
 	"browser/download"
 	"browser/gfx/text"
@@ -27,6 +29,8 @@ import (
 	"browser/netload"
 	"browser/pdfread"
 	"browser/pdfrender"
+	"browser/platform"
+	"browser/profile"
 	"browser/webapi"
 )
 
@@ -73,9 +77,9 @@ const (
 	pdfMaxLinksPerPage = 500
 	pdfPageGap         = 12.0 // CSS px between pages
 	pdfToolbarH        = 48.0
-	pdfSidebarW        = 260.0
+	pdfSidebarW        = 260.0   // default sidebar width
 	pdfMaxThumbs       = 5000    // pages with a sidebar thumbnail
-	pdfThumbW          = 108.0   // CSS px, portrait pages (Chromium's size)
+	pdfThumbW          = 108.0   // CSS px, portrait pages (Chromium's size, at pdfSidebarW)
 	pdfThumbWLand      = 140.0   // landscape pages
 	pdfSidebarMinVP    = 720.0   // narrower viewports open with the sidebar closed
 	pdfPt              = 4.0 / 3 // CSS px per point at 100%
@@ -92,6 +96,18 @@ const (
 	// (two workers and the text worker) run at once per viewer
 	pdfMaxDecoded     = 256 << 20 // decoded stream bytes
 	pdfMaxImagePixels = 64 << 20  // decoded image pixels
+)
+
+// resizable sidebar (CSS px unless noted)
+const (
+	pdfSidebarMinW          = 160.0 // minimum sidebar width
+	pdfSidebarMaxFrac       = 0.5   // maximum fraction of the viewer width
+	pdfSidebarMinPageW      = 300.0 // minimum width kept for the pages
+	pdfSidebarMaxPrefW      = 2000.0
+	pdfSidebarKeyStep       = 20.0 // arrow key resize step
+	pdfSidebarBigStep       = 60.0 // Shift+arrow resize step
+	pdfSidebarThumbThrottle = 50 * time.Millisecond
+	pdfViewerPrefsKey       = "pdfViewer" // profile prefs section
 )
 
 var pdfZoomSteps = []float64{0.25, 0.333, 0.5, 0.667, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5}
@@ -119,6 +135,13 @@ type pdfViewer struct {
 	zoom   float64
 	fit    string // "width", "page", "auto" or "" (explicit zoom)
 	side   bool   // the sidebar is open (body.side)
+	// user's preferred sidebar width (CSS px), clamped to the viewport
+	// whenever applied; lastSideW is the effective width currently in DOM
+	sideW     float64
+	lastSideW float64
+	sbResize  *dom.Node
+	sbDrag    *pdfSidebarDrag
+	sbThumbAt time.Time
 
 	pageDivs []*dom.Node
 	canvases map[*dom.Node]int
@@ -137,6 +160,7 @@ type pdfViewer struct {
 	paintQueued bool
 	lastVP      [2]float64
 	curPage     int
+	wheelAcc    float64 // Ctrl+wheel delta accumulator (pdfzoom.go)
 
 	// print: bitmaps rendered synchronously at print resolution while
 	// the document is laid out for print (ds.printMedia)
@@ -191,6 +215,20 @@ type pdfJob struct {
 	cancel atomic.Bool
 }
 
+type pdfSidebarDrag struct {
+	pid     int     // 0 for mouse, pointerId for touch
+	startX  float64 // pointer client X at start (CSS px)
+	startW  float64 // effective sidebar width at start (CSS px)
+	rtl     bool    // right-docked sidebar (RTL) at drag start
+	slop    float64 // movement threshold before resizing (double-click tolerance)
+	moved   bool
+	changed bool
+}
+
+type pdfViewerPrefs struct {
+	SidebarWidth float64 `json:"sidebarWidth,omitempty"`
+}
+
 // pdfRenderSem bounds concurrent page renders in the process (each viewer
 // has its own workers; a page may hold many viewers in frames).
 var pdfRenderSem = make(chan struct{}, max(2, min(runtime.NumCPU()/2, 4)))
@@ -212,10 +250,13 @@ func (ds *docState) loadPDF(resp *netload.Response) {
 	v.jobsCond = sync.NewCond(&v.jobsMu)
 	ds.pdf = v
 	if ds.parent == nil {
-		pdfTopViewers.Store(ds.p, v) // Ctrl+S (pdfform.go)
+		ds.p.pdfEnterTop(ds) // pdfzoom.go: Ctrl+S (pdfform.go) and 100% viewer DPR
 	}
 	if html, ok := v.open(""); ok {
 		ds.loadString(html, ds.url)
+	}
+	if ds.parent == nil {
+		ds.p.pdfZoomNotify() // pdfzoom.go
 	}
 	if v.doc != nil {
 		// the load event waits for the first page (headless screenshots,
@@ -276,6 +317,8 @@ func (v *pdfViewer) open(password string) (string, bool) {
 	}
 	// the sidebar (thumbnails, outline) opens with multi-page documents
 	// and documents with an outline, unless the window is narrow
+	v.sideW = readPDFSidebarWidth(v.prefStore())
+	v.lastSideW = v.sidebarWidth()
 	v.side = (n > 1 || len(doc.Outline()) > 0) && ds.viewport().W >= pdfSidebarMinVP
 	v.zoom = v.fitZoom("auto")
 	if frag := ds.url.Fragment; frag != "" {
@@ -295,7 +338,15 @@ func (v *pdfViewer) close() {
 	if v == nil || v.closed.Swap(true) {
 		return
 	}
+	v.sbDrag = nil
 	pdfTopViewers.CompareAndDelete(v.ds.p, v)
+	if v.ds.parent == nil && v.ds.p.cur == v.ds {
+		if !v.ds.unloaded {
+			v.ds.p.pdfSyncTop() // failed open: restore normal page zoom
+		} else {
+			v.ds.p.pdfz.zoomBits.Store(0)
+		}
+	}
 	v.jobsMu.Lock()
 	for _, j := range v.jobs {
 		j.cancel.Store(true)
@@ -343,7 +394,7 @@ html,body{margin:0;padding:0;background:#525659;color:#fff;font-family:sans-seri
 #tb .grp{display:flex;align-items:center;margin:0 6px;flex:none}
 #tb .lft{flex:1 1 0;min-width:48px;display:flex;align-items:center;overflow:hidden}
 #tb .grp.end{flex:1 1 0;justify-content:flex-end}
-#tb .ttl{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;margin-left:6px;font-size:14px}
+#tb .ttl{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;margin-inline-start:6px;font-size:14px}
 #tb .ttl::before,#pdfv-count::before{content:attr(data-t)}
 #tb .sep{width:1px;height:20px;background:#5f6368;margin:0 8px}
 #tb .opt{display:flex;align-items:center}
@@ -358,8 +409,15 @@ html,body{margin:0;padding:0;background:#525659;color:#fff;font-family:sans-seri
 #tb button:focus-visible,#tb input:focus-visible,#sbt button:focus-visible,#ol a:focus-visible,#th a:focus-visible{outline:2px solid #8ab4f8;outline-offset:-2px}
 @media (max-width:560px){#tb .ttl,#tb .opt{display:none}}
 @media (max-width:400px){#tb .zm,#pdfv-count,#tb .sep{display:none}}
-#sb{position:fixed;top:48px;left:0;bottom:0;width:260px;background:#323639;color-scheme:dark;overflow:hidden;display:none;flex-direction:column;z-index:9;font-size:13px;user-select:none}
+#sb{position:fixed;top:48px;inset-inline-start:0;bottom:0;width:var(--sbw, 260px);background:#323639;color-scheme:dark;overflow:hidden;display:none;flex-direction:column;z-index:9;font-size:13px;user-select:none}
 body.side #sb{display:flex}
+#sbr{position:fixed;top:48px;bottom:0;inset-inline-start:var(--sbw, 260px);margin-inline-start:-4px;width:8px;cursor:col-resize;touch-action:none;z-index:10;display:none;user-select:none}
+#sbr::after{content:"";position:absolute;top:0;bottom:0;left:3px;width:2px;background:rgba(255,255,255,.12)}
+#sbr:hover::after,#sbr:focus-visible::after,body.sb-drag #sbr::after{background:#8ab4f8}
+#sbr:focus-visible{outline:2px solid #8ab4f8;outline-offset:-2px}
+body.side #sbr{display:block}
+body.sb-drag,body.sb-drag *{cursor:col-resize!important;user-select:none!important}
+@media (pointer:coarse){#sbr{width:20px;margin-inline-start:-10px}#sbr::after{left:9px}}
 #th,#ol{flex:1 1 0;min-height:0;overflow:auto}
 #sbt{display:none;flex:none;justify-content:center;padding:8px 0 0 0}
 #sb.has-ol #sbt{display:flex}
@@ -369,8 +427,8 @@ body.side #sb{display:flex}
 #ol{display:none}
 #sb.ol #ol{display:block}
 #sb.ol #th{display:none}
-#ol ul{list-style:none;margin:0;padding:0 0 0 14px}
-#ol>ul{padding:8px 4px 8px 8px}
+#ol ul{list-style:none;margin:0;padding:0;padding-inline-start:14px}
+#ol>ul{padding:8px 4px;padding-inline-start:8px;padding-inline-end:4px}
 #ol li{margin:0}
 #ol a{display:block;color:#e8eaed;text-decoration:none;padding:5px 6px;border-radius:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ol a::before,#th .tn::before{content:attr(data-t)}
@@ -383,7 +441,7 @@ body.side #sb{display:flex}
 #th .tc>canvas{display:block;width:100%;height:100%}
 #th .tn{display:block;font-size:12px;line-height:16px;margin-top:6px}
 #pages{padding:60px 0 12px 0;display:flex;flex-direction:column;align-items:center}
-body.side #pages{margin-left:260px}
+body.side #pages{margin-inline-start:var(--sbw, 260px)}
 .page{position:relative;margin:0 auto 12px auto;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.45);overflow:hidden;flex:none}
 .page>canvas{position:absolute;left:0;top:0;width:100%;height:100%}
 .tl,.al{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -392,7 +450,7 @@ body.side #pages{margin-left:260px}
 .tl span::selection{background:#8ab4f8;color:transparent}
 .al a{position:absolute;display:block}
 @page{margin:0}
-@media print{html,body{background:#fff}#tb,#sb,.tl,.al{display:none!important}#pages{padding:0!important;margin:0!important;display:block}
+@media print{html,body{background:#fff}#tb,#sb,#sbr,.tl,.al{display:none!important}#pages{padding:0!important;margin:0!important;display:block}
  .page{box-shadow:none;margin:0 auto!important;width:var(--w)!important;height:var(--h)!important;break-after:page;break-inside:avoid}}
 `
 
@@ -416,7 +474,12 @@ func pdfButton(act, title, icon string) string {
 func (v *pdfViewer) viewerHTML() string {
 	var b strings.Builder
 	b.Grow(4096 + 256*len(v.geom))
-	b.WriteString(`<!DOCTYPE html><html lang="` + i18n.Current().Tag() + `"><head><meta charset="utf-8"><title>`)
+	lang := i18n.Current()
+	b.WriteString(`<!DOCTYPE html><html lang="` + lang.Tag() + `"`)
+	if isRTLLang(lang) {
+		b.WriteString(` dir="rtl"`)
+	}
+	b.WriteString(`><head><meta charset="utf-8"><title>`)
 	b.WriteString(html.EscapeString(v.title))
 	b.WriteString(`</title><style>`)
 	b.WriteString(pdfViewerCSS)
@@ -428,6 +491,7 @@ func (v *pdfViewer) viewerHTML() string {
 	if v.side {
 		b.WriteString(` class="side"`)
 	}
+	fmt.Fprintf(&b, ` style="--sbw:%.0fpx"`, v.sidebarWidth())
 	// toolbar: [sidebar, title] [page, zoom, fit, rotate] [download,
 	// print]; the two sides share the free width so the middle group is
 	// centered, and narrow windows drop the title, then fit/rotate, then
@@ -497,9 +561,10 @@ func (v *pdfViewer) writeSidebar(b *strings.Builder, outline []*pdfread.OutlineI
 		b.WriteString(`</div>`)
 	}
 	if thumbs {
+		sbW := v.sidebarWidth()
 		b.WriteString(`<div id="th" aria-label="` + thumbsLabel + `">`)
 		for i, g := range v.geom {
-			w, h := thumbSize(g)
+			w, h := thumbSizeFor(g, sbW)
 			n := strconv.Itoa(i + 1)
 			label := html.EscapeString(i18n.T("pdfview.page_n", "Page {n}", "n", i18n.Raw(n)))
 			fmt.Fprintf(b, `<a class="th" href="#page=%s" aria-label="%s"><span class="tc" style="width:%.0fpx;height:%.0fpx"><canvas aria-hidden="true"></canvas></span><span class="tn" data-t="%s"></span></a>`, n, label, w, h, n)
@@ -512,19 +577,29 @@ func (v *pdfViewer) writeSidebar(b *strings.Builder, outline []*pdfread.OutlineI
 		b.WriteString(`</div>`)
 	}
 	b.WriteString(`</nav>`)
+	lo, hi := v.sidebarBounds()
+	cur := v.sidebarWidth()
+	resizeLabel := html.EscapeString(i18n.T("pdfview.resize_sidebar", "Resize sidebar"))
+	fmt.Fprintf(b, `<div id="sbr" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="sb" aria-label="%s" title="%s" aria-valuemin="%.0f" aria-valuemax="%.0f" aria-valuenow="%.0f"></div>`,
+		resizeLabel, resizeLabel, lo, hi, cur)
 }
 
-// thumbSize is the CSS size of a page thumbnail.
-func thumbSize(g pdfrender.PageGeometry) (w, h float64) {
-	w = pdfThumbW
+// thumbSizeFor is the CSS size of a page thumbnail for sidebar width sbW.
+func thumbSizeFor(g pdfrender.PageGeometry, sbW float64) (w, h float64) {
+	ratio := pdfClamp(sbW/pdfSidebarW, pdfSidebarMinW/pdfSidebarW, 3)
+	base := pdfThumbW
 	if g.W > g.H {
-		w = pdfThumbWLand
+		base = pdfThumbWLand
+	}
+	w = math.Round(base * ratio)
+	if maxW := math.Floor(math.Max(48, sbW-44)); w > maxW {
+		w = maxW
 	}
 	h = 0
 	if g.W > 0 {
 		h = w * g.H / g.W
 	}
-	return w, math.Round(pdfClamp(h, 8, 3*pdfThumbW))
+	return w, math.Round(pdfClamp(h, 8, 3*w))
 }
 
 func writeOutline(b *strings.Builder, items []*pdfread.OutlineItem, depth int) {
@@ -698,6 +773,7 @@ func (v *pdfViewer) bind() bool {
 	v.fm.bind(pageDivs)
 	v.pageBox = d.GetElementByID("pdfv-page")
 	v.zoomBox = d.GetElementByID("pdfv-zoom")
+	v.sbResize = d.GetElementByID("sbr")
 	v.thumbCanvases = map[*dom.Node]int{}
 	v.thumbLinks, v.thumbBoxes = nil, nil
 	if th := d.GetElementByID("th"); th != nil {
@@ -747,7 +823,9 @@ func (v *pdfViewer) canvas(n *dom.Node) (*image.RGBA, bool) {
 	v.printBM, v.printUse = nil, 0
 	want := v.pageScale(i)
 	bm := v.bitmaps[i]
-	if (bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate || bm.fgen < v.fm.gen(i)) && (bm != nil || v.mayRequest()) {
+	// while dragging the sidebar edge, keep scaling the cached page bitmap
+	// rather than re-rendering on every drag step
+	if v.sbDrag == nil && (bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate || bm.fgen < v.fm.gen(i)) && (bm != nil || v.mayRequest()) {
 		v.request(i, want)
 	}
 	if bm != nil && bm.rotate == v.rotate {
@@ -782,7 +860,9 @@ func (v *pdfViewer) thumbBitmap(i int) *image.RGBA {
 	}
 	want := v.thumbScale(i)
 	bm := v.thumbs[i]
-	if bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate || bm.fgen < v.fm.gen(i) {
+	// defer thumbnail re-rendering while the user drags the sidebar handle:
+	// the canvas CSS scales the cached bitmap until release
+	if v.sbDrag == nil && (bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate || bm.fgen < v.fm.gen(i)) {
 		var src *image.RGBA
 		srcSc := 0.0
 		if pb := v.bitmaps[i]; pb != nil && pb.rotate == v.rotate && pb.scale >= want && pb.fgen >= v.fm.gen(i) {
@@ -802,7 +882,7 @@ func (v *pdfViewer) thumbBitmap(i int) *image.RGBA {
 
 // thumbScale is the bitmap pixels per point of page i's thumbnail.
 func (v *pdfViewer) thumbScale(i int) float64 {
-	w, _ := thumbSize(v.geom[i])
+	w, _ := thumbSizeFor(v.geom[i], v.sidebarWidth())
 	s := w * v.ds.p.dpr / math.Max(v.geom[i].W, 1)
 	return math.Max(math.Round(s*64)/64, 1.0/64)
 }
@@ -1077,10 +1157,13 @@ func (v *pdfViewer) afterPaint() {
 		return
 	}
 	vp := v.ds.viewport()
-	if v.fit != "" && (vp.W != v.lastVP[0] || vp.H != v.lastVP[1]) {
+	if vp.W != v.lastVP[0] || vp.H != v.lastVP[1] {
 		v.lastVP = [2]float64{vp.W, vp.H}
-		if z := v.fitZoom(v.fit); math.Abs(z-v.zoom) > 1e-3 {
-			v.setZoom(z, v.fit, true)
+		v.syncSidebarDOM(false)
+		if v.fit != "" {
+			if z := v.fitZoom(v.fit); math.Abs(z-v.zoom) > 1e-3 {
+				v.setZoom(z, v.fit, true)
+			}
 		}
 	}
 	v.lastVP = [2]float64{vp.W, vp.H}
@@ -1356,7 +1439,7 @@ func (v *pdfViewer) fitZoom(mode string) float64 {
 	vp := v.ds.viewport()
 	availW := vp.W - 2*pdfPageGap - 16
 	if v.side {
-		availW -= pdfSidebarW
+		availW -= v.sidebarWidth()
 	}
 	availH := vp.H - pdfToolbarH - 2*pdfPageGap
 	if vp.W <= 0 {
@@ -1401,42 +1484,7 @@ func pdfClamp(v, lo, hi float64) float64 {
 // setZoom applies a zoom, keeping the current scroll position's page
 // point in place.
 func (v *pdfViewer) setZoom(z float64, fit string, keepAnchor bool) {
-	z = pdfClamp(z, 0.25, 5)
-	if !v.bind() {
-		v.zoom, v.fit = z, fit
-		return
-	}
-	ds := v.ds
-	anchorPage, anchorFrac := v.currentPage(), 0.0
-	if t := ds.layoutTree(); t != nil && keepAnchor && anchorPage < len(v.pageDivs) {
-		if bb, ok := t.BorderBox(v.pageDivs[anchorPage]); ok && bb.H() > 0 {
-			anchorFrac = (ds.scrollY + pdfToolbarH - bb.Min.Y) / bb.H()
-		}
-	}
-	v.zoom, v.fit = z, fit
-	for i, div := range v.pageDivs {
-		g := v.geom[i]
-		div.SetAttribute("style", pageStyle(g, g.W*pdfPt*z, g.H*pdfPt*z))
-		layer := fmt.Sprintf("width:%.2fpx;height:%.2fpx;transform:scale(%.4f)", g.W*pdfPt, g.H*pdfPt, z)
-		if t := v.textDivs[i]; t != nil {
-			t.SetAttribute("style", layer)
-		}
-		if a := v.linkDivs[i]; a != nil {
-			a.SetAttribute("style", layer)
-		}
-	}
-	v.fm.relayout()
-	if v.zoomBox != nil {
-		v.zoomBox.SetValue(zoomLabel(z))
-	}
-	if keepAnchor {
-		if t := ds.layoutTree(); t != nil && anchorPage < len(v.pageDivs) {
-			if bb, ok := t.BorderBox(v.pageDivs[anchorPage]); ok {
-				ds.scrollTo(ds.scrollX, bb.Min.Y+anchorFrac*bb.H()-pdfToolbarH)
-			}
-		}
-	}
-	ds.p.dirty = true
+	v.setZoomAt(z, fit, keepAnchor, 0, 0, false)
 }
 
 func (v *pdfViewer) zoomStep(dir int) {
@@ -1667,16 +1715,16 @@ func (v *pdfViewer) onClick(target *dom.Node) bool {
 		if body == nil {
 			return true
 		}
+		v.sbDrag = nil
 		v.side = !body.HasClass("side")
+		v.syncBodyClass()
 		if v.side {
-			body.SetAttribute("class", "side")
+			v.syncSidebarDOM(true)
 			if v.curThumb >= 0 {
 				cur := v.curThumb
 				v.curThumb = -1
 				defer v.markThumb(cur) // after the refit below
 			}
-		} else {
-			body.SetAttribute("class", "")
 		}
 		if v.fit != "" {
 			v.setZoom(v.fitZoom(v.fit), v.fit, true)
@@ -1799,6 +1847,9 @@ func (v *pdfViewer) submitPassword(pw string) {
 	}
 	d.AppendChild(adopted)
 	v.pageDivs = nil
+	if v.ds.parent == nil {
+		v.ds.p.pdfZoomNotify()
+	}
 	v.ds.p.dirty = true
 }
 
@@ -1818,9 +1869,10 @@ func (v *pdfViewer) setRotation(rot int) {
 	v.bitmaps = map[int]*pdfBitmap{}
 	v.thumbs = map[int]*pdfBitmap{}
 	v.cacheUse = 0
+	sbW := v.sidebarWidth()
 	for i, box := range v.thumbBoxes {
 		if box != nil && i < len(v.geom) {
-			w, h := thumbSize(v.geom[i])
+			w, h := thumbSizeFor(v.geom[i], sbW)
 			box.SetAttribute("style", fmt.Sprintf("width:%.0fpx;height:%.0fpx", w, h))
 		}
 	}
@@ -1883,7 +1935,7 @@ func (v *pdfViewer) download() {
 	}
 	resp := &netload.Response{URL: v.url, Status: 200, ContentType: "application/pdf", Body: body,
 		Header: http.Header{"Content-Type": {"application/pdf"}}}
-	req := download.Request{URL: v.url, Suggested: name, UserInitiated: true, Tab: p}
+	req := download.Request{URL: v.url, Suggested: name, UserInitiated: true, Tab: p, Permissions: p.prefStore()}
 	if v.ds.parent != nil {
 		top := v.ds.top()
 		req.UserInitiated = false
@@ -1953,4 +2005,378 @@ func frameSrcAttr(n *dom.Node) string {
 		return "data"
 	}
 	return "src"
+}
+
+// ---- sidebar resize ----
+
+// pdfSidebarBounds returns the allowed sidebar width range [lo, hi] in
+// CSS px for a viewer viewport width vpW: at least pdfSidebarMinW, at
+// most 50% of vpW, and never leaving less than pdfSidebarMinPageW for
+// the page area (when vpW is wide enough to satisfy both).
+func pdfSidebarBounds(vpW float64) (lo, hi float64) {
+	lo = pdfSidebarMinW
+	if !(vpW > 0) || math.IsInf(vpW, 0) {
+		return lo, pdfSidebarMaxPrefW
+	}
+	hi = math.Min(vpW*pdfSidebarMaxFrac, vpW-pdfSidebarMinPageW)
+	hi = math.Floor(math.Min(hi, pdfSidebarMaxPrefW))
+	if hi < lo {
+		hi = lo
+	}
+	return lo, hi
+}
+
+// clampSidebarW clamps a sidebar width to the viewport's bounds.
+func clampSidebarW(w, vpW float64) float64 {
+	if math.IsNaN(w) || math.IsInf(w, 0) || w <= 0 {
+		w = pdfSidebarW
+	}
+	lo, hi := pdfSidebarBounds(vpW)
+	return math.Round(pdfClamp(w, lo, hi))
+}
+
+func (v *pdfViewer) prefStore() *profile.PrefStore {
+	if v == nil || v.ds == nil || v.ds.p == nil || v.ds.p.cfg.Profile == nil {
+		return nil
+	}
+	return v.ds.p.cfg.Profile.Prefs()
+}
+
+func readPDFSidebarWidth(ps *profile.PrefStore) float64 {
+	if ps == nil {
+		return pdfSidebarW
+	}
+	raw := ps.Extra(pdfViewerPrefsKey)
+	if len(raw) == 0 || len(raw) > 4096 {
+		return pdfSidebarW
+	}
+	var p pdfViewerPrefs
+	if json.Unmarshal(raw, &p) != nil {
+		return pdfSidebarW
+	}
+	if math.IsNaN(p.SidebarWidth) || math.IsInf(p.SidebarWidth, 0) ||
+		p.SidebarWidth < pdfSidebarMinW || p.SidebarWidth > pdfSidebarMaxPrefW {
+		return pdfSidebarW
+	}
+	return math.Round(p.SidebarWidth)
+}
+
+func writePDFSidebarWidth(ps *profile.PrefStore, w float64) {
+	if ps == nil || math.IsNaN(w) || math.IsInf(w, 0) {
+		return
+	}
+	w = math.Round(pdfClamp(w, pdfSidebarMinW, pdfSidebarMaxPrefW))
+	if w == pdfSidebarW {
+		_ = ps.SetExtra(pdfViewerPrefsKey, nil)
+		return
+	}
+	if raw, err := json.Marshal(pdfViewerPrefs{SidebarWidth: w}); err == nil {
+		_ = ps.SetExtra(pdfViewerPrefsKey, raw)
+	}
+}
+
+// isRTLLang reports whether a BCP 47 UI language uses right-to-left layout.
+func isRTLLang(l i18n.Lang) bool {
+	tag := strings.ToLower(string(l))
+	if i := strings.IndexAny(tag, "-_"); i >= 0 {
+		tag = tag[:i]
+	}
+	switch tag {
+	case "ar", "ckb", "dv", "fa", "he", "iw", "ps", "sd", "syr", "ug", "ur", "yi":
+		return true
+	}
+	return false
+}
+
+// isRTL reports whether the viewer layout is right-to-left (sidebar on
+// the right). It checks the document's computed CSS direction first so
+// explicit dir="rtl" or RTL stylesheets mirror as well as RTL locales.
+func (v *pdfViewer) isRTL() bool {
+	if v == nil || v.ds == nil || v.ds.doc == nil {
+		return isRTLLang(i18n.Current())
+	}
+	for _, n := range []*dom.Node{v.ds.doc.Body(), v.ds.doc.DocumentElement()} {
+		if n != nil {
+			if cs := v.ds.res.Style(n); cs != nil {
+				return cs.Direction == css.DirectionRtl
+			}
+		}
+	}
+	return isRTLLang(i18n.Current())
+}
+
+func (v *pdfViewer) sidebarBounds() (lo, hi float64) {
+	return pdfSidebarBounds(v.ds.viewport().W)
+}
+
+func (v *pdfViewer) sidebarWidth() float64 {
+	w := v.sideW
+	if w <= 0 {
+		w = pdfSidebarW
+	}
+	return clampSidebarW(w, v.ds.viewport().W)
+}
+
+func (v *pdfViewer) isResizeHandle(n *dom.Node) bool {
+	if v == nil || n == nil || !v.bind() || v.sbResize == nil {
+		return false
+	}
+	return n == v.sbResize || v.sbResize.IsInclusiveAncestorOf(n)
+}
+
+func (v *pdfViewer) isMouseDragging() bool {
+	return v != nil && v.sbDrag != nil && v.sbDrag.pid == 0
+}
+
+func (v *pdfViewer) syncBodyClass() {
+	body := v.ds.doc.Body()
+	if body == nil {
+		return
+	}
+	switch {
+	case v.side && v.sbDrag != nil:
+		body.SetAttribute("class", "side sb-drag")
+	case v.side:
+		body.SetAttribute("class", "side")
+	default:
+		body.SetAttribute("class", "")
+	}
+}
+
+func (v *pdfViewer) updateThumbBoxes(sbW float64) {
+	for i, box := range v.thumbBoxes {
+		if box != nil && i < len(v.geom) {
+			w, h := thumbSizeFor(v.geom[i], sbW)
+			box.SetAttribute("style", fmt.Sprintf("width:%.0fpx;height:%.0fpx", w, h))
+		}
+	}
+	v.sbThumbAt = time.Now()
+}
+
+// syncSidebarDOM updates the CSS custom property, ARIA range attributes,
+// thumbnail box sizes and fit-to-width zoom for the current effective
+// sidebar width. forceThumbs updates every thumbnail box immediately
+// (skipping the large-document drag throttle).
+func (v *pdfViewer) syncSidebarDOM(forceThumbs bool) {
+	if v == nil || v.closed.Load() || !v.bind() {
+		return
+	}
+	eff := v.sidebarWidth()
+	lo, hi := v.sidebarBounds()
+	if body := v.ds.doc.Body(); body != nil {
+		style := fmt.Sprintf("--sbw:%.0fpx", eff)
+		if body.GetAttr("style") != style {
+			body.SetAttribute("style", style)
+		}
+	}
+	if h := v.sbResize; h != nil {
+		setAttrIf := func(k, val string) {
+			if h.GetAttr(k) != val {
+				h.SetAttribute(k, val)
+			}
+		}
+		setAttrIf("aria-valuemin", strconv.Itoa(int(math.Round(lo))))
+		setAttrIf("aria-valuemax", strconv.Itoa(int(math.Round(hi))))
+		setAttrIf("aria-valuenow", strconv.Itoa(int(math.Round(eff))))
+	}
+	changed := eff != v.lastSideW
+	if changed {
+		v.lastSideW = eff
+		// (only a drag throttles the boxes of large documents: its end
+		// updates them all)
+		if forceThumbs || v.sbDrag == nil || len(v.thumbBoxes) <= 200 || time.Since(v.sbThumbAt) >= pdfSidebarThumbThrottle {
+			v.updateThumbBoxes(eff)
+		}
+		if v.side && v.fit != "" {
+			if z := v.fitZoom(v.fit); math.Abs(z-v.zoom) > 1e-3 {
+				v.setZoom(z, v.fit, true)
+			}
+		}
+		v.ds.p.dirty = true
+	} else if forceThumbs && len(v.thumbBoxes) > 200 {
+		v.updateThumbBoxes(eff)
+	}
+}
+
+func (v *pdfViewer) setSidebarWidth(w float64, persist bool) {
+	if v == nil || v.closed.Load() || !v.bind() {
+		return
+	}
+	eff := clampSidebarW(w, v.ds.viewport().W)
+	v.sideW = eff
+	v.syncSidebarDOM(true)
+	v.ds.loadGen++
+	v.ds.p.dirty = true
+	if persist {
+		writePDFSidebarWidth(v.prefStore(), v.sideW)
+	}
+}
+
+func (v *pdfViewer) resetSidebarWidth() {
+	if v == nil || v.closed.Load() || !v.bind() {
+		return
+	}
+	v.sideW = pdfSidebarW
+	v.syncSidebarDOM(true)
+	v.ds.loadGen++
+	v.ds.p.dirty = true
+	writePDFSidebarWidth(v.prefStore(), pdfSidebarW)
+}
+
+func (v *pdfViewer) startSidebarMouseDrag(target *dom.Node, mx float64, clickCount int) bool {
+	if v == nil || !v.side || !v.isResizeHandle(target) {
+		return false
+	}
+	v.ds.focus(v.sbResize, false)
+	slop := 0.0
+	if clickCount >= 2 {
+		// small tolerance on a double-click so slight pointer tremor still resets
+		slop = dragThreshold
+	}
+	v.sbDrag = &pdfSidebarDrag{
+		pid:    0,
+		startX: mx,
+		startW: v.sidebarWidth(),
+		rtl:    v.isRTL(),
+		slop:   slop,
+	}
+	v.syncBodyClass()
+	return true
+}
+
+func (v *pdfViewer) moveSidebarDrag(x float64) {
+	d := v.sbDrag
+	if d == nil {
+		return
+	}
+	dx := x - d.startX
+	if !d.moved {
+		if math.Abs(dx) < d.slop || math.Abs(dx) < 0.5 {
+			return
+		}
+		d.moved = true
+	}
+	if d.rtl {
+		dx = -dx
+	}
+	eff := clampSidebarW(d.startW+dx, v.ds.viewport().W)
+	if eff != v.lastSideW {
+		d.changed = true
+	}
+	v.sideW = eff
+	v.syncSidebarDOM(false)
+}
+
+func (v *pdfViewer) endSidebarDrag(persist bool) bool {
+	d := v.sbDrag
+	if d == nil {
+		return false
+	}
+	v.sbDrag = nil
+	v.syncBodyClass()
+	if d.changed {
+		v.updateThumbBoxes(v.sidebarWidth())
+		if persist {
+			writePDFSidebarWidth(v.prefStore(), v.sideW)
+		}
+		// repaint so visible pages and thumbnails lazily re-render at the new scale
+		v.ds.loadGen++
+		v.ds.p.dirty = true
+	}
+	return d.moved
+}
+
+func (v *pdfViewer) startSidebarTouchDrag(pt *touchPt) bool {
+	if v == nil || pt == nil || !v.side || !v.isResizeHandle(pt.target) {
+		return false
+	}
+	v.sbDrag = &pdfSidebarDrag{
+		pid:    pt.pid,
+		startX: pt.cx,
+		startW: v.sidebarWidth(),
+		rtl:    v.isRTL(),
+	}
+	v.syncBodyClass()
+	return true
+}
+
+func (v *pdfViewer) moveSidebarTouchDrag(pt *touchPt) {
+	if v == nil || pt == nil || v.sbDrag == nil || v.sbDrag.pid != pt.pid {
+		return
+	}
+	v.moveSidebarDrag(pt.cx)
+}
+
+func (v *pdfViewer) endSidebarTouchDrag(pt *touchPt, persist bool) {
+	if v == nil || v.sbDrag == nil || v.sbDrag.pid == 0 {
+		return
+	}
+	if pt != nil && v.sbDrag.pid != pt.pid {
+		return
+	}
+	v.endSidebarDrag(persist)
+}
+
+func (v *pdfViewer) onKey(f *dom.Node, k platform.KeyEvent) bool {
+	if v == nil || !v.side || !v.isResizeHandle(f) {
+		return false
+	}
+	if k.Mods.Ctrl() || k.Mods.Alt() || k.Mods.Meta() {
+		return false
+	}
+	step := pdfSidebarKeyStep
+	if k.Mods.Shift() {
+		step = pdfSidebarBigStep
+	}
+	rtl := v.isRTL()
+	switch k.Key {
+	case "ArrowRight":
+		if rtl {
+			step = -step
+		}
+		v.setSidebarWidth(v.sidebarWidth()+step, true)
+		return true
+	case "ArrowLeft":
+		if !rtl {
+			step = -step
+		}
+		v.setSidebarWidth(v.sidebarWidth()+step, true)
+		return true
+	case "Home":
+		lo, _ := v.sidebarBounds()
+		v.setSidebarWidth(lo, true)
+		return true
+	case "End":
+		_, hi := v.sidebarBounds()
+		v.setSidebarWidth(hi, true)
+		return true
+	case "Enter":
+		v.resetSidebarWidth()
+		return true
+	}
+	return false
+}
+
+func (v *pdfViewer) a11ySetValue(el *dom.Node, s string) bool {
+	if v == nil || !v.side || !v.isResizeHandle(el) {
+		return false
+	}
+	w, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(w) || math.IsInf(w, 0) {
+		return true
+	}
+	v.setSidebarWidth(w, true)
+	return true
+}
+
+func (v *pdfViewer) a11yStep(el *dom.Node, inc bool) bool {
+	if v == nil || !v.side || !v.isResizeHandle(el) {
+		return false
+	}
+	delta := pdfSidebarKeyStep
+	if !inc {
+		delta = -delta
+	}
+	v.setSidebarWidth(v.sidebarWidth()+delta, true)
+	return true
 }

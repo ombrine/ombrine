@@ -872,43 +872,8 @@ func (w *Window) clipboardPromiseResolve(intr clipboardPromise, o *js.Object) (*
 
 type permStatus struct {
 	Target
-	name, state string
-}
-
-// permissionNames is PermissionName as Chromium knows it.
-var permissionNames = map[string]bool{
-	"accelerometer": true, "ambient-light-sensor": true, "background-fetch": true, "background-sync": true,
-	"camera": true, "captured-surface-control": true, "clipboard-read": true, "clipboard-write": true,
-	"display-capture": true, "fullscreen": true, "geolocation": true, "gyroscope": true, "idle-detection": true,
-	"keyboard-lock": true, "local-fonts": true, "magnetometer": true, "microphone": true, "midi": true,
-	"notifications": true, "payment-handler": true, "periodic-background-sync": true, "persistent-storage": true,
-	"pointer-lock": true, "push": true, "screen-wake-lock": true, "speaker-selection": true, "storage-access": true,
-	"system-wake-lock": true, "top-level-storage-access": true, "web-app-installation": true, "window-management": true,
-}
-
-func (w *Window) permissionState(name string) string {
-	switch name {
-	case "clipboard-write":
-		if _, ok := w.host.(ClipboardHost); ok {
-			return "granted"
-		}
-	case "clipboard-read":
-		return w.clipboardReadState()
-	case "storage-access":
-		return w.storageAccessPermission() // storageaccess.go
-	case "notifications":
-		return w.notificationQueryState() // notification.go
-	case "camera", "microphone", "display-capture":
-		// the engine's capture permission store: "prompt" until the user
-		// decides, whether or not a device is present (Chromium)
-		if h, ok := w.captureHost(); ok && w.secureContext() {
-			if ca, ok := h.(CaptureAvailability); !ok || ca.CaptureAvailable() {
-				return h.PermissionState(name)
-			}
-		}
-	}
-	// the other powerful features are not implemented: never granted
-	return "denied"
+	name, state string // name: the permission followed (permissionState)
+	report      string // PermissionStatus.name (permissions.go)
 }
 
 func (w *Window) installPermissions(navClass *Class) {
@@ -917,7 +882,7 @@ func (w *Window) installPermissions(navClass *Class) {
 	}
 	ps := w.DefineClass("PermissionStatus", "EventTarget", nil, 0)
 	ph := func(c *Call) *permStatus { return HostAs[*permStatus](c) }
-	ps.Getter("name", func(c *Call) js.Value { return Str(ph(c).name) })
+	ps.Getter("name", func(c *Call) js.Value { return Str(ph(c).report) })
 	ps.Getter("state", func(c *Call) js.Value { return Str(ph(c).state) })
 	ps.Handlers("change")
 	pc := w.DefineClass("Permissions", "", nil, 0)
@@ -931,11 +896,11 @@ func (w *Window) installPermissions(navClass *Class) {
 		if nv.IsUndefined() {
 			return w.RejectedPromise(TypeErr("%s", "Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined."))
 		}
-		name := w.toStr(nv)
-		if !permissionNames[name] {
-			return w.RejectedPromise(TypeErr("%s", "Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': The provided value '"+name+"' is not a valid enum value of type PermissionName."))
+		name, report, err := w.permissionDescriptor(c, o, w.toStr(nv)) // permissions.go
+		if err != nil {
+			return w.RejectedPromise(err)
 		}
-		st := &permStatus{name: name, state: w.permissionState(name)}
+		st := &permStatus{name: name, report: report, state: w.permissionState(name)}
 		so := w.rt.NewHostObject(ps.JS, st)
 		st.SetJSObject(so)
 		w.watchPermStatus(st) // change events (permissions_watch.go)

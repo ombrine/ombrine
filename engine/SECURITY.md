@@ -85,7 +85,8 @@ reaches the page.
 
 ## Origins, navigation authority and resource provenance
 
-Added for the 2026-12-22 audit fixes (`AUDIT.md`, "Fix status"). It
+Added for the 2026-12-22 audit fixes (see "Fix status for the 2026-12-22
+external audit" below). It
 supersedes the `javascript:` row of the navigation table above:
 `javascript:` URLs no longer run in whichever document is current.
 
@@ -140,7 +141,10 @@ origin; opaque → `Origin: null`, no same-origin shortcut, no credentials in
 `""`; the site for cookies is cross-site in cross-site frames), blob URL
 store (creator origin key), `history.pushState` (HTML "can have its URL
 rewritten"; opaque documents may only change the fragment),
-`document.domain` (getter `""` for opaque, setter throws: unsupported).
+`document.domain` (getter `""` for opaque; the setter never relaxes the
+origin: agent clusters are origin-keyed, so after the spec checks, which
+throw for opaque origins and non-suffix values, it is a no-op, as in
+Chromium).
 
 ### Navigation authority (engine/navsec.go)
 
@@ -312,7 +316,7 @@ Sibling issues fixed in the same change:
 - Origin keys:
   - an inherited opaque `about:blank`/srcdoc got a different key from its creator;
   - `localStorage` was keyed by the URL origin;
-  - `document.domain` returned a host for opaque documents (it remains unsupported: the setter throws).
+  - `document.domain` returned a host for opaque documents (it still never relaxes the origin: the setter is a checked no-op).
 - Cookies: `document.cookie` used the document URL as the site for cookies, which leaked SameSite cookies into cross-site frames.
 - Blob URLs: revoke and fetch compared serialized `"null"` across opaque documents.
 - `postMessage` with `"/"` from opaque documents matched other origins.
@@ -329,7 +333,7 @@ Sibling issues fixed in the same change:
 Still open:
 
 - `allow-forms` is enforced since 2026-12-23 (see "Sandboxed forms and CSP form-action"; `window.open` and `allow-popups`: see "window.open, opener and COOP").
-- Dedicated workers (webapi/worker.go) take their origin from the creator for same-origin and `blob:` scripts and an opaque origin for `data:` scripts; cross-origin script URLs throw SecurityError, and the fetch is same-origin mode with a JavaScript MIME check. BroadcastChannel is keyed by origin plus top-level site. Worker fetches still use destination "script" (netload has no "worker" destination), and worker WebSockets apply the same Mixed Content and HSTS rules as windows, from the worker URL and the creator's top-level URL (docs/security-status.md top 10). There is no SharedWorker or service worker.
+- Dedicated workers (webapi/worker.go) take their origin from the creator for same-origin and `blob:` scripts and an opaque origin for `data:` scripts; cross-origin script URLs throw SecurityError, and the fetch is same-origin mode with a JavaScript MIME check. BroadcastChannel is keyed by origin plus top-level site. Worker fetches still use destination "script" (netload has no "worker" destination), and worker WebSockets apply the same Mixed Content and HSTS rules as windows, from the worker URL and the creator's top-level URL (docs/security-status.md top 10). A page runs at most 16 workers (64 when cross-origin isolated) and queues up to 16 times that many more; since 2026-12-24 a `name` over 64 KiB throws QuotaExceededError (Chromium sets no limit), and queued workers also count bytes (their names and script URLs, a `data:` URL holding the whole script, plus 4 KiB each), at most 16 MiB together. There is no SharedWorker; service workers exist since 2026-12-24 ("Profile pages and profile state", below).
 - Module imports always use `same-origin` credentials instead of inheriting the root's `use-credentials`.
 - Module loading is synchronous.
 - Opaque-origin blob URLs cannot be used as `<img>`/`<script>` sources.
@@ -392,6 +396,13 @@ engine that only these documents can use:
 * Results are toasts (fixed position: nothing shifts under the pointer)
   and confirmations are modal dialogs; Escape presses the dialog's
   `data-cancel` button.
+
+Settings sub-pages (`about:settings?page=sitedata`, `?page=hwvideo`;
+settings_subpage.go) are views of about:settings for long lists: their
+forms carry the owning section's hidden inputs and go through the same
+channel to that section's action; `page`, `q`, `sort` and `n` are view
+parameters only (a loaded URL never acts, `TestSiteDataSubPage`), and
+the rows rendered are capped (`TestSiteDataSubPageCapped`).
 
 The first-run page `about:welcome` (welcomepage.go) is a channel page
 too: its posture buttons (Strict, Balanced, Chrome-like) change
@@ -503,7 +514,14 @@ size (8 MiB), version size (32 MiB) and job queues (64 per scope).
 clients.openWindow() and WindowClient.focus() are only allowed for 10 s
 after a notificationclick (InvalidAccessError otherwise); Push is not
 supported (PushManager.subscribe rejects with NotSupportedError);
-Background Sync fires one sync event at once. Clients in the
+Background Sync (2026-12-24): each registration has one dispatcher, not
+a goroutine per `register()` call; it keeps at most 256 distinct tags
+waiting (QuotaExceededError past that; a tag already waiting is not
+queued twice; tags over 1024 bytes are refused) and at most 16 sync
+events dispatched and unfinished, and fires the tags in order. Events
+waiting for one worker to start are admitted before they wait (at most
+1000; past that the event fails) and wait on their caller's goroutine.
+Clients in the
 back/forward cache are hidden from clients.matchAll()/get(), and a
 message from the worker evicts such a page (Chromium). Registrations
 are listed with an Unregister button on about:serviceworkers.
@@ -710,7 +728,7 @@ extra items are covered by `engine/security_reaudit_fix_test.go`.
 | N7 (P3): `history.back()` from a sandboxed frame moves the top-level page | `host.HistoryGo` (`engine/host.go`): `go(0)` reloads the caller's own browsing context. Frames have no session history entries, so any other traversal changes the top-level navigable and needs `allowedToNavigate(source, top)` (sandboxed frames: `allow-top-navigation`, or `…-by-user-activation` with activation). | `TestReauditSandboxTopNavigationRoutes` (history cases) |
 | N8 (P3): `unhandledrejection` not muted | `Window.mutedRejection` (`webapi/window.go`): an unhandled rejection whose reason is an error object created in a muted script (the innermost frame of its stack) fires no event and is logged to the console only. | `TestReauditMutedScriptErrorChannels` |
 | N9 (P3): `import()` rejection carries fetch-policy detail | `loadModuleSource` (`webapi/security.go`) rejects with a generic `network error`. The detail (ACAO value, redirect, status, MIME type) goes to the console only. | `TestReauditCORSFailureErrorDetail` |
-| Extra: blob: URL frame navigation | A frame may load a `blob:` URL only if the initiator's effective origin key equals the blob creator's (`navigateFrame`, `engine/frames.go`, via `webapi.BlobURLOriginKey`). `blobSchemeHandler` (`webapi/network_blob.go`) adds a URL-level check for `DestIframe`. Top-level navigations stay allowed, as in Chrome. | `TestBlobURLFrameNavigationOrigin` |
+| Extra: blob: URL frame navigation | A frame may load a `blob:` URL only if the initiator has the blob creator's storage identity: effective origin key, profile namespace and storage partition (`navigateFrame`, `engine/frames.go`, via `webapi.BlobURLAccess`). The loader's blob: handler (`serveBlobURL`, `webapi/network_blob.go`) adds a check from the initiator and top-level URLs for `DestIframe`. Top-level navigations stay allowed, as in Chrome. Every non-navigation use (fetch, XHR, scripts, workers, worklets, text tracks, downloads, revocation, MediaSource URL revocation) needs the same identity (`blobClientMatches`). | `TestBlobURLFrameNavigationOrigin`, `TestBlobURLStorageIdentity`, `TestMediaSourceURLRevocationIdentity` |
 | Extra: `[[SetPrototypeOf]]` of cross-origin objects | `installProtoGuards` (`webapi/frames.go`): `Object.setPrototypeOf` throws a TypeError, `Reflect.setPrototypeOf` returns false and the `Object.prototype.__proto__` setter throws for a WindowProxy or a cross-origin Location (now a marked host object), unless the value is unchanged. Assigning `P.__proto__` on a cross-origin proxy throws SecurityError (cross-origin `[[Set]]`). | `TestSetPrototypeOfCrossOriginObjects` |
 
 Still open after this change:
@@ -1194,6 +1212,15 @@ alert/confirm/prompt messages, download names) only through
 - Without a download manager (headless, embedders) a download response
   is refused, never rendered (DL-7, `TestSec3DLNoManagerAttachment`),
   like Chromium's headless default download behaviour "deny".
+- Android (2026-12-24, `android/shell` `Shares.java`, `FilesProvider.java`):
+  a finished download opened in another app is copied to a share of its
+  own, a fresh directory named by 128 random bits holding one new file
+  (created exclusively, at most 4 GiB), and served read-only through the
+  app's unexported provider to the app granted that URI only. A file is
+  never overwritten or reused, so a grant an app received for one share
+  never reaches a later file of the same name. Shares older than an hour,
+  or beyond the newest 16, have their grants revoked and are deleted
+  before each new share and at start-up.
 
 ## Decoded image and web font budgets (docs/security-status.md top 6)
 
@@ -1242,10 +1269,26 @@ alert/confirm/prompt messages, download names) only through
   units. A closed document's decode stops, frees its slot and returns its
   reservation (fuzz-gap review G1, 2026-12-24).
 
+- Rasters whose size a page controls (2026-12-24; `gfx/rastersize.go`):
+  SVG images rasterized at their CSS size, masks and gradient tiles are
+  sized in float64 before any conversion to int, so a CSS size or
+  transform asking for billions of pixels cannot wrap, and are capped at
+  16384 pixels per side and 16 Mpx (64 MiB) in area (gradient tiles at
+  4 Mpx), rendered scaled down instead of allocated as asked. An SVG image raster is also admitted through the
+  page and process image budgets before it is allocated: when it does
+  not fit after dropping cached paint, it is rendered at a quarter of
+  the area (down to 256×256) and not cached, or skipped. Filter
+  primitives whose page-chosen parameters multiply (feConvolveMatrix
+  orders, gradient tiles, blurred shadows) bound each factor before the
+  product.
+
 Not counted: parsed SVG image documents, SMIL canvas rasters, canvas
 patterns and ImageBitmaps that hold discarded bitmaps, glyph caches and
 parsed font tables. A WOFF2 file is decompressed (at most 64 MiB) before
-the budget check (gfx/text request in engine/TODO.md).
+the budget check (gfx/text request in engine/TODO.md). Canvas bitmaps and
+ImageBitmaps have their own per-page budget (268 M pixels, 1 GiB, shared
+with the page's workers); ImageData buffers and the intermediate layers of
+canvas filters and shadows are charged to it too (webapi/canvas.go).
 
 ## WebCodecs (media/webcodecs, webapi/webcodecs*.go; 2026-12-24)
 
@@ -1280,7 +1323,16 @@ the budget check (gfx/text request in engine/TODO.md).
   Frame sizes are bounded by `media.MaxVideoPixels` and 16384 per side;
   layouts are checked for overflow (32-bit offsets) and plane overlap
   before any copy. ImageDecoder buffers at most 256 MiB of encoded data
-  and decodes through imagecodec's limits, off the JS thread.
+  and decodes through imagecodec's limits, off the JS thread. Since
+  2026-12-24 the payload copies of script-built EncodedVideoChunk and
+  EncodedAudioChunk objects and an ImageDecoder's buffer data are
+  charged to the page's network budget (512 MiB, the one script-built
+  Blob bytes use) until they are garbage: script can build any number
+  of chunks from one reused ArrayBuffer, and past the budget the
+  constructor throws QuotaExceededError. Not charged yet (open): the
+  chunks and metadata encoders return, codec `description` buffers, and
+  ImageDecoder data read from a ReadableStream (bounded by the 256 MiB
+  cap only).
 - Lifetime: a frame script drops without close() is released when its
   object is collected, with Chromium's console warning (at most once
   every 10 s per page). Codec goroutines exist only while work is
@@ -1547,6 +1599,13 @@ resource bounds are the defence, as for the image decoders.
   the goroutine stack, which no recover catches), and content parsing
   polls the task's deadline and interrupt every 64 KiB of skipped bytes
   and every 4096 tokens that produce no operator.
+- Unfiltered inline images (`BI ... ID ... EI`) are sized from their
+  dictionary in 64-bit arithmetic, refused above 2^31 bytes and for bit
+  depths PDF does not define, and checked against the bytes left in the
+  stream (2026-12-24). A crafted size used to wrap and make the exported
+  content parser index outside the stream (a panic in callers without a
+  recover); such images are now found by their `EI` instead
+  (`pdfread/inlinesize_test.go`, a FuzzContent seed).
 - Hostile structure is never fatal: broken xref tables are rebuilt by
   scanning, damaged content streams render up to the damage, and every
   render/text extraction recovers from panics into an error.
@@ -2195,8 +2254,9 @@ of page text, 200000 triples, 2000 addresses) and fuzzed (FuzzFlowGate).
   with Chromium's console warning "MediaElementAudioSource outputs zeroes
   due to CORS access restrictions"; the check is per load, so switching
   `src` after the node exists is covered. Nothing else exposes media
-  element samples or pixels: video is not a CanvasImageSource yet,
-  there is no `HTMLMediaElement.captureStream` or VideoFrame;
+  element samples or pixels: there is no `HTMLMediaElement.captureStream`,
+  and `new VideoFrame(video)` refuses media that is not origin-clean
+  (see "WebCodecs");
   `canvas.captureStream()` refuses a tainted canvas, and MediaRecorder
   records only MediaStreams (origin-clean sources). Any new
   sample/pixel path must check `mediaProv` (Chromium: `captureStream` on
@@ -2226,20 +2286,32 @@ of page text, 200000 triples, 2000 addresses) and fuzzed (FuzzFlowGate).
   append may not bring the charge past quota + its size + 1 MiB
   (QuotaExceeded -> append error), and an append that needs more than
   2^26 frame visits/moves fails as a parse error. MediaSource object
-  URLs are capped per window (4096) and per process (M8).
+  URLs are capped per window (4096) and per process (M8). Since
+  2026-12-24 all SourceBuffers of a page also share one memory budget
+  (`media/mse/budget.go`), under a process ceiling over every page: a
+  sixteenth of physical memory per page (between 256 MiB and 1 GiB) and
+  an eighth for the process (between 384 MiB and 4 GiB; 512 MiB and
+  1 GiB when memory is unknown, 256 MiB and 384 MiB on 32-bit). Each
+  SourceBuffer charges the frames it holds plus the appends it accepted
+  and has not run yet; an append that does not fit evicts, then fails
+  with QuotaExceededError (as the spec allows). Detaching or removing a
+  SourceBuffer, and its collection, return its charge, so a page cannot
+  get around the per-SourceBuffer quotas by creating many MediaSources.
 - **Web Audio memory (M4).** AudioBuffers, decodeAudioData results and
   an OfflineAudioContext's render target are charged before allocation
   to a per-window (1 GiB) and process (3 GiB) budget, released through
   weak pointers when collected (NotSupportedError when over);
   decodeAudioData runs at most 4 jobs at once. Not yet budgeted:
-  DelayNode/ConvolverNode lines, progressive media buffers (512 MiB per
-  element) and MSE per document (see webapi/TODO.md).
+  DelayNode/ConvolverNode lines and progressive media buffers (512 MiB
+  per element) (see webapi/TODO.md); MSE has its own page and process
+  budget since 2026-12-24 (above).
 
 ## Hardware and OS video codecs (media/codec/video/hw)
 
 Video decode and encode for H.264 and HEVC go to the operating system's
 codecs. On Linux, macOS and Windows they run in the sandboxed media helper
-(below), never in the browser process (unless `BROWSER_MEDIA_HELPER=0`). The Go side treats them as an
+(below), never in the browser process (unless `BROWSER_MEDIA_HELPER=0`);
+on Android, MediaCodec runs in a separate app process (below). The Go side treats them as an
 untrusted, fallible parser of untrusted input:
 
 - **Native surface.** Windows: Media Foundation transforms (mfplat.dll,
@@ -2280,9 +2352,11 @@ untrusted, fallible parser of untrusted input:
 - **Media helper (Linux, 2026-12-24).** VA-API and V4L2 run only in the
   "media" role of `platform/helper` (`platform/mediahelper`): user, mount,
   PID, net, IPC and UTS namespaces with a tmpfs root (/usr and the loader
-  cache read-only, the DRM render nodes and non-USB V4L2 codec nodes, the
-  sysfs directories of those devices, `/etc/libva.conf`; no KMS node, no
-  camera, no home, no profile, no display), Landlock, no_new_privs, no
+  cache read-only, the DRM render nodes and the V4L2 nodes that
+  VIDIOC_QUERYCAP reports as memory-to-memory codecs, the sysfs
+  directories of those devices, `/etc/libva.conf`; no KMS node, no camera
+  or other capture node, no home, no profile, no display), Landlock,
+  no_new_privs, no
   capabilities, an empty environment (driver caches off), and seccomp
   after libva and the drivers are loaded and probed. The browser side
   (`media/codec/video/hw/remote`) registers proxies under the real backend
@@ -2298,8 +2372,13 @@ untrusted, fallible parser of untrusted input:
   the mapping, frames in the arena are wrapped zero-copy (read-only for
   the browser; the helper may still write them, which can only change
   pixels) and returned with batched release messages; channel frames are
-  copied out. Supervision: per-call deadline 2 s (open 10 s), crash or
-  hang means kill and restart with backoff (100 ms doubling to 10 s); the
+  copied out. Supervision: per-call deadline 2 s (open 10 s), enforced by
+  an independent watchdog started before queueing, locking, release
+  flushing and sending (plus transport write deadlines where supported,
+  and the same watchdog and write-deadline bounds on one-way `OpRelease`
+  and Android `OpPresent` sends). Crash, hang or backpressure stall closes
+  the transport, kills the helper and restarts with backoff (100 ms
+  doubling to 10 s); the
   stream reports `ErrLost`: VP9/AV1 fall back to the Go decoders, H.264/
   HEVC fail that sample and reopen at the next key frame; 3 losses in 2
   minutes disable hardware codecs for the session; idle helpers exit after
@@ -2310,6 +2389,17 @@ untrusted, fallible parser of untrusted input:
   driver loaded, crash/hang injection through a real helper, libvpx VP9,
   AV1 and JVT H.264 conformance through the helper (same results as
   in-process).
+- **Builds without the media helper (2026-12-24).** `-tags novaapi`
+  keeps the helper for the V4L2 codecs (no render node is exposed then).
+  Builds with `-tags nogpu` and Linux architectures other than amd64 and
+  arm64 have no helper: there the Linux backends are replaced by disabled
+  stand-ins (`platform/mediahelper/role_linux_off.go`), so no hardware
+  codec runs in the browser process; only the explicit, unsafe
+  `BROWSER_MEDIA_HELPER=0` keeps them in-process. Device admission opens
+  each non-USB `/dev/videoN` once in the helper's first stage, asks
+  VIDIOC_QUERYCAP, closes it (close-on-exec), and admits only
+  memory-to-memory nodes, so cameras and other capture devices never
+  enter the sandbox.
 - **Media helper (macOS, 2026-12-24).** VideoToolbox runs only in the
   "media" role (`platform/mediahelper/role_darwin.go`). The browser starts
   its own executable (checked unchanged) with an empty environment, a
@@ -2330,14 +2420,58 @@ untrusted, fallible parser of untrusted input:
   traverse, deny-only groups, restricting SIDs) at low and then untrusted
   integrity, started suspended inside a kill-on-close job (one process,
   memory ceiling, all UI limits); after MF starts it disables win32k,
-  dynamic code and non-Microsoft-signed images. Transport: two anonymous
+  dynamic code and non-Microsoft-signed images unless a hardware decoder
+  is in use (below). Transport: two anonymous
   pipes (length-framed, bounded messages) and one fixed-size
   pagefile-backed section; the helper verifies its handles, job and token
-  before running. COM comes from combase.dll (ole32 needs a desktop). By
-  default only the software MFTs run there; DXVA needs desktop access and
-  fewer mitigations and is opt-in (`BROWSER_MEDIA_HELPER_DXVA=1`) until
-  verified on real GPUs. No unsandboxed fallback: if the sandbox cannot be
-  built, MF is unavailable (the Go software decoders remain).
+  before running. COM comes from combase.dll (ole32 needs a desktop).
+  DXVA is on by default (owner decision 2026-12-24;
+  `BROWSER_MEDIA_HELPER_DXVA=0` turns it off): the helper gets read and
+  create-window access to the window station and desktop (D3D11 needs
+  user32), and its lock-down depends on the probe. Hardware decoder found:
+  low integrity kept, strict handle checks only (win32k, dynamic code and
+  vendor images stay allowed for the driver, as in Chromium's GPU
+  process). No hardware decoder: strict handles, then untrusted integrity,
+  win32k off, no dynamic code and Microsoft-signed only as best effort
+  (all applied on the Windows 11 VM). DXVA off: no desktop, every step
+  mandatory. A hardware open that fails falls back to the software MFT in
+  the same helper. Real-GPU DXVA is still unverified. No unsandboxed
+  fallback: if the sandbox cannot be built, MF is unavailable (the Go
+  software decoders remain).
+- **Media service (Android, 2026-12-24).** MediaCodec never runs in the
+  Go process. The Java shell starts `MediaService`, a bound service in
+  the app's own `:media` process (`android/shell`, protocol in
+  `android/PROTOCOL.md`), on request kind 9; it hands the browser a
+  connected SOCK_STREAM socket and a SharedMemory region (at most 64 MiB;
+  the Go side checks the fd types and the size before mapping), and the
+  service speaks the same remote protocol (length-framed, 64 KiB
+  messages) as a backend named "mediacodec". Frames come back as packed
+  I420 in the request's channel (no arena). This is a crash boundary, not
+  a sandbox: the process has the app's uid and SELinux domain
+  (untrusted_app), because `isolatedProcess` cannot use MediaCodec (in
+  isolated_app the media.player and hwservicemanager lookups are denied
+  and Codec2's client aborts the process, seen in logcat on API 37). The
+  codecs themselves run in Android's media codec processes (system
+  software codecs in media.swcodec, vendor ones in the vendor codec
+  service), which Android sandboxes. Residual risk: a bug exploited in
+  the `:media` process (our Java service, or codec code Android loads
+  into it) runs as the app and can read the profile (cookies, saved
+  passwords), as a bug in the browser process could. The service bounds every field,
+  never lets an exception escape its read loop (a malformed message
+  hangs up), and checks the binder caller's uid; the fault-injection
+  flag is accepted only in debuggable builds. Supervision as on Linux
+  (2 s per call, open 10 s, restart with backoff, 3 losses in 2 minutes
+  disable it for the session); a kill makes the shell kill the `:media`
+  pid (checked by its /proc cmdline) and the service exits on socket
+  EOF. Hang injection was tested on the emulator (`dumpsys activity ...
+  ombrine-media-hang`: deadline, kill, restart, disable on the third).
+  Capability snapshots are keyed to the SDK level and a probe version;
+  without one the freeze waits until the shell connection is up, before
+  any page loads. Only 8-bit 4:2:0 decode is offered; there is no
+  MediaCodec encoder yet. On the emulator, the goldfish codecs fail
+  their first input (SELinux denies the vendor codec domain access to
+  the app's memfd buffer pool); the service then marks that decoder
+  broken and the next open uses the system software decoder.
 - **Session-stable capability answers (2026-12-24).** What canPlayType,
   MediaSource.isTypeSupported, MediaCapabilities and WebCodecs report
   for the helper's codecs is fixed at start (`hw.FreezeCaps`) and does
@@ -2346,7 +2480,9 @@ untrusted, fallible parser of untrusted input:
   `hwvideo-caps.json` (written by regular profiles only; the file is
   bounded and validated like a probe reply, and a stale one is ignored
   because it is keyed to the executable and the driver environment).
-  Without a usable snapshot the start waits at most 2 s for the probe.
+  Without a usable snapshot the start waits at most 2 s for the probe
+  (on Android: keyed to the SDK level, and frozen once the shell
+  connection is up, still before any page loads).
   Codec opens still follow the live probe. If the hardware changed
   since the last run, answers can be wrong for that one session: a
   decode then fails as a media error. Sites without the hardware video
@@ -2363,6 +2499,29 @@ untrusted, fallible parser of untrusted input:
   helper must issue DRM/V4L2 ioctls) and the frames of the streams it
   decodes (one helper serves every page). Users who need to avoid it set
   `BROWSER_HWCODEC=off`.
+
+## Native bindings: addresses handed to native code (2026-12-24)
+
+Go may move goroutine stacks and, with no reference left, free memory
+whose address it has handed to native code as a plain integer. Native
+calls that received such addresses could then read or write stale
+memory. Fixed on 2026-12-24 in the Windows notifications' COM wrapper,
+Windows audio and capture format arguments, UI Automation, Media
+Foundation enumeration, the Windows helper sandbox's token and ACL
+setup, Windows printing's DEVMODE, the macOS VideoToolbox parameter
+sets and the Linux GPU helper's EGL buffers. Go memory whose address
+native code receives is now either pinned for the duration of the call
+(`runtime.Pinner`) or converted in the call expression itself through
+wrappers marked `//go:uintptrescapes`, which keeps it on the heap and
+alive until the call returns. Regression tests force stack growth and
+garbage collection around the calls (the notification and Media
+Foundation tests reproduced the old bug on Windows); the other sites
+were checked with escape analysis and `checkptr` runs.
+
+Residual: memory spans whose size native code reports (VA-API image
+sizes, VideoToolbox strides) are still trusted. Both run only in the
+sandboxed media helper, which limits what a faulty or compromised driver
+could reach.
 
 ## WebRTC, capture and permissions (engine/permissions.go, permpolicy.go, capture.go, rtc.go, tabcapture.go; ui/permission.go, capturebar.go, screenpicker.go)
 
@@ -2501,8 +2660,21 @@ the OS picker on Wayland/macOS.
 (`rtc.Prefs.BasePolicy`): without camera or microphone permission for the
 top-level origin only the default route with mDNS host names (RFC 8828
 mode 2); with it, all interfaces; "public address only" and "relay or
-proxy only" prefs; with a proxy configured, relay over the proxy only
-(D4). `Policy.Block` refuses port 0, Fetch bad ports for STUN/TURN
+proxy only" prefs; with a proxy configured (and "Send calls directly
+when a proxy is set" off, the default), relay over the proxy only (D4):
+no UDP socket and no STUN, only TURN servers over TCP or TLS. Since
+2026-12-24 those connections really go through the proxy
+(`rtc/pc/netreal.go`): every TURN/TCP and TURN/TLS connection is dialed
+through netload's dialer (the profile's DNS policy), as an HTTP CONNECT
+tunnel through the user's proxy when it applies to the TURN server (TLS
+inside the tunnel, normal certificate checks), and fails closed: a
+refused CONNECT, an unsupported proxy scheme (SOCKS) or a proxy lookup
+error fails the dial, and in proxy-only mode a dial to a server the
+proxy does not cover (`NO_PROXY`) fails too, never connecting directly
+(`TestTURNThroughProxy`, `TestTURNProxyFailsClosed`,
+`TestProxiedOnlyTURNThroughProxy`, `TestRTCNoDirectDial`). Before that
+fix, TURN over TCP/TLS connected directly despite the proxy, revealing
+the user's address to the TURN server. `Policy.Block` refuses port 0, Fetch bad ports for STUN/TURN
 servers, cloud metadata addresses, loopback destinations unless the
 document is loopback, and private-address servers named by a public
 document; host names are rechecked on the resolved address by rtc/ice.
@@ -2517,6 +2689,19 @@ caps of `rtc.DefaultLimits`).
   closes, not until the document goes away.
 - Hidden tabs that hold a live capture keep it (as in Chromium); only the
   indicator and Stop are offered.
+- Relayed connections (fixed 2026-12-24): a connection between two
+  peers through a TURN relay could stall after setup, which hit proxy
+  users hardest, since their calls always use a relay. ICE answered
+  checks on candidate pairs it refuses to form, so the two sides could
+  select different pairs; and after a rolled-back offer, candidates
+  already gathered were left out of later descriptions and never sent
+  again. ICE now drops such checks unanswered, and gathered candidates
+  go into every later local description and are sent again after a
+  rollback (`TestNoAnswerOutOfScope`, `TestRelayAnswerAfterRollback`,
+  `TestProxiedOnlyTURNThroughProxy` with the data channel open). Calls
+  through TURN relays over UDP and TCP, proxy-only mode included, were
+  tested working against Chromium. Whatever happens, a failed relay
+  never falls back to a direct connection.
 
 ## Printing and spell checking (engine/print*.go, ui/print*.go, spell, internal/ipp; security review 3 PS-1..PS-7)
 
@@ -2575,7 +2760,8 @@ caps of `rtc.DefaultLimits`).
 - Scope: the top-level document's site decides for the whole page, as
   Chromium's JavaScript content setting does: frames (third-party ones
   too), the scripts it loads from other sites, workers (a blocked
-  document gets no script realm; there are no service workers), event handler
+  document gets no script realm; service workers obey the setting too,
+  see "Profile pages and profile state"), event handler
   attributes and `javascript:` URLs. The key is `profile.SiteKey`
   (canonical host, every scheme and subdomain), so a site cannot step out
   of its block by respelling its host.
@@ -2838,8 +3024,22 @@ SAB and fine timers in one process is in docs/security-model.md.
   multipart form boundaries use Chromium's `----WebKitFormBoundary`
   format, and no other navigator property names the product. Known risk:
   some sites mishandle any extra token (twitch.tv once served its mobile
-  site for one); there is no per-site UA override yet, `netload.ChromeUA`
-  is the token-free string such an override would use.
+  site for one): the browser identities below are the way out.
+* **Browser identities** (2026-12-24; netload/uaidentity.go,
+  engine/uaidentity.go, ui/uaidentity.go): the user may present the
+  browser as Chrome, Edge, Firefox or Safari on another system, or as
+  curl or wget, globally (about:settings, Site compatibility) or per
+  top-level site (site information popup; prefs extra section
+  `uaIdentity`), or for a run (`-ua chrome-windows`). Only identifying
+  data changes (User-Agent, navigator values, client hints, Fetch
+  Metadata, Accept/Accept-Language/Accept-Encoding formats); the engine,
+  TLS, cookies, CORS, mixed content and every other check are unchanged.
+  Under Firefox, Safari and the tools, Accept-CH and Critical-CH are
+  ignored (nothing stored, no retry). The tools send no Sec-Fetch-*
+  headers, which a server's resource isolation policy then cannot use;
+  Sec-GPC is still sent when on. Identities are a user choice; the
+  default stays Automatic, and docs/privacy.md warns that a rare one is
+  a stronger fingerprint.
 * **Clear on exit** deletes cookies, IndexedDB/localStorage, the HTTP
   cache and Storage Access decisions when the profile closes, and again
   when it opens (a crash skipped the close).
@@ -3158,6 +3358,17 @@ references, GC, extended-const, multi-memory and memory64.
     VM's interrupt are not Wasm exceptions, so no `catch_all` can swallow
     an interrupt. Tail calls reuse the caller's frame, so a loop of tail
     calls stays bounded and keeps polling.
+  - Frame switches between instances (2026-12-24 fix). A tail call
+    (`return_call`, `return_call_indirect`, `return_call_ref`) to a
+    function of another instance, and an exception caught in another
+    instance, used to keep part of the caller's memory state: the
+    callee's next slow-path memory instruction could then operate on the
+    caller's memory, so one module could read or write another module's
+    linear memory in the same Store. Every frame switch (return, tail
+    call, unwinding) now installs the running instance's memory views in
+    one place, `memory.size` reads the instance's own memory, and the
+    byte view is refreshed after every `memory.grow` (`wasm/tailcall_isolation_test.go`,
+    `webapi/wasm_tailcall_isolation_test.go`).
   - GC structs and arrays are ordinary Go heap objects, never addresses
     in linear memory. Every allocation is charged to the Store and
     process budgets: large objects individually, small ones in groups of

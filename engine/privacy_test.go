@@ -230,8 +230,9 @@ document.hasStorageAccess().then(function(v){ console.log('FRAME' + location.sea
 }
 
 // The privacy settings sections: HTTPS-Only switch and its sites,
-// third-party cookie exceptions, clear on exit, Storage Access decisions
-// and the per-site data list with per-site deletion.
+// third-party cookie exceptions, clear on exit, Storage Access decisions,
+// the site data summary and the per-site data list (its sub-page) with
+// per-site deletion.
 func TestPrivacySettingsSections(t *testing.T) {
 	prof := profile.OpenInMemory()
 	ps := prof.Prefs()
@@ -247,11 +248,17 @@ func TestPrivacySettingsSections(t *testing.T) {
 	tp := newTestPage(t, false, withProfile(prof))
 	tp.load("about:settings")
 	txt := docText(tp)
-	for _, want := range []string{"Cookies and site data", "HTTPS-Only mode", "tracker.example", "1 cookie (1 kept per site)",
+	for _, want := range []string{"Cookies and site data", "HTTPS-Only mode", "See all site data", "2 sites store data, using",
 		"idp.example on app.example", "legacy.example", "Keep separate per site"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("settings page lacks %q", want)
 		}
+	}
+	if strings.Contains(txt, "1 cookie (1 kept per site)") {
+		t.Error("settings page still lists the site data")
+	}
+	if h := findHref(tp, "about:settings?page=sitedata"); h != "about:settings?page=sitedata" {
+		t.Errorf("no link to the site data page: %q", h)
 	}
 	byID := func(id string) func(*dom.Node) bool {
 		return func(n *dom.Node) bool { return n.GetAttr("id") == id }
@@ -277,7 +284,10 @@ func TestPrivacySettingsSections(t *testing.T) {
 	if ss, _ := ps.Site("sso.example"); ss.ThirdPartyCookies != profile.ToggleDefault {
 		t.Fatal("exception not removed")
 	}
-	tp.load("about:settings")
+	tp.load("about:settings?page=sitedata")
+	if txt := docText(tp); !strings.Contains(txt, "1 cookie (1 kept per site)") || !strings.Contains(txt, "news.example") {
+		t.Fatalf("site data page: %q", txt)
+	}
 	ipAct(tp, byID("data-tracker.example"), nil, "op=dataclear")
 	for _, c := range jar.All() {
 		if strings.Contains(c.Domain, "tracker") {

@@ -31,20 +31,23 @@ const maxTabs = 64
 type tabState struct {
 	page *engine.Page
 
-	grid     *textgrid.Grid
-	docKey   *dom.Document // identity of the grid's document (never dereferenced)
-	order    []int         // element indices in visual order
-	top      int           // first grid row shown
-	left     int           // first grid column shown
-	cur      int           // current element (-1: none)
-	curNode  *dom.Node     // identity of the current element across grids
-	fetching bool
-	wantGrid bool
-	fetchDue bool
-	lastGrid time.Time
-	engSeen  float64 // engine scroll offset seen at the last fetch
-	sentY    float64 // scroll offset last sent to the engine
-	scrollT  *time.Timer
+	grid        *textgrid.Grid
+	docKey      *dom.Document // identity of the grid's document (never dereferenced)
+	order       []int         // element indices in visual order
+	top         int           // first grid row shown
+	left        int           // first grid column shown
+	cur         int           // current element (-1: none)
+	curNode     *dom.Node     // identity of the current element across grids
+	wantCol     int           // desired column across consecutive vertical moves
+	hasWantCol  bool          // wantCol is active from a vertical move
+	scrollFocus bool          // current element was auto-picked by scrolling (Space keeps paging)
+	fetching    bool
+	wantGrid    bool
+	fetchDue    bool
+	lastGrid    time.Time
+	engSeen     float64 // engine scroll offset seen at the last fetch
+	sentY       float64 // scroll offset last sent to the engine
+	scrollT     *time.Timer
 
 	title, url string
 	loading    bool

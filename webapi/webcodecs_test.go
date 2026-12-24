@@ -73,7 +73,7 @@ func TestWebCodecsVideoFrameCanvas(t *testing.T) {
 		`[vf.format, vf.codedWidth, vf.timestamp].join()`, "RGBA,4,5",
 		`Array.from(octx.getImageData(1, 1, 1, 1).data).join()`, "255,0,0,255",
 		wcCatch+`(() => new VideoFrame(cv))`, "TypeError: Failed to construct 'VideoFrame': timestamp required to construct VideoFrame from this source.",
-		`vf.close(); `+wcCatch+`(() => octx.drawImage(vf, 0, 0))`, "InvalidStateError: The VideoFrame has been closed.",
+		`vf.close(); `+wcCatch+`(() => octx.drawImage(vf, 0, 0))`, "InvalidStateError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The VideoFrame has been closed.",
 	)
 	if got := await(t, e, `(async () => { const f = new VideoFrame(cv, {timestamp: 1}); const b = await createImageBitmap(f); f.close(); return b.width + 'x' + b.height; })()`); got != "4x4" {
 		t.Errorf("createImageBitmap: %s", got)

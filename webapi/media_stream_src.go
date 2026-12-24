@@ -191,7 +191,10 @@ func (w *Window) VideoFrameGen(n *dom.Node) uint64 {
 		}
 		return m.frameGen
 	}
-	if m.player == nil || m.showPoster && m.n.HasAttribute("poster") || !m.player.HasCurrentFrame() {
+	// (HasSoftwareFrame: a frame presented to a hardware video layer has
+	// no pixels; while on the layer the engine keeps a stable generation,
+	// media.go MediaState)
+	if m.player == nil || m.showPoster && m.n.HasAttribute("poster") || !m.player.HasSoftwareFrame() {
 		return 0
 	}
 	return m.frameGen
@@ -206,7 +209,7 @@ func (w *Window) VideoFrameOpaque(n *dom.Node) bool {
 	if !ok || m.w != w || w.lives()[m] != nil {
 		return false
 	}
-	return m.player != nil && !(m.showPoster && m.n.HasAttribute("poster")) && m.player.HasCurrentFrame()
+	return m.player != nil && !(m.showPoster && m.n.HasAttribute("poster")) && m.player.HasSoftwareFrame()
 }
 
 // liveHasFrame is liveVideoFrame's check that a frame may show.

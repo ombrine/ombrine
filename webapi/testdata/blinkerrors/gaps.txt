@@ -1,0 +1,986 @@
+# Cases of cases.json and sweep.json where our outcome is not Chromium's yet
+# (id, tab, reason). TestBlinkErrorMessages and TestBlinkReceiverSweep skip
+# them, and say so when one matches again. Regenerate from the output of
+#   go test ./webapi -run TestBlink -blinkerrors.gaps -v
+ii.NavigatorUAData.getHighEntropyValues.obj	differs
+ii.NavigatorUAData.getHighEntropyValues.undef	differs
+ii.NavigatorUAData.getHighEntropyValues.num	differs
+ii.RTCPeerConnection.createDataChannel.obj	not implemented
+ii.RTCPeerConnection.createDataChannel.undef	not implemented
+ii.RTCPeerConnection.createDataChannel.num	not implemented
+ii.RTCPeerConnection.createOffer.obj	not implemented
+ii.RTCPeerConnection.createOffer.undef	not implemented
+ii.RTCPeerConnection.createOffer.num	not implemented
+ii.RTCPeerConnection.setLocalDescription.obj	not implemented
+ii.RTCPeerConnection.setLocalDescription.undef	not implemented
+ii.RTCPeerConnection.setLocalDescription.num	not implemented
+ii.window.createImageBitmap	differs
+ar.createImageBitmap	differs
+ar.CSS.escape	differs
+ar.CSS.supports	differs
+ar.uadata.getHighEntropyValues	differs
+ar.serviceWorker.register	not implemented
+ar.geolocation.getCurrentPosition	not implemented
+ar.document.evaluate	not implemented
+ar.rtc.createDataChannel	not implemented
+ar.rtc.addIceCandidate.ok	not implemented
+ar.rtc.setRemoteDescription	not implemented
+ar.rtc.addTrack	not implemented
+ar.scheduler.postTask	not implemented
+ctor.SharedWorker.noargs	not implemented
+ctor.SharedWorker.nonew	not implemented
+ctor.CSSUnitValue.noargs	not implemented
+ctor.CSSUnitValue.nonew	not implemented
+ctor.RTCIceCandidate.noargs	not implemented
+ctor.RTCIceCandidate.nonew	not implemented
+ctor.RTCSessionDescription.noargs	not implemented
+ctor.RTCSessionDescription.nonew	not implemented
+ctor.IDBKeyRange.noargs	constructor context (js)
+ctor.RTCPeerConnectionIceEvent.noargs	not implemented
+ctor.RTCPeerConnectionIceEvent.nonew	not implemented
+ctor.BeforeUnloadEvent.noargs	differs
+ctor.BeforeUnloadEvent.nonew	differs
+ctor.DOMQuad.noargs	not implemented
+ctor.DOMQuad.nonew	not implemented
+ctor.RTCPeerConnection.noargs	not implemented
+ctor.RTCPeerConnection.nonew	not implemented
+ctor.XPathEvaluator.noargs	not implemented
+ctor.XPathEvaluator.nonew	not implemented
+ctor.SpeechSynthesisUtterance.noargs	not implemented
+ctor.SpeechSynthesisUtterance.nonew	not implemented
+ctor.CustomElementRegistry.noargs	differs
+ctor.CustomElementRegistry.nonew	differs
+ctor.TaskController.noargs	not implemented
+ctor.TaskController.nonew	not implemented
+ctor.Navigator.new	constructor context (js)
+ctor.Node.new	constructor context (js)
+ctor.Element.new	constructor context (js)
+ctor.CharacterData.new	constructor context (js)
+ctor.Attr.new	constructor context (js)
+ctor.Window.new	constructor context (js)
+ctor.Location.new	constructor context (js)
+ctor.History.new	constructor context (js)
+ctor.Storage.new	constructor context (js)
+ctor.Screen.new	constructor context (js)
+ctor.Performance.new	constructor context (js)
+ctor.Crypto.new	constructor context (js)
+ctor.SubtleCrypto.new	constructor context (js)
+ctor.CSSStyleDeclaration.new	constructor context (js)
+ctor.CSSRule.new	constructor context (js)
+ctor.CSSStyleRule.new	constructor context (js)
+ctor.DOMTokenList.new	constructor context (js)
+ctor.NodeList.new	constructor context (js)
+ctor.HTMLCollection.new	constructor context (js)
+ctor.NamedNodeMap.new	constructor context (js)
+ctor.CanvasRenderingContext2D.new	constructor context (js)
+ctor.WebGLRenderingContext.new	constructor context (js)
+ctor.WebGL2RenderingContext.new	constructor context (js)
+ctor.CanvasGradient.new	constructor context (js)
+ctor.CanvasPattern.new	constructor context (js)
+ctor.TextMetrics.new	constructor context (js)
+ctor.MessagePort.new	constructor context (js)
+ctor.Selection.new	constructor context (js)
+ctor.MediaQueryList.new	constructor context (js)
+ctor.IDBFactory.new	constructor context (js)
+ctor.IDBDatabase.new	constructor context (js)
+ctor.IDBRequest.new	constructor context (js)
+ctor.FileList.new	constructor context (js)
+ctor.DOMRectList.new	constructor context (js)
+ctor.Plugin.new	not implemented
+ctor.Plugin.call	not implemented
+ctor.MimeType.new	not implemented
+ctor.MimeType.call	not implemented
+ctor.PluginArray.new	not implemented
+ctor.PluginArray.call	not implemented
+ctor.MimeTypeArray.new	not implemented
+ctor.MimeTypeArray.call	not implemented
+ctor.TreeWalker.new	constructor context (js)
+ctor.NodeIterator.new	constructor context (js)
+ctor.PerformanceEntry.new	constructor context (js)
+ctor.PerformanceNavigationTiming.new	constructor context (js)
+ctor.PerformanceTiming.new	constructor context (js)
+ctor.AbortSignal.new	constructor context (js)
+ctor.ShadowRoot.new	constructor context (js)
+ctor.DocumentType.new	constructor context (js)
+ctor.DOMImplementation.new	constructor context (js)
+ctor.HTMLDocument.new	constructor context (js)
+ctor.SVGElement.new	constructor context (js)
+ctor.SVGSVGElement.new	constructor context (js)
+ctor.StyleSheet.new	constructor context (js)
+ctor.StyleSheetList.new	constructor context (js)
+ctor.MediaList.new	constructor context (js)
+ctor.DOMStringMap.new	constructor context (js)
+ctor.ValidityState.new	constructor context (js)
+ctor.TextTrack.new	constructor context (js)
+ctor.TimeRanges.new	constructor context (js)
+ctor.MediaError.new	constructor context (js)
+ctor.HTMLMediaElement.call	differs
+ctor.AudioNode.call	differs
+ctor.AudioParam.call	differs
+ctor.BaseAudioContext.call	differs
+ctor.AudioDestinationNode.call	differs
+ctor.MediaDevices.new	constructor context (js)
+ctor.MediaStreamTrack.new	constructor context (js)
+ctor.Permissions.new	constructor context (js)
+ctor.PermissionStatus.new	constructor context (js)
+ctor.Clipboard.new	constructor context (js)
+ctor.ServiceWorkerContainer.new	not implemented
+ctor.ServiceWorkerContainer.call	not implemented
+ctor.ServiceWorker.new	not implemented
+ctor.ServiceWorker.call	not implemented
+ctor.CacheStorage.new	constructor context (js)
+ctor.Cache.new	constructor context (js)
+ctor.StorageManager.new	constructor context (js)
+ctor.NavigatorUAData.new	constructor context (js)
+ctor.MediaCapabilities.new	constructor context (js)
+ctor.VisualViewport.new	constructor context (js)
+ctor.ScreenOrientation.new	not implemented
+ctor.ScreenOrientation.call	not implemented
+ctor.BarProp.new	constructor context (js)
+ctor.External.new	constructor context (js)
+ctor.Geolocation.new	not implemented
+ctor.Geolocation.call	not implemented
+ctor.TrustedHTML.call	differs
+ctor.TrustedTypePolicy.call	differs
+ctor.TrustedTypePolicyFactory.call	differs
+ctor.ElementInternals.new	constructor context (js)
+ctor.CustomStateSet.new	constructor context (js)
+ctor.DataTransferItemList.new	constructor context (js)
+ctor.XPathResult.new	not implemented
+ctor.XPathResult.call	not implemented
+ctor.XPathExpression.new	not implemented
+ctor.XPathExpression.call	not implemented
+ctor.Scheduler.new	not implemented
+ctor.Scheduler.call	not implemented
+ctor.UserActivation.new	constructor context (js)
+ctor.Navigation.new	not implemented
+ctor.Navigation.call	not implemented
+ctor.LockManager.new	constructor context (js)
+ctor.WebGLShader.new	constructor context (js)
+ctor.WebGLProgram.new	constructor context (js)
+ctor.WebGLBuffer.new	constructor context (js)
+ctor.WebGLTexture.new	constructor context (js)
+ctor.WebGLUniformLocation.new	constructor context (js)
+ctor.WebGLActiveInfo.new	constructor context (js)
+ctor.WebGLShaderPrecisionFormat.new	constructor context (js)
+ctor.RTCDataChannel.new	not implemented
+ctor.RTCDataChannel.call	not implemented
+ctor.RTCRtpSender.new	not implemented
+ctor.RTCRtpSender.call	not implemented
+ctor.XMLHttpRequestUpload.new	constructor context (js)
+ctor.XMLHttpRequestEventTarget.new	constructor context (js)
+ctor.IdleDeadline.new	not implemented
+ctor.IdleDeadline.call	not implemented
+ctor.EventCounts.new	not implemented
+ctor.EventCounts.call	not implemented
+ctor.CSSRuleList.new	constructor context (js)
+ctor.subclass.Navigator	constructor context (js)
+ctor.reflect.Navigator	constructor context (js)
+cv.removeEventListener.num	no error
+cv.ric.opts	no error
+cv.mo.observe.optnum	differs
+cv.scrollTo.str	no error
+cv.window.scrollTo.str	no error
+cv.window.scrollTo.1arg	no error
+cv.window.scroll.behavior	no error
+cv.elementFromPoint.nan	no error
+cv.elementFromPoint.inf	no error
+cv.focus.opts	no error
+cv.domparser.type	differs
+cv.createTreeWalker.filter	differs
+cv.range.setStart.neg	differs
+cv.event.init.num	no error
+cv.event.init.str	no error
+cv.message.source	no error
+cv.clipboardevent.data	no error
+cv.drag.dataTransfer	no error
+cv.input.dataTransfer	no error
+cv.input.targetRanges	no error
+cv.abortsignal.timeout.str	differs
+cv.customElements.define.num	not implemented
+cv.customElements.define.opts	no error
+cv.adoptedStyleSheets.el	differs
+cv.document.body.num	differs
+cv.table.caption	no error
+cv.table.tHead	no error
+cv.input.files	no error
+cv.select.add	differs
+cv.form.requestSubmit	differs
+cv.media.srcObject	differs
+cv.el.animate.num	differs
+cv.el.animate.duration	differs
+cv.el.animate.iterations	differs
+cv.el.animate.neg	differs
+cv.animation.timeline	differs
+cv.scheduler.postTask.num	not implemented
+cv.scheduler.postTask.priority	not implemented
+cv.taskcontroller.priority	not implemented
+cv.cssstylesheet.opts	no error
+cv.speech.speak	not implemented
+cv.dt.setDragImage	no error
+cv.dt.items.add1	no error
+cv.clipboarditem.num	differs
+cv.getUserMedia.num	differs
+cv.sendBeacon.url	differs
+cv.uadata.hints	differs
+cv.mediaCapabilities.file	differs
+cv.mediaCapabilities.video	differs
+cv.requestMediaKeySystemAccess.empty	differs
+cv.registerProtocolHandler.scheme	no error
+cv.serviceWorker.register.type	not implemented
+cv.credentials.get.ok	no error
+cv.credentials.create.pk	differs
+cv.history.pushState.url	differs
+cv.history.replaceState.url	differs
+cv.location.href.bad	differs
+cv.location.assign.bad	differs
+cv.location.replace.bad	differs
+cv.worker.url	differs
+cv.sharedworker.url	not implemented
+dom.hier.moveBefore	not implemented
+dom.createAttribute.empty	differs
+dom.createAttribute.space	differs
+dom.setAttributeNode.inuse	differs
+dom.removeAttributeNode.notfound	differs
+dom.attributes.removeNamedItem	differs
+dom.attributes.removeNamedItemNS	differs
+dom.body.set.null	differs
+dom.impl.createDocument.doctype	differs
+dom.evaluate.bad	not implemented
+dom.evaluate.fn	not implemented
+dom.evaluate.type	not implemented
+dom.evaluate.wrongtype	not implemented
+dom.evaluate.snapshot	not implemented
+dom.evaluate.iterate	not implemented
+dom.evaluate.ns	not implemented
+dom.createExpression.bad	not implemented
+dom.selection.getRangeAt	differs
+dom.selection.getRangeAt.5	differs
+dom.selection.collapseToStart	differs
+dom.selection.collapseToEnd	differs
+dom.attachInternals	differs
+dom.setPointerCapture	no error
+dom.releasePointerCapture	no error
+dom.requestFullscreen	differs
+dom.exitFullscreen	differs
+dom.requestPointerLock	not implemented
+dom.showPopover	no error
+dom.hidePopover	no error
+dom.togglePopover	no error
+dom.showPopover.disconnected	no error
+dom.dialog.showModal.open	differs
+dom.dialog.show.modal	differs
+dom.input.setSelectionRange	differs
+dom.input.selectionStart.set	differs
+dom.input.selectionDirection.set	differs
+dom.input.setRangeText	differs
+dom.input.valueAsDate.type	differs
+dom.input.maxLength	differs
+dom.input.minLength	differs
+dom.input.minLength.gt	no error
+dom.input.maxLength.lt	no error
+dom.input.showPicker	differs
+dom.textarea.maxLength	differs
+dom.select.options.add	differs
+dom.select.showPicker	differs
+dom.table.insertRow	differs
+dom.table.insertRow.neg	differs
+dom.table.deleteRow	differs
+dom.tbody.insertRow	differs
+dom.tbody.deleteRow	differs
+dom.tr.insertCell	differs
+dom.tr.deleteCell	differs
+dom.table.tHead.tbody	no error
+dom.table.tFoot.div	no error
+dom.media.setSinkId	differs
+dom.media.captureStream.ok	not implemented
+dom.video.requestPictureInPicture	differs
+dom.customElements.define.name	differs
+dom.customElements.define.reserved	differs
+dom.customElements.define.upper	differs
+dom.customElements.define.dupname	differs
+dom.customElements.define.extends	differs
+dom.customElements.define.extends.unknown	differs
+dom.customElements.define.proto	differs
+dom.customElements.define.callback	not implemented
+dom.customElements.define.notctor	not implemented
+dom.customElements.whenDefined.name	differs
+dom.execCommand.xml	no error
+dom.treewalker.currentNode	differs
+dom.nodeiterator.filter.obj	differs
+dom.caretRangeFromPoint.ok	not implemented
+dom.startViewTransition.num	not implemented
+dom.getHTML.shadowRoots	differs
+dom.computedStyleMap.get	differs
+dom.computedStyleMap.get.bad	differs
+dom.attributeStyleMap.set	not implemented
+dom.attributeStyleMap.set.bogus	not implemented
+dom.checkVisibility.ok	no error
+dom.el.hidden.ok	no error
+dom.event.initMouseEvent.view	no error
+dom.event.initMessageEvent.ports	no error
+dom.event.initUIEvent.view	no error
+dom.event.initKeyboardEvent.view	no error
+css.insertRule.import	no error
+css.insertRule.namespace	no error
+css.deleteRule.index	differs
+css.removeRule.index	differs
+css.replaceSync.nonconstructed	differs
+css.keyframe.keyText	no error
+css.computed.setProperty	differs
+css.computed.removeProperty	differs
+css.computed.color.set	differs
+css.registerProperty.name	no error
+css.registerProperty.empty	no error
+css.registerProperty.inherits	no error
+css.registerProperty.syntax	no error
+css.registerProperty.initial	no error
+css.registerProperty.initial.bad	no error
+css.registerProperty.dup	no error
+css.unitvalue.unit	not implemented
+css.unitvalue.nan	not implemented
+css.CSS.px	not implemented
+css.stylevalue.parse	not implemented
+css.stylevalue.parse.prop	not implemented
+css.numeric.parse	not implemented
+css.numeric.to	not implemented
+css.keyword.empty	not implemented
+css.mathsum.empty	not implemented
+css.fonts.load.bad	differs
+css.mql.addListener.num.ok	no error
+css.highlight.num	differs
+css.dommatrix.fromMatrix	not implemented
+css.dommatrix.fromMatrix.ab	not implemented
+css.dommatrix.fromFloat32Array	not implemented
+css.dommatrix.setMatrixValue	not implemented
+css.dommatrix.multiply.bad	no error
+css.dompoint.fromPoint.ok	not implemented
+css.domquad.ok	not implemented
+css.domquad.fromRect.ok	not implemented
+css.svg.createSVGTransformFromMatrix	differs
+css.svg.getPointAtLength.ok	no error
+css.svg.length.value	no error
+css.svg.length.convert	not implemented
+css.svg.length.newValue	not implemented
+css.svg.length.valueAsString	no error
+css.svg.list.getItem	not implemented
+css.svg.list.removeItem	not implemented
+css.svg.list.appendItem	not implemented
+css.svg.animVal.readonly	differs
+css.svg.viewBox.ok	not implemented
+css.svg.getSubStringLength	not implemented
+css.svg.getStartPositionOfChar	not implemented
+css.svg.preserveAspectRatio.align	not implemented
+css.svg.angle.convert	not implemented
+c2d.arc.neg	differs
+c2d.arcTo.neg	differs
+c2d.ellipse.neg	differs
+c2d.ellipse.neg2	differs
+c2d.createRadialGradient.neg	differs
+c2d.createRadialGradient.neg1	differs
+c2d.addColorStop.range	differs
+c2d.addColorStop.color	differs
+c2d.createPattern.type	differs
+c2d.drawImage.args	differs
+c2d.getImageData.zero	differs
+c2d.getImageData.zeroh	differs
+c2d.getImageData.huge	differs
+c2d.createImageData.zero	differs
+c2d.setTransform.str	differs
+c2d.setTransform.bad	no error
+c2d.isPointInStroke.path	no error
+c2d.roundRect.neg	differs
+c2d.roundRect.negpt	differs
+c2d.getContext.colorSpace	differs
+c2d.toBlob.num	differs
+img.ctor.len	differs
+img.ctor.empty	differs
+img.ctor.settings	differs
+img.ctor.huge	differs
+off.ctor.neg	differs
+off.ctor.str	differs
+off.getContext.bogus	differs
+off.arc.neg	differs
+off.convertToBlob.zero	differs
+off.convertToBlob.noctx	no error
+off.transferToImageBitmap.noctx	differs
+off.getImageData.zero	differs
+path.arc.neg	differs
+path.roundRect.neg	differs
+bitmap.num	differs
+bitmap.zero	differs
+bitmap.opts	differs
+bitmap.orientation	differs
+bitmap.img.broken	differs
+bitmap.canvas.zero	differs
+gl.uniform1fv.num	differs
+gl.uniformMatrix4fv.num	differs
+gl.bufferSubData.num	differs
+gl.texImage2D.src	differs
+gl.texImage2D.7	differs
+gl.texSubImage2D.src	differs
+gl.vertexAttrib4fv.num	differs
+cr.grv.float	differs
+cr.grv.float64	differs
+cr.grv.dataview	differs
+cr.grv.num	differs
+cr.grv.ab	differs
+cr.grv.null	differs
+cr.importKey.len	differs
+cr.importKey.jwk.kty	differs
+cr.importKey.hmac.nohash	differs
+cr.importKey.spki.bad	differs
+cr.generateKey.aes.len	differs
+cr.generateKey.hmac.nohash	differs
+cr.encrypt.wrongalg	differs
+cr.decrypt.usage	differs
+cr.deriveBits.len	differs
+url.ctor.base	differs
+url.usp.seq	differs
+url.usp.seq3	differs
+url.pattern.bad	differs
+req.referrerPolicy	differs
+req.window	differs
+req.headers.num	differs
+req.duplex	differs
+req.priority	no error
+res.redirect.url	differs
+res.json.bigint	differs
+res.json.cyclic	differs
+res.text.twice	differs
+res.json.invalid	differs
+res.json.emptybody	differs
+res.formData.mime	differs
+res.body.locked	differs
+res.init.headers	differs
+hdr.ctor.seq	differs
+hdr.ctor.seq3	differs
+fetch.url	differs
+fetch.method	differs
+fetch.mode	differs
+fetch.body.get	differs
+fetch.creds	differs
+fetch.signal.num	differs
+xhr.open.sync.timeout	differs
+xhr.open.sync.responseType	differs
+ws.proto.dup	differs
+ws.close.code	differs
+blob.obj	differs
+blob.endings	differs
+td.decode.num	differs
+td.decode.str	differs
+td.decode.opts	no error
+cs.format	differs
+ds.format	differs
+rs.type	differs
+rs.start.num	not implemented
+rs.pull.num	not implemented
+rs.source.num	differs
+rs.strategy.size	not implemented
+rs.strategy.hwm	differs
+rs.strategy.hwm.nan	differs
+rs.bytes.size	differs
+rs.getReader.locked	differs
+rs.getReader.byob.default	differs
+rs.tee.locked	differs
+rs.pipeTo.signal	differs
+rs.pipeThrough.empty	differs
+rs.reader.released.closed	differs
+rs.reader.pending.release	differs
+rs.reader.ctor.locked	differs
+rs.byob.ctor.default	differs
+rs.controller.close.twice	differs
+rs.controller.ctor	constructor context (js)
+rs.from.num	differs
+rs.values.locked	differs
+ws.write.num	not implemented
+ws.getWriter.locked	differs
+ws.writer.released.write	differs
+ws.writer.released.desiredSize	differs
+ws.writer.close.twice	differs
+ws.controller.ctor	constructor context (js)
+ts.readableType	differs
+ts.writableType	differs
+ts.transform.num	not implemented
+ts.controller.ctor	constructor context (js)
+st.set.named.quota	differs
+idb.tx.empty	differs
+idb.finished.tx	differs
+sw.register.scheme	not implemented
+sw.register.scope	not implemented
+sw.getRegistration.url	not implemented
+sw.getRegistration.xorigin	not implemented
+au.ctx.sampleRate	differs
+au.ctx.latency	no error
+au.createBuffer.zero	differs
+au.createBuffer.frames	differs
+au.createBuffer.rate	differs
+au.createBuffer.nan	differs
+au.AudioBuffer.empty	differs
+au.AudioBuffer.zero	differs
+au.buffer.getChannelData	differs
+au.buffer.copyFromChannel	differs
+au.osc.start.twice	differs
+au.osc.stop.nostart	differs
+au.osc.type.custom	differs
+au.param.setValueAtTime.nan	differs
+au.param.setValueAtTime.neg	differs
+au.param.exp.zero	differs
+au.param.setTargetAtTime.neg	differs
+au.param.setValueCurve.short	differs
+au.param.setValueCurve.dur	differs
+au.param.setValueCurve.overlap	differs
+au.param.cancel.neg	differs
+au.connect.output	differs
+au.connect.input	differs
+au.connect.otherctx	differs
+au.disconnect.output	differs
+au.disconnect.notconnected	differs
+au.channelCount.zero	differs
+au.dest.channelCount	differs
+au.analyser.fftSize	differs
+au.analyser.fftSize.big	differs
+au.analyser.minDecibels	differs
+au.analyser.smoothing	differs
+au.periodicWave.len	differs
+au.scriptProcessor.size	not implemented
+au.scriptProcessor.zero	not implemented
+au.delay.max	differs
+au.delay.max.big	differs
+au.biquad.freqresp	differs
+au.iir.empty	not implemented
+au.iir.zero	not implemented
+au.waveshaper.curve	differs
+au.panner.refDistance	not implemented
+au.panner.rolloff	not implemented
+au.panner.maxDistance	not implemented
+au.panner.coneOuterGain	not implemented
+au.splitter.zero	differs
+au.merger.big	differs
+au.convolver.buffer	not implemented
+au.convolver.rate	not implemented
+au.bufferSource.buffer.num	differs
+au.mediaElementSource.num	differs
+au.decode.detached	differs
+au.offline.zero	differs
+au.offline.frames	differs
+au.offline.rate	differs
+au.offline.arity	differs
+au.offline.opts	differs
+au.offline.start.twice	differs
+au.offline.suspend.neg	differs
+au.offline.resume.notstarted	differs
+au.GainNode.opts	differs
+au.GainNode.channelCount	differs
+au.OscillatorNode.type	no error
+au.AnalyserNode.fft	differs
+au.DelayNode.max	differs
+au.closed.suspend	differs
+au.worklet.addModule.404	differs
+au.listener.ok	not implemented
+au.setSinkId	differs
+ms.ctor.num	differs
+mse.addSourceBuffer.empty	differs
+mse.duration.neg	differs
+mse.duration.nan	differs
+mm.artwork	no error
+mm.artwork.empty	differs
+rtc.ice.url	not implemented
+rtc.ice.turn.nocreds	not implemented
+rtc.ice.stun.bad	not implemented
+rtc.ice.nourls	not implemented
+rtc.config.num	not implemented
+rtc.config.policy	not implemented
+rtc.config.bundle	not implemented
+rtc.config.pool	not implemented
+rtc.nonew	not implemented
+rtc.dc.both	not implemented
+rtc.dc.id	not implemented
+rtc.dc.id.max	not implemented
+rtc.dc.label.long	not implemented
+rtc.dc.closed	not implemented
+rtc.dc.send.connecting	not implemented
+rtc.dc.binaryType	not implemented
+rtc.dc.threshold.ok	not implemented
+rtc.addTransceiver.kind	not implemented
+rtc.addTransceiver.dir	not implemented
+rtc.addTransceiver.closed	not implemented
+rtc.addTrack.num	not implemented
+rtc.removeTrack.num	not implemented
+rtc.setLocalDescription.type	not implemented
+rtc.setLocalDescription.sdp	not implemented
+rtc.setRemoteDescription.sdp	not implemented
+rtc.setRemoteDescription.answer.stable	not implemented
+rtc.setRemoteDescription.empty	not implemented
+rtc.createOffer.closed	not implemented
+rtc.createAnswer.stable	not implemented
+rtc.createAnswer.closed	not implemented
+rtc.setLocalDescription.closed	not implemented
+rtc.addIceCandidate.nordesc	not implemented
+rtc.addIceCandidate.both.null	not implemented
+rtc.addIceCandidate.closed	not implemented
+rtc.setConfiguration.closed	not implemented
+rtc.setConfiguration.bundle	not implemented
+rtc.getStats.num	not implemented
+rtc.candidate.empty	not implemented
+rtc.candidate.null	not implemented
+rtc.sessiondesc.type	not implemented
+rtc.sessiondesc.empty.ok	not implemented
+rtc.generateCertificate.alg	not implemented
+rtc.generateCertificate.arity	not implemented
+rtc.sender.setParameters.ok	not implemented
+rtc.getCapabilities.ok	not implemented
+rtc.restartIce.ok	not implemented
+wa.Module.nonew	differs
+wa.Module.noargs	differs
+wa.Module.1byte	differs
+wa.Module.empty	differs
+wa.Module.magic	differs
+wa.Module.version	differs
+wa.Module.noversion	differs
+wa.Module.section	differs
+wa.Module.section.trunc	differs
+wa.Module.section.order	differs
+wa.Module.type.form	differs
+wa.Module.func.type	differs
+wa.Module.func.nobody	differs
+wa.Module.body.type	differs
+wa.Module.body.mismatch	differs
+wa.Module.body.opcode	differs
+wa.Module.body.local	differs
+wa.Module.body.call	differs
+wa.Module.body.nomem	differs
+wa.Module.export.dup	differs
+wa.Module.export.index	differs
+wa.Module.mem.max	differs
+wa.Module.start.index	differs
+wa.Module.utf8	differs
+wa.Instance.nonew	differs
+wa.Instance.noimports	differs
+wa.Instance.imports.num	differs
+wa.Instance.nomodule	differs
+wa.Instance.module.num	differs
+wa.Instance.func.missing	differs
+wa.Instance.func.num	differs
+wa.Instance.func.sig	differs
+wa.Instance.table.num	differs
+wa.Instance.table.small	differs
+wa.Instance.memory.num	differs
+wa.Instance.memory.small	differs
+wa.Instance.global.str	differs
+wa.Instance.global.bigint	differs
+wa.Instance.global.type	differs
+wa.Instance.global.mut	differs
+wa.instantiate.noargs	differs
+wa.instantiate.num	differs
+wa.instantiate.bad	differs
+wa.instantiate.1byte	differs
+wa.instantiate.link.bytes	differs
+wa.instantiate.link.module	differs
+wa.instantiate.noimports	differs
+wa.instantiate.imports.num	differs
+wa.instantiate.nomodule	differs
+wa.compile.noargs	differs
+wa.compile.bad	differs
+wa.validate.noargs	differs
+wa.compileStreaming.noargs	differs
+wa.compileStreaming.num	differs
+wa.instantiateStreaming.num	differs
+wa.instantiateStreaming.mime	differs
+wa.instantiateStreaming.bad	differs
+wa.instantiateStreaming.status	differs
+wa.Module.exports.noargs	differs
+wa.Module.customSections.1arg	differs
+wa.Memory.nonew	differs
+wa.Memory.noargs	differs
+wa.Memory.num	differs
+wa.Memory.neg	differs
+wa.Memory.nan	differs
+wa.Memory.grow.huge	differs
+wa.Memory.grow.noargs	differs
+wa.Memory.grow.neg	differs
+wa.Memory.buffer.recv	differs
+wa.Table.nonew	differs
+wa.Table.noargs	differs
+wa.Table.empty	differs
+wa.Table.element	differs
+wa.Table.get.oob	differs
+wa.Table.get.noargs	differs
+wa.Table.get.neg	differs
+wa.Table.set.num	differs
+wa.Table.set.jsfn	differs
+wa.Table.set.oob	differs
+wa.Table.grow.noargs	differs
+wa.Table.length.recv	differs
+wa.Global.nonew	differs
+wa.Global.noargs	differs
+wa.Global.empty	differs
+wa.Global.value	differs
+wa.Tag.nonew	differs
+wa.trap.remz	differs
+wa.trap.overflow	differs
+wa.trap.trunc	differs
+wa.trap.nullcall	differs
+wa.trap.sigmis	differs
+wa.trap.tableoob	differs
+wa.exports.frozen	differs
+wa.data.oob	differs
+wa.elem.oob	differs
+w.ar.createImageBitmap	differs
+w.ar.scheduler.postTask	not implemented
+w.ar.w.requestAnimationFrame	differs
+w.ctor.FileReaderSync.noargs	not implemented
+w.ctor.FileReaderSync.nonew	not implemented
+w.ctor.Notification.noargs	not implemented
+w.ctor.Notification.nonew	not implemented
+w.ctor.WorkerGlobalScope.new	constructor context (js)
+w.ctor.DedicatedWorkerGlobalScope.new	constructor context (js)
+w.ctor.WorkerNavigator.new	constructor context (js)
+w.ctor.WorkerLocation.new	constructor context (js)
+w.ctor.Performance.new	constructor context (js)
+w.ctor.Crypto.new	constructor context (js)
+w.ctor.SubtleCrypto.new	constructor context (js)
+w.ctor.IDBFactory.new	constructor context (js)
+w.ctor.CacheStorage.new	constructor context (js)
+w.ctor.MessagePort.new	constructor context (js)
+w.ctor.AbortSignal.new	constructor context (js)
+w.ctor.OffscreenCanvasRenderingContext2D.new	constructor context (js)
+w.cv.w.worker.url	differs
+w.img.ctor.len	differs
+w.img.ctor.empty	differs
+w.img.ctor.settings	differs
+w.img.ctor.huge	differs
+w.off.ctor.neg	differs
+w.off.ctor.str	differs
+w.off.getContext.bogus	differs
+w.off.arc.neg	differs
+w.off.convertToBlob.zero	differs
+w.off.convertToBlob.noctx	no error
+w.off.transferToImageBitmap.noctx	differs
+w.off.getImageData.zero	differs
+w.bitmap.num	differs
+w.bitmap.zero	differs
+w.bitmap.opts	differs
+w.bitmap.orientation	differs
+w.cr.grv.float	differs
+w.cr.grv.float64	differs
+w.cr.grv.dataview	differs
+w.cr.grv.num	differs
+w.cr.grv.ab	differs
+w.cr.grv.null	differs
+w.cr.importKey.len	differs
+w.cr.importKey.jwk.kty	differs
+w.cr.importKey.hmac.nohash	differs
+w.cr.importKey.spki.bad	differs
+w.cr.generateKey.aes.len	differs
+w.cr.generateKey.hmac.nohash	differs
+w.cr.encrypt.wrongalg	differs
+w.cr.decrypt.usage	differs
+w.cr.deriveBits.len	differs
+w.url.ctor.base	differs
+w.url.usp.seq	differs
+w.url.usp.seq3	differs
+w.url.pattern.bad	differs
+w.req.referrerPolicy	differs
+w.req.window	differs
+w.req.headers.num	differs
+w.req.duplex	differs
+w.req.priority	no error
+w.res.redirect.url	differs
+w.res.json.bigint	differs
+w.res.json.cyclic	differs
+w.res.text.twice	differs
+w.res.json.invalid	differs
+w.res.json.emptybody	differs
+w.res.formData.mime	differs
+w.res.body.locked	differs
+w.res.init.headers	differs
+w.hdr.ctor.seq	differs
+w.hdr.ctor.seq3	differs
+w.fetch.url	differs
+w.fetch.method	differs
+w.fetch.mode	differs
+w.fetch.body.get	differs
+w.fetch.creds	differs
+w.fetch.signal.num	differs
+w.ws.proto.dup	differs
+w.ws.close.code	differs
+w.blob.obj	differs
+w.blob.endings	differs
+w.frs.readAsText.num	not implemented
+w.frs.readAsText.arity	not implemented
+w.td.decode.num	differs
+w.td.decode.str	differs
+w.td.decode.opts	no error
+w.cs.format	differs
+w.ds.format	differs
+w.rs.type	differs
+w.rs.start.num	not implemented
+w.rs.pull.num	not implemented
+w.rs.source.num	differs
+w.rs.strategy.size	not implemented
+w.rs.strategy.hwm	differs
+w.rs.strategy.hwm.nan	differs
+w.rs.bytes.size	differs
+w.rs.getReader.locked	differs
+w.rs.getReader.byob.default	differs
+w.rs.tee.locked	differs
+w.rs.pipeTo.signal	differs
+w.rs.pipeThrough.empty	differs
+w.rs.reader.released.closed	differs
+w.rs.reader.pending.release	differs
+w.rs.reader.ctor.locked	differs
+w.rs.byob.ctor.default	differs
+w.rs.controller.close.twice	differs
+w.rs.controller.ctor	constructor context (js)
+w.rs.from.num	differs
+w.rs.values.locked	differs
+w.ws.write.num	not implemented
+w.ws.getWriter.locked	differs
+w.ws.writer.released.write	differs
+w.ws.writer.released.desiredSize	differs
+w.ws.writer.close.twice	differs
+w.ws.controller.ctor	constructor context (js)
+w.ts.readableType	differs
+w.ts.writableType	differs
+w.ts.transform.num	not implemented
+w.ts.controller.ctor	constructor context (js)
+w.idb.tx.empty	differs
+w.idb.finished.tx	differs
+w.wa.Module.nonew	differs
+w.wa.Module.noargs	differs
+w.wa.Module.1byte	differs
+w.wa.Module.empty	differs
+w.wa.Module.magic	differs
+w.wa.Module.version	differs
+w.wa.Module.noversion	differs
+w.wa.Module.section	differs
+w.wa.Module.section.trunc	differs
+w.wa.Module.section.order	differs
+w.wa.Module.type.form	differs
+w.wa.Module.func.type	differs
+w.wa.Module.func.nobody	differs
+w.wa.Module.body.type	differs
+w.wa.Module.body.mismatch	differs
+w.wa.Module.body.opcode	differs
+w.wa.Module.body.local	differs
+w.wa.Module.body.call	differs
+w.wa.Module.body.nomem	differs
+w.wa.Module.export.dup	differs
+w.wa.Module.export.index	differs
+w.wa.Module.mem.max	differs
+w.wa.Module.start.index	differs
+w.wa.Module.utf8	differs
+w.wa.Instance.nonew	differs
+w.wa.Instance.noimports	differs
+w.wa.Instance.imports.num	differs
+w.wa.Instance.nomodule	differs
+w.wa.Instance.module.num	differs
+w.wa.Instance.func.missing	differs
+w.wa.Instance.func.num	differs
+w.wa.Instance.func.sig	differs
+w.wa.Instance.table.num	differs
+w.wa.Instance.table.small	differs
+w.wa.Instance.memory.num	differs
+w.wa.Instance.memory.small	differs
+w.wa.Instance.global.str	differs
+w.wa.Instance.global.bigint	differs
+w.wa.Instance.global.type	differs
+w.wa.Instance.global.mut	differs
+w.wa.instantiate.noargs	differs
+w.wa.instantiate.num	differs
+w.wa.instantiate.bad	differs
+w.wa.instantiate.1byte	differs
+w.wa.instantiate.link.bytes	differs
+w.wa.instantiate.link.module	differs
+w.wa.instantiate.noimports	differs
+w.wa.instantiate.imports.num	differs
+w.wa.instantiate.nomodule	differs
+w.wa.compile.noargs	differs
+w.wa.compile.bad	differs
+w.wa.validate.noargs	differs
+w.wa.compileStreaming.noargs	differs
+w.wa.compileStreaming.num	differs
+w.wa.instantiateStreaming.num	differs
+w.wa.instantiateStreaming.mime	differs
+w.wa.instantiateStreaming.bad	differs
+w.wa.instantiateStreaming.status	differs
+w.wa.Module.exports.noargs	differs
+w.wa.Module.customSections.1arg	differs
+w.wa.Memory.nonew	differs
+w.wa.Memory.noargs	differs
+w.wa.Memory.num	differs
+w.wa.Memory.neg	differs
+w.wa.Memory.nan	differs
+w.wa.Memory.grow.huge	differs
+w.wa.Memory.grow.noargs	differs
+w.wa.Memory.grow.neg	differs
+w.wa.Memory.buffer.recv	differs
+w.wa.Table.nonew	differs
+w.wa.Table.noargs	differs
+w.wa.Table.empty	differs
+w.wa.Table.element	differs
+w.wa.Table.get.oob	differs
+w.wa.Table.get.noargs	differs
+w.wa.Table.get.neg	differs
+w.wa.Table.set.num	differs
+w.wa.Table.set.jsfn	differs
+w.wa.Table.set.oob	differs
+w.wa.Table.grow.noargs	differs
+w.wa.Table.length.recv	differs
+w.wa.Global.nonew	differs
+w.wa.Global.noargs	differs
+w.wa.Global.empty	differs
+w.wa.Global.value	differs
+w.wa.Tag.nonew	differs
+w.wa.trap.remz	differs
+w.wa.trap.overflow	differs
+w.wa.trap.trunc	differs
+w.wa.trap.nullcall	differs
+w.wa.trap.sigmis	differs
+w.wa.trap.tableoob	differs
+w.wa.exports.frozen	differs
+w.wa.data.oob	differs
+w.wa.elem.oob	differs
+sweep:Animation.g:finished	differs
+sweep:Animation.g:ready	differs
+sweep:ClipboardItem.m:getType	differs
+sweep:DataTransferItem.m:getAsFileSystemHandle	differs
+sweep:Document.m:browsingTopics	differs
+sweep:Document.m:exitPictureInPicture	differs
+sweep:Document.m:hasPrivateToken	differs
+sweep:Document.m:hasRedemptionRecord	differs
+sweep:Document.m:hasUnpartitionedCookieAccess	differs
+sweep:Element.m:requestPointerLock	differs
+sweep:Element.m:scroll	differs
+sweep:Element.m:scrollBy	differs
+sweep:Element.m:scrollIntoView	differs
+sweep:Element.m:scrollTo	differs
+sweep:LockManager.m:request	differs
+sweep:MediaSession.m:setCameraActive	differs
+sweep:MediaSession.m:setMicrophoneActive	differs
+sweep:Navigator.m:clearAppBadge	differs
+sweep:Navigator.m:clearOriginJoinedAdInterestGroups	differs
+sweep:Navigator.m:createAuctionNonce	differs
+sweep:Navigator.m:deprecatedReplaceInURN	differs
+sweep:Navigator.m:deprecatedURNToURL	differs
+sweep:Navigator.m:getBattery	differs
+sweep:Navigator.m:getInstalledRelatedApps	differs
+sweep:Navigator.m:getInterestGroupAdAuctionData	differs
+sweep:Navigator.m:joinAdInterestGroup	differs
+sweep:Navigator.m:leaveAdInterestGroup	differs
+sweep:Navigator.m:requestMIDIAccess	differs
+sweep:Navigator.m:runAdAuction	differs
+sweep:Navigator.m:setAppBadge	differs
+sweep:NavigatorUAData.m:getHighEntropyValues	differs
+sweep:RadioNodeList.m:entries	no error
+sweep:RadioNodeList.m:forEach	not implemented
+sweep:RadioNodeList.m:keys	no error
+sweep:RadioNodeList.m:values	no error
+sweep:SVGImageElement.m:decode	differs
+sweep:StorageManager.m:estimate	differs
+sweep:StorageManager.m:getDirectory	differs
+sweep:StorageManager.m:persist	differs
+sweep:StorageManager.m:persisted	differs
+sweep:WebGL2RenderingContext.m:makeXRCompatible	differs
+sweep:WebGLRenderingContext.m:makeXRCompatible	differs

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"browser/internal/gctune"
+	"browser/platform"
 )
 
 // Garbage collector boost around page loads (internal/gctune.Boost): a
@@ -18,6 +19,21 @@ var (
 	gcBoostNav  = 15 * time.Second // from the start of a navigation
 	gcBoostLoad = 5 * time.Second  // after its load event
 )
+
+// gcActiveFor is how long after an input event the collector's headroom
+// cap stays lifted (gctune.Active): collections that the cap adds must
+// not land on the frames that answer the user, and the collection that
+// brings the heap down when the cap returns should find the user
+// reading, not between two scroll gestures.
+const gcActiveFor = 10 * time.Second
+
+// gcActive tells the collector policy about user input (SendInput).
+func gcActive(ev platform.Event) {
+	switch ev.(type) {
+	case platform.MouseEvent, platform.WheelEvent, platform.KeyEvent, platform.TouchEvent, platform.CompositionEvent:
+		gctune.Active(gcActiveFor)
+	}
+}
 
 func gcBoost(loading bool) {
 	if loading {

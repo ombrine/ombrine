@@ -36,7 +36,7 @@ func TestSettingsPageSections(t *testing.T) {
 	tp := newTestPage(t, false, withProfile(prof))
 	tp.load("about:settings")
 	txt := docText(tp)
-	for _, want := range []string{"Appearance", "Privacy and security", "JavaScript", "Third-party cookies", "Global Privacy Control",
+	for _, want := range []string{"Appearance", "Smooth scrolling", "Privacy and security", "JavaScript", "Third-party cookies", "Global Privacy Control",
 		"Content blocking", "Clear browsing data", "Search engine", "On startup", "Downloads", "Site settings", "DuckDuckGo"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("settings page lacks %q", want)
@@ -79,9 +79,13 @@ func TestSettingsSectionActions(t *testing.T) {
 	if p := ps.Get(); p.StartupMode != profile.StartupRestore || p.HomePage != "https://example.com" {
 		t.Fatalf("startup = %+v", p)
 	}
-	ipAct(tp, section("appearance"), map[string]string{"theme": "dark", "zoom": "125", "forceddark": "on", "bookmarksbar": ""}, "")
-	if p := ps.Get(); p.Theme != "dark" || p.DefaultZoom != 1.25 || !p.ForcedDark || p.ShowBookmarksBar {
+	ipAct(tp, section("appearance"), map[string]string{"theme": "dark", "zoom": "125", "forceddark": "on", "bookmarksbar": "", "smoothscroll": "on"}, "")
+	if p := ps.Get(); p.Theme != "dark" || p.DefaultZoom != 1.25 || !p.ForcedDark || p.ShowBookmarksBar || !p.SmoothScroll {
 		t.Fatalf("appearance = %+v", p)
+	}
+	ipAct(tp, section("appearance"), map[string]string{"theme": "dark", "zoom": "125", "forceddark": "on", "bookmarksbar": "", "smoothscroll": ""}, "")
+	if ps.Get().SmoothScroll {
+		t.Fatal("smoothscroll not cleared")
 	}
 
 	// site settings: add, edit (per control), remove

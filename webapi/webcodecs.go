@@ -23,7 +23,10 @@ package webapi
 // (at most once per wcWarnInterval). Codec control queues are bounded
 // (wcMaxQueue messages, wcMaxQueueBytes chunk bytes); past them the codec
 // is closed with a QuotaExceededError, as Chromium does when it reclaims a
-// codec.
+// codec. The payload copies of script-built EncodedVideoChunk and
+// EncodedAudioChunk objects and of ImageDecoder buffer data are charged
+// to the page's network budget like script-built Blob bytes (chunkAlloc,
+// webcodecs_data.go): past it the constructor throws QuotaExceededError.
 
 import (
 	"math"
@@ -33,6 +36,7 @@ import (
 	"time"
 	"weak"
 
+	"browser/internal/gctune"
 	"browser/js"
 	"browser/media/webcodecs"
 )
@@ -87,7 +91,9 @@ func (b *wcBudget) charge(n int64) bool {
 		}
 		b.mu.Unlock()
 		if try == 0 {
-			runtime.GC()
+			if ran, _ := gctune.ForceGC(); !ran {
+				return false
+			}
 		}
 		// cleanups run on their own goroutine after the collection
 		time.Sleep(time.Duration(try+1) * 5 * time.Millisecond)

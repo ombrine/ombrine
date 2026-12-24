@@ -38,5 +38,6 @@ func (w *Window) ScreenChanged() {
 		return
 	}
 	w.FireEvent(w.screenTarget, "change", false, false)
+	w.orientationChanged(old, si) // screenorientation.go
 	w.PerformMicrotaskCheckpoint()
 }

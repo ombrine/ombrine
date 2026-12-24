@@ -234,6 +234,8 @@ type docState struct {
 	closeActivation  time.Time               // lastActivation consumed by a cancelable dialog cancel (dialogEscape)
 	stickyActivation bool                    // the document ever had user activation (autoplay policy, media.go)
 	stickyBeforeNav  bool                    // it replaced a same-origin document that had (activation.go carryActivation)
+	autoplay         AutoplayMode            // the page's autoplay setting, read once (top-level documents; autoplay.go)
+	autoplayKnown    bool                    // autoplay is set
 	shownAt          time.Time               // end of the first rendering step that laid it out as the top-level document (interstitial input delay, navui.go)
 	lastMedia        *dom.Node               // media element whose controls were used last (keyboard shortcuts, media.go)
 	mediaDrag        *dom.Node               // media element whose seek bar or volume slider is dragged (media_ui.go)
@@ -245,6 +247,7 @@ type docState struct {
 	lastPrintReq     time.Time               // last window.print() request (printjob.go)
 	printPrev        *printPreviewJob        // the laid-out job of the session's last preview (printjob.go)
 	ipage            *internalDoc            // action channel of a top-level internal page (internalchannel.go)
+	imedia           *internalMedia          // script-free audio controls on internal pages (internalmedia.go)
 
 	// jsoff: script-free page fix-ups (jsoff.go)
 	jsoff jsoffState
@@ -322,6 +325,8 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	base := agentContext(p) // agentapi.go: PageFromContext
 	if parent != nil {
 		base = parent.ctx
+	} else {
+		base = p.docUAContext(base, u) // uaidentity.go: the site's browser identity
 	}
 	ctx, cancel := context.WithCancel(base)
 	ctx = withDocBytes(ctx, &docBytes{}) // fetch.go: this document's own byte cap
@@ -428,6 +433,12 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		p.docs = map[uint64]*docState{}
 	}
 	p.docs[ds.gen] = ds
+	p.docsMu.Lock()
+	if p.liveDocs == nil {
+		p.liveDocs = map[uint64]*docState{}
+	}
+	p.liveDocs[ds.gen] = ds
+	p.docsMu.Unlock()
 	ds.res = style.NewResolver(doc)
 	ds.cspInstallStyleHooks() // style-src for <style> and style attributes (csp.go)
 	// ex/ch/cap/ic units from the document's fonts
@@ -613,11 +624,17 @@ func (ds *docState) unload() {
 	for _, c := range ds.childFrames() {
 		c.unload()
 	}
-	ds.p.safely("unload", func() {
-		ds.win.FireLifecycle("pagehide")
-		ds.win.FireLifecycle("unload")
-		ds.checkpoint()
-	})
+	if !ds.p.unloadExpired.Load() {
+		ds.p.safely("unload", func() {
+			ds.win.FireLifecycle("pagehide")
+			if !ds.p.unloadExpired.Load() {
+				ds.win.FireLifecycle("unload")
+			}
+			if !ds.p.unloadExpired.Load() {
+				ds.checkpoint()
+			}
+		})
+	}
 	ds.destroy()
 }
 
@@ -628,6 +645,7 @@ func (ds *docState) destroy() {
 	ds.unloaded = true
 	docGone(ds)             // livecount.go
 	ds.pdf.close()          // pdfview.go (nil-safe)
+	ds.imedia.close()       // internalmedia.go (nil-safe)
 	ds.p.captureDocGone(ds) // capture.go: end its captures and prompts
 	// storageaccess.go: withdraw its Storage Access prompt
 	ds.p.storageAccessDocGone(ds)
@@ -646,6 +664,9 @@ func (ds *docState) destroy() {
 		delete(ds.frameNavs, el)
 	}
 	delete(ds.p.docs, ds.gen)
+	ds.p.docsMu.Lock()
+	delete(ds.p.liveDocs, ds.gen)
+	ds.p.docsMu.Unlock()
 	if ds.p.focusDoc == ds {
 		ds.p.focusDoc = nil
 	}
@@ -785,7 +806,7 @@ func (ds *docState) parseStep() {
 	if ds.stream != nil {
 		ds.stream.queued = false
 	}
-	if ds.unloaded || ds.aborted || ds.parseDone {
+	if ds.unloaded || ds.aborted || ds.parseDone || ds.p.closing.Load() {
 		return
 	}
 	defer ds.flushOpenStyles() // <style> elements the chunk closed (styleblock.go)
@@ -1375,8 +1396,10 @@ func (ds *docState) viewport() layout.Viewport {
 	}
 	// a mobile viewport has overlay scrollbars, as in mobile browsers:
 	// none drawn and no space taken (viewport.go), on the viewport and
-	// on scroll containers (and in frames, above)
-	return layout.Viewport{W: float64(p.devW) / p.dpr, H: float64(p.devH) / p.dpr, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars, NoScrollbars: p.vv.on, OverlayScrollbars: p.vv.on}
+	// on scroll containers (and in frames, above). Headless / full-page
+	// capture also hides the viewport scrollbar (NoScrollbars).
+	noSB := p.vv.on || p.cfg.NoScrollbars || p.captureNoScrollbars
+	return layout.Viewport{W: float64(p.devW) / p.dpr, H: float64(p.devH) / p.dpr, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars, NoScrollbars: noSB, OverlayScrollbars: p.vv.on}
 }
 
 func (ds *docState) mediaEnv() css.MediaEnv {

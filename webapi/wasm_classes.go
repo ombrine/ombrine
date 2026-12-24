@@ -119,7 +119,7 @@ func (ws *wasmState) newModuleObject(m *wasm.Module) *js.Object {
 func (ws *wasmState) installModule() {
 	ws.module = ws.defClass("Module", 1, func(c *Call) js.Value {
 		c.Need(1)
-		b := ws.bytesArg(c, 0)
+		b := ws.nonSharedBufferSource(c, 0)
 		c.Check(ws.cspCheck("WebAssembly.Module()"))
 		m, err := wasm.Compile(b)
 		c.Check(ws.jsErr(err))
@@ -250,11 +250,22 @@ func abLen(o *js.Object) int {
 
 // resize is resize(n) on the resizable buffer: grow by whole pages.
 func (h *wasmMemoryHost) resize(n int) error {
-	cur := int(h.mem.Pages())
-	if n%wasm.PageSize != 0 || n/wasm.PageSize < cur {
+	if n < 0 || n%wasm.PageSize != 0 {
 		return h.ws.w.rt.NewError(js.RangeError, "WebAssembly.Memory buffer can only grow by whole pages")
 	}
-	if _, ok := h.mem.Grow(uint32(n/wasm.PageSize - cur)); !ok {
+	target := uint32(n / wasm.PageSize)
+	if h.mem.SharedBuffer() != nil {
+		// Atomic GrowTo avoids read-modify-write overshoot under concurrent agents.
+		if !h.mem.GrowTo(target) {
+			return h.ws.w.rt.NewError(js.RangeError, "WebAssembly.Memory buffer: maximum memory size exceeded")
+		}
+		return nil
+	}
+	cur := int(h.mem.Pages())
+	if int(target) < cur {
+		return h.ws.w.rt.NewError(js.RangeError, "WebAssembly.Memory buffer can only grow by whole pages")
+	}
+	if _, ok := h.mem.Grow(target - uint32(cur)); !ok {
 		return h.ws.w.rt.NewError(js.RangeError, "WebAssembly.Memory buffer: maximum memory size exceeded")
 	}
 	return nil
@@ -645,8 +656,16 @@ func (ws *wasmState) installException() {
 		stack := js.Undefined
 		if opts := ws.dictArg(c, 2, "ExceptionOptions"); opts != nil {
 			if c.RT.ToBoolean(ws.member(c, opts, "traceStack")) {
-				if e, err := c.RT.Construct(ws.errorCtor); err == nil && e.IsObject() {
-					if st, err := e.Object().Get(c.RT, "stack"); err == nil && st.IsString() {
+				e, err := c.RT.Construct(ws.errorCtor)
+				if js.IsInterrupted(err) {
+					c.Check(err)
+				}
+				if err == nil && e.IsObject() {
+					st, err := e.Object().Get(c.RT, "stack")
+					if js.IsInterrupted(err) {
+						c.Check(err)
+					}
+					if err == nil && st.IsString() {
 						stack = st
 					}
 				}
@@ -670,11 +689,11 @@ func (ws *wasmState) installException() {
 			c.TypeError("First argument does not match the exception tag")
 		}
 		params := th.t.Type().Params
-		if int(i) >= len(params) {
+		if uint64(i) >= uint64(len(params)) {
 			c.RangeError("Index out of range")
 		}
 		p := h.exc.Payload()
-		if int(i) >= len(p) {
+		if uint64(i) >= uint64(len(p)) {
 			c.RangeError("Index out of range")
 		}
 		v, err := ws.toJSChecked(p[i], params[i])

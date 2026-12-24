@@ -336,8 +336,8 @@ func (t *textTrack) startLoad(gen int) {
 	var blobBody []byte
 	isBlob := strings.EqualFold(u.Scheme, "blob")
 	if isBlob {
-		e := lookupBlobURL(u.String())
-		if e == nil || e.key != org.Key() {
+		e := lookupBlobURLFor(u.String(), w.blobClient()) // network_blob.go (FF-1)
+		if e == nil {
 			w.Post("media", fail)
 			return
 		}

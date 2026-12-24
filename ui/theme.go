@@ -59,6 +59,7 @@ type Theme struct {
 	ToggleOff      gfx.Solid // switch track (off)
 	ToggleDisabled gfx.Solid
 	Secure         gfx.Solid // positive status (secure connection)
+	UserCA         gfx.Solid // padlock of a site verified by a certificate authority the user added (siteinfo.go)
 	Warn           gfx.Solid // warnings, destructive actions
 	Error          gfx.Solid
 	Toast          gfx.Solid // notices over the page (fullscreen, toasts)
@@ -120,6 +121,7 @@ var (
 		ToggleOff:      rgb(189, 193, 198),
 		ToggleDisabled: rgb(220, 222, 225),
 		Secure:         rgb(24, 128, 56),
+		UserCA:         rgb(11, 87, 208),
 		Warn:           rgb(197, 34, 31),
 		Error:          rgb(197, 34, 31),
 		Toast:          rgba(32, 33, 36, 235),
@@ -169,6 +171,7 @@ var (
 		ToggleOff:      rgb(95, 99, 104),
 		ToggleDisabled: rgb(60, 64, 67),
 		Secure:         rgb(129, 201, 149),
+		UserCA:         rgb(124, 172, 248),
 		Warn:           rgb(242, 139, 130),
 		Error:          rgb(242, 139, 130),
 		Toast:          rgba(60, 64, 67, 240),
@@ -219,6 +222,7 @@ var (
 		ToggleOff:      rgb(98, 90, 112),
 		ToggleDisabled: rgb(62, 55, 76),
 		Secure:         rgb(129, 201, 149),
+		UserCA:         rgb(124, 172, 248),
 		Warn:           rgb(242, 139, 130),
 		Error:          rgb(242, 139, 130),
 		Toast:          rgba(62, 55, 76, 240),
@@ -292,6 +296,7 @@ var (
 	colToggleOff      = themeLight.ToggleOff
 	colToggleDisabled = themeLight.ToggleDisabled
 	colSecure         = themeLight.Secure
+	colUserCA         = themeLight.UserCA
 	colWarn           = themeLight.Warn
 	colError          = themeLight.Error
 	colToast          = themeLight.Toast
@@ -343,7 +348,7 @@ func useTheme(th *Theme) {
 	colPopup, colPopupLine, colPopHover, colLink = th.Popup, th.PopupLine, th.PopHover, th.Link
 	colShadow, colShadowBase, colScrim, colDialogShadow = th.Shadow, th.ShadowBase, th.Scrim, th.DialogShadow
 	colToggleOff, colToggleDisabled = th.ToggleOff, th.ToggleDisabled
-	colSecure, colWarn, colError = th.Secure, th.Warn, th.Error
+	colSecure, colWarn, colError, colUserCA = th.Secure, th.Warn, th.Error, th.UserCA
 	colToast, colToastText, colGhost = th.Toast, th.ToastText, th.Ghost
 	colPreviewBg, colPrintShadow, colPageBg = th.PreviewBg, th.PrintShadow, th.PageBg
 	colShield, colBadge, colOnBadge = th.Shield, th.Badge, th.OnBadge

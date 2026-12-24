@@ -447,35 +447,57 @@ func (p *Profile) Close() error {
 			return
 		}
 		p.clearOnExit() // privacy.go: before the containers close, it clears them too
-		var cerr error
-		if cs := p.ctrs.Load(); cs != nil {
-			cerr = cs.close()
-		}
 		p.sessionMu.Lock()
 		faviconsMu.Lock()
 		p.closed = true
 		dh := p.dlHist
+		fav := p.favicons
 		faviconsMu.Unlock()
 		p.sessionMu.Unlock()
-		if dh != nil {
-			dh.close()
-		}
-		p.net.CloseConnections() // every partition's idle and preconnected connections
 		if p.regSub != nil {
 			p.regSub() // privatelink.go
 		}
-		var bmErr error
+
+		// Close independent stores concurrently so per-store fsyncs overlap,
+		// keeping lockFile open until every write is durably on disk.
+		var tasks []func() error
+		if cs := p.ctrs.Load(); cs != nil {
+			tasks = append(tasks, cs.close)
+		}
+		if dh != nil {
+			tasks = append(tasks, func() error { dh.close(); return nil })
+		}
+		tasks = append(tasks,
+			func() error { p.net.CloseConnections(); return nil },
+			p.cookieSaver.close,
+			p.hstsSaver.close,
+			p.storage.close,
+			p.sm.close,
+			p.history.close,
+			p.prefs.close,
+			fav.close,
+		)
 		if !p.bmShared { // shared bookmarks stay the regular profile's to close
-			bmErr = p.bookmarks.close()
+			tasks = append(tasks, p.bookmarks.close)
 		}
-		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), bmErr, p.prefs.close(), p.faviconStore().close()}
 		if p.disk != nil {
-			p.disk.close()
+			tasks = append(tasks, func() error { p.disk.closeFast(); return nil })
 		}
+		errs := make([]error, len(tasks))
+		var wg sync.WaitGroup
+		wg.Add(len(tasks))
+		for i, fn := range tasks {
+			i, fn := i, fn
+			go func() {
+				defer wg.Done()
+				errs[i] = fn()
+			}()
+		}
+		wg.Wait()
 		if p.lockFile != nil {
 			errs = append(errs, p.lockFile.Close())
 		}
-		p.closeErr = errors.Join(append(errs, cerr)...)
+		p.closeErr = errors.Join(errs...)
 	})
 	return p.closeErr
 }

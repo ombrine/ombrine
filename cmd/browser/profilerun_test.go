@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"browser/platform/headless"
 	"browser/profile"
+	"browser/ui"
 )
 
 // -profile in the one-shot modes (profilerun.go): the run sees and saves
@@ -343,5 +346,134 @@ func TestSignalQuitsWindows(t *testing.T) {
 	}
 	if v, _ := ls.Get("unload"); v != "ran" {
 		t.Error("what the closing windows stored was lost")
+	}
+}
+
+// TestSignalFastShutdownManyTabs sends a real SIGTERM to a child process
+// running ui.Run with many tabs (including hanging visibilitychange/pagehide/
+// unload handlers) on an on-disk profile, and verifies fast clean exit (143)
+// with session, cookies and localStorage intact afterwards.
+func TestSignalFastShutdownManyTabs(t *testing.T) {
+	if dir := os.Getenv("BROWSER_SHUTDOWN_DIR"); dir != "" {
+		baseURL := os.Getenv("BROWSER_SHUTDOWN_URL")
+		p, err := profile.Open(profile.Options{Dir: dir, SaveDelay: time.Hour})
+		if err != nil {
+			os.Exit(3)
+		}
+		win := headless.New(800, 600)
+		stop := quitOnSignal(p)
+		go func() {
+			// Wait until ui.Run has registered runningApp and opened its first tab.
+			urls := make([]string, 0, 24)
+			for i := 1; i <= 24; i++ {
+				if i%6 == 0 {
+					urls = append(urls, fmt.Sprintf("%s/hang-%d", baseURL, i))
+				} else {
+					urls = append(urls, fmt.Sprintf("%s/tab-%d", baseURL, i))
+				}
+			}
+			for !ui.OpenExternal(urls) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			// Give tabs a moment to load and write storage/cookies.
+			time.Sleep(800 * time.Millisecond)
+			os.Stdout.Write([]byte{'.'})
+		}()
+		_ = ui.Run(ui.Config{
+			Window:    win,
+			Profile:   p,
+			Home:      baseURL + "/tab-0",
+			Width:     800,
+			Height:    530,
+			Quiet:     true,
+			Scripting: true,
+		})
+		s := stop()
+		_ = p.Close()
+		os.Exit(signalExitCode(s))
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "js" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		t.Skip("no SIGTERM to a child process here")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{
+			Name:    "sig_cookie",
+			Value:   "alive",
+			Path:    "/",
+			Expires: time.Now().Add(time.Hour),
+		})
+		w.Header().Set("Content-Type", "text/html")
+		id := strings.TrimPrefix(r.URL.Path, "/")
+		if strings.HasPrefix(id, "hang-") {
+			io.WriteString(w, fmt.Sprintf(`<title>%s</title><script>
+localStorage.setItem("k_%s", "ok");
+document.addEventListener("visibilitychange", function() { for (;;) {} });
+addEventListener("pagehide", function() { for (;;) {} });
+addEventListener("unload", function() { for (;;) {} });
+</script>`, id, id))
+			return
+		}
+		io.WriteString(w, fmt.Sprintf(`<title>%s</title><script>
+localStorage.setItem("k_%s", "ok");
+addEventListener("pagehide", function() { localStorage.setItem("bye_%s", "1"); });
+</script>`, id, id, id))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	proc, err := os.StartProcess(os.Args[0], []string{os.Args[0], "-test.run=^TestSignalFastShutdownManyTabs$"}, &os.ProcAttr{
+		Env:   append(os.Environ(), "BROWSER_SHUTDOWN_DIR="+dir, "BROWSER_SHUTDOWN_URL="+srv.URL),
+		Files: []*os.File{nil, w, os.Stderr},
+	})
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(make([]byte, 1)); err != nil {
+		proc.Kill()
+		proc.Wait()
+		t.Fatal("child did not start")
+	}
+	start := time.Now()
+	proc.Signal(syscall.SIGTERM)
+	st, err := proc.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	t.Logf("SIGTERM shutdown of 25 tabs (incl. hanging unload) took %v", elapsed)
+	if st.ExitCode() != 128+15 {
+		t.Errorf("exit status %d, want 143", st.ExitCode())
+	}
+	if elapsed > 4*time.Second {
+		t.Errorf("SIGTERM shutdown took %v (want <= 4s)", elapsed)
+	}
+	p, err := profile.Open(profile.Options{Dir: dir})
+	if err != nil {
+		t.Fatalf("reopen profile: %v", err)
+	}
+	defer p.Close()
+	sess := p.LoadSessionState()
+	if sess.Running {
+		t.Error("session still marked Running=true after SIGTERM")
+	}
+	if len(sess.Windows) == 0 || len(sess.Windows[0].Tabs) < 20 {
+		t.Errorf("saved session tabs = %d, want >= 20", func() int {
+			if len(sess.Windows) == 0 {
+				return 0
+			}
+			return len(sess.Windows[0].Tabs)
+		}())
+	}
+	if p.Cookies().Len() == 0 {
+		t.Error("persistent cookie was lost on SIGTERM")
+	}
+	if v, _ := p.LocalStorage(strings.TrimSuffix(srv.URL, "/")).Get("k_tab-0"); v != "ok" {
+		t.Errorf("localStorage k_tab-0 = %q, want ok", v)
 	}
 }

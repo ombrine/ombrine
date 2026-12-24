@@ -91,7 +91,7 @@ input[type=text],input[type=password]{font-size:14px;padding:4px 6px;width:320px
 
 var pwTemplates = htmltemplate.Must(htmltemplate.New("pw").Funcs(i18n.Funcs()).Parse(`{{define "pwhead"}}<!DOCTYPE html>
 <html lang="{{Lang}}"><head><meta charset="utf-8"><title>{{.Title}}</title><style>` + internalCSS + pwCSS + `</style></head><body>
-<header><h1>{{.Title}}</h1><nav><a href="about:passwords">{{T "internalpages_passwords.nav_passwords" "Passwords"}}</a><a href="about:passkeys">{{T "internalpages_passwords.nav_passkeys" "Passkeys"}}</a><a href="about:addresses">{{T "internalpages_passwords.nav_addresses" "Addresses"}}</a><a href="about:settings#autofill">{{T "common.settings" "Settings"}}</a><a href="about:history">{{T "internalpages.nav_history" "History"}}</a></nav></header>
+<header><h1>{{.Title}}</h1><nav aria-label="{{T "abouthelp.your_pages" "Your pages"}}"><a href="about:passwords"{{if eq .Page "passwords"}} aria-current="page"{{end}}>{{T "internalpages_passwords.nav_passwords" "Passwords"}}</a><a href="about:passkeys">{{T "internalpages_passwords.nav_passkeys" "Passkeys"}}</a><a href="about:addresses"{{if eq .Page "addresses"}} aria-current="page"{{end}}>{{T "internalpages_passwords.nav_addresses" "Addresses"}}</a><a href="about:settings#autofill">{{T "common.settings" "Settings"}}</a><a href="about:history">{{T "internalpages.nav_history" "History"}}</a></nav></header>
 <main>
 {{if .Msg}}<p class="msg">{{.Msg}}</p>{{end}}{{if .Err}}<p class="warn">{{.Err}}</p>{{end}}{{end}}
 
@@ -221,6 +221,7 @@ type addrRow struct {
 type addrField struct{ Key, Label, Value string }
 
 type pwData struct {
+	Page            string
 	Title, Msg, Err string
 	NoVault         bool
 	Private         bool
@@ -254,6 +255,7 @@ type pwData struct {
 }
 
 func renderPW(name string, d pwData) string {
+	d.Page = name
 	if c := d.ConfirmDelete; c != nil {
 		d.ConfirmText = markupHTML(i18n.T("internalpages_passwords.confirm_delete", "Delete the saved password for {user} on {site}?", "user", emph(c.Username), "site", emph(c.Origin)))
 	}

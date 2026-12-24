@@ -8,8 +8,8 @@ import (
 
 // Reader view (package reader, engine/reader.go): v shows the article of
 // the page without navigation, ads or comments, as a new history entry
-// (Left or v goes back to the page). -text -reader starts the first page
-// in it.
+// (v, Backspace or Alt+Left goes back to the page). -text -reader starts
+// the first page in it.
 
 func (a *app) toggleReader() {
 	st := a.reader
@@ -25,7 +25,7 @@ func (a *app) toggleReader() {
 	if st.Active {
 		a.setStatus(i18n.T("tui.reader.off", "page view"), false)
 	} else {
-		a.setStatus(i18n.T("tui.reader.on", "reader view (v or Left: back to the page)"), false)
+		a.setStatus(i18n.T("tui.reader.on", "reader view (v or Backspace: back to the page)"), false)
 	}
 }
 

@@ -3,13 +3,21 @@ package download
 import (
 	"strconv"
 	"time"
+
+	"browser/profile"
 )
 
-// Automatic downloads (Chromium's DownloadRequestLimiter): a page may
-// start one download without a user gesture; after that, each download
-// needs a new user activation of the page, or the user's permission to
-// "download multiple files", asked once per site and remembered for the
-// session (allow or block).
+// Automatic downloads (after Chromium's DownloadRequestLimiter, off by
+// default): a page-initiated download needs a current user activation of
+// the page (one download per activation) or the user's permission, asked
+// with a browser prompt that names the site. The answer is remembered
+// per site in the profile (sitepref.go: Settings › Site settings ›
+// Automatic downloads, Ask/Allow/Block); without a store, for the
+// session. A stored Allow lets the site download without asking, Block
+// refuses its downloads, even after a gesture. The user may restore
+// Chromium's one download per tab without a gesture (OneFreeDownload).
+// Downloads the user starts from the browser (UserInitiated) are never
+// limited.
 
 type limitDecision int
 
@@ -25,7 +33,7 @@ const (
 )
 
 type tabLimit struct {
-	freeUsed bool      // the one download allowed without a gesture
+	freeUsed bool      // the one download allowed without a gesture (OneFreeDownload)
 	lastAct  time.Time // the user activation consumed by the last download
 }
 
@@ -72,8 +80,16 @@ func tabKeyString(id int64) string {
 }
 
 // check decides for a page-initiated download of tab (whose last user
-// activation was at act) started by origin.
-func (l *limiter) check(tab any, act time.Time, origin string) limitDecision {
+// activation was at act) started by origin. stored is the site's
+// persistent decision (sitepref.go); free: a tab may start one download
+// without a gesture.
+func (l *limiter) check(tab any, act time.Time, origin string, stored profile.Toggle, free bool) limitDecision {
+	switch stored {
+	case profile.ToggleAllow:
+		return limitAllow
+	case profile.ToggleBlock:
+		return limitBlock
+	}
 	if allow, ok := l.sites[origin]; ok {
 		if allow {
 			return limitAllow
@@ -102,7 +118,7 @@ func (l *limiter) check(tab any, act time.Time, origin string) limitDecision {
 		t.lastAct = act // one download per gesture
 		t.freeUsed = true
 		return limitAllow
-	case !t.freeUsed:
+	case free && !t.freeUsed:
 		t.freeUsed = true
 		return limitAllow
 	}
@@ -124,22 +140,23 @@ func (l *limiter) addWaiter(origin string, reply func(bool)) bool {
 	return len(ws) == 0
 }
 
-// answer records the user's answer and returns the waiting replies.
-func (l *limiter) answer(origin string, allow bool) []func(bool) {
-	if l.sites == nil {
-		l.sites = map[string]bool{}
-	}
-	if _, ok := l.sites[origin]; !ok && len(l.sites) >= maxLimiterSites {
-		for k := range l.sites {
-			delete(l.sites, k)
-			break
+// answer returns the replies waiting under waitKey, recording allow for
+// origin for the session when remember is set.
+func (l *limiter) answer(waitKey, origin string, allow, remember bool) []func(bool) {
+	if remember && origin != noTabKey {
+		if l.sites == nil {
+			l.sites = map[string]bool{}
 		}
-	}
-	if origin != noTabKey {
+		if _, ok := l.sites[origin]; !ok && len(l.sites) >= maxLimiterSites {
+			for k := range l.sites {
+				delete(l.sites, k)
+				break
+			}
+		}
 		l.sites[origin] = allow
 	}
-	ws := l.waiters[origin]
-	delete(l.waiters, origin)
+	ws := l.waiters[waitKey]
+	delete(l.waiters, waitKey)
 	return ws
 }
 
@@ -151,9 +168,16 @@ func (l *limiter) forget(tab any) {
 	}
 }
 
-// SiteDecision reports the session's automatic-download decision for an
-// origin (ok=false: none).
+// SiteDecision reports the automatic-download decision for an origin:
+// the one stored in Config.Permissions, else the session's (ok=false:
+// none).
 func (m *Manager) SiteDecision(origin string) (allow, ok bool) {
+	switch AutoDownloadDecision(m.cfg.Permissions, origin) {
+	case profile.ToggleAllow:
+		return true, true
+	case profile.ToggleBlock:
+		return false, true
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	allow, ok = m.lim.sites[origin]

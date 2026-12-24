@@ -149,7 +149,7 @@ func (a *app) cellAt(g *textgrid.Grid, col, row int, leftEdge bool) vt.Cell {
 			out.FG = black
 		}
 	} else if elem >= 0 && elem < len(g.Elems) {
-		if g.Elems[elem].Kind == textgrid.ElemLink {
+		if g.Elems[elem].Kind == textgrid.ElemLink && !g.Elems[elem].Current {
 			out.FG = colLink
 		} else if g.Elems[elem].IsField() {
 			out.FG = colField
@@ -213,7 +213,7 @@ func (a *app) position() string {
 		v = i18n.T("tui.draw.pos_all", "All")
 	case a.top == 0:
 		v = i18n.T("tui.draw.pos_top", "Top")
-	case a.top+rows >= g.Rows:
+	case a.top+rows >= g.Rows-1:
 		v = i18n.T("tui.draw.pos_bot", "Bot")
 	default:
 		v = fmt.Sprintf("%d%%", a.top*100/max(1, g.Rows-rows))
@@ -423,9 +423,9 @@ func (a *app) drawPopup() {
 		o := pp.opts[k]
 		mark := "  "
 		if pp.multiple {
-			mark = "[ ]"
+			mark = "[ ] "
 			if pp.chosen[k] {
-				mark = "[x]"
+				mark = "[x] "
 			}
 		} else if o.Selected {
 			mark = "* "

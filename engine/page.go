@@ -50,6 +50,10 @@ type Config struct {
 	Width, Height int
 	// DPR is the device pixel ratio / zoom factor (default 1).
 	DPR float64
+	// DisplayScale is the display scale factor representing 100% page zoom
+	// (default DPR): used to keep the built-in PDF viewer's chrome at 100%
+	// even when the tab's page zoom differs from 100%.
+	DisplayScale float64
 	// MaxTouchPoints > 0: the window's primary input is a touch screen
 	// taking that many fingers (navigator.maxTouchPoints, the ontouch*
 	// handlers, hover: none and pointer: coarse; touch.go).
@@ -87,7 +91,8 @@ type Config struct {
 	// the event loop.
 	NoThreadedScroll bool
 	// NoSmoothScroll makes compositor wheel scrolls jump instead of
-	// animating (as prefers-reduced-motion does; compositor.go).
+	// animating, overriding the Smooth scrolling preference (as
+	// prefers-reduced-motion does; compositor.go).
 	NoSmoothScroll bool
 
 	// ForcedDark starts the page in forced dark reading mode (see
@@ -100,6 +105,10 @@ type Config struct {
 	// when layout.ScrollbarSize was zeroed for the process (oracle cases
 	// about scrollbars; layout.Viewport.ClassicScrollbars).
 	ClassicScrollbars bool
+	// NoScrollbars hides the viewport's scrollbars (no classic scrollbar
+	// gutter in layout and no viewport scrollbar painted), as in Chromium
+	// headless screenshots.
+	NoScrollbars bool
 	// MobileViewport lays the top-level document out like a mobile
 	// browser (the ui on touch screens): <meta name="viewport">, a 980
 	// CSS px layout viewport by default, pinch zoom (viewport.go).
@@ -127,12 +136,17 @@ type Config struct {
 	// region. Unlike the other callbacks it may also run on the page's
 	// compositor goroutine (threaded scrolling, compositor.go); calls
 	// never overlap, and must not call into the Page.
-	OnFrame   func(img *image.RGBA, dirty image.Rectangle)
-	OnTitle   func(title string)
-	OnURL     func(url string)
-	OnCursor  func(c platform.Cursor)
-	OnStatus  func(status string) // link URL under the pointer ("" clears)
-	OnLoading func(loading bool)
+	OnFrame func(img *image.RGBA, dirty image.Rectangle)
+	// OnVideoLayers, when set (Android), enables hardware video layers
+	// behind a transparent punch-through page surface and receives the
+	// active layers (at most MaxVideoLayers) whenever their set or device
+	// geometry changes (from the loop or compositor goroutine).
+	OnVideoLayers func(layers []VideoLayer)
+	OnTitle       func(title string)
+	OnURL         func(url string)
+	OnCursor      func(c platform.Cursor)
+	OnStatus      func(status string) // link URL under the pointer ("" clears)
+	OnLoading     func(loading bool)
 	// OnSecurity, called right before every OnURL with the same URL,
 	// reports the security state of what the address bar shows: an
 	// error page instead of the site's document (no padlock), a TLS or
@@ -227,6 +241,9 @@ type Config struct {
 	// OnPrint asks the UI to open its print dialog (window.print(), see
 	// print.go). nil: window.print() does nothing.
 	OnPrint func()
+	// OnPDFZoom reports when the top-level document enters or leaves the
+	// built-in PDF viewer, or when the viewer's zoom changes (pdfzoom.go).
+	OnPDFZoom func(zoom float64, active bool)
 	// OnFind receives find-in-page results (Page.Find, find.go).
 	OnFind func(FindResult)
 	// OnPermissionRequest asks the UI to prompt for camera, microphone or
@@ -352,6 +369,7 @@ type Page struct {
 	// (media.go)
 	audioWarned bool
 	audio       pageAudio // audible state and tab mute (media_audio.go)
+	vlayers     pageVideoLayers
 	// printDoc is the document of the open print session (BeginPrint;
 	// printjob.go), nil when none: the session stays bound to it
 	printDoc *docState
@@ -410,6 +428,16 @@ type Page struct {
 	busySince atomic.Int64
 	taskDoc   atomic.Pointer[docState]
 
+	// closing / shutdown state (any goroutine)
+	closing       atomic.Bool
+	exitClose     atomic.Bool  // closing as part of browser shutdown (skip frame pool)
+	inCloseUnload atomic.Bool  // inside closeUnload before its deadline
+	unloadExpired atomic.Bool  // closeUnload deadline expired: skip remaining handlers
+	closeDeadline atomic.Int64 // UnixNano shared deadline for closeUnload (0: default)
+	postCloseOnce sync.Once
+	docsMu        sync.Mutex // guards liveDocs (written on loop, read by signalClose)
+	liveDocs      map[uint64]*docState
+
 	// loop-goroutine state
 	cur      *docState
 	docs     map[uint64]*docState // live documents (top-level and frames) by generation
@@ -423,6 +451,12 @@ type Page struct {
 	devH     int
 	dpr      float64
 	vv       vvState // mobile viewport (viewport.go)
+	// pageDPR: the SetZoom target for normal documents; displayDPR: the
+	// 100% display scale the top-level PDF viewer is shown at; pdfz: its
+	// zoom state (pdfzoom.go)
+	pageDPR, displayDPR float64
+	pdfz                pagePDFZoom
+
 	frame    *image.RGBA
 	dirty    bool // something changed visually
 	scrolled bool // the top-level viewport scrolled (nothing else changed)
@@ -436,26 +470,27 @@ type Page struct {
 	frameDmgOK bool
 	paintSeq   uint64 // rendering steps that painted into frame
 	// viewport layer captures for the compositor (compositor.go)
-	barStrips   [3]*image.RGBA // scrollbar check strips (captureViewportLayer)
-	vlLast      vlCache
-	lastFrame   time.Time
-	sched       renderSched // rendering-step scheduling (render.go)
-	loading     bool
-	title       string
-	urlStr      string
-	cursor      platform.Cursor
-	status      string
-	frames      uint64
-	panics      int
-	busyUntil   time.Time  // last time a task ran (idle detection)
-	hidden      bool       // page not visible (tab in background): animations pause
-	dark        bool       // forced dark reading mode (dark.go)
-	rdr         pageReader // reader view (reader.go)
-	gpu         pageGPU    // GPU WebGL decisions and the slow-3D hint (gpupolicy.go, gpuhint.go)
-	hwv         pageHWV    // hardware video policy state (hwvpolicy.go)
-	prefersDark bool       // prefers-color-scheme: dark (colorscheme.go)
-	caretBrowse bool       // caret browsing (F7, caretbrowse.go)
-	mediaPrefs  MediaPrefs // accessibility media preferences (mediaprefs.go)
+	barStrips           [3]*image.RGBA // scrollbar check strips (captureViewportLayer)
+	vlLast              vlCache
+	lastFrame           time.Time
+	sched               renderSched // rendering-step scheduling (render.go)
+	loading             bool
+	title               string
+	urlStr              string
+	cursor              platform.Cursor
+	status              string
+	frames              uint64
+	panics              int
+	busyUntil           time.Time  // last time a task ran (idle detection)
+	hidden              bool       // page not visible (tab in background): animations pause
+	dark                bool       // forced dark reading mode (dark.go)
+	rdr                 pageReader // reader view (reader.go)
+	gpu                 pageGPU    // GPU WebGL decisions and the slow-3D hint (gpupolicy.go, gpuhint.go)
+	hwv                 pageHWV    // hardware video policy state (hwvpolicy.go)
+	prefersDark         bool       // prefers-color-scheme: dark (colorscheme.go)
+	captureNoScrollbars bool       // hides viewport scrollbars during full-page capture (render.go)
+	caretBrowse         bool       // caret browsing (F7, caretbrowse.go)
+	mediaPrefs          MediaPrefs // accessibility media preferences (mediaprefs.go)
 
 	// timer fairness (iterate): tasks run and time of the last timer pass
 	tasksSinceTimers int
@@ -521,6 +556,10 @@ func NewPage(cfg Config) *Page {
 	if cfg.DPR <= 0 {
 		cfg.DPR = 1
 	}
+	displayDPR := cfg.DisplayScale
+	if displayDPR <= 0 {
+		displayDPR = cfg.DPR
+	}
 	if cfg.Width <= 0 {
 		cfg.Width = 1024
 	}
@@ -569,6 +608,8 @@ func NewPage(cfg Config) *Page {
 		devW:        cfg.Width,
 		devH:        cfg.Height,
 		dpr:         cfg.DPR,
+		pageDPR:     cfg.DPR,
+		displayDPR:  displayDPR,
 		histIdx:     -1,
 		storage:     map[string]*memStorage{},
 		session:     map[string]*memStorage{},
@@ -576,7 +617,8 @@ func NewPage(cfg Config) *Page {
 	}
 	p.domBudget.SetForeground(true)
 	p.comp.p = p
-	p.comp.noSmooth.Store(cfg.MediaPrefs.ReducedMotion)
+	prefOff := cfg.Profile != nil && cfg.Profile.Prefs() != nil && !cfg.Profile.Prefs().Get().SmoothScroll
+	p.comp.initSmooth(cfg.NoSmoothScroll, cfg.MediaPrefs.ReducedMotion, prefOff)
 	p.vvInit() // viewport.go
 	go p.loop()
 	trackPage(p) // livecount.go
@@ -674,16 +716,8 @@ func (p *Page) SetZoom(dpr float64) {
 		dpr = 5
 	}
 	p.post("rendering", func() {
-		if p.vv.on {
-			p.vvSetBase(dpr) // viewport.go: the page scale multiplies it
-			return
-		}
-		p.dpr = dpr
-		p.comp.invalidate()
-		if p.cur != nil {
-			p.cur.viewportChanged()
-		}
-		p.invalidate()
+		p.pageDPR = dpr
+		p.applyEffectiveDPR() // pdfzoom.go: PDF viewer chrome stays at displayDPR
 	})
 }
 
@@ -727,6 +761,7 @@ func (p *Page) SetVisible(visible bool) {
 			// free the band pixels and frame buffers of background tabs
 			// (nothing is painted while hidden; renderStep)
 			p.dropFrameBuffers() // framemem.go
+			p.emitVideoLayers(nil)
 		}
 	})
 }
@@ -747,6 +782,7 @@ func (p *Page) SetVisible(visible bool) {
 // adds its deltas to it (one wheel event and one scroll for the sum).
 // Nothing is merged across other input, moves included.
 func (p *Page) SendInput(ev platform.Event) {
+	gcActive(ev) // gcboost.go
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
 	if p.vv.on { // viewport.go: through the visual viewport
@@ -913,31 +949,139 @@ func (p *Page) do(ctx context.Context, source string, fn func(d *Doc)) bool {
 // Close stops the event loop, cancels every fetch and timer, and waits for
 // the loop goroutine to exit. JS that is running is interrupted.
 func (p *Page) Close() {
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		<-p.done
-		return
+	p.signalClose(time.Time{}, false)
+	<-p.done
+	p.postClose()
+}
+
+// CloseContext closes the page like Close, bounding both its unload handlers
+// and the wait for the loop goroutine to exit by ctx. It reports whether the
+// page finished shutting down before ctx expired.
+func (p *Page) CloseContext(ctx context.Context) bool {
+	return ClosePages(ctx, []*Page{p})
+}
+
+// ClosePages closes pages in parallel under one overall deadline from ctx:
+// every page is signaled to stop immediately (interrupting running scripts in
+// all frames, style, layout, parsing and fetches) before waiting for any of
+// them, unload handlers share ctx's remaining time (capped by closeUnloadBudget),
+// and exit-only work such as frame-pool recycling is skipped. It reports
+// whether every page finished before ctx expired.
+func ClosePages(ctx context.Context, pages []*Page) bool {
+	var list []*Page
+	for _, p := range pages {
+		if p != nil {
+			list = append(list, p)
+		}
 	}
+	if len(list) == 0 {
+		return true
+	}
+	var deadline time.Time
+	if ctx != nil {
+		deadline, _ = ctx.Deadline()
+	}
+	// Broadcast phase: stop every page's active work before waiting on any.
+	for _, p := range list {
+		p.signalClose(deadline, true)
+	}
+	allDone := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(len(list))
+	for _, p := range list {
+		p := p
+		go func() {
+			defer wg.Done()
+			<-p.done
+			p.postClose()
+		}()
+	}
+	go func() {
+		wg.Wait()
+		close(allDone)
+	}()
+	if ctx == nil {
+		<-allDone
+		return true
+	}
+	select {
+	case <-allDone:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// signalClose marks the page closing, cancels pending navigations, interrupts
+// and cancels every live document (including child frames), and closes p.quit.
+// Safe from any goroutine and idempotent.
+func (p *Page) signalClose(deadline time.Time, exit bool) {
+	if exit {
+		p.exitClose.Store(true)
+	}
+	if !deadline.IsZero() {
+		dl := deadline.UnixNano()
+		for {
+			cur := p.closeDeadline.Load()
+			if cur != 0 && cur <= dl {
+				break
+			}
+			if p.closeDeadline.CompareAndSwap(cur, dl) {
+				break
+			}
+		}
+	}
+	p.closing.Store(true)
+
+	p.mu.Lock()
+	first := !p.closed
 	p.closed = true
 	nav := p.nav
+	if first {
+		close(p.quit)
+	}
 	p.mu.Unlock()
+
 	if nav != nil {
 		nav.cancel()
 	}
+	// Interrupt and cancel every live document (top-level, child frames,
+	// and whichever document's task is currently running).
+	var docs []*docState
+	p.docsMu.Lock()
+	if len(p.liveDocs) > 0 {
+		docs = make([]*docState, 0, len(p.liveDocs))
+		for _, ds := range p.liveDocs {
+			docs = append(docs, ds)
+		}
+	}
+	p.docsMu.Unlock()
 	if ds := p.running.Load(); ds != nil {
 		ds.interrupt("page closed")
 		ds.cancel()
 	}
-	close(p.quit)
-	<-p.done
-	p.domBudget.Close()           // membudget.go: out of the process total
-	p.audio.stop(p.cfg.OnAudible) // media_audio.go
-	p.captureClose()              // capture.go
-	p.cbClose()                   // contentblock.go: its engine-change listener
-	p.notificationsPageClosed()   // notifications.go
-	untrackGPUPage(p)             // gpupolicy.go
-	untrackHWVPage(p)             // hwvpolicy.go
+	if ds := p.taskDoc.Load(); ds != nil {
+		ds.interrupt("page closed")
+		ds.cancel()
+	}
+	for _, ds := range docs {
+		ds.interrupt("page closed")
+		ds.cancel()
+	}
+}
+
+// postClose releases page-owned resources after the event loop exits.
+func (p *Page) postClose() {
+	p.postCloseOnce.Do(func() {
+		p.domBudget.Close()           // membudget.go: out of the process total
+		p.audio.stop(p.cfg.OnAudible) // media_audio.go
+		p.emitVideoLayers(nil)        // videolayer.go
+		p.captureClose()              // capture.go
+		p.cbClose()                   // contentblock.go: its engine-change listener
+		p.notificationsPageClosed()   // notifications.go
+		untrackGPUPage(p)             // gpupolicy.go
+		untrackHWVPage(p)             // hwvpolicy.go
+	})
 }
 
 // loop is the page's event loop.
@@ -980,27 +1124,45 @@ func (p *Page) iterate(timer *time.Timer) bool {
 	// task source is picked per iteration, not drained first).
 	if p.tasksSinceTimers >= fairTimerTasks || p.tasksSinceTimers > 0 && time.Since(p.timersAt) >= fairTimerInterval {
 		if p.timerPass(time.Now()) {
+			if p.closing.Load() {
+				return true
+			}
 			p.maybeRender(false)
 			return false
 		}
 	}
 	if p.fontWork(time.Now()) { // webfonts.go: not queued behind the tasks
+		if p.closing.Load() {
+			return true
+		}
 		p.maybeRender(false)
 		return false
 	}
 	if t, ok := p.pop(); ok {
 		p.tasksSinceTimers++
 		p.runTask(t)
+		if p.closing.Load() {
+			return true
+		}
 		p.maybeRender(false)
 		return false
 	}
 	now := time.Now()
 	if p.timerPass(now) {
+		if p.closing.Load() {
+			return true
+		}
 		p.maybeRender(false)
 		return false
 	}
+	if p.closing.Load() {
+		return true
+	}
 	if p.maybeRender(false) {
 		return false
+	}
+	if p.closing.Load() {
+		return true
 	}
 	if p.idlePeriod() {
 		return false
@@ -1071,8 +1233,14 @@ func (p *Page) runTask(t task) {
 	p.safely("task "+t.source, func() {
 		t.fn()
 	})
+	if p.closing.Load() {
+		return
+	}
 	if ds != nil && !ds.unloaded {
 		p.safely("microtasks", ds.checkpoint)
+	}
+	if p.closing.Load() {
+		return
 	}
 	if cur := p.cur; cur != nil && cur != ds {
 		p.safely("microtasks", cur.checkpoint)
@@ -1091,7 +1259,13 @@ func (p *Page) timerPass(now time.Time) bool {
 	p.tasksSinceTimers = 0
 	p.timersAt = now
 	ran := p.runTimers(now)
+	if p.closing.Load() {
+		return ran
+	}
 	for _, ds := range p.allDocs() {
+		if p.closing.Load() {
+			return ran
+		}
 		ds.advanceAnimations(now)
 	}
 	return ran
@@ -1107,6 +1281,9 @@ func (p *Page) runTimers(now time.Time) bool {
 		return false // StopOutOfMemory: the error page commits first (membudget.go)
 	}
 	for _, ds := range p.allDocs() {
+		if p.closing.Load() {
+			return ran
+		}
 		if ds.unloaded {
 			continue
 		}
@@ -1118,7 +1295,7 @@ func (p *Page) runTimers(now time.Time) bool {
 		p.taskDoc.Store(ds)
 		p.safely("timers", func() { ds.win.RunDueTimers(now) })
 		p.taskDoc.Store(nil)
-		if !ds.unloaded {
+		if !ds.unloaded && !p.closing.Load() {
 			p.safely("microtasks", ds.checkpoint)
 		}
 	}

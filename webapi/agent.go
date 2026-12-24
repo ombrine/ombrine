@@ -145,3 +145,29 @@ func timerBefore(a, b *timer) bool {
 	}
 	return a.gseq < b.gseq
 }
+
+// inRealm runs f as an entry into w's realm made by script of another
+// window (the membrane, operations forwarded to another window): enter,
+// f, exit. A panic that w's runtime did not contain (it unwinds to the
+// calling window's runtime, which turns it into an exception) skips the
+// exit, so the entry depth is restored on the way out: a depth left above
+// zero would mark w busy for good and defer every microtask checkpoint of
+// the frame tree (busyFor), so that no promise of any of its windows
+// would settle again. The checkpoint the exit would have performed is
+// deferred to the next one of the frame tree (the caller is running).
+func (w *Window) inRealm(f func()) {
+	depth := w.depth
+	done := false
+	defer func() {
+		if !done {
+			w.depth = depth
+			if a := w.agent; a != nil && depth == 0 {
+				a.deferCheckpoint(w)
+			}
+		}
+	}()
+	w.enter()
+	f()
+	done = true
+	w.exit()
+}

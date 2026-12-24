@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>document.domain setter: allowed values do not throw, others throw SecurityError</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<p>text</p>
+<script>
+// sites set it to their own host (or a parent domain) in inline scripts
+T("sameHost",function(){document.domain=location.hostname;return "ok"});
+T("after",function(){return document.domain===location.hostname});
+T("otherDomain",function(){document.domain="example.com";return "ok"});
+T("empty",function(){document.domain="";return "ok"});
+T("createdDoc",function(){var d=document.implementation.createHTMLDocument("");d.domain=location.hostname;return "ok"});
+T("stillSameOrigin",function(){return document.domain+":"+location.origin.indexOf(document.domain)});
+</script>
+</body></html>

@@ -88,12 +88,13 @@ func TestClipboardInsecureContext(t *testing.T) {
 }
 
 func TestPermissionsQuery(t *testing.T) {
+	// PermissionStatus.name is Chromium's internal name ("clipboard_write"), as measured.
 	e := secureEnv(t, `<p>x</p>`)
 	e.Run(`var r = []; Promise.all(['clipboard-write', 'clipboard-read', 'geolocation', 'bogus'].map(function(n){
 		return navigator.permissions.query({name: n}).then(function(s){ return s.name + '=' + s.state + ':' + (s instanceof PermissionStatus) }, function(e){ return n + '!' + e.name })
 	})).then(function(a){ r = a })`)
 	e.RunTasks()
-	check(t, e, `r.join()`, "clipboard-write=granted:true,clipboard-read=denied:true,geolocation=denied:true,bogus!TypeError")
+	check(t, e, `r.join()`, "clipboard_write=granted:true,clipboard_read=denied:true,geolocation=denied:true,bogus!TypeError")
 }
 
 func TestNetworkInformationAndMediaError(t *testing.T) {

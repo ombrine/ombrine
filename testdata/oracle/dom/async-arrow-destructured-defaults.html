@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>async arrow functions with destructured parameters that have defaults</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={parsed:false};</script>
+</head>
+<body>
+<p>text</p>
+<script>
+// one script: a parse error anywhere would leave R.parsed false
+R.parsed = true;
+const f1 = async ({ a = 1, b = false }) => [a, b];
+const f2 = async ({ a: { c = 2 } = {} }, [d = 3], ...{ length = 0 }) => [c, d, length];
+const f3 = async ({
+  popup,
+  localnav = false,
+}) => [popup, localnav];
+f1({}).then(function (v) { R.f1 = v; });
+f2({}, []).then(function (v) { R.f2 = v; });
+f3({ popup: "p" }).then(function (v) { R.f3 = v; });
+[1].map(async ({ x = 4 } = {}) => x)[0].then(function (v) { R.inCall = v; });
+</script>
+<script>
+// still an error when no arrow follows
+try { eval("async({a = 1})"); R.callForm = "parsed"; } catch (e) { R.callForm = e.name; }
+try { eval("async({a = 1})\n=> 1"); R.newlineArrow = "parsed"; } catch (e) { R.newlineArrow = e.name; }
+</script>
+</body></html>

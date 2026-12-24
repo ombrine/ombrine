@@ -37,7 +37,7 @@ const (
 	popPad     = 6.0
 	popRadius  = 8.0
 	popMaxRows = 64
-	popMaxW    = 440.0 // a popup grows to fit its widest row up to this
+	popMaxW    = 620.0 // a popup grows to fit its widest row up to this
 )
 
 type popupKind int
@@ -46,10 +46,12 @@ const (
 	popupNone popupKind = iota
 	popupMenu
 	popupSiteInfo
-	popupShield  // content blocking (shield.go)
-	popupTheme   // light/dark menu (themebutton.go)
-	popupToolbar // show/hide toolbar buttons (toolbar_custom.go)
-	popupJS      // JavaScript trust tiers (jstier.go)
+	popupShield     // content blocking (shield.go)
+	popupTheme      // light/dark menu (themebutton.go)
+	popupToolbar    // show/hide toolbar buttons (toolbar_custom.go)
+	popupJS         // JavaScript trust tiers (jstier.go)
+	popupUAIdentity // browser identity for a site (uaidentity.go)
+	popupAutoplay   // autoplay setting of a site (autoplay.go)
 )
 
 type itemKind int
@@ -105,11 +107,12 @@ func (it popItem) focusable() bool {
 
 // popupState is the open popup (Browser.pop).
 type popupState struct {
-	kind  popupKind
-	hover int // row under the pointer (-1: none)
-	focus int // keyboard focus row (-1: none)
-	sub   int // zoom row: 0 = −, 1 = reset, 2 = +; hovered/focused part
-	press int // row pressed (-1: none)
+	kind   popupKind
+	hover  int     // row under the pointer (-1: none)
+	focus  int     // keyboard focus row (-1: none)
+	sub    int     // zoom row: 0 = −, 1 = reset, 2 = +; hovered/focused part
+	press  int     // row pressed (-1: none)
+	scroll float64 // vertical scroll offset when the popup exceeds the window height
 	// eatUp: the button press that closed the popup; its release is
 	// swallowed too
 	eatUp bool
@@ -178,6 +181,10 @@ func (b *Browser) popupItems() []popItem {
 		return b.toolbarCustomItems() // toolbar_custom.go
 	case popupJS:
 		return b.jsTierItems() // jstier.go
+	case popupUAIdentity:
+		return b.uaIDItems() // uaidentity.go
+	case popupAutoplay:
+		return b.autoplayItems() // autoplay.go
 	}
 	return nil
 }
@@ -317,7 +324,7 @@ func (b *Browser) menuButtonRect() geom.Rect { return b.toolbarItemRect(tbMenu) 
 // than English), at most popMaxW.
 func (b *Browser) popupWidth(items []popItem) float64 {
 	w := menuW
-	if b.pop.kind == popupSiteInfo || b.pop.kind == popupShield || b.pop.kind == popupJS {
+	if b.pop.kind == popupSiteInfo || b.pop.kind == popupShield || b.pop.kind == popupJS || b.pop.kind == popupUAIdentity || b.pop.kind == popupAutoplay {
 		w = siteInfoW
 	}
 	p := b.painter(nil)
@@ -361,13 +368,20 @@ func (b *Browser) popupRect(items []popItem) (geom.Rect, []geom.Rect) {
 		return b.phonePopupRect(items) // phone_layout.go: bottom sheet
 	}
 	w := math.Min(b.popupWidth(items), b.uiW()-8)
-	h := popPad * 2
+	contentH := 0.0
 	for _, it := range items {
-		h += it.height()
+		contentH += it.height()
 	}
+	top := chromeH - 3
+	h := contentH + popPad*2
+	if avail := b.uiH() - top - 4; avail >= popItemH+popPad*2 && h > avail {
+		h = avail
+	}
+	maxScroll := math.Max(0, contentH-(h-popPad*2))
+	b.pop.scroll = clampF(b.pop.scroll, 0, maxScroll)
 	var x float64
 	switch b.pop.kind {
-	case popupSiteInfo:
+	case popupSiteInfo, popupUAIdentity, popupAutoplay:
 		x = b.addressRect().Min.X
 	case popupShield:
 		x = b.toolbarAnchor("shield").Max.X - w // the menu button while the shield is not shown
@@ -381,14 +395,54 @@ func (b *Browser) popupRect(items []popItem) (geom.Rect, []geom.Rect) {
 		x = b.menuButtonRect().Max.X - w
 	}
 	x = math.Max(4, math.Min(x, b.uiW()-w-4))
-	r := geom.RectXYWH(x, chromeH-3, w, h)
+	r := geom.RectXYWH(x, top, w, h)
 	rows := make([]geom.Rect, len(items))
-	y := r.Min.Y + popPad
+	y := r.Min.Y + popPad - b.pop.scroll
 	for i, it := range items {
 		rows[i] = geom.RectXYWH(r.Min.X, y, w, it.height())
 		y += it.height()
 	}
 	return r, rows
+}
+
+// popupEnsureVisible scrolls an overflowing popup so row i stays inside it.
+func (b *Browser) popupEnsureVisible(items []popItem, i int) {
+	if i < 0 || i >= len(items) || b.phoneLayout() {
+		return
+	}
+	r, rows := b.popupRect(items)
+	top, bot := r.Min.Y+popPad, r.Max.Y-popPad
+	if rows[i].Min.Y < top {
+		b.pop.scroll -= top - rows[i].Min.Y
+	} else if rows[i].Max.Y > bot {
+		b.pop.scroll += rows[i].Max.Y - bot
+	}
+	_, _ = b.popupRect(items) // clamp scroll
+}
+
+// popupWheel scrolls an overflowing desktop popup under the pointer.
+func (b *Browser) popupWheel(e platform.WheelEvent) {
+	if !b.popupOpen() || b.phoneLayout() {
+		return
+	}
+	items := b.popupItems()
+	r, _ := b.popupRect(items)
+	pt := geom.Pt(float64(e.X)/b.scale, float64(e.Y)/b.scale)
+	if !r.Contains(pt) {
+		return
+	}
+	step := e.DY
+	if e.DeltaMode == platform.DeltaLine {
+		step *= popItemH
+	} else if step != 0 && math.Abs(step) < popItemH {
+		step = math.Copysign(popItemH*2, step)
+	}
+	before := b.pop.scroll
+	b.pop.scroll += step
+	_, _ = b.popupRect(items) // clamp scroll
+	if b.pop.scroll != before {
+		b.pop.dirty = true
+	}
 }
 
 // zoomParts returns the −, percentage and + hit rectangles of a zoom row.
@@ -401,11 +455,7 @@ func zoomParts(row geom.Rect) [3]geom.Rect {
 }
 
 func (b *Browser) zoomPercent() int {
-	t := b.cur()
-	if t == nil || b.cfg.DPR <= 0 {
-		return 100
-	}
-	return int(math.Round(t.zoom / b.cfg.DPR * 100))
+	return b.tabZoomPercent(b.cur())
 }
 
 func (b *Browser) nextFocus(from, dir int) int {
@@ -488,13 +538,17 @@ func (b *Browser) popupKey(e platform.KeyEvent) bool {
 			p.focus = b.nextFocus(p.focus, 1)
 		}
 		p.sub = 1
+		b.popupEnsureVisible(items, p.focus)
 	case "ArrowUp":
 		p.focus = b.nextFocus(p.focus, -1)
 		p.sub = 1
+		b.popupEnsureVisible(items, p.focus)
 	case "Home":
 		p.focus = b.nextFocus(-1, 1)
+		b.popupEnsureVisible(items, p.focus)
 	case "End":
 		p.focus = b.nextFocus(len(items), -1)
+		b.popupEnsureVisible(items, p.focus)
 	case "ArrowLeft", "ArrowRight":
 		if p.focus >= 0 && p.focus < len(items) && items[p.focus].kind == itemZoom {
 			if e.Key == "ArrowLeft" {
@@ -544,7 +598,8 @@ func (b *Browser) popupMouse(e platform.MouseEvent) bool {
 	r, rows := b.popupRect(items)
 	p := &b.pop
 	hit, sub := -1, 1
-	if r.Contains(pt) {
+	clip := r.Inset(popPad, 0, popPad, 0)
+	if clip.Contains(pt) {
 		for i, rr := range rows {
 			if rr.Contains(pt) && items[i].focusable() {
 				hit = i
@@ -645,10 +700,27 @@ func (b *Browser) paintPopup(dirty image.Rectangle) image.Rectangle {
 	}
 	p.round(r, popRadius, colPopup)
 	p.strokeRound(r.Inset(0.5, 0.5, 0.5, 0.5), popRadius, 1, colPopupLine)
+	clip := r.Inset(popPad-1, 1, popPad-1, 1)
+	p.c.Save()
+	p.c.ClipRect(clip)
+	contentH := 0.0
 	for i, it := range items {
+		contentH += it.height()
 		row := rows[i]
+		if row.Max.Y <= clip.Min.Y || row.Min.Y >= clip.Max.Y {
+			continue
+		}
 		hl := it.focusable() && (i == b.pop.hover || i == b.pop.focus)
 		b.paintPopItem(p, it, row, hl, i)
+	}
+	p.c.Restore()
+	if !b.phoneLayout() {
+		innerH := r.H() - popPad*2
+		if contentH > innerH+0.5 && innerH > 16 {
+			th := math.Max(24, innerH*innerH/contentH)
+			ty := r.Min.Y + popPad + (innerH-th)*b.pop.scroll/(contentH-innerH)
+			p.round(geom.RectXYWH(r.Max.X-5, ty, 3, th), 1.5, colIconOff)
+		}
 	}
 	return drawn
 }
@@ -661,6 +733,9 @@ func (b *Browser) paintPopItem(p *painter, it popItem, row geom.Rect, hl bool, i
 	case itemAction, itemLink, itemRadio:
 		if hl {
 			p.rect(row, colPopHover)
+		}
+		if i == b.pop.focus && it.focusable() {
+			p.strokeRound(row.Inset(2, 1, 2, 1), 4, 2, colFocus)
 		}
 		if it.kind == itemRadio && it.on {
 			cx, cy := row.Max.X-24, row.Min.Y+row.H()/2
@@ -724,6 +799,8 @@ func (b *Browser) paintPopItem(p *painter, it popItem, row geom.Rect, hl bool, i
 		switch it.icon {
 		case siteSecure:
 			col = colSecure
+		case siteSecureUserCA:
+			col = colUserCA
 		case siteInsecure:
 			col = colWarn
 		}

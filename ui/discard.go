@@ -62,12 +62,11 @@ const (
 	audibleProtect   = time.Minute
 )
 
-// discardCheckEvery is how often the memory saver looks at the tabs;
-// discardAfterOverride (tests) replaces the pref when > 0.
+// discardCheckEvery is how often the memory saver looks at the tabs
+// (tabStrip.checkEvery and discardAfter override it and the pref in tests).
 var (
-	discardCheckEvery    = 15 * time.Second
-	discardAfterOverride time.Duration
-	memPressure          = processMemoryPressure
+	discardCheckEvery = 15 * time.Second
+	memPressure       = processMemoryPressure
 )
 
 type memSaverPrefs struct {
@@ -82,8 +81,8 @@ func (b *Browser) memSaverPrefs() memSaverPrefs {
 		p = b.prof.Prefs().Get()
 	}
 	ms := memSaverPrefs{on: p.MemorySaver, after: time.Duration(p.MemorySaverMinutes) * time.Minute, keepPinned: p.MemorySaverKeepPinned}
-	if discardAfterOverride > 0 {
-		ms.after = discardAfterOverride
+	if b.tx.discardAfter > 0 {
+		ms.after = b.tx.discardAfter
 	}
 	return ms
 }
@@ -117,7 +116,11 @@ func (b *Browser) discardable(t *tab, ms memSaverPrefs) bool {
 // tickMemorySaver discards idle background tabs (UI ticker).
 func (b *Browser) tickMemorySaver() {
 	now := time.Now()
-	if now.Sub(b.tx.lastCheck) < discardCheckEvery {
+	every := discardCheckEvery
+	if b.tx.checkEvery > 0 {
+		every = b.tx.checkEvery
+	}
+	if now.Sub(b.tx.lastCheck) < every {
 		return
 	}
 	b.tx.lastCheck = now
@@ -203,7 +206,7 @@ func (b *Browser) discardTab(t *tab) bool {
 // hidden document with no callbacks, so code that addresses every tab's
 // page keeps working.
 func (b *Browser) placeholderPage(t *tab) *engine.Page {
-	p := engine.NewPage(engine.Config{Width: 16, Height: 16, DPR: t.zoom, Loader: b.tabLoader(t), Profile: b.tabProfile(t), Fonts: b.fonts})
+	p := engine.NewPage(engine.Config{Width: 16, Height: 16, DPR: t.zoom, DisplayScale: b.cfg.DPR, Loader: b.tabLoader(t), Profile: b.tabProfile(t), Fonts: b.fonts})
 	p.SetVisible(false)
 	return p
 }
@@ -394,7 +397,8 @@ func init() {
 		ID: "performance", Title: "Performance", TitleMsg: i18n.M("settings.section.performance", "Performance"), Order: 450, // i18n:ignore: Title (TitleMsg is shown)
 		Render: func(c *engine.SettingsContext) htmltemplate.HTML {
 			var sb strings.Builder
-			_ = perfTemplate.Execute(&sb, map[string]any{"C": c, "P": c.Prefs.Get(), "Mins": memSaverChoices(c.Prefs.Get().MemorySaverMinutes)})
+			_ = perfTemplate.Execute(&sb, map[string]any{"C": c, "P": c.Prefs.Get(), "Mins": memSaverChoices(c.Prefs.Get().MemorySaverMinutes),
+				"BF": engine.BFCacheSettingsRow(c)}) // engine/settings_bfcache.go
 			return htmltemplate.HTML(sb.String())
 		},
 		Action: func(c *engine.SettingsContext, f url.Values) string {
@@ -405,6 +409,9 @@ func init() {
 					p.MemorySaverMinutes = m
 				}
 			})
+			if err == nil {
+				err = engine.BFCacheSettingsSave(c, f)
+			}
 			if err != nil {
 				return i18n.T("settings.performance.save_failed", "Settings could not be saved: {error}", "error", err.Error())
 			}
@@ -440,4 +447,5 @@ var perfTemplate = htmltemplate.Must(htmltemplate.New("perf").Funcs(i18n.Funcs()
 <div class="opt"><span class="lab">{{T "settings.performance.memsaver" "Memory Saver"}}<div class="desc">{{T "settings.performance.memsaver_desc" "Frees memory from tabs you have not used for a while. They reload when you go back to them; tabs playing audio or with text typed into a form are kept."}}</div></span><input type="checkbox" name="memsaver"{{if .P.MemorySaver}} checked{{end}}></div>
 <div class="opt"><span class="lab">{{T "settings.performance.discard_after" "Discard tabs not used for"}}</span><select name="minutes">{{range .Mins}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
 <div class="opt"><span class="lab">{{T "settings.performance.keep_pinned" "Keep pinned tabs active"}}</span><input type="checkbox" name="keeppinned"{{if .P.MemorySaverKeepPinned}} checked{{end}}></div>
+{{.BF}}
 </form>`))

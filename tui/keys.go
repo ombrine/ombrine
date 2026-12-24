@@ -123,12 +123,18 @@ func (a *app) normalKey(ev vt.Event) {
 	case vt.KeyEnter:
 		a.activate()
 	case vt.KeyRight:
-		if e := a.elem(a.cur); e != nil && a.visible(a.cur) {
-			a.activate()
-		} else {
+		if ev.Mod&vt.ModAlt != 0 {
 			a.forward()
+		} else {
+			a.moveHoriz(1)
 		}
-	case vt.KeyLeft, vt.KeyBackspace:
+	case vt.KeyLeft:
+		if ev.Mod&vt.ModAlt != 0 {
+			a.back()
+		} else {
+			a.moveHoriz(-1)
+		}
+	case vt.KeyBackspace:
 		a.back()
 	case vt.KeyPgDn:
 		a.scrollBy(rows - 1)
@@ -144,7 +150,9 @@ func (a *app) normalKey(ev vt.Event) {
 		a.firstVisible(-1)
 	case vt.KeyEscape:
 		a.status = ""
+		a.search.active = false
 		a.search.matches = nil
+		a.search.idx = -1
 	case vt.KeyF1:
 		a.mode = modeHelp
 	case vt.KeyRune:
@@ -168,9 +176,11 @@ func (a *app) runeKey(r rune) {
 	case 'I':
 		a.toggleImages() // images.go
 	case ' ':
-		if e := a.elem(a.cur); r == ' ' && e != nil && (e.Kind == textgrid.ElemCheckbox || e.Kind == textgrid.ElemRadio) && a.visible(a.cur) {
-			a.activate()
-			return
+		if !a.scrollFocus {
+			if e := a.elem(a.cur); r == ' ' && e != nil && (e.Kind == textgrid.ElemCheckbox || e.Kind == textgrid.ElemRadio) && a.visible(a.cur) {
+				a.activate()
+				return
+			}
 		}
 		a.scrollBy(rows - 1)
 	case '-':

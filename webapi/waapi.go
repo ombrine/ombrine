@@ -117,7 +117,7 @@ return {
     const out = [];
     for (const x of {[it]() { return m.call(o); }}) {
       if (out.length >= max) break;
-      out.push(x);
+      out[out.length] = x;
     }
     return out;
   },

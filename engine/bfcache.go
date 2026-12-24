@@ -28,7 +28,9 @@ package engine
 // more than bfMaxEntries entries per page, more than bfProcBudget bytes in
 // the process (bfBytes: JS heap and code, decoded images and fonts, DOM,
 // style and layout; the JS heaps are measured before an entry is evicted
-// for that: bfMeasure), bfTimeout after it was frozen (phones: three
+// for that: bfMeasure; the user's setting and recent memory pressure
+// lower both bounds, and the setting can turn the cache off: bfLimits,
+// bfbudget.go), bfTimeout after it was frozen (phones: three
 // entries and three minutes, mobilemem.go), process memory pressure
 // (the live heap near the soft limit, or the system's report:
 // TrimMemory),
@@ -65,7 +67,8 @@ var (
 	bfMaxEntries  = 6
 	bfTimeout     = 10 * time.Minute
 	bfMaxDeferred = 4096 // tasks queued for a frozen document before it is evicted
-	// bfProcBudget is scaled to physical memory at init (bfbudget.go)
+	// bfProcBudget is scaled to physical memory at init; what is enforced
+	// is bfLimits (bfbudget.go: the user's setting, memory pressure)
 	bfProcBudget = pick64(1<<30, 192<<20)
 	// an entry over the byte budget is measured (JS heap reachability walk,
 	// off the event loop) bfMeasureWait after that is found, before it is
@@ -283,8 +286,9 @@ func (p *Page) bfStore(old *docState, req navRequest) bool {
 		return false // the entry is reused: the document cannot come back
 	}
 	var reasons []string
-	if !bfEnabled {
+	if !bfEnabled || !p.bfLimits().on {
 		reasons = []string{"masked"}
+		p.bfFlush("masked") // (turned off since its entries were made)
 	} else {
 		reasons = p.bfBlockers(old, e)
 	}
@@ -402,17 +406,24 @@ func (a *memAcct) held() int64 {
 }
 
 // bfEnforce applies the entry count, memory budgets and memory pressure,
-// evicting the oldest entries first, and (re)arms the expiry timer.
+// evicting the oldest entries first, and (re)arms the expiry timer. An
+// entry over the byte budget by itself gets no exception: once measured
+// it is evicted like the others (after the older ones).
 func (p *Page) bfEnforce() {
+	lim := p.bfLimits() // bfbudget.go
+	if !lim.on {
+		p.bfFlush("masked") // the user turned the cache off
+		return
+	}
 	if bfMemPressure() {
 		p.bfFlush("cache-limit")
 		return
 	}
 	for len(p.bf.entries) > 0 {
-		if len(p.bf.entries) <= bfMaxEntries && bfProcBytes.Load() <= bfProcBudget {
+		if len(p.bf.entries) <= lim.entries && bfProcBytes.Load() <= lim.bytes {
 			break
 		}
-		if len(p.bf.entries) <= bfMaxEntries && slices.ContainsFunc(p.bf.entries, func(be *bfEntry) bool { return !be.measured }) {
+		if len(p.bf.entries) <= lim.entries && slices.ContainsFunc(p.bf.entries, func(be *bfEntry) bool { return !be.measured }) {
 			// over the byte budget by the estimates: measure first
 			if !p.bf.measuring {
 				p.bfMeasureLater(0)

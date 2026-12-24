@@ -11,8 +11,8 @@ import (
 
 // The "Language" section of about:settings (Appearance): the language of
 // Ombrine's own interface (internal/i18n): Automatic (the OS's UI
-// language) or one of i18n.Languages by its native name; the machine
-// translated ones (all but English, French and Spanish) say so. Saved in the profile's
+// language) or one of i18n.Languages by its native name followed by its
+// English name ("Français (French)"). Saved in the profile's
 // i18n.PrefKey section; cmd/browser applies it at start. Changing it
 // switches the language at once (the chrome repaints, internal pages
 // rebuild); text built earlier (open dialogs, some menus) follows after a
@@ -21,7 +21,7 @@ import (
 
 var langSettingsT = htmltemplate.Must(htmltemplate.New("lang").Funcs(i18n.Funcs()).Parse(`
 {{define "s-language"}}<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
-<div class="opt"><span class="lab">{{T "settings.lang.label" "Language of Ombrine"}}<div class="desc">{{T "settings.lang.desc" "Menus, settings and messages. Web pages keep their own language."}} {{T "settings.lang.machine_note" "Languages marked as machine translated have not been reviewed by a native speaker yet."}}</div></span><select name="uilang" aria-label="{{T "settings.lang.label" "Language of Ombrine"}}">
+<div class="opt"><span class="lab">{{T "settings.lang.label" "Language of Ombrine"}}<div class="desc">{{T "settings.lang.desc" "Menus, settings and messages. Web pages keep their own language."}}</div></span><select name="uilang" aria-label="{{T "settings.lang.label" "Language of Ombrine"}}">
 <option value="auto"{{if eq .Setting "auto"}} selected{{end}}>{{T "settings.lang.auto" "Automatic ({lang})" "lang" .AutoName}}</option>
 {{range .Langs}}<option value="{{.V}}" lang="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>
 {{end}}</select></div>
@@ -39,9 +39,10 @@ func renderLanguageSettings(c *SettingsContext) htmltemplate.HTML {
 	}
 	var opts []langOpt
 	for _, l := range i18n.Languages {
+		// The name in the language itself, then in English: "Français (French)".
 		name := l.NativeName()
-		if l.MachineTranslated() {
-			name = i18n.T("settings.lang.option_machine", "{lang} (machine translated)", "lang", name)
+		if en := l.EnglishName(); en != "" && en != name {
+			name += " (" + en + ")"
 		}
 		opts = append(opts, langOpt{V: string(l), L: name, Sel: setting == string(l)})
 	}

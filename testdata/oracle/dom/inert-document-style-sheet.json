@@ -1,0 +1,36 @@
+{
+  "title": "style.sheet in documents without a browsing context (createHTMLDocument, DOMParser)",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.createHTMLDocument"
+    },
+    {
+      "js": "R.detachedNull"
+    },
+    {
+      "js": "R.textParsed"
+    },
+    {
+      "js": "R.sameObject"
+    },
+    {
+      "js": "R.newTextNewSheet"
+    },
+    {
+      "js": "R.domParser"
+    },
+    {
+      "js": "R.wrongType"
+    },
+    {
+      "js": "R.linkNull"
+    },
+    {
+      "js": "R.noEffectOnPage"
+    },
+    {
+      "js": "R.deleteRule"
+    }
+  ]
+}

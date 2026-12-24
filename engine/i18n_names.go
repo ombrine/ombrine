@@ -54,6 +54,8 @@ func ContentListName(id string) string {
 		return i18n.T("i18n_names.list_user", "My filters")
 	case "peterlowe":
 		return i18n.T("i18n_names.list_peterlowe", "Peter Lowe's ad and tracking server list")
+	case contentblock.QuickFixesID:
+		return i18n.T("i18n_names.list_ublock_quick_fixes", "uBlock filters – Quick fixes")
 	case "ublock-privacy":
 		return i18n.T("i18n_names.list_ublock_privacy", "uBlock filters – Privacy")
 	case "easylist-cookie":

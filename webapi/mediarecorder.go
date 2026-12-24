@@ -76,13 +76,18 @@ type recSession struct {
 	r          *recorder.Recorder
 	format     recorder.Format
 	firstWrite bool
-	stopping   bool
-	finished   bool
-	errName    string
-	errMsg     string
-	firstAt    time.Time
-	sliceAt    time.Time
-	deferred   []func()
+	// muxed: the page loop has handled the recorder's first data event.
+	// Bytes the recorder muxes in parallel reach the page only through
+	// such a task (as in Chromium), so requestData() in the task that
+	// called start() gets an empty Blob, whatever the scheduling.
+	muxed    bool
+	stopping bool
+	finished bool
+	errName  string
+	errMsg   string
+	firstAt  time.Time
+	sliceAt  time.Time
+	deferred []func()
 }
 
 // installMediaRecorder defines MediaRecorder and BlobEvent (after
@@ -167,7 +172,11 @@ func (w *Window) installMediaRecorder() {
 		m := h(c)
 		m.checkActive(c, "requestData")
 		s := m.cur
-		m.writeData(s, s.r.Take(), true, "", "")
+		var data []byte
+		if s.muxed {
+			data = s.r.Take()
+		}
+		m.writeData(s, data, true, "", "")
 		return js.Undefined
 	})
 	mr.Handlers("start", "stop", "dataavailable", "pause", "resume", "error")
@@ -395,10 +404,12 @@ func (m *mediaRecorderObj) handle(s *recSession, ev recorder.Event) {
 	}
 	switch ev.Kind {
 	case recorder.EventFirstData:
+		s.muxed = true
 		if !s.firstWrite {
 			m.writeData(s, nil, false, "", "")
 		}
 	case recorder.EventData:
+		s.muxed = true
 		if !s.stopping {
 			m.writeData(s, s.r.Take(), true, "", "")
 		}

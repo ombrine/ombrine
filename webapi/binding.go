@@ -18,6 +18,15 @@ package webapi
 // TypeError("Illegal invocation") is thrown. A null/undefined `this` is
 // replaced by the global object (WebIDL), so window methods work when
 // called bare.
+//
+// Exception messages follow Blink's (bindings/core/v8/exception_messages.cc):
+// what a binding throws through its Call gets the context of the call in
+// front, "Failed to execute 'appendChild' on 'Node': ", "Failed to
+// construct 'Worker': ", "Failed to read the 'x' property from 'Y': " or
+// "Failed to set the 'x' property on 'Y': " (errContext). A failed
+// receiver check is the bare "Illegal invocation", except in a
+// promise-returning operation or attribute, which rejects its promise
+// with the context in front.
 
 import (
 	"errors"
@@ -40,8 +49,44 @@ type Call struct {
 	RT   *js.Runtime
 	This js.Value
 	Args []js.Value
-	Name string // "Interface.member", for error messages
+	Name string // "Interface.member" ("Interface" in a constructor), for error messages
+	// kind says what Name is (operation, attribute getter or setter,
+	// constructor) and promise that the call returns a promise type: both
+	// shape the context of exception messages (errContext).
+	kind    callKind
+	promise bool
+	// member is the context of the dictionary member being converted
+	// ("Failed to read the 'm' property from 'D': "), see enterMember.
+	member string
 }
+
+// enterMember starts the conversion of the member of that name of the
+// dictionary dict: a TypeError of the conversion then names the member as
+// Blink does, "Failed to read the 'member' property from 'dict': ...".
+// The caller sets c.member back to the result when the member is
+// converted (members of nested dictionaries nest).
+func (c *Call) enterMember(dict, member string) (old string) {
+	old = c.member
+	c.member = old + "Failed to read the '" + member + "' property from '" + dict + "': "
+	return old
+}
+
+// RequiredMember throws the TypeError of a required dictionary member
+// that is missing.
+func (c *Call) RequiredMember(dict, member string) {
+	c.member += "Failed to read the '" + member + "' property from '" + dict + "': "
+	c.TypeError("Required member is undefined.")
+}
+
+// callKind is the kind of member a Call runs.
+type callKind uint8
+
+const (
+	kindOp     callKind = iota // operation (the default; also a plain function)
+	kindGetter                 // attribute getter
+	kindSetter                 // attribute setter
+	kindCtor                   // constructor
+)
 
 // Fn is a native function body.
 type Fn func(c *Call) js.Value
@@ -67,34 +112,119 @@ type Class struct {
 	// unscopables is the prototype's @@unscopables object (Unscopable).
 	unscopables *js.Object
 	// pristine keeps the member functions as defined (before page script
-	// can replace them) for the interfaces a Window implements: another
-	// realm's operation called with this Window as `this` runs them
-	// (forwardWindow).
+	// can replace them): for the interfaces a Window implements every
+	// member (keepPristine), for other interfaces eager members and lazy
+	// members another realm has forwarded a call to (pristineFuncs).
+	// Another realm's operation called with this realm's object as `this`
+	// runs them (forwardWindow, forwardForeign).
 	pristine map[string]pristineMember
 }
 
 // pristineMember is a member's operation (fn) or accessor (get, set). A
-// member defined lazily keeps its record instead: funcs creates private
-// function objects from it when a forwarded call first needs them.
+// member defined lazily keeps its record instead: pristineFuncs creates
+// private function objects from it when a forwarded call first needs them.
 type pristineMember struct {
 	fn, get, set *js.Object
 	lazy         *lazyMember
 }
 
 // pristineFuncs returns cl's pristine member with its function objects
-// created.
+// created. A member missing from cl.pristine is looked up among the
+// window's lazy member records (lazyArena) and cl's [LegacyUnforgeable]
+// members, neither of which page script can replace, and kept in
+// cl.pristine once resolved.
 func (cl *Class) pristineFuncs(member string) (pristineMember, bool) {
 	m, ok := cl.pristine[member]
-	if ok && m.lazy != nil {
+	if !ok && !cl.keepsAllPristine() {
+		if lm := cl.W.findLazyMember(cl, member); lm != nil {
+			m, ok = pristineMember{lazy: lm}, true
+		}
+	}
+	if !ok {
+		for i := len(cl.unforgeable) - 1; i >= 0; i-- {
+			u := &cl.unforgeable[i]
+			if u.name == member {
+				if u.get != nil {
+					return pristineMember{get: u.get, set: u.set}, true
+				}
+				return pristineMember{fn: u.value.Object()}, true
+			}
+		}
+		return m, false
+	}
+	if m.lazy != nil {
 		f, s := m.lazy.ResolveLazy()
 		if m.lazy.kind == lazyAttr {
 			m = pristineMember{get: f, set: s}
 		} else {
 			m = pristineMember{fn: f}
 		}
+		if cl.pristine == nil {
+			cl.pristine = make(map[string]pristineMember)
+		}
 		cl.pristine[member] = m
 	}
 	return m, ok
+}
+
+// keepsAllPristine reports whether cl.pristine records every member of
+// cl (keepPristine): the interfaces a Window implements, whose members
+// forwardWindow uses.
+func (cl *Class) keepsAllPristine() bool { return cl.Name == "Window" || cl.Name == "EventTarget" }
+
+// pristineCall returns the pristine function that runs member of cl
+// (setter selects an attribute's setter) and the arguments to pass it.
+// fn is nil with ok true for the setter of a readonly attribute, and with
+// ok false when cl has no pristine record of member.
+func (cl *Class) pristineCall(member string, setter bool, args []js.Value) (fn *js.Object, _ []js.Value, ok bool) {
+	pm, ok := cl.pristineFuncs(member)
+	fn = pm.fn
+	switch {
+	case !ok:
+	case setter:
+		fn = pm.set
+		if len(args) > 1 {
+			args = args[:1]
+		}
+	case fn == nil:
+		fn = pm.get
+		args = nil
+	}
+	return fn, args, ok
+}
+
+// lazyArenaBlock is the number of lazyMember records per block of a
+// window's lazyArena (48-byte records: a 6 KiB size class).
+const lazyArenaBlock = 128
+
+// newLazyMember allocates a lazyMember record in w's lazyArena. The arena
+// keeps every record: it is the pristine definition of the interface
+// members, which forwarded calls from other realms use (pristineFuncs)
+// after page script replaced or deleted the property. Allocating records
+// in blocks costs no more memory than allocating them one by one.
+func (w *Window) newLazyMember() *lazyMember {
+	n := len(w.lazyArena)
+	if n == 0 || len(w.lazyArena[n-1]) == cap(w.lazyArena[n-1]) {
+		w.lazyArena = append(w.lazyArena, make([]lazyMember, 0, lazyArenaBlock))
+		n++
+	}
+	b := &w.lazyArena[n-1]
+	*b = (*b)[:len(*b)+1] // within capacity: records never move
+	return &(*b)[len(*b)-1]
+}
+
+// findLazyMember returns the last lazy member record named member that
+// cl defined (a later definition replaces an earlier one), or nil.
+func (w *Window) findLazyMember(cl *Class, member string) *lazyMember {
+	for i := len(w.lazyArena) - 1; i >= 0; i-- {
+		b := w.lazyArena[i]
+		for j := len(b) - 1; j >= 0; j-- {
+			if m := &b[j]; m.cl == cl && m.name == member {
+				return m
+			}
+		}
+	}
+	return nil
 }
 
 // lazyMember is a regular operation or attribute of an interface whose
@@ -130,7 +260,7 @@ func (m *lazyMember) ResolveLazy() (fn, set *js.Object) {
 	case lazyPromiseMethod:
 		return w.rt.NewFunction(m.name, int(m.length), w.wrapFn(full, cl.promiseOp(m.name, int(m.length), m.fn))), nil
 	}
-	fn = w.rt.NewFunction("get "+m.name, 0, w.wrapFn(full, cl.branded(m.name, m.fn)))
+	fn = w.rt.NewFunction("get "+m.name, 0, w.wrapFn(full, cl.brandedGet(m.name, m.fn)))
 	if m.set != nil {
 		set = w.rt.NewFunction("set "+m.name, 1, w.wrapFn(full, cl.attrSetter(m.name, m.set)))
 	}
@@ -140,6 +270,9 @@ func (m *lazyMember) ResolveLazy() (fn, set *js.Object) {
 // attrSetter is the body of an attribute's setter function.
 func (cl *Class) attrSetter(name string, set SetFn) Fn {
 	return cl.brandedSet(name, func(c *Call) js.Value {
+		if len(c.Args) == 0 {
+			c.Need(1) // (a setter function called directly, without a value)
+		}
 		set(c, c.Arg(0))
 		return js.Undefined
 	})
@@ -148,17 +281,19 @@ func (cl *Class) attrSetter(name string, set SetFn) Fn {
 // lazyOp installs a regular operation on the interface's members object
 // like defineOp, creating its function on first use.
 func (cl *Class) lazyOp(kind uint8, name string, length int, fn Fn) {
-	m := &lazyMember{cl: cl, name: name, fn: fn, length: int32(length), kind: kind}
+	m := cl.W.newLazyMember()
+	*m = lazyMember{cl: cl, name: name, fn: fn, length: int32(length), kind: kind}
 	cl.members().DefineLazyMethod(name, m, true, true, true)
-	cl.keepPristine(name, pristineMember{lazy: m})
+	cl.keepPristine(cl.members(), name, pristineMember{lazy: m})
 }
 
 // lazyAttrDef installs an attribute accessor on the interface's members
 // object like defineAttr, creating its functions on first use.
 func (cl *Class) lazyAttrDef(name string, get Fn, set SetFn) {
-	m := &lazyMember{cl: cl, name: name, fn: get, set: set, kind: lazyAttr}
+	m := cl.W.newLazyMember()
+	*m = lazyMember{cl: cl, name: name, fn: get, set: set, kind: lazyAttr}
 	cl.members().DefineLazyAccessor(name, m, true, true)
-	cl.keepPristine(name, pristineMember{lazy: m})
+	cl.keepPristine(cl.members(), name, pristineMember{lazy: m})
 }
 
 // unforgeableMember is one [LegacyUnforgeable] attribute (get, set) or
@@ -169,22 +304,25 @@ type unforgeableMember struct {
 	value    js.Value
 }
 
-// jsErr is a Go error that converts into a native JS error.
+// jsErr is a Go error that converts into a native JS error. ctx is the
+// exception context a binding call put in front of msg (Call.inContext):
+// the error's message is ctx+msg.
 type jsErr struct {
 	kind js.ErrorKind
 	msg  string
+	ctx  string
 }
 
-func (e *jsErr) Error() string { return e.kind.String() + ": " + e.msg }
+func (e *jsErr) Error() string { return e.kind.String() + ": " + e.ctx + e.msg }
 
 // TypeErr returns an error that becomes a JS TypeError.
 func TypeErr(format string, args ...any) error {
-	return &jsErr{js.TypeError, fmt.Sprintf(format, args...)}
+	return &jsErr{kind: js.TypeError, msg: fmt.Sprintf(format, args...)}
 }
 
 // RangeErr returns an error that becomes a JS RangeError.
 func RangeErr(format string, args ...any) error {
-	return &jsErr{js.RangeError, fmt.Sprintf(format, args...)}
+	return &jsErr{kind: js.RangeError, msg: fmt.Sprintf(format, args...)}
 }
 
 // DOMErr returns an error that becomes a JS DOMException.
@@ -204,7 +342,10 @@ func (w *Window) wrapFn(name string, fn Fn) js.NativeFunc {
 		defer func() {
 			if r := recover(); r != nil {
 				ret = js.Undefined
-				err = w.recovered(r, name)
+				if ts, ok := r.(throwSignal); ok {
+					r = throwSignal{c.inContext(ts.err)} // (thrown past the Call helpers)
+				}
+				err = w.recovered(r, c.Name)
 			}
 			w.freeCall(c)
 			w.hostPollExit()
@@ -289,6 +430,10 @@ func (w *Window) DefineClass(name, parent string, ctor Fn, ctorLen int) *Class {
 	var cl *Class
 	if ctor != nil {
 		def.Constructor = w.wrapFn(name, func(c *Call) js.Value {
+			c.kind = kindCtor
+			if len(c.Args) < ctorLen {
+				c.Need(ctorLen)
+			}
 			r := ctor(c)
 			if o := c.This.Object(); o != nil && cl.hasUnforgeable() {
 				cl.applyUnforgeable(o)
@@ -300,6 +445,16 @@ func (w *Window) DefineClass(name, parent string, ctor Fn, ctorLen int) *Class {
 	w.classes[name] = cl
 	w.global.DefineDataProperty(name, cl.JS.Ctor().Value(), true, false, true)
 	return cl
+}
+
+// constructorsLast lists each interface prototype's "constructor" after
+// the members defined so far, as Blink installs it after the attributes
+// and operations, and its keys in Chromium's order where blinkorder.go
+// has it (Object.getOwnPropertyNames(X.prototype) order).
+func (w *Window) constructorsLast() {
+	for _, cl := range w.classes {
+		cl.JS.ConstructorLast()
+	}
 }
 
 // HiddenClass defines a class that is not exposed on the global object.
@@ -346,10 +501,13 @@ func (cl *Class) isForeignNode(o *js.Object) bool {
 
 // forwardForeign runs member on `this` when it is w's membrane proxy of
 // a platform object of another same-origin realm (frames.go): the
-// operation or attribute runs in that realm with its own implementation,
-// as browsers run it on the object (brand checks do not depend on the
-// realm) and create the results in the relevant realm of `this`
-// (webidl/current-realm.html). setter selects an attribute's setter.
+// operation or attribute runs in that realm with its own (pristine)
+// implementation, as browsers run it on the object (brand checks do not
+// depend on the realm) and create the results in the relevant realm of
+// `this` (webidl/current-realm.html). setter selects an attribute's
+// setter. A page script's replacement of the member in that realm is not
+// called: consent managers wrap Element.prototype.getAttribute and call a
+// clean iframe's getAttribute from the wrapper, which must not recurse.
 func (cl *Class) forwardForeign(c *Call, member string, setter bool) (js.Value, bool) {
 	w := cl.W
 	o := c.This.Object()
@@ -369,9 +527,19 @@ func (cl *Class) forwardForeign(c *Call, member string, setter bool) (js.Value, 
 	for i, a := range c.Args {
 		args[i] = from.importValue(w, a)
 	}
-	from.enter()
-	res, err := from.callHelper("forward", fcl.members().Value(), js.String(member), js.Bool(setter), pi.orig.Value(), from.NewArray(args...))
-	from.exit()
+	fn, args, ok := fcl.pristineCall(member, setter, args)
+	var res js.Value
+	var err error
+	from.inRealm(func() {
+		switch {
+		case fn != nil:
+			res, err = from.rt.Call(fn.Value(), pi.orig.Value(), args...)
+		case ok && setter:
+			res = js.Undefined // readonly attribute: the assignment is ignored
+		default:
+			err = from.toJSError(TypeErr("Illegal invocation"))
+		}
+	})
 	if err != nil {
 		c.Throw(w.foreignError(from, err))
 	}
@@ -403,48 +571,47 @@ func (cl *Class) forwardWindow(c *Call, member string, setter bool) (js.Value, b
 	for i, a := range c.Args {
 		args[i] = t.importValue(w, a)
 	}
+	fn, args, ok := tcl.pristineCall(member, setter, args)
 	var res js.Value
 	var err error
-	pm, ok := tcl.pristineFuncs(member)
-	fn := pm.fn
-	switch {
-	case !ok:
-	case setter:
-		fn = pm.set
-		if len(args) > 1 {
-			args = args[:1]
+	t.inRealm(func() {
+		switch {
+		case fn != nil:
+			res, err = t.rt.Call(fn.Value(), t.global.Value(), args...)
+		case ok && setter:
+			res = js.Undefined // readonly attribute: the assignment is ignored
+		default:
+			err = t.toJSError(TypeErr("Illegal invocation"))
 		}
-	case fn == nil:
-		fn = pm.get
-		args = nil
-	}
-	t.enter()
-	if fn != nil {
-		res, err = t.rt.Call(fn.Value(), t.global.Value(), args...)
-	} else if ok && setter {
-		res = js.Undefined // readonly attribute: the assignment is ignored
-	} else {
-		// [LegacyUnforgeable] members (window, document, location, top)
-		// are non-configurable own properties of the global
-		res, err = t.callHelper("forward", tcl.members().Value(), js.String(member), js.Bool(setter), t.global.Value(), t.NewArray(args...))
-	}
-	t.exit()
+	})
 	if err != nil {
 		c.Throw(w.foreignError(t, err))
 	}
 	return w.importValue(t, res), true
 }
 
-func (cl *Class) branded(member string, fn Fn) Fn { return cl.brandedKind(member, false, fn) }
+// branded wraps the body of an operation with the receiver check.
+func (cl *Class) branded(member string, fn Fn) Fn { return cl.brandedKind(member, kindOp, false, fn) }
+
+// brandedGet is branded for an attribute getter.
+func (cl *Class) brandedGet(member string, fn Fn) Fn {
+	return cl.brandedKind(member, kindGetter, false, fn)
+}
 
 // brandedSet is branded for an attribute setter.
-func (cl *Class) brandedSet(member string, fn Fn) Fn { return cl.brandedKind(member, true, fn) }
+func (cl *Class) brandedSet(member string, fn Fn) Fn {
+	return cl.brandedKind(member, kindSetter, false, fn)
+}
 
-func (cl *Class) brandedKind(member string, setter bool, fn Fn) Fn {
+// brandedKind wraps fn, the body of a member of the given kind, with the
+// receiver check; promise marks a promise-returning operation or
+// attribute (see Call.promise).
+func (cl *Class) brandedKind(member string, kind callKind, promise bool, fn Fn) Fn {
 	name := cl.Name + "." + member
+	setter := kind == kindSetter
 	if cl.NoBrand {
 		return func(c *Call) js.Value {
-			c.Name = name
+			c.Name, c.kind, c.promise = name, kind, promise
 			if c.This.IsNullish() {
 				c.This = c.W.global.Value()
 			}
@@ -452,7 +619,7 @@ func (cl *Class) brandedKind(member string, setter bool, fn Fn) Fn {
 		}
 	}
 	return func(c *Call) js.Value {
-		c.Name = name
+		c.Name, c.kind, c.promise = name, kind, promise
 		if c.This.IsNullish() {
 			c.This = c.W.global.Value()
 		}
@@ -498,7 +665,7 @@ func (cl *Class) PromiseMethod(name string, length int, fn Fn) *Class {
 // promiseOp is the body of a promise-returning operation (PromiseMethod).
 func (cl *Class) promiseOp(name string, length int, fn Fn) Fn {
 	w := cl.W
-	inner := cl.branded(name, arity(length, fn))
+	inner := cl.brandedKind(name, kindOp, true, arity(length, fn))
 	return func(c *Call) (ret js.Value) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -507,7 +674,7 @@ func (cl *Class) promiseOp(name string, length int, fn Fn) Fn {
 				if !ok || errors.As(ts.err, &ie) {
 					panic(r)
 				}
-				ret = w.RejectedPromise(ts.err)
+				ret = w.RejectedPromise(c.inContext(ts.err))
 			}
 		}()
 		return inner(c)
@@ -518,7 +685,7 @@ func (cl *Class) promiseOp(name string, length int, fn Fn) Fn {
 // `this` check returns a rejected promise instead of throwing.
 func (cl *Class) PromiseGetter(name string, get Fn) *Class {
 	w := cl.W
-	inner := cl.branded(name, get)
+	inner := cl.brandedKind(name, kindGetter, true, get)
 	cl.defineAttr(cl.members(), name, w.wrapFn(cl.Name+"."+name, func(c *Call) (ret js.Value) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -527,7 +694,7 @@ func (cl *Class) PromiseGetter(name string, get Fn) *Class {
 				if !ok || errors.As(ts.err, &ie) {
 					panic(r)
 				}
-				ret = w.RejectedPromise(ts.err)
+				ret = w.RejectedPromise(c.inContext(ts.err))
 			}
 		}()
 		return inner(c)
@@ -561,13 +728,21 @@ func arity(length int, fn Fn) Fn {
 func (cl *Class) defineOp(o *js.Object, name string, length int, fn js.NativeFunc) {
 	f := cl.W.rt.NewFunction(name, length, fn)
 	o.DefineDataProperty(name, f.Value(), true, true, true)
-	cl.keepPristine(name, pristineMember{fn: f})
+	cl.keepPristine(o, name, pristineMember{fn: f})
 }
 
-// keepPristine records m for forwardWindow when cl is an interface that
-// a Window implements.
-func (cl *Class) keepPristine(name string, m pristineMember) {
-	if cl.Name != "Window" && cl.Name != "EventTarget" {
+// keepPristine records m for forwardWindow and forwardForeign: every
+// member of an interface that a Window implements, and the members of
+// other interfaces defined eagerly (a lazily defined member's record stays
+// in the window's lazyArena). o is the object m is defined on.
+func (cl *Class) keepPristine(o *js.Object, name string, m pristineMember) {
+	if o != cl.members() {
+		return
+	}
+	if m.lazy != nil && !cl.keepsAllPristine() {
+		if cl.pristine != nil {
+			delete(cl.pristine, name)
+		}
 		return
 	}
 	if cl.pristine == nil {
@@ -599,7 +774,7 @@ func (cl *Class) defineAttr(o *js.Object, name string, get, set js.NativeFunc) {
 		s = rt.NewFunction("set "+name, 1, set)
 	}
 	o.DefineAccessor(name, g, s, true, true)
-	cl.keepPristine(name, pristineMember{get: g, set: s})
+	cl.keepPristine(o, name, pristineMember{get: g, set: s})
 }
 
 // Getter adds a read-only accessor.
@@ -624,12 +799,9 @@ func (cl *Class) Prop(name string, get Fn, set SetFn) *Class {
 func (cl *Class) UnforgeableProp(name string, get Fn, set SetFn) *Class {
 	rt := cl.W.rt
 	m := unforgeableMember{name: name}
-	m.get = rt.NewFunction("get "+name, 0, cl.W.wrapFn(cl.Name+"."+name, cl.branded(name, get)))
+	m.get = rt.NewFunction("get "+name, 0, cl.W.wrapFn(cl.Name+"."+name, cl.brandedGet(name, get)))
 	if set != nil {
-		m.set = rt.NewFunction("set "+name, 1, cl.W.wrapFn(cl.Name+"."+name, cl.brandedSet(name, func(c *Call) js.Value {
-			set(c, c.Arg(0))
-			return js.Undefined
-		})))
+		m.set = rt.NewFunction("set "+name, 1, cl.W.wrapFn(cl.Name+"."+name, cl.attrSetter(name, set)))
 	}
 	cl.unforgeable = append(cl.unforgeable, m)
 	return cl
@@ -673,7 +845,7 @@ func (cl *Class) applyUnforgeable(o *js.Object) {
 func (cl *Class) LenientProp(name string, get Fn, set SetFn) *Class {
 	ok := func(c *Call) bool { return cl.Is(c.This.Object()) }
 	g := cl.W.wrapFn(cl.Name+"."+name, func(c *Call) js.Value {
-		c.Name = cl.Name + "." + name
+		c.Name, c.kind = cl.Name+"."+name, kindGetter
 		if !ok(c) {
 			return js.Undefined
 		}
@@ -682,7 +854,7 @@ func (cl *Class) LenientProp(name string, get Fn, set SetFn) *Class {
 	var s js.NativeFunc
 	if set != nil {
 		s = cl.W.wrapFn(cl.Name+"."+name, func(c *Call) js.Value {
-			c.Name = cl.Name + "." + name
+			c.Name, c.kind = cl.Name+"."+name, kindSetter
 			if ok(c) {
 				set(c, c.Arg(0))
 			}
@@ -750,7 +922,7 @@ func (cl *Class) Const(name string, v float64) *Class {
 // Static adds a static method on the constructor (enumerable, like
 // regular operations).
 func (cl *Class) Static(name string, length int, fn Fn) *Class {
-	cl.defineOp(cl.Ctor(), name, length, cl.W.wrapFn(cl.Name+"."+name, fn))
+	cl.defineOp(cl.Ctor(), name, length, cl.W.wrapFn(cl.Name+"."+name, arity(length, fn)))
 	return cl
 }
 
@@ -769,35 +941,158 @@ func (cl *Class) Iterable(method string) *Class {
 // ---------------------------------------------------------------------------
 // Call helpers
 
-// Throw throws err (converted with toJSError).
+// Throw throws err (converted with toJSError), with the context of the
+// call in front of its message (inContext).
 func (c *Call) Throw(err error) {
-	panic(throwSignal{err})
+	panic(throwSignal{c.inContext(err)})
 }
 
 // Check throws err if non-nil.
 func (c *Call) Check(err error) {
 	if err != nil {
-		panic(throwSignal{err})
+		panic(throwSignal{c.inContext(err)})
 	}
 }
 
 // TypeError throws a TypeError.
 func (c *Call) TypeError(format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
-	if c.Name != "" && !strings.HasPrefix(msg, "Failed to") {
-		msg = fmt.Sprintf("Failed to execute '%s': %s", c.Name, msg)
-	}
-	panic(throwSignal{&jsErr{js.TypeError, msg}})
+	panic(throwSignal{c.inContext(&jsErr{kind: js.TypeError, msg: fmt.Sprintf(format, args...)})})
 }
 
 // RangeError throws a RangeError.
 func (c *Call) RangeError(format string, args ...any) {
-	panic(throwSignal{&jsErr{js.RangeError, fmt.Sprintf(format, args...)}})
+	panic(throwSignal{c.inContext(&jsErr{kind: js.RangeError, msg: fmt.Sprintf(format, args...)})})
 }
 
 // DOMError throws a DOMException.
 func (c *Call) DOMError(name, msg string) {
-	panic(throwSignal{&dom.DOMException{Name: name, Message: msg}})
+	panic(throwSignal{c.inContext(&dom.DOMException{Name: name, Message: msg})})
+}
+
+// illegalInvocation is the message of a failed receiver check.
+const illegalInvocation = "Illegal invocation"
+
+// errContext returns the exception context of the call as Blink words it
+// ("" for a function that is not an interface member).
+func (c *Call) errContext() string {
+	if c.kind == kindCtor {
+		return "Failed to construct '" + c.Name + "': "
+	}
+	iface, member, ok := strings.Cut(c.Name, ".")
+	if !ok {
+		return ""
+	}
+	if iface == "WebAssembly" {
+		// V8's own API: "WebAssembly.Memory.grow(): ", "WebAssembly.Module(): "
+		switch c.kind {
+		case kindGetter:
+			return "get " + c.Name + "): " // (sic, V8 156)
+		case kindSetter:
+			return "set " + c.Name + "): "
+		}
+		return c.Name + "(): "
+	}
+	switch c.kind {
+	case kindGetter:
+		return "Failed to read the '" + member + "' property from '" + iface + "': "
+	case kindSetter:
+		return "Failed to set the '" + member + "' property on '" + iface + "': "
+	}
+	return "Failed to execute '" + member + "' on '" + iface + "': "
+}
+
+// hasErrContext reports whether the message of an error names the failing
+// member already (strings spelled out at the throw site, exceptions of a
+// nested binding call). A dictionary member's or a conversion's own
+// "Failed to read the 'm' property from 'D': " / "Failed to convert value
+// to 'T'." follows the context of the call and does not count.
+func hasErrContext(msg, ctx string) bool {
+	if !strings.HasPrefix(msg, "Failed to ") {
+		return strings.HasPrefix(msg, "WebAssembly.")
+	}
+	if ctx != "" && strings.HasPrefix(msg, ctx) {
+		return true
+	}
+	rest := msg[len("Failed to "):]
+	for _, p := range [...]string{"execute '", "construct '", "set the '", "set a named property ", "set an indexed property ",
+		"read a named property ", "delete a named property ", "execute on '"} {
+		if strings.HasPrefix(rest, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// trimOldContext removes the context of an earlier spelling of our
+// messages, "Failed to execute 'member': ", which named no interface.
+func trimOldContext(msg string) string {
+	const p = "Failed to execute '"
+	if !strings.HasPrefix(msg, p) {
+		return msg
+	}
+	if i := strings.IndexByte(msg[len(p):], '\''); i >= 0 && strings.HasPrefix(msg[len(p)+i:], "': ") {
+		return msg[len(p)+i+3:]
+	}
+	return msg
+}
+
+// inContext returns err with the context of the call in front of its
+// message, as Blink's ExceptionState adds it to the TypeErrors,
+// RangeErrors and DOMExceptions of a binding. Errors that are JS values
+// already (exceptions of callbacks) pass unchanged.
+func (c *Call) inContext(err error) error {
+	switch e := err.(type) {
+	case *jsErr:
+		if e.ctx != "" {
+			return err
+		}
+		if e.msg == illegalInvocation && !c.promise {
+			return err
+		}
+		ctx := c.errContext()
+		msg := trimOldContext(e.msg)
+		if e.kind != js.TypeError && e.kind != js.RangeError || hasErrContext(msg, ctx) {
+			return err
+		}
+		if ctx += c.member; ctx == "" {
+			return err
+		}
+		return &jsErr{kind: e.kind, msg: msg, ctx: ctx}
+	case *dom.DOMException:
+		ctx := c.errContext()
+		msg := trimOldContext(e.Message)
+		if msg == "" || hasErrContext(msg, ctx) {
+			return err
+		}
+		if m := c.blinkDOMMessage(e); m != "" {
+			msg = m
+		} else if ctx == "" {
+			return err
+		}
+		return &dom.DOMException{Name: e.Name, Message: ctx + msg}
+	case *js.Exception, *js.InterruptedError, *js.SyntaxError, nil:
+		return err
+	}
+	var de *dom.DOMException
+	if errors.As(err, &de) {
+		return c.inContext(de)
+	}
+	// canvas.Error and similar: Name + IsDOMException()
+	if ne, ok := err.(interface {
+		IsDOMException() bool
+		error
+	}); ok {
+		name, msg := splitErrName(ne.Error())
+		if ne.IsDOMException() {
+			return c.inContext(&dom.DOMException{Name: name, Message: msg})
+		}
+		kind := js.TypeError
+		if name == "RangeError" {
+			kind = js.RangeError
+		}
+		return c.inContext(&jsErr{kind: kind, msg: msg})
+	}
+	return err
 }
 
 // Arg returns argument i (undefined if missing).
@@ -1018,6 +1313,11 @@ func (w *Window) toStr(v js.Value) string {
 	if v.IsString() {
 		return v.StringValue()
 	}
+	if v.IsSymbol() {
+		// the conversion's own TypeError: it gets the context of the call
+		// (exceptions of toString/valueOf methods pass as they are)
+		panic(throwSignal{TypeErr("Cannot convert a Symbol value to a string")})
+	}
 	s, err := w.rt.ToString(v)
 	if err != nil {
 		panic(throwSignal{err})
@@ -1114,6 +1414,11 @@ func (w *Window) captureIterIntrinsics() {
 			}
 		}
 	}
+	if pc, _ := w.global.Get(rt, "Promise"); pc.Object() != nil {
+		if pp, _ := pc.Object().Get(rt, "prototype"); pp.Object() != nil {
+			w.promiseThen, _ = pp.Object().OwnDataValue(js.StrKey("then"))
+		}
+	}
 	arr, err := w.global.Get(rt, "Array")
 	if err != nil || arr.Object() == nil {
 		return
@@ -1135,34 +1440,53 @@ func (w *Window) captureIterIntrinsics() {
 }
 
 // addIndexedIterators gives the interfaces that support indexed
-// properties (an indexed getter and an integer length: here, an item()
-// operation and a length attribute, or HTMLFormElement) the @@iterator
+// properties (an indexed getter and an integer length) the @@iterator
 // WebIDL defines for them, %Array.prototype.values% (3.7.9), when they
-// have none: new Blob(selectElement), for...of over a FileList.
+// declare no iterable of their own: new Blob(selectElement), for...of
+// over a FileList. An interface that inherits its indexed properties
+// (RadioNodeList, HTMLOptionsCollection, HTMLFormControlsCollection) has
+// the property on its own prototype too, as in Blink.
 func (w *Window) addIndexedIterators() {
 	if w.arrayValues == nil {
 		return
 	}
 	key := js.SymKey(js.SymIterator)
-	for name, cl := range w.classes {
+	for _, cl := range w.classes {
 		p := cl.Proto()
-		if p == nil || cl.global != nil {
+		if p == nil || cl.global != nil || !supportsIndexed(w.rt, cl) {
 			continue
 		}
-		// (indexed getters without an item() operation are listed by name)
-		if name != "HTMLFormElement" && name != "TextTrackList" && name != "AudioTrackList" && name != "VideoTrackList" && name != "SourceBufferList" {
-			if _, ok := p.OwnDataValue(js.StrKey("item")); !ok {
-				continue
-			}
-			if has, _ := p.Has(w.rt, "length"); !has {
-				continue
-			}
-		}
-		if v, err := p.GetKey(w.rt, key); err == nil && !v.IsUndefined() {
+		// (an @@iterator that is another function is the iterable the
+		// interface, or the one it inherits from, declares)
+		if v, err := p.GetKey(w.rt, key); err != nil || !v.IsUndefined() && v.Object() != w.arrayValues {
 			continue
 		}
 		p.DefineDataPropertyKey(key, w.arrayValues.Value(), true, false, true)
 	}
+}
+
+// supportsIndexed reports whether cl, or an interface it inherits from,
+// supports indexed properties: it has an item() operation and a length
+// attribute, or is one of the interfaces whose indexed getter is
+// unnamed.
+func supportsIndexed(rt *js.Runtime, cl *Class) bool {
+	for c, depth := cl, 0; c != nil && depth < 64; c, depth = c.Parent, depth+1 {
+		switch c.Name {
+		case "HTMLFormElement", "TextTrackList", "AudioTrackList", "VideoTrackList", "SourceBufferList",
+			"TextTrackCueList", "ImageTrackList", "CSSKeyframesRule":
+			return true
+		}
+		p := c.Proto()
+		if p == nil {
+			continue
+		}
+		if _, ok := p.OwnDataValue(js.StrKey("item")); ok {
+			if has, _ := p.Has(rt, "length"); has {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pristineArrayIteration reports whether iterating array o with the
@@ -1207,7 +1531,14 @@ func (w *Window) toJSError(err error) error {
 		}
 		return w.rt.NewError(js.SyntaxErrorKind, "%s", e.Msg)
 	case *jsErr:
-		return w.rt.NewError(e.kind, "%s", e.msg)
+		jerr := w.rt.NewError(e.kind, "%s", e.ctx+e.msg)
+		if x, ok := jerr.(*js.Exception); ok && e.ctx != "" {
+			// Blink adds the context to the message after V8 has fixed
+			// the first line of the stack: that line keeps the bare text
+			// (thrown or rejecting a promise alike).
+			w.rt.SetStackMessage(x.Value.Object(), e.msg)
+		}
+		return jerr
 	case *dom.DOMException:
 		return w.rt.Throw(w.newDOMException(e.Name, e.Message))
 	}

@@ -31,4 +31,7 @@ func (w *Window) installExtAPIs() {
 	w.installWasm()                                         // wasm.go: the WebAssembly namespace
 	w.installTrustedTypes()                                 // trustedtypes.go: trustedTypes, TrustedHTML, ..., sink setters
 	w.installTouch()                                        // touch.go: Touch, TouchList, TouchEvent; ontouch* on touch screens
+	w.installChromiumAPIs()                                 // chromeapis.go: WebGPU, Keyboard Map, built-in AI, speech, WebHID/USB/Serial, Typed OM
+	w.installFeaturePolicy()                                // featurepolicy.go: document.featurePolicy, HTMLIFrameElement.featurePolicy
+	w.installBattery()                                      // battery.go: navigator.getBattery, BatteryManager (secure contexts)
 }

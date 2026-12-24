@@ -180,7 +180,7 @@ func New(t testing.TB, src string, opts ...Options) *Env {
 	h.Res = style.NewResolver(doc)
 	env := &Env{Host: h, T: t}
 	if o.Window.TimeLimit == 0 {
-		o.Window.TimeLimit = 5 * time.Second
+		o.Window.TimeLimit = 5 * time.Second * raceSlowdown
 	}
 	if o.Window.Debug == false {
 		o.Window.Debug = true

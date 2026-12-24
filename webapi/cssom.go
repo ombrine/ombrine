@@ -487,7 +487,10 @@ func (w *Window) installCSSOM() {
 	// CSS namespace
 	cssNS := w.rt.NewObject()
 	def := func(name string, n int, fn Fn) {
-		cssNS.DefineDataProperty(name, w.Func(name, n, fn).Value(), true, true, true)
+		// errors name the namespace like an interface ("Failed to
+		// execute 'escape' on 'CSS'")
+		f := w.rt.NewFunction(name, n, w.wrapFn("CSS."+name, fn))
+		cssNS.DefineDataProperty(name, f.Value(), true, true, true)
 	}
 	def("supports", 1, func(c *Call) js.Value {
 		c.Need(1)
@@ -546,7 +549,11 @@ type sheetHost struct {
 	rulesObj    *js.Object
 	ownerRule   *ruleHost // @import
 	constructed bool
-	title       string
+	// inert: the sheet of a <style> in a document without a browsing
+	// context (inertStyleSheet); it styles nothing, so rule changes
+	// never restyle this window's document
+	inert bool
+	title string
 	// fetched is decided once, when the sheet object is created: the
 	// sheet was parsed from a fetched response (<link> or @import), so
 	// its rules are readable only if the host's provenance record for
@@ -710,6 +717,9 @@ func (w *Window) cssomChanged() {
 // affect when it can (style.Resolver.NoteRulesChanged), everything
 // otherwise (cssomChanged).
 func (w *Window) rulesChanged(sheet *sheetHost, parent *ruleHost, rules ...css.Rule) {
+	if sheet != nil && sheet.inert {
+		return
+	}
 	r := w.host.Resolver()
 	if r == nil || w.doc == nil || sheet == nil || !plainRuleList(parent) {
 		w.cssomChanged()
@@ -792,7 +802,27 @@ func (w *Window) ruleObject(r css.Rule, sheet *sheetHost, parent *ruleHost) js.V
 		name = "CSSRule"
 	}
 	h := &ruleHost{w: w, rule: r, sheet: sheet, parent: parent}
-	o := w.rt.NewHostObject(w.classes[name].JS, h)
+	var o *js.Object
+	if name == "CSSKeyframesRule" {
+		// supports indexed properties: rule[i] is its i-th keyframe rule
+		frames := func() []*css.Keyframe {
+			if kr, ok := h.rule.(*css.KeyframesRule); ok {
+				return kr.Keyframes
+			}
+			return nil
+		}
+		o = w.NewList(w.classes[name], h, &ListHooks{
+			Length: func() int { return len(frames()) },
+			Item: func(i int) js.Value {
+				if l := frames(); i >= 0 && i < len(l) {
+					return w.ruleObject(l[i], sheet, h)
+				}
+				return js.Undefined
+			},
+		})
+	} else {
+		o = w.rt.NewHostObject(w.classes[name].JS, h)
+	}
 	if len(w.ruleObjs) > 100000 {
 		w.ruleObjs = map[css.Rule]*js.Object{}
 	}
@@ -817,6 +847,9 @@ func (w *Window) ruleList(sheet *sheetHost, parent *ruleHost, list func() []css.
 // insertRule parses rule and inserts it into list at index.
 func (w *Window) insertRule(c *Call, sheet *sheetHost, parent *ruleHost, list *[]css.Rule, src string, index int) int {
 	if index < 0 || index > len(*list) {
+		if parent != nil {
+			c.DOMError("IndexSizeError", "the index "+strconv.Itoa(index)+" must be less than or equal to the length of the rule list.")
+		}
 		c.DOMError("IndexSizeError", "The index provided ("+strconv.Itoa(index)+") is larger than the maximum index ("+strconv.Itoa(len(*list))+").")
 	}
 	var s *css.Stylesheet
@@ -825,6 +858,9 @@ func (w *Window) insertRule(c *Call, sheet *sheetHost, parent *ruleHost, list *[
 	}
 	r, ok := css.ParseNestedRule(src, s, nestParent(parent))
 	if !ok {
+		if parent != nil {
+			c.DOMError("SyntaxError", "the rule '"+src+"' is invalid and cannot be parsed.")
+		}
 		c.DOMError("SyntaxError", "Failed to parse the rule '"+src+"'.")
 	}
 	if r.Type() == css.ImportRuleType && sheet != nil && sheet.constructed {
@@ -839,7 +875,14 @@ func (w *Window) insertRule(c *Call, sheet *sheetHost, parent *ruleHost, list *[
 
 func (w *Window) deleteRule(c *Call, sheet *sheetHost, parent *ruleHost, list *[]css.Rule, index int) {
 	if index < 0 || index >= len(*list) {
-		c.DOMError("IndexSizeError", "The index provided ("+strconv.Itoa(index)+") is outside the range [0, "+strconv.Itoa(len(*list))+").")
+		// Blink's texts (CSSStyleSheet, CSSGroupingRule)
+		switch {
+		case parent != nil:
+			c.DOMError("IndexSizeError", "the index "+strconv.Itoa(index)+" is greated than the length of the rule list.")
+		case len(*list) == 0:
+			c.DOMError("IndexSizeError", "Style sheet is empty (length 0).")
+		}
+		c.DOMError("IndexSizeError", "The index provided ("+strconv.Itoa(index)+") is larger than the maximum index ("+strconv.Itoa(len(*list)-1)+").")
 	}
 	r := (*list)[index]
 	*list = append((*list)[:index], (*list)[index+1:]...)
@@ -889,6 +932,9 @@ func (w *Window) sheetForNode(n *dom.Node) js.Value {
 	if !n.IsConnected() {
 		return js.Null
 	}
+	if d := n.OwnerDocument; d != nil && d != w.doc && d.Window == nil {
+		return w.inertStyleSheet(n)
+	}
 	if n.ContainingShadowRoot() != nil {
 		// a shadow tree's own sheet (not among the document's)
 		if r := w.host.Resolver(); r != nil && w.doc != nil && r.Doc == w.doc {
@@ -902,6 +948,61 @@ func (w *Window) sheetForNode(n *dom.Node) js.Value {
 		}
 	}
 	return js.Null
+}
+
+// maxInertSheets bounds the sheets kept for <style> elements of documents
+// without a browsing context (scripts may create one such document per
+// call: Closure's safe-CSS helpers parse a rule through a fresh
+// createHTMLDocument each time).
+const maxInertSheets = 32
+
+type inertSheet struct {
+	node  *dom.Node
+	text  string
+	sheet *css.Stylesheet
+}
+
+// inertStyleSheet is the sheet of a connected <style> in a document
+// without a browsing context (createHTMLDocument, DOMParser, XHR
+// documents). Browsers create its CSSStyleSheet like any other, so
+// scripts can insertRule and read cssRules there (sanitizers do), though
+// nothing is styled or fetched: <link> sheets stay null. The sheet is
+// parsed from the element's child text and kept while the text is
+// unchanged (a new text makes a new sheet, as for a <style> in a
+// rendered document).
+func (w *Window) inertStyleSheet(n *dom.Node) js.Value {
+	if !n.IsHTMLElement("style") && !(n.IsSVG() && n.LocalName == "style") {
+		return js.Null
+	}
+	if t, ok := n.GetAttribute("type"); ok && t != "" && !strings.EqualFold(strings.TrimSpace(t), "text/css") {
+		return js.Null
+	}
+	text := n.ChildTextContent()
+	for i := range w.inertSheets {
+		e := &w.inertSheets[i]
+		if e.node != n {
+			continue
+		}
+		if e.text == text {
+			return w.sheetObjs[e.sheet].Value()
+		}
+		delete(w.sheetObjs, e.sheet)
+		w.inertSheets = append(w.inertSheets[:i], w.inertSheets[i+1:]...)
+		break
+	}
+	if len(w.inertSheets) >= maxInertSheets {
+		delete(w.sheetObjs, w.inertSheets[0].sheet)
+		w.inertSheets = append(w.inertSheets[:0], w.inertSheets[1:]...)
+	}
+	s := css.ParseStylesheet(text, n.OwnerDocument.URL, css.OriginAuthor)
+	if m, ok := n.GetAttribute("media"); ok {
+		s.Media = css.ParseMediaQueryList(m)
+	}
+	h := &sheetHost{w: w, sheet: s, owner: n, inert: true}
+	o := w.rt.NewHostObject(w.classes["CSSStyleSheet"].JS, h)
+	w.sheetObjs[s] = o
+	w.inertSheets = append(w.inertSheets, inertSheet{node: n, text: text, sheet: s})
+	return o.Value()
 }
 
 // inlineSheet reports whether s is the sheet parsed from the text of the

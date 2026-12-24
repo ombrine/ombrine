@@ -13,7 +13,8 @@ import (
 // helpKeyCol-2 columns, the description at most 48.
 var keyGroups = []keyGroup{
 	{Name: i18n.M("tui.keytable.navigation", "Navigation"), Keys: []keyRow{
-		{Keys: "H L  r x", What: i18n.M("tui.keytable.navigation_1", "back, forward / reload, stop")},
+		{Keys: "Alt-Left/Right", What: i18n.M("tui.keytable.navigation_1", "back, forward (also Backspace, H, L)")},
+		{Keys: "r x", What: i18n.M("tui.keytable.navigation_reload", "reload / stop loading")},
 		{Keys: "Space - PgDn PgUp", What: i18n.M("tui.keytable.navigation_2", "page down / page up")},
 		{Keys: "j k  Home End", What: i18n.M("tui.keytable.navigation_3", "line down/up / top, bottom")},
 		{Keys: "< >", What: i18n.M("tui.keytable.navigation_4", "scroll sideways (wide tables, pre)")},
@@ -21,8 +22,8 @@ var keyGroups = []keyGroup{
 		{Keys: "a b B", What: i18n.M("tui.keytable.navigation_6", "bookmark the page / bookmarks / history")},
 	}},
 	{Name: i18n.M("tui.keytable.links", "Links and forms"), Keys: []keyRow{
-		{Keys: "Up Down", What: i18n.M("tui.keytable.links_1", "previous/next link or field (Tab: page order)")},
-		{Keys: "Enter Right", What: i18n.M("tui.keytable.links_2", "follow link, press button, edit field")},
+		{Keys: "Arrow keys", What: i18n.M("tui.keytable.links_1", "move between links/fields (Tab: page order)")},
+		{Keys: "Enter", What: i18n.M("tui.keytable.links_2", "follow link, press button, edit field")},
 		{Keys: "i", What: i18n.M("tui.keytable.links_3", "edit the selected text field")},
 		{Keys: "f F", What: i18n.M("tui.keytable.links_4", "hints: type a label to follow / open in a tab")},
 		{Keys: "d D", What: i18n.M("tui.keytable.links_5", "download the link / downloads")},

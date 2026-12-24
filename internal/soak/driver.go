@@ -108,6 +108,17 @@ func (d *driver) ctrl(wi int, key string) {
 	d.key(wi, key, "Key"+strings.ToUpper(key), platform.ModCtrl)
 }
 
+// quit presses Ctrl+Q in the first window. A run stopped early (a signal,
+// a usage limit) has cancelled d.ctx, and a snapshot taken with it lists
+// no windows, so the key would go nowhere and the browser would never be
+// asked to quit: refresh the window list with a live context first.
+// (Call it once the session and the sampler have stopped.)
+func (d *driver) quit() {
+	d.ctx = context.Background()
+	d.snapshot()
+	d.ctrl(0, "q")
+}
+
 // typeText types s key by key with pace between keys; with sel != nil
 // the time from each key to the next presented frame is recorded there.
 func (d *driver) typeText(wi int, s string, pace time.Duration, sel func(*latSet) *[]time.Duration) {

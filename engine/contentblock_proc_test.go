@@ -199,13 +199,28 @@ func TestContentBlockPickerFrames(t *testing.T) {
 		}
 		return true
 	})
-	pointIn := func(frame int) (int, int) {
+	// the frame showing class cls (frames are ordered by document
+	// creation, which depends on which response arrives first)
+	frameOf := func(d *Doc, cls string) *docState {
+		for _, f := range d.ds.childFrames() {
+			if x := f.doc.GetElementByID("x"); x != nil && x.ClassName() == cls {
+				return f
+			}
+		}
+		return nil
+	}
+	pointIn := func(cls string) (int, int) {
 		var x, y int
 		tp.do(func(d *Doc) {
-			f := d.ds.childFrames()[frame]
+			f := frameOf(d, cls)
+			if f == nil {
+				t.Errorf("no frame shows .%s", cls)
+				return
+			}
 			bb, ok := f.layoutTree().BorderBox(f.doc.GetElementByID("x"))
 			if !ok {
-				t.Fatal("no box in frame")
+				t.Error("no box in frame")
+				return
 			}
 			r := agentToViewport(f, bb)
 			x, y = int((r.Min.X+5)*d.ds.p.dpr), int((r.Min.Y+5)*d.ds.p.dpr)
@@ -214,7 +229,7 @@ func TestContentBlockPickerFrames(t *testing.T) {
 	}
 	got := make(chan PickInfo, 1)
 	for i, cls := range []string{"so-ad", "xo-ad"} {
-		x, y := pointIn(i)
+		x, y := pointIn(cls)
 		tp.PickerSelect(x, y, func(pi PickInfo) { got <- pi })
 		sel := <-got
 		if !sel.OK || !strings.Contains(sel.Label, cls) || len(sel.Filters) == 0 || !strings.HasPrefix(sel.Filters[0], "127.0.0.1##") {
@@ -225,14 +240,17 @@ func TestContentBlockPickerFrames(t *testing.T) {
 			t.Errorf("frame %d preview: %+v", i, pv)
 		}
 		tp.waitFor("hidden in frame", func(d *Doc) bool {
-			f := d.ds.childFrames()[i]
+			f := frameOf(d, cls)
+			if f == nil {
+				return false
+			}
 			_, ok := f.layoutTree().BorderBox(f.doc.GetElementByID("x"))
 			return !ok
 		})
 		tp.PickerEnd()
 	}
 	// zap in a frame, then undo
-	x, y := pointIn(1)
+	x, y := pointIn("xo-ad")
 	zapped := make(chan bool, 1)
 	tp.PickerZap(x, y, func(ok bool) { zapped <- ok })
 	if !<-zapped {
@@ -247,7 +265,10 @@ func TestContentBlockPickerFrames(t *testing.T) {
 		t.Error("a second unzap took something back")
 	}
 	tp.waitFor("shown again", func(d *Doc) bool {
-		f := d.ds.childFrames()[1]
+		f := frameOf(d, "xo-ad")
+		if f == nil {
+			return false
+		}
 		_, ok := f.layoutTree().BorderBox(f.doc.GetElementByID("x"))
 		return ok
 	})

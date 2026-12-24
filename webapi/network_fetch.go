@@ -37,6 +37,7 @@ type netRequest struct {
 	docURL      *url.URL
 	origin      string               // serialized request origin ("null" if opaque)
 	org         origin.Origin        // the request origin: the document's effective origin
+	blobClient  blobClient           // the requesting global's storage identity (blob: URLs, network_blob.go)
 	topURL      *url.URL             // top-level document URL (site for cookies)
 	crossSite   bool                 // netload.Request.CrossSiteAncestor (crosssite.go)
 	coi         *coiFetch            // embedder policy, CORP reporting (coi.go)
@@ -45,6 +46,7 @@ type netRequest struct {
 	loader      *netload.Loader
 	maxBody     int64 // response body limit (the scheduler's reservation, netbudget.go); 0: netload's
 	live        bool  // stream the body (fetch_live.go): netResponse.stream continues it
+	bufferBody  bool  // buffer full body before resolving (scriptlets_json.go)
 	// csp, if set, checks the redirect hops against connect-src
 	// (doFetch); cspReport receives their violations (any goroutine)
 	csp       *csp.List
@@ -397,16 +399,17 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 }
 
 // blobFetch serves a blob: URL from the blob URL store. A blob URL can only
-// be fetched by documents of the origin that created it (compared as
-// origins, so a blob URL created by one opaque document is not readable
-// by another, and a sandboxed document cannot read blob URLs of its URL's
-// origin).
+// be fetched by globals with its creator's storage identity: origin
+// (compared as origins, so a blob URL created by one opaque document is
+// not readable by another, and a sandboxed document cannot read blob URLs
+// of its URL's origin), profile namespace and storage partition
+// (blobClientMatches; FF-1).
 func (r *netRequest) blobFetch() (*netResponse, error) {
 	if r.method != "" && r.method != "GET" {
 		return nil, &netError{msg: "blob URLs only support GET"}
 	}
-	e := lookupBlobURL(r.url.String())
-	if e == nil || e.key != r.org.Key() {
+	e := lookupBlobURLFor(r.url.String(), r.blobClient)
+	if e == nil {
 		return nil, &netError{msg: "Failed to fetch: blob URL not found"}
 	}
 	if r.maxBody > 0 && int64(len(e.blob.data)) > r.maxBody {
@@ -544,7 +547,11 @@ func (w *Window) bodyValue(data []byte, h *headers, kind string) (js.Value, erro
 	case "text":
 		return Str(decodeUTF8BOM(data)), nil
 	case "json":
-		return w.rt.JSONParse(decodeUTF8BOM(data))
+		v, err := w.rt.JSONParse(decodeUTF8BOM(data))
+		if err == nil && w.scr != nil && (len(w.scr.jsonPrune) > 0 || len(w.scr.jsonEdit) > 0) {
+			w.applyJSONPruneAll(v)
+		}
+		return v, err
 	case "arrayBuffer":
 		return w.NewArrayBuffer(data)
 	case "bytes":
@@ -1042,6 +1049,11 @@ func (w *Window) installFetch() {
 
 // startFetch runs the fetch of r and returns the response promise.
 func (w *Window) startFetch(r *request) js.Value {
+	if w.scr != nil && !r.signal.Aborted {
+		if p, blocked := w.scriptletPreventFetch(r); blocked {
+			return p
+		}
+	}
 	p, resolve, reject := w.NewPromise()
 	if r.signal.Aborted {
 		reject(r.signal.Reason)
@@ -1064,7 +1076,7 @@ func (w *Window) startFetch(r *request) js.Value {
 		url: u, method: r.method, header: r.headers.toHTTP(), mode: r.mode, credentials: r.credentials,
 		cache: r.cache, redirect: r.redirect, referrer: w.clientReferrer(r.referrer), refPolicy: w.refPolicyOr(r.refPolicy), // referrer.go
 		docURL: docURL, origin: org.Serialize(), org: org, topURL: w.topDocURL(), loader: w.host.Loader(),
-		space: w.addrSpace(), crossSite: w.crossSiteAncestor(),
+		space: w.addrSpace(), crossSite: w.crossSiteAncestor(), blobClient: w.blobClient(),
 		coi: w.coiFetch(), // coi.go
 	}
 	if r.integrity != "" { // Subresource Integrity (sri.go)
@@ -1083,6 +1095,13 @@ func (w *Window) startFetch(r *request) js.Value {
 			w.streams().lockConsumed(r.body.stream)
 		}
 	}
-	w.startFetchLive(r, nr, resolve, reject) // fetch_live.go: resolves at the headers
+	var plan *fetchResponsePlan
+	if w.scr != nil {
+		plan = w.matchFetchResponseRules(r)
+		if plan != nil {
+			nr.bufferBody = true
+		}
+	}
+	w.startFetchLive(r, nr, plan, resolve, reject) // fetch_live.go: resolves at the headers
 	return p.Value()
 }

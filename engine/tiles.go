@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"math"
 	"runtime"
@@ -32,6 +33,10 @@ import (
 //     that changed are repainted (layout.DiffBandItems: the rectangles of
 //     the items not matched in order between the band's old and new item
 //     lists), or the whole band when that is most of it;
+//   - a paint-only restyle patching the display list in place (a CSS
+//     animation: RestylePaint) rechecks the cached bands the same way;
+//     the layout tree's band scan memo then looks again only at the
+//     items patched since its last scan (layout bandmemo.go);
 //   - selection changes: the old and new selection rectangles;
 //   - animated images: their boxes (animRect); background animations and
 //     subresource arrivals (ds.loadGen) drop the whole cache;
@@ -217,9 +222,12 @@ type tileCache struct {
 	// low: low-resolution bands by index (lowres.go)
 	low map[int]*lowBand
 	// fling: measured costs of fling raster steps (tilefling.go);
-	// noPresent: the last tiled frame was one, the loop presents nothing
-	fling     flingCosts
-	noPresent bool
+	// noPresent: the last tiled frame left presentation to the compositor
+	// (requestFrame); skipPresent: the compositor already presented the
+	// exact complete frame for this offset (no present or requestFrame).
+	fling       flingCosts
+	noPresent   bool
+	skipPresent bool
 
 	// statistics (tests and benchmarks)
 	stats tileStats
@@ -726,6 +734,16 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	// changed, all that differs from the previous frame when it was tiled
 	// at this offset (vpcache.go)
 	bandDevs, bandOK := p.bandDamage(tc, first, last, syDev)
+	visDirty := false
+	for sl := 0; sl < nS && !visDirty; sl++ {
+		for i := first; i <= last; i++ {
+			b := tc.bands[bandKey(sl, i)]
+			if b == nil || !b.valid || len(b.dirty) > 0 {
+				visDirty = true
+				break
+			}
+		}
+	}
 	tc.ensureAll(ds, tree, first, last, pre)
 	if lowJob >= 0 {
 		tc.paintLow(ds, tree, lowJob)
@@ -745,21 +763,41 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 			evictLast = last + nAhead
 		}
 	}
+	scrollOnly := !content && animRect.Empty() && !animFull
+	if mode := p.trySkipLoopPresent(ds, tree, scrollOnly, visDirty); mode != 0 {
+		tc.evict(evictFirst, evictLast)
+		tc.stats.frames++
+		p.noteTiledFrame()
+		p.vpc.invalidate()
+		p.direct.valid = false
+		p.commitCompositor(ds, tree, scrollOnly)
+		if mode == skipLoopAlreadyShown {
+			tc.skipPresent = true
+		} else {
+			tc.noPresent = true
+		}
+		return true
+	}
 	if p.recompositeStationary(ds, tree, bandDevs, bandOK, animRect) {
 		tc.evict(evictFirst, evictLast)
 		tc.stats.frames++
 		p.noteTiledFrame()
 		p.direct.valid = false
-		p.commitCompositor(ds, tree, !content && animRect.Empty() && !animFull)
+		p.commitCompositor(ds, tree, scrollOnly)
 		return true
 	}
 	for i := first; i <= last; i++ {
 		b := tc.bands[i]
 		y0, y1 := max(i*tileBandDev, syDev), min((i+1)*tileBandDev, syDev+h)
-		for y := y0; y < y1; y++ {
-			fo := (y - syDev) * frame.Stride
-			bo := (y - i*tileBandDev) * b.img.Stride
-			copy(frame.Pix[fo:fo+4*w], b.img.Pix[bo:bo+4*w])
+		if frame.Stride == 4*w && b.img.Stride == 4*w {
+			copy(frame.Pix[(y0-syDev)*frame.Stride:(y1-syDev)*frame.Stride],
+				b.img.Pix[(y0-i*tileBandDev)*b.img.Stride:(y1-i*tileBandDev)*b.img.Stride])
+		} else {
+			for y := y0; y < y1; y++ {
+				fo := (y - syDev) * frame.Stride
+				bo := (y - i*tileBandDev) * b.img.Stride
+				copy(frame.Pix[fo:fo+4*w], b.img.Pix[bo:bo+4*w])
+			}
 		}
 	}
 	tc.evict(evictFirst, evictLast)
@@ -772,6 +810,25 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	c.SetTransform(m)
 	if nS > 1 {
 		p.composeLayers(ds, tree, nil)
+	} else if vc := &p.vlLast; scrollOnly && len(ds.frames) == 0 && vc.valid && !vc.stale && vc.ok && len(vc.segs) == 0 &&
+		vc.tree == tree && vc.dgen == tree.DisplayGen() && vc.escGen == ds.elemScrollGen && vc.planID == tc.planID &&
+		vc.loadGen == ds.loadGen && vc.sx == ds.scrollX && vc.w == w && vc.h == h && vc.dpr == dpr &&
+		ds.scrollY >= vc.lo && ds.scrollY <= vc.hi {
+		// reuse the cached viewport layer bitmap (and modelled scrollbar)
+		// instead of re-rasterizing sticky/fixed text on every scroll step
+		if vc.vl != nil {
+			at := vc.at
+			if vc.sticky.on {
+				at.Y += int(math.Round((vc.sticky.vpY(ds.scrollY) - vc.sticky.refY) * dpr))
+			}
+			compositeOver(frame, vc.vl, at)
+		}
+		if vc.bar.show {
+			vc.bar.paint(gfx.NewCanvas(frame), dpr, ds.scrollX, ds.scrollY)
+		}
+		if vc.bar.hbar != nil {
+			compositeOver(frame, vc.bar.hbar, vc.bar.hbarAt)
+		}
 	} else {
 		c.Save()
 		tree.PaintViewportLayer(c, geom.RectXYWH(ds.scrollX, ds.scrollY-layout.BandMargin, vw, vh+2*layout.BandMargin))
@@ -781,13 +838,14 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	c = gfx.NewCanvas(frame)
 	c.SetTransform(m)
 	ds.paintEditing(c)
+	c = gfx.NewCanvas(frame)
 	c.SetTransform(geom.Scale(dpr, dpr))
 	ds.paintPopup(c)
 	tc.stats.frames++
 	p.noteTiledFrame()
 	p.recordStationary(ds, tree) // (vpcache.go)
 	p.direct.valid = false       // frame no longer what a direct paint left (damage.go)
-	p.commitCompositor(ds, tree, !content && animRect.Empty() && !animFull)
+	p.commitCompositor(ds, tree, scrollOnly)
 	return true
 }
 
@@ -1197,34 +1255,74 @@ func diffRectIn(prev, f *image.RGBA, r image.Rectangle) image.Rectangle {
 	}
 	w := r.Dx()
 	n := 4 * w
-	y0, y1, x0, x1 := -1, -1, w, 0
+	xOff := 4 * r.Min.X
+	y0 := -1
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		row := f.Pix[y*f.Stride+4*r.Min.X : y*f.Stride+4*r.Min.X+n]
-		prow := prev.Pix[y*prev.Stride+4*r.Min.X : y*prev.Stride+4*r.Min.X+n]
-		if bytes.Equal(row, prow) {
-			continue
-		}
-		if y0 < 0 {
+		fo := y*f.Stride + xOff
+		po := y*prev.Stride + xOff
+		if !bytes.Equal(f.Pix[fo:fo+n], prev.Pix[po:po+n]) {
 			y0 = y
-		}
-		y1 = y + 1
-		if x0 > 0 {
-			i := 0
-			for i < n && row[i] == prow[i] {
-				i++
-			}
-			x0 = min(x0, i/4)
-		}
-		if x1 < w {
-			j := n - 1
-			for j >= 0 && row[j] == prow[j] {
-				j--
-			}
-			x1 = max(x1, j/4+1)
+			break
 		}
 	}
 	if y0 < 0 {
 		return image.Rectangle{}
 	}
+	y1 := y0 + 1
+	for y := r.Max.Y - 1; y > y0; y-- {
+		fo := y*f.Stride + xOff
+		po := y*prev.Stride + xOff
+		if !bytes.Equal(f.Pix[fo:fo+n], prev.Pix[po:po+n]) {
+			y1 = y + 1
+			break
+		}
+	}
+	x0, x1 := w, 0
+	for y := y0; y < y1; y++ {
+		fo := y*f.Stride + xOff
+		po := y*prev.Stride + xOff
+		row := f.Pix[fo : fo+n]
+		prow := prev.Pix[po : po+n]
+		if x0 > 0 {
+			lim := x0 * 4
+			if !bytes.Equal(row[:lim], prow[:lim]) {
+				x0 = firstDiffByte(row[:lim], prow[:lim]) / 4
+			}
+		}
+		if x1 < w {
+			start := x1 * 4
+			if !bytes.Equal(row[start:n], prow[start:n]) {
+				x1 = (start+lastDiffByte(row[start:n], prow[start:n]))/4 + 1
+			}
+		}
+		if x0 == 0 && x1 == w {
+			break
+		}
+	}
 	return image.Rect(r.Min.X+x0, y0, r.Min.X+x1, y1)
+}
+
+func firstDiffByte(a, b []byte) int {
+	i := 0
+	for ; i+8 <= len(a); i += 8 {
+		if binary.LittleEndian.Uint64(a[i:]) != binary.LittleEndian.Uint64(b[i:]) {
+			break
+		}
+	}
+	for i < len(a) && a[i] == b[i] {
+		i++
+	}
+	return i
+}
+
+func lastDiffByte(a, b []byte) int {
+	j := len(a)
+	for ; j >= 8; j -= 8 {
+		if binary.LittleEndian.Uint64(a[j-8:j]) != binary.LittleEndian.Uint64(b[j-8:j]) {
+			break
+		}
+	}
+	for j--; j >= 0 && a[j] == b[j]; j-- {
+	}
+	return j
 }

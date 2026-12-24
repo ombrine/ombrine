@@ -539,6 +539,12 @@ func (b *Browser) jsHintDone() {
 // page's scrollbar is (chrome px).
 const tipEdgeInset = 14.0
 
+// chromeOverlayOpen reports whether a chrome bubble, menu or overlay
+// (other than b.pop, checked separately) is covering the top of the page.
+func (b *Browser) chromeOverlayOpen() bool {
+	return b.fx.edit != nil || b.fx.menu != nil || b.dl.open || b.pw.bubble != nil || b.tx.search != nil || b.tx.editor != nil
+}
+
 // paintJSOverlay draws the tooltip of a hovered JavaScript, pin or theme
 // button, or the first-run hint, below the toolbar, when it changed or
 // dirty (device px) overlaps it; it erases the old one first. Returns
@@ -548,7 +554,7 @@ func (b *Browser) paintJSOverlay(dirty image.Rectangle) image.Rectangle {
 	text, hint := "", false
 	var anchor geom.Rect
 	switch {
-	case !b.chromeShown() || b.popupOpen() || b.chromeModal():
+	case !b.chromeShown() || b.popupOpen() || b.chromeModal() || b.chromeOverlayOpen():
 	case b.hoverBtn == "js" || b.hoverBtn == "jspin" || b.hoverBtn == "theme":
 		text, anchor = b.jsTooltip(b.hoverBtn), b.jsButtonRect(b.hoverBtn)
 	case b.toolbarTipReady(&text, &anchor): // toolbar_layout.go: the other buttons

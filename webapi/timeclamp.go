@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"math"
+	"sync"
+	"time"
 )
 
 // High-resolution time coarsening (Spectre and timing side channels), as
@@ -34,6 +36,50 @@ func (w *Window) clampMS(ms float64) float64 {
 	return clampTimeMSRes(ms, w.clampKey, w.timeResolution())
 }
 
+// monotonicDiffMS gives a clamped time (clampMS) the form of Chromium's
+// performance.now(): the difference in milliseconds, as doubles, of two
+// monotonic times counted from far away (168.20000004768372 rather than
+// 168.2), which Chromium computes from times since boot. The base here is
+// a random per-process offset of one hour to ten days (aligned to the
+// clamping resolution), so the values do not reveal the uptime and the
+// clamping is unchanged.
+func (w *Window) monotonicDiffMS(ms float64) float64 {
+	us := ms * 1000
+	if math.IsNaN(us) || math.IsInf(us, 0) || math.Abs(us) > 1<<52 {
+		return ms
+	}
+	if w.monoOrigin == 0 {
+		// (from the real clock: hosts may run a virtual one)
+		o := monoMicros(time.Now()) - int64(math.Floor(us))
+		w.monoOrigin = o - mod(o, timeResolutionUS)
+	}
+	o := w.monoOrigin
+	return float64(o+int64(math.Round(us)))/1000 - float64(o)/1000
+}
+
+// monoClock is the process's monotonic time base (monoMicros).
+var monoClock struct {
+	once   sync.Once
+	start  time.Time
+	baseUS int64
+}
+
+// monoMicros is t on the process's monotonic clock, in microseconds.
+func monoMicros(t time.Time) int64 {
+	monoClock.once.Do(func() {
+		var b [8]byte
+		_, _ = rand.Read(b[:])
+		const hour, span = int64(3600e6), int64(10*24*3600e6 - 3600e6)
+		monoClock.start = time.Now()
+		monoClock.baseUS = hour + int64(binary.LittleEndian.Uint64(b[:])%uint64(span))
+	})
+	d := t.Sub(monoClock.start).Microseconds()
+	if d < 0 || d > int64(30*24*3600e6) {
+		d = 0
+	}
+	return monoClock.baseUS + d
+}
+
 // clampTimeMS is the clamping function: monotonic (non-decreasing) in ms
 // for a fixed key, values are multiples of timeResolutionUS.
 func clampTimeMS(ms float64, key uint64) float64 {
@@ -46,12 +92,16 @@ func clampTimeMSRes(ms float64, key uint64, res int64) float64 {
 	if math.IsNaN(us) || math.IsInf(us, 0) || math.Abs(us) > 1<<62 {
 		return ms
 	}
-	t := int64(math.Floor(us))
+	return float64(clampUS(int64(math.Floor(us)), key, res)) / 1000
+}
+
+// clampUS is the clamping of a time t in microseconds.
+func clampUS(t int64, key uint64, res int64) int64 {
 	lower := t - mod(t, res)
 	if t-lower > int64(clampThreshold(lower, key, res)) { // exact multiples stay put
 		lower += res
 	}
-	return float64(lower) / 1000
+	return lower
 }
 
 func mod(a, n int64) int64 {

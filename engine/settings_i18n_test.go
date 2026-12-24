@@ -24,7 +24,7 @@ func TestSettingsFrench(t *testing.T) {
 	tp.load("about:settings")
 	txt := docText(tp)
 	for _, want := range []string{"Confidentialité et sécurité", "Paramètres des sites", "Moteur de recherche",
-		"Effacer les données de navigation", "Thème", "Cookies et données de sites", "Mode HTTPS uniquement"} {
+		"Effacer les données de navigation", "Thème", "Défilement doux", "Cookies et données de sites", "Mode HTTPS uniquement"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("French settings page lacks %q", want)
 		}

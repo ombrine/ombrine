@@ -102,7 +102,7 @@ func bundleFiles(o Options) ([]bundleFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	exe, err := executable(o.Binaries)
+	exe, err := Universal(o.Binaries)
 	if err != nil {
 		return nil, err
 	}
@@ -201,9 +201,13 @@ func Zip(w io.Writer, root string, o Options, mtime time.Time) error {
 	return zw.Close()
 }
 
-// executable returns the single binary, or a universal (fat) binary of
-// several thin darwin binaries of different architectures.
-func executable(paths []string) ([]byte, error) {
+// Universal returns the single binary, or merges several thin darwin
+// Mach-O executables of different architectures into a universal (fat)
+// binary.
+func Universal(paths []string) ([]byte, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("macbundle: no binary")
+	}
 	type slice struct {
 		cpu, sub uint32
 		data     []byte

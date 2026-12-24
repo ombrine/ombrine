@@ -86,12 +86,12 @@ func tabsOnUI(t *testing.T, b *Browser, fn func()) {
 	ch := make(chan struct{})
 	select {
 	case b.ui <- func() { defer close(ch); fn() }:
-	case <-time.After(5 * time.Second):
+	case <-time.After(uiWait):
 		t.Fatal("UI not responding")
 	}
 	select {
 	case <-ch:
-	case <-time.After(20 * time.Second):
+	case <-time.After(uiWait):
 		t.Fatal("UI call timed out")
 	}
 }
@@ -100,7 +100,7 @@ func (h *tabsHarness) on(fn func()) { h.t.Helper(); tabsOnUI(h.t, h.b, fn) }
 
 func (h *tabsHarness) waitFor(what string, cond func() bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(uiWait)
 	for time.Now().Before(deadline) {
 		ok := false
 		h.on(func() { ok = cond() })
@@ -399,6 +399,12 @@ func TestTabsSearchShortcutsOverflow(t *testing.T) {
 	h.waitFor("ctrl+1", func() bool { return h.b.active == 0 })
 	h.key("9", "9", accelMod())
 	h.waitFor("ctrl+9", func() bool { return h.b.active == len(h.b.tabs)-1 })
+	if runtime.GOOS == "linux" {
+		h.key("1", "1", platform.ModAlt)
+		h.waitFor("alt+1", func() bool { return h.b.active == 0 })
+		h.key("9", "9", platform.ModAlt)
+		h.waitFor("alt+9", func() bool { return h.b.active == len(h.b.tabs)-1 })
+	}
 	h.key("PageUp", "", platform.ModCtrl|platform.ModShift)
 	h.waitFor("move left", func() bool { return h.b.active == len(h.b.tabs)-2 && tabTitle(h.b.cur()) == "P5" })
 
@@ -542,9 +548,8 @@ func TestTabsMemorySaver(t *testing.T) {
 	})
 
 	// the idle timer: every eligible background tab goes
-	saveEvery, saveAfter := discardCheckEvery, discardAfterOverride
-	discardCheckEvery, discardAfterOverride = time.Millisecond, time.Millisecond
-	defer func() { discardCheckEvery, discardAfterOverride = saveEvery, saveAfter }()
+	// (set on the UI goroutine, which reads them)
+	h.on(func() { h.b.tx.checkEvery, h.b.tx.discardAfter = time.Millisecond, time.Millisecond })
 	h.on(func() { h.b.setAudible(audible, false); audible.x.audibleAt = time.Time{} })
 	h.waitFor("idle discards", func() bool {
 		n := 0

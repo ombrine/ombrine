@@ -32,8 +32,17 @@ type findState struct {
 	field textField
 	res   engine.FindResult
 	query string // query last sent to the engine
+	focus string // keyboard-focused part: "" field, "prev", "next", "close"
 	hover string
 	press string
+}
+
+func (f *findState) controls() []string {
+	out := []string{""}
+	if f.res.Total > 0 {
+		out = append(out, "prev", "next")
+	}
+	return append(out, "close")
 }
 
 func init() {
@@ -98,7 +107,9 @@ func (b *Browser) openFindBar() {
 	if b.addrFocus {
 		b.blurAddress()
 	}
+	b.acc.kfocus = ""
 	b.closeSuggest()
+	f.focus = ""
 	b.fx.findFocus = true
 	b.fxDirty()
 }
@@ -172,6 +183,9 @@ func (b *Browser) findResult(t *tab, r engine.FindResult) {
 		return
 	}
 	f.res = r
+	if r.Total == 0 && (f.focus == "prev" || f.focus == "next") {
+		f.focus = ""
+	}
 	if b.cur() == t {
 		b.fxDirty()
 	}
@@ -189,21 +203,56 @@ func (b *Browser) findKey(e platform.KeyEvent) bool {
 	if !e.Down {
 		return true
 	}
+	ctrl := accelMods(e.Mods)
+	if e.Key == "F6" && !e.Mods.Alt() && !e.Mods.Meta() {
+		// let F6 leave the find bar through chromeFocusKey's pane cycle
+		b.fx.findFocus = false
+		f.focus = ""
+		b.fxDirty()
+		return false
+	}
 	b.fxDirty()
 	switch {
 	case e.Key == "Escape":
 		b.closeFindBar(true)
 		return true
+	case e.Key == "Tab" && !ctrl && !e.Mods.Alt() && !e.Mods.Meta():
+		cs := f.controls()
+		i := indexOf(cs, f.focus)
+		d := 1
+		if e.Mods.Shift() {
+			d = -1
+		}
+		f.focus = cs[(i+d+len(cs))%len(cs)]
+		return true
 	case e.Key == "Enter":
-		b.runFind(t, f, true, e.Mods.Shift())
+		switch f.focus {
+		case "prev":
+			b.runFind(t, f, true, true)
+		case "next":
+			b.runFind(t, f, true, false)
+		case "close":
+			b.closeFindBar(true)
+		default:
+			b.runFind(t, f, true, e.Mods.Shift())
+		}
+		return true
+	case (e.Key == " " || e.Code == "Space") && !ctrl && !e.Mods.Alt() && f.focus != "":
+		switch f.focus {
+		case "prev":
+			b.runFind(t, f, true, true)
+		case "next":
+			b.runFind(t, f, true, false)
+		case "close":
+			b.closeFindBar(true)
+		}
 		return true
 	case e.Key == "F3":
 		b.runFind(t, f, true, e.Mods.Shift())
 		return true
 	}
-	ctrl := accelMods(e.Mods)
-	editKey := !ctrl || len(e.Key) == 1 && (e.Key == "a" || e.Key == "A" || e.Key == "c" || e.Key == "C" || e.Key == "v" || e.Key == "V" || e.Key == "x" || e.Key == "X") ||
-		e.Key == "Backspace" || e.Key == "ArrowLeft" || e.Key == "ArrowRight"
+	editKey := f.focus == "" && (!ctrl || len(e.Key) == 1 && (e.Key == "a" || e.Key == "A" || e.Key == "c" || e.Key == "C" || e.Key == "v" || e.Key == "V" || e.Key == "x" || e.Key == "X") ||
+		e.Key == "Backspace" || e.Key == "ArrowLeft" || e.Key == "ArrowRight")
 	if editKey {
 		if used, changed := f.field.key(e, b.clip); used {
 			if changed {
@@ -212,7 +261,7 @@ func (b *Browser) findKey(e platform.KeyEvent) bool {
 			return true
 		}
 	}
-	if ctrl || e.Key == "F11" || e.Key == "F5" || e.Key == "F6" || e.Mods.Alt() {
+	if ctrl || e.Key == "F11" || e.Key == "F5" || e.Mods.Alt() {
 		return b.shortcut(e) || true
 	}
 	return true // never to the page
@@ -286,7 +335,7 @@ func (b *Browser) paintFindBar(p *painter) {
 		p.strokeRound(r.Inset(0.5, -8, 0.5, 0.5), 8, 1, colPopupLine)
 	}
 	fp := b.findLayout(r)
-	f.field.paint(p, fp.field.Inset(2, 0, 2, 0), b.fx.findFocus, i18n.T("findbar.placeholder", "Find in page"))
+	f.field.paint(p, fp.field.Inset(2, 0, 2, 0), b.fx.findFocus && f.focus == "", i18n.T("findbar.placeholder", "Find in page"))
 	cnt := f.countText()
 	if cnt != "" {
 		col := colTextDim
@@ -304,6 +353,9 @@ func (b *Browser) paintFindBar(p *painter) {
 	}{{"prev", fp.prev}, {"next", fp.next}, {"close", fp.close}} {
 		if f.hover == part.name && (enabled || part.name == "close") {
 			p.round(part.rr, part.rr.W()/2, colHover)
+		}
+		if b.fx.findFocus && f.focus == part.name && (enabled || part.name == "close") {
+			p.strokeRound(part.rr.Inset(0.5, 0.5, 0.5, 0.5), part.rr.W()/2, 2, colFocus)
 		}
 		col := colIcon
 		if !enabled && part.name != "close" {
@@ -386,6 +438,7 @@ func (b *Browser) findMouse(e platform.MouseEvent) bool {
 			b.blurAddress()
 		}
 		b.fx.findFocus = true
+		f.focus = ""
 		if hit == "field" {
 			f.field.caret = f.field.indexAt(b.painter(nil), fp.field.Min.X+2, pt.X)
 			if !e.Mods.Shift() {

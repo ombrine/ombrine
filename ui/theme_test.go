@@ -72,6 +72,8 @@ func TestThemeContrast(t *testing.T) {
 			check("Warn on "+name, th.Warn, surfaces[name], 4.5)
 			check("Error on "+name, th.Error, surfaces[name], 4.5)
 			check("Secure on "+name, th.Secure, surfaces[name], 3)
+			check("UserCA on "+name, th.UserCA, surfaces[name], 3)
+			check("UserCA on Hover/"+name, th.UserCA, over(th.Hover, surfaces[name]), 3)
 			check("Focus on "+name, th.Focus, surfaces[name], 3)
 		}
 		check("OnAccent on Focus", th.OnAccent, th.Focus, 4.5)

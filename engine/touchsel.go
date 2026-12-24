@@ -139,6 +139,13 @@ func (ds *docState) touchSelectAt(target *dom.Node, cx, cy float64) TouchPress {
 		if in.editNode != f {
 			return TouchPressNone
 		}
+		// a soft keyboard's composition ends first, keeping its text (as a
+		// tap does): a selection elsewhere under an active composition
+		// leaves the keyboard and the field disagreeing (textinput.go)
+		p.imeSettle(ds, f)
+		if !ds.current() || ds.doc.Focused() != f || in.editNode != f {
+			return TouchPressNone
+		}
 		ds.syncEdit(f)
 		in.mx, in.my = cx, cy
 		idx, ok := ds.caretFromPoint(f)

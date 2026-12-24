@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"time"
 
 	"browser/download"
 	"browser/engine"
@@ -20,6 +21,7 @@ type HeadlessConfig struct {
 	Width, Height int              // viewport CSS px (default 1280x800)
 	DPR           float64          // default 1
 	Scripting     bool
+	PrefersDark   bool // initial prefers-color-scheme: dark for tabs
 	UserAgent     string
 	// Downloads, if set, receives download responses (nil: downloads
 	// show a "cannot display" page).
@@ -46,7 +48,7 @@ type htab struct {
 	rec        *Recorder
 	ua         string
 	loader     *netload.Loader // set by newPage; a popup shares its opener's (window.open needs it)
-	w, h       int // CSS px
+	w, h       int             // CSS px
 	title, url string
 }
 
@@ -108,6 +110,7 @@ func (h *Headless) newPage(t *htab) *engine.Page {
 	cfg := engine.Config{
 		Width: int(math.Round(float64(w) * dpr)), Height: int(math.Round(float64(ht) * dpr)), DPR: dpr,
 		Loader: l, Profile: h.cfg.Profile, Fonts: h.fonts, ScriptingEnabled: h.cfg.Scripting, UserAgent: ua,
+		PrefersDark:    h.cfg.PrefersDark,
 		NoSmoothScroll: true, Tracer: t.rec.Tracer(), Downloads: h.cfg.Downloads,
 		OnConsole: func(level, msg string) {}, // the recorder gets them through the agent observer
 		OnTitle: func(title string) {
@@ -297,7 +300,7 @@ func (h *Headless) SetUserAgent(id, ua string) error {
 	return nil
 }
 
-// Close closes every tab.
+// Close closes every tab in parallel under an overall deadline.
 func (h *Headless) Close() {
 	h.mu.Lock()
 	h.quit = true
@@ -308,14 +311,10 @@ func (h *Headless) Close() {
 		pages[i] = t.page
 	}
 	h.mu.Unlock()
-	var wg sync.WaitGroup
-	for i, t := range tabs {
+	for _, t := range tabs {
 		t.rec.Detach()
-		wg.Add(1)
-		go func(p *engine.Page) {
-			defer wg.Done()
-			p.Close()
-		}(pages[i])
 	}
-	wg.Wait()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	engine.ClosePages(ctx, pages)
 }

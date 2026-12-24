@@ -188,6 +188,7 @@ func installPathMethods(cl *Class, get func(c *Call) pathAPI) {
 	cl.Method("arcTo", 5, func(c *Call) js.Value {
 		p := get(c)
 		a := nums(c, 5)
+		negativeRadius(c, "radius", a[4])
 		c.Check(p.ArcTo(a[0], a[1], a[2], a[3], a[4]))
 		return js.Undefined
 	})
@@ -207,12 +208,15 @@ func installPathMethods(cl *Class, get func(c *Call) pathAPI) {
 	cl.Method("arc", 5, func(c *Call) js.Value {
 		p := get(c)
 		a := nums(c, 5)
+		negativeRadius(c, "radius", a[2])
 		c.Check(p.Arc(a[0], a[1], a[2], a[3], a[4], c.Bool(5)))
 		return js.Undefined
 	})
 	cl.Method("ellipse", 7, func(c *Call) js.Value {
 		p := get(c)
 		a := nums(c, 7)
+		negativeRadius(c, "major-axis radius", a[2])
+		negativeRadius(c, "minor-axis radius", a[3])
 		c.Check(p.Ellipse(a[0], a[1], a[2], a[3], a[4], a[5], a[6], c.Bool(7)))
 		return js.Undefined
 	})
@@ -251,8 +255,7 @@ func (w *Window) installCanvasSupport() {
 		{"fontBoundingBoxDescent", func(m *canvas.TextMetrics) float64 { return m.FontBoundingBoxDescent }},
 		{"actualBoundingBoxAscent", func(m *canvas.TextMetrics) float64 { return m.ActualBoundingBoxAscent }},
 		{"actualBoundingBoxDescent", func(m *canvas.TextMetrics) float64 { return m.ActualBoundingBoxDescent }},
-		{"emHeightAscent", func(m *canvas.TextMetrics) float64 { return m.EmHeightAscent }},
-		{"emHeightDescent", func(m *canvas.TextMetrics) float64 { return m.EmHeightDescent }},
+		// (no emHeightAscent/emHeightDescent: Chromium 156 does not expose them)
 		{"hangingBaseline", func(m *canvas.TextMetrics) float64 { return m.HangingBaseline }},
 		{"alphabeticBaseline", func(m *canvas.TextMetrics) float64 { return m.AlphabeticBaseline }},
 		{"ideographicBaseline", func(m *canvas.TextMetrics) float64 { return m.IdeographicBaseline }},
@@ -517,6 +520,12 @@ func (w *Window) installContext2D(cl *Class, offscreen bool) {
 		ctx := cx(c)
 		c.Need(6)
 		x0, y0, r0, x1, y1, r1 := c.Finite(0), c.Finite(1), c.Finite(2), c.Finite(3), c.Finite(4), c.Finite(5)
+		if r0 < 0 {
+			c.DOMError("IndexSizeError", "The r0 provided is less than 0.")
+		}
+		if r1 < 0 {
+			c.DOMError("IndexSizeError", "The r1 provided is less than 0.")
+		}
 		g, err := ctx.CreateRadialGradient(x0, y0, r0, x1, y1, r1)
 		c.Check(err)
 		return w.newGradient(g)
@@ -715,10 +724,24 @@ func (w *Window) installContext2D(cl *Class, offscreen bool) {
 		ctx := cx(c)
 		c.Need(1)
 		if h, ok := ArgHost[*imageDataHost](c, 0); ok {
+			sw, sh := int64(h.w), int64(h.h)
+			if sw <= 0 || sh <= 0 {
+				c.DOMError("IndexSizeError", "The source width or height is 0.")
+			}
+			if sw > canvas.MaxPixels || sh > canvas.MaxPixels || sw*sh > canvas.MaxPixels {
+				c.RangeError("Out of memory at ImageData creation.")
+			}
+			ch, ok := w.chargeImageDataPixels(sw * sh)
+			if !ok {
+				c.RangeError("Out of memory at ImageData creation.")
+			}
 			id, err := ctx.CreateImageDataFrom(&canvas.ImageData{Width: h.w, Height: h.h, ColorSpace: h.cs})
-			c.Check(err)
+			if err != nil {
+				ch.release()
+				c.Check(err)
+			}
 			id.ColorSpace = h.cs
-			return w.newImageData(c, id)
+			return w.newImageDataCharged(id, ch)
 		}
 		if len(c.Args) < 2 {
 			c.TypeError("parameter 1 is not of type 'ImageData'.")
@@ -726,10 +749,30 @@ func (w *Window) installContext2D(cl *Class, offscreen bool) {
 		sw := int(c.enforceRange(c.Arg(0), math.MinInt32, math.MaxInt32, "long"))
 		sh := int(c.enforceRange(c.Arg(1), math.MinInt32, math.MaxInt32, "long"))
 		cs := c.imageDataSettings(2, ctx.ContextAttributes().ColorSpace)
+		if sw == 0 || sh == 0 {
+			c.DOMError("IndexSizeError", "The source width or height is 0.")
+		}
+		aw, ah := int64(sw), int64(sh)
+		if aw < 0 {
+			aw = -aw
+		}
+		if ah < 0 {
+			ah = -ah
+		}
+		if aw > canvas.MaxPixels || ah > canvas.MaxPixels || aw*ah > canvas.MaxPixels {
+			c.RangeError("Out of memory at ImageData creation.")
+		}
+		ch, ok := w.chargeImageDataPixels(aw * ah)
+		if !ok {
+			c.RangeError("Out of memory at ImageData creation.")
+		}
 		id, err := ctx.CreateImageData(sw, sh)
-		c.Check(err)
+		if err != nil {
+			ch.release()
+			c.Check(err)
+		}
 		id.ColorSpace = cs
-		return w.newImageData(c, id)
+		return w.newImageDataCharged(id, ch)
 	})
 	cl.Method("getImageData", 4, func(c *Call) js.Value {
 		ctx := cx(c)
@@ -739,10 +782,33 @@ func (w *Window) installContext2D(cl *Class, offscreen bool) {
 			v[i] = int(c.enforceRange(c.Arg(i), math.MinInt32, math.MaxInt32, "long"))
 		}
 		cs := c.imageDataSettings(4, ctx.ContextAttributes().ColorSpace)
+		if v[2] == 0 || v[3] == 0 {
+			c.DOMError("IndexSizeError", "The source width or height is 0.")
+		}
+		if !ctx.OriginClean() {
+			c.DOMError("SecurityError", "The canvas has been tainted by cross-origin data.")
+		}
+		aw, ah := int64(v[2]), int64(v[3])
+		if aw < 0 {
+			aw = -aw
+		}
+		if ah < 0 {
+			ah = -ah
+		}
+		if aw > canvas.MaxPixels || ah > canvas.MaxPixels || aw*ah > canvas.MaxPixels {
+			c.RangeError("Out of memory at ImageData creation.")
+		}
+		ch, ok := w.chargeImageDataPixels(aw * ah)
+		if !ok {
+			c.RangeError("Out of memory at ImageData creation.")
+		}
 		id, err := ctx.GetImageData(v[0], v[1], v[2], v[3])
-		c.Check(err)
+		if err != nil {
+			ch.release()
+			c.Check(err)
+		}
 		id.ColorSpace = cs
-		return w.newImageData(c, id)
+		return w.newImageDataCharged(id, ch)
 	})
 	cl.Method("putImageData", 3, func(c *Call) js.Value {
 		s := hs(c)
@@ -776,4 +842,12 @@ func (w *Window) installContext2D(cl *Class, offscreen bool) {
 		s.markDirty()
 		return js.Undefined
 	})
+}
+
+// negativeRadius throws Blink's IndexSizeError for a negative radius
+// argument of arc, arcTo or ellipse, which names the value.
+func negativeRadius(c *Call, what string, r float64) {
+	if r < 0 {
+		c.DOMError("IndexSizeError", "The "+what+" provided ("+c.W.toStr(Num(r))+") is negative.")
+	}
 }

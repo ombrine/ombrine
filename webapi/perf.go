@@ -46,7 +46,8 @@ type perfState struct {
 	supportedTypesValue js.Value
 	confidence          *js.Object
 
-	rend perfRender // paint, LCP, layout shift, long task, event timing (perf_render.go)
+	rend    perfRender      // paint, LCP, layout shift, long task, event timing (perf_render.go)
+	memInfo memoryInfoCache // per-window performance.memory cache (memoryinfo.go)
 }
 
 const (
@@ -156,6 +157,9 @@ func (w *Window) installPerformance(win *Class) {
 	p := w.DefineClass("Performance", "EventTarget", nil, 0)
 	p.Method("now", 0, func(c *Call) js.Value { return Num(w.nowMS()) })
 	p.Getter("timeOrigin", func(c *Call) js.Value { return Num(w.timeOriginMS()) })
+	if w.wk == nil {
+		w.installMemoryInfo(p)
+	}
 	p.Method("mark", 1, func(c *Call) js.Value {
 		c.Need(1)
 		e := w.makeMark(c)

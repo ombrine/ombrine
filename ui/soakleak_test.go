@@ -36,7 +36,7 @@ func soakGC() {
 func waitPagesFreed(t *testing.T, want int64, wps []weak.Pointer[engine.Page]) {
 	t.Helper()
 	var pages int64
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(uiWait)
 	for time.Now().Before(deadline) {
 		soakGC()
 		if pages, _ = engine.LiveCounts(); pages <= want {

@@ -413,6 +413,10 @@ func (b *Browser) openPrint(t *tab, scripted bool) {
 	if b.addrFocus && b.cur() == t {
 		b.blurAddress()
 	}
+	if b.cur() == t {
+		b.acc.kfocus = ""
+		b.dirtyCh = true
+	}
 	pp := &printPreview{opts: b.loadPrintOptions(), scripted: scripted, want: printFirstPages, inches: usesLetter()}
 	pp.dests = []PrintDestination{{ID: printDestPDF, Name: i18n.T("print.save_as_pdf", "Save as PDF")}}
 	pp.ranges = printField{max: printRangeMax, allow: rangeRune}

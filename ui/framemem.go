@@ -49,6 +49,7 @@ func (b *Browser) snapTab(t *tab) {
 		}
 	})
 	if snap != nil {
+		b.videoLayerSnap(snap) // videolayer.go
 		t.mu.Lock()
 		t.snap = snap // (a new image: swThumb caches by pointer)
 		t.mu.Unlock()

@@ -48,14 +48,29 @@ type barKind int
 const (
 	barGPU     barKind = iota // slow 3D: use the GPU (this file)
 	barHWVideo                // video needs hardware decoding (hwvinfobar.go)
+	barSpellDL                // a note without buttons but Close: a spelling dictionary downloads (spellcheck.go)
 )
 
 // gpuBarReq is one pending bar request.
 type gpuBarReq struct {
 	kind barKind
-	site string // the site the permission would be stored for
-	top  string // hardware video: the top-level site the request belongs to
+	site string   // the site the permission would be stored for
+	top  string   // hardware video: the top-level site the request belongs to
+	msg  []string // a note's text, longest form first (barSpellDL)
 }
+
+// barNoteKey is the key of a note bar for a tab's URL: its site, or the
+// URL itself (internal pages); the note stays until closed or the tab
+// leaves it.
+func barNoteKey(raw string) string {
+	if s := gpuSiteOfURL(raw); s != "" {
+		return s
+	}
+	return raw
+}
+
+// isNote reports a bar that only informs (Close is its one button).
+func (r gpuBarReq) isNote() bool { return r.kind == barSpellDL }
 
 // gpuBarState is the bar's state (UI goroutine).
 type gpuBarState struct {
@@ -129,7 +144,7 @@ func (b *Browser) gpuBarSite() string {
 // dropping those that no longer apply.
 func (b *Browser) gpuBarCur() (gpuBarReq, bool) {
 	t := b.cur()
-	if t == nil || len(b.gpubar.pending) == 0 || !b.chromeShown() || b.jsBarShown() {
+	if t == nil || len(b.gpubar.pending) == 0 || !b.chromeShown() || b.jsBarShown() || t.print != nil || t.dialog != nil {
 		return gpuBarReq{}, false
 	}
 	l := b.gpubar.pending[t]
@@ -151,6 +166,9 @@ func (b *Browser) siteBarValid(t *tab, r gpuBarReq) bool {
 	}
 	if r.kind == barHWVideo {
 		return b.hwvBarValid(t, r) // hwvinfobar.go
+	}
+	if r.isNote() {
+		return barNoteKey(t.url) == r.site
 	}
 	return gpuSiteOfURL(t.url) == r.site &&
 		engine.EffectiveGPUMode(b.gpuGlobalPrefs(t)) == engine.GPUModeAsk &&
@@ -176,6 +194,9 @@ func (b *Browser) gpuBarRect() (geom.Rect, bool) {
 
 // barMessages are the forms of r's message, longest first.
 func barMessages(r gpuBarReq) []string {
+	if r.isNote() {
+		return r.msg
+	}
 	if r.kind == barHWVideo {
 		return hwvBarMessages(asciiOnly(r.site)) // hwvinfobar.go
 	}
@@ -204,6 +225,11 @@ func gpuBarLabels(w float64) (allow, never string) {
 func (b *Browser) gpuBarParts(p *painter, r geom.Rect) (msg, allow, never, closeR geom.Rect) {
 	cy := r.Min.Y + (r.H()-jsBarBtnH)/2
 	closeR = geom.RectXYWH(r.Max.X-8-jsBarCloseW, r.Min.Y+(r.H()-jsBarCloseW)/2, jsBarCloseW, jsBarCloseW)
+	if req, _ := b.gpuBarCur(); req.isNote() {
+		// no Allow / Don't ask buttons (empty rectangles)
+		msg = geom.RectXYWH(r.Min.X+38, r.Min.Y, closeR.Min.X-10-(r.Min.X+38), r.H())
+		return
+	}
 	la, ln := gpuBarLabels(r.W())
 	x := closeR.Min.X - 10
 	// long labels in a narrow window: tighter buttons, clear of the icon
@@ -292,7 +318,7 @@ func (b *Browser) gpuBarAction(name string) {
 	if t == nil || !ok {
 		return
 	}
-	if (name == "allow" || name == "never") && b.gpuBarEarly() {
+	if (name == "allow" || name == "never") && (b.gpuBarEarly() || r.isNote()) {
 		return
 	}
 	set := engine.SetGPUPermission // the engine reloads the site's WebGL tabs
@@ -347,27 +373,33 @@ func (b *Browser) paintGPUBar(p *painter) {
 	if msg := gpuBarFitMessage(p, req, msgR.W()); msg != "" {
 		p.text(msg, msgR.Min.X, p.baseline(msgR.Min.Y, msgR.H()), msgR.W(), colText)
 	}
-	la, ln := gpuBarLabels(r.W())
-	p.round(allow, 4, colFocus)
-	if b.gpubar.hover == "allow" {
-		p.round(allow, 4, colHover)
+	if !req.isNote() { // a note has Close only
+		la, ln := gpuBarLabels(r.W())
+		p.round(allow, 4, colFocus)
+		if b.gpubar.hover == "allow" {
+			p.round(allow, 4, colHover)
+		}
+		p.text(la, allow.Min.X+(allow.W()-p.measure(la))/2, p.baseline(allow.Min.Y, allow.H()), allow.W(), colOnAccent)
+		p.round(never, 4, colField)
+		p.strokeRound(never.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+		if b.gpubar.hover == "never" {
+			p.round(never, 4, colHover)
+		}
+		p.text(ln, never.Min.X+(never.W()-p.measure(ln))/2, p.baseline(never.Min.Y, never.H()), never.W(), colLink)
 	}
-	p.text(la, allow.Min.X+(allow.W()-p.measure(la))/2, p.baseline(allow.Min.Y, allow.H()), allow.W(), colOnAccent)
-	p.round(never, 4, colField)
-	p.strokeRound(never.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
-	if b.gpubar.hover == "never" {
-		p.round(never, 4, colHover)
-	}
-	p.text(ln, never.Min.X+(never.W()-p.measure(ln))/2, p.baseline(never.Min.Y, never.H()), never.W(), colLink)
 	if b.gpubar.hover == "close" {
 		p.round(closeR, jsBarCloseW/2, colHover)
 	}
 	p.cross(closeR.Min.X+closeR.W()/2, closeR.Min.Y+closeR.H()/2, 4, 1.4, colTextDim)
 	switch b.acc.kfocus {
 	case "gpubarallow":
-		paintOuterFocusRing(p, allow)
+		if !req.isNote() {
+			paintOuterFocusRing(p, allow)
+		}
 	case "gpubarnever":
-		paintOuterFocusRing(p, never)
+		if !req.isNote() {
+			paintOuterFocusRing(p, never)
+		}
 	case "gpubarclose":
 		p.strokeRound(closeR.Inset(-1, -1, -1, -1), jsBarCloseW/2+1, 2, colFocus)
 	}
@@ -375,8 +407,12 @@ func (b *Browser) paintGPUBar(p *painter) {
 
 // gpuBarItems are the bar's keyboard focus items (focus.go infobarItems).
 func (b *Browser) gpuBarItems() []string {
-	if b.gpuBarSite() == "" {
+	r, ok := b.gpuBarCur()
+	if !ok || r.site == "" {
 		return nil
+	}
+	if r.isNote() {
+		return []string{"gpubarclose"}
 	}
 	return []string{"gpubarallow", "gpubarnever", "gpubarclose"}
 }
@@ -408,6 +444,9 @@ func (b *Browser) gpuBarAXNodes(btn axBtnFunc, kids []a11y.NodeID, rest []a11y.N
 		btn(axGPUBarAllow, "gpubarallow", la, true, allow),
 		btn(axGPUBarNever, "gpubarnever", ln, true, never),
 		btn(axGPUBarClose, "gpubarclose", i18n.T("common.close", "Close"), true, closeR),
+	}
+	if req.isNote() {
+		nodes = nodes[2:] // Close only
 	}
 	for i := range nodes {
 		nodes[i].Parent = axGPUBar

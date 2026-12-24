@@ -89,3 +89,10 @@
   - -dump settling (up to 3 s while requests run) can stop before a feed
     that keeps loading (weibo); empty <button>s are laid out with zero
     height (textgrid gives them a row).
+
+- -dump: the "[N]" link-number marker is appended after the layout, so a
+  link inside a bordered box (a button-styled link) pushes the box's right
+  border out by the marker's width ("│  Download Ombrine[9] │", seen on
+  the project website's buttons). Reserve the marker's cells in the box
+  width, or put the marker outside the box. The interactive -text view
+  has no markers and is fine.

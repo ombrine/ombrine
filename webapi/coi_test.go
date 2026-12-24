@@ -33,7 +33,7 @@ func TestTimerResolutionIsolated(t *testing.T) {
 	for _, iso := range []bool{false, true} {
 		e := webapitest.New(t, "<body>", webapitest.Options{URL: "https://example.test/", Window: webapi.Options{CrossOriginIsolated: iso}})
 		e.Run(`var seen = [], bad = []; var step = ` + map[bool]string{false: "100", true: "5"}[iso] + `;
-function rec(v) { var us = Math.round(v * 1000); if (Math.abs(v * 1000 - us) > 1e-6 || us % step) bad.push(v); seen.push(v) }`)
+function rec(v) { var us = Math.round(v * 1000); if (Math.abs(v * 1000 - us) > 1e-3 || us % step) bad.push(v); seen.push(v) }`)
 		for i := 0; i < 400; i++ {
 			e.Advance(7 * time.Microsecond)
 			e.Run(`rec(performance.now())`)

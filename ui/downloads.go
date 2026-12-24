@@ -26,8 +26,8 @@ import (
 // Downloads in the chrome: the toolbar button (shown once a download
 // started in this run, with the progress of the active ones as a ring),
 // the downloads bubble under it (recent downloads with pause / resume /
-// cancel / retry / keep / discard / open / show in folder, the "download
-// multiple files" permission prompts and a link to about:downloads), the
+// cancel / retry / keep / discard / open / show in folder, the automatic
+// downloads permission prompts and a link to about:downloads), the
 // save dialog of Prefs.AskWhereToSave (a path field with a directory
 // listing: there is no native file dialog) and Ctrl+J. The manager
 // (package download) is shared by the windows of a profile.
@@ -92,9 +92,13 @@ func (s *dlShared) each(fn func(w *Browser), user bool) {
 	}
 }
 
+// dlPrompt asks whether a site may download files automatically
+// (download.Config.AskTabPermission). decide's user=false refuses this
+// request only (nothing is remembered): the window or the tab closed.
 type dlPrompt struct {
 	origin string
-	reply  func(bool)
+	decide func(allow, user bool)
+	tab    *tab // the tab whose page asks (nil: shown whatever the tab)
 }
 
 // downloadsUI is the window's downloads state (Browser.dl).
@@ -106,11 +110,13 @@ type downloadsUI struct {
 	open    bool
 	auto    bool // opened by a download start: closes by itself
 	opened  time.Time
-	over    bool // the pointer is over the bubble
+	over    bool   // the pointer is over the bubble
+	focus   string // keyboard-focused bubble control id ("" when unfocused)
 	hover   string
 	press   string
 	prompts []dlPrompt
-	confirm int64 // "open anyway?" asked for this download
+	waiting []dlPrompt // prompts of background tabs, shown with their tab
+	confirm int64      // "open anyway?" asked for this download
 	msg     string
 	unseen  bool // a download finished since the bubble was last open
 	dirty   bool
@@ -162,12 +168,16 @@ func (b *Browser) initDownloads() {
 					r.Reply("", false)
 				}
 			},
-			AskPermission: func(origin string, reply func(bool)) {
-				if w := s.window(); w != nil {
-					w.postUser(func() { w.addDownloadPrompt(origin, reply) })
-				} else {
-					reply(false)
+			AskTabPermission: s.askAutoDownload,
+			// per-site answers: a container tab's own (Request.Permissions),
+			// a private profile's in memory
+			Permissions: prof.PermissionPrefs(),
+			OneFreeDownload: func() bool {
+				ps := prof.Prefs()
+				if reg := regularProfileOf(prof); reg != nil {
+					ps = reg.Prefs() // a private window follows the regular profile's setting
 				}
+				return download.OneFreeDownload(ps)
 			},
 			Store:         prof.DownloadHistory(),
 			Private:       prof.InMemory(),
@@ -194,10 +204,10 @@ func (b *Browser) closeDownloads() {
 	if s == nil {
 		return
 	}
-	for _, p := range b.dl.prompts {
-		p.reply(false)
+	for _, p := range append(b.dl.prompts, b.dl.waiting...) {
+		p.decide(false, false)
 	}
-	b.dl.prompts = nil
+	b.dl.prompts, b.dl.waiting = nil, nil
 	if b.dl.save != nil {
 		b.dl.save.cancel()
 		b.dl.save = nil
@@ -403,6 +413,7 @@ func (b *Browser) downloadsTick() {
 	if _, active := b.downloadsProgress(); active {
 		b.dirtyCh = true
 	}
+	b.syncDownloadPrompts()
 	if b.dl.open && b.dl.auto && !b.dl.over && time.Since(b.dl.opened) > dlAutoClose && !b.downloadsNeedDecision() {
 		b.closeDownloadsBubble()
 	}
@@ -420,9 +431,11 @@ func (b *Browser) openDownloadsBubble(auto bool) {
 	}
 	b.refreshDownloads()
 	b.dl.open, b.dl.auto, b.dl.opened = true, auto, time.Now()
-	b.dl.confirm, b.dl.msg = 0, ""
+	b.dl.confirm, b.dl.msg, b.dl.focus = 0, "", ""
 	if !auto {
 		b.dl.unseen = false
+		b.acc.kfocus = ""
+		b.dlFocusFirst()
 	}
 	b.dl.dirty, b.dirtyCh = true, true
 }
@@ -431,9 +444,44 @@ func (b *Browser) closeDownloadsBubble() {
 	if !b.dl.open {
 		return
 	}
-	b.dl.open, b.dl.over, b.dl.hover, b.dl.press = false, false, "", ""
+	b.dl.open, b.dl.over, b.dl.hover, b.dl.press, b.dl.focus = false, false, "", "", ""
 	b.dl.confirm = 0
 	b.dirtyCh, b.dirtyPg = true, true
+}
+
+// dlFocusHits returns the keyboard-focusable controls of the downloads
+// bubble in Tab order (safe default Block before Allow on prompts).
+func dlFocusHits(l dlLayout) []string {
+	var out []string
+	// pacts stores [allow, block] per prompt; present Block before Allow.
+	for i := 0; i+1 < len(l.pacts); i += 2 {
+		out = append(out, l.pacts[i+1].id, l.pacts[i].id)
+	}
+	for _, r := range l.rows {
+		for _, h := range r.acts {
+			if h.r == r.nameHit {
+				continue
+			}
+			out = append(out, h.id)
+		}
+	}
+	return append(out, "all", "close")
+}
+
+// dlFocusFirst moves keyboard focus to the first control of the downloads
+// bubble.
+func (b *Browser) dlFocusFirst() {
+	if !b.dl.open {
+		return
+	}
+	b.dl.auto = false
+	hits := dlFocusHits(b.dlLayout(b.painter(nil)))
+	if len(hits) > 0 {
+		b.dl.focus = hits[0]
+	} else {
+		b.dl.focus = ""
+	}
+	b.dl.dirty, b.dirtyCh = true, true
 }
 
 func (b *Browser) toggleDownloadsBubble() {
@@ -444,14 +492,106 @@ func (b *Browser) toggleDownloadsBubble() {
 	b.openDownloadsBubble(false)
 }
 
-// addDownloadPrompt asks for the "download multiple files" permission.
-func (b *Browser) addDownloadPrompt(origin string, reply func(bool)) {
-	if len(b.dl.prompts) >= dlMaxPrompts {
-		reply(false)
+// askAutoDownload routes a page's automatic-download prompt to the
+// window holding its tab (download.Config.AskTabPermission): each window
+// looks for the page among its tabs; a page in no tab is refused.
+func (s *dlShared) askAutoDownload(page any, origin string, decide func(allow, user bool)) {
+	s.mu.Lock()
+	ws := append([]*Browser(nil), s.wins...)
+	s.mu.Unlock()
+	p, _ := page.(*engine.Page)
+	if p == nil || len(ws) == 0 {
+		decide(false, false)
 		return
 	}
-	b.dl.prompts = append(b.dl.prompts, dlPrompt{origin: origin, reply: reply})
+	var mu sync.Mutex
+	left, claimed := len(ws), false
+	for _, w := range ws {
+		w.postUser(func() {
+			t := w.tabOfPage(p)
+			mu.Lock()
+			left--
+			mine := t != nil && !claimed
+			claimed = claimed || mine
+			none := left == 0 && !claimed
+			mu.Unlock()
+			switch {
+			case mine:
+				w.addTabDownloadPrompt(t, origin, decide)
+			case none:
+				decide(false, false)
+			}
+		})
+	}
+}
+
+// tabOfPage returns the tab showing page, nil if none.
+func (b *Browser) tabOfPage(p *engine.Page) *tab {
+	for _, t := range b.tabs {
+		if t.page == p {
+			return t
+		}
+	}
+	return nil
+}
+
+// addDownloadPrompt asks whether origin may download files automatically,
+// whatever tab is shown.
+func (b *Browser) addDownloadPrompt(origin string, reply func(bool)) {
+	b.addTabDownloadPrompt(nil, origin, func(allow, user bool) { reply(allow) })
+}
+
+// addTabDownloadPrompt asks for t's page: the prompt shows while t is the
+// shown tab (a background tab's request waits, as other permission
+// prompts do).
+func (b *Browser) addTabDownloadPrompt(t *tab, origin string, decide func(allow, user bool)) {
+	if len(b.dl.prompts)+len(b.dl.waiting) >= dlMaxPrompts {
+		decide(false, false)
+		return
+	}
+	pr := dlPrompt{origin: origin, decide: decide, tab: t}
+	if t != nil && t != b.cur() {
+		b.dl.waiting = append(b.dl.waiting, pr)
+		return
+	}
+	b.dl.prompts = append(b.dl.prompts, pr)
 	b.openDownloadsBubble(false)
+}
+
+// syncDownloadPrompts shows the prompts of the shown tab and puts those
+// of other tabs back to waiting (UI ticker).
+func (b *Browser) syncDownloadPrompts() {
+	if len(b.dl.prompts) == 0 && len(b.dl.waiting) == 0 {
+		return
+	}
+	cur := b.cur()
+	var shown, waiting []dlPrompt
+	in, out := false, false
+	for _, pr := range b.dl.prompts {
+		if pr.tab != nil && pr.tab != cur {
+			waiting, out = append(waiting, pr), true
+		} else {
+			shown = append(shown, pr)
+		}
+	}
+	for _, pr := range b.dl.waiting {
+		if pr.tab == cur {
+			shown, in = append(shown, pr), true
+		} else {
+			waiting = append(waiting, pr)
+		}
+	}
+	if !in && !out {
+		return
+	}
+	b.dl.prompts, b.dl.waiting = shown, waiting
+	switch {
+	case in:
+		b.openDownloadsBubble(false)
+	case len(shown) == 0 && len(b.dl.items) == 0:
+		b.closeDownloadsBubble()
+	}
+	b.dl.dirty, b.dirtyCh = true, true
 }
 
 // ---------------------------------------------------------------------------
@@ -706,6 +846,9 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 	if b.dl.hover == "close" {
 		p.round(cr, 12, colHover)
 	}
+	if b.dl.focus == "close" {
+		p.strokeRound(cr.Inset(-1, -1, -1, -1), 13, 2, colFocus)
+	}
 	p.cross(cr.Min.X+12, cr.Min.Y+12, 4, 1.4, colTextDim)
 	if b.dl.msg != "" {
 		p.text(b.dl.msg, x0, p.baseline(r.Min.Y+dlHeaderH-14, 14), inner, colWarn)
@@ -713,6 +856,9 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 	link := func(h dlHit, label string, col gfx.Paint) {
 		if b.dl.hover == h.id {
 			p.round(h.r, 4, colHover)
+		}
+		if b.dl.focus == h.id {
+			p.strokeRound(h.r.Inset(-1.5, -1.5, -1.5, -1.5), 5, 2, colFocus)
 		}
 		p.text(label, h.r.Min.X+6, p.baseline(h.r.Min.Y, h.r.H()), 0, col)
 	}
@@ -728,6 +874,9 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 		if b.dl.hover == h.id {
 			p.round(h.r, 4, colHover)
 		}
+		if b.dl.focus == h.id {
+			paintOuterFocusRing(p, h.r)
+		}
 		lw := p.measure(label)
 		p.text(label, h.r.Min.X+(h.r.W()-lw)/2, p.baseline(h.r.Min.Y, h.r.H()), h.r.W(), fg)
 	}
@@ -735,11 +884,11 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 		box := l.prompts[i]
 		p.rect(geom.RectXYWH(box.Min.X, box.Min.Y, box.W(), 1), colPopupLine)
 		who := noticeHost(pr.origin)
-		msg := i18n.T("downloads.multi_site", "{site} wants to download multiple files", "site", who)
+		msg := i18n.T("downloads.auto_site", "{site} wants to download files automatically", "site", who)
 		if who == "" {
 			// data:/about:blank top levels have no host to name (the
 			// permission is then kept for this tab only).
-			msg = i18n.T("downloads.multi_page", "This page wants to download multiple files")
+			msg = i18n.T("downloads.auto_page", "This page wants to download files automatically")
 		}
 		p.text(msg, x0, p.baseline(box.Min.Y+6, 20), inner, colText)
 		button(l.pacts[2*i], i18n.T("common.allow", "Allow"), true)
@@ -873,6 +1022,10 @@ func (b *Browser) downloadsMouse(e platform.MouseEvent) bool {
 	}
 	switch e.Kind {
 	case platform.MouseDown:
+		if b.dl.focus != "" {
+			b.dl.focus = ""
+			b.dl.dirty = true
+		}
 		if !inside {
 			if b.downloadsButtonShown() && b.downloadsButtonRect().Contains(pt) {
 				b.closeDownloadsBubble() // the button toggles
@@ -921,7 +1074,7 @@ func (b *Browser) downloadsAction(hit string) {
 		}
 		pr := b.dl.prompts[i]
 		b.dl.prompts = append(b.dl.prompts[:i], b.dl.prompts[i+1:]...)
-		pr.reply(parts[2] == "allow")
+		pr.decide(parts[2] == "allow", true)
 		if len(b.dl.prompts) == 0 && len(b.dl.items) == 0 {
 			b.closeDownloadsBubble()
 		}
@@ -1051,7 +1204,50 @@ func (b *Browser) downloadsKey(e platform.KeyEvent) bool {
 		}
 		return true
 	}
-	if b.dl.open && e.Down && e.Key == "Escape" {
+	if !b.dl.open {
+		return false
+	}
+	if b.dl.focus != "" {
+		if e.Key == "F6" && !e.Mods.Alt() && !e.Mods.Meta() || accelMods(e.Mods) {
+			return false // F6 pane cycle and browser shortcuts still work
+		}
+		if !e.Down {
+			return true
+		}
+		b.dl.auto = false
+		hits := dlFocusHits(b.dlLayout(b.painter(nil)))
+		switch {
+		case e.Key == "Escape":
+			b.closeDownloadsBubble()
+		case e.Key == "Tab", e.Key == "ArrowDown", e.Key == "ArrowUp":
+			if len(hits) > 0 {
+				i := indexOf(hits, b.dl.focus)
+				d := 1
+				if e.Key == "ArrowUp" || e.Key == "Tab" && e.Mods.Shift() {
+					d = -1
+				}
+				b.dl.focus = hits[(i+d+len(hits))%len(hits)]
+				b.dl.dirty = true
+			}
+		case e.Key == "Enter", e.Key == " ", e.Code == "Space":
+			b.downloadsAction(b.dl.focus)
+			if b.dl.open {
+				next := dlFocusHits(b.dlLayout(b.painter(nil)))
+				valid := false
+				for _, h := range next {
+					if h == b.dl.focus {
+						valid = true
+						break
+					}
+				}
+				if !valid {
+					b.dlFocusFirst()
+				}
+			}
+		}
+		return true
+	}
+	if e.Down && e.Key == "Escape" {
 		b.closeDownloadsBubble()
 		return true
 	}
@@ -1104,6 +1300,8 @@ func (b *Browser) openSaveDialog(r download.SaveRequest) {
 	if b.addrFocus {
 		b.blurAddress()
 	}
+	b.acc.kfocus = ""
+	b.dirtyCh = true
 	dir := r.Dir
 	if dir == "" {
 		dir = download.DefaultDir()
@@ -1758,8 +1956,26 @@ func (b *Browser) dlConfigure(t *tab, cfg *engine.Config) {
 	}
 }
 
-// dlTabClosed drops the automatic-download state of a closed tab.
+// dlTabClosed drops the automatic-download state and prompts of a closed
+// tab (its requests are refused, nothing is remembered).
 func (b *Browser) dlTabClosed(t *tab) {
+	var drop []dlPrompt
+	keep := func(ps []dlPrompt) []dlPrompt {
+		out := ps[:0]
+		for _, pr := range ps {
+			if pr.tab == t {
+				drop = append(drop, pr)
+			} else {
+				out = append(out, pr)
+			}
+		}
+		clear(ps[len(out):])
+		return out
+	}
+	b.dl.prompts, b.dl.waiting = keep(b.dl.prompts), keep(b.dl.waiting)
+	for _, pr := range drop {
+		pr.decide(false, false)
+	}
 	if b.dl.m != nil && t.page != nil {
 		b.dl.m.ForgetTab(t.page)
 	}

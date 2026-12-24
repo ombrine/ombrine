@@ -161,13 +161,13 @@ func TestTUIBrowse(t *testing.T) {
 	// the first link is selected; its URL is in the status line
 	r.waitRev("the second page")
 	r.waitText(srv.URL + "/two")
-	r.ft.send(keyDown)
+	r.ft.send(keyRight)
 	r.waitRev("third")
-	r.ft.send(keyUp)
+	r.ft.send(keyLeft)
 	r.waitRev("the second page")
 	r.ft.send(keyEnter)
 	r.waitText("This is page two.")
-	r.ft.send(keyLeft)
+	r.ft.send(keyAltLeft)
 	r.waitText("Welcome")
 	// search
 	r.ft.send("/needle\r")

@@ -51,6 +51,14 @@ import (
 // the cards and the presets follow them when they change. Clear on exit
 // is never touched.
 //
+// Each card says what the posture makes the browser download, and from
+// where (welcomeDownloads: the hosts of the default ad and tracker lists
+// and of the recommended threat lists, and the secure DNS provider), and
+// while a new profile's network gate is closed (firstrun.go) the page
+// says nothing was downloaded yet. Confirming a posture or pressing
+// "Start browsing" (op=start, which then opens the new tab page) opens
+// the gate.
+//
 // A posture is a preset over existing settings (profile.Prefs); every
 // part stays adjustable in about:settings. Picking one is an action of
 // the internal page channel (internalchannel.go: a trusted button press
@@ -78,10 +86,12 @@ const (
 type postureState struct {
 	p       profile.Prefs
 	dohMode string
+	dp      doh.Prefs // the whole secure DNS section (dp.Mode == dohMode)
 }
 
 func readPosture(ps *profile.PrefStore) postureState {
-	return postureState{p: ps.Get(), dohMode: doh.ParsePrefs(ps.Extra(doh.PrefsKey)).Mode}
+	dp := doh.ParsePrefs(ps.Extra(doh.PrefsKey))
+	return postureState{p: ps.Get(), dohMode: dp.Mode, dp: dp}
 }
 
 // threatListsOn reports whether every recommended threat list is on.
@@ -169,7 +179,9 @@ func joinAnd(s []string) string {
 // ApplyPosture sets the profile settings of posture name:
 //
 //   - every posture: the recommended threat lists on;
-//   - Strict and Balanced: content blocker on;
+//   - Strict and Balanced: content blocker on, with uBlock filters and
+//     its Quick fixes added to the ad lists (contentblock.
+//     StartingPointLists; owner decision 2026-12-24);
 //   - Strict: third-party cookies blocked, GPC,
 //     HTTPS-Only, "secure DNS only" (Cloudflare; a secure DNS setup the
 //     user already has keeps its provider; captive portals get the doh
@@ -181,8 +193,8 @@ func joinAnd(s []string) string {
 //     GPC, HTTPS-Only and secure DNS as Balanced (the default HTTPS-Only
 //     setting, secure DNS off).
 //
-// JavaScript, clear on exit and the ad and tracker lists are not
-// touched.
+// JavaScript, clear on exit and the other ad and tracker lists are not
+// touched (no posture turns a list off).
 func ApplyPosture(ps *profile.PrefStore, name string) error {
 	if ps == nil {
 		return errNoPosture
@@ -212,6 +224,9 @@ func ApplyPosture(ps *profile.PrefStore, name string) error {
 	return ps.Update(func(p *profile.Prefs) {
 		p.ContentBlocking = true
 		p.BlockLists = contentblock.WithThreatLists(p.BlockLists, contentblock.RecommendedThreatLists())
+		if name != PostureChromeLike {
+			p.BlockLists = contentblock.WithStartingPointLists(p.BlockLists)
+		}
 		switch name {
 		case PostureStrict:
 			p.ThirdPartyCookies, p.GPC, p.HTTPSOnly = profile.CookiesBlock, true, true
@@ -233,6 +248,7 @@ const errNoPosture = postureError("unknown or unavailable posture")
 type welcomeCard struct {
 	ID, Name, Tag, Summary string
 	Points                 []string
+	Downloads              string // what the posture downloads, and from where
 	Current, Disabled      bool
 }
 
@@ -243,6 +259,7 @@ type welcomeData struct {
 	Now        string // the settings match no posture: what they are
 	Facts      []welcomeFact
 	Msg        string
+	Waiting    bool // the first-run network gate is closed: nothing downloaded yet
 	NoProfile  bool
 	Private    bool
 	Bookmarks  bool // bookmark import (about:bookmarks)
@@ -271,11 +288,18 @@ func (p *Page) welcomePage(q url.Values, ic *ipCtx) string {
 	if prof != nil {
 		d.Private = prof.Private() || prof.InMemory()
 	}
+	if ic.Action && q.Get("op") == "start" {
+		// "Start browsing": the user skips the choice, which keeps the
+		// settings and opens the first-run network gate
+		firstRunActed(prof)
+		ic.GoTo = "about:newtab"
+	}
 	if ic.Action && q.Get("op") == "posture" && ps != nil {
 		name := q.Get("posture")
 		if err := ApplyPosture(ps, name); err != nil {
 			d.Msg = i18n.T("welcomepage.nothing_changed", "Nothing was changed: {err}.", "err", err.Error())
 		} else {
+			firstRunActed(prof) // a confirmed starting point opens the network gate (firstrun.go)
 			d.Msg = i18n.T("welcomepage.posture_on", "{posture} is on. Every part of it can be changed in Settings.", "posture", postureName(name))
 			if d.Private {
 				d.Msg = i18n.T("welcomepage.posture_on_private", "{posture} is on for this window only: settings made here are not saved.", "posture", postureName(name))
@@ -302,14 +326,17 @@ func (p *Page) welcomePage(q url.Values, ic *ipCtx) string {
 		{ID: PostureChromeLike, Name: postureName(PostureChromeLike), Summary: i18n.T("welcomepage.chromelike_summary", "Like a default Chrome: ads, trackers and third-party cookies allowed, no privacy signal sent. Phishing and malware warnings stay on. Least private."),
 			Points: chromeLikePoints(def)},
 	}
+	dl := welcomeDownloads(st)
 	for i := range d.Cards {
 		c := &d.Cards[i]
+		c.Downloads = dl[c.ID]
 		c.Current = c.ID == cur
 		if d.NoProfile {
 			c.Disabled = true
 		}
 	}
 	d.Facts = welcomeFacts(st)
+	d.Waiting = FirstRunNetworkHeld(prof) || FirstRunHeldNow()
 	if prof != nil && !d.NoProfile {
 		d.Bookmarks = true
 	}
@@ -343,6 +370,67 @@ func (p *Page) welcomePage(q url.Values, ic *ipCtx) string {
 		return errorPageHTML("about:welcome", err)
 	}
 	return buf.String()
+}
+
+// welcomeDownloads says, per posture, what it makes the browser
+// download and from where: the default ad and tracker lists and the
+// starting points' uBlock lists (with the blocker on) and the
+// recommended threat lists (every posture), named by their hosts, and
+// Strict's secure DNS provider (the one already set up, which Strict
+// keeps, else Cloudflare).
+func welcomeDownloads(st postureState) map[string]string {
+	var ads, threats []string
+	for _, id := range append(contentblock.DefaultLists(), contentblock.StartingPointLists()...) {
+		if l, ok := contentblock.LookupList(id); ok {
+			ads = appendHost(ads, l.URL)
+		}
+	}
+	for _, id := range contentblock.RecommendedThreatLists() {
+		if l, ok := contentblock.LookupList(id); ok {
+			threats = appendHost(threats, l.URL)
+		}
+	}
+	all := slices.Clone(ads)
+	for _, h := range threats {
+		if !slices.Contains(all, h) {
+			all = append(all, h)
+		}
+	}
+	dns := "Cloudflare"
+	if st.dohMode != doh.ModeOff {
+		// Strict keeps a working secure DNS setup (ApplyPosture)
+		if srv, err := st.dp.Server(); err == nil && srv.Name != "" {
+			dns = srv.Name
+		}
+	}
+	lists := i18n.T("welcomepage.dl_lists", "Downloads ad, tracker, phishing and malware lists from {hosts}, and refreshes them when they ask.", "hosts", joinAnd(all))
+	return map[string]string{
+		PostureStrict:     lists + " " + i18n.T("welcomepage.dl_dns", "Uses secure DNS through {provider}.", "provider", dns),
+		PostureBalanced:   lists,
+		PostureChromeLike: i18n.T("welcomepage.dl_threats", "Downloads phishing and malware lists from {hosts}, and refreshes them when they ask.", "hosts", joinAnd(threats)),
+	}
+}
+
+// appendHost adds the publisher of list URL raw, by its well-known name
+// for the shared hosting services (GitHub, GitLab), else its host.
+func appendHost(hosts []string, raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return hosts
+	}
+	h := strings.ToLower(u.Hostname())
+	switch {
+	case h == "ublockorigin.github.io":
+		h = "GitHub (uBlock Origin)"
+	case h == "github.io" || strings.HasSuffix(h, ".github.io") || h == "raw.githubusercontent.com" || h == "github.com":
+		h = "GitHub"
+	case h == "gitlab.io" || strings.HasSuffix(h, ".gitlab.io") || h == "gitlab.com":
+		h = "GitLab"
+	}
+	if slices.Contains(hosts, h) {
+		return hosts
+	}
+	return append(hosts, h)
 }
 
 func postureName(id string) string {
@@ -445,7 +533,7 @@ func defaultPrivacyPoints(def profile.Prefs) []string {
 const welcomeCSS = `
 :root{color-scheme:light dark}
 body{margin:0;font-family:sans-serif;background:#fff;color:#202124;line-height:1.45}
-main{max-width:960px;margin:0 auto;padding:40px 32px 56px}
+main{max-width:960px;margin:0 auto;padding:40px 32px 84px}
 h1{font-size:30px;font-weight:normal;margin:0 0 8px}
 h2{font-size:19px;font-weight:normal;margin:40px 0 6px}
 p{margin:0 0 12px}
@@ -462,6 +550,7 @@ a{color:#1F7A7E}
 .card .sum{font-size:14px;margin:0 0 10px}
 .card ul{margin:0 0 14px;padding-left:20px;font-size:14px;flex:1}
 .card li{margin:2px 0}
+.card .dl{font-size:12px;margin:0 0 12px;color:#5f6368}
 .card button{font-size:14px;padding:8px 16px;border-radius:18px;border:1px solid #dadce0;background:#fff;color:#102B40;cursor:pointer;align-self:flex-start}
 .card button.on{background:#102B40;border-color:#102B40;color:#FFF7E6}
 .card button:disabled{color:#80868b;cursor:default}
@@ -485,7 +574,8 @@ button:focus-visible,a:focus-visible{outline:2px solid #248D91;outline-offset:2p
 .facts td.chg{padding:6px 0 6px 24px;white-space:nowrap;vertical-align:top}
 .facts tr{border-bottom:1px solid #e8eaed}
 .start{margin:40px 0 0;display:flex;align-items:center;gap:20px;flex-wrap:wrap}
-a.go{display:inline-block;background:#102B40;color:#FFF7E6;text-decoration:none;padding:10px 24px;border-radius:20px;font-size:15px}
+a.go,button.go{display:inline-block;background:#102B40;color:#FFF7E6;text-decoration:none;padding:10px 24px;border-radius:20px;font-size:15px;border:0;font-family:inherit;cursor:pointer}
+.start form{margin:0}
 .warn{background:#fef7e0;border:1px solid #f9ab00;border-radius:8px;padding:8px 12px;margin:16px 0}
 @media (prefers-color-scheme: dark){
 :root body{background:#202124;color:#e8eaed}
@@ -507,7 +597,8 @@ a.go{display:inline-block;background:#102B40;color:#FFF7E6;text-decoration:none;
 :root .onacc{fill:#202124}
 :root .onacc-s{stroke:#202124}
 :root .facts tr{border-color:#3c4043}
-:root a.go{background:#85E6D0;color:#102B40}
+:root a.go,:root button.go{background:#85E6D0;color:#102B40}
+:root .card .dl{color:#9aa0a6}
 :root .warn{background:#3d3120;border-color:#8a6d2b}
 }
 ` + channelCSS
@@ -521,7 +612,7 @@ const (
 	welcomeIconPin    = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5h7l-1 5.5 2.5 3h-10l2.5-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 13.5V20" stroke="currentColor" stroke-width="1.5"/></svg>`
 	welcomeIconShield = `<svg viewBox="0 0 24 24" aria-hidden="true" class="shield"><path d="M12 4l6.5 2.5c0 6.5-2.5 11-6.5 13.5C8 17.5 5.5 13 5.5 6.5z" fill="currentColor"/><path d="M9 12l2.2 2.4 4-5" fill="none" class="onacc-s" stroke-width="1.6"/></svg>`
 	welcomeIconTheme  = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 5.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>`
-	welcomeIconAssist = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" fill="currentColor"/></svg>`
+	welcomeIconAssist = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h8a4 4 0 0 1 4 4v3a4 4 0 0 1-4 4h-5l-5 3.5L7 16a3 3 0 0 1-3-3V9a4 4 0 0 1 4-4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 12.5Q14.2 15 16 8.5Q11.4 9.2 8 12.5z" fill="currentColor"/></svg>`
 	welcomeIconImport = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7.5 9.5L12 14l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M4 15v4h16v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`
 )
 
@@ -539,10 +630,12 @@ var welcomeTemplate = htmltemplate.Must(htmltemplate.New("welcome").Funcs(i18n.F
 <h3 id="p-{{.ID}}-h">{{.Name}}{{if .Tag}} <span class="tag">{{.Tag}}</span>{{end}}{{if .Current}} <span class="tag on">{{T "welcomepage.current" "Current"}}</span>{{end}}</h3>
 <p class="sum" id="p-{{.ID}}-d">{{.Summary}}</p>
 <ul>{{range .Points}}<li>{{.}}</li>{{end}}</ul>
+{{if .Downloads}}<p class="dl" id="p-{{.ID}}-dl">{{.Downloads}}</p>{{end}}
 <button type="submit" name="posture" value="{{.ID}}"{{if .Current}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}{{if .Disabled}} disabled{{end}} aria-label="{{if .Current}}{{T "welcomepage.use_current_aria" "Use {name} (current)" "name" .Name}}{{else}}{{T "welcomepage.use" "Use {name}" "name" .Name}}{{end}}">{{if .Current}}{{T "welcomepage.using" "Using {name}" "name" .Name}}{{else}}{{T "welcomepage.use" "Use {name}" "name" .Name}}{{end}}</button>
 </div>{{end}}
 </form>
-<p class="muted small" id="threats-note">{{.ThreatsNote}}</p></section>
+<p class="muted small" id="threats-note">{{.ThreatsNote}}</p>
+{{if .Waiting}}<p class="muted small" id="net-wait" role="note">{{T "welcomepage.net_wait" "Nothing has been downloaded yet: the lists are downloaded once you choose a starting point, press Start browsing or open a site."}}</p>{{end}}</section>
 <section aria-labelledby="h-tour"><h2 id="h-tour">{{T "welcomepage.toolbar" "Your toolbar"}}</h2>
 <p class="muted">{{T "welcomepage.right_of_bar" "Right of the address bar:"}}</p>
 <ul class="tour">
@@ -557,6 +650,6 @@ var welcomeTemplate = htmltemplate.Must(htmltemplate.New("welcome").Funcs(i18n.F
 <table class="facts" id="facts"><tbody>{{range .Facts}}<tr><th scope="row">{{.Name}}</th><td>{{.Value}}</td><td class="chg">{{if .Link}}<a href="{{.Link}}" aria-label="{{T "welcomepage.change_aria" "Change {name}" "name" .Name}}">{{T "welcomepage.change" "Change"}}</a>{{end}}</td></tr>{{end}}</tbody></table>
 <p class="muted small">{{T "welcomepage.no_request" "This page made no network request. The browser sends no telemetry, and checks the pages you visit only against lists kept on this computer."}}</p>
 </section>
-<div class="start"><a class="go" href="about:newtab">{{T "welcomepage.start" "Start browsing"}}</a><span class="muted small">{{T "welcomepage.reopen" "Open this page again from the menu: Welcome and tour."}}</span></div>
+<div class="start"><form action="about:welcome" method="post" id="start"><input type="hidden" name="op" value="start"><button type="submit" class="go">{{T "welcomepage.start" "Start browsing"}}</button></form><span class="muted small">{{T "welcomepage.reopen" "Open this page again from the menu: Welcome and tour."}}</span></div>
 {{if .Msg}}<div id="toast" class="toast" role="status">{{.Msg}}</div>{{end}}
 </main></body></html>`))

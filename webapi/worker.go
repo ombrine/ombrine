@@ -51,6 +51,19 @@ const (
 // JetStream's bomb-workers start 26 at once and wait for all of them).
 const workerQueueFactor = 16
 
+// Bounds on the creator-supplied strings a worker handle keeps in Go
+// memory, outside the JS heap (security re-audit W1). Chromium has no
+// limit on WorkerOptions.name; a name over workerMaxName bytes (UTF-8)
+// throws. Queued workers also count bytes: their names and script URLs
+// (a data: URL holds the whole script) plus workerHandleCost each, at
+// most workerQueueMaxBytes together (one queued worker is always
+// allowed, as a live one would be).
+const (
+	workerMaxName       = 64 << 10
+	workerQueueMaxBytes = 16 << 20
+	workerHandleCost    = 4 << 10
+)
+
 // workerGroup is a page's worker budget, shared by its windows and
 // (nested) workers.
 type workerGroup struct {
@@ -61,6 +74,7 @@ type workerGroup struct {
 	running int             // worker goroutines that may be running script (bfcache.go)
 	freezes uint64          // freeze generation (bfcache.go)
 	queue   []*workerHandle // created workers waiting for a slot (FIFO)
+	qbytes  int64           // queueCost of the queued workers
 }
 
 func (g *workerGroup) acquire() bool {
@@ -73,15 +87,25 @@ func (g *workerGroup) acquire() bool {
 	return true
 }
 
-// enqueue makes h wait for a slot; false if the queue is full.
+// enqueue makes h wait for a slot; false if the queue is full (in
+// workers or in bytes).
 func (g *workerGroup) enqueue(h *workerHandle) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if len(g.queue) >= g.max*workerQueueFactor {
+	if len(g.queue) >= g.max*workerQueueFactor || len(g.queue) > 0 && g.qbytes+h.queueCost > workerQueueMaxBytes {
 		return false
 	}
 	g.queue = append(g.queue, h)
+	g.qbytes += h.queueCost
 	return true
+}
+
+// queued returns the number of queued workers and their queueCost
+// (tests).
+func (g *workerGroup) queued() (int, int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.queue), g.qbytes
 }
 
 // release frees a live worker's slot, or hands it to the first queued
@@ -93,6 +117,7 @@ func (g *workerGroup) release() {
 		h := g.queue[0]
 		g.queue[0] = nil
 		g.queue = g.queue[1:]
+		g.qbytes -= h.queueCost
 		g.mu.Unlock()
 		go h.run()
 		return
@@ -160,6 +185,7 @@ type workerConfig struct {
 	credentials   secfetch.Credentials
 	origin        origin.Origin        // the worker's origin
 	creatorOrigin origin.Origin        // request origin of the script fetch
+	creatorBlob   blobClient           // the creator's storage identity (blob: script URLs, network_blob.go)
 	creatorURL    *url.URL             // initiator / referrer of the script fetch
 	creatorSpace  netload.AddressSpace // the creator's IP address space (Window.addrSpace)
 	topURL        *url.URL             // top-level document URL
@@ -195,6 +221,8 @@ type workerHandle struct {
 	loop    *workerLoop
 	cfg     workerConfig
 	done    chan struct{} // closed when the worker goroutine has exited
+	// queueCost: the bytes the handle holds while queued (workerGroup)
+	queueCost int64
 
 	terminated atomic.Bool
 	mu         sync.Mutex
@@ -223,6 +251,9 @@ func (w *Window) installWorker() {
 			}
 			if v := c.Get(o, "name"); !v.IsUndefined() {
 				name = w.toStr(v)
+				if len(name) > workerMaxName {
+					c.DOMError("QuotaExceededError", fmt.Sprintf("Failed to construct 'Worker': The worker name is longer than %d bytes.", workerMaxName))
+				}
 			}
 			if v := c.Get(o, "type"); !v.IsUndefined() {
 				typ = w.toStr(v)
@@ -295,7 +326,8 @@ func (w *Window) installWorker() {
 		if strings.EqualFold(u.Scheme, "blob") {
 			// the URL record keeps its blob URL entry (URL parser):
 			// revokeObjectURL right after new Worker() must not fail
-			cfg.blob = lookupBlobURL(u.String())
+			cfg.creatorBlob = w.blobClient()
+			cfg.blob = lookupBlobURLFor(u.String(), cfg.creatorBlob)
 		}
 		cfg.opts = w.workerOptions()
 		if w.cv != nil {
@@ -307,7 +339,8 @@ func (w *Window) installWorker() {
 			cfg.opts.CrossOriginIsolated = false
 		}
 		h := &workerHandle{parent: w, obj: obj, outside: &portCore{}, inside: &portCore{}, group: grp,
-			loop: newWorkerLoop(), cfg: cfg, done: make(chan struct{})}
+			loop: newWorkerLoop(), cfg: cfg, done: make(chan struct{}),
+			queueCost: workerHandleCost + int64(len(name)+len(raw))}
 		entangle(h.outside, h.inside)
 		h.outside.setOwner(w, obj)
 		h.outside.enable()
@@ -315,7 +348,7 @@ func (w *Window) installWorker() {
 		if !start && !grp.enqueue(h) {
 			obj.h = nil
 			closePorts([]*portCore{h.outside, h.inside})
-			w.consoleOut("warn", fmt.Sprintf("Worker %s was not started: a page may run at most %d workers and queue %d more.", redactForConsole(u), grp.max, grp.max*workerQueueFactor))
+			w.consoleOut("warn", fmt.Sprintf("Worker %s was not started: a page may run at most %d workers and queue %d more (%d MiB of names and script URLs).", redactForConsole(u), grp.max, grp.max*workerQueueFactor, workerQueueMaxBytes>>20))
 			w.Post("dom-manipulation", func() { w.FireEvent(obj, "error", false, false) })
 			return js.Undefined
 		}

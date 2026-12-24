@@ -1,0 +1,24 @@
+{
+  "title": "document.domain setter: allowed values do not throw, others throw SecurityError",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.sameHost"
+    },
+    {
+      "js": "R.after"
+    },
+    {
+      "js": "R.otherDomain"
+    },
+    {
+      "js": "R.empty"
+    },
+    {
+      "js": "R.createdDoc"
+    },
+    {
+      "js": "R.stillSameOrigin"
+    }
+  ]
+}

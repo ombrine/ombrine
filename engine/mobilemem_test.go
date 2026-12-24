@@ -3,6 +3,7 @@ package engine
 import "testing"
 
 func TestScaleBudgets(t *testing.T) {
+	bfSaveState(t) // bfbudget_test.go
 	tb, lb, pc, bf := tileBudget, lowBudget, paintCacheMax, bfProcBudget
 	pi, pr, pf, prf := pageImageBudget.Load(), procImageBudget.Load(), pageFontBudget.Load(), procFontBudget.Load()
 	t.Cleanup(func() {

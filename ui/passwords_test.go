@@ -58,6 +58,14 @@ func (h *bh) bubble() *pwBubble {
 	return bb
 }
 
+// bubbleIs reports whether a bubble of kind k is open, read on the UI
+// goroutine (the loop changes an open bubble's kind in place).
+func (h *bh) bubbleIs(k pwBubbleKind) bool {
+	ok := false
+	h.call(func() { ok = h.b.pw.bubble != nil && h.b.pw.bubble.kind == k })
+	return ok
+}
+
 // ageBubble makes the open bubble take input at once, as if it had been
 // shown pwInputDelay ago (earlier presses are ignored).
 func (h *bh) ageBubble() {
@@ -89,7 +97,7 @@ func TestUIPasswordSaveBubble(t *testing.T) {
 	h.waitTitle("Sign in")
 	h.signIn("neo", "red-pill-42")
 	h.waitTitle("Welcome")
-	waitUntil(t, "save bubble", func() bool { bb := h.bubble(); return bb != nil && bb.kind == pwBubbleOffer })
+	waitUntil(t, "save bubble", func() bool { return h.bubbleIs(pwBubbleOffer) })
 	bb := h.bubble()
 	if bb.title() != "Save password?" || bb.user.text() != "neo" || bb.offer.Password != "red-pill-42" {
 		t.Fatalf("bubble %q %q %+v", bb.title(), bb.user.text(), bb.offer)
@@ -196,7 +204,7 @@ func TestUIPasswordSetupWithoutKeyring(t *testing.T) {
 	h.waitTitle("Welcome")
 	waitUntil(t, "save bubble", func() bool { return h.bubble() != nil })
 	h.clickBubbleButton(true) // Save
-	waitUntil(t, "setup bubble", func() bool { bb := h.bubble(); return bb != nil && bb.kind == pwBubbleSetup })
+	waitUntil(t, "setup bubble", func() bool { return h.bubbleIs(pwBubbleSetup) })
 	bb := h.bubble()
 	if bb == nil || bb.kind != pwBubbleSetup {
 		t.Fatalf("setup bubble %+v", bb)
@@ -248,7 +256,7 @@ func TestUIPasswordSetupLaterPlaintextConsent(t *testing.T) {
 	h.waitTitle("Welcome")
 	waitUntil(t, "save bubble", func() bool { return h.bubble() != nil })
 	h.clickBubbleButton(true) // Save
-	waitUntil(t, "setup bubble", func() bool { bb := h.bubble(); return bb != nil && bb.kind == pwBubbleSetup })
+	waitUntil(t, "setup bubble", func() bool { return h.bubbleIs(pwBubbleSetup) })
 	h.key("Escape", "", 0) // not now
 	if h.bubble() != nil || !v.HasPending() {
 		t.Fatalf("bubble=%v pending=%v", h.bubble() != nil, v.HasPending())
@@ -422,7 +430,7 @@ func TestUIPasswordSaveDoesNotBlockUI(t *testing.T) {
 	h.waitTitle("Sign in")
 	h.signIn("neo", "slow-keyring-1")
 	h.waitTitle("Welcome")
-	waitUntil(t, "save bubble", func() bool { bb := h.bubble(); return bb != nil && bb.kind == pwBubbleOffer })
+	waitUntil(t, "save bubble", func() bool { return h.bubbleIs(pwBubbleOffer) })
 	start := time.Now()
 	h.clickBubbleButton(true)
 	h.call(func() {})
@@ -444,7 +452,7 @@ func TestUIPasswordBubblePlaintextWarning(t *testing.T) {
 	h.waitTitle("Sign in")
 	h.signIn("neo", "plain-pw-1")
 	h.waitTitle("Welcome")
-	waitUntil(t, "save bubble", func() bool { bb := h.bubble(); return bb != nil && bb.kind == pwBubbleOffer })
+	waitUntil(t, "save bubble", func() bool { return h.bubbleIs(pwBubbleOffer) })
 	if !h.bubble().plain {
 		t.Error("no plaintext warning on the offer")
 	}

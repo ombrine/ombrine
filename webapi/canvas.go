@@ -9,14 +9,16 @@ package webapi
 import (
 	"image"
 	"math"
-	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 	"weak"
 
 	"browser/canvas"
 	"browser/css"
 	"browser/dom"
+	"browser/internal/gctune"
 	"browser/js"
 	"browser/webgl"
 )
@@ -46,10 +48,14 @@ type canvasState struct {
 	flushPosted bool
 }
 
-// canvasBudget bounds the pixels of all live canvas bitmaps and
-// ImageBitmaps of a window (4 bytes each). An allocation beyond it yields
-// an empty bitmap, as browsers do when canvas memory runs out.
-var canvasBudget = canvas.MaxPixels
+// canvasBudget bounds the pixels of all live canvas bitmaps,
+// ImageBitmaps, ImageData backing stores and temporary filter/shadow
+// layers of a page (4 bytes each). An allocation beyond it yields an
+// empty bitmap (or RangeError for ImageData / blank result for filters),
+// as Chromium does when canvas memory runs out.
+var canvasBudget atomic.Int64
+
+func init() { canvasBudget.Store(canvas.MaxPixels) }
 
 // bitmapPixels is the pixel count of a canvas bitmap of the given size
 // (0 when the canvas package would not allocate it).
@@ -93,21 +99,160 @@ func (w *Window) fitsPixels(n int64, old *image.RGBA) bool {
 		others = cv.shared.px.Add(all-cv.published) - all
 		cv.published = all
 	}
-	return kept+n+others <= canvasBudget
+	return kept+n+others <= canvasBudget.Load()
+}
+
+// syncPublished reconciles this realm's live bitmap pixels into the
+// shared page budget.
+func (w *Window) syncPublished() {
+	cv := w.cv
+	all, _ := cv.livePixels(nil)
+	if cv.shared != nil {
+		if diff := all - cv.published; diff != 0 {
+			cv.shared.px.Add(diff)
+			cv.published = all
+		}
+	}
+}
+
+// collectCanvas forces a garbage collection (rate-limited process-wide
+// by internal/gctune.ForceGC) so that dropped bitmaps leave the budget
+// and, when cleanup-backed charges (ImageData) are live in the shared
+// budget, waits briefly for their cleanups until try reports success.
+// When a forced collection ran recently it does not wait for another:
+// it fails closed unless try succeeds already.
+func (w *Window) collectCanvas(try func() bool) bool {
+	b := w.cv.shared
+	var ch <-chan struct{}
+	if b != nil {
+		ch = b.changeChan() // subscribe before the collection so a wakeup during it is not missed
+	}
+	if ran, _ := gctune.ForceGC(); !ran {
+		return try()
+	}
+	if try() {
+		return true
+	}
+	if b == nil || b.cleanupPx.Load() <= 0 {
+		return false
+	}
+	deadline := time.NewTimer(50 * time.Millisecond)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-ch:
+			ch = b.changeChan()
+			if try() {
+				return true
+			}
+			if b.cleanupPx.Load() <= 0 {
+				return false
+			}
+		case <-deadline.C:
+			return try()
+		}
+	}
 }
 
 // reservePixels reports whether n more pixels fit in the budget (the
 // page's, shared with its workers; old, if non-nil, is a buffer being
-// replaced). It collects garbage once before giving up.
+// replaced). It requests a rate-limited garbage collection before giving
+// up (collectCanvas).
 func (w *Window) reservePixels(n int64, old *image.RGBA) bool {
 	if n <= 0 {
 		return true
 	}
+	if n > canvasBudget.Load() {
+		return false
+	}
 	if w.fitsPixels(n, old) {
 		return true
 	}
-	runtime.GC()
-	return w.fitsPixels(n, old)
+	return w.collectCanvas(func() bool { return w.fitsPixels(n, old) })
+}
+
+// tryChargePixels reserves n pixels in the shared page budget if they
+// fit (cleanup: the charge is released by a cleanup, ImageData).
+func (w *Window) tryChargePixels(n int64, cleanup bool) (*canvasCharge, bool) {
+	if n <= 0 {
+		return nil, true
+	}
+	limit := canvasBudget.Load()
+	if n > limit {
+		return nil, false
+	}
+	if w.cv.shared == nil {
+		w.cv.shared = &canvasShared{} // (bare test windows) never unbudgeted
+	}
+	b := w.cv.shared
+	if b.px.Add(n) > limit {
+		// bitmaps collected since they were last published may make room
+		b.px.Add(-n)
+		w.syncPublished()
+		if b.px.Add(n) > limit {
+			b.px.Add(-n)
+			return nil, false
+		}
+	}
+	if cleanup {
+		b.cleanupPx.Add(n)
+	}
+	return &canvasCharge{b: b, n: n, cleanup: cleanup}, true
+}
+
+// chargePixels admits and charges n pixels to the shared page budget,
+// requesting a collection once before failing (collectCanvas).
+func (w *Window) chargePixels(n int64, cleanup bool) (*canvasCharge, bool) {
+	if n <= 0 {
+		return nil, true
+	}
+	if ch, ok := w.tryChargePixels(n, cleanup); ok {
+		return ch, true
+	}
+	var ch *canvasCharge
+	ok := w.collectCanvas(func() bool {
+		var got bool
+		ch, got = w.tryChargePixels(n, cleanup)
+		return got
+	})
+	return ch, ok
+}
+
+// chargeImageDataPixels reserves n pixels for an ImageData backing store;
+// the caller attaches the returned charge to the byte slice (attach).
+func (w *Window) chargeImageDataPixels(n int64) (*canvasCharge, bool) {
+	return w.chargePixels(n, true)
+}
+
+// reserveTempPixels reserves n temporary RGBA-equivalent pixels for a
+// synchronous canvas operation (filter/shadow layer or self-draw snapshot).
+func (w *Window) reserveTempPixels(n int64) (func(), bool) {
+	ch, ok := w.chargePixels(n, false)
+	if !ok {
+		return nil, false
+	}
+	if ch == nil {
+		return nil, true
+	}
+	return ch.release, true
+}
+
+// untrackBitmap removes a bitmap whose owner explicitly released it
+// (such as a canvas resize) so its pixels return to the budget without
+// needing a forced collection.
+func (w *Window) untrackBitmap(img *image.RGBA) {
+	if img == nil || len(img.Pix) == 0 {
+		return
+	}
+	wp := weak.Make(img)
+	if _, ok := w.cv.bitmaps[wp]; !ok {
+		return
+	}
+	delete(w.cv.bitmaps, wp)
+	if n := int64(len(img.Pix) / 4); w.cv.shared != nil {
+		w.cv.shared.px.Add(-n)
+		w.cv.published -= n
+	}
 }
 
 // trackBitmap adds a buffer to the budget (published in the page's at
@@ -226,6 +371,9 @@ func (s *surface) resize(width, height int) {
 			bw, bh = 0, 0
 		}
 		s.ctx.Resize(bw, bh)
+		if !same {
+			s.w.untrackBitmap(old)
+		}
 		s.w.trackBitmap(s.ctx.Bitmap())
 		s.w.updateElementStyle(s)
 	}
@@ -439,6 +587,7 @@ func (w *Window) newContext(s *surface, opts canvas.Options, offscreen bool) *js
 	}
 	s.ctx = canvas.NewContext2D(bw, bh, w.host.Fonts(), opts)
 	s.ctx.SetInterrupt(w.hostInterrupted) // Stop/time limit inside huge draws (hostinterrupt.go)
+	s.ctx.SetTempBudget(w.reserveTempPixels)
 	w.trackBitmap(s.ctx.Bitmap())
 	name := "CanvasRenderingContext2D"
 	if offscreen {

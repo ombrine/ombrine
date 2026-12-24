@@ -351,6 +351,28 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 			return
 		}
 	}
+	if ds.pdf != nil && ds.pdf.isMouseDragging() {
+		if e.Kind == platform.MouseMove {
+			if e.Buttons&1 == 0 {
+				ds.pdf.endSidebarDrag(true)
+			} else {
+				ds.pdf.moveSidebarDrag(in.mx)
+			}
+			ds.updateCursorStatus()
+			return
+		}
+		if e.Kind == platform.MouseUp && e.Button == platform.ButtonLeft {
+			moved := ds.pdf.endSidebarDrag(true)
+			in.pressed = nil
+			in.pressDragged = false
+			ds.doc.SetActive(nil)
+			ds.updateCursorStatus()
+			if !moved && in.clickCount == 2 {
+				ds.pdf.resetSidebarWidth()
+			}
+			return
+		}
+	}
 	if e.Kind == platform.MouseDown && e.Button == platform.ButtonLeft && ds.startScrollbarDrag() {
 		return
 	}
@@ -440,6 +462,8 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 			// a seek bar or volume drag starts (media_ui.go): no selection
 		} else if ok && ok2 && e.Button == platform.ButtonLeft && ds.rangePress(target) {
 			// a range input's thumb follows the pointer (rangeinput.go)
+		} else if ok && ok2 && e.Button == platform.ButtonLeft && ds.pdf != nil && ds.pdf.startSidebarMouseDrag(target, in.mx, in.clickCount) {
+			// PDF sidebar resize drag starts (pdfview.go): no text selection
 		} else if ok && ok2 && e.Button == platform.ButtonLeft {
 			ds.mouseDownDefault(target)
 			if ds.current() && ds.listBoxMouseDown(target) { // listbox.go
@@ -697,6 +721,9 @@ func (ds *docState) updateCursorStatus() {
 	cur := platform.CursorFromCSS(h.Cursor)
 	if in.popup != nil {
 		cur = platform.CursorDefault
+	}
+	if ds.pdf != nil && ds.pdf.isMouseDragging() {
+		cur = platform.CursorColResize
 	}
 	if cur != p.cursor {
 		p.cursor = cur
@@ -990,6 +1017,9 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 		return
 	}
 	if ds.selectNavKey(f, k) { // selectkeys.go: Home/End/PageUp/PageDown, type-ahead
+		return
+	}
+	if ds.pdf != nil && ds.pdf.onKey(f, k) { // pdfview.go: sidebar resize handle
 		return
 	}
 	switch k.Key {

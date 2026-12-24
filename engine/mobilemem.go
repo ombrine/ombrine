@@ -38,7 +38,11 @@ func scaleBudgets(f float64) {
 	// covers about six phone viewports, tilefling.go)
 	lowBudget = int(scale(int64(lowBudget), 4<<20))
 	paintCacheMax = scale(paintCacheMax, 8<<20)
-	bfProcBudget = scale(bfProcBudget, 96<<20)
+	// (from the base the phone policy was tuned with, not the desktop
+	// budget, and without the desktop's halving after memory pressure:
+	// bfbudget.go)
+	bfProcBudget = scale(bfMobileBase, 96<<20)
+	bfMobileBase, bfPressureLowers = bfProcBudget, false
 	// a phone goes back to the page just left, seldom to the sixth
 	// before it, and Android stops a process that holds what it does
 	// not use (Chromium on Android: 3 minutes)
@@ -77,8 +81,11 @@ const (
 // is shown or asked about: hiddenlayout.go), and with images the decoded
 // bitmaps of its own documents too (decoded again when painted); on a
 // visible page the bands away from the viewport. Safe from any
-// goroutine (it runs on the page's loop).
+// goroutine (it runs on the page's loop). The back/forward cache budget
+// of the process is also halved for the next ten minutes on desktops
+// (bfbudget.go).
 func (p *Page) TrimMemory(images bool) {
+	bfNotePressure() // bfbudget.go: a smaller cache for a while
 	p.post("rendering", func() {
 		frames.drop() // framemem.go
 		if p.hidden {

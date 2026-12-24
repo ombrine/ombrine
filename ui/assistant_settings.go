@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	htmltemplate "html/template"
 	"net/url"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,12 +106,7 @@ type assistScopeView struct {
 	On         bool
 }
 
-func assistShortcut() string {
-	if runtime.GOOS == "darwin" {
-		return "⌘⇧Y"
-	}
-	return "Ctrl+Shift+Y"
-}
+func assistShortcut() string { return accelLabel(true, "Y") }
 
 func renderAssistSettings(c *engine.SettingsContext) htmltemplate.HTML {
 	x := lookupAssistApp(c.Profile)

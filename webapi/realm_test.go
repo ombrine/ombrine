@@ -142,6 +142,124 @@ func TestCrossRealmBinaryAndSymbols(t *testing.T) {
 	p.Expect(`Function.prototype.toString.call(W.poke)`, "function poke(x) { x[0] = 120; return x }")
 }
 
+// TestCrossRealmPristineMembers: a frame's operation or attribute called
+// on this realm's node, location, window, or built-in object runs the
+// platform or ECMAScript implementation, not a page script's replacement
+// of the member in this realm. Consent managers wrap
+// Element.prototype.getAttribute (and script src) and call a clean
+// iframe's getAttribute from the wrapper: that recursed until the stack
+// overflowed.
+func TestCrossRealmPristineMembers(t *testing.T) {
+	p, _ := newFramePair(t)
+	p.Run(`var W = frames[0], b = document.body; b.setAttribute('data-x', '1');
+		var cleanGet = Object.getOwnPropertyDescriptor(W.Element.prototype, 'getAttribute').value;
+		var cleanHas = W.Element.prototype.hasAttribute;
+		var cleanId = Object.getOwnPropertyDescriptor(W.Element.prototype, 'id');
+		var cleanTitle = Object.getOwnPropertyDescriptor(W.HTMLElement.prototype, 'title');
+		var cleanSrc = Object.getOwnPropertyDescriptor(W.HTMLScriptElement.prototype, 'src');
+		var wraps = 0;
+		Element.prototype.getAttribute = function (n) { wraps++; return cleanGet.call(this, n) };
+		Object.defineProperty(Element.prototype, 'id', {configurable: true, get: function () { wraps++; return cleanId.get.call(this) }, set: function (v) { wraps++; cleanId.set.call(this, v) }});
+		Object.defineProperty(HTMLElement.prototype, 'title', {configurable: true, get: function () { return cleanTitle.get.call(this) }, set: function (v) { cleanTitle.set.call(this, v + '!') }});
+		Object.defineProperty(HTMLScriptElement.prototype, 'src', {configurable: true, enumerable: true,
+			get: function () { wraps++; return typeof cleanGet.call(this, 'src') === 'string' ? cleanSrc.get.call(this) : '' },
+			set: function (v) { wraps++; cleanSrc.set.call(this, v) }});
+		delete Element.prototype.hasAttribute;`)
+	p.Expect(`[b.getAttribute('data-x'), b.getAttribute('nope'), wraps].join()`, "1,,2")
+	p.Expect(`b.id = 'q'; [b.id, cleanGet.call(b, 'id'), wraps].join()`, "q,q,4")
+	p.Expect(`b.title = 't'; [b.title, cleanTitle.get.call(b)].join()`, "t!,t!")
+	p.Expect(`var s = document.createElement('script'); s.type = 'text/plain'; s.src = 'https://example.invalid/a.js'; [s.src, s.getAttribute('src')].join()`,
+		"https://example.invalid/a.js,https://example.invalid/a.js")
+	p.Expect(`[cleanHas.call(b, 'data-x'), cleanHas.call(b, 'nope')].join()`, "true,false")
+	// brand checks still apply to the forwarded call
+	p.Expect(`(function(){ try { cleanGet.call(document, 'x') } catch (e) { return e.name } })()`, "TypeError")
+	// [LegacyUnforgeable] members must not invoke a page wrapper defined on
+	// the interface prototype (Location.prototype.href, Document.prototype.location).
+	p.Run(`var cleanLocHref = W.eval('Object.getOwnPropertyDescriptor(location, "href").get');
+		var cleanDocLoc = W.eval('Object.getOwnPropertyDescriptor(document, "location").get');
+		Object.defineProperty(Location.prototype, 'href', {configurable: true, get: function () { return cleanLocHref.call(this) }});
+		Object.defineProperty(Document.prototype, 'location', {configurable: true, get: function () { return cleanDocLoc.call(this) }});`)
+	p.Expect(`[typeof cleanLocHref.call(location), cleanDocLoc.call(document) === location].join()`, "string,true")
+	// Window [Replaceable] self: replacing or wrapping window.self does not
+	// intercept the frame's self getter/setter called with window as this.
+	p.Run(`var cleanSelfDesc = W.eval('Object.getOwnPropertyDescriptor(window, "self")');
+		Object.defineProperty(window, 'self', {configurable: true, get: function () { return cleanSelfDesc.get.call(this) }});`)
+	p.Expect(`String(cleanSelfDesc.get.call(window) === window)`, "true")
+	p.Run(`cleanSelfDesc.set.call(window, 'replaced-self')`)
+	p.Expect(`String(window.self)`, "replaced-self")
+	p.Expect(`String(cleanSelfDesc.get.call(window) === window)`, "true")
+	// ECMAScript built-ins forwarded across realms (ForwardNative) must also
+	// run the pristine built-in, not a page wrapper installed before the
+	// first cross-realm call.
+	p2, _ := newFramePair(t)
+	p2.Run(`var W = frames[0];
+		var cleanMapGet = W.Map.prototype.get;
+		var cleanWMGet = W.WeakMap.prototype.get;
+		var cleanOTS = W.Object.prototype.toString;
+		var cleanPush = W.Array.prototype.push;
+		var hits = 0;
+		Map.prototype.get = function (k) { hits++; return cleanMapGet.call(this, k) };
+		WeakMap.prototype.get = function (k) { hits++; return cleanWMGet.call(this, k) };
+		Object.prototype.toString = function () { hits++; return cleanOTS.call(this) };
+		Array.prototype.push = function (v) { hits++; return cleanPush.call(this, v) };
+		var m = new Map([['a', 42]]), wm = new WeakMap(), k = {}, arr = [1];
+		wm.set(k, 99);`)
+	p2.Expect(`[m.get('a'), wm.get(k), ({}).toString(), arr.push(2), arr.length, hits].join()`, "42,99,[object Object],2,2,4")
+}
+
+// TestInternalCallsIgnorePageReplacements checks that internal webapi
+// code calls internal implementations or captured intrinsics rather than
+// looking up page-replaceable properties on prototypes or globals.
+func TestInternalCallsIgnorePageReplacements(t *testing.T) {
+	e := webapitest.New(t, `<!doctype html><body><div id="host"></div></body>`)
+	e.Run(`var called = [];
+		Document.prototype.elementFromPoint = function () { called.push('efp'); return document.body };
+		Array.prototype.values = function () { called.push('arr.values'); return { next: function () { return { done: true } } } };
+		var origArrayFrom = Array.from;
+		Array.from = function () { called.push('Array.from'); return [] };
+		var origGPO = Object.getPrototypeOf;
+		Object.getPrototypeOf = function () { called.push('getPrototypeOf'); return {} };
+		var sr = document.getElementById('host').attachShadow({ mode: 'open' });
+		sr.elementFromPoint(0, 0);
+		var seenObs = [];
+		class MyEl extends HTMLElement {
+			static get observedAttributes() { return ['data-a', 'data-b'] }
+			attributeChangedCallback(name) { seenObs.push(name) }
+		}
+		customElements.define('my-el', MyEl);
+		var el = document.createElement('my-el');
+		el.setAttribute('data-a', '1');
+		var ei = el.attachInternals();
+		ei.states.add('active');
+		var stateVals = [];
+		var it = ei.states.values();
+		for (var r = it.next(); !r.done; r = it.next()) stateVals.push(r.value);
+		var protoErr = '';
+		try { Object.setPrototypeOf(window, {}); } catch (err) { protoErr = err.name; }
+		Array.from = origArrayFrom;
+		Object.getPrototypeOf = origGPO;`)
+	e.Expect(`called.join()`, "")
+	e.Expect(`seenObs.join()`, "data-a")
+	e.Expect(`stateVals.join()`, "active")
+	e.Expect(`protoErr`, "TypeError")
+}
+
+// TestCrossRealmGetAttributeWrapperRecursion reproduces the consent-manager
+// pattern with a minimal page: Element.prototype.getAttribute is replaced
+// by a wrapper that delegates to a clean iframe's getAttribute. Before
+// forwardForeign used pristine members, this recursed across realms until
+// the call stack overflowed.
+func TestCrossRealmGetAttributeWrapperRecursion(t *testing.T) {
+	p, _ := newFramePair(t)
+	p.Run(`var W = frames[0];
+		var clean = Object.getOwnPropertyDescriptor(W.Element.prototype, 'getAttribute');
+		Element.prototype.getAttribute = function (n) { return clean.value.call(this, n); };
+		document.body.setAttribute('data-x', '1');
+		var R;
+		try { R = document.body.getAttribute('data-x'); } catch (e) { R = String(e); }`)
+	p.Expect(`R`, "1")
+}
+
 // TestClosedRealm checks a removed frame's realm: its objects stay
 // usable and its promises settle, but its functions do not run as event
 // listeners or event handlers of other windows' targets.

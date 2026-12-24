@@ -158,6 +158,7 @@ func (s *Store) compact() (err error) {
 		s.f.Close()
 	}
 	s.f = nf
+	s.dirty = false
 	s.size = pos
 	i := 0
 	s.t.ascend(nil, true, func(e *entry) bool {

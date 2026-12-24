@@ -43,12 +43,12 @@ func (w *Window) installShadowDOM() {
 		n := el(c)
 		o := c.Arg(0).Object()
 		if o == nil {
-			c.TypeError("Failed to execute 'attachShadow' on 'Element': parameter 1 is not of type 'ShadowRootInit'.")
+			c.TypeError("The provided value is not of type 'ShadowRootInit'.")
 		}
 		var init dom.ShadowRootInit
 		switch m := c.Get(o, "mode"); {
 		case m.IsUndefined():
-			c.TypeError("Failed to execute 'attachShadow' on 'Element': required member mode is undefined.")
+			c.RequiredMember("ShadowRootInit", "mode")
 		default:
 			switch w.toStr(m) {
 			case "open":
@@ -56,7 +56,8 @@ func (w *Window) installShadowDOM() {
 			case "closed":
 				init.Mode = dom.ShadowClosed
 			default:
-				c.TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '%s' is not a valid enum value of type ShadowRootMode.", w.toStr(m))
+				c.enterMember("ShadowRootInit", "mode")
+				c.TypeError("The provided value '%s' is not a valid enum value of type ShadowRootMode.", w.toStr(m))
 			}
 		}
 		init.DelegatesFocus = c.RT.ToBoolean(c.Get(o, "delegatesFocus"))
@@ -211,13 +212,12 @@ func (w *Window) installShadowDOM() {
 	})
 	sr.Method("getSelection", 0, func(c *Call) js.Value { return w.getSelection() })
 	sr.Method("elementFromPoint", 2, func(c *Call) js.Value {
-		doc := w.Wrap(&w.doc.Node).Object()
-		r := c.Call(c.Get(doc, "elementFromPoint"), doc.Value(), c.Arg(0), c.Arg(1))
 		n, _ := shadow(c)
-		if t := w.nodeOf(r); t != nil {
+		t := w.elementFromPoint(c.Num(0), c.Num(1))
+		if t != nil {
 			return w.Wrap(dom.Retarget(t, n))
 		}
-		return r
+		return js.Null
 	})
 
 	// Document.parseHTMLUnsafe

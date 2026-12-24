@@ -512,6 +512,7 @@ func TestDownloadLimiter(t *testing.T) {
 	var answer atomic.Bool
 	m, _ := newTestManager(t, dir, func(c *Config) {
 		c.AskPermission = func(origin string, reply func(bool)) { asked <- origin; go reply(answer.Load()) }
+		c.OneFreeDownload = func() bool { return true } // Chromium's limit (opt-in)
 	})
 	tab := new(int)
 	page := mustParse(t, "https://site.example/page")

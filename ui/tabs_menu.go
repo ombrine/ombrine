@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"runtime"
 	"strings"
 
 	"browser/internal/geom"
@@ -191,8 +192,8 @@ func (b *Browser) tabShortcut(e platform.KeyEvent) bool {
 		_, _ = b.openNewWindow() // alwaysprivate.go: private while "Always open private windows" is on
 	case ctrl && shift && !alt && key == "n":
 		_, _ = b.openPrivateWindow() // windows.go
-	case ctrl && !shift && !alt && len(e.Key) == 1 && e.Key[0] >= '1' && e.Key[0] <= '9':
-		// Ctrl+1..8: tab n; Ctrl+9: last tab
+	case (ctrl && !shift && !alt || altTabDigits(e)) && len(e.Key) == 1 && e.Key[0] >= '1' && e.Key[0] <= '9':
+		// Ctrl+1..8: tab n; Ctrl+9: last tab (also Alt+1..9 on Linux)
 		if len(b.tabs) == 0 {
 			return true
 		}
@@ -213,4 +214,17 @@ func (b *Browser) tabShortcut(e platform.KeyEvent) bool {
 		return false
 	}
 	return true
+}
+
+// altTabDigits reports Alt+digit on Linux and the BSDs, where Alt+1..9
+// switching tabs is the desktop's custom (GNOME, KDE, Firefox and Chrome
+// there); Ctrl+1..9 works too. Not on macOS (Option+digit types
+// characters), Windows or Android.
+func altTabDigits(e platform.KeyEvent) bool {
+	switch runtime.GOOS {
+	case "darwin", "ios", "windows", "android", "js":
+		return false
+	}
+	m := e.Mods
+	return m.Alt() && !m.Ctrl() && !m.Shift() && !m.Meta()
 }

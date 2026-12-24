@@ -492,7 +492,7 @@ func (w *Window) fetchLive(ctx context.Context, cancel context.CancelFunc, nr *n
 			return
 		}
 		req := *nr
-		req.live = nr.integrity == "" // SRI checks the whole body first (sri.go)
+		req.live = nr.integrity == "" && !nr.bufferBody // SRI / response scriptlets buffer the body first
 		tm := NewNetTimer()
 		resp, err := doFetch(tm.Context(ctx), &req)
 		if err != nil {
@@ -565,7 +565,7 @@ func (w *Window) addFetchTiming(tm *NetTimer, nr *netRequest, resp *netResponse,
 // startFetchLive runs a fetch() whose request is ready (startFetch) and
 // settles its promise at the headers. An abort before then rejects the
 // promise; after it, it errors the body with the signal's reason.
-func (w *Window) startFetchLive(r *request, nr *netRequest, resolve, reject func(js.Value)) {
+func (w *Window) startFetchLive(r *request, nr *netRequest, plan *fetchResponsePlan, resolve, reject func(js.Value)) {
 	ctx, cancel := context.WithCancel(w.ctx)
 	done := false
 	var ticket *netTicket
@@ -604,6 +604,9 @@ func (w *Window) startFetchLive(r *request, nr *netRequest, resolve, reject func
 			}
 			reject(w.ErrorValue(TypeErr("Failed to fetch")))
 			return
+		}
+		if plan != nil && resp != nil {
+			resp.body = w.transformResponseBody(resp, plan)
 		}
 		v := w.newResponseObject(resp, guardImmutable)
 		res := resolve

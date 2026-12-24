@@ -10,7 +10,6 @@ import (
 	"browser/download"
 	"browser/internal/origin"
 	"browser/netload"
-	"browser/webapi"
 )
 
 // Downloads (Config.Downloads; the manager lives in package download).
@@ -28,9 +27,12 @@ import (
 // saves any http(s) link.
 //
 // Blocked: downloads started by a sandboxed document (or a navigation of
-// a sandboxed frame) without allow-downloads, and page-initiated
-// downloads beyond Chromium's automatic-download limit (one per user
-// activation; more need the user's permission: download.Manager).
+// a sandboxed frame) without allow-downloads. Page-initiated downloads
+// (a script, a redirect or meta refresh to a file, a download attribute
+// without a click) need a current user activation, one download each;
+// others ask the user, whose answer is kept per site (download.Manager:
+// automatic downloads). A typed URL or a bookmark that turns out to be
+// a download is browser-initiated and never asks.
 // Insecure downloads (http: from an https: page) are held for the
 // user's confirmation by the manager.
 
@@ -97,7 +99,7 @@ const sandboxDownloadMsg = "Download is disallowed. The frame initiating or inst
 func (p *Page) downloadRequest(u *url.URL, req navRequest) download.Request {
 	r := download.Request{URL: u, Method: req.method, Body: req.body, ContentType: req.contentType,
 		Initiator: req.initiator, UserInitiated: req.browserInitiated(), Tab: p,
-		Loader: p.loader} // the page's profile (a container's cookies), not the manager's
+		Loader: p.loader, Permissions: p.prefStore()} // the page's profile (a container's cookies and permissions), not the manager's
 	if src := req.source; src != nil {
 		r.CrossSiteAncestor = src.crossSiteAncestor() // isolation.go
 		top := src.top()
@@ -237,7 +239,7 @@ func (ds *docState) linkDownload(n *dom.Node, href, name string, force bool) boo
 	switch scheme {
 	case "data":
 	case "blob":
-		if key, ok := webapi.BlobURLOriginKey(u.String()); !ok || key != ds.org.Key() {
+		if _, ok := ds.blobURLAccess(u); !ok { // frames.go: the creator's storage identity (FF-1)
 			return false
 		}
 	case "http", "https":
@@ -265,12 +267,13 @@ func (ds *docState) linkDownload(n *dom.Node, href, name string, force bool) boo
 	req := download.Request{URL: u, Initiator: ds.url, InitiatorOrigin: ds.org.Serialize(), TopLevel: top.url, InitiatorAddressSpace: ds.initiatorSpace(),
 		ReferrerPolicy: ds.reqRefPolicy(elemRefPolicy(n)), NoReferrer: strings.Contains(" "+rel+" ", " noreferrer "), // referrer.go
 		Suggested: name, Tab: ds.p, Activation: top.lastActivation, UserInitiated: force, Frame: ds.parent != nil,
-		Loader: ds.p.loader, CrossSiteAncestor: ds.crossSiteAncestor()} // the page's profile, not the manager's
+		Loader: ds.p.loader, Permissions: ds.p.prefStore(), CrossSiteAncestor: ds.crossSiteAncestor()} // the page's profile, not the manager's
 	if scheme == "data" || scheme == "blob" {
 		// read the body now: the page may revoke the blob URL right after
 		// the click
 		ctx, cancel := context.WithTimeout(ds.ctx, 10*time.Second)
-		resp, err := ds.p.loader.Fetch(ctx, netload.Request{URL: u, Dest: netload.DestEmpty, Initiator: ds.url})
+		resp, err := ds.p.loader.Fetch(ctx, netload.Request{URL: u, Dest: netload.DestEmpty, Initiator: ds.url,
+			TopLevel: top.url, CrossSiteAncestor: ds.crossSiteAncestor()}) // the blob's storage partition
 		cancel()
 		if err != nil || resp == nil {
 			ds.p.console("error", "Download failed: "+redactURL(u))

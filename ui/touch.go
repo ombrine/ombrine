@@ -495,7 +495,7 @@ func (b *Browser) touchPinch(t *tab, scale, fx, fy float64) {
 	if !(scale > 0) || math.IsInf(scale, 0) {
 		return
 	}
-	if b.mobileViewport() { // mobileviewport.go
+	if b.mobileViewport() || t.page != nil && t.page.ShowsPDFViewer() { // mobileviewport.go, pdfzoom.go
 		t.page.PinchZoom(scale, fx, fy)
 		return
 	}

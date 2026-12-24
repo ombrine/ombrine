@@ -85,6 +85,10 @@ func (ds *docState) deferLazyImage(n *dom.Node) bool {
 	return true
 }
 
+// maxLazyStartPerPass bounds how many deferred lazy images one check
+// starts on a hostile page.
+const maxLazyStartPerPass = 5000
+
 // startNearLazyImages starts the deferred images whose boxes are near
 // the viewport of the current layout (a rendering step, after layout).
 func (ds *docState) startNearLazyImages() {
@@ -96,6 +100,16 @@ func (ds *docState) startNearLazyImages() {
 	vp := ds.viewport()
 	area := geom.RectXYWH(ds.scrollX-lazyImageMargin, ds.scrollY-lazyImageMargin,
 		vp.W+2*lazyImageMargin, vp.H+2*lazyImageMargin)
+	ds.startLazyImagesIn(area)
+}
+
+// startLazyImagesIn starts the deferred images of ds whose layout boxes
+// intersect area (in document coordinates), in visual order, returning
+// how many started. Images without a box (display:none) stay deferred.
+func (ds *docState) startLazyImagesIn(area geom.Rect) int {
+	if len(ds.lazy.pending) == 0 || ds.tree == nil || ds.unloaded {
+		return 0
+	}
 	type near struct {
 		n *dom.Node
 		r geom.Rect
@@ -119,9 +133,53 @@ func (ds *docState) startNearLazyImages() {
 		}
 		return cmp.Compare(a.r.Min.X, b.r.Min.X)
 	})
+	if len(start) > maxLazyStartPerPass {
+		start = start[:maxLazyStartPerPass]
+	}
 	for _, s := range start {
 		ds.startLazy(s.n)
 	}
+	return len(start)
+}
+
+// frameInCaptureArea reports whether nested document ds's frame box lies
+// within top-level document rectangle area (used by full-page capture to
+// trigger lazy images inside iframes that appear in the captured region).
+func (ds *docState) frameInCaptureArea(area geom.Rect) bool {
+	child := ds
+	var r geom.Rect
+	first := true
+	for depth := 0; child.parent != nil && depth < maxThrottleDepth; depth++ {
+		par := child.parent
+		t := par.tree
+		if t == nil || par.unloaded || child.frameEl == nil {
+			return false
+		}
+		bb, ok := t.BorderBox(child.frameEl)
+		if !ok {
+			return false
+		}
+		if first {
+			r, first = bb, false
+		} else {
+			off := bb.Min
+			if cr, ok := par.frameContentRect(child.frameEl); ok {
+				off = cr.Min
+			}
+			r = r.Translate(off.X, off.Y)
+		}
+		if par.parent != nil {
+			r = r.Translate(-par.scrollX, -par.scrollY)
+			if r.Max.X < 0 || r.Max.Y < 0 || r.Min.X > par.frameW || r.Min.Y > par.frameH {
+				return false
+			}
+			r = geom.Rect{Min: geom.Pt(max(r.Min.X, 0), max(r.Min.Y, 0)), Max: geom.Pt(min(r.Max.X, par.frameW), min(r.Max.Y, par.frameH))}
+		} else {
+			return r.Min.X <= area.Max.X && r.Max.X >= area.Min.X && r.Min.Y <= area.Max.Y && r.Max.Y >= area.Min.Y
+		}
+		child = par
+	}
+	return false
 }
 
 // lazyDeferred reports whether n waits as a deferred lazy image: layout

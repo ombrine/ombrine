@@ -90,5 +90,9 @@ func (w *Window) MemoryUsageEstimate() int64 {
 	if w.rt == nil || w.closed {
 		return 0
 	}
-	return w.rt.MemoryUsage()
+	n := w.rt.MemoryUsage()
+	if w.wasm != nil && w.wasm.store != nil {
+		n += w.wasm.store.MemoryUsed()
+	}
+	return n
 }

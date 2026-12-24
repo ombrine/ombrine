@@ -37,6 +37,12 @@ func TestMemGovernorStopsHeaviestBackgroundTab(t *testing.T) {
 	h.waitFor("heavy", func() bool { return strings.HasPrefix(tabTitle(heavy), "Heavy") && !heavy.loading })
 	h.openTabs(srv, 2, 1)
 	h.on(func() { active = h.b.cur() })
+	// the weight includes the script heap, refreshed now and then by the
+	// page loop (engine jsWeightEvery): wait for it rather than sample once
+	h.waitFor("heavy tab weighed", func() bool {
+		hw := heavy.page.MemoryWeight()
+		return hw >= govMinWeight && hw > light.page.MemoryWeight()
+	})
 	var lw, hw int64
 	var stops0 int
 	h.on(func() {

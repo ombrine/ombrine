@@ -289,10 +289,7 @@ func (w *Window) installElement() {
 		}
 		return Bool(false)
 	})
-	e.Method("computedStyleMap", 0, func(c *Call) js.Value {
-		c.DOMError("NotSupportedError", "CSS Typed OM is not supported.")
-		return js.Undefined
-	})
+	e.Method("computedStyleMap", 0, func(c *Call) js.Value { return w.computedStyleMap(c) }) // typedom.go
 	w.parentNodeMixin(e)
 	w.childNodeMixin(e)
 	w.nonDocTypeChildMixin(e)

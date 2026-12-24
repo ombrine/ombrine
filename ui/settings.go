@@ -84,6 +84,11 @@ func (b *Browser) applyPrefs(c profile.PrefsChange) {
 			t.page.SetForcedDark(cur.ForcedDark)
 		}
 	}
+	if old.SmoothScroll != cur.SmoothScroll {
+		for _, t := range b.tabs {
+			t.page.SetSmoothScroll(cur.SmoothScroll)
+		}
+	}
 	if old.DefaultZoom != cur.DefaultZoom || c.Site != "" {
 		// tabs follow a new default zoom, and a site's zoom changed in
 		// another tab or on about:settings (as in Chromium)
@@ -150,7 +155,7 @@ func (b *Browser) siteZoomOnURL(t *tab, s string) {
 // rememberSiteZoom stores a tab's zoom (after Ctrl+/-/0) for its site;
 // the default zoom removes the site's entry.
 func (b *Browser) rememberSiteZoom(t *tab) {
-	if b.set.prefs == nil || b.cfg.DPR <= 0 {
+	if b.set.prefs == nil || b.cfg.DPR <= 0 || t.page != nil && t.page.ShowsPDFViewer() {
 		return
 	}
 	u, _ := url.Parse(t.url)

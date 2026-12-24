@@ -512,7 +512,7 @@ func (w *Window) installCustomElements(win *Class) {
 			c.TypeError("The provided value is not a constructor.")
 		}
 		if !dom.IsValidCustomElementName(name) {
-			c.DOMError("SyntaxError", "'"+name+"' is not a valid custom element name")
+			c.DOMError("SyntaxError", "\""+name+"\" is not a valid custom element name")
 		}
 		if reg.defs[name] != nil {
 			c.DOMError("NotSupportedError", "the name '"+name+"' has already been used with this registry")
@@ -627,7 +627,7 @@ func (w *Window) installCustomElements(win *Class) {
 	ce.PromiseMethod("whenDefined", 1, func(c *Call) js.Value {
 		name := c.Str(0)
 		if !dom.IsValidCustomElementName(name) {
-			return w.RejectedPromise(DOMErr("SyntaxError", "'"+name+"' is not a valid custom element name"))
+			return w.RejectedPromise(DOMErr("SyntaxError", "\""+name+"\" is not a valid custom element name"))
 		}
 		if d := reg.defs[name]; d != nil {
 			return w.ResolvedPromise(d.ctor.Value())
@@ -695,20 +695,10 @@ func (w *Window) installCustomElements(win *Class) {
 
 // ceStringSequence converts an iterable to a sequence<DOMString>.
 func (w *Window) ceStringSequence(c *Call, v js.Value) []string {
-	from := c.Get(c.Get(w.global, "Array").Object(), "from")
-	arr := c.Call(from, js.Undefined, v)
-	o := arr.Object()
-	if o == nil {
-		c.TypeError("not iterable")
-	}
-	n := int(w.toNum(c.Get(o, "length")))
-	if n > 1<<16 {
-		n = 1 << 16
-	}
-	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		out = append(out, w.toStr(c.Get(o, itoa(i))))
-	}
+	var out []string
+	c.iterate(v, 1<<16, func(x js.Value) {
+		out = append(out, w.toStr(x))
+	})
 	return out
 }
 
@@ -751,7 +741,7 @@ func (w *Window) installElementInternals() {
 	})
 	validityKeys := []string{"valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort",
 		"rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput", "customError"}
-	ei.Method("setValidity", 0, func(c *Call) js.Value {
+	ei.Method("setValidity", 1, func(c *Call) js.Value {
 		n := faceOnly(c)
 		d := ceData(n)
 		d.validity = map[string]bool{}
@@ -856,23 +846,22 @@ func (w *Window) installElementInternals() {
 		}
 		return w.NewArray(out...)
 	}
-	iter := func(method string) Fn {
+	iter := func(entries bool) Fn {
 		return func(c *Call) js.Value {
 			arr := vals(c)
-			if method == "entries" {
+			if entries {
 				var pairs []js.Value
 				for _, s := range sh(c).CustomStates() {
 					pairs = append(pairs, w.NewArray(Str(s), Str(s)))
 				}
 				arr = w.NewArray(pairs...)
-				method = "values"
 			}
-			return c.Call(c.Get(arr.Object(), method), arr)
+			return c.Call(w.arrayValues.Value(), arr)
 		}
 	}
-	css.Method("values", 0, iter("values"))
-	css.Method("keys", 0, iter("values"))
-	css.Method("entries", 0, func(c *Call) js.Value { return iter("entries")(c) })
+	css.Method("values", 0, iter(false))
+	css.Method("keys", 0, iter(false))
+	css.Method("entries", 0, iter(true))
 	css.Method("forEach", 1, func(c *Call) js.Value {
 		fn := c.Func(0)
 		for _, s := range sh(c).CustomStates() {

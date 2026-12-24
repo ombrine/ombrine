@@ -83,7 +83,7 @@ func (w *Window) installWebAnimations() {
 		e := s.newEffect(c.This.Object())
 		c.initEffect(e, target, c.Arg(1), opts)
 		return js.Undefined
-	}, 3)
+	}, 1)
 	ke.Prop("target", func(c *Call) js.Value {
 		e := effectOf(c)
 		if e.target == nil {

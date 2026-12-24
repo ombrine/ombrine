@@ -415,13 +415,11 @@ func Print(ctx context.Context, printer string, pdf []byte, o JobOptions) (err e
 		dm = h.mergeDevmode(n16, dm)
 	}
 	h.close()
-	var dmPtr uintptr
-	if dm != nil {
-		dmPtr = uintptr(unsafe.Pointer(&dm[0]))
-	}
 	drv, _ := syscall.UTF16PtrFromString("WINSPOOL")
-	hdc, _, e := procCreateDCW.Call(uintptr(unsafe.Pointer(drv)), uintptr(unsafe.Pointer(n16)), 0, dmPtr)
-	runtime.KeepAlive(dm)
+	// dm's address is converted in the call expression (nil without a
+	// DEVMODE) so that LazyProc.Call's uintptrescapes keeps it alive.
+	hdc, _, e := procCreateDCW.Call(uintptr(unsafe.Pointer(drv)), uintptr(unsafe.Pointer(n16)), 0,
+		uintptr(unsafe.Pointer(unsafe.SliceData(dm))))
 	if hdc == 0 {
 		return fmt.Errorf("winprint: CreateDC: %v", e)
 	}

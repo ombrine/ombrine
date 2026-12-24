@@ -295,3 +295,57 @@ func TestOverlayScrollbarsAndIndicator(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// TestTouchLongPressFieldComposing: a long press in a field whose soft
+// keyboard is composing still selects the word under the finger (the
+// composition is committed first, as a tap does).
+func TestTouchLongPressFieldComposing(t *testing.T) {
+	tp, rec := loadTouchSelPage(t, `<input id=f value="alpha bravo" style="margin:0;width:300px;font:16px sans-serif;padding:2px;border:1px solid">`)
+	x0 := 0
+	tp.do(func(d *Doc) {
+		f := d.ds.doc.GetElementByID("f")
+		g, _ := d.ds.fieldGeometry(f)
+		x0 = int(g.content.Min.X + g.measure("al"))
+	})
+	tp.do(func(d *Doc) { d.ds.focus(d.ds.doc.GetElementByID("f"), false) })
+	tp.SendInput(platform.CompositionEvent{Kind: platform.CompositionStart})
+	tp.SendInput(platform.CompositionEvent{Kind: platform.CompositionUpdate, Text: "em", Cursor: 2})
+	tp.idle()
+	if r := tp.longPress(x0, 12); r != TouchPressEditable {
+		t.Fatalf("long press in a composing field = %v", r)
+	}
+	wantJS(t, tp, "f.value+':'+f.selectionStart+'-'+f.selectionEnd", `"alpha bravoem:0-5"`)
+	waitSel(t, tp, rec, "editable", func(s TouchSelection) bool { return s.Active && s.Editable && s.Text == "alpha" })
+	tp.do(func(d *Doc) {
+		if im := &d.ds.p.plat.ime; im.active {
+			t.Errorf("the composition is still active after the long press: %+v", *im)
+		}
+	})
+	// the keyboard's own late end and commit of the kept text are dropped
+	tp.SendInput(platform.CompositionEvent{Kind: platform.CompositionEnd})
+	tp.SendInput(platform.KeyEvent{Key: "em", Text: "em", Down: true})
+	tp.SendInput(platform.KeyEvent{Key: "em"})
+	tp.idle()
+	wantJS(t, tp, "f.value", `"alpha bravoem"`)
+}
+
+// TestSelectedTextSpaces: copied text keeps the collapsible white space
+// between inline elements (a text node's trailing space, a space-only
+// node) and puts line breaks, not spaces, between blocks.
+func TestSelectedTextSpaces(t *testing.T) {
+	for body, want := range map[string]string{
+		`<p>one semi-aquatic <a href="/x">sea birds</a> which live</p>`: "one semi-aquatic sea birds which live",
+		`<p><b>bold</b> <i>italic</i>  end</p>`:                         "bold italic end",
+		`<p>a<b>b</b>c</p>`:                                             "abc",
+		"<p>first </p>\n <p> second</p>":                                "first\nsecond",
+		`<p>x <span> </span> y</p>`:                                     "x y",
+	} {
+		tp, _ := loadTouchSelPage(t, body)
+		tp.do(func(d *Doc) {
+			d.ds.selectAll()
+			if got := d.ds.selectedText(); got != want {
+				t.Errorf("%s: copied %q, want %q", body, got, want)
+			}
+		})
+	}
+}

@@ -135,11 +135,12 @@ type tab struct {
 	print     *printPreview // print preview (print.go)
 	zoomSite  string        // site whose zoom the tab uses (settings.go)
 	zoomSet   bool
-	x         tabExt // pinned, group, audio, memory saver, owning window (tabs_state.go)
-	js        tabJS  // temporary per-site JavaScript choices (jsbutton.go)
-	ctr       tabCtr // container (containers.go)
-	xl        *xlTab // in-page translation (translate.go)
-	sec       tabSec // the engine's security state of the shown URL (siteinfo.go)
+	x         tabExt              // pinned, group, audio, memory saver, owning window (tabs_state.go)
+	js        tabJS               // temporary per-site JavaScript choices (jsbutton.go)
+	ctr       tabCtr              // container (containers.go)
+	xl        *xlTab              // in-page translation (translate.go)
+	sec       tabSec              // the engine's security state of the shown URL (siteinfo.go)
+	vlayers   []engine.VideoLayer // guarded by mu (videolayer.go)
 }
 
 // Browser is the running GUI.
@@ -254,6 +255,7 @@ type Browser struct {
 	vt vtabsWin // vertical tabs sidebar (vtabs.go)
 
 	winHidden bool // the window is minimized or fully hidden (winstate.go)
+	vlStopped bool // mobile lifecycle stopped: hide hardware video layers (videolayer.go)
 
 	ph phoneUI // phone layout, tab switcher (phone_layout.go, tabswitcher.go)
 }
@@ -352,14 +354,20 @@ func run(cfg Config, started func(*Browser)) error {
 	b.closeSettings() // writes the session
 	b.closeDownloads()
 	b.stopBrowse() // browse.go
+	pages := make([]*engine.Page, 0, len(b.tabs))
 	for _, t := range b.tabs {
-		b.closePage(t.page)
+		if t.page != nil {
+			pages = append(pages, t.page)
+		}
 	}
-	b.waitPagesClosed(pageCloseWait)
+	b.closeAllPages(pages)
 	err := win.Close()
 	b.windowDone() // windows.go: the first window waits for the others
 	b.agentRunDone()
 	if b.cfg.app == nil { // the run ends (windows.go)
+		if b.app != nil {
+			b.app.releaseShutdownGC()
+		}
 		releaseProfileRegs(b.app, b.prof)
 		if b.app != nil && b.app.prof != b.prof {
 			releaseProfileRegs(b.app, b.app.prof)
@@ -372,11 +380,14 @@ func run(cfg Config, started func(*Browser)) error {
 }
 
 // pageCloseWait bounds how long Run waits for closed pages to shut down.
-const pageCloseWait = 5 * time.Second
+const pageCloseWait = 3 * time.Second
 
 // closePage shuts a page down without blocking the UI goroutine; Run
-// waits for every page closed this way (waitPagesClosed).
+// waits for every page closed this way (closeAllPages).
 func (b *Browser) closePage(p *engine.Page) {
+	if p == nil {
+		return
+	}
 	b.closing.Add(1)
 	go func() {
 		defer b.closing.Done()
@@ -398,6 +409,32 @@ func (b *Browser) waitPagesClosed(d time.Duration) bool {
 	case <-done:
 		return true
 	case <-t.C:
+		return false
+	}
+}
+
+// closeAllPages shuts down pages in parallel (and waits for any pages
+// previously passed to closePage) under one shared deadline.
+func (b *Browser) closeAllPages(pages []*engine.Page) bool {
+	var dl time.Time
+	if b.app != nil {
+		dl = b.app.shutdownDeadline()
+	}
+	if dl.IsZero() {
+		dl = time.Now().Add(pageCloseWait)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), dl)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		b.closing.Wait()
+		close(done)
+	}()
+	ok := engine.ClosePages(ctx, pages)
+	select {
+	case <-done:
+		return ok
+	case <-ctx.Done():
 		return false
 	}
 }
@@ -499,7 +536,7 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 	gen := t.x.pageGen.Add(1)
 	sw := &sessWatch{t: t, gen: gen} // tabsession.go: the tab's back/forward list for the session
 	cfg := engine.Config{
-		Width: pw, Height: ph, DPR: t.zoom, MobileViewport: b.mobileViewport(), // mobileviewport.go
+		Width: pw, Height: ph, DPR: t.zoom, DisplayScale: b.cfg.DPR, MobileViewport: b.mobileViewport(), // mobileviewport.go
 		Loader: b.tabLoader(t), Profile: b.tabProfile(t), Fonts: b.fonts, ScriptingEnabled: b.cfg.Scripting, Clipboard: b.pageClipboard(t), // containers.go
 		Primary: b.pagePrimary(t), ForcedDark: b.cfg.ForcedDark, Sandbox: t.x.sandbox, MediaPrefs: b.a11yp.media, MaxTouchPoints: b.touchPoints(),
 		PrefersDark: b.pagesPreferDark(), // theme.go
@@ -610,10 +647,14 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 	b.fileChooserConfigure(t, &cfg) // filedialogs.go
 	// reader.go: reader view button
 	b.readerConfigure(t, &cfg)
+	// pdfzoom.go: PDF viewer zoom updates
+	b.pdfZoomConfigure(t, &cfg)
 	// translate.go: page language, in-page translation
 	b.xlConfigure(t, &cfg)
 	// inspect.go: about:inspect, the console for people
 	b.inspectConfigure(t, &cfg)
+	// videolayer.go: hardware video layers (Android)
+	b.videoLayerConfigure(t, &cfg)
 	p := engine.NewPage(cfg)
 	sw.page.Store(p)
 	b.agentPageCreated(t, p)
@@ -688,6 +729,7 @@ func (b *Browser) switchTab(i int) {
 	b.dirtyCh, b.dirtyPg = true, true
 	b.updateCursor()
 	b.caretOK = false
+	b.syncVideoLayers()
 }
 
 func displayURL(s string) string {
@@ -722,6 +764,7 @@ func (b *Browser) navigateInput(t *tab, text string) {
 	if resolver == nil && b.prof != nil {
 		resolver = netload.HostLookup{State: b.prof.NetworkState()} // the profile's secure DNS policy
 	}
+	engine.FirstRunUserNavigated() // the user's input opens a new profile's network gate (firstrun.go)
 	go func() {
 		ok := HostResolves(context.Background(), resolver, c.Host, ambiguousLookupTimeout)
 		b.postUser(func() {
@@ -830,7 +873,7 @@ func (b *Browser) loop() {
 				drained = true
 			}
 		}
-		if b.dirtyCh || b.dirtyPg || !b.pgRect.Empty() || b.overlayDirty() {
+		if !b.quit && (b.dirtyCh || b.dirtyPg || !b.pgRect.Empty() || b.overlayDirty()) {
 			b.render()
 		}
 	}
@@ -889,7 +932,8 @@ func (b *Browser) handle(ev platform.Event) {
 			break
 		}
 		if b.popupOpen() {
-			break // an open popup takes all input (menu.go): the page under it stays put
+			b.popupWheel(e) // menu.go: scroll overflowing popups; the page under stays put
+			break
 		}
 		if !b.browseWheel(e) { // browse.go: open menus
 			b.handleWheel(e)
@@ -936,6 +980,7 @@ func (b *Browser) rescale(scale float64) {
 	b.cfg.DPR *= f
 	for _, t := range b.tabs {
 		t.zoom *= f
+		t.page.SetDisplayScale(b.cfg.DPR)
 		t.page.SetZoom(t.zoom)
 	}
 	b.updateChromeHeight()
@@ -962,6 +1007,10 @@ func (b *Browser) toggleDark() {
 func (b *Browser) zoom(dir int) {
 	t := b.cur()
 	if t == nil {
+		return
+	}
+	if t.page != nil && t.page.ShowsPDFViewer() {
+		t.page.PDFZoomStep(dir) // pdfzoom.go: zoom PDF pages, not the viewer UI
 		return
 	}
 	// steps are relative to the default zoom (the display scale), so
@@ -1430,7 +1479,7 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		b.zoom(1)
 	case ctrl && (key == "-" || key == "_" || e.Code == "NumpadSubtract"):
 		b.zoom(-1)
-	case ctrl && key == "0":
+	case ctrl && (key == "0" || e.Code == "Numpad0"):
 		b.zoom(0)
 	case ctrl && shift && key == "d":
 		b.setForcedDark(!b.cfg.ForcedDark) // themebutton.go: saved, like the Theme menu
@@ -1628,6 +1677,7 @@ func (b *Browser) render() {
 	themeHeld = false
 	themeMu.Unlock()
 	b.dirtyCh, b.dirtyPg = false, false
+	b.syncVideoLayers()
 	if !dirty.Empty() {
 		_ = b.win.Present(b.buf, dirty)
 	}
@@ -1842,8 +1892,8 @@ func (b *Browser) paintChrome() {
 	b.paintSessionBar(p)      // sessionbar.go
 	b.paintFocusRing(p)       // focus.go
 	// zoom indicator
-	if t != nil && math.Abs(t.zoom-b.cfg.DPR) > 0.01 {
-		z := i18n.Format(i18n.Percent(math.Round(t.zoom / b.cfg.DPR * 100)))
+	if pct := b.tabZoomPercent(t); t != nil && pct != 100 {
+		z := i18n.Format(i18n.Percent(pct))
 		zw := p.measure(z)
 		p.text(z, ar.Max.X-zw-14, base, 0, colTextDim)
 	}

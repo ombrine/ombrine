@@ -44,8 +44,9 @@ section.card p.note{font-size:13px;color:#5f6368}
 .opt .desc{color:#5f6368;font-size:12px;margin-top:1px}
 .content a{color:#1a73e8}
 section.card h4{font-size:14px;margin:16px 0 4px}
-section.card button:not(.link),section.card input[type=submit],section.card input[type=button]{font:inherit;font-size:13px;padding:5px 14px;border-radius:4px;border:1px solid #dadce0;background:#fff;color:#1a73e8;cursor:pointer}
-section.card button:not(.link):hover,section.card input[type=submit]:hover{background:#f6f9fe;border-color:#d2e3fc}
+section.card button:not(.link):not(.primary),section.card input[type=submit],section.card input[type=button]{font:inherit;font-size:13px;padding:5px 14px;border-radius:4px;border:1px solid #dadce0;background:#fff;color:#1a73e8;cursor:pointer}
+section.card button:not(.link):not(.primary):hover,section.card input[type=submit]:hover{background:#f6f9fe;border-color:#d2e3fc}
+section.card button:not(.link):not(.primary).danger{color:#c5221f}
 section.card button:disabled{color:#80868b;cursor:default}
 section.card select{font:inherit;font-size:13px;padding:4px 6px;border-radius:4px;border:1px solid #dadce0;background:#fff;color:#202124}
 section.card input:not([type]),section.card input[type=text],section.card input[type=password],section.card textarea{border:1px solid #dadce0;border-radius:4px;background:#fff;color:#202124}
@@ -57,6 +58,7 @@ section.card input:not([type]),section.card input[type=text],section.card input[
 .radio label{display:inline;margin:0}
 input[type=text]{font-size:14px;padding:4px 6px;max-width:100%}
 .wide{width:100%;box-sizing:border-box}
+.opt .lab input.wide{margin-top:4px}
 .btns{margin-top:10px}
 table.sites{width:100%;border-collapse:collapse}
 table.sites th{text-align:left;font-weight:normal;color:#5f6368;font-size:12px;padding:4px;border-bottom:1px solid #ddd}
@@ -114,8 +116,9 @@ section.card{padding:4px 12px 12px}
 :root header a.sclear:hover{background:#35363a}
 :root .desc{color:#9aa0a6}
 :root .content a{color:#8ab4f8}
-:root section.card button:not(.link),:root section.card input[type=submit],:root section.card input[type=button]{background:#292a2d;border-color:#5f6368;color:#8ab4f8}
-:root section.card button:not(.link):hover,:root section.card input[type=submit]:hover{background:#35363a}
+:root section.card button:not(.link):not(.primary),:root section.card input[type=submit],:root section.card input[type=button]{background:#292a2d;border-color:#5f6368;color:#8ab4f8}
+:root section.card button:not(.link):not(.primary):hover,:root section.card input[type=submit]:hover{background:#35363a}
+:root section.card button:not(.link):not(.primary).danger{color:#f28b82}
 :root section.card button:disabled{color:#80868b}
 :root section.card select,:root section.card input:not([type]),:root section.card input[type=text],:root section.card input[type=password],:root section.card textarea{background:#202124;border-color:#5f6368;color:#e8eaed}
 :root .shead,:root table.sites th,:root .sgrid .cl,:root .opt .desc,:root .sstat{color:#9aa0a6}
@@ -151,14 +154,16 @@ table.stack td{border:0;padding:2px 4px}
 // settingsPageTemplate is the "settings" page template (parsed with
 // settingsTemplates).
 const settingsPageTemplate = `{{define "settings"}}{{template "head" .}}<form action="about:settings" method="get" role="search" class="ssearch" data-apply="filter" id="ssearch-form"><input type="search" id="ssearch" name="search" value="{{.Search}}" maxlength="100" placeholder="{{T "settings.page.search" "Search settings"}}" aria-label="{{T "settings.page.search" "Search settings"}}" autocomplete="off" data-filter>{{if .Search}}<a class="sclear" href="about:settings" aria-label="{{T "settings.page.clear_search" "Clear search"}}" title="{{T "settings.page.clear_search" "Clear search"}}">×</a>{{end}}</form></header>
-<style>` + settingsLayoutCSS + `</style>
+<style>` + settingsLayoutCSS + settingsSubPageCSS + `</style>
 <style>{{range .Groups}}.layout:has(#grp-{{.ID}} :target) .side a[href="#g-{{.ID}}"],{{end}}.side a.cur{background:#e8f0fe;color:#1967d2;font-weight:bold}
 @media (prefers-color-scheme: dark){ {{range .Groups}}:root .layout:has(#grp-{{.ID}} :target) .side a[href="#g-{{.ID}}"],{{end}}:root .side a.cur{background:#394457;color:#8ab4f8} }</style>
-<div class="layout"><nav class="side" aria-label="{{T "settings.page.groups" "Settings groups"}}">{{range .Groups}}{{if .Dim}}<span class="dim" aria-disabled="true">{{.Title}}</span>{{else}}<a href="#g-{{.ID}}">{{.Title}}</a>{{end}}{{end}}</nav>
+<div class="layout"><nav class="side" aria-label="{{T "settings.page.groups" "Settings groups"}}">{{range .Groups}}{{if .Dim}}<span class="dim" aria-disabled="true">{{.Title}}</span>{{else}}<a href="{{$.SideBase}}#g-{{.ID}}"{{if .Cur}} class="cur"{{end}}>{{.Title}}</a>{{end}}{{end}}</nav>
 <main class="content" id="main">
 {{if .Search}}<p class="sstat" id="search-status" role="status">{{if .Count}}{{T "settings.page.results" "{n, plural, one {# result} other {# results}} for “{q}”." "n" .Count "q" .Search}}{{else}}{{T "settings.page.no_results" "No settings match “{q}”." "q" .Search}}{{end}} <a href="about:settings">{{T "settings.page.clear_search" "Clear search"}}</a></p>{{end}}
 {{if .PrivateWin}}<p class="note" id="private-settings" role="note">{{T "settings.page.private_note" "You're in a private window. These are your regular settings: changes are saved and apply to every window. This private session's history, cookies and site data are not listed here; they are deleted when you close all private windows."}}</p>{{end}}
-{{if .NoProfile}}<p class="note">{{T "settings.page.no_profile" "No profile is attached to this window."}}</p>{{else}}
+{{if .NoProfile}}<p class="note">{{T "settings.page.no_profile" "No profile is attached to this window."}}</p>{{else if .Sub}}{{with .Sub}}
+<section class="card" id="page-{{.ID}}" aria-labelledby="sub-title"><div class="subhead"><a class="back" href="{{.Back}}" aria-label="{{.BackLabel}}" title="{{.BackLabel}}">←</a><h2 id="sub-title">{{.Title}}</h2></div>
+{{.Body}}</section>{{end}}{{else}}
 {{range .Groups}}{{if .Sections}}<section class="group" id="grp-{{.ID}}" aria-labelledby="g-{{.ID}}"><h2 class="group" id="g-{{.ID}}">{{.Title}}</h2>
 {{range .Sections}}<section class="card" id="{{.ID}}" aria-labelledby="h-{{.ID}}"><h3 id="h-{{.ID}}"{{if .SameAsGroup}} class="vh"{{end}}>{{.TitleHTML}}</h3>{{.Body}}</section>
 {{end}}</section>
@@ -170,6 +175,7 @@ const settingsPageTemplate = `{{define "settings"}}{{template "head" .}}<form ac
 type settingsGroupView struct {
 	ID, Title string
 	Dim       bool // searching: nothing in the group matches
+	Cur       bool // a sub-page of one of the group's sections (settings_subpage.go)
 	Sections  []settingsSectionView
 }
 

@@ -111,6 +111,21 @@ type Options struct {
 	Hidden              bool
 	HiddenSince         time.Time
 	TimerThrottleExempt bool
+
+	// Scriptlets are content-blocker scriptlet calls to install natively
+	// before any page script runs (scriptlets.go; at most MaxScriptlets).
+	// Nil/empty keeps the fast path with zero extra wrappers or work.
+	Scriptlets []ScriptletCall
+	// OnUnknownScriptlet, if set, is called when a ScriptletCall names
+	// an unsupported scriptlet (skipped silently).
+	OnUnknownScriptlet func(name string)
+	// OnSkippedScriptlet, if set, is called when a scriptlet rule is
+	// skipped because its target or argument reaches an executable sink.
+	OnSkippedScriptlet func(name string)
+	// OnDisallowedScriptlet, if set, is called when a scriptlet rule is
+	// skipped because its value is outside the fixed vocabulary or uses
+	// a forbidden backreference.
+	OnDisallowedScriptlet func(name string)
 }
 
 // DefaultTimeLimit is the default per-entry script time limit.
@@ -124,14 +139,19 @@ type Window struct {
 	global  *js.Object
 	doc     *dom.Document
 	classes map[string]*Class
-	sabCtor js.Value // the hidden SharedArrayBuffer constructor (isolation.go)
-	helpers *js.Object
+	// lazyArena holds the lazy member records of every class, in blocks
+	// (binding.go newLazyMember): the pristine members forwardForeign runs.
+	lazyArena [][]lazyMember
+	sabCtor   js.Value // the hidden SharedArrayBuffer constructor (isolation.go)
+	helpers   *js.Object
 	// docURL cache: the parsed document URL for docURLKey
 	docURLKey string
 	docURLVal *url.URL
-	// intrinsics for the sequence<T> fast path (captureIterIntrinsics)
+	// intrinsics for the sequence<T> fast path and internal promise hooks
+	// (captureIterIntrinsics)
 	arrayValues, arrayIterProto *js.Object
 	arrayIterNext               js.Value
+	promiseThen                 js.Value
 	importDepth                 int         // importProto recursion (frames.go)
 	fnIntrinsics                [3]js.Value // Function.prototype.toString, call, apply (frames.go)
 
@@ -141,7 +161,8 @@ type Window struct {
 	rmBudgetHook func()
 	callFree     []*Call // recycled Call records (binding.go wrapFn)
 
-	docSheets docSheetsCache // cssom.go documentSheets
+	docSheets   docSheetsCache // cssom.go documentSheets
+	inertSheets []inertSheet   // cssom.go inertStyleSheet
 
 	listeners dom.ListenerList
 	handlers  map[string]*handlerSlot
@@ -156,6 +177,7 @@ type Window struct {
 
 	timeOrigin time.Time
 	clampKey   uint64 // jitter secret of clamped timestamps (timeclamp.go)
+	monoOrigin int64  // the time origin on the process's monotonic clock, µs (timeclamp.go)
 	timers     timerState
 	raf        rafState
 
@@ -181,6 +203,7 @@ type Window struct {
 	storageEv                                                    storageEvents // the storage event (webstorage.go)
 	visualViewport                                               *js.Object
 	customElements                                               *js.Object
+	navx                                                         navState   // navigator.plugins/mimeTypes/languages, screen.orientation (plugins.go)
 	screenTarget                                                 *Target    // the Screen object ("change" events)
 	lastScreen                                                   ScreenInfo // screen at the last ScreenChanged (screen.go)
 
@@ -194,6 +217,7 @@ type Window struct {
 	net          *netState                               // network bindings state (network*.go)
 	cv           *canvasState                            // canvas bindings state (canvas*.go)
 	fm           *formsState                             // form bindings state (forms*.go)
+	wasm         *wasmState                              // WebAssembly bindings state (wasm.go)
 	makeBlob     func(data []byte, mime string) js.Value // set by the network bindings
 	blobBytes    func(v js.Value) ([]byte, string, bool) // set by the network bindings
 	canvasBitmap func(n *dom.Node) *image.RGBA           // set by the canvas bindings
@@ -275,6 +299,14 @@ type Window struct {
 	swo      *swObjects   // the realm's registration/worker objects
 	swClient *SWClient    // the window's client
 	swCont   *swContainer // navigator.serviceWorker
+
+	scr *scriptletState // content-blocker scriptlets (scriptlets.go); nil when none
+	// the executing script, for abort-current-script (kept at the end
+	// so the hot fields above keep their layout)
+	curScriptSrc string // its source
+	curScriptURL string // its URL
+	curScriptRun uint64 // its run number (0: none)
+	scriptRuns   uint64 // scripts run so far (numbers curScriptRun)
 }
 
 type rejection struct {
@@ -308,6 +340,9 @@ func NewWindow(h Host, opts Options) *Window {
 		}
 	}
 	w.installCompileHooks()
+	if len(opts.Scriptlets) > 0 {
+		w.installScriptlets(opts.Scriptlets)
+	}
 	return w
 }
 
@@ -355,7 +390,7 @@ func (w *Window) checkCompileStringsReq(req *js.CompileRequest) error {
 		sample = req.Code
 	}
 	if d := w.cspAllowsEval(sample); d != "" {
-		return w.rt.NewError(js.EvalError, "%s", cspEvalErrorMessage(d))
+		return w.rt.NewError(js.EvalError, "%s", w.evalBlockedMessage(d))
 	}
 	return nil
 }
@@ -434,6 +469,8 @@ func (w *Window) install() {
 	w.installCanvas()    // canvas 2D
 	w.installExtAPIs()   // ext_install.go: streams, crypto.subtle, Web Animations, ...
 	w.addIndexedIterators()
+	w.constructorsLast()
+	w.rt.UseKeyOrder() // blinkorder.go: Chromium's order of the global's keys
 
 	// immutable prototypes of WindowProxy / cross-origin Location
 	w.installProtoGuards()
@@ -529,12 +566,17 @@ func (w *Window) Close() {
 	w.rtcClose()       // RTCPeerConnections, without events (rtc_install.go)
 	w.webglClose()     // WebGL contexts and their memory (webgl.go)
 	w.offscreenClose() // placeholder links, canvas budget share (offscreen_xfer.go)
+	if w.wasm != nil && w.wasm.store != nil {
+		w.wasm.store.Release()
+	}
+	w.closeScriptlets()
 	w.rt.Interrupt("window closed")
 	if w.rmBudgetHook != nil {
 		w.rmBudgetHook()
 	}
 	w.timers = timerState{}
 	w.raf = rafState{}
+	w.clearMemoryInfo()
 	for _, rm := range w.removeDomObs {
 		rm()
 	}
@@ -598,8 +640,14 @@ func (w *Window) ExecuteScript(el *dom.Node, src, url string) {
 	if w.halted() || w.scriptingDisabled() {
 		return
 	}
+	if w.scriptletInlineHook(el) {
+		src = w.scriptletInlineScript(src) // remove-node-text / rpnt (scriptlets_dom.go)
+	}
 	prev := w.currentScript
+	prevSrc, prevURL, prevRun := w.curScriptSrc, w.curScriptURL, w.curScriptRun
 	w.currentScript = scriptForCurrentScript(el)
+	w.scriptRuns++
+	w.curScriptSrc, w.curScriptURL, w.curScriptRun = src, url, w.scriptRuns
 	w.noteScriptOpts(url, el) // the nonce its import() calls inherit (csp.go)
 	external := el != nil && el.HasAttribute("src")
 	if external {
@@ -615,6 +663,7 @@ func (w *Window) ExecuteScript(el *dom.Node, src, url string) {
 	}
 	w.exit()               // the microtask checkpoint ("clean up after running script")
 	w.currentScript = prev // only now: its microtasks saw el (HTML, Chromium)
+	w.curScriptSrc, w.curScriptURL, w.curScriptRun = prevSrc, prevURL, prevRun
 }
 
 // scriptForCurrentScript is the document.currentScript value while the
@@ -643,7 +692,10 @@ func (w *Window) ExecutePrecompiled(el *dom.Node, p *js.PrecompiledScript, url s
 		w.muteScriptURL(url)
 	}
 	prev := w.currentScript
+	prevSrc, prevURL, prevRun := w.curScriptSrc, w.curScriptURL, w.curScriptRun
 	w.currentScript = scriptForCurrentScript(el)
+	w.scriptRuns++
+	w.curScriptSrc, w.curScriptURL, w.curScriptRun = "", url, w.scriptRuns
 	w.noteScriptOpts(url, el) // the nonce its import() calls inherit (csp.go)
 	external := el != nil && el.HasAttribute("src")
 	if external {
@@ -659,6 +711,7 @@ func (w *Window) ExecutePrecompiled(el *dom.Node, p *js.PrecompiledScript, url s
 	}
 	w.exit() // microtask checkpoint first (scriptForCurrentScript)
 	w.currentScript = prev
+	w.curScriptSrc, w.curScriptURL, w.curScriptRun = prevSrc, prevURL, prevRun
 }
 
 // ExecuteScriptPrivileged runs src as ExecuteScript does with no
@@ -723,6 +776,9 @@ func (w *Window) ExecuteModule(el *dom.Node, src, url string) {
 	defer w.guard("ExecuteModule", w.depth)
 	if w.halted() || w.scriptingDisabled() {
 		return
+	}
+	if w.scriptletInlineHook(el) {
+		src = w.scriptletInlineScript(src) // remove-node-text / rpnt (scriptlets_dom.go)
 	}
 	prev := w.currentScript
 	w.currentScript = nil // currentScript is null for modules
@@ -975,6 +1031,9 @@ func (w *Window) reportException(err error) {
 	if err == nil {
 		return
 	}
+	if w.isScriptletAbortError(err) {
+		return
+	}
 	w.idbNoteException()
 	if ie, ok := err.(*js.InterruptedError); ok {
 		if w.wk != nil && w.wk.h.terminated.Load() {
@@ -1043,7 +1102,7 @@ func (w *Window) consoleOut(level, s string) {
 func (w *Window) NowMS() float64 { return w.nowMS() }
 
 func (w *Window) nowMS() float64 {
-	return w.clampMS(float64(w.host.Now().Sub(w.timeOrigin)) / float64(time.Millisecond)) // timeclamp.go
+	return w.monotonicDiffMS(w.clampMS(float64(w.host.Now().Sub(w.timeOrigin)) / float64(time.Millisecond))) // timeclamp.go
 }
 
 // ---------------------------------------------------------------------------

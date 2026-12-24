@@ -2,6 +2,7 @@ package webapi_test
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 
 	"browser/netload"
@@ -18,14 +19,14 @@ func TestUserAgentData(t *testing.T) {
 		`navigator.vendor + ',' + ('oscpu' in navigator)`, "Google Inc.,false",
 		`navigator.userAgentData instanceof NavigatorUAData`, "true",
 		`navigator.userAgentData === navigator.userAgentData && navigator.userAgentData.brands === navigator.userAgentData.brands`, "true",
-		`navigator.userAgentData.brands.map(b => b.brand + '/' + b.version).join()`, "Chromium/"+netload.ChromeMajor+",Not_A Brand/24,Ombrine/"+netload.ProductMajor,
+		`navigator.userAgentData.brands.map(b => b.brand + '/' + b.version).join()`, brandsJoined(netload.UABrands),
 		`Object.isFrozen(navigator.userAgentData.brands) && Object.isFrozen(navigator.userAgentData.brands[0])`, "true",
 		`navigator.userAgentData.mobile + ',' + navigator.userAgentData.platform`, "false,"+netload.UAPlatform,
-		`JSON.stringify(navigator.userAgentData)`, `{"brands":[{"brand":"Chromium","version":"`+netload.ChromeMajor+`"},{"brand":"Not_A Brand","version":"24"},{"brand":"Ombrine","version":"`+netload.ProductMajor+`"}],"mobile":false,"platform":"`+netload.UAPlatform+`"}`,
+		`JSON.stringify(navigator.userAgentData)`, `{"brands":[`+brandsJSON(netload.UABrands)+`],"mobile":false,"platform":"`+netload.UAPlatform+`"}`,
 		`var hev; navigator.userAgentData.getHighEntropyValues(['bitness', 'uaFullVersion', 'bogus']).then(v => hev = v); 0`, "0",
 		`Object.keys(hev).join() + '|' + hev.bitness + '|' + hev.uaFullVersion`, "brands,mobile,platform,bitness,uaFullVersion|64|"+netload.ChromeMajor+".0.0.0",
 		`var fvl; navigator.userAgentData.getHighEntropyValues(['fullVersionList']).then(v => fvl = v.fullVersionList); 0`, "0",
-		`fvl.map(b => b.brand + '/' + b.version).join()`, "Chromium/"+netload.ChromeMajor+".0.0.0,Not_A Brand/24.0.0.0,Ombrine/"+netload.ProductVersion+".0.0",
+		`fvl.map(b => b.brand + '/' + b.version).join()`, brandsJoined(netload.UAProfileOf(netload.DefaultUserAgent).FullBrands),
 		`navigator.userAgentData.brands.some(b => b.brand == 'Google Chrome')`, "false",
 		`typeof SharedArrayBuffer + ',' + typeof Atomics + ',' + crossOriginIsolated`, "undefined,object,false", // Atomics stays, as in Chromium
 		`/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID())`, "true",
@@ -82,4 +83,22 @@ func TestNavigatorLanguagesFromLoader(t *testing.T) {
 	check(t, e3,
 		`navigator.platform + '|' + navigator.userAgentData.platform`, "MacIntel|macOS",
 	)
+}
+
+// brandsJoined is a brand list as "brand/version,..." (the order the
+// browser reports: Chromium's GREASE permutation for the major).
+func brandsJoined(bs []netload.UABrand) string {
+	var out []string
+	for _, b := range bs {
+		out = append(out, b.Brand+"/"+b.Version)
+	}
+	return strings.Join(out, ",")
+}
+
+func brandsJSON(bs []netload.UABrand) string {
+	var out []string
+	for _, b := range bs {
+		out = append(out, `{"brand":"`+b.Brand+`","version":"`+b.Version+`"}`)
+	}
+	return strings.Join(out, ",")
 }

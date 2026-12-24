@@ -332,5 +332,10 @@ func (s *Store) appendTxn(t *Txn, sync bool) error {
 		return err
 	}
 	s.size = end
+	if sync {
+		s.dirty = false
+	} else {
+		s.dirty = true
+	}
 	return nil
 }

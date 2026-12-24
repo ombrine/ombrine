@@ -113,6 +113,7 @@ p.msg{background:#e6f4ea;color:#137333;padding:6px 10px;border-radius:4px}
 {{if .Msg}}<p class="msg" role="status">{{.Msg}}</p>{{end}}
 {{if .None}}<p class="note">{{.None}}</p>{{else}}
 <p>{{.Summary}}</p>
+{{if .ScriptletSummary}}<p class="d">{{.ScriptletSummary}}</p>{{end}}
 <div class="tools"><form action="about:blocked" method="get" data-apply="change" class="inl"><input type="hidden" name="op" value="view"><input type="hidden" name="page" value="{{.ID}}">
 {{T "contentblock_pages.show" "Show"}} <select name="show"><option value="all"{{if eq .Show "all"}} selected{{end}}>{{T "contentblock_pages.show_all" "all requests"}}</option><option value="blocked"{{if eq .Show "blocked"}} selected{{end}}>{{T "contentblock_pages.show_blocked" "blocked and modified"}}</option><option value="allowed"{{if eq .Show "allowed"}} selected{{end}}>{{T "contentblock_pages.show_allowed" "allowed"}}</option></select></form>
 <form action="about:blocked" method="get" class="inl"><input type="hidden" name="op" value="refresh"><input type="hidden" name="page" value="{{.ID}}"><input type="hidden" name="show" value="{{.Show}}"><button type="submit" class="link">{{T "contentblock_pages.refresh" "Refresh"}}</button></form>
@@ -185,6 +186,19 @@ func (p *Page) blockedPage(q url.Values, ic *ipCtx) string {
 		}
 		d["Summary"] = markupMsg(i18n.T("contentblock_pages.summary", "Requests of {host}{off}: {total} logged, {blocked} blocked.",
 			"host", markupArg(0), "off", off, "total", total, "blocked", pg.Blocked()), markupTag("b", "", cbSafeText(pg.Host(), 256)))
+		if applied, unknown, skipped, disallowed := getCBScriptletStats(id); applied > 0 || unknown > 0 || skipped > 0 || disallowed > 0 {
+			summary := i18n.T("contentblock_pages.scriptlets", "Scriptlets: {applied} applied, {unknown} skipped (not supported).",
+				"applied", applied, "unknown", unknown)
+			if skipped > 0 {
+				summary += " " + i18n.T("contentblock_pages.scriptlets_exec", "{skipped} skipped (executable target).",
+					"skipped", skipped)
+			}
+			if disallowed > 0 {
+				summary += " " + i18n.T("contentblock_pages.scriptlets_disallowed", "{disallowed} skipped (disallowed value).",
+					"disallowed", disallowed)
+			}
+			d["ScriptletSummary"] = summary
+		}
 		var rows []blockedRow
 		for i := len(entries) - 1; i >= 0; i-- { // newest first
 			e := entries[i]

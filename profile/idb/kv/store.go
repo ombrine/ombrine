@@ -76,6 +76,7 @@ type Store struct {
 	seq      uint64 // last put sequence number (for inline entries)
 	openTxns int
 	closed   bool
+	dirty    bool  // unsynced writes appended since the last fsync
 	broken   error // set when the log could not be restored after a failed write
 	// compactAt delays the next automatic compaction after a failure.
 	compactAt int64
@@ -101,8 +102,11 @@ func (s *Store) Close() error {
 	s.closed = true
 	var err error
 	if s.f != nil {
-		if !s.opts.NoSync {
+		if s.dirty && !s.opts.NoSync {
 			err = s.f.Sync()
+			if err == nil {
+				s.dirty = false
+			}
 		}
 		if cerr := s.f.Close(); err == nil {
 			err = cerr

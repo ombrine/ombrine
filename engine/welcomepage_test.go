@@ -401,9 +401,11 @@ func viewPosture(ps *profile.PrefStore) postureView {
 // default privacy settings with secure DNS off; Chrome-like turns the
 // blocker off, allows third-party cookies and sends no GPC, with
 // Balanced's HTTPS-Only and secure DNS. All three turn the recommended
-// threat lists on (owner decision 2026-12-24). JavaScript and unrelated
-// settings (ad lists, clear on exit, theme, search engine) are never
-// touched, from any starting posture.
+// threat lists on (owner decision 2026-12-24); Strict and Balanced also
+// add uBlock filters and Quick fixes to the ad lists (owner decision
+// 2026-12-24), which Chrome-like leaves as they are. JavaScript and
+// unrelated settings (other ad lists, clear on exit, theme, search
+// engine) are never touched, from any starting posture.
 func TestPosturesSetExactly(t *testing.T) {
 	def := profile.DefaultPrefs()
 	adDefault := viewPosture(profile.OpenInMemory().Prefs()).AdLists
@@ -435,6 +437,9 @@ func TestPosturesSetExactly(t *testing.T) {
 			got := viewPosture(ps)
 			w := want[to]
 			w.AdLists, w.ClearOnExit, w.Theme, w.Search = adDefault, true, profile.ThemeDark, "google"
+			if to != PostureChromeLike || from == PostureStrict || from == PostureBalanced {
+				w.AdLists = append(slices.Clip(adDefault), contentblock.StartingPointLists()...)
+			}
 			if !reflect.DeepEqual(got, w) {
 				t.Errorf("%q then %q:\n got  %+v\n want %+v", from, to, got, w)
 			}
@@ -654,5 +659,18 @@ func TestPostureThreatListsEverywhere(t *testing.T) {
 	}
 	if strings.Count(text, "Phishing and malware lists on") != 0 {
 		t.Error("a card still lists the threat lists as its own point")
+	}
+}
+
+// TestWelcomeAssistIconMatchesToolbar: the toolbar tour's AI assistant
+// icon uses the speech-bubble-with-fin glyph matching the toolbar
+// button (ui/assistant_icon.go), not the retired four-point stars.
+func TestWelcomeAssistIconMatchesToolbar(t *testing.T) {
+	if strings.Contains(welcomeIconAssist, "M12 3l1.8 5.2") {
+		t.Error("welcomeIconAssist still draws the old sparkle-stars icon instead of the toolbar's speech bubble with fin")
+	}
+	// must contain both bubble outline (stroke) and fin fill
+	if !strings.Contains(welcomeIconAssist, `fill="none"`) || !strings.Contains(welcomeIconAssist, `fill="currentColor"`) {
+		t.Errorf("welcomeIconAssist missing expected bubble/fin paths: %s", welcomeIconAssist)
 	}
 }

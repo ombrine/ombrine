@@ -482,6 +482,7 @@ func (a *app) toggleScripts() {
 	a.cfg.Scripting = !a.cfg.Scripting
 	a.page = a.newPage(a.tabState)
 	a.docKey, a.grid, a.order, a.cur, a.curNode = nil, nil, nil, -1, nil
+	a.scrollFocus, a.hasWantCol = false, false
 	if u == "" {
 		u = "about:blank"
 	}
@@ -494,24 +495,25 @@ func (a *app) toggleScripts() {
 }
 
 func (a *app) closeEngine() {
-	done := make(chan struct{})
-	go func() {
-		var wg sync.WaitGroup
-		for _, t := range a.tabs {
-			if t.page != nil {
-				wg.Add(1)
-				go func() { defer wg.Done(); t.page.Close() }()
-			}
+	pages := make([]*engine.Page, 0, len(a.tabs))
+	for _, t := range a.tabs {
+		if t.page != nil {
+			pages = append(pages, t.page)
 		}
-		wg.Wait()
-		if a.dl != nil {
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	engine.ClosePages(ctx, pages)
+	if a.dl != nil {
+		done := make(chan struct{})
+		go func() {
 			a.dl.Close()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
 		}
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
 	}
 }
 
@@ -531,6 +533,11 @@ func (a *app) newDownloads() *download.Manager {
 		Store:         prof.DownloadHistory(),
 		Private:       prof.InMemory(),
 		ProtectedDirs: protected,
+		// automatic downloads: the GUI's per-site answers and setting
+		// apply; with no prompt here, other page-initiated downloads
+		// without a gesture are refused
+		Permissions:     prof.PermissionPrefs(),
+		OneFreeDownload: func() bool { return download.OneFreeDownload(prof.Prefs()) },
 		OnStart: func(it download.Item) {
 			a.post(func() { a.setStatus(i18n.T("tui.tui.downloading", "downloading {name}", "name", it.Name), false) })
 		},
@@ -553,7 +560,7 @@ func (a *app) downloadsChanged() {
 func (a *app) navigate(s string) {
 	a.userNav = true
 	search, prefs := a.cfg.SearchURL, a.prof.Prefs().Get()
-	p := a.page
+	p, t, curURL, readerActive := a.page, a.tabState, a.url, a.reader.Active
 	a.loading, a.loadStart = true, time.Now()
 	go func() {
 		c := ui.ClassifyInput(s)
@@ -569,6 +576,11 @@ func (a *app) navigate(s string) {
 			if u == "" {
 				u = ui.SearchFor(c.Text, search)
 			}
+		}
+		if u == "" || (!readerActive && sameDocLink(u, curURL)) {
+			// Same-document fragment navigation (and empty input) does not
+			// fire OnLoading(false), so clear the optimistic loading flag.
+			a.post(func() { a.onTab(t, func() { a.loading = false }) })
 		}
 		if u != "" {
 			p.Navigate(u)
@@ -677,12 +689,16 @@ func (a *app) setGrid(res gridResult) {
 	if g.Title != "" {
 		a.title = g.Title
 	}
+	scrolled := false
 	if newDoc {
 		a.top = int(res.scrollY / textgrid.CellH)
 		a.left = 0
 		a.engSeen, a.sentY = res.scrollY, res.scrollY
+		a.search.active = false
 		a.search.matches = nil
+		a.search.idx = -1
 		a.cur, a.curNode = -1, nil
+		a.scrollFocus, a.hasWantCol = false, false
 		a.touched = false
 		// values typed into the old document are not sent to the new one
 		a.setter = valueSetter{busy: a.setter.busy, then: a.setter.then}
@@ -707,13 +723,14 @@ func (a *app) setGrid(res gridResult) {
 			a.setCur(g.Focus) // autofocus (search pages)
 			a.reveal(g.Focus)
 		} else {
-			a.firstVisible(1)
+			a.initialFocus()
 		}
 	} else {
 		if res.scrollY != a.engSeen && absF(res.scrollY-a.sentY) >= textgrid.CellH {
 			// the page scrolled (fragment, script): follow
 			a.top = int(res.scrollY / textgrid.CellH)
 			a.sentY = res.scrollY
+			scrolled = true
 		}
 		a.engSeen = res.scrollY
 		a.cur = -1
@@ -731,11 +748,11 @@ func (a *app) setGrid(res gridResult) {
 				if g.Focus >= 0 {
 					a.setCur(g.Focus)
 				} else {
-					a.firstVisible(1)
+					a.initialFocus()
 				}
 			}
 		}
-		if a.search.query != "" {
+		if a.search.active && a.search.query != "" {
 			a.search.find(g)
 		}
 		if !a.bg {
@@ -747,6 +764,12 @@ func (a *app) setGrid(res gridResult) {
 		a.readerAutostart(a.tabState) // reader.go
 	}
 	a.clampScroll()
+	if scrolled && (a.cur < 0 || !a.visible(a.cur)) {
+		a.firstVisible(1)
+		if a.cur >= 0 {
+			a.scrollFocus = true
+		}
+	}
 }
 
 func absF(v float64) float64 {
@@ -778,6 +801,9 @@ func (a *app) scrollTo(top int) {
 		a.scrollT.Stop()
 	}
 	p := a.page
+	if p == nil {
+		return
+	}
 	a.scrollT = time.AfterFunc(120*time.Millisecond, func() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

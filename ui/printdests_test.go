@@ -302,6 +302,7 @@ func TestPrintMoreSettings(t *testing.T) {
 	h.choose("source", 2)  // tray-1
 	time.Sleep(100 * time.Millisecond)
 	printShot(t, h.img(), "print-more-settings.png")
+	h.waitShown("settings previewed")
 	h.key("Enter", "", 0)
 	select {
 	case job := <-got:

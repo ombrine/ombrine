@@ -100,6 +100,7 @@ type Prefs struct {
 	ForcedDark       bool    `json:"forcedDark"` // dark reading mode for every page
 	DefaultZoom      float64 `json:"defaultZoom"`
 	ShowBookmarksBar bool    `json:"showBookmarksBar"`
+	SmoothScroll     bool    `json:"smoothScroll"` // animate mouse-wheel scrolling (off by default)
 
 	// Privacy and security
 	//
@@ -992,9 +993,13 @@ type SearchEngine struct {
 var SearchEngines = []SearchEngine{
 	{ID: "internal", Name: "Built-in (about:search)"},
 	{ID: "duckduckgo", Name: "DuckDuckGo", Template: "https://duckduckgo.com/?q=%s"},
+	{ID: "startpage", Name: "Startpage", Template: "https://www.startpage.com/do/search?q=%s"},
 	{ID: "google", Name: "Google", Template: "https://www.google.com/search?q=%s"},
 	{ID: "bing", Name: "Bing", Template: "https://www.bing.com/search?q=%s"},
-	{ID: "startpage", Name: "Startpage", Template: "https://www.startpage.com/do/search?q=%s"},
+	{ID: "brave", Name: "Brave Search", Template: "https://search.brave.com/search?q=%s"},
+	{ID: "qwant", Name: "Qwant", Template: "https://www.qwant.com/?q=%s"},
+	{ID: "ecosia", Name: "Ecosia", Template: "https://www.ecosia.org/search?q=%s"},
+	{ID: "mojeek", Name: "Mojeek", Template: "https://www.mojeek.com/search?q=%s"},
 }
 
 func searchEngine(id string) *SearchEngine {

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"browser/dom"
 	"browser/internal/origin"
 	"browser/netload"
 )
@@ -531,6 +532,12 @@ func (ds *docState) inheritedEnabled(f permFeature, o origin.Origin, depth int) 
 	if par == nil {
 		return true
 	}
+	return par.containerEnabled(ds.frameEl, f, o, depth)
+}
+
+// containerEnabled is the inherited policy for f at origin o of a
+// document in the frame element el (nil: none) of par's document.
+func (par *docState) containerEnabled(el *dom.Node, f permFeature, o origin.Origin, depth int) bool {
 	if !par.featureEnabledFor(f, par.org, depth+1) {
 		return false
 	}
@@ -542,11 +549,11 @@ func (ds *docState) inheritedEnabled(f permFeature, o origin.Origin, depth int) 
 		!dp.header[f].matches(o, par.org, origin.Origin{}) {
 		return false
 	}
-	if ds.frameEl != nil {
-		if v, ok := ds.frameEl.GetAttribute("allow"); ok {
+	if el != nil {
+		if v, ok := el.GetAttribute("allow"); ok {
 			c := parseAllowAttribute(v)
 			if c[f].declared {
-				return c[f].matches(o, par.org, ds.declaredOrigin())
+				return c[f].matches(o, par.org, par.frameDeclaredOrigin(el))
 			}
 		}
 	}
@@ -561,6 +568,12 @@ func (ds *docState) declaredOrigin() origin.Origin {
 	if par == nil || el == nil {
 		return ds.org
 	}
+	return par.frameDeclaredOrigin(el)
+}
+
+// frameDeclaredOrigin is the declared origin of the frame element el of
+// par's document.
+func (par *docState) frameDeclaredOrigin(el *dom.Node) origin.Origin {
 	if sb := parseSandbox(el); sb.on && !sb.sameOrigin {
 		return origin.NewOpaque()
 	}

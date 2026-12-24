@@ -354,6 +354,10 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		kids = append(kids, btn(axReload, "reload", reload, t != nil, b.buttonRect("reload")))
 		if b.siteIconShown() {
 			kids = append(kids, btn(axSite, "siteinfo", i18n.T("a11y.site_info", "View site information"), true, b.siteIconRect()))
+			if b.tabSecurityKind(t) == siteSecureUserCA { // siteinfo.go: the state the icon shows
+				kids[len(kids)-1].Name = i18n.T("siteinfo.secure_user_ca", "Secure connection, verified by a certificate you added")
+				kids[len(kids)-1].Description = i18n.T("a11y.site_info", "View site information")
+			}
 			kids[len(kids)-1].HasPopup = "dialog"
 			kids[len(kids)-1].States |= a11y.StateHasPopup
 		}
@@ -478,6 +482,12 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			menu.Name = i18n.T("a11y.content_blocking", "Content blocking")
 		} else if b.pop.kind == popupTheme {
 			menu.Name = i18n.T("a11y.appearance", "Appearance")
+		} else if b.pop.kind == popupUAIdentity {
+			menu.Role = a11y.RoleDialog
+			menu.Name = i18n.T("uaid.site_item", "Browser identity for this site") // uaidentity.go
+		} else if b.pop.kind == popupAutoplay {
+			menu.Role = a11y.RoleDialog
+			menu.Name = i18n.T("autoplay.label", "Autoplay") // autoplay.go
 		} else if b.pop.kind == popupJS {
 			menu.Name = "JavaScript" // jstier.go
 		} else if b.pop.kind == popupToolbar {

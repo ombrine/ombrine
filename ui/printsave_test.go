@@ -24,6 +24,7 @@ func TestPrintSaveAsks(t *testing.T) {
 	}
 	h.key("p", "p", accelMod())
 	printWaitFor(t, "preview", func() bool { _, n := fake.last(); return h.open() && n > 0 })
+	h.waitShown("preview shown")
 	field := func() string {
 		var s string
 		printOnUI(h.b, func() {

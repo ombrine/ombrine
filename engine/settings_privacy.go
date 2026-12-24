@@ -13,12 +13,10 @@ import (
 
 // about:settings sections of the privacy defaults (profile/privacy.go):
 // "Cookies and site data" (third-party cookie exceptions, Storage Access
-// decisions, clear on exit, the per-site data list with per-site
-// clearing) and "HTTPS-Only mode" (the switch and the sites allowed over
-// http). The third-party cookie mode itself is the radio group of the
-// "privacy" section.
-
-const maxSiteDataRows = 500
+// decisions, clear on exit, and a summary of the site data with a link
+// to the per-site list, settings_sitedata.go) and "HTTPS-Only mode" (the
+// switch and the sites allowed over http). The third-party cookie mode
+// itself is the radio group of the "privacy" section.
 
 var privacySettingsTmpl = htmltemplate.Must(htmltemplate.New("privacy").Funcs(i18n.Funcs()).Parse(`
 {{define "s-site-data"}}<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="prefs">
@@ -35,10 +33,7 @@ var privacySettingsTmpl = htmltemplate.Must(htmltemplate.New("privacy").Funcs(i1
 {{range .Grants}}<form action="about:settings" method="get" class="opt">{{$.C.Hidden}}<input type="hidden" name="top" value="{{.Top}}"><input type="hidden" name="site" value="{{.Site}}"><span class="lab">{{T "settings.site_data.grant" "{site} on {top}" "site" .SiteLabel "top" .TopLabel}}<div class="desc">{{if .Allow}}{{T "settings.site_data.allowed_until" "Allowed until {date}" "date" .Until}}{{else}}{{T "settings.site_data.blocked_until" "Blocked until {date}" "date" .Until}}{{end}}</div></span><button type="submit" class="link danger" name="op" value="sarevoke">{{T "common.remove" "Remove"}}</button></form>
 {{end}}
 <h4>{{T "settings.site_data.data" "Site data"}}</h4>
-{{if not .Data}}<p class="note">{{T "settings.site_data.data_none" "No site keeps cookies or data."}}</p>{{else}}<p class="note">{{.Total}}</p>{{end}}
-{{range .Data}}<form action="about:settings" method="get" class="opt" id="data-{{.Site}}">{{$.C.Hidden}}<input type="hidden" name="site" value="{{.Site}}"><span class="lab">{{.Site}}<div class="desc">{{.Desc}}</div></span><button type="submit" class="link danger" name="op" value="dataclear" aria-label="{{T "settings.site_data.delete_label" "Delete the cookies and data of {site}" "site" .Site}}">{{T "common.delete" "Delete"}}</button></form>
-{{end}}{{if .More}}<p class="note">{{T "settings.site_data.more" "{n, plural, one {# more site not shown.} other {# more sites not shown.}}" "n" .More}}</p>{{end}}
-{{if .Data}}<form action="about:settings" method="get">{{.C.Hidden}}<div class="opt"><span class="lab">{{T "settings.site_data.delete_all_label" "Delete all cookies and site data"}}</span><button type="submit" class="danger" name="op" value="dataclearall">{{T "settings.site_data.delete_all" "Delete all"}}</button></div></form>{{end}}{{end}}
+<div class="opt" id="sitedata-summary"><span class="lab"><a href="{{.SeeAll}}">{{T "settings.site_data.see_all" "See all site data"}}</a><div class="desc">{{if .Sites}}{{T "settings.site_data.summary" "{sites, plural, one {# site stores data} other {# sites store data}}, using {size}." "sites" .Sites "size" .Size}}{{else}}{{T "settings.site_data.data_none" "No site keeps cookies or data."}}{{end}}</div></span></div>{{end}}
 
 {{define "s-https-only"}}<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="mode">
 <div class="opt"><span class="lab">{{T "settings.https_only.use" "Use HTTPS-Only mode"}}<div class="desc">{{T "settings.https_only.desc" "Load every site over a secure connection. When a site does not support HTTPS, ask before using plain HTTP. Local addresses (localhost, your network, .local and .internal names) are not affected."}}</div></span><input type="checkbox" name="httpsonly"{{if .P.HTTPSOnly}} checked{{end}}></div></form>
@@ -68,8 +63,6 @@ type grantRow struct {
 func grantLabel(site string) string {
 	return strings.TrimPrefix(site, "https://")
 }
-
-type dataRow struct{ Site, Desc string }
 
 func siteDataDesc(e profile.SiteDataEntry) string {
 	var s string
@@ -107,24 +100,17 @@ func renderSiteData(c *SettingsContext) htmltemplate.HTML {
 			gs = append(gs, grantRow{Top: g.Top, Site: g.Site, TopLabel: grantLabel(g.Top), SiteLabel: grantLabel(g.Site), Allow: g.Allow, Until: i18n.Format(i18n.Date(g.Expires.Local()))})
 		}
 		d["Grants"] = gs
-		all := prof.SiteData()
-		var rows []dataRow
-		var cookies int
+		// the list itself is the sub-page about:settings?page=sitedata
+		// (settings_sitedata.go)
 		var bytes int64
+		all := prof.SiteData()
 		for _, e := range all {
-			cookies += e.Cookies
 			bytes += int64(e.CookieBytes) + e.StorageBytes
-			if len(rows) < maxSiteDataRows {
-				rows = append(rows, dataRow{e.Site, siteDataDesc(e)})
-			}
 		}
-		d["Data"] = rows
-		if len(all) > len(rows) {
-			d["More"] = len(all) - len(rows)
-		}
-		d["Total"] = i18n.T("settings.site_data.total", "{sites, plural, one {# site} other {# sites}}, {n, plural, one {# cookie} other {# cookies}}, {size} in all.",
-			"sites", len(all), "n", cookies, "size", i18n.Bytes(bytes))
+		d["Sites"] = len(all)
+		d["Size"] = i18n.Bytes(bytes)
 	}
+	d["SeeAll"] = SettingsSubPageURL("sitedata", nil)
 	return execPrivacySettings("s-site-data", d)
 }
 

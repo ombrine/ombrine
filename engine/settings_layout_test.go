@@ -8,6 +8,7 @@ import (
 
 	"browser/contentblock"
 	"browser/dom"
+	"browser/netload"
 	"browser/profile"
 )
 
@@ -599,4 +600,122 @@ func TestSettingsSidebarCurrentGroup(t *testing.T) {
 	// a card's fragment marks its group; the previous group is released
 	tp.load("about:settings#sites")
 	tp.waitFor("sites current", func(d *Doc) bool { return bg(d, "sites") == cur && bg(d, "privacy") != cur })
+}
+
+// TestSettingsDialogPrimaryAndDangerStyles: section.card button rules
+// must not override .dlg button.primary or button.danger, and toasts
+// must not capture pointer events over underlying controls.
+func TestSettingsDialogPrimaryAndDangerStyles(t *testing.T) {
+	prof := siteDataProfile(t, "example.com")
+	tp := newTestPage(t, false, withProfile(prof))
+
+	tp.load("about:settings#clear-data")
+	var primBG, primCol string
+	tp.do(func(d *Doc) {
+		d.Document().Walk(func(n *dom.Node) bool {
+			if n.IsHTMLElement("button") && n.HasClass("primary") {
+				if cs := d.ds.res.Style(n); cs != nil {
+					primBG = cs.GetPropertyValue("background-color")
+					primCol = cs.GetPropertyValue("color")
+				}
+				return false
+			}
+			return true
+		})
+	})
+	if primBG != "rgb(26, 115, 232)" || primCol != "rgb(255, 255, 255)" {
+		t.Errorf("clear-data primary button: bg=%q color=%q, want rgb(26, 115, 232) / rgb(255, 255, 255)", primBG, primCol)
+	}
+
+	tp.load("about:settings?page=sitedata")
+	var dangerCol string
+	tp.do(func(d *Doc) {
+		d.Document().Walk(func(n *dom.Node) bool {
+			if n.IsHTMLElement("button") && n.HasClass("danger") && !n.HasClass("link") {
+				if cs := d.ds.res.Style(n); cs != nil {
+					dangerCol = cs.GetPropertyValue("color")
+				}
+				return false
+			}
+			return true
+		})
+	})
+	if dangerCol != "rgb(197, 34, 31)" {
+		t.Errorf("sitedata danger button color=%q, want rgb(197, 34, 31)", dangerCol)
+	}
+
+	// trigger a toast and verify pointer-events: none
+	tp.load("about:settings")
+	ipAct(tp, section("reset"), nil, "op=reset")
+	var pe string
+	tp.do(func(d *Doc) {
+		if toast := d.Document().GetElementByID("toast"); toast != nil {
+			if cs := d.ds.res.Style(toast); cs != nil {
+				pe = cs.GetPropertyValue("pointer-events")
+			}
+		}
+	})
+	if pe != "none" {
+		t.Errorf("toast pointer-events=%q, want none", pe)
+	}
+}
+
+// TestSettingsListsHeldBeforeConsent: while the first-run network gate
+// is closed, about:settings must not claim filter lists are downloading
+// or queued to start in a moment; clicking "Update now" opens the gate.
+func TestSettingsListsHeldBeforeConsent(t *testing.T) {
+	prof, err := profile.Open(profile.Options{Dir: t.TempDir(), CacheBytes: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prof.Close()
+	if err := FirstRunHoldNetwork(prof); err != nil {
+		t.Fatal(err)
+	}
+	defer FirstRunRelease(prof)
+	if err := FirstRunBegin(prof); err != nil {
+		t.Fatal(err)
+	}
+	svc, unsub := contentblock.NewForProfile(prof, nil)
+	defer unsub()
+	l := netload.NewLoader()
+	prof.ConfigureLoader(l)
+	l.Blocker = svc
+
+	tp := newTestPage(t, false, func(c *Config) {
+		c.Profile = prof
+		c.Loader = l
+	})
+	tp.load("about:settings")
+	var cbText, thrText string
+	var hasProg bool
+	tp.do(func(d *Doc) {
+		if el := d.Document().GetElementByID("content-blocking"); el != nil {
+			cbText = el.TextContent()
+		}
+		if el := d.Document().GetElementByID("threat-protection"); el != nil {
+			thrText = el.TextContent()
+		}
+		hasProg = d.Document().GetElementByID("cb-progress") != nil
+	})
+	if hasProg {
+		t.Error("cb-progress bar shown while first-run network gate is closed")
+	}
+	for _, bad := range []string{"Downloading filter lists", "Download starts in a moment", "Queued"} {
+		if strings.Contains(cbText, bad) {
+			t.Errorf("content-blocking before consent contains %q", bad)
+		}
+	}
+	if strings.Contains(thrText, "Queued") {
+		t.Errorf("threat-protection before consent still says Queued")
+	}
+	if !strings.Contains(cbText, "Not downloaded") || !strings.Contains(thrText, "Not downloaded") {
+		t.Errorf("expected 'Not downloaded' status before consent")
+	}
+
+	// Clicking "Update now" counts as user consent and opens the gate.
+	ipAct(tp, allOf(section("content-blocking"), formWith("op", "update")), nil, "")
+	if FirstRunNetworkHeld(prof) {
+		t.Error("clicking Update now did not open the first-run network gate")
+	}
 }

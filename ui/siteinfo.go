@@ -41,7 +41,40 @@ const (
 	// a pending entry has no SSL status); the site information is that
 	// of the committed document (tabDocURL)
 	sitePending
+	// siteSecureUserCA: a secure https document (no error page, not
+	// pending, no site warning) whose host's connection was verified only
+	// through a certificate authority the user added (about:settings
+	// "Trusted certificates" or -extra-ca: netload VerifiedByAddedRoot).
+	// The padlock is drawn in colUserCA with a badge (tabSecurityKind)
+	siteSecureUserCA
 )
+
+// addedRootsForTest, when set, answers verifiedByAddedRoot (tests).
+var addedRootsForTest func(host string) bool
+
+// verifiedByAddedRoot reports whether the last verified TLS connection
+// to host in t's network state ended only in roots the user added.
+func (b *Browser) verifiedByAddedRoot(t *tab, host string) bool {
+	if addedRootsForTest != nil {
+		return addedRootsForTest(host)
+	}
+	l := b.tabLoader(t) // containers.go
+	return l != nil && host != "" && l.Net.VerifiedByAddedRoot(host)
+}
+
+// tabSecurityKind is the state of t's site icon: tabSiteKind, with
+// siteSecureUserCA for a secure page verified by an added root. An
+// error page, a pending navigation or a site with warnings never gets it.
+func (b *Browser) tabSecurityKind(t *tab) siteKind {
+	k := tabSiteKind(t)
+	if k != siteSecure || b.siteDanger(t.url) { // siteinfo_threat.go
+		return k
+	}
+	if u, err := url.Parse(t.url); err == nil && b.verifiedByAddedRoot(t, u.Hostname()) {
+		return siteSecureUserCA
+	}
+	return k
+}
 
 // tabSec is the security state the engine reported for the URL it asked
 // the address bar to show (engine.Config.OnSecurity; guarded by tab.mu).
@@ -197,9 +230,10 @@ func (b *Browser) siteInfoItems() []popItem {
 		sec = demoteSecurity(sec)
 	}
 	items = append(items, sec)
-	if l := b.tabLoader(b.pop.tab); kind == siteSecure && len(warns) == 0 && u != nil && l != nil && l.Net.VerifiedByAddedRoot(u.Hostname()) {
-		// a root from about:settings "Trusted certificates" or -extra-ca (netload/trust.go)
-		items = append(items, popItem{kind: itemSecurity, id: "userca", icon: siteSecure, label: i18n.T("siteinfo.user_ca", "Verified by a certificate you added")})
+	if kind == siteSecure && len(warns) == 0 && u != nil && b.verifiedByAddedRoot(b.pop.tab, u.Hostname()) {
+		// a root from about:settings "Trusted certificates" or -extra-ca
+		// (netload/trust.go): the icon of the address bar (tabSecurityKind)
+		items = append(items, popItem{kind: itemSecurity, id: "userca", icon: siteSecureUserCA, label: i18n.T("siteinfo.user_ca", "Verified by a certificate you added")})
 	}
 	key := profile.SiteKey(u)
 	if key == "" || b.prof == nil {
@@ -240,6 +274,12 @@ func (b *Browser) siteInfoItems() []popItem {
 		items = append(items, it)
 	}
 	if it, ok := b.hwvSitePermItem(); ok { // hwvinfobar.go: Hardware video
+		items = append(items, it)
+	}
+	if it, ok := b.autoplaySiteItem(); ok { // autoplay.go: Autoplay
+		items = append(items, it)
+	}
+	if it, ok := b.uaIDSiteItem(); ok { // uaidentity.go: Browser identity for this site
 		items = append(items, it)
 	}
 	items = append(items,
@@ -295,10 +335,13 @@ func (b *Browser) paintSiteIcon(p *painter) {
 	if b.hoverBtn == "siteinfo" || b.pop.kind == popupSiteInfo {
 		p.round(r, r.H()/2, colHover)
 	}
-	kind := tabSiteKind(b.cur()) // an https error page: no padlock
+	kind := b.tabSecurityKind(b.cur()) // an https error page: no padlock
 	col := colIcon
-	if kind == siteInsecure || b.siteDanger(b.cur().url) { // siteinfo_threat.go: a listed or lookalike site
+	switch {
+	case kind == siteInsecure || b.siteDanger(b.cur().url): // siteinfo_threat.go: a listed or lookalike site
 		kind, col = siteInsecure, colWarn
+	case kind == siteSecureUserCA:
+		col = colUserCA
 	}
 	b.paintSiteGlyph(p, kind, r.Min.X+r.W()/2, r.Min.Y+r.H()/2, col)
 }
@@ -306,6 +349,11 @@ func (b *Browser) paintSiteIcon(p *painter) {
 // paintSiteGlyph draws a 14px site icon centred at cx,cy.
 func (b *Browser) paintSiteGlyph(p *painter, kind siteKind, cx, cy float64, col gfx.Paint) {
 	switch kind {
+	case siteSecureUserCA:
+		// the padlock with a dot at its top right: told apart from the
+		// ordinary padlock by shape as well as by colour (colour blindness)
+		b.paintSiteGlyph(p, siteSecure, cx, cy, col)
+		p.round(geom.RectXYWH(cx+5.2, cy-7.8, 4.6, 4.6), 2.3, col)
 	case siteSecure:
 		// padlock: shackle arc and body
 		var sh gfx.Path

@@ -3,6 +3,7 @@ package webapi
 import (
 	"browser/dom"
 	"browser/js"
+	"browser/netload"
 )
 
 // Touch Events: Touch, TouchList and TouchEvent (always defined, as in
@@ -41,12 +42,16 @@ type touchObj struct {
 	targetV js.Value // target of a script-constructed Touch
 }
 
-// maxTouchPoints is navigator.maxTouchPoints.
+// maxTouchPoints is navigator.maxTouchPoints: the window's touch screen,
+// at least what the UA string's system implies (5 for a mobile identity,
+// as a phone reports; netload/uaidentity.go), so that a mobile UA does not
+// come with a desktop's 0.
 func (w *Window) maxTouchPoints() int {
+	n := 0
 	if th, ok := w.host.(TouchHost); ok {
-		return min(max(th.MaxTouchPoints(), 0), 32)
+		n = min(max(th.MaxTouchPoints(), 0), 32)
 	}
-	return 0
+	return max(n, netload.UAProfileOf(w.navigatorUA()).TouchPoints)
 }
 
 // touchHandlerType reports whether typ is a touch event with an
@@ -92,13 +97,14 @@ func (w *Window) installTouch() {
 		}
 		idv, tv := c.Get(dict, "identifier"), c.Get(dict, "target")
 		if idv.IsUndefined() {
-			c.TypeError("Failed to construct 'Touch': required member identifier is undefined.")
+			c.RequiredMember("TouchInit", "identifier")
 		}
 		if tv.IsUndefined() {
-			c.TypeError("Failed to construct 'Touch': required member target is undefined.")
+			c.RequiredMember("TouchInit", "target")
 		}
 		if w.targetOf(tv) == nil {
-			c.TypeError("Failed to construct 'Touch': member target is not of type 'EventTarget'.")
+			c.enterMember("TouchInit", "target")
+			c.TypeError("Failed to convert value to 'EventTarget'.")
 		}
 		t := &touchObj{targetV: tv}
 		t.p.Identifier = int(toInt32(w.toNum(idv)))

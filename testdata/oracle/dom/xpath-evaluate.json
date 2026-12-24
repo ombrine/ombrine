@@ -1,0 +1,46 @@
+{
+  "title": "XPath 1.0: document.evaluate, XPathEvaluator, XPathExpression, XPathResult",
+  "source": "original",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "R.numbers"
+    },
+    {
+      "js": "R.strings"
+    },
+    {
+      "js": "R.htmlCaseAndNS"
+    },
+    {
+      "js": "R.xmlDoc"
+    },
+    {
+      "js": "R.axesAndOrder"
+    },
+    {
+      "js": "R.unionOrder"
+    },
+    {
+      "js": "R.snapshotAndReuse"
+    },
+    {
+      "js": "R.evaluatorAndExpr"
+    },
+    {
+      "js": "R.iterInvalidation"
+    },
+    {
+      "js": "R.detachedAndShadow"
+    },
+    {
+      "js": "R.errors"
+    },
+    {
+      "js": "R.resolverThrow"
+    },
+    {
+      "js": "R.meta"
+    }
+  ]
+}

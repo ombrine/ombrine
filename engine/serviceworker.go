@@ -155,14 +155,28 @@ func (p *Page) swConfig() webapi.SWConfig {
 			return false, false
 		}
 	}
+	// the browser identity of each partition's top-level site
+	// (uaidentity.go), for the workers and their script fetches
+	var idPrefs *profile.PrefStore
+	if prof != nil {
+		idPrefs = prof.Prefs()
+	}
+	fixedUA := p.cfg.UserAgent
 	cfg := webapi.SWConfig{
 		Loader: p.loader,
 		Fonts:  p.fonts,
 		Options: webapi.Options{
 			UserAgent:        p.loader.UserAgent,
 			StorageNamespace: prof.Namespace(),
+			NetContext: netload.WithUserAgentFunc(context.Background(), func(top *url.URL) string {
+				if top == nil {
+					return swUserAgent(idPrefs, fixedUA, "")
+				}
+				return swUserAgent(idPrefs, fixedUA, top.Scheme+"://"+top.Host)
+			}),
 		},
 		ScriptAllowed: func(key webapi.SWKey, script *url.URL) bool { return settings.swScriptAllowed(key, script) },
+		UserAgent:     func(key webapi.SWKey) string { return swUserAgent(idPrefs, fixedUA, key.TopSite) },
 	}
 	if prof != nil {
 		bucket := func(key webapi.SWKey) *profile.Bucket {

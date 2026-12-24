@@ -1,6 +1,9 @@
 package webapi_test
 
 import (
+	"fmt"
+	"math"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -106,6 +109,58 @@ func TestWebAudioOfflineFingerprint(t *testing.T) {
 		`viaEvent && ended`, "true",
 		`sum > 100 && sum < 1200`, "true",
 	)
+	noErrors(t, e)
+}
+
+func TestWebAudioChromiumFingerprint(t *testing.T) {
+	// The classic audio fingerprint and its fingerprintjs2 variant
+	// (setValueAtTime, plus a 'reduction' entry that is not an
+	// AudioParam). Chromium 156 renders 124.04347776696522 for both; the
+	// wave tables differ from Chromium's by FFT rounding (about 1e-8).
+	e := newEnv(t, ``)
+	e.Run(`
+		var sums = [];
+		function fp(variant) {
+			var oc = new OfflineAudioContext(1, 5000, 44100);
+			var osc = oc.createOscillator();
+			osc.type = 'triangle';
+			var k = oc.createDynamicsCompressor();
+			var vals = [['threshold', -50], ['knee', 40], ['ratio', 12], ['reduction', -20], ['attack', 0], ['release', 0.25]];
+			if (variant === 'fp2') {
+				osc.frequency.setValueAtTime(10000, oc.currentTime);
+				vals.forEach(function(v) {
+					if (k[v[0]] !== undefined && typeof k[v[0]].setValueAtTime === 'function') k[v[0]].setValueAtTime(v[1], oc.currentTime);
+				});
+			} else {
+				osc.frequency.value = 10000;
+				vals.forEach(function(v) { if (v[0] !== 'reduction') k[v[0]].value = v[1]; });
+			}
+			osc.connect(k);
+			k.connect(oc.destination);
+			osc.start(0);
+			return oc.startRendering().then(function(buf) {
+				var d = buf.getChannelData(0), s = 0;
+				for (var i = 4500; i < d.length; i++) s += Math.abs(d[i]);
+				return [variant, s, k.reduction];
+			});
+		}
+		Promise.all([fp('classic'), fp('fp2')]).then(function(r) { sums = r; });
+	`)
+	if !e.WaitJS(10*time.Second, `sums.length === 2`) {
+		t.Fatal("startRendering did not resolve")
+	}
+	const want = 124.04347776696522
+	for i := 0; i < 2; i++ {
+		got, _ := strconv.ParseFloat(e.String(fmt.Sprintf(`String(sums[%d][1])`, i)), 64)
+		red, _ := strconv.ParseFloat(e.String(fmt.Sprintf(`String(sums[%d][2])`, i)), 64)
+		t.Logf("%s: sum %.17g (Chromium %.17g), reduction %v", e.String(fmt.Sprintf(`sums[%d][0]`, i)), got, want, red)
+		if math.Abs(got-want)/want > 1e-7 {
+			t.Errorf("variant %d: sum %.17g, Chromium %.17g", i, got, want)
+		}
+		if math.Abs(red-(-20.538288116455078)) > 1e-4 {
+			t.Errorf("variant %d: reduction %v, Chromium -20.538288", i, red)
+		}
+	}
 	noErrors(t, e)
 }
 

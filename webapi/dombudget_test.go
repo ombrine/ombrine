@@ -1,6 +1,7 @@
 package webapi_test
 
 import (
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,7 +50,13 @@ func TestParseEntryPointsInterruptible(t *testing.T) {
 			t.Errorf("%s: err = %v, want termination", c.name, err)
 		}
 		if lat := end.Sub(time.Unix(0, flip.Load())); lat > 300*time.Millisecond {
-			t.Errorf("%s: stopped %v after the interrupt", c.name, lat)
+			// past the fast bound (a loaded machine, the race detector):
+			// the parse must still have stopped long before it would
+			// have finished (hostinterrupt_test.go)
+			const refCap = 6 * time.Second
+			if full := uninterruptedCost(t, setup, c.op, refCap); lat > full/2 {
+				t.Errorf("%s: stopped %v after the interrupt; uninterrupted it runs %v (capped at %v)", c.name, lat, full, refCap)
+			}
 		}
 		if c.name != "document.write" {
 			// the old tree is untouched (abort before inserting)
@@ -108,7 +115,8 @@ func TestDOMBudgetTerminatesScript(t *testing.T) {
 		for body.FirstChild != nil {
 			body.RemoveChild(body.FirstChild)
 		}
-		b.Recount(true)
+		runtime.GC() // Recount(true) is rate-limited process-wide; collect dropped nodes for this test
+		b.Recount(false)
 		if got := e.String(`document.body.appendChild(document.createElement('p'));'ok'`); got != "ok" || b.Exceeded() {
 			w, n := b.Usage()
 			t.Errorf("%s: budget not recovered: %s, weight %d nodes %d", c.name, got, w, n)

@@ -692,30 +692,71 @@ func (ss *storageSet) save() error {
 	dirty := ss.dirty
 	ss.dirty = map[*Storage]bool{}
 	ss.mu.Unlock()
-	var errs []error
-	var failed []*Storage
+	if len(dirty) == 0 {
+		return nil
+	}
+	items := make([]*Storage, 0, len(dirty))
 	for s := range dirty {
-		if s.noSave {
-			continue // never loaded: what is on disk stays (load)
+		if !s.noSave { // never loaded: what is on disk stays (load)
+			items = append(items, s)
 		}
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	saveOne := func(s *Storage, dirSync bool) error {
 		path := filepath.Join(ss.dir, s.file)
 		snap := s.snapshot()
-		var err error
 		if len(snap.Items) == 0 {
 			// an empty area leaves no trace on disk
-			if err = os.Remove(path); errors.Is(err, os.ErrNotExist) {
-				err = nil
+			if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
+				return err
 			}
-		} else {
-			var b []byte
-			if b, err = json.Marshal(snap); err == nil {
-				err = writeFileAtomic(path, b)
-			}
+			return nil
 		}
+		b, err := json.Marshal(snap)
 		if err != nil {
-			errs = append(errs, err)
-			failed = append(failed, s)
+			return err
 		}
+		if dirSync {
+			return writeFileAtomic(path, b)
+		}
+		return writeFileAtomicNoDirSync(path, b)
+	}
+	var errs []error
+	var failed []*Storage
+	if len(items) == 1 {
+		if err := saveOne(items[0], true); err != nil {
+			errs = append(errs, err)
+			failed = append(failed, items[0])
+		}
+	} else {
+		// Flush dirty origins concurrently (each temp file is still fsynced
+		// before its atomic rename), then fsync the directory once at the end.
+		workers := min(len(items), 8)
+		ch := make(chan *Storage, len(items))
+		for _, s := range items {
+			ch <- s
+		}
+		close(ch)
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				for s := range ch {
+					if err := saveOne(s, false); err != nil {
+						mu.Lock()
+						errs = append(errs, err)
+						failed = append(failed, s)
+						mu.Unlock()
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		syncDir(ss.dir)
 	}
 	if len(failed) > 0 {
 		// still dirty: the saver retries on its next flush or close

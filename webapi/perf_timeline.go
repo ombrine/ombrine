@@ -798,7 +798,9 @@ func (w *Window) installPerfObserver() {
 			}
 			if v := c.Get(opts, "entryTypes"); !v.IsUndefined() {
 				hasET = true
+				old := c.enterMember("PerformanceObserverInit", "entryTypes")
 				c.iterate(v, 1000, func(x js.Value) { entryTypes = append(entryTypes, w.toStr(x)) })
+				c.member = old
 			}
 			if v := c.Get(opts, "type"); !v.IsUndefined() {
 				hasType = true

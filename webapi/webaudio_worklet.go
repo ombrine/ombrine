@@ -59,9 +59,9 @@ import (
 
 // Worklet budgets (variables so that tests can shrink them).
 var (
-	workletQuantumBudget     = 100 * time.Millisecond
-	workletLockWait          = 3 * time.Millisecond
-	workletLockWaitOffline   = 2 * time.Second
+	workletQuantumBudget   = 100 * time.Millisecond
+	workletLockWait        = 3 * time.Millisecond
+	workletLockWaitOffline = 2 * time.Second
 )
 
 // Budgets read by the render goroutine (atomics: tests change them).
@@ -131,10 +131,10 @@ type workletRealm struct {
 	inQuantum  bool
 	qframe     int64
 	qstart     time.Time
-	skipFrame  int64 // a quantum whose remaining worklet nodes output silence
-	busy       bool  // the last wait for the realm lock timed out
+	skipFrame  int64                     // a quantum whose remaining worklet nodes output silence
+	busy       bool                      // the last wait for the realm lock timed out
 	procs      map[*wkProcessor]struct{} // live processors
-	released   atomic.Bool              // the realm's slot in webAudioState.realms was given back
+	released   atomic.Bool               // the realm's slot in webAudioState.realms was given back
 	dog        workletWatchdog
 }
 
@@ -151,11 +151,11 @@ type awpHost struct{ port js.Value }
 // wkProcessor is the renderer of one AudioWorkletNode: the processor it
 // constructs in the realm and the process() calls.
 type wkProcessor struct {
-	realm *workletRealm
-	node  *audioNodeHost // main thread only
-	name  string
-	opts  *sval
-	core  *portCore // the processor's port (realm side), adopted at construction
+	realm  *workletRealm
+	node   *audioNodeHost // main thread only
+	name   string
+	opts   *sval
+	core   *portCore // the processor's port (realm side), adopted at construction
 	pnames []string
 
 	// Under sem:
@@ -346,7 +346,7 @@ func (w *Window) waAddModule(a *audioWorkletObj, u *url.URL, cred secfetch.Crede
 	creator := w.effOrigin()
 	var blob *blobURLEntry
 	if strings.EqualFold(u.Scheme, "blob") {
-		blob = lookupBlobURL(u.String())
+		blob = lookupBlobURLFor(u.String(), w.blobClient()) // network_blob.go (FF-1)
 	}
 	req := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.CORS, Credentials: cred,
 		Origin: creator, Initiator: w.docURL(), TopLevel: w.topDocURL(), InitiatorAddressSpace: w.addrSpace(),
@@ -602,7 +602,8 @@ func (w *Window) newWorkletRealm(a *audioWorkletObj) *workletRealm {
 		peer: a.peer, defs: map[string][]webaudio.ParamDescriptor{}, ctors: map[string]js.Value{}, skipFrame: -1}
 	u := w.docURL()
 	cfg := workerConfig{url: u, origin: w.effOrigin(), creatorOrigin: w.effOrigin(), creatorURL: u, creatorSpace: w.addrSpace(),
-		topURL: w.topDocURL(), secure: true, loader: w.host.Loader(), fonts: w.host.Fonts(), nb: w.netBudget()}
+		topURL: w.topDocURL(), secure: true, loader: w.host.Loader(), fonts: w.host.Fonts(), nb: w.netBudget(),
+		creatorCSP: w.CSPList()}
 	if wsk := w.topWindow(); wsk != nil {
 		cfg.partition = siteKey(wsk.effOrigin())
 	}
@@ -729,7 +730,9 @@ func (r *workletRealm) newWindow() *Window {
 	w.wk, wk.w = wk, w
 	w.nb = cfg.nb
 	w.SetEffectiveOrigin(cfg.origin)
+	w.setWorkerCSP(cfg.creatorCSP)
 	w.installAudioWorkletScope(r)
+	w.installCompileHooks()
 	return w
 }
 
@@ -759,6 +762,10 @@ func (w *Window) installAudioWorkletScope(r *workletRealm) {
 	})
 
 	w.installConsole()
+	w.installIsolation()
+	// Worklet agents cannot block (HTML / Web Audio spec): override
+	// installIsolation's w.wk != nil worker default.
+	w.rt.SetCanBlock(false)
 	w.installMessaging() // MessagePort, MessageChannel (no Worker: MaxWorkers < 0)
 	w.global.Delete(w.rt, "BroadcastChannel")
 	w.safeInstall("encoding", func() {

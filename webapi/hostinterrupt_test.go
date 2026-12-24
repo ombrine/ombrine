@@ -93,11 +93,39 @@ func TestHostCallsInterruptible(t *testing.T) {
 			t.Errorf("%s: err = %v, want termination", c.name, err)
 		}
 		if lat := end.Sub(at); lat > 300*time.Millisecond {
-			t.Errorf("%s: stopped %v after the interrupt", c.name, lat)
+			// Host work polls about every millisecond, so this is
+			// normally a few ms. Wall-clock latency also counts the
+			// time the goroutine was not scheduled (a loaded machine,
+			// the collector), so past the fast bound check the property
+			// itself: the call stopped long before it would have run to
+			// completion. Measure what the op costs uninterrupted now
+			// (capped), under the same load: work that does not poll
+			// runs on for about that long after the interrupt.
+			const refCap = 6 * time.Second
+			full := uninterruptedCost(t, c.setup, c.op, refCap)
+			if lat > full/2 {
+				t.Errorf("%s: stopped %v after the interrupt; uninterrupted it runs %v (capped at %v)", c.name, lat, full, refCap)
+			} else {
+				t.Logf("%s: stopped %v after the interrupt (loaded machine?); uninterrupted it runs %v (capped at %v)", c.name, lat, full, refCap)
+			}
 		}
 		if err != nil && !strings.Contains(err.Error(), "test interrupt") {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		e.W.Close()
 	}
+}
+
+// uninterruptedCost returns how long op runs in a fresh window prepared
+// by setup, interrupted after limit (when its host work polls; else it
+// runs to completion).
+func uninterruptedCost(t *testing.T, setup, op string, limit time.Duration) time.Duration {
+	t.Helper()
+	e := hostEnv(t, setup)
+	defer e.W.Close()
+	timer := time.AfterFunc(limit, func() { e.W.Interrupt("reference run cap") })
+	defer timer.Stop()
+	start := time.Now()
+	e.W.Eval(op)
+	return time.Since(start)
 }

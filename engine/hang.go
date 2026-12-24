@@ -86,14 +86,24 @@ func (p *Page) Abandon() {
 	p.StopScript()
 }
 
+// aborting reports whether the page is closing outside its bounded closeUnload
+// window, so long host work (style resolution, layout) should stop early.
+func (p *Page) aborting() bool {
+	return p.closing.Load() && !p.inCloseUnload.Load()
+}
+
 // chainStyleInterrupt makes the document's style resolution also stop
 // early while the task that was running when Abandon was called still
-// runs (a single restyle of a huge page can take a minute).
+// runs (a single restyle of a huge page can take a minute), or when the
+// page is closing.
 func (ds *docState) chainStyleInterrupt() {
 	eng := ds.res.Engine
 	inner := eng.Interrupt
 	p := ds.p
 	eng.Interrupt = func() bool {
+		if p.aborting() {
+			return true
+		}
 		if at := p.ab.taskAt.Load(); at != 0 && p.ab.frozen.Load() && p.busySince.Load() == at {
 			return true
 		}

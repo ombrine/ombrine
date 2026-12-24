@@ -166,7 +166,7 @@ document.title = 'T'.repeat(500000);
 	if addrLen > maxAddrDisplay+1 || titleLen > maxTitleDisplay+1 {
 		t.Errorf("address %d runes, title %d runes", addrLen, titleLen)
 	}
-	if d > 300*time.Millisecond {
+	if d > 300*time.Millisecond*raceSlowdown {
 		t.Errorf("a chrome repaint takes %v", d)
 	}
 	// Enter on the unedited, clipped URL navigates to the full URL

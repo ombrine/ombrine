@@ -29,8 +29,8 @@ package webapi
 // slice (runtime.AddCleanup on its backing array): they are released
 // when the bytes become unreachable, however many Response clones,
 // streams or XHR objects shared them. When the budget is exhausted by
-// such charges alone, a garbage collection is forced (at most once per
-// netGCInterval) before requests fail.
+// such charges alone, a garbage collection is forced (rate-limited
+// process-wide by internal/gctune.ForceGC) before requests fail.
 //
 // A response larger than its reservation fails inside netload with
 // ErrTooLarge; a GET/HEAD request whose reservation was below
@@ -48,6 +48,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"browser/internal/gctune"
 )
 
 // Network budget limits (per top-level page unless noted).
@@ -58,7 +60,6 @@ const (
 	netMaxQueued   = 4096      // requests waiting for a slot
 	netMinReserve  = 256 << 10 // smallest body limit given to a request
 	netMaxReserve  = 50 << 20  // = netload.DefaultMaxBodySize
-	netGCInterval  = time.Second
 	// syncFetchTimeout bounds a synchronous request, waiting included
 	syncFetchTimeout = 90 * time.Second
 
@@ -78,7 +79,6 @@ var errNetQueue = &netError{msg: "too many pending network requests (net::ERR_IN
 var wsProcessCount atomic.Int64
 
 // netBudget is the shared network state of a page (goroutine-safe).
-// A collection goroutine may outlive the page by up to netGCInterval.
 type netBudget struct {
 	mu       sync.Mutex
 	limit    int64
@@ -88,12 +88,9 @@ type netBudget struct {
 	perHost  map[string]int
 	queue    []*netTicket
 	changed  chan struct{} // closed and replaced when bytes are released
-	lastGC   time.Time
 	gcBusy   bool
 
-	lastSyncGC time.Time // chargeSync
-	sinceGC    int64     // bytes charged by chargeSync since lastSyncGC
-	blobURLs   int       // blob URL store entries registered by the page
+	blobURLs int // blob URL store entries registered by the page
 
 	ws     int
 	wsHost map[string]int
@@ -308,8 +305,10 @@ func (b *netBudget) runTicket(t *netTicket) {
 
 // collect forces a garbage collection so that the cleanups of dropped
 // response bodies release their charges, then retries the queue and
-// fails what still does not fit. Collections are at most netGCInterval
-// apart: blocked requests wait for the next one.
+// fails what still does not fit. Forced collections are rate-limited
+// process-wide (internal/gctune.ForceGC): blocked requests wait for the
+// next one the limit allows, so a collection goroutine may outlive the
+// page by up to gctune.ForceGCInterval.
 func (b *netBudget) collect() {
 	b.mu.Lock()
 	if b.gcBusy {
@@ -317,17 +316,17 @@ func (b *netBudget) collect() {
 		return
 	}
 	b.gcBusy = true
-	wait := netGCInterval - time.Since(b.lastGC)
 	b.mu.Unlock()
 	go func() {
-		if wait > 0 {
-			time.Sleep(wait)
+		if ran, _ := gctune.ForceGC(); !ran {
+			// one ran recently or is running: wait for the limit (if
+			// another caller takes that slot, its collection serves)
+			time.Sleep(min(gctune.ForceGCDelay(), gctune.ForceGCInterval()))
+			gctune.ForceGC()
 		}
-		runtime.GC()
 		time.Sleep(20 * time.Millisecond) // cleanups run on their own goroutine
 		b.mu.Lock()
 		b.gcBusy = false
-		b.lastGC = time.Now()
 		start, fail, _ := b.pumpLocked(true)
 		b.notifyLocked()
 		b.mu.Unlock()
@@ -505,9 +504,6 @@ func (b *netBudget) tryCharge(n int64) bool {
 	return true
 }
 
-// syncGCInterval rate-limits the synchronous collections of allocCharged.
-const syncGCInterval = 100 * time.Millisecond
-
 // allocCharged returns a zeroed n-byte buffer charged to b until its
 // backing array is garbage (script-built Blob/File bytes, which neither
 // the JS heap walk nor any other budget sees). The bytes are charged
@@ -528,8 +524,9 @@ func (b *netBudget) allocCharged(n int) ([]byte, bool) {
 
 // chargeSync charges n bytes (to be returned with uncharge). When they
 // do not fit and charged buffers exist, one synchronous collection
-// (rate-limited) gives the cleanups of dropped buffers a chance to
-// return their charges first.
+// (rate-limited process-wide via gctune.ForceGC) gives the cleanups of
+// dropped buffers a chance to return their charges first; if a forced
+// collection ran recently it fails closed immediately.
 func (b *netBudget) chargeSync(n int64) bool {
 	if n <= 0 {
 		return true
@@ -538,30 +535,30 @@ func (b *netBudget) chargeSync(n int64) bool {
 		b.mu.Lock()
 		if b.fitsLocked(n) {
 			b.addHeld(n)
-			b.sinceGC += n
 			b.mu.Unlock()
 			return true
 		}
-		// only charges (dropped buffers) can be collected; collect again
-		// before the interval only if enough was charged since the last
-		// collection to make room
-		short := b.held + b.reserved + n - b.limit
-		garbage := b.held >= short && (b.sinceGC >= short || time.Since(b.lastSyncGC) >= syncGCInterval)
+		// only charges (dropped buffers) can be collected
+		short := n - b.freeLocked()
+		garbage := b.held >= short || netProcUsed.Load() >= short
+		b.mu.Unlock()
 		if try > 0 || !garbage {
-			b.mu.Unlock()
 			return false
 		}
-		b.lastSyncGC = time.Now()
-		b.sinceGC = 0
-		b.mu.Unlock()
-		b.syncCollect(n)
+		if !b.syncCollect(n) {
+			return false
+		}
 	}
 }
 
-// syncCollect runs a collection and waits briefly (cleanups run on
-// their own goroutine) until n bytes are free.
-func (b *netBudget) syncCollect(n int64) {
-	runtime.GC()
+// syncCollect runs a process-wide rate-limited collection and, if it
+// ran, waits briefly (cleanups run on their own goroutine) until n bytes
+// are free.
+func (b *netBudget) syncCollect(n int64) bool {
+	ran, _ := gctune.ForceGC()
+	if !ran {
+		return false
+	}
 	deadline := time.NewTimer(50 * time.Millisecond)
 	defer deadline.Stop()
 	for {
@@ -570,12 +567,12 @@ func (b *netBudget) syncCollect(n int64) {
 		ch := b.changed
 		b.mu.Unlock()
 		if ok {
-			return
+			return true
 		}
 		select {
 		case <-ch:
 		case <-deadline.C:
-			return
+			return true
 		}
 	}
 }
@@ -606,7 +603,12 @@ func (b *netBudget) waitCharge(n int64, d time.Duration, stop <-chan struct{}) b
 			return true
 		}
 		ch := b.changed
-		gc := b.reserved == 0
+		// dropped charged buffers may hold the room: collect (rate-
+		// limited) even while reservations are out, since those may
+		// belong to requests that cannot finish before this wait does
+		// (a fetch waiting for one of the connections that bodies
+		// blocked here hold)
+		gc := b.held > 0
 		b.mu.Unlock()
 		if gc {
 			b.collectBytes()

@@ -26,6 +26,8 @@ also fails when a Go file outside the known list gains a "Ported from",
 - Go fonts (golang.org/x/image/font/gofont): BSD-3-Clause, Bigelow &
   Holmes Inc.
 - Public Suffix List (inside golang.org/x/net/publicsuffix): MPL-2.0
+- Chromium HSTS preload list (netload/hsts_preload.gz): BSD-3-Clause, The
+  Chromium Authors
 - purego (github.com/ebitengine/purego; macOS and Linux builds):
   Apache-2.0, The Ebitengine Authors
 - wazero (WebAssembly decoder and validator): Apache-2.0, wazero authors
@@ -43,6 +45,11 @@ also fails when a Go file outside the known list gains a "Ported from",
 - Brotli (static dictionary and tables): MIT, the Brotli Authors
 - fdlibm (JavaScript Math functions): Sun Microsystems notice
 - Arm Optimized Routines (JavaScript Math functions): MIT, Arm Limited
+- V8 (Date.parse rules and the expression text of JavaScript
+  TypeErrors): BSD-3-Clause, the V8 project authors
+- Chromium Blink Web Audio (OscillatorNode, PeriodicWave tables and
+  DynamicsCompressorNode rendering): BSD-3-Clause, Google Inc. and The
+  Chromium Authors
 - libva (VA-API ABI definitions; Linux builds): MIT, Intel Corporation
 - X Window System keysym tables (Linux builds): The Open Group / Digital
   Equipment Corporation notices
@@ -163,6 +170,49 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 This Source Code Form is subject to the terms of the Mozilla Public
 License, v. 2.0. If a copy of the MPL was not distributed with this
 file, You can obtain one at https://mozilla.org/MPL/2.0/.
+```
+
+## Chromium HSTS preload list
+
+- Upstream: https://chromium.googlesource.com/chromium/src/+/main/net/http/transport_security_state_static.json
+  (maintained through https://hstspreload.org/)
+- Licence: BSD-3-Clause
+- Copyright: Copyright 2012 The Chromium Authors.
+- In Ombrine: the host names and include_subdomains flags of the
+  force-https entries (revision 1fad90b6937e4cdab096e8bb9fc93f425771a590,
+  2026-12-14), merged with Ombrine's own entries by
+  netload/internal/hstsgen into netload/hsts_preload.gz, which the
+  browser embeds as its built-in HSTS preload list. Pinning and test
+  data are not used.
+
+```
+Copyright 2012 The Chromium Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## purego
@@ -545,6 +595,123 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## V8
+
+- Upstream: https://chromium.googlesource.com/v8/v8
+- Licence: BSD-3-Clause
+- Copyright: Copyright 2011 and 2012 the V8 project authors.
+- In Ombrine: js/builtins_date.go (the Date.parse rules, adapted from
+  src/date/dateparser.h, dateparser-inl.h and dateparser.cc) and
+  js/callprinter.go (the text that names a failing expression in
+  TypeErrors, adapted from CallPrinter in src/ast/prettyprinter.cc).
+
+```
+Copyright 2006-2011, the V8 project authors. All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+    * Neither the name of Google Inc. nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Chromium Blink Web Audio
+
+- Upstream: https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/
+- Licence: BSD-3-Clause
+- Copyright: Copyright (C) 2011 Google Inc. All rights reserved.;
+  Copyright 2020, 2022 and 2026 The Chromium Authors.
+- In Ombrine: media/webaudio/blink_compressor.go (the
+  DynamicsCompressorNode, adapted from platform/audio/dynamics_compressor.cc
+  and modules/webaudio/dynamics_compressor_handler.cc) and
+  media/webaudio/blink_oscillator.go (OscillatorNode rendering and the
+  PeriodicWave band-limited tables, adapted from
+  modules/webaudio/oscillator_handler.cc,
+  modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc and
+  modules/webaudio/periodic_wave_handler.cc), ported to Go so that the
+  rendered samples match Chromium's.
+
+dynamics_compressor.cc:
+
+```
+Copyright (C) 2011 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1.  Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+2.  Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+3.  Neither the name of Apple Computer, Inc. ("Apple") nor the names of
+    its contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY APPLE AND ITS CONTRIBUTORS "AS IS" AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL APPLE OR ITS CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+The other files (Chromium's LICENSE):
+
+```
+Copyright 2015 The Chromium Authors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## libva
 
 - Upstream: https://github.com/intel/libva (2.x headers)
@@ -890,6 +1057,10 @@ source tree. They are not compiled into the browser.
   vectors, EasyList and other filter lists
 - cmd/wasmdemo/wasm_exec.js (BSD-3-Clause, The Go Authors), used by the
   WebAssembly demo server only
+- Reference wave table and sample sums rendered by Chromium, used to
+  check that the Web Audio port matches it
+  (media/webaudio/testdata/chromium_triangle_4096_r30.f32 and the
+  values in media/webaudio/fingerprint_test.go)
 
 ## Licence texts
 

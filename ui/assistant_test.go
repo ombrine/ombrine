@@ -399,7 +399,8 @@ func TestAssistantSettingsSection(t *testing.T) {
 	prof := profile.OpenInMemory()
 	defer prof.Close()
 	h := startTabs(t, Config{Profile: prof}, false)
-	_ = h
+	// run calls started before it attaches the assistant (initAgent)
+	h.waitFor("assistant attached", func() bool { return lookupAssistApp(prof) != nil })
 	assistAutoRefresh = false
 	defer func() { assistAutoRefresh = true }()
 	c := &engine.SettingsContext{Profile: prof, Prefs: prof.Prefs()}

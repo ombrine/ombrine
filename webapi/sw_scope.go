@@ -8,7 +8,9 @@ package webapi
 
 import (
 	"context"
+	"errors"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -171,8 +173,7 @@ func (w *Window) whenSettled(v js.Value, onFul, onRej func(js.Value)) {
 		onRej(js.Undefined)
 		return
 	}
-	then, err := po.Get(w.rt, "then")
-	if err != nil || !then.IsCallable() {
+	if !w.promiseThen.IsCallable() {
 		onRej(js.Undefined)
 		return
 	}
@@ -192,7 +193,7 @@ func (w *Window) whenSettled(v js.Value, onFul, onRej func(js.Value)) {
 		onRej(a)
 		return js.Undefined, nil
 	})
-	if _, err := w.rt.Call(then, p, f.Value(), g.Value()); err != nil {
+	if _, err := w.rt.Call(w.promiseThen, p, f.Value(), g.Value()); err != nil {
 		onRej(w.ErrorValue(err))
 	}
 }
@@ -579,7 +580,16 @@ func (w *Window) swPostToWorker(v *swVersion, m *message) {
 		m.discard()
 		return
 	}
+	// admission before the goroutine (security re-audit W2): at most
+	// swMaxQueued messages wait for one version's worker; past that they
+	// are dropped, as when the worker fails to start
+	if v.msgWaiting.Add(1) > swMaxQueued {
+		v.msgWaiting.Add(-1)
+		m.discard()
+		return
+	}
 	go func() {
+		defer v.msgWaiting.Add(-1)
 		done, err := r.runEvent(context.Background(), v, swStartTimeout, func(sw *Window, finish func()) {
 			data, ports, derr := sw.deserializeMessage(m)
 			typ := "message"
@@ -603,11 +613,86 @@ func (w *Window) swPostToWorker(v *swVersion, m *message) {
 	}()
 }
 
-// fireSync dispatches a Background Sync event.
-func (r *SWRegistry) fireSync(v *swVersion, tag string) {
-	r.runEvent(context.Background(), v, swStartTimeout, func(sw *Window, finish func()) {
-		sw.swDispatchExtendable("sync", "SyncEvent", &EventData{Data: tag}, func(bool) { finish() })
-	})
+// Background Sync limits (per registration). Chromium keeps a pending
+// registration per tag (registering a pending tag again reuses it) and
+// fires them when online; past the limits register() rejects.
+const (
+	swMaxSyncTags     = 256 // distinct tags waiting for their event
+	swMaxSyncInflight = 16  // sync events dispatched and not finished
+)
+
+// errSyncQueueFull rejects a register() past swMaxSyncTags.
+var errSyncQueueFull = errors.New("too many pending sync registrations")
+
+// queueSync queues a Background Sync event for tag (SyncManager.register):
+// a tag already waiting is not queued twice, and one dispatcher per
+// registration fires the queued tags in order at its active worker
+// (security re-audit W2: no goroutine per call; everything is admitted
+// before anything starts).
+func (r *SWRegistry) queueSync(reg *swRegistration, tag string) error {
+	r.mu.Lock()
+	if r.closed || reg.removed {
+		r.mu.Unlock()
+		return errSWStopped
+	}
+	if !slices.Contains(reg.syncTags, tag) {
+		if len(reg.syncTags) >= swMaxSyncTags {
+			r.mu.Unlock()
+			return errSyncQueueFull
+		}
+		reg.syncTags = append(reg.syncTags, tag)
+	}
+	start := !reg.syncRunning
+	reg.syncRunning = true
+	r.mu.Unlock()
+	if start {
+		go r.runSyncs(reg)
+	}
+	return nil
+}
+
+// runSyncs is a registration's sync dispatcher: it fires the queued tags
+// one by one (waiting for the worker's readiness on its own goroutine)
+// with at most swMaxSyncInflight sync events unfinished, and exits when
+// the queue is empty.
+func (r *SWRegistry) runSyncs(reg *swRegistration) {
+	var inflight []<-chan struct{}
+	for {
+		// drop finished events; wait for the oldest one when full
+		inflight = slices.DeleteFunc(inflight, func(ch <-chan struct{}) bool {
+			select {
+			case <-ch:
+				return true
+			default:
+				return false
+			}
+		})
+		if len(inflight) >= swMaxSyncInflight {
+			<-inflight[0]
+			continue
+		}
+		r.mu.Lock()
+		if len(reg.syncTags) == 0 || r.closed || reg.removed {
+			reg.syncTags = nil
+			reg.syncRunning = false
+			r.mu.Unlock()
+			return
+		}
+		tag := reg.syncTags[0]
+		reg.syncTags[0] = ""
+		reg.syncTags = reg.syncTags[1:]
+		v := reg.active
+		r.mu.Unlock()
+		if v == nil {
+			continue
+		}
+		done, err := r.runEvent(context.Background(), v, swStartTimeout, func(sw *Window, finish func()) {
+			sw.swDispatchExtendable("sync", "SyncEvent", &EventData{Data: tag}, func(bool) { finish() })
+		})
+		if err == nil && done != nil {
+			inflight = append(inflight, done)
+		}
+	}
 }
 
 // swShowNotification implements ServiceWorkerRegistration.showNotification.

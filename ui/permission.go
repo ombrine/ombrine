@@ -419,8 +419,8 @@ func (b *Browser) permKey(e platform.KeyEvent) bool {
 	if bb == nil || !bb.focused {
 		return false // an unfocused bubble takes no keys
 	}
-	if accelMods(e.Mods) {
-		return false // browser shortcuts still work
+	if accelMods(e.Mods) || e.Key == "F6" && !e.Mods.Alt() && !e.Mods.Meta() {
+		return false // browser shortcuts and F6 pane cycle still work
 	}
 	if !e.Down {
 		return true
@@ -429,10 +429,10 @@ func (b *Browser) permKey(e platform.KeyEvent) bool {
 		return true
 	}
 	cs := bb.controls()
-	switch e.Key {
-	case "Escape":
+	switch {
+	case e.Key == "Escape":
 		b.permActivate(bb, "close")
-	case "Tab", "ArrowRight", "ArrowLeft":
+	case e.Key == "Tab" || e.Key == "ArrowRight" || e.Key == "ArrowLeft":
 		i := indexOf(cs, bb.focus)
 		d := 1
 		if e.Key == "ArrowLeft" || e.Key == "Tab" && e.Mods.Shift() {
@@ -440,7 +440,7 @@ func (b *Browser) permKey(e platform.KeyEvent) bool {
 		}
 		bb.focus = cs[(i+d+len(cs))%len(cs)]
 		b.fxDirty()
-	case "Enter", " ":
+	case e.Key == "Enter" || e.Key == " " || e.Code == "Space":
 		b.permActivate(bb, bb.focus)
 	}
 	return true
@@ -547,6 +547,9 @@ func (b *Browser) paintPermBubble(p *painter, bb *permBubble) {
 	if bb.hover == "close" || bb.focused && bb.focus == "close" {
 		p.round(cr, 6, colHover)
 	}
+	if bb.focused && bb.focus == "close" {
+		p.strokeRound(cr.Inset(-1, -1, -1, -1), 7, 2, colFocus)
+	}
 	p.cross(cr.Min.X+cr.W()/2, cr.Min.Y+cr.H()/2, 4.5, 1.5, colTextDim)
 	if req.Origin != "" && req.Origin != req.TopOrigin {
 		rest := p.measure(i18n.T("permission.embedded_asks", "{origin} asks (embedded)", "origin", ""))
@@ -612,7 +615,7 @@ func (b *Browser) paintPermBubble(p *painter, bb *permBubble) {
 			p.round(rr, 15, colHover)
 		}
 		if bb.focused && bb.focus == name {
-			p.strokeRound(rr.Inset(-2, -2, -2, -2), 17, 2, colFocusRing)
+			p.strokeRound(rr.Inset(-2, -2, -2, -2), 17, 2, colFocus)
 		}
 		lw := p.measure(label)
 		p.text(label, rr.Min.X+(rr.W()-lw)/2, p.baseline(rr.Min.Y, rr.H()), rr.W()-8, fg)

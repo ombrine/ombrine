@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"browser/css"
 	"browser/dom"
@@ -83,7 +84,9 @@ type StickyActivationHost interface {
 
 // mediaState is the window's media bookkeeping.
 type mediaState struct {
-	els        map[*mediaEl]bool
+	els        map[weak.Pointer[mediaEl]]struct{} // every element (media_gc.go)
+	pins       map[*mediaEl]struct{}              // elements kept alive
+	pruned     int
 	hidden     bool
 	frozen     bool
 	autoplayOK bool // testing hook: allow unmuted autoplay
@@ -148,6 +151,7 @@ type mediaEl struct {
 	dropped  int
 	decoded  int
 	created  time.Time
+	res      *mediaRes // released when the element is collected
 
 	seekTarget    float64
 	deferredFetch func()
@@ -161,6 +165,11 @@ type mediaEl struct {
 
 	textTracks *textTrackList
 	cuesActive []*vttCue
+
+	// Hardware video layer state (Android SurfaceView punch-through).
+	pixelRead bool   // script read pixels (drawImage/texImage2D/createImageBitmap/VideoFrame): software only
+	hwLayerID uint32 // requested hardware Surface layer ID (0 = software)
+	hadHwHole bool   // page already painted the transparent hole for hwLayerID
 }
 
 type rvfcEntry struct {
@@ -170,7 +179,7 @@ type rvfcEntry struct {
 
 func (w *Window) mediaSt() *mediaState {
 	if w.media == nil {
-		w.media = &mediaState{els: map[*mediaEl]bool{}}
+		w.media = &mediaState{}
 	}
 	return w.media
 }
@@ -184,7 +193,7 @@ func (w *Window) mediaOf(n *dom.Node) *mediaEl {
 		defRate: 1, rate: 1, volume: 1, muted: n.HasAttribute("muted"), preservesPitch: true, srcObject: js.Null,
 		duration: math.NaN(), created: w.host.Now()}
 	n.SetUserData(fkMediaEl, m)
-	w.mediaSt().els[m] = true
+	w.mediaSt().track(m)
 	return m
 }
 
@@ -290,8 +299,12 @@ func (m *mediaEl) load() {
 	m.canAutoplay = true
 	m.firedData = false
 	m.autoplayed = false
+	m.pixelRead = false
+	m.hwLayerID = 0
+	m.hadHwHole = false
 	m.played = nil
 	m.selectResource()
+	m.review()
 }
 
 func (m *mediaEl) abortSelection() {
@@ -306,10 +319,7 @@ func (m *mediaEl) teardown() {
 		m.cancel()
 		m.cancel = nil
 	}
-	if m.player != nil {
-		m.player.Close()
-		m.player = nil
-	}
+	m.closePlayer()
 	if m.timer != 0 {
 		m.w.clearTimer(m.timer)
 		m.timer = 0
@@ -553,7 +563,7 @@ func (m *mediaEl) fetchResource(u *url.URL, typ string, failed func(string)) {
 		}
 	}
 	preload := m.preload()
-	if preload == "none" && !m.n.HasAttribute("autoplay") && m.paused {
+	if preload == "none" && !m.autoplayAttr() && m.paused {
 		// suspend until play() / load()
 		m.networkState = netIdle
 		m.fire("suspend")
@@ -564,9 +574,10 @@ func (m *mediaEl) fetchResource(u *url.URL, typ string, failed func(string)) {
 }
 
 // preload returns the effective preload state (Chromium: autoplay
-// implies auto; the default is metadata).
+// implies auto, unless the site setting ignores it, autoplay.go; the
+// default is metadata).
 func (m *mediaEl) preload() string {
-	if m.n.HasAttribute("autoplay") {
+	if m.autoplayAttr() {
 		return "auto"
 	}
 	v, ok := m.n.GetAttribute("preload")
@@ -649,19 +660,37 @@ func (s *silencedStream) Write(p []float32) (int, error) {
 func (m *mediaEl) newPlayer(prov *mediaProv) *pipeline.Player {
 	w := m.w
 	m.prov = prov
+	// the callbacks run on the player's goroutines: they hold the element
+	// and its node weakly, so that a dropped element can be collected
+	// (media_gc.go)
+	wm, wn := weak.Make(m), weak.Make(m.n)
 	cfg := pipeline.Config{
-		Now:    w.host.Now,
-		Notify: func() { w.Post("media", m.update) },
+		Now:       w.host.Now,
+		RealClock: true,
+		Notify: func() {
+			w.Post("media", func() {
+				if m := wm.Value(); m != nil {
+					m.update()
+				}
+			})
+		},
 	}
 	if w.noPlatformVideo() { // hwvideo_policy.go: decided when the session starts
 		cfg.NoPlatformVideo = true
 		cfg.OnPlatformNeeded = func(codec string) {
-			w.Post("media", func() { w.hwVideoNeeded(codec, !m.muted && m.volume > 0) })
+			w.Post("media", func() {
+				if m := wm.Value(); m != nil {
+					w.hwVideoNeeded(codec, !m.muted && m.volume > 0)
+				}
+			})
 		}
 	}
 	h, _ := w.host.(MediaHost)
-	n := m.n
 	cfg.OpenAudio = func(rate, ch int) (pipeline.AudioStream, error) {
+		n := wn.Value()
+		if n == nil {
+			return nil, errNoAudioHost // the element is gone
+		}
 		// a MediaElementAudioSourceNode takes the element's audio
 		// (called on the pipeline's audio goroutine; the route lookup
 		// locks)
@@ -685,9 +714,16 @@ func (m *mediaEl) newPlayer(prov *mediaProv) *pipeline.Player {
 	p := pipeline.New(cfg)
 	p.SetVolume(m.volume, m.muted)
 	p.SetRate(m.rate)
+	if m.hwLayerID != 0 && !m.pixelRead && !cfg.NoPlatformVideo {
+		p.SetSurfaceLayer(m.hwLayerID)
+	}
+	if len(m.rvfc) > 0 {
+		p.SetHasRVFC(true)
+	}
 	if m.w.mediaSt().frozen {
 		p.SetFrozen(true)
 	}
+	m.setPlayerRes(p)
 	return p
 }
 
@@ -1016,6 +1052,7 @@ func (m *mediaEl) fetchDone() {
 	}
 	m.networkState = netIdle
 	m.fire("suspend")
+	m.review()
 }
 
 // ---------------------------------------------------------------------------
@@ -1024,6 +1061,7 @@ func (m *mediaEl) fetchDone() {
 // update is run (as a task) when the pipeline notifies, and from the
 // element's timer while playing.
 func (m *mediaEl) update() {
+	defer m.review()
 	p := m.player
 	if p == nil || m.w.closed {
 		return
@@ -1111,7 +1149,14 @@ func (m *mediaEl) update() {
 	}
 	if st.FrameGen != m.frameGen {
 		m.frameGen = st.FrameGen
-		m.repaint()
+		hwActive := st.SurfaceLayer != 0 && st.SurfaceLayer == m.hwLayerID && !m.pixelRead && !(m.showPoster && m.n.HasAttribute("poster"))
+		if hwActive && m.hadHwHole {
+			// Video renders directly to its own hardware Surface: skip page
+			// repaint while still running requestVideoFrameCallback.
+		} else {
+			m.hadHwHole = hwActive
+			m.repaint()
+		}
 		m.runRVFC(st)
 	}
 	// (as Chromium, once the pipeline prerolled: seeked sees HAVE_ENOUGH_DATA)
@@ -1173,10 +1218,7 @@ func (m *mediaEl) teardownPlayer() {
 		m.cancel()
 		m.cancel = nil
 	}
-	if m.player != nil {
-		m.player.Close()
-		m.player = nil
-	}
+	m.closePlayer()
 	m.src = nil
 }
 
@@ -1273,7 +1315,7 @@ func (m *mediaEl) setReadyState(nr int) {
 	}
 	if nr == haveEnoughData && old < haveEnoughData {
 		if m.eligibleForAutoplay() {
-			if m.autoplayAllowed() {
+			if m.attrAutoplayAllowed() { // the site setting (autoplay.go)
 				m.paused = false
 				m.showPoster = false
 				m.autoplayed = m.muted
@@ -1336,10 +1378,15 @@ func (m *mediaEl) eligibleForAutoplay() bool {
 
 // autoplayAllowed implements Chromium's autoplay policy (document user
 // activation required): muted media may play; unmuted media needs sticky
-// user activation.
+// user activation. The block modes of the site setting (autoplay.go)
+// need a direct gesture instead: for sound, or for any playback.
 func (m *mediaEl) autoplayAllowed() bool {
-	if m.srcIsMediaStream() {
-		return true // Chromium exempts MediaStream playback
+	p := m.w.autoplayPolicy()
+	if m.streamExempt(p) {
+		return true // Chromium exempts MediaStream playback (block modes: calls only)
+	}
+	if p == AutoplayPolicyBlockAll {
+		return m.w.directGesture()
 	}
 	// Chromium: the muted autoplay exception is for <video> only
 	if m.muted && m.video {
@@ -1353,6 +1400,9 @@ func (m *mediaEl) autoplayAllowed() bool {
 func (m *mediaEl) soundAllowed() bool {
 	if m.w.mediaSt().autoplayOK {
 		return true
+	}
+	if blocksAutoplay(m.w.autoplayPolicy()) {
+		return m.w.hasTransientActivation() // sticky activation does not count (autoplay.go)
 	}
 	if h, ok := m.w.host.(StickyActivationHost); ok && h.HasStickyActivation() {
 		return true
@@ -1485,6 +1535,7 @@ func (m *mediaEl) internalPlay() {
 	}
 	m.canAutoplay = false
 	m.w.mediaSessionUpdate()
+	m.review()
 }
 
 // pause implements pause() (the internal pause steps).
@@ -1517,6 +1568,7 @@ func (m *mediaEl) pause() {
 		m.timer = 0
 	}
 	m.w.mediaSessionUpdate()
+	m.review()
 }
 
 func (m *mediaEl) notePlayed() {
@@ -1579,6 +1631,7 @@ func (m *mediaEl) seek(t float64, approximate bool) {
 		m.setReadyState(haveMetadata)
 	}
 	m.updateCues()
+	m.review()
 }
 
 func (m *mediaEl) seekableRanges() media.Ranges {
@@ -1645,11 +1698,13 @@ func (m *mediaEl) removed() {
 		if !m.n.IsConnected() && !m.paused {
 			m.pause()
 		}
+		m.review() // idle and disconnected: held weakly from now on
 	})
 }
 
 // inserted runs the insertion steps.
 func (m *mediaEl) inserted() {
+	m.review()
 	if m.networkState == netEmpty && m.n.HasAttribute("src") {
 		m.load()
 	} else if m.networkState == netEmpty && m.srcObject.IsNull() {
@@ -1681,7 +1736,7 @@ func (w *Window) mediaNodesInserted(n *dom.Node) {
 }
 
 func (w *Window) mediaNodesRemoved(nodes []*dom.Node) {
-	if w.media == nil || len(w.media.els) == 0 {
+	if !w.media.live() {
 		return
 	}
 	for _, root := range nodes {
@@ -1702,17 +1757,14 @@ func (w *Window) mediaClose() {
 	if w.media == nil {
 		return
 	}
-	for m := range w.media.els {
+	w.media.each(func(m *mediaEl) {
 		m.loadGen++
 		if m.cancel != nil {
 			m.cancel()
 		}
-		if m.player != nil {
-			m.player.Close()
-			m.player = nil
-		}
-	}
-	w.media.els = map[*mediaEl]bool{}
+		m.closePlayer()
+	})
+	w.media.els, w.media.pins = nil, nil
 }
 
 // mediaVisibility applies the background policy: audio-less (or muted)
@@ -1720,13 +1772,13 @@ func (w *Window) mediaClose() {
 func (w *Window) mediaVisibility(hidden bool) {
 	st := w.mediaSt()
 	st.hidden = hidden
-	for m := range st.els {
+	st.each(func(m *mediaEl) {
 		if m.player == nil || !m.video {
-			continue
+			return
 		}
 		silent := m.muted || m.volume == 0
 		m.player.SetSuspended(hidden && silent)
-	}
+	})
 }
 
 // mediaFreeze pauses media when the page enters the back/forward cache
@@ -1734,14 +1786,14 @@ func (w *Window) mediaVisibility(hidden bool) {
 func (w *Window) mediaFreeze(frozen bool) {
 	st := w.mediaSt()
 	st.frozen = frozen
-	for m := range st.els {
+	st.each(func(m *mediaEl) {
 		if frozen && !m.paused {
 			m.pause()
 		}
 		if m.player != nil {
 			m.player.SetFrozen(frozen)
 		}
-	}
+	})
 }
 
 // VideoFrame returns the current frame of a <video> element (nil: none
@@ -2143,6 +2195,9 @@ func (w *Window) installMedia() {
 			x := m(c)
 			x.rvfcNext++
 			x.rvfc = append(x.rvfc, rvfcEntry{id: x.rvfcNext, cb: fn})
+			if x.player != nil {
+				x.player.SetHasRVFC(true)
+			}
 			return Int(x.rvfcNext)
 		})
 		v.Method("cancelVideoFrameCallback", 1, func(c *Call) js.Value {
@@ -2154,6 +2209,9 @@ func (w *Window) installMedia() {
 					x.rvfc = slices.Delete(x.rvfc, i, i+1)
 					break
 				}
+			}
+			if x.player != nil {
+				x.player.SetHasRVFC(len(x.rvfc) > 0)
 			}
 			return js.Undefined
 		})
@@ -2189,6 +2247,9 @@ func (m *mediaEl) runRVFC(st pipeline.State) {
 	}
 	cbs := m.rvfc
 	m.rvfc = nil
+	if m.player != nil {
+		m.player.SetHasRVFC(false)
+	}
 	w := m.w
 	now := w.nowMS()
 	meta := w.rt.NewObject()

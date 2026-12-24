@@ -12,66 +12,30 @@ import (
 const helperSrc = `(function(){
 "use strict";
 const AF = Array.from, OTS = Object.prototype.toString, isView = ArrayBuffer.isView;
-const apply = Function.prototype.apply, AB = ArrayBuffer;
-const ESt = Error.prototype.toString;
+const AB = ArrayBuffer, FBind = Function.prototype.bind;
+const Err = Error, ESt = Error.prototype.toString, Str = String;
+const FTS = Function.prototype.toString;
 const abLen = Object.getOwnPropertyDescriptor(AB.prototype, "byteLength").get;
-const RDP = Reflect.defineProperty, RSet = Reflect.set, SymIt = Symbol.iterator, TE = TypeError;
+const RDP = Reflect.defineProperty, RSet = Reflect.set, SymIt = Symbol.iterator, SymTag = Symbol.toStringTag, TE = TypeError;
 const call = Function.prototype.call.bind(Function.prototype.call);
 const ROK = Reflect.ownKeys, RGOPD = Reflect.getOwnPropertyDescriptor, RA = Reflect.apply;
+const P = Promise, PRes = Promise.resolve, PRej = Promise.reject;
+const ODP = Object.defineProperty, OFrz = Object.freeze, OGPO = Object.getPrototypeOf, OCr = Object.create;
+const WM = WeakMap, WMGet = WeakMap.prototype.get, WMSet = WeakMap.prototype.set;
+const arrIterProto = OGPO(OGPO([][SymIt]()));
 return {
-  // runs member k of interface prototype (or [Global]) p on self, an
-  // object of this realm, for a call from another realm (binding.go
-  // forwardForeign); [LegacyUnforgeable] members are own properties of self
-  forward: (p, k, setter, self, args) => {
-    const d = RGOPD(p, k) || RGOPD(self, k);
-    if (!d) throw new TE("Illegal invocation");
-    if ("value" in d) return RA(d.value, self, args);
-    if (setter) { if (d.set) RA(d.set, self, [args[0]]); return undefined; }
-    return d.get ? RA(d.get, self, []) : undefined;
-  },
   // the own string-keyed accessor properties of o, flattened as
   // [key, get, set, enumerable, configurable, ...] (cross-window membrane)
   ownAccessors: (o) => {
     const r = [];
+    let n = 0;
     for (const k of ROK(o)) {
       if (typeof k !== "string") continue;
       const d = RGOPD(o, k);
-      if (d && (d.get || d.set)) r.push(k, d.get, d.set, !!d.enumerable, !!d.configurable);
-    }
-    return r;
-  },
-  // the ECMAScript built-in functions reachable from the global
-  // constructors and namespaces, flattened as [path, fn, ...] (membrane
-  // forwarding of built-ins called on another realm's objects, frames.go)
-  builtins: (g) => {
-    const r = [], seen = new Set();
-    const add = (path, f) => { if (typeof f === "function" && !seen.has(f)) { seen.add(f); r.push(path, f); } };
-    const walk = (path, o) => {
-      if (o === null || (typeof o !== "object" && typeof o !== "function")) return;
-      for (const k of ROK(o)) {
-        const d = RGOPD(o, k);
-        if (!d) continue;
-        const kn = typeof k === "string" ? k : "@" + String(k);
-        if ("value" in d) add(path + "." + kn, d.value);
-        else { add("get " + path + "." + kn, d.get); add("set " + path + "." + kn, d.set); }
+      if (d && (d.get || d.set)) {
+        r[n++] = k; r[n++] = d.get; r[n++] = d.set; r[n++] = !!d.enumerable; r[n++] = !!d.configurable;
       }
-    };
-    const names = ["Object", "Function", "Array", "String", "Number", "Boolean", "Symbol", "BigInt", "Date", "RegExp",
-      "Error", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Promise", "ArrayBuffer",
-      "SharedArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
-      "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
-      "Reflect", "JSON", "Math", "Atomics", "Iterator"];
-    for (const n of names) {
-      const d = RGOPD(g, n);
-      const c = d && d.value;
-      if (!c) continue;
-      add(n, c);
-      walk(n, c);
-      if (typeof c === "function" && c.prototype) walk(n + ".prototype", c.prototype);
     }
-    const TA = Object.getPrototypeOf(Int8Array);
-    walk("%TypedArray%", TA);
-    walk("%TypedArray%.prototype", TA.prototype);
     return r;
   },
   // Set(o, k, v, false): a refused assignment is not an error
@@ -95,49 +59,50 @@ return {
     }
   },
   arrayFrom: (x) => AF(x),
-  tag: (v) => OTS.call(v),
+  tag: (v) => call(OTS, v),
+  fnSource: (v) => call(FTS, v),
+  symbolString: (v) => Str(v),
   isView: (v) => isView(v),
   isArrayBuffer: (v) => v instanceof AB,
   errToString: (e) => {
-    if (e instanceof Error) return apply.call(ESt, e, []);
-    try { return String(e); } catch (_) { return OTS.call(e); }
+    if (e instanceof Err) return RA(ESt, e, []);
+    try { return Str(e); } catch (_) { return call(OTS, e); }
   },
   // a detached ArrayBuffer (byteLength brand check) or any view
-  isBufferSource: (v) => { if (isView(v)) return true; try { apply.call(abLen, v, []); return true; } catch (_) { return false; } },
-  makePromiseResolved: (v) => Promise.resolve(v),
-  makePromiseRejected: (v) => Promise.reject(v),
-  isPromise: (v) => v instanceof Promise,
-  bind: (f, t) => f.bind(t),
-  defineGetterValue: (o, k, v) => Object.defineProperty(o, k, {value: v, writable: true, configurable: true, enumerable: true}),
-  freeze: (o) => Object.freeze(o),
-  setTag: (o, t) => Object.defineProperty(o, Symbol.toStringTag, {value: t, configurable: true}),
-  ownKeys: (o) => Reflect.ownKeys(o),
+  isBufferSource: (v) => { if (isView(v)) return true; try { RA(abLen, v, []); return true; } catch (_) { return false; } },
+  makePromiseResolved: (v) => RA(PRes, P, [v]),
+  makePromiseRejected: (v) => RA(PRej, P, [v]),
+  isPromise: (v) => v instanceof P,
+  bind: (f, t) => RA(FBind, f, [t]),
+  defineGetterValue: (o, k, v) => ODP(o, k, {value: v, writable: true, configurable: true, enumerable: true}),
+  freeze: (o) => OFrz(o),
+  setTag: (o, t) => ODP(o, SymTag, {value: t, configurable: true}),
+  ownKeys: (o) => ROK(o),
   compileHandler: (src) => (0, eval)(src),
   makeIterator: (arr, kind) => {
     // kind: 0 keys, 1 values, 2 entries over a snapshot array of [k, v]
     let i = 0;
     const it = { next() { if (i >= arr.length) return {value: undefined, done: true};
       const e = arr[i++]; return {value: kind === 0 ? e[0] : kind === 1 ? e[1] : [e[0], e[1]], done: false}; },
-      [Symbol.iterator]() { return this; } };
+      [SymIt]() { return this; } };
     return it;
   },
   // WebIDL pair iterator prototype for interface tag ("<tag> Iterator"):
   // iterators are live, calling at(i) for the i-th [k, v] (undefined at
   // the end) on each next().
   pairIteratorProto: (tag) => {
-    const IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
-    const states = new WeakMap();
-    const proto = Object.create(IP);
-    Object.defineProperty(proto, "next", {value: function next() {
-      const st = states.get(this);
-      if (!st) throw new TypeError("Illegal invocation");
+    const states = new WM();
+    const proto = OCr(arrIterProto);
+    ODP(proto, "next", {value: function next() {
+      const st = call(WMGet, states, this);
+      if (!st) throw new TE("Illegal invocation");
       const e = st.done ? undefined : st.at(st.i);
       if (e === undefined) { st.done = true; return {value: undefined, done: true}; }
       st.i++;
       return {value: st.kind === 0 ? e[0] : st.kind === 1 ? e[1] : [e[0], e[1]], done: false};
     }, writable: true, enumerable: true, configurable: true});
-    Object.defineProperty(proto, Symbol.toStringTag, {value: tag + " Iterator", configurable: true});
-    return (at, kind) => { const it = Object.create(proto); states.set(it, {at, kind, i: 0, done: false}); return it; };
+    ODP(proto, SymTag, {value: tag + " Iterator", configurable: true});
+    return (at, kind) => { const it = OCr(proto); call(WMSet, states, it, {at, kind, i: 0, done: false}); return it; };
   },
 };
 })()`

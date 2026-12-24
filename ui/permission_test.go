@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"browser/engine"
 	"browser/internal/geom"
@@ -103,7 +104,12 @@ func TestPermBubbleDecide(t *testing.T) {
 	})
 	var once geom.Rect
 	h.call(func() { _, once, _ = bb.buttonRects() })
-	h.clickChrome(centre(once)) // within the input delay: ignored
+	// within the input delay: ignored (the delay is held open for the
+	// click, which a loaded machine could otherwise deliver after it)
+	delay := permInputDelay
+	h.call(func() { permInputDelay = time.Hour })
+	h.clickChrome(centre(once))
+	h.call(func() { permInputDelay = delay })
 	if d := rec.get(); len(d) != 0 {
 		t.Fatalf("early click decided: %+v", d)
 	}

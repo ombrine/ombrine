@@ -301,6 +301,7 @@ func TestReviewCancelWhileWaitingForPermissionStucksAndBlocksClose(t *testing.T)
 		c.AskPermission = func(origin string, reply func(bool)) {
 			asked <- reply
 		}
+		c.OneFreeDownload = func() bool { return true } // Chromium's limit (opt-in)
 	})
 	tab := new(int)
 	page := mustParse(t, "https://site.example/")
@@ -334,6 +335,7 @@ func TestReviewCancelledHandoverStillCompletes(t *testing.T) {
 	asked := make(chan func(bool), 1)
 	m, _ := newTestManager(t, dir, func(c *Config) {
 		c.AskPermission = func(origin string, reply func(bool)) { asked <- reply }
+		c.OneFreeDownload = func() bool { return true } // Chromium's limit (opt-in)
 	})
 	tab := new(int)
 	page := mustParse(t, "https://site.example/")
@@ -517,6 +519,7 @@ func TestReviewLimiterOpaqueOriginCollision(t *testing.T) {
 	defer srv.Close()
 	m, _ := newTestManager(t, dir, func(c *Config) {
 		c.AskPermission = func(origin string, reply func(bool)) { go reply(false) }
+		c.OneFreeDownload = func() bool { return true } // Chromium's limit (opt-in)
 	})
 	// One about:srcdoc iframe gets blocked.
 	tab1 := new(int)

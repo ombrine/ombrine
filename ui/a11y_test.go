@@ -13,7 +13,7 @@ import (
 // waitTree waits until cond holds on the chrome tree.
 func waitTree(t *testing.T, m *a11y.Mirror, what string, cond func(v a11y.View) bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(uiWait)
 	for time.Now().Before(deadline) {
 		ok := false
 		m.Read(func(v a11y.View) { ok = cond(v) })

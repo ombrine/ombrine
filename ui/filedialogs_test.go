@@ -95,6 +95,7 @@ func TestPrintSaveNativeDialog(t *testing.T) {
 	win.mu.Unlock()
 	h.key("p", "p", accelMod())
 	printWaitFor(t, "preview", func() bool { _, n := fake.last(); return h.open() && n > 0 })
+	h.waitShown("preview shown")
 	h.key("Enter", "", 0)
 	printWaitFor(t, "saved", func() bool { _, err := os.Stat(out); return err == nil && !h.open() })
 	o, n := win.lastSave()
@@ -116,6 +117,7 @@ func TestPrintSaveNativeDialog(t *testing.T) {
 	_, before := fake.last()
 	h.key("p", "p", accelMod())
 	printWaitFor(t, "preview", func() bool { _, n := fake.last(); return h.open() && n > before })
+	h.waitShown("preview shown again")
 	h.key("Enter", "", 0)
 	printWaitFor(t, "browser dialog", func() bool {
 		var ok bool

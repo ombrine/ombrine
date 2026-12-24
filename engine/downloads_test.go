@@ -91,7 +91,11 @@ func newDownloadManager(t *testing.T) (*download.Manager, string) {
 	l.AllowPrivateNetwork = true
 	m := download.NewManager(download.Config{Loader: l, Dir: func() string { return dir },
 		MarkFromWeb: func(string, string, string) error { return nil },
-		Space:       func(string) (int64, bool) { return 1 << 40, true }})
+		Space:       func(string) (int64, bool) { return 1 << 40, true },
+		// the test harness keeps Chromium's limit (one download per tab
+		// without a gesture); the browser's default is off
+		// (downloads_auto_test.go)
+		OneFreeDownload: func() bool { return true }})
 	t.Cleanup(m.Close)
 	return m, dir
 }

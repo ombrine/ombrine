@@ -4,10 +4,12 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"browser/contentblock"
 	"browser/gfx/text"
 	"browser/internal/brand"
+	"browser/internal/gctune"
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
@@ -39,14 +41,16 @@ type app struct {
 	// winstate.go)
 	newWinAt func(title string, w, h int, o platform.OpenOptions) (platform.Window, error)
 
-	mu         sync.Mutex
-	wins       []*Browser
-	quitting   bool                               // Ctrl+Q: every window closes
-	sessions   map[*Browser]profile.SessionWindow // each window's part of the session (tabsession.go)
-	sessOrder  []*Browser
-	closedWins []profile.ClosedWindow // recently closed windows, newest first (tabsession.go)
-	lastWin    profile.WindowGeometry // placement of the window that last wrote the session (winstate.go)
-	wg         sync.WaitGroup         // windows after the first
+	mu           sync.Mutex
+	wins         []*Browser
+	quitting     bool                               // Ctrl+Q / SIGTERM: every window closes
+	quitDeadline time.Time                          // shared page-close deadline across all windows
+	endGC        func()                             // releases gctune.BeginShutdown when run ends
+	sessions     map[*Browser]profile.SessionWindow // each window's part of the session (tabsession.go)
+	sessOrder    []*Browser
+	closedWins   []profile.ClosedWindow // recently closed windows, newest first (tabsession.go)
+	lastWin      profile.WindowGeometry // placement of the window that last wrote the session (winstate.go)
+	wg           sync.WaitGroup         // windows after the first
 
 	muteOnce sync.Once
 	mute     *mutedSites
@@ -207,12 +211,40 @@ func (a *app) eachWindow(fn func(w *Browser)) {
 	}
 }
 
-// quitAll closes every window (Ctrl+Q).
+// quitAll closes every window (Ctrl+Q, SIGTERM).
 func (a *app) quitAll() {
 	a.mu.Lock()
 	a.quitting = true
+	if a.quitDeadline.IsZero() {
+		a.quitDeadline = time.Now().Add(pageCloseWait)
+	}
+	if a.endGC == nil {
+		a.endGC = gctune.BeginShutdown()
+	}
 	a.mu.Unlock()
 	a.eachWindow(func(w *Browser) { w.quit = true })
+}
+
+func (a *app) isQuitting() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.quitting
+}
+
+func (a *app) shutdownDeadline() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.quitDeadline
+}
+
+func (a *app) releaseShutdownGC() {
+	a.mu.Lock()
+	fn := a.endGC
+	a.endGC = nil
+	a.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // canOpenWindows reports whether another window can be opened.

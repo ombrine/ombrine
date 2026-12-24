@@ -191,7 +191,7 @@ func waitAnswer(t *testing.T, ch chan agentAnswer) agentAnswer {
 	select {
 	case a := <-ch:
 		return a
-	case <-time.After(10 * time.Second):
+	case <-time.After(uiWait):
 		t.Fatal("prompt not answered")
 	}
 	return agentAnswer{}
@@ -241,16 +241,26 @@ func TestAgentApprovalPrompt(t *testing.T) {
 	ch := startPrompt(aa, p)
 	h.shownPrompt()
 	agentShot(t, h, "agent-approval")
-	// clicks during the input guard are ignored
-	h.clickCtrl(p, p.allowIdx())
+	// clicks during the input guard are ignored (handled on the UI
+	// goroutine while the guard is held open: an injected click could be
+	// handled after the guard ended on a loaded machine)
+	h.on(func() {
+		h.b.ag.prompt.shownAt = time.Now().Add(time.Hour)
+		r := h.b.promptLayout(p).ctrls[p.allowIdx()]
+		x, y := int((r.Min.X+r.W()/2)*h.b.scale), int((r.Min.Y+r.H()/2)*h.b.scale)
+		h.b.handle(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseMove})
+		h.b.handle(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseDown, Button: platform.ButtonLeft, Buttons: platform.ButtonsLeft})
+		h.b.handle(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseUp, Button: platform.ButtonLeft})
+	})
 	time.Sleep(100 * time.Millisecond)
 	select {
 	case a := <-ch:
 		t.Fatalf("answered during the input guard: %+v", a)
 	default:
 	}
-	time.Sleep(agentPromptGuard)
-	h.clickCtrl(p, 0) // Evaluate JavaScript
+	// the guard is over: Evaluate JavaScript, then Allow
+	h.on(func() { h.b.ag.prompt.shownAt = time.Now().Add(-agentPromptGuard) })
+	h.clickCtrl(p, 0)
 	h.clickCtrl(p, p.allowIdx())
 	a := waitAnswer(t, ch)
 	if !a.allow || !a.scopes[agent.ScopeEval] || !a.scopes[agent.ScopeInspect] || !a.scopes[agent.ScopeInteract] || a.scopes[agent.ScopeAllTabs] {

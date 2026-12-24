@@ -577,7 +577,7 @@ func (b *Browser) paintPrintCtl(p *painter, pp *printPreview, c *pctl) {
 			p.strokeRound(c.r.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
 		}
 		if focused {
-			p.strokeRound(c.r.Inset(-2.5, -2.5, -2.5, -2.5), 6, 2, colFocusRing)
+			p.strokeRound(c.r.Inset(-2.5, -2.5, -2.5, -2.5), 6, 2, colFocus)
 		}
 		lw := p.measure(c.opts[0])
 		p.text(c.opts[0], c.r.Min.X+(c.r.W()-lw)/2, p.baseline(c.r.Min.Y, c.r.H()), c.r.W(), fg)

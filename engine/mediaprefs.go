@@ -50,7 +50,7 @@ func (m MediaPrefs) apply(env *css.MediaEnv) {
 // (matchMedia listeners fire) and forced colors mode is applied or
 // removed. Goroutine-safe.
 func (p *Page) SetMediaPrefs(m MediaPrefs) {
-	p.comp.noSmooth.Store(m.ReducedMotion) // (compositor smooth scrolling)
+	p.comp.setReducedMotion(m.ReducedMotion) // (compositor smooth scrolling)
 	p.post("rendering", func() {
 		if p.mediaPrefs.equal(m) {
 			return

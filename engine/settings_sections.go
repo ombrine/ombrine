@@ -165,6 +165,7 @@ var settingsTemplates = htmltemplate.Must(htmltemplate.Must(internalTemplates.Cl
 <div class="opt"><span class="lab">{{T "settings.appearance.forced_dark" "Force dark on pages"}}<div class="desc">{{T "settings.appearance.forced_dark_desc" "Forces a dark color scheme on web pages. Also in the toolbar's theme menu and on Ctrl+Shift+D; the choice is kept after a restart."}}</div></span><input type="checkbox" name="forceddark"{{if .P.ForcedDark}} checked{{end}}></div>
 <div class="opt"><span class="lab">{{T "settings.appearance.zoom" "Page zoom"}}</span><select name="zoom">{{range .Zooms}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
 <div class="opt"><span class="lab">{{T "settings.appearance.bookmarks_bar" "Show bookmarks bar"}}</span><input type="checkbox" name="bookmarksbar"{{if .P.ShowBookmarksBar}} checked{{end}}></div>
+<div class="opt" data-keywords="wheel motion animation scroll"><span class="lab">{{T "settings.appearance.smooth_scroll" "Smooth scrolling"}}<div class="desc">{{T "settings.appearance.smooth_scroll_desc" "Animate mouse-wheel scrolling. Off by default for instant scrolling; also turned off when your system prefers reduced motion."}}</div></span><input type="checkbox" name="smoothscroll"{{if .P.SmoothScroll}} checked{{end}}></div>
 </form>{{end}}
 
 {{define "s-privacy"}}<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
@@ -235,6 +236,10 @@ type settingsPageData struct {
 	Search     string // the search box (?search=)
 	Count      int    // search matches
 	PrivateWin bool   // a private window showing the regular settings (settings_private.go)
+	// Sub is the sub-page shown instead of the sections, and SideBase
+	// the sidebar links' base URL then (settings_subpage.go).
+	Sub      *settingsSubView
+	SideBase htmltemplate.URL
 }
 
 func execSettings(name string, data any) htmltemplate.HTML {
@@ -339,6 +344,7 @@ func init() {
 				p.Theme = f.Get("theme")
 				p.ForcedDark = f.Get("forceddark") == "on"
 				p.ShowBookmarksBar = f.Get("bookmarksbar") == "on"
+				p.SmoothScroll = f.Get("smoothscroll") == "on"
 				if z, ok := parseZoom(f.Get("zoom")); ok {
 					p.DefaultZoom = z
 				}
@@ -933,6 +939,14 @@ func (p *Page) settingsPage(q url.Values, ic *ipCtx) string {
 	d.PrivateWin = c.PrivateWindow
 	// sections by group, filtered by the search box (settings_layout.go)
 	d.Search = strings.TrimSpace(clipUTF8(c.Query.Get("search"), maxSettingsSearch))
+	if sp, ok := lookupSettingsSubPage(c.Query.Get("page")); ok && d.Search == "" {
+		for _, s := range sections {
+			if s.ID == sp.Section {
+				buildSettingsSubPage(&d, sections, s, sp, c) // settings_subpage.go
+				return renderSettings(d)
+			}
+		}
+	}
 	d.Groups, d.Count = buildSettingsGroups(sections, c, d.Search)
 	return renderSettings(d)
 }

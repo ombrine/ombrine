@@ -282,8 +282,15 @@ func nan() float64 { var z float64; return z / z }
 func TestTouchMoveCoalescing(t *testing.T) {
 	tp := loadTouchPage(t, twoBoxes+`<script>a.addEventListener("touchmove",function(e){log(e.touches[0].clientX)})</script>`)
 	tp.touch(tev(platform.TouchStart, 0, tpt(0, 10, 10)), false)
-	block := make(chan struct{})
-	tp.post("test", func() { <-block }) // the loop is busy
+	block, busy := make(chan struct{}), make(chan struct{})
+	// the loop is busy before the first move arrives
+	tp.post("test", func() { close(busy); <-block })
+	select {
+	case <-busy:
+	case <-time.After(testTimeout):
+		close(block)
+		t.Fatal("the loop did not run the blocking task")
+	}
 	var chans []<-chan TouchAck
 	for x := 11; x <= 60; x++ {
 		chans = append(chans, tp.SendTouch(tev(platform.TouchMove, -1, tpt(0, float64(x), 10)), false))

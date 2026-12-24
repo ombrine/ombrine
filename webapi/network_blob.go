@@ -10,10 +10,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"weak"
 
+	"browser/internal/origin"
 	"browser/js"
 	"browser/netload"
 )
@@ -295,6 +298,9 @@ func (w *Window) installBlob() {
 
 	w.installFileReader()
 	registerBlobScheme()
+	if w.host != nil {
+		registerBlobLoader(w.host.Loader(), w.opts.StorageNamespace)
+	}
 }
 
 // decodeUTF8BOM is UTF-8 decode (BOM stripped, errors replaced).
@@ -473,8 +479,48 @@ func decodeWithBOM(data []byte, label string) string {
 type blobURLEntry struct {
 	nb     *netBudget // the registering page's (per-page entry count)
 	blob   *blobData
-	origin string // serialized creator origin ("null" for opaque origins)
-	key    string // creator origin key (origin.Origin.Key; unique for opaque origins)
+	origin string     // serialized creator origin ("null" for opaque origins)
+	key    string     // creator origin key (origin.Origin.Key; unique for opaque origins)
+	owner  blobClient // the creator's storage identity (blobClientMatches)
+}
+
+// blobClient is the storage identity a blob URL is bound to: the
+// creator's origin key, its profile namespace (Options.StorageNamespace:
+// private and container profiles) and its storage partition
+// (storagePartition: the top-level site and the cross-site-ancestor
+// bit), the key BroadcastChannel uses (storageKey). Only a global with
+// the same identity may fetch, load or revoke the URL (Firefox audit
+// FF-1): same-origin documents of another profile, container or
+// top-level site cannot, as in Chromium's blob URL partitioning.
+type blobClient struct {
+	ns   string
+	key  string
+	part string
+}
+
+// blobClient returns w's storage identity for blob URLs. A worker has
+// its creator's namespace (workerOptions) and partition.
+func (w *Window) blobClient() blobClient {
+	return blobClient{ns: w.opts.StorageNamespace, key: w.effOrigin().Key(), part: w.storagePartition()}
+}
+
+// blobClientMatches is the authorization check for every non-navigation
+// use of a blob URL (fetch, XHR, revocation, scripts, workers, worklets,
+// text tracks, the loader's subresource loads) and for frame
+// navigations: owner is the URL's creator, c the global that uses it.
+// An opaque origin's key is unique, so a blob URL of an opaque document
+// stays private to it.
+func blobClientMatches(owner, c blobClient) bool {
+	return owner.key != "" && owner == c
+}
+
+// lookupBlobURLFor resolves a blob URL for the global with identity c:
+// nil if it is unknown, revoked or registered by another identity.
+func lookupBlobURLFor(u string, c blobClient) *blobURLEntry {
+	if e := lookupBlobURL(u); e != nil && blobClientMatches(e.owner, c) {
+		return e
+	}
+	return nil
 }
 
 var blobStore = struct {
@@ -525,7 +571,7 @@ func (w *Window) registerBlobURL(b *blobData) (string, error) {
 	if full || len(blobStore.m) >= maxBlobURLs || blobStore.bytes+int64(b.pinned()) > maxBlobURLBytes {
 		return "", DOMErr("QuotaExceededError", "Too many blob URLs.")
 	}
-	blobStore.m[u] = &blobURLEntry{nb: nb, blob: b, origin: origin, key: org.Key()}
+	blobStore.m[u] = &blobURLEntry{nb: nb, blob: b, origin: origin, key: org.Key(), owner: w.blobClient()}
 	blobStore.bytes += int64(b.pinned())
 	nb.mu.Lock()
 	nb.blobURLs++
@@ -556,17 +602,25 @@ func (w *Window) revokeOwnBlobURLs() {
 	w.blobURLs = nil
 }
 
-// revokeBlobURL implements URL.revokeObjectURL.
-func (w *Window) revokeBlobURL(s string) {
+// revokeObjectURL implements URL.revokeObjectURL: a MediaSource or blob
+// URL entry goes only for a caller with its creator's storage identity;
+// any other call is ignored (Chromium). Window teardown uses
+// revokeOwnBlobURLs instead.
+func (w *Window) revokeObjectURL(s string) {
 	rec, ok := parseURL(s, nil)
 	if !ok || rec.Scheme != "blob" {
 		return
 	}
 	key := rec.Serialize(true)
+	c := w.blobClient()
+	if revokeMediaSourceURLFor(key, c) { // media_mse.go
+		delete(w.blobURLs, key)
+		return
+	}
 	blobStore.Lock()
 	defer blobStore.Unlock()
 	e := blobStore.m[key]
-	if e == nil || e.key != w.originKey() {
+	if e == nil || !blobClientMatches(e.owner, c) {
 		return
 	}
 	e.forgetLocked()
@@ -609,31 +663,97 @@ func lookupBlobURL(u string) *blobURLEntry {
 	return blobStore.m[u]
 }
 
-// LookupBlobURL returns the bytes and type of a registered blob: URL (for
-// the engine, e.g. navigating to or loading images from blob: URLs).
-func LookupBlobURL(u string) ([]byte, string, bool) {
+// BlobURLAccess reports whether u is a registered blob: URL (known) and
+// whether the global w may use it (ok: w has the creator's storage
+// identity, blobClientMatches), so that the engine can restrict blob URL
+// frame navigations and downloads (it knows the initiator, which the
+// loader only sees as a URL). Call on w's event loop; a nil w may not.
+func BlobURLAccess(u string, w *Window) (known, ok bool) {
 	e := lookupBlobURL(u)
 	if e == nil {
-		return nil, "", false
+		return false, false
 	}
-	return e.blob.data, e.blob.typ, true
+	return true, w != nil && blobClientMatches(e.owner, w.blobClient())
 }
 
-// BlobURLOriginKey returns the origin key (origin.Origin.Key) of the
-// creator of a registered blob: URL, so that the engine can restrict blob
-// URL frame navigations to same-origin initiators (it knows the
-// initiator's effective origin, which the loader does not).
-func BlobURLOriginKey(u string) (string, bool) {
-	e := lookupBlobURL(u)
-	if e == nil {
-		return "", false
+// blobLoaderNS is the profile namespace of the globals that use a loader
+// (a loader belongs to one profile or container: its cookie jar). The
+// loader's blob: handler checks it, with the request's initiator and
+// top-level site, against the creator's identity.
+type blobLoaderNS struct {
+	mu       sync.Mutex
+	ns       string
+	conflict bool // globals of two namespaces share the loader: no subresource is served
+}
+
+func (st *blobLoaderNS) namespace() (string, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.ns, !st.conflict
+}
+
+var blobLoaders sync.Map // weak.Pointer[netload.Loader] -> *blobLoaderNS
+
+// registerBlobLoader installs the blob: handler of ld for globals of
+// namespace ns (each global's realm setup).
+func registerBlobLoader(ld *netload.Loader, ns string) {
+	if ld == nil {
+		return
 	}
-	return e.key, true
+	k := weak.Make(ld)
+	v, ok := blobLoaders.Load(k)
+	if !ok {
+		st := &blobLoaderNS{ns: ns}
+		var loaded bool
+		if v, loaded = blobLoaders.LoadOrStore(k, st); !loaded {
+			runtime.AddCleanup(ld, func(k weak.Pointer[netload.Loader]) { blobLoaders.Delete(k) }, k)
+			ld.RegisterScheme("blob", func(ctx context.Context, req *netload.Request) (*netload.Response, error) {
+				ns, ok := st.namespace()
+				return serveBlobURL(req, ns, ok)
+			})
+			return
+		}
+	}
+	st := v.(*blobLoaderNS)
+	st.mu.Lock()
+	if st.ns != ns {
+		st.conflict = true
+	}
+	st.mu.Unlock()
+}
+
+// requestBlobClient is the storage identity of a loader request's
+// initiator, as storagePartition computes it from the initiator's and the
+// top-level document's URLs. ok is false for initiators of an opaque
+// origin (the URL does not tell which one).
+func requestBlobClient(req *netload.Request, ns string) (blobClient, bool) {
+	o := origin.FromURL(req.Initiator)
+	if o.IsOpaque() {
+		return blobClient{}, false
+	}
+	top := req.TopLevel
+	if top == nil {
+		top = req.Initiator
+	}
+	part := siteKey(origin.FromURL(top))
+	if siteKey(o) == part && req.CrossSiteAncestor {
+		part += "\x00cross-site-ancestor"
+	}
+	return blobClient{ns: ns, key: o.Key(), part: part}, true
 }
 
 var errBlobNotFound = errors.New("webapi: blob URL not found")
 
+// blobSchemeHandler serves blob: URLs for loaders no global registered
+// (registerBlobLoader): the profile namespace is unknown, so only
+// navigations are served.
 func blobSchemeHandler(ctx context.Context, req *netload.Request) (*netload.Response, error) {
+	return serveBlobURL(req, "", false)
+}
+
+// serveBlobURL serves a blob: URL through a loader whose globals have
+// profile namespace ns (nsOK false: unknown).
+func serveBlobURL(req *netload.Request, ns string, nsOK bool) (*netload.Response, error) {
 	if req.Method != "" && req.Method != "GET" {
 		return nil, errors.New("webapi: blob URLs only support GET")
 	}
@@ -656,14 +776,26 @@ func blobSchemeHandler(ctx context.Context, req *netload.Request) (*netload.Resp
 		// tuple-origin blob is refused for an initiator URL of another
 		// origin (about:blank/srcdoc initiators inherit an origin the URL
 		// does not show: the engine's check decides for them)
-		if io := netload.Origin(req.Initiator); !strings.HasPrefix(e.key, "opaque:") && io != "null" && io != e.origin {
+		io := netload.Origin(req.Initiator)
+		if !strings.HasPrefix(e.key, "opaque:") && io != "null" && io != e.origin {
 			return nil, errBlobNotFound
+		}
+		// a tuple-origin initiator also needs the creator's profile
+		// and storage partition, as in Chromium (FF-1)
+		if io != "null" {
+			if c, ok := requestBlobClient(req, ns); !nsOK || !ok || !blobClientMatches(e.owner, c) {
+				return nil, errBlobNotFound
+			}
 		}
 	default:
 		// subresource loads through the loader only carry the initiator's
-		// URL: blob URLs of opaque origins are never served this way
-		// (fetch()/XHR serve them directly with an origin comparison)
+		// and top-level URLs: blob URLs of opaque origins are never served
+		// this way (fetch()/XHR serve them directly); the others need
+		// the creator's origin, profile and storage partition (FF-1)
 		if o := netload.Origin(req.Initiator); o != e.origin || strings.HasPrefix(e.key, "opaque:") {
+			return nil, errBlobNotFound
+		}
+		if c, ok := requestBlobClient(req, ns); !nsOK || !ok || !blobClientMatches(e.owner, c) {
 			return nil, errBlobNotFound
 		}
 	}

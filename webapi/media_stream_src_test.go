@@ -285,7 +285,7 @@ func TestCanvasCaptureStream(t *testing.T) {
 		`cv.captureStream(10).getVideoTracks()[0].getSettings().frameRate`, "10",
 	)
 	e.Expect(`(() => { try { cv.captureStream(-1); return 'no'; } catch (e) { return e.name + ': ' + e.message; } })()`,
-		"NotSupportedError: Given frame rate is not supported.")
+		"NotSupportedError: Failed to execute 'captureStream' on 'HTMLCanvasElement': Given frame rate is not supported.")
 	// the canvas stream plays in a <video>: red frames at the canvas size
 	e.Run(`window.v = document.createElement('video'); document.body.append(v); v.muted = true; v.srcObject = cs; v.play();`)
 	got := e.Wait(3*time.Second, func() bool {

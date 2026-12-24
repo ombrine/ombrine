@@ -69,7 +69,10 @@ func (w *Window) installEncodedChunks() {
 			if len(data) > media.MaxSampleSize {
 				c.RangeError("%sThe chunk data is too large.", ctorPfx)
 			}
-			ch.Data = append([]byte{}, data...)
+			// the copy lives in Go memory, outside the JS heap: charge it
+			// to the page's budget (released when the last chunk sharing
+			// it, clones included, is collected)
+			ch.Data = w.chunkAlloc(c, data, ctorPfx)
 			wcDetach(transfer)
 			c.This.Object().SetHost(&encodedChunkHost{audio: isAudio, c: ch})
 			return js.Undefined
@@ -108,6 +111,25 @@ func (w *Window) installEncodedChunks() {
 			return js.Undefined
 		})
 	}
+}
+
+// chunkAlloc copies the payload of a script-built EncodedVideoChunk or
+// EncodedAudioChunk into a buffer charged to the page's memory budget
+// (the one script-built Blob bytes use: netBudget.allocCharged) until
+// the buffer is garbage. Script can build any number of chunks from
+// one reused ArrayBuffer, so without the charge they would hold Go
+// memory that no budget sees. Over budget it throws a
+// QuotaExceededError (Chromium fails the allocation).
+func (w *Window) chunkAlloc(c *Call, data []byte, pfx string) []byte {
+	if len(data) == 0 {
+		return []byte{}
+	}
+	buf, ok := w.netBudget().allocCharged(len(data))
+	if !ok {
+		c.DOMError("QuotaExceededError", pfx+"Out of memory: the page's memory budget is exhausted.")
+	}
+	copy(buf, data)
+	return buf
 }
 
 // ---------------------------------------------------------------------------

@@ -68,7 +68,7 @@ return {
     defProp(f, "prototype", {value: proto, writable: false, enumerable: false, configurable: false});
     return f;
   },
-  entries(fd) { const out = []; for (const e of fd) out.push(e); return out; },
+  entries(fd) { const out = []; for (const e of fd) out[out.length] = e; return out; },
 };
 })()`
 
@@ -597,7 +597,6 @@ func (w *Window) installFormsCollections() {
 			}
 		}
 	})
-	w.copyArrayMethods(rnl, "forEach", "entries", "keys", "values")
 
 	vs := w.DefineClass("ValidityState", "", nil, 0)
 	vh := func(c *Call) formsValidity { return w.formsValidityOf(HostAs[*formsValidityHost](c).n) }

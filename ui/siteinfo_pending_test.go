@@ -103,7 +103,7 @@ func TestAddressBarPendingTypedURL(t *testing.T) {
 
 func waitUI(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(uiWait)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

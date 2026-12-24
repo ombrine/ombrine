@@ -54,7 +54,10 @@ type Config struct {
 	// watch: whether khugepaged stops re-collapsing released heap when
 	// the flag is set mid-run.
 	THPOffAfterClose time.Duration
-	Logf             func(string, ...any)
+	// CloseUse, if positive, keeps the tab left after close-all in use
+	// during the watch (a page scrolled or reloaded at this period).
+	CloseUse time.Duration
+	Logf     func(string, ...any)
 }
 
 func (c *Config) logf(f string, a ...any) {
@@ -99,6 +102,7 @@ func Run(ctx context.Context, c Config) error {
 	if c.JSLimit > 0 {
 		js.SetProcessMemoryLimit(c.JSLimit)
 	}
+	engine.ForceAutoplayMode(engine.AutoplayStandard) // Chromium's autoplay policy, as the reference runs
 	prof, err := profile.Open(profile.Options{Dir: filepath.Join(c.Out, "profile")})
 	if err != nil {
 		return err
@@ -206,6 +210,7 @@ func Run(ctx context.Context, c Config) error {
 			})
 			defer t.Stop()
 		}
+		s.closeUse = c.CloseUse
 		s.closeAll(c.Profile.CloseAll, func(string) { takeSample() })
 		smp.setPhase("closed-settled")
 		takeSample()
@@ -238,7 +243,7 @@ func Run(ctx context.Context, c Config) error {
 	stopSampling()
 	<-samplerDone
 	ev.log("quit")
-	d.ctrl(0, "q")
+	d.quit()
 	select {
 	case err = <-runDone:
 	case <-time.After(60 * time.Second):

@@ -15,6 +15,7 @@ func (w *Window) installDOM() {
 	w.installDocument()
 	w.installGeometry()
 	w.installTraversal()
+	w.installXPath()
 }
 
 // nodeArgs converts (Node or DOMString)... arguments.
@@ -130,6 +131,14 @@ func (w *Window) installNode() {
 	})
 	n.Method("lookupNamespaceURI", 1, func(c *Call) js.Value {
 		p, _ := c.NullableStr(0)
+		if ah, ok := c.Host().(*attrHost); ok {
+			ah.get()
+			if ah.el == nil {
+				return js.Null
+			}
+			ns, ok := ah.el.LookupNamespaceURI(p)
+			return StrOrNull(ns, ok && ns != "")
+		}
 		ns, ok := c.Node().LookupNamespaceURI(p)
 		return StrOrNull(ns, ok && ns != "")
 	})

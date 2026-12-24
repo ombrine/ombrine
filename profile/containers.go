@@ -639,10 +639,24 @@ func (s *ContainerSet) close() error {
 	open := s.open
 	s.open = map[string]*Profile{}
 	s.mu.Unlock()
-	var errs []error
-	for _, cp := range open {
-		errs = append(errs, cp.Close())
+	if len(open) == 0 {
+		return nil
 	}
+	list := make([]*Profile, 0, len(open))
+	for _, cp := range open {
+		list = append(list, cp)
+	}
+	errs := make([]error, len(list))
+	var wg sync.WaitGroup
+	wg.Add(len(list))
+	for i, cp := range list {
+		i, cp := i, cp
+		go func() {
+			defer wg.Done()
+			errs[i] = cp.Close()
+		}()
+	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 
@@ -653,15 +667,31 @@ func (p *Profile) closeContainer() error {
 	p.closed = true
 	faviconsMu.Unlock()
 	p.sessionMu.Unlock()
-	p.net.CloseConnections()
 	p.detachRootPrefs() // privacy.go
-	errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close()}
+	tasks := []func() error{
+		func() error { p.net.CloseConnections(); return nil },
+		p.cookieSaver.close,
+		p.hstsSaver.close,
+		p.storage.close,
+		p.sm.close,
+	}
 	if p.permPrefs != nil {
-		errs = append(errs, p.permPrefs.close())
+		tasks = append(tasks, p.permPrefs.close)
 	}
 	if p.disk != nil {
-		p.disk.close()
+		tasks = append(tasks, func() error { p.disk.closeFast(); return nil })
 	}
+	errs := make([]error, len(tasks))
+	var wg sync.WaitGroup
+	wg.Add(len(tasks))
+	for i, fn := range tasks {
+		i, fn := i, fn
+		go func() {
+			defer wg.Done()
+			errs[i] = fn()
+		}()
+	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 

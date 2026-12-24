@@ -39,6 +39,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -48,11 +49,12 @@ import (
 )
 
 const (
-	maxConns    = 256
-	dialTimeout = 15 * time.Second
-	idleTimeout = 5 * time.Minute
-	maxFrame    = 1 << 20
-	protoPrefix = "bgo."
+	maxConns      = 256
+	dialTimeout   = 15 * time.Second
+	idleTimeout   = 5 * time.Minute
+	statusTimeout = 10 * time.Second
+	maxFrame      = 1 << 20
+	protoPrefix   = "bgo."
 )
 
 // Close codes of a connection the relay could not make (also in
@@ -72,12 +74,46 @@ type notAllowed string
 func (e notAllowed) Error() string { return string(e) }
 
 type relay struct {
-	token        string
-	origins      map[string]bool // empty: any
-	allowPrivate bool
-	resolver     *net.Resolver // nil: the system resolver
-	dnsServer    string        // -dns ("" for the system resolver)
-	active       atomic.Int32
+	token         string
+	origins       map[string]bool // empty: any
+	allowPrivate  bool
+	resolver      *net.Resolver // nil: the system resolver
+	dnsServer     string        // -dns ("" for the system resolver)
+	active        atomic.Int32
+	inFlight      atomic.Int32 // handshakes + active + refusals in handler()
+	maxConns      int          // 0 -> maxConns
+	idleTimeout   time.Duration
+	dialTimeout   time.Duration
+	statusTimeout time.Duration
+	dialTarget    func(ctx context.Context, host, port string) (net.Conn, int, string) // test hook
+}
+
+func (r *relay) connLimit() int {
+	if r.maxConns > 0 {
+		return r.maxConns
+	}
+	return maxConns
+}
+
+func (r *relay) idleDur() time.Duration {
+	if r.idleTimeout > 0 {
+		return r.idleTimeout
+	}
+	return idleTimeout
+}
+
+func (r *relay) dialDur() time.Duration {
+	if r.dialTimeout > 0 {
+		return r.dialTimeout
+	}
+	return dialTimeout
+}
+
+func (r *relay) statusDur() time.Duration {
+	if r.statusTimeout > 0 {
+		return r.statusTimeout
+	}
+	return statusTimeout
 }
 
 func main() {
@@ -114,10 +150,37 @@ func main() {
 		}
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/dial", websocket.Server{Handshake: r.handshake, Handler: r.serve})
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	mux.Handle("/dial", r.handler())
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           mux,
+		ReadHeaderTimeout: statusTimeout,
+		IdleTimeout:       statusTimeout,
+	}
 	log.Printf("wsproxy: listening on ws://%s/dial (private targets allowed: %v)", *addr, *allowPrivate)
 	log.Fatal(srv.ListenAndServe())
+}
+
+// handler bounds the HTTP/WebSocket handshake and admission stages before
+// handing upgraded connections to serve.
+func (r *relay) handler() http.Handler {
+	wsSrv := websocket.Server{Handshake: r.handshake, Handler: r.serve}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		limit := r.connLimit() + max(r.connLimit(), 16)
+		if r.inFlight.Add(1) > int32(limit) {
+			r.inFlight.Add(-1)
+			rc := http.NewResponseController(w)
+			_ = rc.SetWriteDeadline(time.Now().Add(r.statusDur()))
+			http.Error(w, "relay: too many connections", http.StatusServiceUnavailable)
+			return
+		}
+		defer r.inFlight.Add(-1)
+		rc := http.NewResponseController(w)
+		dl := time.Now().Add(r.statusDur())
+		_ = rc.SetReadDeadline(dl)
+		_ = rc.SetWriteDeadline(dl)
+		wsSrv.ServeHTTP(w, req)
+	})
 }
 
 func validToken(t string) bool {
@@ -175,42 +238,49 @@ func target(req *http.Request) (string, string, error) {
 }
 
 func (r *relay) serve(ws *websocket.Conn) {
-	// the server closes the underlying connection when serve returns
-	if r.active.Add(1) > maxConns {
+	defer ws.Close()
+	if r.active.Add(1) > int32(r.connLimit()) {
 		r.active.Add(-1)
-		refuse(ws, codeBusy, "relay: too many connections")
+		r.refuse(ws, codeBusy, "relay: too many connections")
 		return
 	}
 	defer r.active.Add(-1)
 	host, port, err := target(ws.Request())
 	if err != nil {
-		refuse(ws, codeForbidden, "relay: "+err.Error())
+		r.refuse(ws, codeForbidden, "relay: "+err.Error())
 		return
 	}
 	ws.MaxPayloadBytes = maxFrame
-	tc, code, reason := r.dial(host, port)
+	ctx := ws.Request().Context()
+	tc, code, reason := r.dialContext(ctx, host, port)
 	if tc == nil {
 		log.Printf("wsproxy: %s:%s: %s", host, port, reason)
-		refuse(ws, code, reason)
+		r.refuse(ws, code, reason)
 		return
 	}
 	defer tc.Close()
-	defer ws.Close()
+	if err := ws.SetWriteDeadline(time.Now().Add(r.statusDur())); err != nil {
+		return
+	}
 	if err := websocket.Message.Send(ws, "ok"); err != nil {
 		return
 	}
 	ws.PayloadType = websocket.BinaryFrame
 	log.Printf("wsproxy: %s:%s via %v", host, port, tc.RemoteAddr())
-	done := make(chan struct{}, 2)
-	go func() { pipe(tc, ws, ws); done <- struct{}{} }()
-	go func() { pipe(ws, tc, tc); done <- struct{}{} }()
-	<-done
+	relaySession(ctx, ws, tc, r.idleDur())
 }
 
 // dial connects to host:port, or says why not (a close code and reason).
 func (r *relay) dial(host, port string) (net.Conn, int, string) {
-	d := net.Dialer{Timeout: dialTimeout, Control: r.control, Resolver: r.resolver}
-	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	return r.dialContext(context.Background(), host, port)
+}
+
+func (r *relay) dialContext(ctx context.Context, host, port string) (net.Conn, int, string) {
+	if r.dialTarget != nil {
+		return r.dialTarget(ctx, host, port)
+	}
+	d := net.Dialer{Timeout: r.dialDur(), Control: r.control, Resolver: r.resolver}
+	ctx, cancel := context.WithTimeout(ctx, r.dialDur())
 	defer cancel()
 	addr := net.JoinHostPort(host, port)
 	tc, err := d.DialContext(ctx, "tcp", addr)
@@ -271,10 +341,25 @@ func dnsReason(err error) string {
 // maxReason is the longest close reason a close frame carries.
 const maxReason = 123
 
+func (r *relay) refuse(ws *websocket.Conn, code int, reason string) {
+	refuseWithTimeout(ws, code, reason, r.statusDur())
+}
+
 // refuse tells the page why no connection was made: a status text
-// frame, then a close frame with code and reason.
+// frame, then a close frame with code and reason, bounded by statusTimeout.
 func refuse(ws *websocket.Conn, code int, reason string) {
-	websocket.Message.Send(ws, fmt.Sprintf("err %d %s", code, reason))
+	refuseWithTimeout(ws, code, reason, statusTimeout)
+}
+
+func refuseWithTimeout(ws *websocket.Conn, code int, reason string, timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = statusTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	_ = ws.SetWriteDeadline(deadline)
+	if err := websocket.Message.Send(ws, fmt.Sprintf("err %d %s", code, reason)); err != nil {
+		return
+	}
 	if len(reason) > maxReason {
 		reason = reason[:maxReason]
 		for !utf8.ValidString(reason) {
@@ -284,24 +369,177 @@ func refuse(ws *websocket.Conn, code int, reason string) {
 	msg := make([]byte, 2, 2+len(reason))
 	binary.BigEndian.PutUint16(msg, uint16(code))
 	ws.PayloadType = websocket.CloseFrame
-	ws.Write(append(msg, reason...))
+	_ = ws.SetWriteDeadline(deadline)
+	_, _ = ws.Write(append(msg, reason...))
 }
 
-// pipe copies src to dst until either ends or src is idle too long.
-func pipe(dst io.Writer, src io.Reader, deadline interface{ SetReadDeadline(time.Time) error }) {
-	buf := make([]byte, 64<<10)
-	for {
-		deadline.SetReadDeadline(time.Now().Add(idleTimeout))
-		n, err := src.Read(buf)
-		if n > 0 {
-			if _, werr := dst.Write(buf[:n]); werr != nil {
+type writeDeadliner interface {
+	SetWriteDeadline(time.Time) error
+}
+
+// relaySession copies bytes both ways between a and b until either direction
+// finishes, errors, stalls past idle, or ctx is canceled. The supervisor closes
+// both connections on timeout, cancellation, or copier exit and waits for both
+// copiers and the supervisor to finish before returning.
+func relaySession(ctx context.Context, a, b net.Conn, idle time.Duration) {
+	if idle <= 0 {
+		idle = idleTimeout
+	}
+	var closeOnce sync.Once
+	closeBoth := func() {
+		closeOnce.Do(func() {
+			_ = a.Close()
+			_ = b.Close()
+		})
+	}
+	defer closeBoth()
+
+	done := make(chan struct{})
+	activity := make(chan struct{}, 1)
+	var supWG sync.WaitGroup
+	supWG.Add(1)
+	go func() {
+		defer supWG.Done()
+		t := time.NewTimer(idle)
+		defer t.Stop()
+		for {
+			select {
+			case <-activity:
+				if !t.Stop() {
+					select {
+					case <-t.C:
+					default:
+					}
+				}
+				t.Reset(idle)
+			case <-t.C:
+				closeBoth()
+				return
+			case <-ctx.Done():
+				closeBoth()
+				return
+			case <-done:
 				return
 			}
 		}
-		if err != nil {
-			return
+	}()
+	touch := func() {
+		select {
+		case activity <- struct{}{}:
+		default:
 		}
 	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		defer closeBoth()
+		pipeBounded(b, a, a, idle, touch)
+	}()
+	go func() {
+		defer wg.Done()
+		defer closeBoth()
+		pipeBounded(a, b, b, idle, touch)
+	}()
+	wg.Wait()
+	close(done)
+	supWG.Wait()
+}
+
+// pipe copies src to dst until either ends or src/dst stalls past idleTimeout.
+func pipe(dst io.Writer, src io.Reader, deadline interface{ SetReadDeadline(time.Time) error }) {
+	pipeBounded(dst, src, deadline, idleTimeout, nil)
+}
+
+// pipeBounded copies src to dst with bounded read and write deadlines.
+// Reading and writing use a bounded two-buffer handoff so an expired source
+// read deadline also interrupts a blocked destination write.
+func pipeBounded(dst io.Writer, src io.Reader, deadline interface{ SetReadDeadline(time.Time) error }, timeout time.Duration, onWrite func()) {
+	if timeout <= 0 {
+		timeout = idleTimeout
+	}
+	wd, hasWD := dst.(writeDeadliner)
+	abortDst := func() {
+		if hasWD {
+			_ = wd.SetWriteDeadline(time.Unix(1, 0))
+		} else if c, ok := dst.(io.Closer); ok {
+			_ = c.Close()
+		}
+	}
+	abortSrc := func() {
+		if deadline != nil {
+			_ = deadline.SetReadDeadline(time.Unix(1, 0))
+		}
+	}
+
+	chunks := make(chan []byte, 1)
+	free := make(chan []byte, 2)
+	free <- make([]byte, 64<<10)
+	free <- make([]byte, 64<<10)
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	stopAll := func() { stopOnce.Do(func() { close(stop) }) }
+
+	var rwg sync.WaitGroup
+	rwg.Add(1)
+	go func() {
+		defer rwg.Done()
+		defer close(chunks)
+		for {
+			var buf []byte
+			select {
+			case buf = <-free:
+			case <-stop:
+				return
+			}
+			if deadline != nil {
+				_ = deadline.SetReadDeadline(time.Now().Add(timeout))
+			}
+			n, err := src.Read(buf)
+			if n > 0 {
+				select {
+				case chunks <- buf[:n]:
+				case <-stop:
+					return
+				}
+			} else {
+				select {
+				case free <- buf[:cap(buf)]:
+				case <-stop:
+					return
+				}
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					abortDst()
+				}
+				return
+			}
+		}
+	}()
+
+	for chunk := range chunks {
+		if hasWD {
+			_ = wd.SetWriteDeadline(time.Now().Add(timeout))
+		}
+		_, werr := dst.Write(chunk)
+		if werr != nil {
+			stopAll()
+			abortSrc()
+			break
+		}
+		if onWrite != nil {
+			onWrite()
+		}
+		select {
+		case free <- chunk[:cap(chunk)]:
+		case <-stop:
+		}
+	}
+	stopAll()
+	abortSrc()
+	rwg.Wait()
 }
 
 // control refuses non-public addresses (unless allowed) at connect time.

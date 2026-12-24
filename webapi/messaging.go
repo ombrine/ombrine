@@ -398,7 +398,10 @@ func (c *Call) postOptions() []*js.Object {
 		if !it.IsNullish() {
 			return c.transferList(v)
 		}
-		return c.transferList(c.Get(o, "transfer"))
+		old := c.enterMember("StructuredSerializeOptions", "transfer")
+		list := c.transferList(c.Get(o, "transfer"))
+		c.member = old
+		return list
 	}
 	if v.IsNull() {
 		return nil

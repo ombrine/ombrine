@@ -129,6 +129,9 @@ func (ws *wasmState) whenResponseBytes(api string, source js.Value, reject func(
 		return js.Undefined, nil
 	})
 	if _, err := rt.Call(ws.then, src.Value(), onResponse.Value(), onReject.Value()); err != nil {
+		if js.IsInterrupted(err) {
+			panic(throwSignal{err: err})
+		}
 		ws.rejectWith(reject, err)
 	}
 }

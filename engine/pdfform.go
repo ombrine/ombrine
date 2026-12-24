@@ -64,8 +64,8 @@ const pdfFormCSS = `
 .fl>button{background:transparent;cursor:pointer;padding:0}
 .fl>button:hover{background:rgba(0,84,255,.13)}
 .fl>.req{box-shadow:inset 0 0 0 1px rgba(220,0,0,.6)}
-#xfa{position:fixed;top:48px;left:0;right:0;z-index:8;background:#fef7e0;color:#3c4043;font-size:13px;padding:8px 16px;box-shadow:0 1px 3px rgba(0,0,0,.4)}
-body.side #xfa{left:260px}
+#xfa{position:fixed;top:48px;inset-inline-start:0;inset-inline-end:0;z-index:8;background:#fef7e0;color:#3c4043;font-size:13px;padding:8px 16px;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+body.side #xfa{inset-inline-start:var(--sbw, 260px)}
 @media print{.fl,#xfa{display:none!important}}
 `
 

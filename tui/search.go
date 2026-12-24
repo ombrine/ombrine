@@ -13,6 +13,7 @@ import (
 type search struct {
 	query   string
 	dir     int
+	active  bool
 	matches []match
 	idx     int // current match (-1: none)
 }
@@ -72,7 +73,7 @@ func (a *app) startSearch(q string, dir int) {
 	if q == "" {
 		return
 	}
-	a.search.query, a.search.dir = q, dir
+	a.search.query, a.search.dir, a.search.active = q, dir, true
 	a.search.find(a.grid)
 	a.search.idx = -1
 	a.nextMatch(dir)
@@ -85,6 +86,10 @@ func (a *app) nextMatch(dir int) {
 	if s.query == "" {
 		a.setStatus(i18n.T("tui.search.none", "no search (/ to search)"), true)
 		return
+	}
+	if !s.active {
+		s.active = true
+		s.find(a.grid)
 	}
 	if dir == 0 {
 		dir = 1

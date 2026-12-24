@@ -203,9 +203,13 @@ func TestHWVideoSettingsSection(t *testing.T) {
 	prof := profile.OpenInMemory()
 	c := &SettingsContext{Profile: prof, Prefs: prof.Prefs(), section: "hwvideo"}
 	html := string(renderHWVideoSettings(c))
-	if !strings.Contains(html, `value="sites" checked`) || !strings.Contains(html, "youtube.com") ||
-		!strings.Contains(html, "meet.google.com") || strings.Contains(html, "Restore the built-in list") {
+	if !strings.Contains(html, `value="sites" checked`) || strings.Contains(html, "youtube.com") ||
+		!strings.Contains(html, "19 built-in sites, 0 you allowed, 0 you blocked.") || !strings.Contains(html, `href="about:settings?page=hwvideo"`) {
 		t.Fatalf("default section: %s", html)
+	}
+	html = string(renderHWVideoSitesPage(c))
+	if !strings.Contains(html, "youtube.com") || !strings.Contains(html, "meet.google.com") || strings.Contains(html, "Restore the built-in list") {
+		t.Fatalf("default sub-page: %s", html)
 	}
 	q := func(kv ...string) map[string][]string {
 		m := map[string][]string{}
@@ -226,7 +230,7 @@ func TestHWVideoSettingsSection(t *testing.T) {
 	if b := HWVideoBuiltins(prof.Prefs()); b[slices.IndexFunc(b, func(x HWVideoBuiltinState) bool { return x.Host == "tiktok.com" })].Active {
 		t.Fatal("built-in site not removed")
 	}
-	if html = string(renderHWVideoSettings(c)); !strings.Contains(html, "Restore the built-in list") {
+	if html = string(renderHWVideoSitesPage(c)); !strings.Contains(html, "Restore the built-in list") {
 		t.Fatal("no restore button")
 	}
 	hwvSettingsAction(c, q("op", "restore"))

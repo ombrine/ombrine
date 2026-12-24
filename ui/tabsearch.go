@@ -35,6 +35,7 @@ func (b *Browser) openTabSearch() {
 		return
 	}
 	b.closeTabOverlays()
+	b.acc.kfocus = ""
 	b.tx.search = &tabSearch{hover: -1}
 	b.tx.cardTab, b.tx.hoverTab = nil, nil
 	b.blinkStart = time.Now()

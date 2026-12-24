@@ -180,6 +180,8 @@ type fontFaceObj struct {
 	obj     *js.Object
 	attrs   map[string]string // attribute values set by script (by attribute name)
 	initErr bool              // constructor arguments invalid: status error, SyntaxError
+	errMsg  string            // message of that SyntaxError, when Blink has a specific one
+	binary  bool              // the source is binary data
 	promise *js.Object
 	resolve func(js.Value)
 	reject  func(js.Value)
@@ -442,23 +444,27 @@ func (w *Window) constructFontFace(c *Call) {
 	}
 	var data []byte
 	hasData := false
+	srcErr := ""
 	src := c.Arg(1)
 	if b, ok := w.bufferSource(src); ok && src.IsObject() {
 		data = append([]byte(nil), b...)
 		hasData = true
 	} else {
-		srcs := css.ParseFontSources(w.toStr(src), base)
+		text := w.toStr(src)
+		srcs := css.ParseFontSources(text, base)
 		if len(srcs) == 0 {
 			bad = true
+			srcErr = "The source provided ('" + text + "') could not be parsed as a value list."
 		}
 		rule.Sources = srcs
 	}
+	binary := hasData
 	if bad {
 		rule.Sources = nil
 		hasData = false
 	}
 	h := fs.host.NewFontFace(rule, data, hasData)
-	fo := &fontFaceObj{h: h, obj: c.This.Object(), attrs: attrs, initErr: bad}
+	fo := &fontFaceObj{h: h, obj: c.This.Object(), attrs: attrs, initErr: bad, errMsg: srcErr, binary: binary}
 	c.This.Object().SetHost(fo)
 	fs.faces[h] = fo
 }
@@ -619,6 +625,12 @@ func (fs *fontSet) faceError(fo *fontFaceObj) js.Value {
 	msg := "A network error occurred."
 	if fo.initErr || fo.h.ErrorName() == "SyntaxError" {
 		name, msg = "SyntaxError", "Could not load the font face: invalid source or data."
+		switch {
+		case fo.errMsg != "":
+			msg = fo.errMsg
+		case fo.binary && !fo.initErr:
+			msg = "Invalid font data in ArrayBuffer."
+		}
 	}
 	return fs.w.ErrorValue(DOMErr(name, msg))
 }

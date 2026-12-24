@@ -367,7 +367,7 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 		if e == nil {
 			e = lookupBlobURL(u.String())
 		}
-		if e == nil || e.key != cfg.creatorOrigin.Key() {
+		if e == nil || !blobClientMatches(e.owner, cfg.creatorBlob) { // network_blob.go (FF-1)
 			return "", nil, fmt.Errorf("blob URL not found")
 		}
 		if cfg.module {
@@ -506,8 +506,8 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 	}
 	org := w.effOrigin()
 	if strings.EqualFold(u.Scheme, "blob") {
-		e := lookupBlobURL(u.String())
-		if e == nil || e.key != org.Key() {
+		e := lookupBlobURLFor(u.String(), w.blobClient()) // network_blob.go (FF-1)
+		if e == nil {
 			return "", "", false, fmt.Errorf("blob URL not found")
 		}
 		return decodeUTF8BOM(e.blob.data), u.String(), false, nil
@@ -656,6 +656,7 @@ func (w *Window) installWorkerScope() {
 		w.installDedicatedGlobal(dws)
 	}
 	w.installWorkerAPIs(wgs)
+	w.constructorsLast()
 }
 
 // installDedicatedGlobal defines DedicatedWorkerGlobalScope's own members.
@@ -703,6 +704,7 @@ func (w *Window) installWorkerAPIs(wgs *Class) {
 	w.safeInstall("trustedTypes", w.installTrustedTypes)           // trustedtypes.go
 	w.safeInstall("webcodecs", w.installWebCodecs)                 // webcodecs*.go
 	w.safeInstall("webrtc encoded transforms", w.installRTCWorker) // rtc_transform.go (dedicated workers)
+	w.installChromiumWorkerAPIs()                                  // chromeapis.go: WebGPU, Typed OM values, WebHID/USB/Serial
 	for _, k := range workerOnlyHidden {
 		w.global.Delete(w.rt, k)
 	}
@@ -769,21 +771,18 @@ func (w *Window) installWorkerNavigator(wgs *Class) {
 	lang := langs[0]
 	w.rt.SetDefaultLocale(lang)
 	str := func(name, v string) { n.Getter(name, func(c *Call) js.Value { return Str(v) }) }
+	prof := netload.UAProfileOf(ua) // netload/uaidentity.go
 	str("userAgent", ua)
-	str("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
+	str("appVersion", prof.AppVersion)
 	str("appName", "Netscape")
 	str("appCodeName", "Mozilla")
 	str("product", "Gecko")
-	str("platform", netload.NavigatorPlatformOf(ua, runtime.GOARCH))
+	str("platform", prof.NavPlatform)
 	str("language", lang)
-	n.Getter("languages", func(c *Call) js.Value {
-		a := w.StrArray(langs)
-		c.Call(w.helper("freeze"), js.Undefined, a)
-		return a
-	})
+	n.Getter("languages", func(c *Call) js.Value { return w.navLanguages(c, langs) }) // plugins.go
 	n.Getter("onLine", func(c *Call) js.Value { return Bool(true) })
 	n.Getter("hardwareConcurrency", func(c *Call) js.Value { return Int(runtime.NumCPU()) })
-	n.Getter("deviceMemory", func(c *Call) js.Value { return Int(8) })
+	n.Getter("deviceMemory", func(c *Call) js.Value { return deviceMemory() }) // plugins.go
 	n.Getter("globalPrivacyControl", func(c *Call) js.Value { return Bool(gpcEnabled(w.host.Loader())) })
 	wk.navObj = w.rt.NewHostObject(n.JS, &struct{ nav bool }{true})
 	wgs.Getter("navigator", func(c *Call) js.Value { return wk.navObj.Value() })

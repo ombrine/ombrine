@@ -33,6 +33,7 @@ type dialogState struct {
 	input    []rune // prompt text
 	caret    int
 	suppress bool
+	focus    string // keyboard-focused control: "input", "check", "cancel", "ok"
 	pressed  string // control under a pressed mouse button
 
 	// Browser dialogs (a11yprefs.go: caret browsing) reuse the dialog:
@@ -146,6 +147,8 @@ func (b *Browser) showDialog(t *tab, d *dialogState) {
 	t.dialog = d
 	b.showUnloadTab(t, d) // beforeunload.go: a background tab comes to the front
 	if b.cur() == t {
+		b.acc.kfocus = ""
+		b.dirtyCh = true
 		b.dirtyPg = true
 		if b.pressBtn == "page" {
 			b.pressBtn = ""
@@ -186,6 +189,33 @@ func (b *Browser) cancelDialog(t *tab) {
 	b.answerDialog(t, engine.DialogResult{Suppress: t.dialog.suppress})
 }
 
+func (d *dialogState) controls() []string {
+	var out []string
+	if d.req.Kind == "prompt" {
+		out = append(out, "input")
+	}
+	if d.req.OfferSuppress {
+		out = append(out, "check")
+	}
+	if d.req.Kind != "alert" {
+		out = append(out, "cancel")
+	}
+	return append(out, "ok")
+}
+
+func (d *dialogState) curFocus() string {
+	cs := d.controls()
+	for _, c := range cs {
+		if c == d.focus {
+			return c
+		}
+	}
+	if d.req.Kind == "prompt" {
+		return "input"
+	}
+	return "ok"
+}
+
 // dialogKey handles a key while t's dialog is shown; false lets browser
 // shortcuts (Ctrl+W, Ctrl+T, Ctrl+L, tab switching) through.
 func (b *Browser) dialogKey(t *tab, e platform.KeyEvent) bool {
@@ -200,12 +230,34 @@ func (b *Browser) dialogKey(t *tab, e platform.KeyEvent) bool {
 	if !e.Down {
 		return !ctrl
 	}
+	f := d.curFocus()
 	switch {
+	case e.Key == "Tab" && !ctrl && !e.Mods.Alt() && !e.Mods.Meta():
+		cs := d.controls()
+		i := indexOf(cs, f)
+		step := 1
+		if e.Mods.Shift() {
+			step = -1
+		}
+		d.focus = cs[(i+step+len(cs))%len(cs)]
 	case e.Key == "Enter":
-		b.acceptDialog(t)
+		if f == "cancel" {
+			b.cancelDialog(t)
+		} else {
+			b.acceptDialog(t)
+		}
 	case e.Key == "Escape":
 		b.cancelDialog(t)
-	case d.req.Kind != "prompt":
+	case (e.Key == " " || e.Code == "Space") && !ctrl && !e.Mods.Alt() && f != "input":
+		switch f {
+		case "check":
+			d.suppress = !d.suppress
+		case "cancel":
+			b.cancelDialog(t)
+		case "ok":
+			b.acceptDialog(t)
+		}
+	case d.req.Kind != "prompt" || f != "input":
 		return false
 	case e.Key == "Backspace":
 		if d.caret > 0 {
@@ -272,11 +324,17 @@ func (b *Browser) dialogMouse(t *tab, e platform.MouseEvent) {
 		hit = "cancel"
 	case !l.check.Empty() && l.check.Contains(pt):
 		hit = "check"
+	case !l.input.Empty() && l.input.Contains(pt):
+		hit = "input"
 	}
 	switch e.Kind {
 	case platform.MouseDown:
 		if e.Button == platform.ButtonLeft {
 			d.pressed = hit
+			if hit == "input" && d.focus != "input" {
+				d.focus = "input"
+				b.dirtyPg = true
+			}
 		}
 	case platform.MouseUp:
 		pressed := d.pressed
@@ -391,9 +449,14 @@ func (b *Browser) paintDialog(t *tab) {
 		p.text(s, x, p.baseline(y, dialogLineH), inner, colTextDim)
 		y += dialogLineH
 	}
+	curF := d.curFocus()
 	if !l.input.Empty() {
 		p.round(l.input, 4, colField)
-		p.strokeRound(l.input.Inset(1, 1, 1, 1), 4, 2, colFocus)
+		if curF == "input" {
+			p.strokeRound(l.input.Inset(1, 1, 1, 1), 4, 2, colFocus)
+		} else {
+			p.strokeRound(l.input.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+		}
 		p.c.Save()
 		p.c.ClipRect(l.input.Inset(4, 2, 4, 2))
 		s := string(d.input)
@@ -402,7 +465,9 @@ func (b *Browser) paintDialog(t *tab) {
 		tx := l.input.Min.X + 8 - off
 		base := p.baseline(l.input.Min.Y, l.input.H())
 		p.text(s, tx, base, 0, colText)
-		p.rect(geom.RectXYWH(tx+cx, l.input.Min.Y+6, 1.2, l.input.H()-12), colText)
+		if curF == "input" {
+			p.rect(geom.RectXYWH(tx+cx, l.input.Min.Y+6, 1.2, l.input.H()-12), colText)
+		}
 		p.c.Restore()
 	}
 	if !l.check.Empty() {
@@ -411,11 +476,14 @@ func (b *Browser) paintDialog(t *tab) {
 		if d.suppress {
 			p.round(box.Inset(3, 3, 3, 3), 1, colFocus)
 		}
+		if curF == "check" {
+			p.strokeRound(box.Inset(-3, -3, -3, -3), 4, 2, colFocus)
+		}
 		for i, s := range l.checkLines {
 			p.text(s, box.Max.X+8, p.baseline(l.check.Min.Y+18*float64(i), 20), l.check.W()-22, colText)
 		}
 	}
-	button := func(r geom.Rect, label string, primary bool) {
+	button := func(r geom.Rect, label string, primary, focused bool) {
 		bg, fg := colField, colFocus
 		if primary {
 			bg, fg = colFocus, colField
@@ -424,13 +492,16 @@ func (b *Browser) paintDialog(t *tab) {
 		if !primary {
 			p.strokeRound(r.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
 		}
+		if focused {
+			paintOuterFocusRing(p, r)
+		}
 		lw := p.measure(label)
 		p.text(label, r.Min.X+(r.W()-lw)/2, p.baseline(r.Min.Y, r.H()), r.W(), fg)
 	}
 	ok, cancel := d.buttonLabels()
-	button(l.ok, ok, true)
+	button(l.ok, ok, true, curF == "ok")
 	if !l.cancel.Empty() {
-		button(l.cancel, cancel, false)
+		button(l.cancel, cancel, false, curF == "cancel")
 	}
 }
 

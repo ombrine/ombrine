@@ -8,6 +8,7 @@ import (
 	"html"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"weak"
 
@@ -16,6 +17,7 @@ import (
 	"browser/dom"
 	"browser/internal/i18n"
 	"browser/netload"
+	"browser/webapi"
 )
 
 // Content blocking (package contentblock): the network part runs in
@@ -600,4 +602,138 @@ func (p *Page) cbProceed(req navRequest, u *url.URL) {
 // server can put the error's text in a malformed Location header).
 func isBlockedByClient(err error) bool {
 	return err != nil && errors.Is(err, netload.ErrBlockedByClient)
+}
+
+// ---------------------------------------------------------------------------
+// Scriptlets (contentblock.Engine.ScriptletsFor -> webapi.Options.Scriptlets)
+
+// cbScriptletLogEntry tracks applied, unsupported-unknown,
+// skipped-executable, and skipped-disallowed scriptlet counts per
+// contentblock.Page ID for the request log panel (about:blocked).
+type cbScriptletLogEntry struct {
+	applied    int
+	unknown    int
+	skipped    int
+	disallowed int
+}
+
+const maxCBScriptletLogPages = 64
+
+var (
+	cbScriptletLogMu sync.Mutex
+	cbScriptletLog   = map[uint64]*cbScriptletLogEntry{}
+)
+
+func cbScriptletEntryLocked(pageID uint64) *cbScriptletLogEntry {
+	if len(cbScriptletLog) >= maxCBScriptletLogPages {
+		for id := range cbScriptletLog {
+			if id+maxCBScriptletLogPages <= pageID {
+				delete(cbScriptletLog, id)
+			}
+		}
+		if len(cbScriptletLog) >= maxCBScriptletLogPages {
+			clear(cbScriptletLog)
+		}
+	}
+	e := cbScriptletLog[pageID]
+	if e == nil {
+		e = &cbScriptletLogEntry{}
+		cbScriptletLog[pageID] = e
+	}
+	return e
+}
+
+func recordCBScriptletStats(pageID uint64, applied, unknown int) {
+	if pageID == 0 || (applied == 0 && unknown == 0) {
+		return
+	}
+	cbScriptletLogMu.Lock()
+	defer cbScriptletLogMu.Unlock()
+	e := cbScriptletEntryLocked(pageID)
+	e.applied += applied
+	e.unknown += unknown
+}
+
+func recordCBScriptletSkipped(pageID uint64) {
+	if pageID == 0 {
+		return
+	}
+	cbScriptletLogMu.Lock()
+	defer cbScriptletLogMu.Unlock()
+	e := cbScriptletEntryLocked(pageID)
+	e.skipped++
+}
+
+func recordCBScriptletDisallowed(pageID uint64) {
+	if pageID == 0 {
+		return
+	}
+	cbScriptletLogMu.Lock()
+	defer cbScriptletLogMu.Unlock()
+	e := cbScriptletEntryLocked(pageID)
+	e.disallowed++
+}
+
+func getCBScriptletStats(pageID uint64) (applied, unknown, skipped, disallowed int) {
+	if pageID == 0 {
+		return 0, 0, 0, 0
+	}
+	cbScriptletLogMu.Lock()
+	defer cbScriptletLogMu.Unlock()
+	if e := cbScriptletLog[pageID]; e != nil {
+		return e.applied, e.unknown, e.skipped, e.disallowed
+	}
+	return 0, 0, 0, 0
+}
+
+// cbScriptlets selects the content-blocker scriptlets for ds. It returns
+// nil whenever JavaScript is disabled for the document, blocking is off
+// or paused for the site, or a $document exception applies ($elemhide,
+// $generichide and $specifichide do not suppress scriptlets, matching uBO).
+// Opaque-scheme frames (about:blank, about:srcdoc, data:, blob:) inherit
+// their nearest ancestor with an http(s) URL, matching cbCosmetic.
+func (ds *docState) cbScriptlets() []webapi.ScriptletCall {
+	if !ds.scripting || ds.cb.page == nil || !ds.cb.page.Enabled() || ds.cb.eng == nil {
+		return nil
+	}
+	if svc := ds.p.contentBlocker(); svc != nil {
+		if paused, _ := svc.Paused(); paused {
+			return nil
+		}
+	}
+	if ds.cb.page.Flags().Document || ds.cb.flags.Document {
+		return nil
+	}
+	u, anc := ds.url, ds.parent
+	for cbOpaqueScheme(u) && anc != nil {
+		u, anc = anc.url, anc.parent
+	}
+	if cbOpaqueScheme(u) {
+		return nil
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+	default:
+		return nil
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" {
+		return nil
+	}
+	raw := ds.cb.eng.ScriptletsFor(host)
+	if len(raw) == 0 {
+		return nil
+	}
+	if len(raw) > webapi.MaxScriptlets {
+		raw = raw[:webapi.MaxScriptlets]
+	}
+	out := make([]webapi.ScriptletCall, len(raw))
+	for i, s := range raw {
+		out[i] = webapi.ScriptletCall{
+			Name:    s.Name,
+			Args:    s.Args,
+			Trusted: s.Trusted,
+		}
+	}
+	return out
 }

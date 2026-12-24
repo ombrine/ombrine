@@ -422,8 +422,10 @@ func TestCanvasMemoryBudget(t *testing.T) {
 	}
 	// Freeing the first canvas' bitmap makes room for the second.
 	e.Expect(`a.width = 0; b.width = 100; bctx.fillRect(0, 0, 10, 10); bctx.getImageData(1, 1, 1, 1).data[3]`, "255")
-	e.Expect(cvErr(`createImageBitmap(new ImageData(200, 100))`), "none")
-	e.Run(`var why; createImageBitmap(new ImageData(200, 100)).catch(err => why = err.name)`)
+	// Over-budget createImageBitmap rejects asynchronously with InvalidStateError
+	// (b is 100x100 = 10,000 px, so cloning it would exceed the 15,000 px budget).
+	e.Expect(cvErr(`createImageBitmap(b)`), "none")
+	e.Run(`var why; createImageBitmap(b).catch(err => why = err.name)`)
 	e.RunTasks()
 	e.Expect(`why`, "InvalidStateError")
 }

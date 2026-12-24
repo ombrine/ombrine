@@ -38,6 +38,11 @@ type ManagerConfig struct {
 	ProfileDirs []string
 	// Fetch downloads catalog files; nil disables downloads.
 	Fetch Fetcher
+	// FetchOnDemand holds downloads until AllowDownloads (the browser
+	// calls it when someone first focuses a checked field): a language
+	// without a local dictionary waits in LangWaiting instead of being
+	// downloaded when it is configured.
+	FetchOnDemand bool
 	// Logf reports errors (optional).
 	Logf func(format string, args ...any)
 }
@@ -51,7 +56,11 @@ const (
 	LangLoading                      // parsing
 	LangReady
 	LangFailed
+	LangWaiting // not installed; downloaded once AllowDownloads is called (FetchOnDemand)
 )
+
+// errWaiting is files' answer for a download held by FetchOnDemand.
+var errWaiting = errors.New("dictionary download waits for the first text field")
 
 func (s LangState) String() string {
 	switch s {
@@ -63,6 +72,8 @@ func (s LangState) String() string {
 		return "loading"
 	case LangReady:
 		return "ready"
+	case LangWaiting:
+		return "waiting"
 	}
 	return "failed"
 }
@@ -105,6 +116,7 @@ type Manager struct {
 
 	gen   atomic.Uint64
 	saveM sync.Mutex
+	dlOK  atomic.Bool // AllowDownloads was called (FetchOnDemand); written under mu
 }
 
 // NewManager creates a manager; call Configure to choose languages.
@@ -316,15 +328,68 @@ func (m *Manager) setState(l string, s LangState, src, err string) {
 	m.notify()
 }
 
+// AllowDownloads lets a FetchOnDemand manager download the dictionaries
+// it lacks, now and from then on, and returns the languages that were
+// waiting for it (their downloads start in the background; none: nothing
+// to download, or downloads were allowed already).
+func (m *Manager) AllowDownloads() []LangStatus {
+	m.mu.Lock()
+	if m.closed || m.dlOK.Load() || m.cfg.Fetch == nil {
+		m.dlOK.Store(true)
+		m.mu.Unlock()
+		return nil
+	}
+	m.dlOK.Store(true)
+	var waiting []LangStatus
+	var start []string
+	for _, l := range m.langs {
+		st := m.status[l]
+		if !m.enabled || st == nil || st.State != LangWaiting {
+			continue
+		}
+		waiting = append(waiting, *st)
+		if id := m.idFor(l); !m.loading[id] && m.dicts[id] == nil {
+			m.loading[id] = true
+			start = append(start, l)
+		}
+	}
+	m.mu.Unlock()
+	for _, l := range start {
+		go m.load(l)
+	}
+	return waiting
+}
+
 // load finds or downloads and parses the dictionary for l.
 func (m *Manager) load(l string) {
 	id := m.idFor(l)
+	released := false // the waiting path cleared loading itself
 	defer func() {
-		m.mu.Lock()
-		delete(m.loading, id)
-		m.mu.Unlock()
+		if !released {
+			m.mu.Lock()
+			delete(m.loading, id)
+			m.mu.Unlock()
+		}
 	}()
 	aff, dic, src, err := m.files(l)
+	if errors.Is(err, errWaiting) {
+		// under mu with dlOK: an AllowDownloads that comes before this
+		// is seen here; one that comes after finds l no longer loading
+		// and starts it again
+		m.mu.Lock()
+		if !m.dlOK.Load() {
+			delete(m.loading, id)
+			released = true
+			if st := m.status[l]; st != nil {
+				st.State, st.Err, st.Source = LangWaiting, "", ""
+			}
+			m.mu.Unlock()
+			m.notify()
+			return
+		}
+		m.mu.Unlock()
+		aff, dic, src, err = m.files(l)
+	}
 	if err != nil {
 		m.logf("spell: %s: %v", l, err)
 		m.setState(l, LangFailed, src, err.Error())
@@ -400,6 +465,9 @@ func (m *Manager) files(l string) (aff, dic []byte, src string, err error) {
 	// 3. download
 	if m.cfg.Fetch == nil {
 		return nil, nil, "", errors.New("dictionary not installed and downloads are off")
+	}
+	if m.cfg.FetchOnDemand && !m.dlOK.Load() {
+		return nil, nil, "", errWaiting
 	}
 	m.setState(l, LangDownloading, "download", "")
 	aff, err = m.fetch(e.Aff)

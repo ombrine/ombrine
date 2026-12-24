@@ -73,7 +73,7 @@ func (w *Window) scriptFetcher(u *url.URL, module bool, cors CORSSetting) func(c
 // scriptFetcherCSP is scriptFetcher with the CSP request (directive,
 // nonce, parser metadata) its redirect hops are checked with.
 func (w *Window) scriptFetcherCSP(u *url.URL, module bool, cors CORSSetting, base csp.Request) func(ctx context.Context) (*scriptFetch, error) {
-	sc := scriptFetchCtx{ld: w.host.Loader(), org: w.effOrigin(), initiator: w.docURL(), top: w.topDocURL(), space: w.addrSpace(),
+	sc := scriptFetchCtx{ld: w.host.Loader(), org: w.effOrigin(), blob: w.blobClient(), initiator: w.docURL(), top: w.topDocURL(), space: w.addrSpace(),
 		allow: w.opts.ScriptURLAllowed, crossSite: w.crossSiteAncestor(),
 		coep: w.opts.EmbedderPolicy, coiReport: w.coiReporter()} // coi.go
 	if u != nil { // the script element's referrer policy, inherited by imports (referrer.go)
@@ -98,6 +98,7 @@ func (w *Window) scriptFetcherCSP(u *url.URL, module bool, cors CORSSetting, bas
 type scriptFetchCtx struct {
 	ld             *netload.Loader
 	org            origin.Origin
+	blob           blobClient // the global's storage identity (blob: URLs, network_blob.go)
 	initiator, top *url.URL
 	space          netload.AddressSpace
 	allow          func(*url.URL) bool // Options.ScriptURLAllowed
@@ -147,8 +148,8 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 		return nil, fmt.Errorf("no loader")
 	}
 	if strings.EqualFold(u.Scheme, "blob") {
-		e := lookupBlobURL(u.String())
-		if e == nil || e.key != org.Key() {
+		e := lookupBlobURLFor(u.String(), sc.blob)
+		if e == nil {
 			return nil, fmt.Errorf("blob URL not found")
 		}
 		if module {

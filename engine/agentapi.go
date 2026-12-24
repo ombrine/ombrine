@@ -160,7 +160,7 @@ func agentContext(p *Page) context.Context {
 	// (the page is a weak reference: see withCSPDoc)
 	ctx := context.WithValue(context.Background(), agentCtxKey{}, weak.Make(p))
 	ctx = p.authContext(ctx) // httpauth.go
-	return p.uaContext(ctx)  // viewport.go: desktop site
+	return p.uaContext(ctx)  // uaidentity.go: browser identity, desktop site
 }
 
 // PageFromContext returns the page whose document (or navigation)

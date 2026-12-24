@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"testing"
+	"time"
 
 	"browser/platform"
 )
@@ -22,7 +23,10 @@ addEventListener("wheel", function (e) {
 ["mousemove", "mousedown"].forEach(function (t) {
   document.addEventListener(t, function (e) { ev.push(t + "@" + e.clientX + "," + e.clientY); });
 });</script>`})
-	tp := newWebPage(t)
+	// (no smooth scrolling: this test is about coalescing; a wheel the
+	// loop scrolls for itself while a compositor smooth scroll runs cuts
+	// that animation short, which made the final offset depend on timing)
+	tp := newWebPage(t, func(c *Config) { c.NoSmoothScroll = true })
 	tp.load(s.URL + "/p")
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
@@ -52,12 +56,22 @@ addEventListener("wheel", function (e) {
 		t.Errorf("%d input tasks queued; want consecutive wheel events coalesced", queued)
 	}
 	tp.idle()
+	// the scroll may still be landing (compositor and loop scrolls are
+	// applied asynchronously): wait for it, then read the log
+	wantY := 100 + 10 + 3*int(lineScroll) + 7 + 40 + 30
+	deadline := time.Now().Add(testTimeout)
+	for y := 0; time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		tp.do(func(d *Doc) { _, sy := d.Scroll(); y = int(sy) })
+		if y == wantY {
+			break
+		}
+	}
 	tp.Eval(`console.log("ev=" + ev.join(" ") + " y=" + scrollY)`)
 	tp.waitFor("event log", func(*Doc) bool { return len(tp.logs.get("log ev=")) > 0 })
 	got := tp.logs.get("log ev=")[0]
 	want := "wheel:0,100:0@109,100 wheel:7,10:0:alt@121,100 wheel:0,3:1@123,100 wheel:0,7:0@124,100 " +
 		"mousemove@130,110 wheel:0,40:0@131,110 mousedown@131,110 wheel:0,30:0@131,110 y=" +
-		itoa(100+10+3*int(lineScroll)+7+40+30)
+		itoa(wantY)
 	if got != want {
 		t.Errorf("events\n got %s\nwant %s", got, want)
 	}

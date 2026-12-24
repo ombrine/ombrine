@@ -82,7 +82,7 @@ func main() {
 	fakeVideo := flag.String("use-file-for-fake-video-capture", "", "the synthetic camera plays this .y4m (4:2:0) file (implies -use-fake-device-for-media-stream)")
 	fakeAudio := flag.String("use-file-for-fake-audio-capture", "", "the synthetic microphone plays this .wav file (implies -use-fake-device-for-media-stream)")
 	noFirstRun := flag.Bool("no-first-run", false, "do not open the welcome page on a new profile's first run and keep the plain default settings instead of the Strict posture (scripted GUI sessions; -headless, -dump and -mcp always keep the plain defaults)")
-	autoplayPolicy := flag.String("autoplay-policy", "", "\"no-user-gesture-required\" lets media and AudioContext start without a user gesture (test harnesses)")
+	autoplayPolicy := flag.String("autoplay-policy", "", "\"no-user-gesture-required\" lets media and AudioContext start without a user gesture (test harnesses); \"user-gesture-required\" applies Chromium's policy instead of the Autoplay setting")
 	extraCA := flag.String("extra-ca", "", "PEM file of extra certificate authorities to trust for this run (home lab, intranet, test servers), added to the system roots")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: %s [flags] [URL or file]\n", brand.Program)
@@ -115,7 +115,14 @@ func main() {
 		os.Exit(2)
 	}
 	switch *autoplayPolicy {
-	case "", "user-gesture-required", "document-user-activation-required":
+	case "":
+		if !gui && !*textMode || *mcpMode {
+			// headless output and -mcp keep Chromium's autoplay policy, not
+			// the profile's Autoplay setting (engine/autoplay.go)
+			engine.ForceAutoplayMode(engine.AutoplayStandard)
+		}
+	case "user-gesture-required", "document-user-activation-required":
+		engine.ForceAutoplayMode(engine.AutoplayStandard)
 	case "no-user-gesture-required":
 		engine.SetAutoplayWithoutGesture(true)
 	default:
@@ -421,6 +428,24 @@ func alwaysPrivate(dir string) bool {
 // forcedDark is the -dark flag for headless mode.
 var forcedDark bool
 
+// headlessPrefersDark resolves prefers-color-scheme: dark for headless,
+// -dump and -mcp runs. An explicit Theme preference in prof (-profile DIR)
+// takes precedence just as in the interactive UI; otherwise
+// $BROWSER_COLOR_SCHEME=dark|light overrides the headless default (light,
+// without querying the OS desktop portal so captures stay reproducible).
+func headlessPrefersDark(prof *profile.Profile) bool {
+	if prof != nil {
+		switch prof.Prefs().Get().Theme {
+		case profile.ThemeDark:
+			return true
+		case profile.ThemeLight:
+			return false
+		}
+	}
+	cs, _ := platform.EnvColorScheme()
+	return cs == platform.ColorSchemeDark
+}
+
 // runHeadlessProfile is runHeadless with -profile DIR open for the run
 // ("": a temporary in-memory profile; profilerun.go).
 func runHeadlessProfile(dir, target string, w, h int, dpr float64, out string, wait, timeout time.Duration, full, dumpDOM, scripting, quiet bool, search string) int {
@@ -445,6 +470,7 @@ func runHeadless(prof *profile.Profile, target string, w, h int, dpr float64, ou
 	cfg := engine.Config{
 		Width: int(float64(w) * dpr), Height: int(float64(h) * dpr), DPR: dpr,
 		Loader: loader, Profile: prof, ScriptingEnabled: scripting, ForcedDark: forcedDark,
+		PrefersDark: headlessPrefersDark(prof), NoScrollbars: true,
 		OnConsole: func(level, msg string) {
 			if !quiet {
 				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, engine.TerminalSafe(msg))
@@ -504,7 +530,7 @@ func runHeadless(prof *profile.Profile, target string, w, h int, dpr float64, ou
 	}
 	if out != "" {
 		var err error
-		img, err := snapshotBounded(p, full, 10*time.Second)
+		img, err := snapshotBounded(p, full, 20*time.Second)
 		if err != nil {
 			warn("screenshot failed:", err)
 			return 1

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"browser/internal/gctune"
 	"browser/profile"
 	"browser/ui"
 )
@@ -66,9 +67,15 @@ func closeRunProfile(p *profile.Profile) {
 	}
 }
 
-// profileCloseWait bounds how long a signal waits for the profile to be
-// flushed before the process exits anyway.
-const profileCloseWait = 10 * time.Second
+// windowCloseWait bounds how long a signal waits for the windows to
+// close (above ui's shared page-close deadline, so that ui.Run normally
+// finishes and writes the session); profileCloseWait bounds how long it
+// then waits for the profile to be flushed before the process exits
+// anyway (generous: saving is what the wait is for, on slow disks too).
+const (
+	windowCloseWait  = 6 * time.Second
+	profileCloseWait = 10 * time.Second
+)
 
 // closeOnSignal makes SIGINT, SIGTERM and SIGHUP (quitSignals) flush and
 // close prof, then exit with 128+N, instead of killing the process with
@@ -91,6 +98,7 @@ func closeOnSignal(prof *profile.Profile) (stop func()) {
 		case <-done:
 			return
 		}
+		gctune.BeginShutdown()
 		closed := make(chan struct{})
 		go func() {
 			closeRunProfile(prof)
@@ -116,7 +124,7 @@ func closeOnSignal(prof *profile.Profile) (stop func()) {
 // visibilitychange and unload, the session is written) and ui.Run
 // returns; main then closes the profile and exits with 128+N (stop
 // returns the signal). If the windows are not closed within
-// profileCloseWait, or on a second signal, the profile is closed here
+// windowCloseWait, or on a second signal, the profile is closed here
 // and the process exits.
 func quitOnSignal(prof *profile.Profile) (stop func() os.Signal) {
 	if len(quitSignals) == 0 {
@@ -133,6 +141,7 @@ func quitOnSignal(prof *profile.Profile) (stop func() os.Signal) {
 		case <-done:
 			return
 		}
+		gctune.BeginShutdown()
 		got.Store(s)
 		if quitAll() {
 			select {
@@ -140,7 +149,7 @@ func quitOnSignal(prof *profile.Profile) (stop func() os.Signal) {
 				return // main closes the profile and exits
 			case <-sig:
 				warn("second signal: exiting without waiting for the windows to close")
-			case <-time.After(profileCloseWait):
+			case <-time.After(windowCloseWait):
 				warn("the windows did not close in time; saving the profile and exiting")
 			}
 		}

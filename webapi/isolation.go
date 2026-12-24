@@ -1,6 +1,8 @@
 package webapi
 
 import (
+	"fmt"
+
 	"browser/internal/sharedmem"
 	"browser/js"
 )
@@ -86,9 +88,9 @@ func (w *Window) serializeSAB(o *js.Object, b *sharedmem.Buffer, forStorage bool
 }
 
 // deserializeSAB recreates a SharedArrayBuffer over the same block in this
-// realm; another agent cluster gets a DataCloneError (messageerror).
+// realm; another agent cluster or a non-isolated realm gets DataCloneError.
 func (w *Window) deserializeSAB(sc *sabClone) (*js.Object, error) {
-	if sc == nil || sc.b == nil || sc.cluster != w.agentClusterKey() {
+	if sc == nil || sc.b == nil || !w.sabTransferAllowed() || sc.cluster != w.agentClusterKey() {
 		return nil, errDeserialize
 	}
 	if sc.fixed >= 0 {
@@ -99,9 +101,15 @@ func (w *Window) deserializeSAB(sc *sabClone) (*js.Object, error) {
 }
 
 // agentClusterKey is the realm's agent cluster: the site of its origin in
-// its storage namespace (no origin-keyed agent clusters, as
-// originAgentCluster reports), shared by a window and its dedicated
-// workers.
+// its storage namespace and cross-origin isolation state (with each Service
+// Worker in its own cluster), shared by a window and its dedicated workers.
 func (w *Window) agentClusterKey() string {
-	return w.opts.StorageNamespace + "\x00" + siteKey(w.effOrigin())
+	if w.wk != nil && w.wk.sw != nil {
+		return fmt.Sprintf("sw:%p", w.wk.sw)
+	}
+	iso := "0"
+	if w.CrossOriginIsolated() {
+		iso = "1"
+	}
+	return w.opts.StorageNamespace + "\x00" + siteKey(w.effOrigin()) + "\x00" + iso
 }
