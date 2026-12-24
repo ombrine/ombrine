@@ -6,6 +6,7 @@
   "i18n_names.list_builtin": {"en": "Built-in starter list", "fr": "Liste de départ intégrée"},
   "i18n_names.list_user": {"en": "My filters", "fr": "Mes filtres"},
   "i18n_names.list_peterlowe": {"en": "Peter Lowe's ad and tracking server list", "fr": "Liste des serveurs publicitaires et de pistage de Peter Lowe"},
+  "i18n_names.list_ublock_quick_fixes": {"en": "uBlock filters – Quick fixes", "fr": "Filtres uBlock – Correctifs rapides"},
   "i18n_names.list_ublock_privacy": {"en": "uBlock filters – Privacy", "fr": "Filtres uBlock – Vie privée"},
   "i18n_names.list_easylist_cookie": {"en": "EasyList Cookie (hides cookie banners)", "fr": "EasyList Cookie (masque les bandeaux de cookies)"},
   "i18n_names.list_ublock_cookies": {"en": "uBlock filters – Annoyances: cookie notices", "fr": "Filtres uBlock – Nuisances : avis de cookies"},

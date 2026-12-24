@@ -1,0 +1,20 @@
+{
+  "settings.subpage.back": {"en": "Back to {section}", "ja": "{section} に戻る"},
+  "settings.site_data.see_all": {"en": "See all site data", "ja": "すべてのサイトデータを表示"},
+  "settings.site_data.summary": {"en": "{sites, plural, one {# site stores data} other {# sites store data}}, using {size}.", "ja": "{sites, plural, other {# 個のサイト}}がデータを保存しており、{size} を使用しています。"},
+  "settings.site_data.page_title": {"en": "All site data", "ja": "すべてのサイトデータ"},
+  "settings.site_data.search": {"en": "Search sites", "ja": "サイトを検索"},
+  "settings.site_data.sort": {"en": "Sort by", "ja": "並べ替え"},
+  "settings.site_data.sort_name": {"en": "Site name", "ja": "サイト名"},
+  "settings.site_data.sort_size": {"en": "Size (largest first)", "ja": "サイズ（大きい順）"},
+  "settings.site_data.matches": {"en": "{n, plural, one {# site matches} other {# sites match}} “{q}”.", "ja": "「{q}」に一致するサイトは {n, plural, other {# 個}}です。"},
+  "settings.site_data.no_match": {"en": "No site matches “{q}”.", "ja": "「{q}」に一致するサイトはありません。"},
+  "settings.site_data.col_data": {"en": "Cookies and storage", "ja": "Cookie とストレージ"},
+  "settings.site_data.col_size": {"en": "Size", "ja": "サイズ"},
+  "settings.site_data.col_actions": {"en": "Actions", "ja": "操作"},
+  "settings.site_data.show_more": {"en": "Show more", "ja": "さらに表示"},
+  "settings.site_data.refine": {"en": "Search to find a site.", "ja": "サイトを見つけるには検索してください。"},
+  "settings.hwvideo.manage": {"en": "Manage sites", "ja": "サイトを管理"},
+  "settings.hwvideo.summary": {"en": "{builtin, plural, one {# built-in site} other {# built-in sites}}, {allowed, plural, one {# you allowed} other {# you allowed}}, {blocked, plural, one {# you blocked} other {# you blocked}}.", "ja": "内蔵サイト {builtin, plural, other {# 件}}、許可したサイト {allowed, plural, other {# 件}}、ブロックしたサイト {blocked, plural, other {# 件}}。"},
+  "settings.hwvideo.page_title": {"en": "Hardware video sites", "ja": "ハードウェア動画のサイト"}
+}

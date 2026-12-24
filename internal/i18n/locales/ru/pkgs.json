@@ -6,6 +6,7 @@
   "i18n_names.list_builtin": {"en": "Built-in starter list", "ru": "Встроенный базовый список"},
   "i18n_names.list_user": {"en": "My filters", "ru": "Мои фильтры"},
   "i18n_names.list_peterlowe": {"en": "Peter Lowe's ad and tracking server list", "ru": "Список серверов рекламы и отслеживания Питера Лоу"},
+  "i18n_names.list_ublock_quick_fixes": {"en": "uBlock filters – Quick fixes", "ru": "Фильтры uBlock – Быстрые исправления"},
   "i18n_names.list_ublock_privacy": {"en": "uBlock filters – Privacy", "ru": "Фильтры uBlock – Приватность"},
   "i18n_names.list_easylist_cookie": {"en": "EasyList Cookie (hides cookie banners)", "ru": "EasyList Cookie (скрывает баннеры о файлах cookie)"},
   "i18n_names.list_ublock_cookies": {"en": "uBlock filters – Annoyances: cookie notices", "ru": "Фильтры uBlock – Назойливые элементы: уведомления о файлах cookie"},

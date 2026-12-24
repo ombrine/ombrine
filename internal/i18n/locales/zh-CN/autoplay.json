@@ -1,0 +1,22 @@
+{
+  "autoplay.allow": {"en": "Allow audio and video", "zh-CN": "允许音频和视频"},
+  "autoplay.standard": {"en": "Limit sound until you interact with the page", "zh-CN": "限制声音，直至您与页面交互"},
+  "autoplay.block_audio": {"en": "Block audio", "zh-CN": "阻止音频"},
+  "autoplay.block_all": {"en": "Block audio and video", "zh-CN": "阻止音频和视频"},
+  "autoplay.label": {"en": "Autoplay", "zh-CN": "自动播放"},
+  "autoplay.hint_default": {"en": "Default: {mode}", "zh-CN": "默认：{mode}"},
+  "autoplay.no_site": {"en": "This page has no site to set autoplay for", "zh-CN": "此页面没有可设置自动播放的网站"},
+  "autoplay.popup_head": {"en": "Autoplay on {site}", "zh-CN": "{site} 的自动播放"},
+  "autoplay.use_default": {"en": "Use the default ({mode})", "zh-CN": "使用默认设置（{mode}）"},
+  "autoplay.popup_note": {"en": "The page reloads.", "zh-CN": "页面将重新加载。"},
+  "autoplay.more": {"en": "Set the default and see all sites", "zh-CN": "设置默认选项并查看所有网站"},
+  "settings.section.autoplay": {"en": "Autoplay", "zh-CN": "自动播放"},
+  "settings.autoplay.keywords": {"en": "autoplay video sound play automatically", "zh-CN": "自动播放 视频 声音 音频 自动 播放"},
+  "settings.autoplay.desc": {"en": "Choose whether sites may play video and sound by themselves. When autoplay is blocked, a video shows its first image with a play button: click it to play. Video calls keep working on sites that may use your camera or microphone. Changes apply when a page loads or reloads.", "zh-CN": "选择网站是否可以自行播放视频和声音。阻止自动播放时，视频会显示第一帧画面和播放按钮：点击即可播放。在获准使用您的摄像头或麦克风的网站上，视频通话仍可正常进行。更改将在页面加载或重新加载时生效。"},
+  "settings.autoplay.modes_note": {"en": "Limit sound: muted videos may play, sound only after you click or type on the page (most browsers' default). Block audio: muted videos may play, sound only when you start it. Block audio and video: nothing plays until you start it.", "zh-CN": "限制声音：静音视频可以播放，仅在您点击页面或在页面中输入内容后才会播放声音（大多数浏览器的默认设置）。阻止音频：静音视频可以播放，仅在您手动开始播放时才会播放声音。阻止音频和视频：在您手动开始播放前，不会播放任何内容。"},
+  "settings.autoplay.sites": {"en": "Sites with their own setting", "zh-CN": "具有独立设置的网站"},
+  "settings.autoplay.none": {"en": "No site has its own autoplay setting. Choose one with the site information button (left of the address) or here.", "zh-CN": "尚无具有独立自动播放设置的网站。您可以通过网站信息按钮（地址栏左侧）或在此处进行设置。"},
+  "settings.autoplay.reset_label": {"en": "Reset the autoplay setting of {site}", "zh-CN": "重置 {site} 的自动播放设置"},
+  "settings.autoplay.add_label": {"en": "Add a site", "zh-CN": "添加网站"},
+  "settings.autoplay.reset": {"en": "Reset the autoplay setting of {site}.", "zh-CN": "已重置 {site} 的自动播放设置。"}
+}

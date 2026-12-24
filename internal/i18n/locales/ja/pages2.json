@@ -13,6 +13,7 @@
   "pdfview.thumbnails": {"en": "Thumbnails", "ja": "サムネイル"},
   "pdfview.outline": {"en": "Document outline", "ja": "ドキュメントのアウトライン"},
   "pdfview.sidebar": {"en": "Sidebar", "ja": "サイドバー"},
+  "pdfview.resize_sidebar": {"en": "Resize sidebar", "ja": "サイドバーのサイズを変更"},
   "pdfview.page_n": {"en": "Page {n}", "ja": "ページ {n}"},
   "pdfview.untitled": {"en": "(untitled)", "ja": "（無題）"},
   "pdfview.password_prompt": {"en": "This document is password protected. Please enter a password.", "ja": "このドキュメントはパスワードで保護されています。パスワードを入力してください。"},
@@ -34,5 +35,9 @@
   "credits.intro": {"en": "Licenses and notices of the open source code and data included in {brand}.", "ja": "{brand} に含まれるオープンソースのコードおよびデータのライセンスと通知です。"},
   "credits.about_build": {"en": "About this build", "ja": "このビルドについて"},
   "credits.contents": {"en": "Contents", "ja": "目次"},
-  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "ja": "このページには次のエラーが含まれています："}
+  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "ja": "このページには次のエラーが含まれています："},
+  "aboutombrine.title": {"en": "Ombrine", "ja": "Ombrine"},
+  "aboutombrine.art_alt": {"en": "Ombrine fish swimming in an ink disc", "ja": "インクの円盤の中を泳ぐ魚（Ombrine）"},
+  "aboutombrine.card": {"en": "Ombrine (Argyrosomus regius). Up to 2 m long. Drums to find its friends. This browser is smaller, quieter, and sends no drumming to anyone.", "ja": "Ombrine (Argyrosomus regius)。体長は最大 2 m。仲間を探すために太鼓のように鳴きます。このブラウザはもっと小さく、静かで、誰にも鳴き声を送ることはありません。"},
+  "aboutombrine.croak": {"en": "Croak", "ja": "鳴き声"}
 }

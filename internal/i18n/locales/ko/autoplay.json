@@ -1,0 +1,22 @@
+{
+  "autoplay.allow": {"en": "Allow audio and video", "ko": "오디오 및 동영상 허용"},
+  "autoplay.standard": {"en": "Limit sound until you interact with the page", "ko": "페이지와 상호작용할 때까지 소리 제한"},
+  "autoplay.block_audio": {"en": "Block audio", "ko": "오디오 차단"},
+  "autoplay.block_all": {"en": "Block audio and video", "ko": "오디오 및 동영상 차단"},
+  "autoplay.label": {"en": "Autoplay", "ko": "자동 재생"},
+  "autoplay.hint_default": {"en": "Default: {mode}", "ko": "기본값: {mode}"},
+  "autoplay.no_site": {"en": "This page has no site to set autoplay for", "ko": "이 페이지에는 자동 재생을 설정할 사이트가 없습니다"},
+  "autoplay.popup_head": {"en": "Autoplay on {site}", "ko": "{site}의 자동 재생"},
+  "autoplay.use_default": {"en": "Use the default ({mode})", "ko": "기본값 사용({mode})"},
+  "autoplay.popup_note": {"en": "The page reloads.", "ko": "페이지가 새로고침됩니다."},
+  "autoplay.more": {"en": "Set the default and see all sites", "ko": "기본값 설정 및 모든 사이트 보기"},
+  "settings.section.autoplay": {"en": "Autoplay", "ko": "자동 재생"},
+  "settings.autoplay.keywords": {"en": "autoplay video sound play automatically", "ko": "자동 재생 자동재생 동영상 비디오 소리 오디오 재생 자동으로"},
+  "settings.autoplay.desc": {"en": "Choose whether sites may play video and sound by themselves. When autoplay is blocked, a video shows its first image with a play button: click it to play. Video calls keep working on sites that may use your camera or microphone. Changes apply when a page loads or reloads.", "ko": "사이트에서 동영상과 소리를 자동으로 재생할 수 있는지 선택하세요. 자동 재생이 차단되면 동영상에 첫 화면과 재생 버튼이 표시됩니다. 클릭하여 재생하세요. 카메라 또는 마이크 사용이 허용된 사이트에서는 영상 통화가 계속 작동합니다. 변경 사항은 페이지를 로드하거나 새로고침할 때 적용됩니다."},
+  "settings.autoplay.modes_note": {"en": "Limit sound: muted videos may play, sound only after you click or type on the page (most browsers' default). Block audio: muted videos may play, sound only when you start it. Block audio and video: nothing plays until you start it.", "ko": "소리 제한: 음소거된 동영상은 재생할 수 있으며, 소리는 페이지에서 클릭하거나 입력한 후에만 재생됩니다(대부분 브라우저의 기본값). 오디오 차단: 음소거된 동영상은 재생할 수 있으며, 소리는 직접 재생을 시작할 때만 재생됩니다. 오디오 및 동영상 차단: 직접 재생을 시작하기 전에는 아무것도 재생되지 않습니다."},
+  "settings.autoplay.sites": {"en": "Sites with their own setting", "ko": "개별 설정이 있는 사이트"},
+  "settings.autoplay.none": {"en": "No site has its own autoplay setting. Choose one with the site information button (left of the address) or here.", "ko": "개별 자동 재생 설정이 있는 사이트가 없습니다. 주소 왼쪽의 사이트 정보 버튼이나 여기에서 선택하세요."},
+  "settings.autoplay.reset_label": {"en": "Reset the autoplay setting of {site}", "ko": "{site}의 자동 재생 설정 초기화"},
+  "settings.autoplay.add_label": {"en": "Add a site", "ko": "사이트 추가"},
+  "settings.autoplay.reset": {"en": "Reset the autoplay setting of {site}.", "ko": "{site}의 자동 재생 설정을 초기화했습니다."}
+}

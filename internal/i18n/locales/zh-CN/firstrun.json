@@ -1,0 +1,9 @@
+{
+  "welcomepage.dl_lists": {"en": "Downloads ad, tracker, phishing and malware lists from {hosts}, and refreshes them when they ask.", "zh-CN": "从 {hosts} 下载广告、跟踪器、网络钓鱼和恶意软件列表，并在列表要求时刷新。"},
+  "welcomepage.dl_dns": {"en": "Uses secure DNS through {provider}.", "zh-CN": "通过 {provider} 使用安全 DNS。"},
+  "welcomepage.dl_threats": {"en": "Downloads phishing and malware lists from {hosts}, and refreshes them when they ask.", "zh-CN": "从 {hosts} 下载网络钓鱼和恶意软件列表，并在列表要求时刷新。"},
+  "welcomepage.net_wait": {"en": "Nothing has been downloaded yet: the lists are downloaded once you choose a starting point, press Start browsing or open a site.", "zh-CN": "目前尚未下载任何内容：在您选择初始方案、点击“开始浏览”或打开网站后，列表才会开始下载。"},
+  "spellcheck.dl_note": {"en": "Downloading a spelling dictionary for {lang} from {server} (LibreOffice dictionaries)", "zh-CN": "正在从 {server} 下载 {lang} 的拼写词典（LibreOffice 词典）"},
+  "spellcheck.dl_note_short": {"en": "Downloading a spelling dictionary from {server}", "zh-CN": "正在从 {server} 下载拼写词典"},
+  "spellcheck.state_waiting": {"en": "downloaded when you first type in a text field", "zh-CN": "首次在文本框中输入时下载"}
+}

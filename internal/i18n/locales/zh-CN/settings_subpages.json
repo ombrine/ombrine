@@ -1,0 +1,20 @@
+{
+  "settings.subpage.back": {"en": "Back to {section}", "zh-CN": "返回“{section}”"},
+  "settings.site_data.see_all": {"en": "See all site data", "zh-CN": "查看所有网站数据"},
+  "settings.site_data.summary": {"en": "{sites, plural, one {# site stores data} other {# sites store data}}, using {size}.", "zh-CN": "{sites, plural, other {#个网站存储了数据}}，共占用 {size}。"},
+  "settings.site_data.page_title": {"en": "All site data", "zh-CN": "所有网站数据"},
+  "settings.site_data.search": {"en": "Search sites", "zh-CN": "搜索网站"},
+  "settings.site_data.sort": {"en": "Sort by", "zh-CN": "排序方式"},
+  "settings.site_data.sort_name": {"en": "Site name", "zh-CN": "网站名称"},
+  "settings.site_data.sort_size": {"en": "Size (largest first)", "zh-CN": "大小（从大到小）"},
+  "settings.site_data.matches": {"en": "{n, plural, one {# site matches} other {# sites match}} “{q}”.", "zh-CN": "{n, plural, other {有#个网站匹配}}“{q}”。"},
+  "settings.site_data.no_match": {"en": "No site matches “{q}”.", "zh-CN": "没有网站匹配“{q}”。"},
+  "settings.site_data.col_data": {"en": "Cookies and storage", "zh-CN": "Cookie 和存储"},
+  "settings.site_data.col_size": {"en": "Size", "zh-CN": "大小"},
+  "settings.site_data.col_actions": {"en": "Actions", "zh-CN": "操作"},
+  "settings.site_data.show_more": {"en": "Show more", "zh-CN": "显示更多"},
+  "settings.site_data.refine": {"en": "Search to find a site.", "zh-CN": "请通过搜索查找网站。"},
+  "settings.hwvideo.manage": {"en": "Manage sites", "zh-CN": "管理网站"},
+  "settings.hwvideo.summary": {"en": "{builtin, plural, one {# built-in site} other {# built-in sites}}, {allowed, plural, one {# you allowed} other {# you allowed}}, {blocked, plural, one {# you blocked} other {# you blocked}}.", "zh-CN": "{builtin, plural, other {#个内置网站}}，{allowed, plural, other {您已允许#个}}，{blocked, plural, other {已阻止#个}}。"},
+  "settings.hwvideo.page_title": {"en": "Hardware video sites", "zh-CN": "硬件视频网站"}
+}

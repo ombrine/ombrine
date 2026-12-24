@@ -42,7 +42,5 @@
   "common.more": {"en": "More", "ko": "더보기"},
   "common.today": {"en": "Today", "ko": "오늘"},
   "common.yesterday": {"en": "Yesterday", "ko": "어제"},
-  "settings.lang.machine_note": {"en": "Languages marked as machine translated have not been reviewed by a native speaker yet.", "ko": "기계 번역으로 표시된 언어는 아직 원어민의 검토를 거치지 않았습니다."},
-  "settings.lang.option_machine": {"en": "{lang} (machine translated)", "ko": "{lang} (기계 번역)"},
   "common.key_ctrl": {"en": "Ctrl", "ko": "Ctrl"}
 }

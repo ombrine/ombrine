@@ -1,0 +1,9 @@
+{
+  "welcomepage.dl_lists": {"en": "Downloads ad, tracker, phishing and malware lists from {hosts}, and refreshes them when they ask.", "pt-BR": "Baixa listas de anúncios, rastreadores, phishing e malware de {hosts} e as atualiza quando elas solicitam."},
+  "welcomepage.dl_dns": {"en": "Uses secure DNS through {provider}.", "pt-BR": "Usa DNS seguro via {provider}."},
+  "welcomepage.dl_threats": {"en": "Downloads phishing and malware lists from {hosts}, and refreshes them when they ask.", "pt-BR": "Baixa listas de phishing e malware de {hosts} e as atualiza quando elas solicitam."},
+  "welcomepage.net_wait": {"en": "Nothing has been downloaded yet: the lists are downloaded once you choose a starting point, press Start browsing or open a site.", "pt-BR": "Nada foi baixado ainda: as listas são baixadas assim que você escolhe um ponto de partida, clica em Começar a navegar ou abre um site."},
+  "spellcheck.dl_note": {"en": "Downloading a spelling dictionary for {lang} from {server} (LibreOffice dictionaries)", "pt-BR": "Baixando um dicionário ortográfico para {lang} de {server} (dicionários do LibreOffice)"},
+  "spellcheck.dl_note_short": {"en": "Downloading a spelling dictionary from {server}", "pt-BR": "Baixando um dicionário ortográfico de {server}"},
+  "spellcheck.state_waiting": {"en": "downloaded when you first type in a text field", "pt-BR": "baixado na primeira vez que você digitar em um campo de texto"}
+}

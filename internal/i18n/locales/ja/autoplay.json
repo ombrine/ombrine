@@ -1,0 +1,22 @@
+{
+  "autoplay.allow": {"en": "Allow audio and video", "ja": "音声と動画を許可"},
+  "autoplay.standard": {"en": "Limit sound until you interact with the page", "ja": "ページを操作するまで音声を制限"},
+  "autoplay.block_audio": {"en": "Block audio", "ja": "音声をブロック"},
+  "autoplay.block_all": {"en": "Block audio and video", "ja": "音声と動画をブロック"},
+  "autoplay.label": {"en": "Autoplay", "ja": "自動再生"},
+  "autoplay.hint_default": {"en": "Default: {mode}", "ja": "デフォルト：{mode}"},
+  "autoplay.no_site": {"en": "This page has no site to set autoplay for", "ja": "このページには自動再生を設定できるサイトがありません"},
+  "autoplay.popup_head": {"en": "Autoplay on {site}", "ja": "{site} の自動再生"},
+  "autoplay.use_default": {"en": "Use the default ({mode})", "ja": "デフォルトを使用（{mode}）"},
+  "autoplay.popup_note": {"en": "The page reloads.", "ja": "ページが再読み込みされます。"},
+  "autoplay.more": {"en": "Set the default and see all sites", "ja": "デフォルトを設定してすべてのサイトを表示"},
+  "settings.section.autoplay": {"en": "Autoplay", "ja": "自動再生"},
+  "settings.autoplay.keywords": {"en": "autoplay video sound play automatically", "ja": "自動再生 動画 ビデオ 音声 音 サウンド 再生 自動"},
+  "settings.autoplay.desc": {"en": "Choose whether sites may play video and sound by themselves. When autoplay is blocked, a video shows its first image with a play button: click it to play. Video calls keep working on sites that may use your camera or microphone. Changes apply when a page loads or reloads.", "ja": "サイトが動画や音声を自動で再生できるかどうかを選択します。自動再生がブロックされている場合、動画には最初の画像と再生ボタンが表示され、クリックすると再生できます。カメラまたはマイクの使用が許可されているサイトでは、ビデオ通話は引き続き利用できます。変更はページの読み込み時または再読み込み時に適用されます。"},
+  "settings.autoplay.modes_note": {"en": "Limit sound: muted videos may play, sound only after you click or type on the page (most browsers' default). Block audio: muted videos may play, sound only when you start it. Block audio and video: nothing plays until you start it.", "ja": "音声を制限：ミュートされた動画は再生でき、音声はページ上でクリックまたは文字入力をした後にのみ再生されます（ほとんどのブラウザのデフォルト）。音声をブロック：ミュートされた動画は再生でき、音声は手動で開始したときにのみ再生されます。音声と動画をブロック：手動で開始するまで何も再生されません。"},
+  "settings.autoplay.sites": {"en": "Sites with their own setting", "ja": "個別設定のあるサイト"},
+  "settings.autoplay.none": {"en": "No site has its own autoplay setting. Choose one with the site information button (left of the address) or here.", "ja": "自動再生の個別設定があるサイトはありません。アドレス左側のサイト情報ボタン、またはここから設定してください。"},
+  "settings.autoplay.reset_label": {"en": "Reset the autoplay setting of {site}", "ja": "{site} の自動再生の設定をリセット"},
+  "settings.autoplay.add_label": {"en": "Add a site", "ja": "サイトを追加"},
+  "settings.autoplay.reset": {"en": "Reset the autoplay setting of {site}.", "ja": "{site} の自動再生の設定をリセットしました。"}
+}

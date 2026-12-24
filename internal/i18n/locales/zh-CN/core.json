@@ -42,7 +42,5 @@
   "common.more": {"en": "More", "zh-CN": "更多"},
   "common.today": {"en": "Today", "zh-CN": "今天"},
   "common.yesterday": {"en": "Yesterday", "zh-CN": "昨天"},
-  "settings.lang.machine_note": {"en": "Languages marked as machine translated have not been reviewed by a native speaker yet.", "zh-CN": "标记为机器翻译的语言尚未经过母语者审校。"},
-  "settings.lang.option_machine": {"en": "{lang} (machine translated)", "zh-CN": "{lang}（机器翻译）"},
   "common.key_ctrl": {"en": "Ctrl", "zh-CN": "Ctrl"}
 }

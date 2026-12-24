@@ -1,0 +1,9 @@
+{
+  "welcomepage.dl_lists": {"en": "Downloads ad, tracker, phishing and malware lists from {hosts}, and refreshes them when they ask.", "ru": "Загружает списки рекламы, трекеров, фишинга и вредоносного ПО с {hosts} и обновляет их по запросу самих списков."},
+  "welcomepage.dl_dns": {"en": "Uses secure DNS through {provider}.", "ru": "Использует защищённый DNS через {provider}."},
+  "welcomepage.dl_threats": {"en": "Downloads phishing and malware lists from {hosts}, and refreshes them when they ask.", "ru": "Загружает списки фишинга и вредоносного ПО с {hosts} и обновляет их по запросу самих списков."},
+  "welcomepage.net_wait": {"en": "Nothing has been downloaded yet: the lists are downloaded once you choose a starting point, press Start browsing or open a site.", "ru": "Пока ничего не загружено: списки загрузятся, как только вы выберете стартовый режим, нажмёте «Начать работу» или откроете сайт."},
+  "spellcheck.dl_note": {"en": "Downloading a spelling dictionary for {lang} from {server} (LibreOffice dictionaries)", "ru": "Загрузка орфографического словаря ({lang}) с {server} (словари LibreOffice)"},
+  "spellcheck.dl_note_short": {"en": "Downloading a spelling dictionary from {server}", "ru": "Загрузка орфографического словаря с {server}"},
+  "spellcheck.state_waiting": {"en": "downloaded when you first type in a text field", "ru": "загружается при первом вводе в текстовом поле"}
+}

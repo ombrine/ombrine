@@ -1,6 +1,7 @@
 # Untranslated UI literals per file (TestUntranslatedLiterals; regenerate with -update).
 # A file at 0 must stay translated.
 engine/abouthelp.go 0
+engine/aboutombrine.go 0
 engine/aboutversion.go 20
 engine/contentblock.go 1
 engine/contentblock_pages.go 0
@@ -26,6 +27,7 @@ engine/securedns_errpage.go 3
 engine/settings_about.go 0
 engine/settings_about_contacts.go 0
 engine/settings_backup.go 0
+engine/settings_bfcache.go 0
 engine/settings_clipboard.go 0
 engine/settings_containers.go 0
 engine/settings_contentblock.go 0
@@ -37,6 +39,8 @@ engine/settings_layout.go 0
 engine/settings_privacy.go 0
 engine/settings_sections.go 0
 engine/settings_securedns.go 3
+engine/settings_sitedata.go 0
+engine/settings_subpage.go 0
 engine/settings_threats.go 0
 engine/settings_trustedcerts.go 0
 engine/settings_userstyles.go 0

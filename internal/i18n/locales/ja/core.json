@@ -42,7 +42,5 @@
   "common.more": {"en": "More", "ja": "その他"},
   "common.today": {"en": "Today", "ja": "今日"},
   "common.yesterday": {"en": "Yesterday", "ja": "昨日"},
-  "settings.lang.machine_note": {"en": "Languages marked as machine translated have not been reviewed by a native speaker yet.", "ja": "「機械翻訳」と表示されている言語は、ネイティブスピーカーによる確認がまだ行われていません。"},
-  "settings.lang.option_machine": {"en": "{lang} (machine translated)", "ja": "{lang}（機械翻訳）"},
   "common.key_ctrl": {"en": "Ctrl", "ja": "Ctrl"}
 }

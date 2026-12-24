@@ -1,0 +1,20 @@
+{
+  "settings.subpage.back": {"en": "Back to {section}", "es": "Volver a {section}"},
+  "settings.site_data.see_all": {"en": "See all site data", "es": "Ver todos los datos de sitios"},
+  "settings.site_data.summary": {"en": "{sites, plural, one {# site stores data} other {# sites store data}}, using {size}.", "es": "{sites, plural, one {# sitio guarda datos} other {# sitios guardan datos}}, que ocupan {size}."},
+  "settings.site_data.page_title": {"en": "All site data", "es": "Todos los datos de sitios"},
+  "settings.site_data.search": {"en": "Search sites", "es": "Buscar sitios"},
+  "settings.site_data.sort": {"en": "Sort by", "es": "Ordenar por"},
+  "settings.site_data.sort_name": {"en": "Site name", "es": "Nombre del sitio"},
+  "settings.site_data.sort_size": {"en": "Size (largest first)", "es": "Tamaño (de mayor a menor)"},
+  "settings.site_data.matches": {"en": "{n, plural, one {# site matches} other {# sites match}} “{q}”.", "es": "{n, plural, one {# sitio coincide} other {# sitios coinciden}} con «{q}»."},
+  "settings.site_data.no_match": {"en": "No site matches “{q}”.", "es": "Ningún sitio coincide con «{q}»."},
+  "settings.site_data.col_data": {"en": "Cookies and storage", "es": "Cookies y almacenamiento"},
+  "settings.site_data.col_size": {"en": "Size", "es": "Tamaño"},
+  "settings.site_data.col_actions": {"en": "Actions", "es": "Acciones"},
+  "settings.site_data.show_more": {"en": "Show more", "es": "Mostrar más"},
+  "settings.site_data.refine": {"en": "Search to find a site.", "es": "Busca para encontrar un sitio."},
+  "settings.hwvideo.manage": {"en": "Manage sites", "es": "Gestionar sitios"},
+  "settings.hwvideo.summary": {"en": "{builtin, plural, one {# built-in site} other {# built-in sites}}, {allowed, plural, one {# you allowed} other {# you allowed}}, {blocked, plural, one {# you blocked} other {# you blocked}}.", "es": "{builtin, plural, one {# sitio integrado} other {# sitios integrados}}, {allowed, plural, one {# permitido por ti} other {# permitidos por ti}}, {blocked, plural, one {# bloqueado por ti} other {# bloqueados por ti}}."},
+  "settings.hwvideo.page_title": {"en": "Hardware video sites", "es": "Sitios con vídeo por hardware"}
+}

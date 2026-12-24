@@ -6,6 +6,7 @@
   "i18n_names.list_builtin": {"en": "Built-in starter list", "ja": "内蔵のスターターリスト"},
   "i18n_names.list_user": {"en": "My filters", "ja": "マイフィルター"},
   "i18n_names.list_peterlowe": {"en": "Peter Lowe's ad and tracking server list", "ja": "Peter Lowe の広告・追跡サーバーリスト"},
+  "i18n_names.list_ublock_quick_fixes": {"en": "uBlock filters – Quick fixes", "ja": "uBlock フィルター – クイックフィックス"},
   "i18n_names.list_ublock_privacy": {"en": "uBlock filters – Privacy", "ja": "uBlock フィルター – プライバシー"},
   "i18n_names.list_easylist_cookie": {"en": "EasyList Cookie (hides cookie banners)", "ja": "EasyList Cookie（Cookie バナーを非表示）"},
   "i18n_names.list_ublock_cookies": {"en": "uBlock filters – Annoyances: cookie notices", "ja": "uBlock フィルター – 煩わしい要素：Cookie 通知"},

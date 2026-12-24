@@ -72,9 +72,19 @@ var Languages = []Lang{English, French, Spanish, German, Italian, PortugueseBR, 
 
 var nativeNames = map[Lang]string{
 	English: "English", French: "Français", Spanish: "Español", German: "Deutsch", Italian: "Italiano",
-	PortugueseBR: "Português (Brasil)", Russian: "Русский", Japanese: "日本語", Korean: "한국어",
+	PortugueseBR: "Português do Brasil", Russian: "Русский", Japanese: "日本語", Korean: "한국어",
 	ChineseCN: "简体中文", Pseudo: "[Ƥšéûðöļöçåļé]",
 }
+
+var englishNames = map[Lang]string{
+	English: "English", French: "French", Spanish: "Spanish", German: "German", Italian: "Italian",
+	PortugueseBR: "Brazilian Portuguese", Russian: "Russian", Japanese: "Japanese", Korean: "Korean",
+	ChineseCN: "Simplified Chinese",
+}
+
+// EnglishName is the language's name in English ("French"), or "" for the
+// pseudo-locale and unknown languages.
+func (l Lang) EnglishName() string { return englishNames[l] }
 
 // Known reports whether l is a supported language (the pseudo-locale
 // included).
@@ -89,7 +99,7 @@ func (l Lang) NativeName() string {
 }
 
 // MachineTranslated reports whether l's catalog was machine translated
-// and not reviewed by a native speaker (the settings say so). English is
+// and not reviewed by a native speaker. English is
 // the source; French and Spanish are reviewed.
 func (l Lang) MachineTranslated() bool {
 	switch l {

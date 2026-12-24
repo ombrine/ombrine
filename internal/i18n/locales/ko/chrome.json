@@ -189,6 +189,7 @@
   "shield_pause.cookies_on": {"en": "Cookie notices are hidden on all sites", "ko": "모든 사이트에서 쿠키 안내 배너가 숨겨집니다"},
   "shield_pause.cookies": {"en": "Hide cookie banners", "ko": "쿠키 배너 숨기기"},
   "siteinfo.secure": {"en": "Connection is secure", "ko": "연결이 안전합니다"},
+  "siteinfo.secure_user_ca": {"en": "Secure connection, verified by a certificate you added", "ko": "보안 연결, 직접 추가한 인증서로 확인됨"},
   "siteinfo.insecure": {"en": "Your connection to this site is not secure", "ko": "이 사이트에 대한 연결이 안전하지 않습니다"},
   "siteinfo.internal": {"en": "You're viewing a secure browser page", "ko": "안전한 브라우저 페이지를 보고 있습니다"},
   "siteinfo.file": {"en": "You're viewing a local or shared file", "ko": "로컬 또는 공유 파일을 보고 있습니다"},

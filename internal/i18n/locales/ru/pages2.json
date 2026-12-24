@@ -13,6 +13,7 @@
   "pdfview.thumbnails": {"en": "Thumbnails", "ru": "Миниатюры"},
   "pdfview.outline": {"en": "Document outline", "ru": "Структура документа"},
   "pdfview.sidebar": {"en": "Sidebar", "ru": "Боковая панель"},
+  "pdfview.resize_sidebar": {"en": "Resize sidebar", "ru": "Изменить размер боковой панели"},
   "pdfview.page_n": {"en": "Page {n}", "ru": "Страница {n}"},
   "pdfview.untitled": {"en": "(untitled)", "ru": "(без названия)"},
   "pdfview.password_prompt": {"en": "This document is password protected. Please enter a password.", "ru": "Этот документ защищён паролем. Введите пароль."},
@@ -34,5 +35,9 @@
   "credits.intro": {"en": "Licenses and notices of the open source code and data included in {brand}.", "ru": "Лицензии и уведомления для кода и данных с открытым исходным кодом, включённых в {brand}."},
   "credits.about_build": {"en": "About this build", "ru": "Об этой сборке"},
   "credits.contents": {"en": "Contents", "ru": "Содержание"},
-  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "ru": "Эта страница содержит следующие ошибки:"}
+  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "ru": "Эта страница содержит следующие ошибки:"},
+  "aboutombrine.title": {"en": "Ombrine", "ru": "Ombrine"},
+  "aboutombrine.art_alt": {"en": "Ombrine fish swimming in an ink disc", "ru": "Рыба Ombrine, плывущая в чернильном диске"},
+  "aboutombrine.card": {"en": "Ombrine (Argyrosomus regius). Up to 2 m long. Drums to find its friends. This browser is smaller, quieter, and sends no drumming to anyone.", "ru": "Ombrine (Argyrosomus regius). До 2 м в длину. Барабанит, чтобы найти друзей. Этот браузер меньше, тише и никому не отправляет никакой барабанной дроби."},
+  "aboutombrine.croak": {"en": "Croak", "ru": "Барабанная дробь"}
 }

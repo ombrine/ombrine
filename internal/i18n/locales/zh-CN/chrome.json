@@ -189,6 +189,7 @@
   "shield_pause.cookies_on": {"en": "Cookie notices are hidden on all sites", "zh-CN": "已在所有网站上隐藏 Cookie 提示"},
   "shield_pause.cookies": {"en": "Hide cookie banners", "zh-CN": "隐藏 Cookie 横幅"},
   "siteinfo.secure": {"en": "Connection is secure", "zh-CN": "连接是安全的"},
+  "siteinfo.secure_user_ca": {"en": "Secure connection, verified by a certificate you added", "zh-CN": "安全连接，由您添加的证书验证"},
   "siteinfo.insecure": {"en": "Your connection to this site is not secure", "zh-CN": "您与此网站之间的连接不安全"},
   "siteinfo.internal": {"en": "You're viewing a secure browser page", "zh-CN": "您正在查看安全的浏览器页面"},
   "siteinfo.file": {"en": "You're viewing a local or shared file", "zh-CN": "您正在查看本地或共享文件"},

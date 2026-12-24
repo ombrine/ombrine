@@ -189,6 +189,7 @@
   "shield_pause.cookies_on": {"en": "Cookie notices are hidden on all sites", "ja": "すべてのサイトで Cookie 通知が非表示になります"},
   "shield_pause.cookies": {"en": "Hide cookie banners", "ja": "Cookie バナーを非表示"},
   "siteinfo.secure": {"en": "Connection is secure", "ja": "このサイトへの接続は保護されています"},
+  "siteinfo.secure_user_ca": {"en": "Secure connection, verified by a certificate you added", "ja": "保護された通信（追加した証明書で検証済み）"},
   "siteinfo.insecure": {"en": "Your connection to this site is not secure", "ja": "このサイトへの接続は保護されていません"},
   "siteinfo.internal": {"en": "You're viewing a secure browser page", "ja": "ブラウザの安全なページを表示しています"},
   "siteinfo.file": {"en": "You're viewing a local or shared file", "ja": "ローカルファイルまたは共有ファイルを表示しています"},

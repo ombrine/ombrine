@@ -42,7 +42,5 @@
   "common.more": {"en": "More", "de": "Mehr"},
   "common.today": {"en": "Today", "de": "Heute"},
   "common.yesterday": {"en": "Yesterday", "de": "Gestern"},
-  "settings.lang.machine_note": {"en": "Languages marked as machine translated have not been reviewed by a native speaker yet.", "de": "Sprachen, die als maschinell übersetzt gekennzeichnet sind, wurden noch nicht von einer muttersprachlichen Person überprüft."},
-  "settings.lang.option_machine": {"en": "{lang} (machine translated)", "de": "{lang} (maschinell übersetzt)"},
   "common.key_ctrl": {"en": "Ctrl", "de": "Strg"}
 }

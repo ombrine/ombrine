@@ -13,6 +13,7 @@
   "pdfview.thumbnails": {"en": "Thumbnails", "ko": "미리보기 이미지"},
   "pdfview.outline": {"en": "Document outline", "ko": "문서 개요"},
   "pdfview.sidebar": {"en": "Sidebar", "ko": "사이드바"},
+  "pdfview.resize_sidebar": {"en": "Resize sidebar", "ko": "사이드바 크기 조정"},
   "pdfview.page_n": {"en": "Page {n}", "ko": "{n}페이지"},
   "pdfview.untitled": {"en": "(untitled)", "ko": "(제목 없음)"},
   "pdfview.password_prompt": {"en": "This document is password protected. Please enter a password.", "ko": "이 문서는 비밀번호로 보호되어 있습니다. 비밀번호를 입력하세요."},
@@ -34,5 +35,9 @@
   "credits.intro": {"en": "Licenses and notices of the open source code and data included in {brand}.", "ko": "{brand}에 포함된 오픈소스 코드 및 데이터의 라이선스와 고지 사항입니다."},
   "credits.about_build": {"en": "About this build", "ko": "이 빌드 정보"},
   "credits.contents": {"en": "Contents", "ko": "목차"},
-  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "ko": "이 페이지에 다음 오류가 포함되어 있습니다:"}
+  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "ko": "이 페이지에 다음 오류가 포함되어 있습니다:"},
+  "aboutombrine.title": {"en": "Ombrine", "ko": "Ombrine"},
+  "aboutombrine.art_alt": {"en": "Ombrine fish swimming in an ink disc", "ko": "잉크 원판 속에서 헤엄치는 Ombrine 물고기"},
+  "aboutombrine.card": {"en": "Ombrine (Argyrosomus regius). Up to 2 m long. Drums to find its friends. This browser is smaller, quieter, and sends no drumming to anyone.", "ko": "Ombrine(Argyrosomus regius). 최대 길이 2 m. 북소리를 울려 친구를 찾습니다. 이 브라우저는 더 작고 조용하며, 누구에게도 북소리를 보내지 않습니다."},
+  "aboutombrine.croak": {"en": "Croak", "ko": "울음소리"}
 }

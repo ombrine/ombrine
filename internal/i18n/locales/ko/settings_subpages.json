@@ -1,0 +1,20 @@
+{
+  "settings.subpage.back": {"en": "Back to {section}", "ko": "{section} 섹션으로 돌아가기"},
+  "settings.site_data.see_all": {"en": "See all site data", "ko": "모든 사이트 데이터 보기"},
+  "settings.site_data.summary": {"en": "{sites, plural, one {# site stores data} other {# sites store data}}, using {size}.", "ko": "{sites, plural, other {사이트 #개}}에서 데이터를 저장하고 있습니다({size} 사용 중)."},
+  "settings.site_data.page_title": {"en": "All site data", "ko": "모든 사이트 데이터"},
+  "settings.site_data.search": {"en": "Search sites", "ko": "사이트 검색"},
+  "settings.site_data.sort": {"en": "Sort by", "ko": "정렬 기준"},
+  "settings.site_data.sort_name": {"en": "Site name", "ko": "사이트 이름"},
+  "settings.site_data.sort_size": {"en": "Size (largest first)", "ko": "크기(큰 순)"},
+  "settings.site_data.matches": {"en": "{n, plural, one {# site matches} other {# sites match}} “{q}”.", "ko": "“{q}” 검색어와 일치하는 {n, plural, other {사이트 #개}}가 있습니다."},
+  "settings.site_data.no_match": {"en": "No site matches “{q}”.", "ko": "“{q}” 검색어와 일치하는 사이트가 없습니다."},
+  "settings.site_data.col_data": {"en": "Cookies and storage", "ko": "쿠키 및 저장소"},
+  "settings.site_data.col_size": {"en": "Size", "ko": "크기"},
+  "settings.site_data.col_actions": {"en": "Actions", "ko": "작업"},
+  "settings.site_data.show_more": {"en": "Show more", "ko": "더 보기"},
+  "settings.site_data.refine": {"en": "Search to find a site.", "ko": "사이트를 찾으려면 검색하세요."},
+  "settings.hwvideo.manage": {"en": "Manage sites", "ko": "사이트 관리"},
+  "settings.hwvideo.summary": {"en": "{builtin, plural, one {# built-in site} other {# built-in sites}}, {allowed, plural, one {# you allowed} other {# you allowed}}, {blocked, plural, one {# you blocked} other {# you blocked}}.", "ko": "{builtin, plural, other {기본 제공 사이트 #개}}, {allowed, plural, other {직접 허용 #개}}, {blocked, plural, other {직접 차단 #개}}."},
+  "settings.hwvideo.page_title": {"en": "Hardware video sites", "ko": "하드웨어 비디오 사이트"}
+}

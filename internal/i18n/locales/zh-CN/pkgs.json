@@ -6,6 +6,7 @@
   "i18n_names.list_builtin": {"en": "Built-in starter list", "zh-CN": "内置基础列表"},
   "i18n_names.list_user": {"en": "My filters", "zh-CN": "我的过滤规则"},
   "i18n_names.list_peterlowe": {"en": "Peter Lowe's ad and tracking server list", "zh-CN": "Peter Lowe 广告和跟踪服务器列表"},
+  "i18n_names.list_ublock_quick_fixes": {"en": "uBlock filters – Quick fixes", "zh-CN": "uBlock 过滤列表 – 快速修复"},
   "i18n_names.list_ublock_privacy": {"en": "uBlock filters – Privacy", "zh-CN": "uBlock 过滤列表 – 隐私"},
   "i18n_names.list_easylist_cookie": {"en": "EasyList Cookie (hides cookie banners)", "zh-CN": "EasyList Cookie（隐藏 Cookie 横幅）"},
   "i18n_names.list_ublock_cookies": {"en": "uBlock filters – Annoyances: cookie notices", "zh-CN": "uBlock 过滤列表 – 烦人元素：Cookie 提示"},

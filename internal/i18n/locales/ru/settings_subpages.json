@@ -1,0 +1,20 @@
+{
+  "settings.subpage.back": {"en": "Back to {section}", "ru": "Назад в раздел «{section}»"},
+  "settings.site_data.see_all": {"en": "See all site data", "ru": "Показать все данные сайтов"},
+  "settings.site_data.summary": {"en": "{sites, plural, one {# site stores data} other {# sites store data}}, using {size}.", "ru": "{sites, plural, one {# сайт хранит данные} few {# сайта хранят данные} many {# сайтов хранят данные} other {# сайтов хранят данные}}, занято {size}."},
+  "settings.site_data.page_title": {"en": "All site data", "ru": "Все данные сайтов"},
+  "settings.site_data.search": {"en": "Search sites", "ru": "Поиск сайтов"},
+  "settings.site_data.sort": {"en": "Sort by", "ru": "Сортировка"},
+  "settings.site_data.sort_name": {"en": "Site name", "ru": "Название сайта"},
+  "settings.site_data.sort_size": {"en": "Size (largest first)", "ru": "Размер (по убыванию)"},
+  "settings.site_data.matches": {"en": "{n, plural, one {# site matches} other {# sites match}} “{q}”.", "ru": "{n, plural, one {# сайт соответствует} few {# сайта соответствуют} many {# сайтов соответствуют} other {# сайтов соответствуют}} запросу «{q}»."},
+  "settings.site_data.no_match": {"en": "No site matches “{q}”.", "ru": "Ни один сайт не соответствует запросу «{q}»."},
+  "settings.site_data.col_data": {"en": "Cookies and storage", "ru": "Файлы cookie и хранилище"},
+  "settings.site_data.col_size": {"en": "Size", "ru": "Размер"},
+  "settings.site_data.col_actions": {"en": "Actions", "ru": "Действия"},
+  "settings.site_data.show_more": {"en": "Show more", "ru": "Показать ещё"},
+  "settings.site_data.refine": {"en": "Search to find a site.", "ru": "Воспользуйтесь поиском, чтобы найти сайт."},
+  "settings.hwvideo.manage": {"en": "Manage sites", "ru": "Управление сайтами"},
+  "settings.hwvideo.summary": {"en": "{builtin, plural, one {# built-in site} other {# built-in sites}}, {allowed, plural, one {# you allowed} other {# you allowed}}, {blocked, plural, one {# you blocked} other {# you blocked}}.", "ru": "{builtin, plural, one {# встроенный сайт} few {# встроенных сайта} many {# встроенных сайтов} other {# встроенных сайтов}}, {allowed, plural, one {# разрешённый вами} few {# разрешённых вами} many {# разрешённых вами} other {# разрешённых вами}}, {blocked, plural, one {# заблокированный вами} few {# заблокированных вами} many {# заблокированных вами} other {# заблокированных вами}}."},
+  "settings.hwvideo.page_title": {"en": "Hardware video sites", "ru": "Сайты с аппаратным видео"}
+}

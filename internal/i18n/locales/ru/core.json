@@ -42,7 +42,5 @@
   "common.more": {"en": "More", "ru": "Ещё"},
   "common.today": {"en": "Today", "ru": "Сегодня"},
   "common.yesterday": {"en": "Yesterday", "ru": "Вчера"},
-  "settings.lang.machine_note": {"en": "Languages marked as machine translated have not been reviewed by a native speaker yet.", "ru": "Языки с пометкой «машинный перевод» ещё не проверены носителем языка."},
-  "settings.lang.option_machine": {"en": "{lang} (machine translated)", "ru": "{lang} (машинный перевод)"},
   "common.key_ctrl": {"en": "Ctrl", "ru": "Ctrl"}
 }

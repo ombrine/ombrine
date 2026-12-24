@@ -13,6 +13,7 @@
   "pdfview.thumbnails": {"en": "Thumbnails", "it": "Miniature"},
   "pdfview.outline": {"en": "Document outline", "it": "Indice del documento"},
   "pdfview.sidebar": {"en": "Sidebar", "it": "Barra laterale"},
+  "pdfview.resize_sidebar": {"en": "Resize sidebar", "it": "Ridimensiona barra laterale"},
   "pdfview.page_n": {"en": "Page {n}", "it": "Pagina {n}"},
   "pdfview.untitled": {"en": "(untitled)", "it": "(senza titolo)"},
   "pdfview.password_prompt": {"en": "This document is password protected. Please enter a password.", "it": "Questo documento è protetto da password. Inserire la password."},
@@ -34,5 +35,9 @@
   "credits.intro": {"en": "Licenses and notices of the open source code and data included in {brand}.", "it": "Licenze e note del codice e dei dati open source inclusi in {brand}."},
   "credits.about_build": {"en": "About this build", "it": "Informazioni su questa versione"},
   "credits.contents": {"en": "Contents", "it": "Indice"},
-  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "it": "Questa pagina contiene i seguenti errori:"}
+  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "it": "Questa pagina contiene i seguenti errori:"},
+  "aboutombrine.title": {"en": "Ombrine", "it": "Ombrine"},
+  "aboutombrine.art_alt": {"en": "Ombrine fish swimming in an ink disc", "it": "Pesce Ombrine che nuota in un disco d’inchiostro"},
+  "aboutombrine.card": {"en": "Ombrine (Argyrosomus regius). Up to 2 m long. Drums to find its friends. This browser is smaller, quieter, and sends no drumming to anyone.", "it": "Ombrine (Argyrosomus regius). Fino a 2 m di lunghezza. Tamburella per trovare i suoi amici. Questo browser è più piccolo, più silenzioso e non invia alcun tamburellio a nessuno."},
+  "aboutombrine.croak": {"en": "Croak", "it": "Tamburellio"}
 }

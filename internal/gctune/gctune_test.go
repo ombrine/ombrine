@@ -28,6 +28,128 @@ func TestGoalPercent(t *testing.T) {
 	}
 }
 
+func TestCapPercent(t *testing.T) {
+	const M = int64(1) << 20
+	for _, c := range []struct {
+		live    int64
+		pct     int
+		maxHead int64
+		minPct  int
+		want    int
+	}{
+		{100 * M, 100, 512 * M, 25, 100},  // under the cap: unchanged
+		{512 * M, 100, 512 * M, 25, 100},  // at the cap
+		{1024 * M, 100, 512 * M, 25, 50},  // goal = live + 512 MB
+		{1800 * M, 100, 512 * M, 25, 30},  // 28.4% rounded up
+		{4096 * M, 100, 512 * M, 25, 25},  // the floor
+		{16384 * M, 100, 512 * M, 25, 25}, // the floor
+		{1800 * M, 100, 0, 25, 100},       // no cap
+		{1800 * M, 100, -1, 25, 100},      // no cap
+		{1800 * M, 20, 512 * M, 25, 20},   // never above percent
+		{0, 100, 512 * M, 25, 100},
+	} {
+		if got := capPercent(c.live, c.pct, c.maxHead, c.minPct); got != c.want {
+			t.Errorf("capPercent(%d MB, %d, %d MB, %d) = %d, want %d", c.live/M, c.pct, c.maxHead/M, c.minPct, got, c.want)
+		}
+	}
+}
+
+func TestDefaultMaxHeadroom(t *testing.T) {
+	const G = int64(1) << 30
+	for _, c := range []struct{ total, want int64 }{
+		{0, 512 << 20}, {2 * G, 256 << 20}, {8 * G, 256 << 20}, {12 * G, 384 << 20}, {16 * G, 512 << 20}, {64 * G, 512 << 20},
+	} {
+		if got := defaultMaxHeadroom(c.total); got != c.want {
+			t.Errorf("defaultMaxHeadroom(%d GB) = %d MB, want %d MB", c.total/G, got>>20, c.want>>20)
+		}
+	}
+}
+
+// With a large live heap the goal is live + MaxHeadroom while the user
+// is idle; a load boost and recent input (Active) lift the cap.
+func TestHeadroomCapRetune(t *testing.T) {
+	mu.Lock()
+	saved, savedTuning, savedPct, savedUntil := cfg, tuning, lastPct, boostUntil
+	mu.Unlock()
+	savedActive, savedStarted := activeUntil.Load(), started.Load()
+	t.Cleanup(func() {
+		activeUntil.Store(savedActive)
+		started.Store(savedStarted)
+		mu.Lock()
+		if activeTimer != nil {
+			activeTimer.Stop()
+		}
+		cfg, tuning, boostUntil = saved, savedTuning, savedUntil
+		mu.Unlock()
+		debug.SetGCPercent(100)
+		mu.Lock()
+		lastPct = savedPct
+		if savedTuning {
+			lastPct = 0 // (the next retune sets GOGC again)
+		}
+		mu.Unlock()
+	})
+	const M = int64(1) << 20
+	keep := make([][]byte, 0, 256)
+	for i := 0; i < 256; i++ { // 256 MB live
+		b := make([]byte, 1<<20)
+		b[0] = 1
+		keep = append(keep, b)
+	}
+	runtime.GC()
+	set := func(c Config, boosted bool) int {
+		activeUntil.Store(0)
+		mu.Lock()
+		cfg, tuning, lastPct = c, true, 0
+		boostUntil = time.Time{}
+		if boosted {
+			boostUntil = time.Now().Add(time.Minute)
+		}
+		mu.Unlock()
+		retune()
+		mu.Lock()
+		defer mu.Unlock()
+		return lastPct
+	}
+	base := Config{Floor: 32 * M, Percent: 100, MinPercent: 25, BoostPercent: 400, BoostMax: 64 * M}
+	if pct := set(base, false); pct != 100 {
+		t.Errorf("no cap: GOGC %d, want 100", pct)
+	}
+	capped := base
+	capped.MaxHeadroom = 64 * M // 64 MB over about 256 MB live: 25%
+	pct := set(capped, false)
+	if pct < 25 || pct > 30 {
+		t.Errorf("cap 64 MB over 256 MB live: GOGC %d, want 25..30", pct)
+	}
+	if b := set(capped, true); b < 110 || b > 130 {
+		t.Errorf("boosted: GOGC %d, want the uncapped 100 plus the boost's 64 MB (about 25%% of live)", b)
+	}
+	// input lifts the cap, and it comes back when the time is up
+	set(capped, false)
+	started.Store(true)
+	Active(time.Minute)
+	mu.Lock()
+	act := lastPct
+	mu.Unlock()
+	if act != 100 {
+		t.Errorf("while the user is active: GOGC %d, want 100", act)
+	}
+	Active(time.Minute) // (covered by the first call: nothing to do)
+	activeUntil.Store(time.Now().UnixNano() - 1)
+	activeEnded()
+	mu.Lock()
+	idle := lastPct
+	mu.Unlock()
+	if idle != pct {
+		t.Errorf("after the activity ended: GOGC %d, want the capped %d", idle, pct)
+	}
+	capped.MaxHeadroom = -1
+	if pct := set(capped, false); pct != 100 {
+		t.Errorf("negative cap: GOGC %d, want 100", pct)
+	}
+	runtime.KeepAlive(keep)
+}
+
 func TestPhysicalMemory(t *testing.T) {
 	if m := physicalMemory(); m < 0 {
 		t.Fatalf("physicalMemory = %d", m)

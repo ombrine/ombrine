@@ -47,6 +47,19 @@
 //     cost 6.6 s of CPU with 12 Ps and 4.6 s with 6, with main-thread
 //     CPU, load event and latency unchanged. Config.AllThreads (or the
 //     GOMAXPROCS variable, or physicalCoresDefault) turns it off;
+//   - a headroom cap while the user is idle: GOGC=100 lets a heap of
+//     any size double before it is collected, so ten tabs with 1.8 GB
+//     live sat at 4 GB between collections. Above MaxHeadroom (physical
+//     memory / 32, 256-512 MB) the goal is live + MaxHeadroom instead
+//     (never under live * 1.25), as V8 lowers its growth factor on
+//     large heaps. More collections cost foreground time when they
+//     overlap a page load or the user's input (measured with the cap
+//     always on: +4% on a heavy page's load, +50 ms on the worst frame
+//     of an interaction that a collection overlaps), so the cap is
+//     lifted during a load boost and for a few seconds after input
+//     (Active): the heap is then brought down when the user pauses.
+//     Nothing changes while the live heap is under the cap;
+//   - transparent huge pages off while the process is quiet (thp.go);
 //   - idle release: when no collection has run for IdleAfter (the
 //     browser is idle: nothing allocates) and the heap holds much more
 //     memory than is live, one forced collection returns the free pages
@@ -102,9 +115,25 @@ type Config struct {
 	// disables). QuietAlloc defaults to 16 MB.
 	QuietAfter time.Duration
 	QuietAlloc int64
+	// MaxHeadroom bounds the headroom of the normal heap goal over the
+	// live heap: the goal is min(live*(1+Percent/100), live+MaxHeadroom),
+	// but never under live*(1+MinPercent/100) (MinPercent default 25),
+	// so that the collector's cost stays bounded on very large heaps.
+	// Default: physical memory / 32, at least 256 MB and at most 512 MB;
+	// negative: no bound. The bound is lifted during a load boost and
+	// while the user is interacting (Active).
+	MaxHeadroom int64
+	MinPercent  int
+	// KeepTHP leaves the process's transparent huge page flag alone
+	// (thp.go).
+	KeepTHP bool
 	// AllThreads keeps GOMAXPROCS at the number of hardware threads (the
 	// Go default) instead of physical cores (see the package doc).
 	AllThreads bool
+	// ForceGCInterval is the minimum time between two forced garbage
+	// collections process-wide (ForceGC and FreeOSMemory; default 5 s;
+	// negative disables).
+	ForceGCInterval time.Duration
 }
 
 // physicalCoresDefault: Start limits GOMAXPROCS to the physical cores
@@ -112,14 +141,18 @@ type Config struct {
 const physicalCoresDefault = true
 
 var (
-	started atomic.Bool
-	tuning  bool // GOGC is ours (not set in the environment)
-	mu      sync.Mutex
-	cfg     Config
-	lastPct int
+	started       atomic.Bool
+	shutdownDepth atomic.Int32 // >0 while process or browser run is shutting down
+	tuning        bool         // GOGC is ours (not set in the environment)
+	mu            sync.Mutex
+	cfg           Config
+	lastPct       int
 
 	boostUntil time.Time   // guarded by mu
 	boostTimer *time.Timer // ends the boost (retune)
+
+	activeUntil atomic.Int64 // unix nanoseconds: the user is interacting until then (Active)
+	activeTimer *time.Timer  // guarded by mu: applies the headroom cap when that time has passed
 )
 
 // Start applies the policy to the process. Only the first call has an
@@ -156,11 +189,22 @@ func Start(c Config) {
 	if c.BoostMax <= 0 {
 		c.BoostMax = defaultBoostMax(physicalMemory())
 	}
+	if c.MaxHeadroom == 0 {
+		c.MaxHeadroom = defaultMaxHeadroom(physicalMemory())
+	}
+	if c.MinPercent <= 0 {
+		c.MinPercent = 25
+	}
 	if c.QuietAfter == 0 {
 		c.QuietAfter = 4 * time.Second
 	}
 	if c.QuietAlloc <= 0 {
 		c.QuietAlloc = 16 << 20
+	}
+	if c.ForceGCInterval > 0 {
+		SetForceGCInterval(c.ForceGCInterval)
+	} else if c.ForceGCInterval < 0 {
+		SetForceGCInterval(0)
 	}
 	mu.Lock()
 	cfg = c
@@ -193,6 +237,7 @@ func Start(c Config) {
 		armCleanup()
 	}
 	if c.QuietAfter > 0 {
+		thpInit(!c.KeepTHP)
 		go quietRelease(c.QuietAfter, c.QuietAlloc, c.IdleSlack)
 	}
 	if c.IdleAfter > 0 {
@@ -253,6 +298,15 @@ func physicalProcs(cur, logical, cores int) int {
 	return max(n, min(cur, 2))
 }
 
+// defaultMaxHeadroom is the cap of the heap goal's headroom for a
+// machine with total bytes of memory (0: unknown).
+func defaultMaxHeadroom(total int64) int64 {
+	if total <= 0 {
+		return 512 << 20
+	}
+	return min(max(total/32, 256<<20), 512<<20)
+}
+
 // defaultBoostMax is the boost's extra heap goal for a machine with total
 // bytes of memory (0: unknown).
 func defaultBoostMax(total int64) int64 {
@@ -268,6 +322,7 @@ var quietSamples = []metrics.Sample{
 	{Name: "/memory/classes/heap/unused:bytes"},
 	{Name: "/memory/classes/heap/free:bytes"},
 	{Name: "/gc/heap/live:bytes"},
+	{Name: "/memory/classes/heap/released:bytes"},
 }
 
 // quietRelease returns free heap memory to the OS once per quiet period:
@@ -283,10 +338,13 @@ func quietRelease(quiet time.Duration, quietAlloc, slack int64) {
 	start, startAlloc, released := time.Now(), u(0), false
 	for range time.Tick(quiet / 8) {
 		metrics.Read(quietSamples)
+		thpHeap(u(1)+u(2), u(5)) // thp.go
 		if a := u(0); a-startAlloc > uint64(quietAlloc) {
 			start, startAlloc, released = time.Now(), a, false
+			thpBusy()
 			continue
 		}
+		thpIdle(time.Now())
 		if released || time.Since(start) < quiet {
 			continue
 		}
@@ -329,12 +387,50 @@ func releaseRetained(slack int64) {
 	}
 }
 
+// BeginShutdown suppresses background GC/FreeOSMemory release passes while the
+// process is exiting. The returned func ends the suppression (for tests or
+// embedded runs that stay alive).
+func BeginShutdown() func() {
+	shutdownDepth.Add(1)
+	var once sync.Once
+	return func() {
+		once.Do(func() { shutdownDepth.Add(-1) })
+	}
+}
+
+func isShuttingDown() bool { return shutdownDepth.Load() > 0 }
+
 // release drops the recycled work buffers (internal/scratch: garbage too
 // once the process is quiet) and runs a collection that returns the free
-// pages to the OS.
+// pages to the OS. That collection shares the process-wide limit on
+// forced collections (rate.go): when another one ran just before (a
+// budget's, which does not return pages), the release is deferred until
+// the limit allows it rather than dropped.
 func release() {
+	if isShuttingDown() {
+		return
+	}
 	scratch.Drop()
-	debug.FreeOSMemory()
+	if ran, _ := FreeOSMemory(); !ran && releaseDeferred.CompareAndSwap(false, true) {
+		time.AfterFunc(ForceGCDelay(), func() { deferredRelease(3) })
+	}
+}
+
+// releaseDeferred is set while a deferred release is scheduled.
+var releaseDeferred atomic.Bool
+
+// deferredRelease retries a release skipped by the limiter, at most
+// tries times (another caller may take each slot first).
+func deferredRelease(tries int) {
+	if isShuttingDown() {
+		releaseDeferred.Store(false)
+		return
+	}
+	if ran, _ := FreeOSMemory(); ran || tries <= 1 {
+		releaseDeferred.Store(false)
+		return
+	}
+	time.AfterFunc(max(ForceGCDelay(), inFlightDelay), func() { deferredRelease(tries - 1) })
 }
 
 // sentinel is allocated per GC cycle; its cleanup runs after the cycle
@@ -356,7 +452,7 @@ var liveSample = []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 // A boost already running longer is not shortened. It does nothing
 // unless Start was called without GOGC in the environment.
 func Boost(d time.Duration) {
-	if !started.Load() || d <= 0 {
+	if !started.Load() || d <= 0 || isShuttingDown() {
 		return
 	}
 	mu.Lock()
@@ -370,6 +466,7 @@ func Boost(d time.Duration) {
 		return
 	}
 	boostUntil = until
+	thpBusyFor(d) // thp.go: a page is loading
 	if boostTimer == nil {
 		boostTimer = time.AfterFunc(d, boostEnded)
 	} else {
@@ -377,6 +474,48 @@ func Boost(d time.Duration) {
 	}
 	mu.Unlock()
 	retune()
+}
+
+// Active tells the policy that the user is interacting with a page
+// (input was just dispatched): until d from now the heap goal is not
+// capped (Config.MaxHeadroom), so that collections do not land on the
+// frames the user is waiting for more often than without the cap. The
+// engine calls it for every input event; calls are cheap (one atomic
+// load while a recent call still covers most of d).
+func Active(d time.Duration) {
+	if !started.Load() || d <= 0 {
+		return
+	}
+	now := time.Now().UnixNano()
+	until := now + int64(d)
+	old := activeUntil.Load()
+	if until-old < int64(d/4) {
+		return // a recent call covers it
+	}
+	activeUntil.Store(until)
+	thpBusyFor(d) // thp.go
+	if old > now {
+		return // already active: activeEnded re-arms itself
+	}
+	mu.Lock()
+	if activeTimer == nil {
+		activeTimer = time.AfterFunc(d, activeEnded)
+	} else {
+		activeTimer.Reset(d)
+	}
+	mu.Unlock()
+	retune()
+}
+
+// activeEnded runs when the time of an Active call is up.
+func activeEnded() {
+	if left := time.Duration(activeUntil.Load() - time.Now().UnixNano()); left > 0 {
+		mu.Lock()
+		activeTimer.Reset(left)
+		mu.Unlock()
+		return
+	}
+	retune() // the capped goal: a collection follows if the heap is over it
 }
 
 // retune sets GOGC so that the next heap goal is at least live + Floor
@@ -393,8 +532,14 @@ func retune() {
 	if liveSample[0].Value.Kind() == metrics.KindUint64 {
 		live = int64(liveSample[0].Value.Uint64())
 	}
-	pct := goalPercent(live, cfg.Floor, cfg.Percent)
-	if !boostUntil.IsZero() && time.Now().Before(boostUntil) {
+	now := time.Now()
+	boosted := !boostUntil.IsZero() && now.Before(boostUntil)
+	base := cfg.Percent
+	if !boosted && activeUntil.Load() <= now.UnixNano() {
+		base = capPercent(live, cfg.Percent, cfg.MaxHeadroom, cfg.MinPercent)
+	}
+	pct := goalPercent(live, cfg.Floor, base)
+	if boosted {
 		pct = max(pct, boostPercent(live, cfg.Percent, cfg.BoostPercent, cfg.BoostMax))
 	}
 	if pct != lastPct {
@@ -419,6 +564,20 @@ func boostPercent(live int64, percent, boost int, max int64) int {
 		return percent
 	}
 	return int(p/10) * 10
+}
+
+// capPercent is percent, lowered so that the headroom live*percent/100
+// is at most maxHead bytes (<= 0: no bound), but not under minPct;
+// rounded up to a multiple of 5.
+func capPercent(live int64, percent int, maxHead int64, minPct int) int {
+	if maxHead <= 0 || live < 1<<20 {
+		return percent
+	}
+	p := float64(maxHead) * 100 / float64(live)
+	if p >= float64(percent) {
+		return percent
+	}
+	return min(percent, max(minPct, int(math.Ceil(p/5))*5))
 }
 
 // goalPercent is the GOGC value giving a goal of max(live*(1+percent/100),

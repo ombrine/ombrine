@@ -1,0 +1,22 @@
+{
+  "autoplay.allow": {"en": "Allow audio and video", "de": "Audio und Video erlauben"},
+  "autoplay.standard": {"en": "Limit sound until you interact with the page", "de": "Ton einschränken, bis Sie mit der Seite interagieren"},
+  "autoplay.block_audio": {"en": "Block audio", "de": "Audio blockieren"},
+  "autoplay.block_all": {"en": "Block audio and video", "de": "Audio und Video blockieren"},
+  "autoplay.label": {"en": "Autoplay", "de": "Automatische Wiedergabe"},
+  "autoplay.hint_default": {"en": "Default: {mode}", "de": "Standard: {mode}"},
+  "autoplay.no_site": {"en": "This page has no site to set autoplay for", "de": "Diese Seite hat keine Website, für die sich die automatische Wiedergabe festlegen lässt"},
+  "autoplay.popup_head": {"en": "Autoplay on {site}", "de": "Automatische Wiedergabe auf {site}"},
+  "autoplay.use_default": {"en": "Use the default ({mode})", "de": "Standard verwenden ({mode})"},
+  "autoplay.popup_note": {"en": "The page reloads.", "de": "Die Seite wird neu geladen."},
+  "autoplay.more": {"en": "Set the default and see all sites", "de": "Standard festlegen und alle Websites anzeigen"},
+  "settings.section.autoplay": {"en": "Autoplay", "de": "Automatische Wiedergabe"},
+  "settings.autoplay.keywords": {"en": "autoplay video sound play automatically", "de": "automatische Wiedergabe Autoplay Video Ton Audio automatisch abspielen"},
+  "settings.autoplay.desc": {"en": "Choose whether sites may play video and sound by themselves. When autoplay is blocked, a video shows its first image with a play button: click it to play. Video calls keep working on sites that may use your camera or microphone. Changes apply when a page loads or reloads.", "de": "Wählen Sie aus, ob Websites von selbst Video und Ton abspielen dürfen. Wenn die automatische Wiedergabe blockiert ist, zeigt ein Video sein erstes Bild mit einer Wiedergabe-Schaltfläche: Klicken Sie darauf, um es abzuspielen. Videoanrufe funktionieren weiterhin auf Websites, die Ihre Kamera oder Ihr Mikrofon verwenden dürfen. Änderungen gelten, wenn eine Seite geladen oder neu geladen wird."},
+  "settings.autoplay.modes_note": {"en": "Limit sound: muted videos may play, sound only after you click or type on the page (most browsers' default). Block audio: muted videos may play, sound only when you start it. Block audio and video: nothing plays until you start it.", "de": "Ton einschränken: Stummgeschaltete Videos dürfen abgespielt werden, Ton erst, nachdem Sie auf der Seite geklickt oder etwas eingegeben haben (Standard der meisten Browser). Audio blockieren: Stummgeschaltete Videos dürfen abgespielt werden, Ton erst, wenn Sie die Wiedergabe starten. Audio und Video blockieren: Es wird nichts abgespielt, bis Sie die Wiedergabe starten."},
+  "settings.autoplay.sites": {"en": "Sites with their own setting", "de": "Websites mit eigener Einstellung"},
+  "settings.autoplay.none": {"en": "No site has its own autoplay setting. Choose one with the site information button (left of the address) or here.", "de": "Keine Website hat eine eigene Einstellung für die automatische Wiedergabe. Wählen Sie eine über die Schaltfläche für Website-Informationen (links neben der Adresse) oder hier."},
+  "settings.autoplay.reset_label": {"en": "Reset the autoplay setting of {site}", "de": "Einstellung für die automatische Wiedergabe von {site} zurücksetzen"},
+  "settings.autoplay.add_label": {"en": "Add a site", "de": "Website hinzufügen"},
+  "settings.autoplay.reset": {"en": "Reset the autoplay setting of {site}.", "de": "Einstellung für die automatische Wiedergabe von {site} zurückgesetzt."}
+}

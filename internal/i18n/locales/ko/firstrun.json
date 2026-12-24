@@ -1,0 +1,9 @@
+{
+  "welcomepage.dl_lists": {"en": "Downloads ad, tracker, phishing and malware lists from {hosts}, and refreshes them when they ask.", "ko": "{hosts}에서 광고, 추적기, 피싱 및 멀웨어 목록을 다운로드하고, 목록에서 요청할 때 업데이트합니다."},
+  "welcomepage.dl_dns": {"en": "Uses secure DNS through {provider}.", "ko": "{provider}의 보안 DNS를 사용합니다."},
+  "welcomepage.dl_threats": {"en": "Downloads phishing and malware lists from {hosts}, and refreshes them when they ask.", "ko": "{hosts}에서 피싱 및 멀웨어 목록을 다운로드하고, 목록에서 요청할 때 업데이트합니다."},
+  "welcomepage.net_wait": {"en": "Nothing has been downloaded yet: the lists are downloaded once you choose a starting point, press Start browsing or open a site.", "ko": "아직 아무것도 다운로드되지 않았습니다. 시작 구성을 선택하거나, “브라우징 시작”을 누르거나, 사이트를 열면 목록이 다운로드됩니다."},
+  "spellcheck.dl_note": {"en": "Downloading a spelling dictionary for {lang} from {server} (LibreOffice dictionaries)", "ko": "{server}에서 {lang} 맞춤법 사전 다운로드 중(LibreOffice 사전)"},
+  "spellcheck.dl_note_short": {"en": "Downloading a spelling dictionary from {server}", "ko": "{server}에서 맞춤법 사전 다운로드 중"},
+  "spellcheck.state_waiting": {"en": "downloaded when you first type in a text field", "ko": "텍스트 필드에 처음 입력할 때 다운로드됨"}
+}

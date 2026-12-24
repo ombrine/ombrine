@@ -1,8 +1,7 @@
 # Ombrine logo: "Rising tide"
 
 A sea-glass fish rises through an ink disc. The disc evokes the initial O
-and the shade of the name; the copper fin is a leaf of paper lifting off
-the page. The artwork was made for this project and is licensed like the
+and the shade of the name; the fish's tail fin is copper. The artwork was made for this project and is licensed like the
 rest of the repository (Apache-2.0, see LICENSE at the root).
 
 ## Files
@@ -31,7 +30,7 @@ differ only in the lettering colours (Vellum, i dot in Sea glass).
 | Ink | `#102B40` | Shade, eye, light-theme lettering |
 | Tide | `#248D91` | Wordmark accent (i dot) |
 | Sea glass | `#85E6D0` | Fish, dark-theme accent |
-| Copper | `#FFB577` | Fin |
+| Copper | `#FFB577` | Tail fin |
 | Vellum | `#FFF7E6` | Reading surface, dark-theme lettering |
 
 ## Usage
@@ -43,6 +42,7 @@ differ only in the lettering colours (Vellum, i dot in Sea glass).
   144 px wide and the wordmark at least 112 px wide.
 - **Themes:** keep the full-colour fish unchanged. On dark surfaces change
   only the lettering from Ink to Vellum and the i dot from Tide to Sea
-  glass. The fish and fin are cutouts over the disc.
+  glass. In the one-ink version the whole fish, tail included, is a
+  cutout over the disc.
 - **Platforms:** the macOS tile includes its margin. On Android the fish
   sits within a centred circle 66% of the canvas width.

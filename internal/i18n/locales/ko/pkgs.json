@@ -6,6 +6,7 @@
   "i18n_names.list_builtin": {"en": "Built-in starter list", "ko": "기본 시작 목록"},
   "i18n_names.list_user": {"en": "My filters", "ko": "내 필터"},
   "i18n_names.list_peterlowe": {"en": "Peter Lowe's ad and tracking server list", "ko": "Peter Lowe의 광고 및 추적 서버 목록"},
+  "i18n_names.list_ublock_quick_fixes": {"en": "uBlock filters – Quick fixes", "ko": "uBlock 필터 – 빠른 수정"},
   "i18n_names.list_ublock_privacy": {"en": "uBlock filters – Privacy", "ko": "uBlock 필터 – 개인정보 보호"},
   "i18n_names.list_easylist_cookie": {"en": "EasyList Cookie (hides cookie banners)", "ko": "EasyList Cookie (쿠키 배너 숨김)"},
   "i18n_names.list_ublock_cookies": {"en": "uBlock filters – Annoyances: cookie notices", "ko": "uBlock 필터 – 방해 요소: 쿠키 알림"},

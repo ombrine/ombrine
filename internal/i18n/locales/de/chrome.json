@@ -189,6 +189,7 @@
   "shield_pause.cookies_on": {"en": "Cookie notices are hidden on all sites", "de": "Cookie-Hinweise werden auf allen Websites ausgeblendet"},
   "shield_pause.cookies": {"en": "Hide cookie banners", "de": "Cookie-Banner ausblenden"},
   "siteinfo.secure": {"en": "Connection is secure", "de": "Verbindung ist sicher"},
+  "siteinfo.secure_user_ca": {"en": "Secure connection, verified by a certificate you added", "de": "Sichere Verbindung, durch ein von Ihnen hinzugefügtes Zertifikat bestätigt"},
   "siteinfo.insecure": {"en": "Your connection to this site is not secure", "de": "Ihre Verbindung zu dieser Website ist nicht sicher"},
   "siteinfo.internal": {"en": "You're viewing a secure browser page", "de": "Sie sehen eine sichere Browser-Seite"},
   "siteinfo.file": {"en": "You're viewing a local or shared file", "de": "Sie sehen eine lokale oder freigegebene Datei"},

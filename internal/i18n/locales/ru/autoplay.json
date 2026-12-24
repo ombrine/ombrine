@@ -1,0 +1,22 @@
+{
+  "autoplay.allow": {"en": "Allow audio and video", "ru": "Разрешить аудио и видео"},
+  "autoplay.standard": {"en": "Limit sound until you interact with the page", "ru": "Ограничивать звук до взаимодействия со страницей"},
+  "autoplay.block_audio": {"en": "Block audio", "ru": "Блокировать аудио"},
+  "autoplay.block_all": {"en": "Block audio and video", "ru": "Блокировать аудио и видео"},
+  "autoplay.label": {"en": "Autoplay", "ru": "Автовоспроизведение"},
+  "autoplay.hint_default": {"en": "Default: {mode}", "ru": "По умолчанию: {mode}"},
+  "autoplay.no_site": {"en": "This page has no site to set autoplay for", "ru": "У этой страницы нет сайта для настройки автовоспроизведения"},
+  "autoplay.popup_head": {"en": "Autoplay on {site}", "ru": "Автовоспроизведение на {site}"},
+  "autoplay.use_default": {"en": "Use the default ({mode})", "ru": "Использовать настройку по умолчанию ({mode})"},
+  "autoplay.popup_note": {"en": "The page reloads.", "ru": "Страница обновится."},
+  "autoplay.more": {"en": "Set the default and see all sites", "ru": "Выбрать настройку по умолчанию и посмотреть все сайты"},
+  "settings.section.autoplay": {"en": "Autoplay", "ru": "Автовоспроизведение"},
+  "settings.autoplay.keywords": {"en": "autoplay video sound play automatically", "ru": "автовоспроизведение автозапуск видео звук аудио воспроизводить автоматически"},
+  "settings.autoplay.desc": {"en": "Choose whether sites may play video and sound by themselves. When autoplay is blocked, a video shows its first image with a play button: click it to play. Video calls keep working on sites that may use your camera or microphone. Changes apply when a page loads or reloads.", "ru": "Выберите, могут ли сайты самостоятельно воспроизводить видео и звук. Когда автовоспроизведение заблокировано, видео показывает первый кадр с кнопкой воспроизведения: нажмите на неё, чтобы запустить видео. Видеозвонки продолжают работать на сайтах, которым разрешено использовать вашу камеру или микрофон. Изменения применяются при загрузке или обновлении страницы."},
+  "settings.autoplay.modes_note": {"en": "Limit sound: muted videos may play, sound only after you click or type on the page (most browsers' default). Block audio: muted videos may play, sound only when you start it. Block audio and video: nothing plays until you start it.", "ru": "Ограничивать звук: видео без звука может воспроизводиться, а звук — только после клика или ввода текста на странице (по умолчанию в большинстве браузеров). Блокировать аудио: видео без звука может воспроизводиться, а звук — только когда вы запустите воспроизведение. Блокировать аудио и видео: ничего не воспроизводится, пока вы не запустите воспроизведение."},
+  "settings.autoplay.sites": {"en": "Sites with their own setting", "ru": "Сайты с индивидуальной настройкой"},
+  "settings.autoplay.none": {"en": "No site has its own autoplay setting. Choose one with the site information button (left of the address) or here.", "ru": "Ни у одного сайта нет индивидуальной настройки автовоспроизведения. Выберите её с помощью кнопки сведений о сайте (слева от адреса) или здесь."},
+  "settings.autoplay.reset_label": {"en": "Reset the autoplay setting of {site}", "ru": "Сбросить настройку автовоспроизведения для {site}"},
+  "settings.autoplay.add_label": {"en": "Add a site", "ru": "Добавить сайт"},
+  "settings.autoplay.reset": {"en": "Reset the autoplay setting of {site}.", "ru": "Настройка автовоспроизведения для {site} сброшена."}
+}

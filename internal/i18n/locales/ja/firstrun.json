@@ -1,0 +1,9 @@
+{
+  "welcomepage.dl_lists": {"en": "Downloads ad, tracker, phishing and malware lists from {hosts}, and refreshes them when they ask.", "ja": "{hosts} から広告、トラッカー、フィッシングおよびマルウェアのリストをダウンロードし、リストの要求に応じて更新します。"},
+  "welcomepage.dl_dns": {"en": "Uses secure DNS through {provider}.", "ja": "{provider} 経由でセキュア DNS を使用します。"},
+  "welcomepage.dl_threats": {"en": "Downloads phishing and malware lists from {hosts}, and refreshes them when they ask.", "ja": "{hosts} からフィッシングおよびマルウェアのリストをダウンロードし、リストの要求に応じて更新します。"},
+  "welcomepage.net_wait": {"en": "Nothing has been downloaded yet: the lists are downloaded once you choose a starting point, press Start browsing or open a site.", "ja": "まだ何もダウンロードされていません。基本設定を選ぶか、「ブラウジングを開始」を押すか、サイトを開くとリストがダウンロードされます。"},
+  "spellcheck.dl_note": {"en": "Downloading a spelling dictionary for {lang} from {server} (LibreOffice dictionaries)", "ja": "{server} から {lang} のスペル辞書をダウンロード中（LibreOffice 辞書）"},
+  "spellcheck.dl_note_short": {"en": "Downloading a spelling dictionary from {server}", "ja": "{server} からスペル辞書をダウンロード中"},
+  "spellcheck.state_waiting": {"en": "downloaded when you first type in a text field", "ja": "テキストフィールドに初めて入力するときにダウンロード"}
+}

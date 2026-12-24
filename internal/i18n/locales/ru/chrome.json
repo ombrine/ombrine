@@ -189,6 +189,7 @@
   "shield_pause.cookies_on": {"en": "Cookie notices are hidden on all sites", "ru": "Баннеры о файлах cookie скрыты на всех сайтах"},
   "shield_pause.cookies": {"en": "Hide cookie banners", "ru": "Скрывать баннеры о файлах cookie"},
   "siteinfo.secure": {"en": "Connection is secure", "ru": "Защищённое соединение"},
+  "siteinfo.secure_user_ca": {"en": "Secure connection, verified by a certificate you added", "ru": "Защищённое соединение, проверенное добавленным вами сертификатом"},
   "siteinfo.insecure": {"en": "Your connection to this site is not secure", "ru": "Подключение к этому сайту не защищено"},
   "siteinfo.internal": {"en": "You're viewing a secure browser page", "ru": "Вы просматриваете защищённую страницу браузера"},
   "siteinfo.file": {"en": "You're viewing a local or shared file", "ru": "Вы просматриваете локальный или сетевой файл"},

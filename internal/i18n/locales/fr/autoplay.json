@@ -1,0 +1,22 @@
+{
+  "autoplay.allow": {"en": "Allow audio and video", "fr": "Autoriser l’audio et la vidéo"},
+  "autoplay.standard": {"en": "Limit sound until you interact with the page", "fr": "Limiter le son tant que vous n’avez pas interagi avec la page"},
+  "autoplay.block_audio": {"en": "Block audio", "fr": "Bloquer l’audio"},
+  "autoplay.block_all": {"en": "Block audio and video", "fr": "Bloquer l’audio et la vidéo"},
+  "autoplay.label": {"en": "Autoplay", "fr": "Lecture automatique"},
+  "autoplay.hint_default": {"en": "Default: {mode}", "fr": "Par défaut : {mode}"},
+  "autoplay.no_site": {"en": "This page has no site to set autoplay for", "fr": "Cette page n’a pas de site pour lequel régler la lecture automatique"},
+  "autoplay.popup_head": {"en": "Autoplay on {site}", "fr": "Lecture automatique sur {site}"},
+  "autoplay.use_default": {"en": "Use the default ({mode})", "fr": "Utiliser le réglage par défaut ({mode})"},
+  "autoplay.popup_note": {"en": "The page reloads.", "fr": "La page est actualisée."},
+  "autoplay.more": {"en": "Set the default and see all sites", "fr": "Choisir le réglage par défaut et voir tous les sites"},
+  "settings.section.autoplay": {"en": "Autoplay", "fr": "Lecture automatique"},
+  "settings.autoplay.keywords": {"en": "autoplay video sound play automatically", "fr": "lecture automatique vidéo son audio lire automatiquement"},
+  "settings.autoplay.desc": {"en": "Choose whether sites may play video and sound by themselves. When autoplay is blocked, a video shows its first image with a play button: click it to play. Video calls keep working on sites that may use your camera or microphone. Changes apply when a page loads or reloads.", "fr": "Choisissez si les sites peuvent lire de la vidéo et du son d’eux-mêmes. Quand la lecture automatique est bloquée, une vidéo affiche sa première image avec un bouton de lecture : cliquez dessus pour la lire. Les appels vidéo continuent de fonctionner sur les sites autorisés à utiliser votre caméra ou votre micro. Les changements s’appliquent au chargement ou à l’actualisation d’une page."},
+  "settings.autoplay.modes_note": {"en": "Limit sound: muted videos may play, sound only after you click or type on the page (most browsers' default). Block audio: muted videos may play, sound only when you start it. Block audio and video: nothing plays until you start it.", "fr": "Limiter le son : les vidéos sans son peuvent être lues, le son seulement après un clic ou une saisie sur la page (le réglage par défaut de la plupart des navigateurs). Bloquer l’audio : les vidéos sans son peuvent être lues, le son seulement quand vous lancez la lecture. Bloquer l’audio et la vidéo : rien n’est lu tant que vous ne lancez pas la lecture."},
+  "settings.autoplay.sites": {"en": "Sites with their own setting", "fr": "Sites avec leur propre réglage"},
+  "settings.autoplay.none": {"en": "No site has its own autoplay setting. Choose one with the site information button (left of the address) or here.", "fr": "Aucun site n’a son propre réglage de lecture automatique. Choisissez-en un avec le bouton d’informations sur le site (à gauche de l’adresse) ou ici."},
+  "settings.autoplay.reset_label": {"en": "Reset the autoplay setting of {site}", "fr": "Réinitialiser le réglage de lecture automatique de {site}"},
+  "settings.autoplay.add_label": {"en": "Add a site", "fr": "Ajouter un site"},
+  "settings.autoplay.reset": {"en": "Reset the autoplay setting of {site}.", "fr": "Le réglage de lecture automatique de {site} a été réinitialisé."}
+}

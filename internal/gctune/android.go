@@ -112,5 +112,8 @@ const desktopHardFraction = 0.9
 // collection this takes runs at most once per releaseEvery: reports
 // that arrive sooner are answered by one run when that time is up.
 func ReleaseMemory() {
+	if isShuttingDown() {
+		return
+	}
 	releaseLimited(time.Now(), release, func(d time.Duration, f func()) { time.AfterFunc(d, f) })
 }

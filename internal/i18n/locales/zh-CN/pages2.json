@@ -13,6 +13,7 @@
   "pdfview.thumbnails": {"en": "Thumbnails", "zh-CN": "缩略图"},
   "pdfview.outline": {"en": "Document outline", "zh-CN": "文档大纲"},
   "pdfview.sidebar": {"en": "Sidebar", "zh-CN": "侧边栏"},
+  "pdfview.resize_sidebar": {"en": "Resize sidebar", "zh-CN": "调整侧边栏大小"},
   "pdfview.page_n": {"en": "Page {n}", "zh-CN": "第{n}页"},
   "pdfview.untitled": {"en": "(untitled)", "zh-CN": "（无标题）"},
   "pdfview.password_prompt": {"en": "This document is password protected. Please enter a password.", "zh-CN": "此文档受密码保护。请输入密码。"},
@@ -34,5 +35,9 @@
   "credits.intro": {"en": "Licenses and notices of the open source code and data included in {brand}.", "zh-CN": "{brand} 中所包含开源代码和数据的许可证与声明。"},
   "credits.about_build": {"en": "About this build", "zh-CN": "关于此版本"},
   "credits.contents": {"en": "Contents", "zh-CN": "目录"},
-  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "zh-CN": "此页面包含以下错误："}
+  "xmldoc.parse_errors": {"en": "This page contains the following errors:", "zh-CN": "此页面包含以下错误："},
+  "aboutombrine.title": {"en": "Ombrine", "zh-CN": "Ombrine"},
+  "aboutombrine.art_alt": {"en": "Ombrine fish swimming in an ink disc", "zh-CN": "在墨色圆盘中游动的 Ombrine 鱼"},
+  "aboutombrine.card": {"en": "Ombrine (Argyrosomus regius). Up to 2 m long. Drums to find its friends. This browser is smaller, quieter, and sends no drumming to anyone.", "zh-CN": "Ombrine（Argyrosomus regius）。体长可达2米。靠发出鼓鸣声寻找同伴。这款浏览器更小巧、更安静，也不会向任何人发送鼓鸣声。"},
+  "aboutombrine.croak": {"en": "Croak", "zh-CN": "鼓鸣声"}
 }
