@@ -163,7 +163,7 @@ func (rt *Runtime) thisMap(v Value, class objClass, name string) (*orderedMap, e
 			return m, nil
 		}
 	}
-	return nil, rt.typeError("Method %s called on incompatible receiver %s", name, rt.describeValue(v))
+	return nil, rt.typeError("Method %s called on incompatible receiver %s", name, rt.v8Str(v))
 }
 
 func canBeHeldWeakly(v Value) bool {
@@ -195,12 +195,12 @@ func (rt *Runtime) initCollections() {
 			return Undefined, err
 		}
 		if !adder.IsCallable() {
-			return Undefined, rt.typeError("'%s' returned for property 'set' of object '#<Map>' is not a function", rt.describeValue(adder))
+			return Undefined, rt.typeError("'%s' returned for property 'set' of object '#<Map>' is not a function", rt.v8Str(adder))
 		}
 		fast := adder.obj() == rt.mapSetFn
 		err = rt.iterate(it, func(e Value) error {
 			if e.kind != KindObject {
-				return rt.typeError("Iterator value %s is not an entry object", rt.describeValue(e))
+				return rt.typeError("Iterator value %s is not an entry object", rt.v8Str(e))
 			}
 			k, err := e.obj().getV(rt, idxKey(0))
 			if err != nil {
@@ -369,7 +369,7 @@ func (rt *Runtime) initCollections() {
 			return Undefined, err
 		}
 		if !adder.IsCallable() {
-			return Undefined, rt.typeError("'%s' returned for property 'add' of object '#<Set>' is not a function", rt.describeValue(adder))
+			return Undefined, rt.typeError("'%s' returned for property 'add' of object '#<Set>' is not a function", rt.v8Str(adder))
 		}
 		fast := adder.obj() == rt.setAddFn
 		err = rt.iterate(it, func(v Value) error {
@@ -502,7 +502,7 @@ func (rt *Runtime) initCollections() {
 				return Undefined, err
 			}
 			if !adder.IsCallable() {
-				return Undefined, rt.typeError("%s.prototype.%s is not a function", name, adderName)
+				return Undefined, rt.typeError("'%s' returned for property '%s' of object '#<%s>' is not a function", rt.v8Str(adder), adderName, name)
 			}
 			err = rt.iterate(it, func(e Value) error {
 				if !isMap {
@@ -510,7 +510,7 @@ func (rt *Runtime) initCollections() {
 					return err
 				}
 				if e.kind != KindObject {
-					return rt.typeError("Iterator value %s is not an entry object", rt.describeValue(e))
+					return rt.typeError("Iterator value %s is not an entry object", rt.v8Str(e))
 				}
 				k, err := e.obj().getV(rt, idxKey(0))
 				if err != nil {
@@ -535,7 +535,7 @@ func (rt *Runtime) initCollections() {
 					return w, nil
 				}
 			}
-			return nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, method, rt.describeValue(this))
+			return nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, method, rt.v8Str(this))
 		}
 		if isMap {
 			rt.defineMethod(proto, "get", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
@@ -612,7 +612,7 @@ func (rt *Runtime) initCollections() {
 		}
 		t := arg(args, 0)
 		if !canBeHeldWeakly(t) {
-			return Undefined, rt.typeError("WeakRef: target must be an object")
+			return Undefined, rt.typeError("WeakRef: invalid target")
 		}
 		o, err := rt.ordinaryCreateFromCtor(nt, rt.weakRefProto, classWeakRef)
 		if err != nil {
@@ -625,7 +625,7 @@ func (rt *Runtime) initCollections() {
 	rt.setGlobal("WeakRef", wrc.Value())
 	rt.defineMethod(wrp, "deref", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject || this.obj().class != classWeakRef {
-			return Undefined, rt.typeError("WeakRef.prototype.deref called on incompatible receiver")
+			return Undefined, rt.badThis("WeakRef.prototype.deref", this)
 		}
 		wr, _ := this.obj().internal.(*weakRef)
 		if wr == nil {
@@ -656,7 +656,7 @@ func (rt *Runtime) initCollections() {
 	rt.setGlobal("FinalizationRegistry", frc.Value())
 	rt.defineMethod(frp, "register", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject || this.obj().class != classFinalizationRegistry {
-			return Undefined, rt.typeError("FinalizationRegistry.prototype.register called on incompatible receiver")
+			return Undefined, rt.badThis("FinalizationRegistry.prototype.register", this)
 		}
 		t := arg(args, 0)
 		if !canBeHeldWeakly(t) {
@@ -667,7 +667,7 @@ func (rt *Runtime) initCollections() {
 		}
 		tok := arg(args, 2)
 		if !canBeHeldWeakly(tok) && tok.kind != KindUndefined {
-			return Undefined, rt.typeError("FinalizationRegistry.prototype.register: invalid unregister token")
+			return Undefined, rt.typeError("Invalid unregisterToken ('%s')", rt.v8Str(tok))
 		}
 		reg, _ := this.obj().internal.(*finRegistry)
 		if reg != nil {
@@ -677,10 +677,10 @@ func (rt *Runtime) initCollections() {
 	})
 	rt.defineMethod(frp, "unregister", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject || this.obj().class != classFinalizationRegistry {
-			return Undefined, rt.typeError("FinalizationRegistry.prototype.unregister called on incompatible receiver")
+			return Undefined, rt.badThis("FinalizationRegistry.prototype.unregister", this)
 		}
 		if !canBeHeldWeakly(arg(args, 0)) {
-			return Undefined, rt.typeError("Invalid unregisterToken")
+			return Undefined, rt.typeError("Invalid unregisterToken ('%s')", rt.v8Str(arg(args, 0)))
 		}
 		reg, _ := this.obj().internal.(*finRegistry)
 		if reg == nil {
@@ -699,9 +699,9 @@ type setRecord struct {
 	keys *Object
 }
 
-func (rt *Runtime) getSetRecord(v Value) (*setRecord, error) {
+func (rt *Runtime) getSetRecord(v Value, method string) (*setRecord, error) {
 	if v.kind != KindObject {
-		return nil, rt.typeError("%s is not an object", rt.describeValue(v))
+		return nil, rt.typeError("%s argument must be an object", method)
 	}
 	o := v.obj()
 	sv, err := o.getV(rt, wkey("size"))
@@ -713,25 +713,25 @@ func (rt *Runtime) getSetRecord(v Value) (*setRecord, error) {
 		return nil, err
 	}
 	if n != n {
-		return nil, rt.typeError("The 'size' property must be a number")
+		return nil, rt.typeError("The .size property is NaN")
 	}
 	n = toIntegerOrInfinity(n)
 	if n < 0 {
-		return nil, rt.rangeError("'size' must be non-negative")
+		return nil, rt.rangeError("'%s' is an invalid size", numberToString(n))
 	}
 	has, err := o.getV(rt, wkey("has"))
 	if err != nil {
 		return nil, err
 	}
 	if !has.IsCallable() {
-		return nil, rt.typeError("'has' is not a function")
+		return nil, rt.typeError("string \"has\" is not a function")
 	}
 	keys, err := o.getV(rt, wkey("keys"))
 	if err != nil {
 		return nil, err
 	}
 	if !keys.IsCallable() {
-		return nil, rt.typeError("'keys' is not a function")
+		return nil, rt.typeError("string \"keys\" is not a function")
 	}
 	return &setRecord{obj: o, size: n, has: has.obj(), keys: keys.obj()}, nil
 }
@@ -742,7 +742,7 @@ func (rt *Runtime) setRecordKeys(r *setRecord, f func(Value) (bool, error)) erro
 		return err
 	}
 	if it.kind != KindObject {
-		return rt.typeError("keys() result is not an object")
+		return rt.typeError("Result of the keys method is not an object")
 	}
 	next, err := it.obj().getV(rt, wkey("next"))
 	if err != nil {
@@ -781,7 +781,7 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 			if err != nil {
 				return Undefined, err
 			}
-			r, err := rt.getSetRecord(arg(args, 0))
+			r, err := rt.getSetRecord(arg(args, 0), "Set.prototype."+name)
 			if err != nil {
 				return Undefined, err
 			}

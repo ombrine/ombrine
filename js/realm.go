@@ -7,6 +7,8 @@ import (
 
 // initRealm creates the intrinsics and the global object.
 func (rt *Runtime) initRealm() {
+	rt.inInit = true
+	defer func() { rt.inInit = false }()
 	rt.objectProto = &Object{shape: rt.emptyShape, flags: ofImmutableProto}
 	fp := rt.newObjectProto(rt.objectProto)
 	fp.class = classFunction
@@ -85,6 +87,7 @@ func (rt *Runtime) initRealm() {
 	rt.initIntl()
 	rt.initGlobals()
 	rt.markFastNatives()
+	rt.markHiddenFrames()
 }
 
 func (rt *Runtime) setGlobal(name string, v Value) {

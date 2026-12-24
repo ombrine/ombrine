@@ -6,9 +6,18 @@ package wasm
 
 // newExc creates the exception thrown by throw: the payload is in the
 // consecutive slots starting at a (vals = r[a:]).
-func (s *Store) newExc(tag *Tag, vals []uint64, rr []any, h []uint64, a int) *Exception {
+func (s *Store) newExc(tag *Tag, vals []uint64, rr []any, h []uint64, a int) (*Exception, error) {
 	ps := tag.typ.Params
-	e := &Exception{tag: tag, payload: make([]Value, len(ps))}
+	bytes := gcObjectHeader + int64(len(ps))*excValueBytes
+	c, err := s.gcCharge(bytes)
+	if err != nil {
+		return nil, err
+	}
+	e := &Exception{store: s, tag: tag, c: c}
+	if c == nil {
+		gcOwnCharge(s, e, bytes)
+	}
+	e.payload = make([]Value, len(ps))
 	for i, p := range ps {
 		v := Value{Type: p}
 		switch {
@@ -21,22 +30,35 @@ func (s *Store) newExc(tag *Tag, vals []uint64, rr []any, h []uint64, a int) *Ex
 		}
 		e.payload[i] = v
 	}
-	return e
+	return e, nil
 }
 
 // unwind searches cur and then the frames below it (down to baseFrames)
 // for a handler of exc. On success the frames above the handler's are
 // popped, the payload is stored and the returned frame continues at the
-// landing pad.
-func (s *Store) unwind(exc *Exception, cur frame, baseFrames int) (frame, bool) {
+// landing pad. Scanned handlers/clauses charge fc's poll budget.
+func (s *Store) unwind(fc *fastCtx, exc *Exception, cur frame, baseFrames int) (frame, bool, error) {
+	var work uint64
 	for {
+		work++
 		cf := cur.cf
 		if len(cf.handlers) > 0 {
-			if cc := cf.findCatch(cur.inst, exc, uint32(cur.pc-1)); cc != nil {
+			cc, scanned := cf.findCatch(cur.inst, exc, uint32(cur.pc-1))
+			work += scanned
+			if cc != nil {
+				if err := s.bulkPoll(fc, cur.inst, work>>8); err != nil {
+					return cur, false, err
+				}
 				s.land(exc, cc, cur.fp)
 				cur.pc = int(cc.pad)
-				return cur, true
+				return cur, true, nil
 			}
+		}
+		if work >= 4096 {
+			if err := s.bulkPoll(fc, cur.inst, work>>8); err != nil {
+				return cur, false, err
+			}
+			work = 0
 		}
 		if cf.usesRefs {
 			end := min(cur.fp+cf.frameSize, len(s.refs))
@@ -45,7 +67,7 @@ func (s *Store) unwind(exc *Exception, cur frame, baseFrames int) (frame, bool) 
 			}
 		}
 		if len(s.frames) <= baseFrames {
-			return cur, false
+			return cur, false, nil
 		}
 		fr := &s.frames[len(s.frames)-1]
 		cur = *fr
@@ -54,11 +76,14 @@ func (s *Store) unwind(exc *Exception, cur frame, baseFrames int) (frame, bool) 
 	}
 }
 
-// findCatch returns the catch clause of cf that handles exc raised at pc.
-func (cf *compiledFunc) findCatch(inst *Instance, exc *Exception, pc uint32) *catchClause {
+// findCatch returns the catch clause of cf that handles exc raised at pc,
+// along with the scan work performed.
+func (cf *compiledFunc) findCatch(inst *Instance, exc *Exception, pc uint32) (*catchClause, uint64) {
 	hs := cf.handlers
+	var scanned uint64
 	hi := -1
 	for i := len(hs) - 1; i >= 0; i-- { // innermost first: later starts are nested deeper
+		scanned++
 		if hs[i].start <= pc && pc < hs[i].end {
 			hi = i
 			break
@@ -67,14 +92,15 @@ func (cf *compiledFunc) findCatch(inst *Instance, exc *Exception, pc uint32) *ca
 	for steps := 0; hi >= 0 && steps <= len(hs); steps++ {
 		h := &hs[hi]
 		for j := range h.catches {
+			scanned++
 			cc := &h.catches[j]
 			if cc.tag < 0 || (int(cc.tag) < len(inst.tags) && inst.tags[cc.tag] == exc.tag) {
-				return cc
+				return cc, scanned
 			}
 		}
 		hi = int(h.parent)
 	}
-	return nil
+	return nil, scanned
 }
 
 // land stores the payload of exc (and the exception itself where the

@@ -21,7 +21,7 @@ func decodeTypeSection(enabledFeatures api.CoreFeatures, r *bytes.Reader) ([]was
 		return nil, err
 	}
 
-	result := make([]wasm.FunctionType, 0, vs)
+	result := make([]wasm.FunctionType, 0, min(vs, 1024))
 	for i := uint32(0); i < vs; i++ {
 		// Peek at the leading byte to check for rec group (0x4e, GC proposal).
 		b, err := r.ReadByte()

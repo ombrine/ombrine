@@ -48,6 +48,9 @@ type Runtime struct {
 	aiCache    arrayIterCache
 	clShapes   *closureShapeSet
 	nNative    int            // native function objects created (NativeFunctionCount)
+	natives    []nativeRec    // builtins being run, outermost first (stacktrace.go)
+	builtins   []*Object      // pristine native functions created in initRealm (MatchingBuiltin)
+	inInit     bool           // true while initRealm is creating intrinsics
 	ctorProto  ctorProtoCache // ctorPrototype (function.go)
 	global     *Object
 	globalLex  map[string]*globalBinding
@@ -68,7 +71,8 @@ type Runtime struct {
 	typedArrayCtors                                                                   [numTypedKinds]*Object
 	errorProtos                                                                       [numErrorKinds]*Object
 	errorCtors                                                                        [numErrorKinds]*Object
-	capturedStackGet, capturedStackSet                                                *Object // Error.captureStackTrace's "stack" accessor
+	stackGet, stackSet                                                                *Object // the "stack" accessor of errors (stacktrace.go)
+	callSiteProto                                                                     *Object // the prototype of CallSite objects (callsite.go)
 	objectCtor, functionCtor, arrayCtor, promiseCtor, regexpCtor, symbolCtor          *Object
 	arraySpeciesGetter                                                                *Object // original get Array[@@species]
 	stringCtor, numberCtor, booleanCtor, mapCtor, setCtor, dateCtor, typedArrayCtor   *Object
@@ -85,9 +89,9 @@ type Runtime struct {
 	regexpProtoVersion                                                                uint32
 	regexpExecSlot                                                                    int // slot of RegExp.prototype.exec (pinned by regexpProtoShape)
 
-	symbolRegistry map[string]*Symbol
-	joinStack      map[*Object]bool
-	jsonDepth      int
+	agent     *agent // symbol registry and job order shared with other Runtimes (agent.go)
+	joinStack map[*Object]bool
+	jsonDepth int
 
 	// jobs
 	jobs              []job
@@ -154,7 +158,7 @@ func New() *Runtime {
 		emptyShape:      newRootShape(),
 		arrayShape:      newRootShape(),
 		globalLex:       map[string]*globalBinding{},
-		symbolRegistry:  map[string]*Symbol{},
+		agent:           newAgent(),
 		maxCallDepth:    DefaultMaxCallDepth,
 		memLimit:        DefaultMemoryLimit,
 		randState:       uint64(time.Now().UnixNano()) | 1,
@@ -475,12 +479,16 @@ func (rt *Runtime) memWatchTick() {
 		min = 32 << 20
 	}
 	if rt.mem.pending.Load() {
-		// an incremental walk is under way: one slice per tick
-		rt.interruptMu.Lock()
-		if rt.entryEpoch == epoch {
-			rt.interruptFlag.CompareAndSwap(0, flagMemCheck)
+		// an incremental walk is under way: wake when the next slice is
+		// due, or sooner if the heap grew sharply
+		now := time.Now().UnixNano()
+		if growth > min || now >= rt.mem.pwNextAt.Load() {
+			rt.interruptMu.Lock()
+			if rt.entryEpoch == epoch {
+				rt.interruptFlag.CompareAndSwap(0, flagMemCheck)
+			}
+			rt.interruptMu.Unlock()
 		}
-		rt.interruptMu.Unlock()
 	} else if growth > min {
 		now := time.Now().UnixNano()
 		gap := 10 * rt.mem.walkDur.Load()
@@ -528,9 +536,11 @@ func (rt *Runtime) guard(f func() (Value, error)) (v Value, err error) {
 	frames, sp, handlers, depth := len(rt.vm.frames), rt.vm.sp, len(rt.vm.handlers), rt.callDepth
 	reentry := rt.vm.reentry
 	inNative, inflight := rt.mem.inNative, rt.mem.inflight
+	natives := len(rt.natives)
 	defer func() {
 		if r := recover(); r != nil {
 			rt.mem.inNative, rt.mem.inflight = inNative, inflight
+			rt.truncateNatives(natives)
 			// restore VM state
 			rt.vm.truncateFrames(frames)
 			rt.vm.sp = sp
@@ -565,16 +575,19 @@ func (rt *Runtime) internalError(r any) error {
 
 // EnqueueJob schedules a microtask.
 func (rt *Runtime) EnqueueJob(f func()) {
-	rt.jobs = append(rt.jobs, job{fn: func() error { f(); return nil }})
+	rt.jobs = append(rt.jobs, job{fn: func() error { f(); return nil }, seq: rt.nextJobSeq()})
 }
 
-func (rt *Runtime) enqueue(f func() error) { rt.jobs = append(rt.jobs, job{fn: f}) }
+func (rt *Runtime) enqueue(f func() error) {
+	rt.jobs = append(rt.jobs, job{fn: f, seq: rt.nextJobSeq()})
+}
 
 // job is a queued microtask: fn, or a promise reaction (which holds its
 // argument).
 type job struct {
-	fn func() error
-	r  *promiseReaction
+	fn  func() error
+	r   *promiseReaction
+	seq uint64 // order among the jobs of the agent (agent.go)
 }
 
 func (rt *Runtime) runJob(j job) error {
@@ -591,11 +604,14 @@ func (rt *Runtime) RunJobs() { rt.RunJobsErr() }
 
 // RunJobsErr is like RunJobs but reports an uncatchable termination
 // (*InterruptedError) or an internal error that stopped the queue.
-func (rt *Runtime) RunJobsErr() error {
+func (rt *Runtime) RunJobsErr() error { return rt.runJobs(^uint64(0), true) }
+
+// runJobs runs the queued jobs numbered below limit (agent.go).
+func (rt *Runtime) runJobs(limit uint64, report bool) error {
 	var stop error
 	rt.guard(func() (Value, error) {
 		rt.drainWeak()
-		for rt.jobsHead < len(rt.jobs) {
+		for rt.jobsHead < len(rt.jobs) && rt.jobs[rt.jobsHead].seq < limit {
 			if err := rt.checkInterrupt(); err != nil {
 				stop = err
 				break
@@ -624,7 +640,9 @@ func (rt *Runtime) RunJobsErr() error {
 		rt.jobs = rt.jobs[:0]
 		rt.jobsHead = 0
 	}
-	rt.reportUnhandled()
+	if report {
+		rt.reportUnhandled()
+	}
 	return nil
 }
 

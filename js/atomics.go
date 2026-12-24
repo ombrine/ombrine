@@ -394,7 +394,7 @@ func (rt *Runtime) atomicsDescribe(v Value) string {
 			return "#<Object>"
 		}
 	}
-	return rt.describeValue(v)
+	return rt.v8Str(v)
 }
 
 // atomicsAccess implements ValidateIntegerTypedArray and

@@ -254,6 +254,7 @@ type SuperMember struct {
 	Span
 	Property Expr // *Identifier when !Computed
 	Computed bool
+	PropPos  int // position of the property name or of the "["
 }
 
 type SuperCall struct {
@@ -274,12 +275,16 @@ type UpdateExpr struct {
 	Op     string // "++" or "--"
 	Prefix bool
 	X      Expr
+	// OpPos is the position engines report for the operation: the
+	// operator (postfix), the last token of the operand (prefix).
+	OpPos int
 }
 
 type BinaryExpr struct {
 	Span
-	Op   string
-	L, R Expr
+	Op    string
+	L, R  Expr
+	OpPos int // position of the operator
 }
 
 type LogicalExpr struct {
@@ -299,6 +304,7 @@ type AssignExpr struct {
 	Op     string // "=", "+=", ... "&&=", "||=", "??="
 	Target Pattern
 	Value  Expr
+	OpPos  int // position of the operator
 }
 
 type CondExpr struct {
@@ -311,6 +317,9 @@ type CallExpr struct {
 	Callee   Expr
 	Args     []Expr
 	Optional bool // callee?.(args)
+	// CallPos is the position engines report for the call: the name
+	// before the "(" when the callee ends with one, else the "(".
+	CallPos int
 }
 
 type NewExpr struct {
@@ -325,6 +334,9 @@ type MemberExpr struct {
 	Property Expr // *Identifier (non-computed), *PrivateName, or expression
 	Computed bool
 	Optional bool // object?.prop
+	// PropPos is the position engines report for the property access
+	// (see Parser.parseCallTail); 0 = unknown.
+	PropPos int
 }
 
 // OptionalChain marks the extent of an optional chain (short-circuit boundary).

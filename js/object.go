@@ -555,8 +555,10 @@ const (
 	ofClassCtor // class constructor (throws when called without new)
 	ofHTMLDDA   // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
 	ofImmutableProto
-	ofInline2 // allocated with 2 inline slots (newObjectSlots) or elements (newArrayLit)
-	ofInline4 // allocated with 4 inline slots or elements
+	ofInline2  // allocated with 2 inline slots (newObjectSlots) or elements (newArrayLit)
+	ofInline4  // allocated with 4 inline slots or elements
+	ofCtorLast // host class prototype: "constructor" listed after its members (see Class.ConstructorLast)
+	ofKeyOrder // string keys listed in a registered order (keyorder.go)
 )
 
 // Objects with few named properties are allocated together with their
@@ -1076,12 +1078,18 @@ func (o *Object) getPrototypeOf(rt *Runtime) (*Object, error) {
 	if p, ok := o.ex.(*proxyHandler); ok {
 		return p.getPrototypeOf(rt, o)
 	}
+	if h, m := o.metaOf(); m != nil {
+		return h.metaGetPrototypeOf(rt, o)
+	}
 	return o.proto, nil
 }
 
 func (o *Object) setPrototypeOf(rt *Runtime, proto *Object) (bool, error) {
 	if p, ok := o.ex.(*proxyHandler); ok {
 		return p.setPrototypeOf(rt, o, proto)
+	}
+	if h, m := o.metaOf(); m != nil {
+		return h.metaSetPrototypeOf(rt, o, proto)
 	}
 	return o.ordinarySetPrototypeOf(proto), nil
 }
@@ -1109,12 +1117,18 @@ func (o *Object) isExtensibleM(rt *Runtime) (bool, error) {
 	if p, ok := o.ex.(*proxyHandler); ok {
 		return p.isExtensible(rt, o)
 	}
+	if h, m := o.metaOf(); m != nil {
+		return h.metaIsExtensible(rt)
+	}
 	return o.extensible(), nil
 }
 
 func (o *Object) preventExtensions(rt *Runtime) (bool, error) {
 	if p, ok := o.ex.(*proxyHandler); ok {
 		return p.preventExtensions(rt, o)
+	}
+	if h, m := o.metaOf(); m != nil {
+		return h.metaPreventExtensions(rt, o)
 	}
 	if o.class == classTypedArray {
 		// fixed length typed arrays: fine
@@ -1190,8 +1204,22 @@ func (o *Object) ordinaryOwnKeys() []PropertyKey {
 	if o.class == classArray {
 		keys = append(keys, wkey("length"))
 	}
-	for _, p := range sh.props {
+	ctorAt := -1 // ofCtorLast: the props index before which "constructor" is listed
+	if o.flags&ofCtorLast != 0 {
+		// alen (an array's length) holds the index for these host objects
+		if s := sh.lookup(wkey("constructor")); s >= 0 && s < int(o.alen) {
+			ctorAt = int(o.alen)
+		}
+	}
+	strStart := len(keys)
+	for i, p := range sh.props {
+		if i == ctorAt {
+			keys = append(keys, wkey("constructor"))
+		}
 		if p.flags&pDeleted != 0 || p.key.sym != nil {
+			continue
+		}
+		if ctorAt >= 0 && p.key == wkey("constructor") {
 			continue
 		}
 		if sh.idxKeys > 0 {
@@ -1200,6 +1228,12 @@ func (o *Object) ordinaryOwnKeys() []PropertyKey {
 			}
 		}
 		keys = append(keys, p.key)
+	}
+	if ctorAt >= len(sh.props) {
+		keys = append(keys, wkey("constructor"))
+	}
+	if o.flags&ofKeyOrder != 0 {
+		o.applyKeyOrder(keys[strStart:])
 	}
 	for _, p := range sh.props {
 		if p.flags&pDeleted == 0 && p.key.sym != nil {
@@ -1635,7 +1669,7 @@ func (rt *Runtime) setProp(o *Object, k PropertyKey, v Value) error {
 		return err
 	}
 	if !ok {
-		return rt.newError(TypeError, "Cannot assign to read only property '%s' of object", k.String())
+		return rt.setFailed(o, k)
 	}
 	return nil
 }

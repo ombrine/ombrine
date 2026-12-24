@@ -93,7 +93,7 @@ func (rt *Runtime) initNumber() {
 			}
 		}
 		if radix < 2 || radix > 36 {
-			return Undefined, rt.rangeError("toString() radix must be between 2 and 36")
+			return Undefined, rt.rangeError("toString() radix argument must be between 2 and 36")
 		}
 		if radix == 10 {
 			return strVal(numberToJSString(x)), nil
@@ -276,7 +276,7 @@ func (rt *Runtime) toBigInt(v Value) (*big.Int, error) {
 		}
 		return b, nil
 	}
-	return nil, rt.typeError("Cannot convert %s to a BigInt", rt.describeValue(p))
+	return nil, rt.typeError("Cannot convert %s to a BigInt", rt.v8Str(p))
 }
 
 func (rt *Runtime) thisBigInt(v Value, method string) (*big.Int, error) {
@@ -355,7 +355,7 @@ func (rt *Runtime) initBigInt() {
 			}
 		}
 		if radix < 2 || radix > 36 {
-			return Undefined, rt.rangeError("toString() radix must be between 2 and 36")
+			return Undefined, rt.rangeError("toString() radix argument must be between 2 and 36")
 		}
 		return strVal(newFlatString(b.Text(int(radix)))), nil
 	})

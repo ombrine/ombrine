@@ -117,6 +117,9 @@ type Store struct {
 	// pollAborted is set when Poll aborts running code; the outermost
 	// Func.Call marks the instances on the aborted stack and clears it.
 	pollAborted bool
+	// releasePending is set when Release is called while a call or hook is
+	// active, so the stack slices are dropped once the outermost call exits.
+	releasePending bool
 
 	gc gcHeap // GC object allocation (accounting cohorts)
 }
@@ -194,8 +197,17 @@ func (s *Store) runHook(f func() error) error {
 
 // Release drops the Store's call stack. Memories and tables return their
 // bytes to the Store and process budgets when they are garbage collected.
+// If called while a WebAssembly call or hook is active, release is deferred
+// until the outermost call returns.
 func (s *Store) Release() {
+	if s.hostDepth > 0 || s.hooks > 0 {
+		s.releasePending = true
+		return
+	}
+	s.releasePending = false
 	s.stack, s.refs, s.hi, s.frames = nil, nil, nil, nil
+	s.refsHW = 0
+	s.gc.cur, s.gc.curObjs = nil, 0
 }
 
 // bugHook, when set, receives recovered internal panics (tests set it to

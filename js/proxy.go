@@ -24,7 +24,7 @@ func (p *proxyHandler) trap(rt *Runtime, name string) (trap, target, handler *Ob
 		return nil, nil, nil, err
 	}
 	target, handler = p.target, p.handler
-	trap, err = rt.getMethod(handler.Value(), wkey(name))
+	trap, err = rt.getMethodNamed(handler.Value(), wkey(name))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -265,10 +265,10 @@ func (p *proxyHandler) get(rt *Runtime, o *Object, k PropertyKey, recv Value) (V
 	}
 	if tok && !td.Configurable {
 		if !td.isAccessor() && !td.Writable && !sameValue(res, td.Value) {
-			return Undefined, rt.typeError("'get' on proxy: property '%s' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value", k.String())
+			return Undefined, rt.typeError("'get' on proxy: property '%s' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '%s' but got '%s')", k.String(), rt.v8Str(td.Value), rt.v8Str(res))
 		}
 		if td.isAccessor() && td.Get.kind == KindUndefined && res.kind != KindUndefined {
-			return Undefined, rt.typeError("'get' on proxy: property '%s' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined'", k.String())
+			return Undefined, rt.typeError("'get' on proxy: property '%s' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '%s')", k.String(), rt.v8Str(res))
 		}
 	}
 	return res, nil
@@ -380,7 +380,7 @@ func (p *proxyHandler) keys(rt *Runtime, o *Object) ([]PropertyKey, error) {
 			return nil, err
 		}
 		if v.kind != KindString && v.kind != KindSymbol {
-			return nil, rt.typeError("%s is not a valid property name", rt.describeValue(v))
+			return nil, rt.typeError("%s is not a valid property name", rt.v8Str(v))
 		}
 		k, _ := rt.toPropertyKey(v)
 		if seen[k] {
@@ -605,7 +605,7 @@ func (rt *Runtime) proxyConstruct(fn *Object, args []Value, nt *Object) (Value, 
 		return Undefined, err
 	}
 	if res.kind != KindObject {
-		return Undefined, rt.typeError("proxy [[Construct]] must return an object")
+		return Undefined, rt.typeError("'construct' on proxy: trap returned non-object ('%s')", rt.v8Str(res))
 	}
 	return res, nil
 }

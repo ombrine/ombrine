@@ -1495,7 +1495,7 @@ func (rt *Runtime) thisNumberFormat(v Value, m string) (*numberFormat, error) {
 			return nf, nil
 		}
 	}
-	return nil, rt.typeError("Method Intl.NumberFormat.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+	return nil, rt.typeError("Method Intl.NumberFormat.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 }
 
 func (rt *Runtime) initIntlNumberFormat(intl *Object) {
@@ -1685,7 +1685,7 @@ func (rt *Runtime) initIntlPluralRules(intl *Object) {
 				return p, nil
 			}
 		}
-		return nil, rt.typeError("Method Intl.PluralRules.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method Intl.PluralRules.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	sel := func(pr *pluralRules, f float64) string {
 		if math.IsNaN(f) || math.IsInf(f, 0) {

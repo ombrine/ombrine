@@ -207,7 +207,7 @@ func (rt *Runtime) taToBigInt(v Value) (*big.Int, error) {
 	case KindNumber:
 		return nil, rt.typeError("Cannot convert %s to a BigInt", numberToString(p.num))
 	}
-	return nil, rt.typeError("Cannot convert %s to a BigInt", rt.describeValue(p))
+	return nil, rt.typeError("Cannot convert %s to a BigInt", rt.v8Str(p))
 }
 
 func (dv *dataView) outOfBounds() bool {
@@ -719,7 +719,9 @@ func (rt *Runtime) taConstruct(kind taKind, args []Value, nt *Object) (Value, er
 	}
 	first := arg(args, 0)
 	if first.kind != KindObject {
-		n, err := rt.toIndex(first)
+		n, err := rt.toIndexOr(first, func(f float64) error {
+			return rt.rangeError("Invalid typed array length: %s", numberToString(f))
+		})
 		if err != nil {
 			return Undefined, err
 		}
@@ -1007,7 +1009,7 @@ func (rt *Runtime) thisAB(this Value, method string, shared bool) (*Object, *arr
 	if shared {
 		name = "SharedArrayBuffer"
 	}
-	return nil, nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, method, rt.describeValue(this))
+	return nil, nil, rt.typeError("Method %s.prototype.%s called on incompatible receiver %s", name, method, rt.v8Str(this))
 }
 
 func (rt *Runtime) abConstructor(shared bool) nativeFn {
@@ -1019,7 +1021,9 @@ func (rt *Runtime) abConstructor(shared bool) nativeFn {
 		if nt == nil {
 			return Undefined, rt.typeError("Constructor %s requires 'new'", name)
 		}
-		n, err := rt.toIndex(arg(args, 0))
+		n, err := rt.toIndexOr(arg(args, 0), func(float64) error {
+			return rt.rangeError("Invalid array buffer length")
+		})
 		if err != nil {
 			return Undefined, err
 		}
@@ -1176,7 +1180,7 @@ func (rt *Runtime) initArrayBuffer() {
 			return Undefined, err
 		}
 		if !ab.resizable {
-			return Undefined, rt.typeError("Method ArrayBuffer.prototype.resize called on incompatible receiver %s", rt.describeValue(this))
+			return Undefined, rt.typeError("Method ArrayBuffer.prototype.resize called on incompatible receiver %s", rt.v8Str(this))
 		}
 		n, err := rt.toIndex(arg(args, 0))
 		if err != nil {
@@ -1310,7 +1314,7 @@ func (rt *Runtime) initSharedArrayBuffer() {
 			return Undefined, err
 		}
 		if !ab.resizable {
-			return Undefined, rt.typeError("Method SharedArrayBuffer.prototype.grow called on incompatible receiver %s", rt.describeValue(this))
+			return Undefined, rt.typeError("Method SharedArrayBuffer.prototype.grow called on incompatible receiver %s", rt.v8Str(this))
 		}
 		n, err := rt.toIndex(arg(args, 0))
 		if err != nil {
@@ -1334,7 +1338,7 @@ func (rt *Runtime) initSharedArrayBuffer() {
 func (rt *Runtime) taCallback(args []Value, method string) (*Object, Value, error) {
 	f := arg(args, 0)
 	if !f.IsCallable() {
-		return nil, Undefined, rt.typeError("%s is not a function", rt.describeValue(f))
+		return nil, Undefined, rt.typeError("%s is not a function", rt.v8Str(f))
 	}
 	return f.obj(), arg(args, 1), nil
 }
@@ -1350,13 +1354,13 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 
 	rt.defineMethod(ctor, "from", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject || !this.obj().isConstructor() {
-			return Undefined, rt.typeError("%s is not a constructor", rt.describeValue(this))
+			return Undefined, rt.typeError("%s is not a constructor", rt.v8Str(this))
 		}
 		c := this.obj()
 		mapFn := arg(args, 1)
 		thisArg := arg(args, 2)
 		if mapFn.kind != KindUndefined && !mapFn.IsCallable() {
-			return Undefined, rt.typeError("%s is not a function", rt.describeValue(mapFn))
+			return Undefined, rt.typeError("%s is not a function", rt.v8Str(mapFn))
 		}
 		source := arg(args, 0)
 		iter, err := rt.getMethod(source, SymKey(SymIterator))
@@ -1424,7 +1428,7 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 	})
 	rt.defineMethod(ctor, "of", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject || !this.obj().isConstructor() {
-			return Undefined, rt.typeError("%s is not a constructor", rt.describeValue(this))
+			return Undefined, rt.typeError("%s is not a constructor", rt.v8Str(this))
 		}
 		items := append([]Value(nil), args...)
 		o, ta, err := rt.taCreateFromCtor(this.obj(), []Value{Int(len(items))})
@@ -1840,7 +1844,7 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 			}
 			f := arg(args, 0)
 			if !f.IsCallable() {
-				return Undefined, rt.typeError("%s is not a function", rt.describeValue(f))
+				return Undefined, rt.typeError("%s is not a function", rt.v8Str(f))
 			}
 			idx := func(j int) int {
 				if right {
@@ -2261,7 +2265,7 @@ func (rt *Runtime) thisDV(this Value, method string) (*dataView, error) {
 			return dv, nil
 		}
 	}
-	return nil, rt.typeError("Method DataView.prototype.%s called on incompatible receiver %s", method, rt.describeValue(this))
+	return nil, rt.typeError("Method DataView.prototype.%s called on incompatible receiver %s", method, rt.v8Str(this))
 }
 
 func (rt *Runtime) initDataView() {

@@ -120,7 +120,9 @@ func matchIntrinsic(m *Module, idx uint32) (nativeFunc, int) {
 }
 
 func matchIntrinsicEntry(m *Module, idx uint32) *intrinsic {
-	if !intrinsicsOn || m == nil || m.raw == nil || int(idx) >= len(m.raw.CodeSection) || int(idx) >= len(m.raw.FunctionSection) {
+	// Never run Go intrinsics on shared memory: concurrent writes by
+	// another agent would violate pre-checked bounds and data-race rules.
+	if !intrinsicsOn || m == nil || m.raw == nil || m.memShared || int(idx) >= len(m.raw.CodeSection) || int(idx) >= len(m.raw.FunctionSection) {
 		return nil
 	}
 	code := &m.raw.CodeSection[idx]
@@ -173,7 +175,7 @@ func aesNative(c *aesConsts) nativeFunc {
 		if err := s.bulkPoll(fc, inst, uint64(r)); err != nil {
 			return false, err
 		}
-		opensslAESEncrypt(mem, c, in, out, key)
+		opensslAESEncrypt(mem, c, in, out, key, uint32(r))
 		intrinsicRuns.Add(1)
 		return true, nil
 	}

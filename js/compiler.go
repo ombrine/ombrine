@@ -74,6 +74,13 @@ type compiler struct {
 	classStack []*classCtx
 	optEnd     *label
 	noLazy     bool // compile nested functions eagerly (lazyVerify references)
+
+	// source text of errors (see callprinter.go): iterNode is the call
+	// being compiled as an iterable, patSite the value the next top-level
+	// pattern destructures
+	iterNode syntax.Expr
+	iterKind int
+	patSite  patSite
 }
 
 type classCtx struct {
@@ -1038,7 +1045,9 @@ func (c *compiler) varDecl(s *syntax.VarDecl) {
 		if id, ok := d.Target.(*syntax.Identifier); ok {
 			name = id.Name
 		}
+		site := c.declPatSite(d.Target, d.Init)
 		c.exprNamed(d.Init, name)
+		c.patSite = site
 		c.bindPattern(d.Target, s.Kind)
 	}
 }
@@ -1274,12 +1283,12 @@ func (c *compiler) forOfStmt(s *syntax.ForOfStmt, labels []string) {
 	ls := c.an.scopes[s]
 	c.allocScope(ls)
 	c.enterScope(ls)
-	c.expr(s.Right)
+	c.exprIter(s.Right, s.Await)
 	c.exitScope(ls)
 	if s.Await {
-		c.emit(opGetAsyncIterator)
+		c.recordIter(c.emit(opGetAsyncIterator), s.Right, true)
 	} else {
-		c.emit(opGetIteratorV)
+		c.recordIter(c.emit(opGetIteratorV), s.Right, false)
 	}
 	r := c.allocRegs(3)
 	c.emit(opPutLocal, int32(r+1))

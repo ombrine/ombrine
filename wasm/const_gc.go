@@ -89,6 +89,11 @@ func (inst *Instance) evalConstGC(sub uint32, d []byte, pc int, st []Value) ([]V
 			}
 			n = uint64(k)
 		}
+		if n >= 1<<16 {
+			if err := s.poll(); err != nil {
+				return nil, pc, err
+			}
+		}
 		arr, err := s.newArray(def, n)
 		if err != nil {
 			return nil, pc, err
@@ -96,10 +101,23 @@ func (inst *Instance) evalConstGC(sub uint32, d []byte, pc int, st []Value) ([]V
 		switch {
 		case sub == 6 && arr.r != nil:
 			for i := range arr.r {
+				if i > 0 && i&0xffff == 0 {
+					if err := s.poll(); err != nil {
+						return nil, pc, err
+					}
+				}
 				arr.r[i] = init.Ref
 			}
 		case sub == 6:
-			arr.fillNum(0, n, init.Bits, init.Hi)
+			const chunk = 1 << 16
+			for off := uint64(0); off < n; off += chunk {
+				if off > 0 {
+					if err := s.poll(); err != nil {
+						return nil, pc, err
+					}
+				}
+				arr.fillNum(off, min(chunk, n-off), init.Bits, init.Hi)
+			}
 		case sub == 8:
 			for i, v := range fixed {
 				if arr.r != nil {
@@ -117,8 +135,16 @@ func (inst *Instance) evalConstGC(sub uint32, d []byte, pc int, st []Value) ([]V
 		}
 		v := vs[0].Ref
 		if sub == 26 {
-			switch v.(type) {
-			case nil, *Struct, *Array, I31:
+			switch x := v.(type) {
+			case nil, I31:
+			case *Struct:
+				if x == nil || x.store != s {
+					v = hostAny{v}
+				}
+			case *Array:
+				if x == nil || x.store != s {
+					v = hostAny{v}
+				}
 			default:
 				v = hostAny{v}
 			}

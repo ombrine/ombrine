@@ -21,8 +21,9 @@ const (
 	maxGlobals          = 1000000
 	maxDataSegments     = 100000
 	maxTables           = 100000
-	maxElementSegments  = 10000000
+	maxElementSegments  = 100000
 	maxTableInitEntries = 10000000
+	maxCustomSections   = 10000
 	maxStringLen        = 100000
 	maxFunctionSize     = 7654321
 	maxParams           = 1000

@@ -109,7 +109,7 @@ func (m *Module) compile(idx uint32) (*compiledFunc, error) {
 		}
 		m.chargeLen += irCost(cf)
 	}
-	m.irTotal += len(cf.code)
+	m.irTotal += len(cf.code) + len(cf.handlers)*2
 	if !m.plainIR && intrinsicsOn {
 		cf.native, cf.nativeSlots = matchIntrinsic(m, idx)
 	}
@@ -161,18 +161,24 @@ func (c *ctrlFrame) arity() []ValType {
 	return c.results
 }
 
+type openHandler struct {
+	handler int
+	frame   int
+}
+
 type translator struct {
-	m         *Module
-	body      []byte
-	pc        int
-	localT    []ValType
-	numLocals uint32
-	numHidden uint32 // legacy catch exception slots after the locals
-	numParams int
-	results   []ValType
-	handlers  []handler
-	openH     []int // handlers whose body is being translated, innermost last
-	tryDepth  int   // legacy try nesting depth needed (hidden slots)
+	m              *Module
+	body           []byte
+	pc             int
+	localT         []ValType
+	numLocals      uint32
+	numHidden      uint32 // legacy catch exception slots after the locals
+	numParams      int
+	results        []ValType
+	handlers       []handler
+	openH          []openHandler // handlers whose body is being translated, innermost last
+	legacyTryDepth int           // active enclosing ckTry frames
+	tryDepth       int           // legacy try nesting depth needed (hidden slots)
 
 	code      []instr
 	brTable   []uint32
@@ -695,6 +701,9 @@ func (t *translator) doEnd() bool {
 		return true
 	}
 	if c.deadEntry {
+		if c.kind == ckTry {
+			t.legacyTryDepth--
+		}
 		t.ctrls = t.ctrls[:len(t.ctrls)-1]
 		return false
 	}
@@ -717,6 +726,9 @@ func (t *translator) doEnd() bool {
 	}
 	t.patch(c, pc)
 	h, results := c.height, c.results
+	if c.kind == ckTry {
+		t.legacyTryDepth--
+	}
 	t.ctrls = t.ctrls[:len(t.ctrls)-1]
 	t.stack = t.stack[:h]
 	for _, r := range results {
@@ -1201,10 +1213,7 @@ func (t *translator) prefixFC() {
 		seg := t.u32()
 		mi := t.u32()
 		if !t.dead() {
-			if t.memType(mi).Is64 {
-				t.sat64Top(3, 1)
-			}
-			if mi != 0 {
+			if mi != 0 || t.memType(mi).Is64 {
 				t.bulk(3, opMemoryInitX, seg, mi)
 			} else {
 				t.bulk(3, opMemoryInit, seg, 0)
@@ -1219,8 +1228,7 @@ func (t *translator) prefixFC() {
 		dm := t.u32()
 		sm := t.u32()
 		if !t.dead() {
-			t.sat64Top(3, copyMask64(t.memType(dm).Is64, t.memType(sm).Is64))
-			if dm != 0 || sm != 0 {
+			if dm != 0 || sm != 0 || t.memType(dm).Is64 || t.memType(sm).Is64 {
 				t.bulk(3, opMemoryCopyX, dm, sm)
 			} else {
 				t.bulk(3, opMemoryCopy, 0, 0)
@@ -1229,10 +1237,7 @@ func (t *translator) prefixFC() {
 	case 11: // memory.fill mem
 		mi := t.u32()
 		if !t.dead() {
-			if t.memType(mi).Is64 {
-				t.sat64Top(3, 5)
-			}
-			if mi != 0 {
+			if mi != 0 || t.memType(mi).Is64 {
 				t.bulk(3, opMemoryFillX, 0, mi)
 			} else {
 				t.bulk(3, opMemoryFill, 0, 0)

@@ -32,17 +32,23 @@ func (vm *vm) tdzError(name string) error {
 }
 
 func (vm *vm) notCallable(code *FuncCode, pc int, v Value) error {
-	if n, ok := code.callNameAt(pc); ok {
-		return vm.rt.typeError("%s is not a function", n)
+	if cn := code.siteAt(pc); cn != nil {
+		switch cn.kind() {
+		case siteCallIter:
+			return vm.rt.typeError("%s is not a function or its return value is not iterable", cn.name)
+		case siteCallAsyncIter:
+			return vm.rt.typeError("%s is not a function or its return value is not async iterable", cn.name)
+		}
+		return vm.rt.typeError("%s is not a function", cn.name)
 	}
-	return vm.rt.typeError("%s is not a function", vm.rt.describeValue(v))
+	return vm.rt.typeError("%s is not a function", vm.rt.defaultCallSite(v))
 }
 
 func (vm *vm) notConstructor(code *FuncCode, pc int, v Value) error {
-	if n, ok := code.callNameAt(pc); ok {
-		return vm.rt.typeError("%s is not a constructor", n)
+	if cn := code.siteAt(pc); cn != nil {
+		return vm.rt.typeError("%s is not a constructor", cn.name)
 	}
-	return vm.rt.typeError("%s is not a constructor", vm.rt.describeValue(v))
+	return vm.rt.typeError("%s is not a constructor", vm.rt.defaultCallSite(v))
 }
 
 // ---- globals ----
@@ -976,7 +982,7 @@ func (vm *vm) putPropSlow(o *Object, k PropertyKey, v Value, ic *propIC, strict 
 		}
 	}
 	if !ok && strict {
-		return rt.typeError("Cannot assign to read only property '%s' of object", k.String())
+		return rt.setFailed(o, k)
 	}
 	return nil
 }
@@ -1117,7 +1123,7 @@ func (vm *vm) putElem(ov, kv, v Value, strict bool) error {
 		return err
 	}
 	if !ok && strict {
-		return rt.typeError("Cannot assign to read only property '%s' of object", k.String())
+		return rt.setFailed(ov.obj(), k)
 	}
 	return nil
 }
@@ -1195,7 +1201,10 @@ func (vm *vm) putSuper(f *frame, this, kv, v Value) error {
 		return err
 	}
 	if !ok {
-		return rt.typeError("Cannot assign to read only property '%s' of object", k.String())
+		if this.kind == KindObject {
+			return rt.setFailed(this.obj(), k)
+		}
+		return rt.setFailed(base, k)
 	}
 	return nil
 }
@@ -1211,7 +1220,7 @@ func (vm *vm) superCall(f *frame, nt Value, args []Value) (Value, error) {
 		return Undefined, err
 	}
 	if sc == nil || !sc.isConstructor() {
-		return Undefined, rt.typeError("Super constructor %s of anonymous class is not a constructor", rt.describeValue(sc.Value()))
+		return Undefined, rt.notSuperConstructor(sc, af)
 	}
 	var ntObj *Object
 	if nt.kind == KindObject {
@@ -1389,7 +1398,7 @@ func (rt *Runtime) arrayIterProtoNoReturn(p *Object) bool {
 	return p == nil
 }
 
-func (vm *vm) spreadInto(a *Object, v Value) error {
+func (vm *vm) spreadInto(a *Object, v Value, code *FuncCode, pc int) error {
 	rt := vm.rt
 	if v.kind == KindObject {
 		src := v.obj()
@@ -1430,7 +1439,7 @@ func (vm *vm) spreadInto(a *Object, v Value) error {
 			return nil
 		}
 	}
-	return rt.iterate(v, func(x Value) error {
+	return vm.iterateAt(code, pc, v, func(x Value) error {
 		if len(a.elems) >= maxDenseElems {
 			return rt.rangeError("Invalid array length")
 		}
@@ -1926,6 +1935,12 @@ type arrayIter struct {
 }
 
 func (vm *vm) getIterator(v Value, async bool) (Value, Value, error) {
+	return vm.getIteratorAt(v, async, nil, 0)
+}
+
+// getIteratorAt is getIterator for the instruction at pc of code, whose
+// recorded source text (if any) names the value that is not iterable.
+func (vm *vm) getIteratorAt(v Value, async bool, code *FuncCode, pc int) (Value, Value, error) {
 	rt := vm.rt
 	if async {
 		m, err := rt.getMethod(v, SymKey(SymAsyncIterator))
@@ -1933,7 +1948,7 @@ func (vm *vm) getIterator(v Value, async bool) (Value, Value, error) {
 			return Undefined, Undefined, err
 		}
 		if m == nil {
-			it, next, err := vm.getIterator(v, false)
+			it, next, err := vm.getIteratorAt(v, false, code, pc)
 			if err != nil {
 				return Undefined, Undefined, err
 			}
@@ -1955,13 +1970,23 @@ func (vm *vm) getIterator(v Value, async bool) (Value, Value, error) {
 		it := rt.newArrayIterator(v.obj(), 0)
 		return it.Value(), rt.arrayIterNext.Value(), nil
 	}
-	m, err := rt.getMethod(v, SymKey(SymIterator))
+	if v.IsNullish() {
+		return Undefined, Undefined, vm.notIterableAt(code, pc, v, async)
+	}
+	var mv Value
+	var err error
+	if v.kind == KindObject {
+		mv, err = v.obj().get(rt, SymKey(SymIterator), v)
+	} else {
+		mv, err = rt.getV(v, SymKey(SymIterator))
+	}
 	if err != nil {
 		return Undefined, Undefined, err
 	}
-	if m == nil {
-		return Undefined, Undefined, rt.typeError("%s is not iterable", rt.describeValue(v))
+	if !mv.IsCallable() {
+		return Undefined, Undefined, vm.notIterableAt(code, pc, v, async)
 	}
+	m := mv.obj()
 	it, err := rt.call(m, v, nil)
 	if err != nil {
 		return Undefined, Undefined, err
@@ -2308,7 +2333,7 @@ func (vm *vm) forInStart(v Value) (Value, error) {
 	// enumerable keys: its own keys are unique, no seen set is needed. The
 	// shape's part is its enum cache (for a dictionary, valid until it
 	// changes), merged with the elements' indices
-	if o.ex == nil {
+	if o.ex == nil && o.flags&ofKeyOrder == 0 {
 		fast := true
 		depth := 0
 		for p := o.proto; p != nil; p = p.proto {

@@ -61,7 +61,7 @@ func (rt *Runtime) initFunction() {
 
 	rt.defineMethod(fp, "call", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if !this.IsCallable() {
-			return Undefined, rt.typeError("Function.prototype.call called on non-function")
+			return Undefined, rt.typeError("Function.prototype.call was called on %s, which is %s and not a function", rt.v8Str(this), v8TypeArticle(this))
 		}
 		var rest []Value
 		if len(args) > 1 {
@@ -71,7 +71,7 @@ func (rt *Runtime) initFunction() {
 	})
 	rt.defineMethod(fp, "apply", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if !this.IsCallable() {
-			return Undefined, rt.typeError("Function.prototype.apply was called on %s, which is not a function", rt.describeValue(this))
+			return Undefined, rt.typeError("Function.prototype.apply was called on %s, which is %s and not a function", rt.v8Str(this), v8TypeArticle(this))
 		}
 		al := arg(args, 1)
 		if al.IsNullish() {
@@ -144,8 +144,7 @@ func (rt *Runtime) initFunction() {
 		return Bool(r), err
 	})
 	fp.setOwn(SymKey(SymHasInstance), hi.Value(), 0)
-	fp.setOwnAccessor(wkey("caller"), rt.throwTypeErrorFn, rt.throwTypeErrorFn, pConfigurable)
-	fp.setOwnAccessor(wkey("arguments"), rt.throwTypeErrorFn, rt.throwTypeErrorFn, pConfigurable)
+	rt.initRestrictedFunctionProps(fp)
 }
 
 // createListFromArrayLike implements CreateListFromArrayLike.
@@ -248,6 +247,9 @@ func (rt *Runtime) initErrors() {
 			}
 			o := rt.newObjectProto(p)
 			o.class = classError
+			d := &errorData{done: true}
+			o.internal = d
+			rt.defineStackAccessor(o)
 			msgArg, optArg := arg(args, 0), arg(args, 1)
 			if kind == AggregateError {
 				msgArg, optArg = arg(args, 1), arg(args, 2)
@@ -258,6 +260,7 @@ func (rt *Runtime) initErrors() {
 					return Undefined, err
 				}
 				o.setOwn(wkey("message"), strVal(s), pWritable|pConfigurable)
+				d.msg = s
 			}
 			if err := rt.installErrorCause(o, optArg); err != nil {
 				return Undefined, err
@@ -272,9 +275,14 @@ func (rt *Runtime) initErrors() {
 				}
 				o.setOwn(wkey("errors"), rt.newArrayFromSlice(errs).Value(), pWritable|pConfigurable)
 			}
-			rt.attachStack(o)
+			// the frames of the error's constructors (everything down to
+			// new.target's) are not part of its stack
+			if limit, ok := rt.stackTraceLimit(); ok {
+				d.trace, d.captured, d.done = rt.snapshotStack(0, nt, limit), true, false
+			}
 			return o.Value(), nil
 		}, proto)
+		ctor.fn.noFrame = true
 		if kind != GenericError {
 			ctor.proto = rt.errorCtors[GenericError]
 		}
@@ -285,7 +293,7 @@ func (rt *Runtime) initErrors() {
 	}
 	rt.defineMethod(rt.errorProto, "toString", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject {
-			return Undefined, rt.typeError("Error.prototype.toString called on non-object")
+			return Undefined, rt.badThis("Error.prototype.toString", this)
 		}
 		s, err := rt.errorToString(this.obj())
 		if err != nil {
@@ -293,43 +301,27 @@ func (rt *Runtime) initErrors() {
 		}
 		return strVal(s), nil
 	})
-	stackGet := rt.newNativeFunc("get stack", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		if this.kind != KindObject {
-			return Undefined, nil
-		}
-		if _, ok := this.obj().internal.(*errorTrace); !ok {
-			return Undefined, nil
-		}
-		return String(rt.errorStackString(this.obj())), nil
-	})
-	stackSet := rt.newNativeFunc("set stack", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		if this.kind != KindObject {
-			return Undefined, rt.typeError("stack setter called on non-object")
-		}
-		return Undefined, rt.definePropertyOrThrow(this.obj(), wkey("stack"), dataDesc(arg(args, 0), true, false, true))
-	})
-	rt.errorProto.setOwnAccessor(wkey("stack"), stackGet, stackSet, pConfigurable)
 	ec := rt.errorCtors[GenericError]
+	rt.defineMethod(ec, "captureStackTrace", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+		return rt.captureStackTrace(args)
+	})
 	rt.defineMethod(ec, "isError", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		v := arg(args, 0)
 		return Bool(v.kind == KindObject && v.obj().class == classError), nil
 	})
-	rt.defineMethod(ec, "captureStackTrace", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		return rt.captureStackTrace(args)
-	})
-	ec.setOwn(wkey("stackTraceLimit"), Int(10), pDefault)
+	ec.setOwn(wkey("stackTraceLimit"), Int(defaultStackLimit), pDefault)
 }
 
 // ---- Symbol ----
 
-func (rt *Runtime) thisSymbol(v Value) (*Symbol, error) {
+func (rt *Runtime) thisSymbol(v Value, method string) (*Symbol, error) {
 	if v.kind == KindSymbol {
 		return v.sym(), nil
 	}
 	if v.kind == KindObject && v.obj().class == classSymbol {
 		return v.obj().prim().sym(), nil
 	}
-	return nil, rt.typeError("%s is not a symbol", rt.describeValue(v))
+	return nil, rt.typeError("%s requires that 'this' be a Symbol", method)
 }
 
 func (rt *Runtime) initSymbol() {
@@ -359,17 +351,18 @@ func (rt *Runtime) initSymbol() {
 			return Undefined, err
 		}
 		key := s.flat()
-		if sym, ok := rt.symbolRegistry[key]; ok {
+		reg := rt.ag().symbols
+		if sym, ok := reg[key]; ok {
 			return symVal(sym), nil
 		}
 		sym := &Symbol{desc: s, registered: true, id: nextSymbolID()}
-		rt.symbolRegistry[key] = sym
+		reg[key] = sym
 		return symVal(sym), nil
 	})
 	rt.defineMethod(ctor, "keyFor", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		v := arg(args, 0)
 		if v.kind != KindSymbol {
-			return Undefined, rt.typeError("%s is not a symbol", rt.describeValue(v))
+			return Undefined, rt.typeError("%s is not a symbol", rt.v8Str(v))
 		}
 		if v.sym().registered {
 			return strVal(v.sym().desc), nil
@@ -377,21 +370,21 @@ func (rt *Runtime) initSymbol() {
 		return Undefined, nil
 	})
 	rt.defineMethod(sp, "toString", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		s, err := rt.thisSymbol(this)
+		s, err := rt.thisSymbol(this, "Symbol.prototype.toString")
 		if err != nil {
 			return Undefined, err
 		}
 		return strVal(s.descriptiveString()), nil
 	})
 	rt.defineMethod(sp, "valueOf", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		s, err := rt.thisSymbol(this)
+		s, err := rt.thisSymbol(this, "Symbol.prototype.valueOf")
 		if err != nil {
 			return Undefined, err
 		}
 		return symVal(s), nil
 	})
 	rt.defineGetter(sp, "description", func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		s, err := rt.thisSymbol(this)
+		s, err := rt.thisSymbol(this, "Symbol.prototype.description")
 		if err != nil {
 			return Undefined, err
 		}
@@ -401,7 +394,7 @@ func (rt *Runtime) initSymbol() {
 		return strVal(s.desc), nil
 	})
 	tp := rt.newNativeFunc("[Symbol.toPrimitive]", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		s, err := rt.thisSymbol(this)
+		s, err := rt.thisSymbol(this, "Symbol.prototype [ @@toPrimitive ]")
 		if err != nil {
 			return Undefined, err
 		}
@@ -429,17 +422,17 @@ func (rt *Runtime) initBoolean() {
 	}, bp)
 	rt.booleanCtor = ctor
 	rt.setGlobal("Boolean", ctor.Value())
-	thisBool := func(rt *Runtime, v Value) (bool, error) {
+	thisBool := func(rt *Runtime, v Value, method string) (bool, error) {
 		if v.kind == KindBool {
 			return v.num != 0, nil
 		}
 		if v.kind == KindObject && v.obj().class == classBoolean {
 			return v.obj().prim().num != 0, nil
 		}
-		return false, rt.typeError("Boolean.prototype method called on incompatible receiver")
+		return false, rt.typeError("Boolean.prototype.%s requires that 'this' be a Boolean", method)
 	}
 	rt.defineMethod(bp, "toString", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		b, err := thisBool(rt, this)
+		b, err := thisBool(rt, this, "toString")
 		if err != nil {
 			return Undefined, err
 		}
@@ -449,7 +442,7 @@ func (rt *Runtime) initBoolean() {
 		return strVal(strFalse), nil
 	})
 	rt.defineMethod(bp, "valueOf", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		b, err := thisBool(rt, this)
+		b, err := thisBool(rt, this, "valueOf")
 		return Bool(b), err
 	})
 }
@@ -470,7 +463,7 @@ func (rt *Runtime) initReflect() {
 	m("apply", 3, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		f := arg(args, 0)
 		if !f.IsCallable() {
-			return Undefined, rt.typeError("%s is not a function", rt.describeValue(f))
+			return Undefined, rt.typeError("Function.prototype.apply was called on %s, which is %s and not a function", rt.v8Str(f), v8TypeArticle(f))
 		}
 		list, err := rt.createListFromArrayLike(arg(args, 2))
 		if err != nil {
@@ -481,13 +474,13 @@ func (rt *Runtime) initReflect() {
 	m("construct", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		f := arg(args, 0)
 		if f.kind != KindObject || !f.obj().isConstructor() {
-			return Undefined, rt.typeError("%s is not a constructor", rt.describeValue(f))
+			return Undefined, rt.typeError("%s is not a constructor", rt.v8Str(f))
 		}
 		nt := f.obj()
 		if len(args) > 2 {
 			n := args[2]
 			if n.kind != KindObject || !n.obj().isConstructor() {
-				return Undefined, rt.typeError("%s is not a constructor", rt.describeValue(n))
+				return Undefined, rt.typeError("%s is not a constructor", rt.v8Str(n))
 			}
 			nt = n.obj()
 		}
@@ -632,7 +625,7 @@ func (rt *Runtime) initReflect() {
 		}
 		p := arg(args, 1)
 		if p.kind != KindObject && p.kind != KindNull {
-			return Undefined, rt.typeError("Object prototype may only be an Object or null")
+			return Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.v8Str(p))
 		}
 		var proto *Object
 		if p.kind == KindObject {
@@ -721,7 +714,7 @@ func (rt *Runtime) initIterators() {
 				return rt.iterResult(v, done).Value(), nil
 			}
 		}
-		return Undefined, rt.typeError("next method called on incompatible receiver %s", rt.describeValue(this))
+		return Undefined, rt.badThis("Array Iterator.prototype.next", this)
 	})
 	rt.arrayIteratorProto.setOwn(SymKey(SymToStringTag), strVal(newFlatString("Array Iterator")), pConfigurable)
 	rt.initIteratorHelpers()
@@ -762,7 +755,10 @@ func (rt *Runtime) defineNativeIterNext(proto *Object, tag string) {
 				return rt.iterResult(v, done).Value(), nil
 			}
 		}
-		return Undefined, rt.typeError("next method called on incompatible receiver %s", rt.describeValue(this))
+		if tag == "RegExp String Iterator" {
+			return Undefined, rt.badThis("%RegExpStringIterator%.prototype.next", this)
+		}
+		return Undefined, rt.badThis(tag+".prototype.next", this)
 	})
 	proto.setOwn(SymKey(SymToStringTag), strVal(newFlatString(tag)), pConfigurable)
 }
@@ -776,7 +772,7 @@ type iterRecord struct {
 
 func (rt *Runtime) getIteratorDirect(v Value) (*iterRecord, error) {
 	if v.kind != KindObject {
-		return nil, rt.typeError("%s is not an object", rt.describeValue(v))
+		return nil, rt.typeError("%s is not an object", rt.v8Str(v))
 	}
 	next, err := v.obj().getV(rt, wkey("next"))
 	if err != nil {
@@ -789,7 +785,7 @@ func (rt *Runtime) getIteratorDirect(v Value) (*iterRecord, error) {
 // reject-primitives).
 func (rt *Runtime) getIteratorFlattenable(v Value) (*iterRecord, error) {
 	if v.kind != KindObject {
-		return nil, rt.typeError("%s is not an object", rt.describeValue(v))
+		return nil, rt.typeError("%s is not an object", rt.v8Str(v))
 	}
 	m, err := rt.getMethod(v, SymKey(SymIterator))
 	if err != nil {
@@ -802,7 +798,7 @@ func (rt *Runtime) getIteratorFlattenable(v Value) (*iterRecord, error) {
 			return nil, err
 		}
 		if it.kind != KindObject {
-			return nil, rt.typeError("%s is not an object", rt.describeValue(it))
+			return nil, rt.typeError("%s is not an object", rt.v8Str(it))
 		}
 	}
 	return rt.getIteratorDirect(it)
@@ -812,6 +808,9 @@ func (rt *Runtime) initIteratorHelpers() {
 	ip := rt.iteratorProto
 	ctor := rt.newNativeCtor("Iterator", 0, func(rt *Runtime, this Value, args []Value, nt *Object) (Value, error) {
 		if nt == nil || nt == rt.global.shapeLookupCtor("Iterator") {
+			if nt == nil {
+				return Undefined, rt.typeError("Constructor Iterator requires 'new'")
+			}
 			return Undefined, rt.typeError("Abstract class Iterator not directly constructable")
 		}
 		o, err := rt.ordinaryCreateFromCtor(nt, rt.iteratorProto, classObject)
@@ -829,7 +828,11 @@ func (rt *Runtime) initIteratorHelpers() {
 		})
 		st := rt.newNativeFunc("set "+name, 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 			if this.kind != KindObject {
-				return Undefined, rt.typeError("Iterator.prototype setter called on non-object")
+				suffix := name
+				if name == "constructor" {
+					suffix = ".constructor"
+				}
+				return Undefined, rt.typeError("set Iterator.prototype%s called on non-object", suffix)
 			}
 			o := this.obj()
 			if o == ip {
@@ -874,7 +877,7 @@ func (rt *Runtime) initIteratorHelpers() {
 	rt.defineMethod(hp, "next", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		h, ok := this.objInternal().(*helper)
 		if !ok {
-			return Undefined, rt.typeError("Iterator helper next called on incompatible receiver")
+			return Undefined, rt.badThis("Iterator Helper.prototype.next", this)
 		}
 		if h.run {
 			return Undefined, rt.typeError("Generator is already running")
@@ -898,7 +901,7 @@ func (rt *Runtime) initIteratorHelpers() {
 	rt.defineMethod(hp, "return", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		h, ok := this.objInternal().(*helper)
 		if !ok {
-			return Undefined, rt.typeError("Iterator helper return called on incompatible receiver")
+			return Undefined, rt.badThis("Iterator Helper.prototype.return", this)
 		}
 		if h.run {
 			return Undefined, rt.typeError("Generator is already running")
@@ -931,13 +934,16 @@ func (rt *Runtime) initIteratorHelpers() {
 	srcNext := func(rt *Runtime, src *iterRecord) (Value, bool, error) {
 		return rt.iterStepValues(src.it, src.next)
 	}
-	getFn := func(rt *Runtime, this Value, f Value) (*iterRecord, *Object, error) {
+	getFn := func(rt *Runtime, this Value, f Value, name string) (*iterRecord, *Object, error) {
 		if this.kind != KindObject {
-			return nil, nil, rt.typeError("Iterator helper called on non-object")
+			return nil, nil, rt.typeError("Iterator.prototype.%s called on non-object", name)
 		}
 		if !f.IsCallable() {
 			rt.iteratorCloseQuiet(this)
-			return nil, nil, rt.typeError("%s is not a function", rt.describeValue(f))
+			if name == "flatMap" {
+				return nil, nil, rt.typeError("Iterator.prototype.flatMap is not a function")
+			}
+			return nil, nil, rt.notCallable(f)
 		}
 		src, err := rt.getIteratorDirect(this)
 		if err != nil {
@@ -953,7 +959,7 @@ func (rt *Runtime) initIteratorHelpers() {
 	}
 	m := func(name string, n int, f nativeFn) { rt.defineMethod(ip, name, n, f) }
 	m("map", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		src, fn, err := getFn(rt, this, arg(args, 0))
+		src, fn, err := getFn(rt, this, arg(args, 0), "map")
 		if err != nil {
 			return Undefined, err
 		}
@@ -972,7 +978,7 @@ func (rt *Runtime) initIteratorHelpers() {
 		}), nil
 	})
 	m("filter", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		src, fn, err := getFn(rt, this, arg(args, 0))
+		src, fn, err := getFn(rt, this, arg(args, 0), "filter")
 		if err != nil {
 			return Undefined, err
 		}
@@ -997,7 +1003,7 @@ func (rt *Runtime) initIteratorHelpers() {
 	takeDrop := func(name string, take bool) {
 		m(name, 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 			if this.kind != KindObject {
-				return Undefined, rt.typeError("Iterator helper called on non-object")
+				return Undefined, rt.typeError("Iterator.prototype.%s called on non-object", name)
 			}
 			n, err := rt.ToNumber(arg(args, 0))
 			if err != nil {
@@ -1006,12 +1012,12 @@ func (rt *Runtime) initIteratorHelpers() {
 			}
 			if n != n {
 				rt.iteratorCloseQuiet(this)
-				return Undefined, rt.rangeError("%s must be positive", rt.describeValue(arg(args, 0)))
+				return Undefined, rt.rangeError("%s must be positive", rt.v8Str(arg(args, 0)))
 			}
 			lim := toIntegerOrInfinity(n)
 			if lim < 0 || lim > maxSafeInt && lim < math.Inf(1) {
 				rt.iteratorCloseQuiet(this)
-				return Undefined, rt.rangeError("%s must be positive", rt.describeValue(arg(args, 0)))
+				return Undefined, rt.rangeError("%s must be positive", rt.v8Str(arg(args, 0)))
 			}
 			src, err := rt.getIteratorDirect(this)
 			if err != nil {
@@ -1030,14 +1036,14 @@ func (rt *Runtime) initIteratorHelpers() {
 					remaining--
 					// IteratorStep: the values of dropped results are not read
 					if !src.next.IsCallable() {
-						return Undefined, true, rt.typeError("%s is not a function", rt.describeValue(src.next))
+						return Undefined, true, rt.notCallable(src.next)
 					}
 					r, err := rt.call(src.next.obj(), src.it, nil)
 					if err != nil {
 						return Undefined, true, err
 					}
 					if r.kind != KindObject {
-						return Undefined, true, rt.typeError("Iterator result %s is not an object", rt.describeValue(r))
+						return Undefined, true, rt.typeError("Iterator result %s is not an object", rt.v8Str(r))
 					}
 					d, err := r.obj().getV(rt, wkey("done"))
 					if err != nil {
@@ -1059,7 +1065,7 @@ func (rt *Runtime) initIteratorHelpers() {
 	takeDrop("take", true)
 	takeDrop("drop", false)
 	m("flatMap", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		src, fn, err := getFn(rt, this, arg(args, 0))
+		src, fn, err := getFn(rt, this, arg(args, 0), "flatMap")
 		if err != nil {
 			return Undefined, err
 		}
@@ -1103,18 +1109,18 @@ func (rt *Runtime) initIteratorHelpers() {
 			var err error
 			if name == "toArray" || name == "reduce" {
 				if this.kind != KindObject {
-					return Undefined, rt.typeError("Iterator helper called on non-object")
+					return Undefined, rt.typeError("Iterator.prototype.%s called on non-object", name)
 				}
 				if name == "reduce" && !arg(args, 0).IsCallable() {
 					rt.iteratorCloseQuiet(this)
-					return Undefined, rt.typeError("%s is not a function", rt.describeValue(arg(args, 0)))
+					return Undefined, rt.notCallable(arg(args, 0))
 				}
 				src, err = rt.getIteratorDirect(this)
 				if name == "reduce" {
 					fn = arg(args, 0).obj()
 				}
 			} else {
-				src, fn, err = getFn(rt, this, arg(args, 0))
+				src, fn, err = getFn(rt, this, arg(args, 0), name)
 			}
 			if err != nil {
 				return Undefined, err
@@ -1199,7 +1205,7 @@ func (rt *Runtime) initIteratorHelpers() {
 				return Undefined, err
 			}
 			if done {
-				return Undefined, rt.typeError("Reduce of empty iterator with no initial value")
+				return Undefined, rt.typeError("Reduce of a done iterator with no initial value")
 			}
 			acc = v
 			i = 1
@@ -1224,14 +1230,14 @@ func (rt *Runtime) initIteratorHelpers() {
 	rt.defineMethod(wrapProto, "next", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		w, ok := this.objInternal().(*wrapped)
 		if !ok {
-			return Undefined, rt.typeError("incompatible receiver")
+			return Undefined, rt.badThis("%WrapForValidIteratorPrototype%.next", this)
 		}
 		return rt.callValue(w.rec.next, w.rec.it, nil)
 	})
 	rt.defineMethod(wrapProto, "return", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		w, ok := this.objInternal().(*wrapped)
 		if !ok {
-			return Undefined, rt.typeError("incompatible receiver")
+			return Undefined, rt.badThis("%WrapForValidIteratorPrototype%.return", this)
 		}
 		m, err := rt.getMethod(w.rec.it, wkey("return"))
 		if err != nil {
@@ -1253,7 +1259,7 @@ func (rt *Runtime) initIteratorHelpers() {
 			rec = &iterRecord{it: it, next: next}
 		} else {
 			if o.kind != KindObject {
-				return Undefined, rt.typeError("%s is not an object", rt.describeValue(o))
+				return Undefined, rt.typeError("Iterator.from called on non-object")
 			}
 			m, err := rt.getMethod(o, SymKey(SymIterator))
 			if err != nil {

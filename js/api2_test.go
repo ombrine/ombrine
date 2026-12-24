@@ -79,3 +79,56 @@ func TestAwaitInClassFieldArrow(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchingBuiltin(t *testing.T) {
+	a, b := New(), New()
+	if len(a.builtins) == 0 || len(a.builtins) != len(b.builtins) {
+		t.Fatalf("builtin counts differ: %d vs %d", len(a.builtins), len(b.builtins))
+	}
+	for i := range a.builtins {
+		fa, fb := a.builtins[i], b.builtins[i]
+		na, _ := fa.OwnDataValue(StrKey("name"))
+		nb, _ := fb.OwnDataValue(StrKey("name"))
+		la, _ := fa.OwnDataValue(StrKey("length"))
+		lb, _ := fb.OwnDataValue(StrKey("length"))
+		if na.StringValue() != nb.StringValue() || la.Float() != lb.Float() {
+			t.Fatalf("builtin[%d] mismatch: (%q,%v) vs (%q,%v)", i, na.StringValue(), la.Float(), nb.StringValue(), lb.Float())
+		}
+	}
+	// Replace and delete Map.prototype.get in b; a's Map.prototype.get
+	// must still resolve to b's pristine Map.prototype.get.
+	bMapGetOrig, err := b.RunScript("t.js", `Map.prototype.get`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.RunScript("t.js", `Map.prototype.get = function () { return 'wrapped' }; delete Map.prototype.has;`); err != nil {
+		t.Fatal(err)
+	}
+	aMapGet, err := a.RunScript("t.js", `Map.prototype.get`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := b.MatchingBuiltin(a, aMapGet.Object())
+	if matched != bMapGetOrig.Object() {
+		t.Fatalf("MatchingBuiltin(Map.prototype.get) did not return pristine target builtin")
+	}
+	// eval, constructors, host functions and closures must not match.
+	for _, expr := range []string{`eval`, `Array`, `Object`, `Function`, `function f(){}; f`} {
+		v, err := a.RunScript("t.js", expr)
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		if got := b.MatchingBuiltin(a, v.Object()); got != nil {
+			t.Errorf("MatchingBuiltin(%s) = %v, want nil", expr, got)
+		}
+	}
+	hostFn := a.NewFunction("host", 0, func(*Runtime, Value, []Value) (Value, error) { return Undefined, nil })
+	if got := b.MatchingBuiltin(a, hostFn); got != nil {
+		t.Errorf("MatchingBuiltin(hostFn) = %v, want nil", got)
+	}
+	// Mismatched source runtime must return nil.
+	c := New()
+	if got := b.MatchingBuiltin(c, aMapGet.Object()); got != nil {
+		t.Errorf("MatchingBuiltin with wrong source runtime = %v, want nil", got)
+	}
+}

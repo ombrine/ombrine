@@ -137,6 +137,12 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 			reportBug("instantiate", r)
 		}
 	}()
+	if s.hooks > 0 {
+		return nil, errHookReentry
+	}
+	if m == nil {
+		return nil, &LinkError{Msg: "nil module"}
+	}
 	if len(imports) != len(m.imports) {
 		return nil, &LinkError{Msg: fmt.Sprintf("expected %d imports, got %d", len(m.imports), len(imports))}
 	}
@@ -149,7 +155,10 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 		}
 		switch d.Kind {
 		case KindFunc:
-			f := ext.(*Func)
+			f, _ := ext.(*Func)
+			if f == nil {
+				return nil, &LinkError{Msg: fmt.Sprintf("import %d %q.%q: nil function", i, d.Module, d.Name)}
+			}
 			if f.store != s {
 				return nil, &LinkError{Msg: fmt.Sprintf("import %q.%q: function from another agent", d.Module, d.Name)}
 			}
@@ -158,7 +167,10 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 			}
 			inst.funcs = append(inst.funcs, f)
 		case KindTable:
-			t := ext.(*Table)
+			t, _ := ext.(*Table)
+			if t == nil {
+				return nil, &LinkError{Msg: fmt.Sprintf("import %d %q.%q: nil table", i, d.Module, d.Name)}
+			}
 			if t.store != s {
 				return nil, &LinkError{Msg: fmt.Sprintf("import %q.%q: table from another agent", d.Module, d.Name)}
 			}
@@ -167,7 +179,10 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 			}
 			inst.tables = append(inst.tables, t)
 		case KindMemory:
-			mm := ext.(*Memory)
+			mm, _ := ext.(*Memory)
+			if mm == nil {
+				return nil, &LinkError{Msg: fmt.Sprintf("import %d %q.%q: nil memory", i, d.Module, d.Name)}
+			}
 			if mm.store != s {
 				return nil, &LinkError{Msg: fmt.Sprintf("import %q.%q: memory from another agent", d.Module, d.Name)}
 			}
@@ -176,7 +191,10 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 			}
 			inst.addMem(mm)
 		case KindGlobal:
-			g := ext.(*Global)
+			g, _ := ext.(*Global)
+			if g == nil {
+				return nil, &LinkError{Msg: fmt.Sprintf("import %d %q.%q: nil global", i, d.Module, d.Name)}
+			}
 			if g.store != s {
 				return nil, &LinkError{Msg: fmt.Sprintf("import %q.%q: global from another agent", d.Module, d.Name)}
 			}
@@ -187,8 +205,8 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 			}
 			inst.globals = append(inst.globals, g)
 		case KindTag:
-			t := ext.(*Tag)
-			if d.Tag == nil || d.Tag.Type == nil || t.def != funcDef(d.Tag.Type) {
+			t, _ := ext.(*Tag)
+			if t == nil || d.Tag == nil || d.Tag.Type == nil || t.def != funcDef(d.Tag.Type) {
 				return nil, &LinkError{Msg: fmt.Sprintf("import %q.%q: incompatible tag", d.Module, d.Name)}
 			}
 			inst.tags = append(inst.tags, t)
@@ -276,10 +294,16 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 		return nil, err
 	}
 	inst.elems = make([][]any, len(raw.ElementSection))
+	var elemWork int
 	for i := range raw.ElementSection {
 		seg := &raw.ElementSection[i]
 		refs := make([]any, len(seg.Init))
 		for j := range seg.Init {
+			if elemWork++; elemWork&4095 == 0 {
+				if err := s.poll(); err != nil {
+					return nil, err
+				}
+			}
 			v, err := inst.evalConst(&seg.Init[j], ValType(seg.Type))
 			if err != nil {
 				return nil, err
@@ -328,7 +352,11 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 		if err != nil {
 			return nil, err
 		}
-		if err := inst.memoryInitAt(seg.MemoryIndex, uint32(i), uint32(sat32(off.Bits)), 0, uint32(len(inst.data[i]))); err != nil {
+		dst := off.Bits
+		if !inst.mems[seg.MemoryIndex].typ.Is64 {
+			dst = uint64(uint32(dst))
+		}
+		if err := inst.memoryInitAt(seg.MemoryIndex, uint32(i), dst, 0, uint32(len(inst.data[i]))); err != nil {
 			return nil, err
 		}
 		inst.data[i] = nil
@@ -342,11 +370,11 @@ func (s *Store) Instantiate(m *Module, imports []Extern) (inst *Instance, err er
 }
 
 func limitsMatch(curMin uint32, have, want Limits) bool {
-	if curMin < want.Min {
+	if uint64(curMin) < want.effectiveMin() {
 		return false
 	}
 	if want.HasMax {
-		if !have.HasMax || have.Max > want.Max {
+		if !have.HasMax || have.effectiveMax() > want.effectiveMax() {
 			return false
 		}
 	}
@@ -396,10 +424,12 @@ func (inst *Instance) evalConst(e *rawwasm.ConstantExpression, t ValType) (Value
 			g := inst.globals[v]
 			st = append(st, Value{Type: g.typ.Type, Bits: g.bits, Hi: g.hi, Ref: g.ref})
 		case rawwasm.OpcodeRefNull:
-			if pc >= len(d) {
+			// Heap type is an s33 LEB128 (1..5 bytes); advance by the full encoding length.
+			_, n, err := leb128.LoadInt33AsInt64(d[pc:])
+			if err != nil {
 				return Value{}, &LinkError{Msg: "bad constant"}
 			}
-			pc++ // heap type
+			pc += int(n)
 			st = append(st, Value{Type: t})
 		case rawwasm.OpcodeRefFunc:
 			v, n, err := leb128.LoadUint32(d[pc:])
@@ -472,11 +502,11 @@ func (inst *Instance) tableInit(table, seg, dst, src, n uint32) error {
 
 // memoryInit implements memory.init (also used for active segments).
 func (inst *Instance) memoryInit(seg, dst, src, n uint32) error {
-	return inst.memoryInitAt(0, seg, dst, src, n)
+	return inst.memoryInitAt(0, seg, uint64(dst), src, n)
 }
 
 // memoryInitAt is memory.init on memory mi.
-func (inst *Instance) memoryInitAt(mi, seg, dst, src, n uint32) error {
+func (inst *Instance) memoryInitAt(mi, seg uint32, dst uint64, src, n uint32) error {
 	d := inst.data[seg]
 	var mem []byte
 	if uint64(mi) < uint64(len(inst.mems)) {
@@ -484,11 +514,12 @@ func (inst *Instance) memoryInitAt(mi, seg, dst, src, n uint32) error {
 		m.refresh() // shared: growth by another agent
 		mem = m.data
 	}
-	if uint64(src)+uint64(n) > uint64(len(d)) || uint64(dst)+uint64(n) > uint64(len(mem)) {
+	n64 := uint64(n)
+	if uint64(src)+n64 > uint64(len(d)) || dst > uint64(len(mem)) || n64 > uint64(len(mem))-dst {
 		return trap(TrapMemoryOutOfBounds)
 	}
-	d64, s64, n64 := uint64(dst), uint64(src), uint64(n) // dst+n may be 1<<32
-	copy(mem[d64:d64+n64], d[s64:s64+n64])
+	s64 := uint64(src)
+	copy(mem[dst:dst+n64], d[s64:s64+n64])
 	return nil
 }
 

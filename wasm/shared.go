@@ -85,6 +85,37 @@ func (m *Memory) refresh() bool {
 	return true
 }
 
+// GrowTo atomically grows a memory to targetPages (for growable
+// SharedArrayBuffer.prototype.grow). For shared memories it delegates to
+// sharedmem.Buffer.GrowTo so concurrent agents cannot overshoot; growing to
+// the current length succeeds without running the grow hook.
+func (m *Memory) GrowTo(targetPages uint32) (ok bool) {
+	if m.store.hooks > 0 || targetPages > m.max {
+		return false
+	}
+	if m.buf == nil {
+		cur := m.Pages()
+		if targetPages < cur {
+			return false
+		}
+		if targetPages == cur {
+			return true
+		}
+		_, ok = m.Grow(targetPages - cur)
+		return ok
+	}
+	if !m.buf.GrowTo(int(targetPages) * PageSize) {
+		return false
+	}
+	if m.refresh() {
+		m.gen++
+		if m.onGrow != nil {
+			m.store.runHook(func() error { m.onGrow(); return nil })
+		}
+	}
+	return true
+}
+
 // growShared is Grow for a shared memory: it grows the buffer in place.
 // The grow hook runs only when the length changed (Chromium keeps
 // memory.buffer for grow(0) of a shared memory).

@@ -167,7 +167,11 @@ func moduleBaseCost(size int) int64 { return 2*int64(size) + 4096 }
 
 // irCost is the memory of one translated function (instr is 16 bytes).
 func irCost(cf *compiledFunc) int64 {
-	return int64(len(cf.code))*16 + int64(len(cf.brTable))*4 + 64
+	n := int64(len(cf.code))*16 + int64(len(cf.brTable))*4 + int64(len(cf.handlers))*40 + 64
+	for i := range cf.handlers {
+		n += int64(len(cf.handlers[i].catches)) * 24
+	}
+	return n
 }
 
 // Compile decodes and validates a module binary using FeaturesDefault.
@@ -294,7 +298,9 @@ func newModule(raw *wasm.Module, f Features, size int) (*Module, error) {
 	}
 	raw.CustomSections = nil
 	m.compiled = make([]*compiledFunc, len(raw.CodeSection))
-	m.chargeLen = moduleBaseCost(size) + int64(len(m.compiled))*8
+	m.chargeLen = moduleBaseCost(size) + int64(len(m.compiled))*8 +
+		int64(len(raw.TypeSection))*192 + int64(len(raw.ElementSection))*72 +
+		int64(len(m.customs))*48
 	m.charge = newAcctBox(processAcct, m)
 	if err := m.charge.set(m.chargeLen); err != nil {
 		return nil, err
@@ -314,9 +320,9 @@ func convTypes(ts []wasm.ValueType) []ValType {
 }
 
 func (m *Module) convTable(t *wasm.Table) *TableType {
-	tt := &TableType{Elem: ValType(t.Type), Limits: Limits{Min: t.Min}, Is64: t.Is64, def: m.heapDef(ValType(t.Type))}
+	tt := &TableType{Elem: ValType(t.Type), Limits: Limits{Min: t.Min, min64: t.Min64}, Is64: t.Is64, def: m.heapDef(ValType(t.Type))}
 	if t.Max != nil {
-		tt.Max, tt.HasMax = *t.Max, true
+		tt.Max, tt.HasMax, tt.max64 = *t.Max, true, t.Max64
 	}
 	return tt
 }
@@ -343,7 +349,11 @@ func convMemory(mm *wasm.Memory) *MemoryType {
 	if mm == nil {
 		return &MemoryType{}
 	}
-	return &MemoryType{Limits: Limits{Min: mm.Min, Max: mm.Max, HasMax: mm.IsMaxEncoded}, Shared: mm.IsShared, Is64: mm.Is64}
+	return &MemoryType{
+		Limits: Limits{Min: mm.Min, Max: mm.Max, HasMax: mm.IsMaxEncoded, min64: mm.Min64, max64: mm.Max64},
+		Shared: mm.IsShared,
+		Is64:   mm.Is64,
+	}
 }
 
 // tableType returns the type of table index idx (imports first).

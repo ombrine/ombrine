@@ -168,7 +168,7 @@ func (rt *Runtime) initIntlCollator(intl *Object) {
 				return c, nil
 			}
 		}
-		return nil, rt.typeError("Method Intl.Collator.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method Intl.Collator.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	rt.defineGetter(proto, "compare", func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		c, err := this(tv, "compare")
@@ -253,7 +253,7 @@ func (rt *Runtime) stringListFromIterable(v Value) ([]string, error) {
 	var out []string
 	err := rt.iterate(v, func(x Value) error {
 		if x.kind != KindString {
-			return rt.typeError("Iterable yielded %s which is not a string", rt.describeValue(x))
+			return rt.typeError("Iterable yielded %s which is not a string", rt.v8Str(x))
 		}
 		out = append(out, x.str().GoString())
 		if len(out)&1023 == 0 {
@@ -303,7 +303,7 @@ func (rt *Runtime) initIntlListFormat(intl *Object) {
 				return l, nil
 			}
 		}
-		return nil, rt.typeError("Method Intl.ListFormat.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method Intl.ListFormat.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	rt.defineMethod(proto, "format", 1, func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		l, err := this(tv, "format")
@@ -501,7 +501,7 @@ func (rt *Runtime) initIntlSegmenter(intl *Object) {
 				return s, nil
 			}
 		}
-		return nil, rt.typeError("Method Intl.Segmenter.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method Intl.Segmenter.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	rt.defineMethod(proto, "segment", 1, func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		s, err := this(tv, "segment")
@@ -536,7 +536,7 @@ func (rt *Runtime) initIntlSegmenter(intl *Object) {
 				return s, nil
 			}
 		}
-		return nil, rt.typeError("Method %%Segments.prototype%%.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method %%Segments.prototype%%.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	rt.defineMethod(segsProto, "containing", 1, func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		segs, err := thisSegs(tv, "containing")
@@ -577,7 +577,7 @@ func (rt *Runtime) initIntlSegmenter(intl *Object) {
 			it, _ = tv.obj().internal.(*segIterObj)
 		}
 		if it == nil {
-			return Undefined, rt.typeError("Method %%SegmentIterator.prototype%%.next called on incompatible receiver %s", rt.describeValue(tv))
+			return Undefined, rt.typeError("Method %%SegmentIterator.prototype%%.next called on incompatible receiver %s", rt.v8Str(tv))
 		}
 		if it.pos >= len(it.segs.bounds)-1 {
 			return rt.iterResult(Undefined, true).Value(), nil
@@ -681,7 +681,7 @@ func (rt *Runtime) initIntlDisplayNames(intl *Object) {
 				return d, nil
 			}
 		}
-		return nil, rt.typeError("Method Intl.DisplayNames.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method Intl.DisplayNames.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	rt.defineMethod(proto, "of", 1, func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		dn, err := this(tv, "of")

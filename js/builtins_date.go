@@ -3,8 +3,8 @@ package js
 import (
 	"math"
 	"strconv"
-	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ---------------------------------------------------------------------------
@@ -24,8 +24,6 @@ const (
 var (
 	dateDayNames   = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 	dateMonthNames = [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
-	dateMonthFull  = [12]string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
-	dateDayFull    = [7]string{"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"}
 )
 
 func dateFloorDiv(a, b int64) int64 {
@@ -315,457 +313,623 @@ func dateIsoString(tv float64) string {
 }
 
 // ---- parsing ----
+//
+// Date.parse accepts the ECMAScript date-time format and, as every
+// engine does, a loose "legacy" syntax on top of it. What the legacy
+// syntax accepts and what it yields is implementation-defined but
+// observable, and pages compare it with the engine the user agent names,
+// so the rules here are V8's: the tokens, the ES5 fast path and its
+// hand-over to the legacy rules, and the day, time and zone composition
+// are adapted from V8's date parser (src/date/dateparser.h,
+// dateparser-inl.h, dateparser.cc):
+//
+//	Copyright 2011 the V8 project authors. All rights reserved.
+//	Use of this source code is governed by a BSD-style license that can
+//	be found in the LICENSE file.
+//
+// Go port co-authored by Claude Fable 5.2 (Anthropic) for Ombrine.
 
 // parseDate implements Date.parse; returns NaN for unrecognized input.
 func (rt *Runtime) parseDate(s string) float64 {
-	if len(s) > 1000 {
+	var f dateParsed
+	if !dateParseString(s, &f) {
 		return math.NaN()
 	}
-	s = strings.TrimSpace(s)
-	if t, ok := rt.parseISODate(s); ok {
-		return t
-	}
-	return rt.parseLegacyDate(s)
-}
-
-type dateIsoScanner struct {
-	s string
-	i int
-}
-
-func (p *dateIsoScanner) digits(n int) (int64, bool) {
-	if p.i+n > len(p.s) {
-		return 0, false
-	}
-	var v int64
-	for k := 0; k < n; k++ {
-		c := p.s[p.i+k]
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		v = v*10 + int64(c-'0')
-	}
-	p.i += n
-	return v, true
-}
-
-func (p *dateIsoScanner) peek() byte {
-	if p.i < len(p.s) {
-		return p.s[p.i]
-	}
-	return 0
-}
-
-func (rt *Runtime) parseISODate(s string) (float64, bool) {
-	p := &dateIsoScanner{s: s}
-	var year int64
-	var ok bool
-	switch c := p.peek(); c {
-	case '+', '-':
-		p.i++
-		year, ok = p.digits(6)
-		if !ok {
-			return 0, false
-		}
-		if c == '-' {
-			if year == 0 {
-				return math.NaN(), true
-			}
-			year = -year
-		}
-	default:
-		year, ok = p.digits(4)
-		if !ok {
-			return 0, false
-		}
-	}
-	month, day := int64(1), int64(1)
-	if p.peek() == '-' {
-		p.i++
-		if month, ok = p.digits(2); !ok {
-			return 0, false
-		}
-		if p.peek() == '-' {
-			p.i++
-			if day, ok = p.digits(2); !ok {
-				return 0, false
-			}
-		}
-	}
-	if month < 1 || month > 12 || day < 1 || day > dateDaysInMonth(year, month) {
-		if p.i == len(s) || p.peek() == 'T' || p.peek() == 't' {
-			return math.NaN(), true
-		}
-		return 0, false
-	}
-	var h, mi, sec, ms int64
-	local := false
-	offset := int64(0)
-	if p.i < len(s) {
-		c := p.peek()
-		if c != 'T' && c != 't' && c != ' ' {
-			return 0, false
-		}
-		p.i++
-		if h, ok = p.digits(2); !ok {
-			return 0, false
-		}
-		if p.peek() != ':' {
-			return 0, false
-		}
-		p.i++
-		if mi, ok = p.digits(2); !ok {
-			return 0, false
-		}
-		if p.peek() == ':' {
-			p.i++
-			if sec, ok = p.digits(2); !ok {
-				return 0, false
-			}
-			if p.peek() == '.' || p.peek() == ',' {
-				p.i++
-				n := 0
-				for p.i < len(s) && s[p.i] >= '0' && s[p.i] <= '9' {
-					if n < 3 {
-						ms = ms*10 + int64(s[p.i]-'0')
-					}
-					n++
-					p.i++
-				}
-				if n == 0 {
-					return 0, false
-				}
-				for ; n < 3; n++ {
-					ms *= 10
-				}
-			}
-		}
-		if h > 24 || mi > 59 || sec > 59 || (h == 24 && (mi != 0 || sec != 0 || ms != 0)) {
-			return math.NaN(), true
-		}
-		local = true
-		switch c := p.peek(); c {
-		case 'Z', 'z':
-			p.i++
-			local = false
-		case '+', '-':
-			p.i++
-			oh, ok := p.digits(2)
-			if !ok {
-				return 0, false
-			}
-			if p.peek() == ':' {
-				p.i++
-			}
-			om, ok := p.digits(2)
-			if !ok {
-				return 0, false
-			}
-			if oh > 23 || om > 59 {
-				return math.NaN(), true
-			}
-			offset = oh*60 + om
-			if c == '-' {
-				offset = -offset
-			}
-			local = false
-		}
-		if p.i != len(s) {
-			return 0, false
-		}
-	}
-	t := makeDate(makeDay(float64(year), float64(month-1), float64(day)), makeTime(float64(h), float64(mi), float64(sec), float64(ms)))
-	if local {
-		t = rt.utcFromLocal(t)
+	t := makeDate(makeDay(float64(f.year), float64(f.month), float64(f.day)),
+		makeTime(float64(f.hour), float64(f.minute), float64(f.second), float64(f.ms)))
+	if f.hasOffset {
+		t -= float64(f.offsetSec) * msPerSecond
 	} else {
-		t -= float64(offset) * msPerMinute
-	}
-	return timeClip(t), true
-}
-
-func dateDaysInMonth(y, m int64) int64 {
-	switch m {
-	case 2:
-		if (y%4 == 0 && y%100 != 0) || y%400 == 0 {
-			return 29
+		// local time; values too far outside the time range to be
+		// brought back by a zone offset are not converted
+		if !dateIsFinite(t) || math.Abs(t) > maxTimeVal+30*msPerDay {
+			return math.NaN()
 		}
-		return 28
-	case 4, 6, 9, 11:
-		return 30
-	}
-	return 31
-}
-
-type dateDtok struct {
-	kind  byte // 'n' number, 'w' word, 'p' punct
-	num   int64
-	ndig  int
-	word  string
-	punct byte
-}
-
-func dateTokenizeDate(s string) ([]dateDtok, bool) {
-	var toks []dateDtok
-	for i := 0; i < len(s); {
-		c := s[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
-			i++
-		case c == '(':
-			depth := 0
-			for i < len(s) {
-				if s[i] == '(' {
-					depth++
-				} else if s[i] == ')' {
-					depth--
-					if depth == 0 {
-						i++
-						break
-					}
-				}
-				i++
-			}
-		case c >= '0' && c <= '9':
-			j := i
-			var v int64
-			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
-				if j-i < 12 {
-					v = v*10 + int64(s[j]-'0')
-				}
-				j++
-			}
-			if j-i > 12 {
-				return nil, false
-			}
-			toks = append(toks, dateDtok{kind: 'n', num: v, ndig: j - i})
-			i = j
-		case (c|0x20) >= 'a' && (c|0x20) <= 'z':
-			j := i
-			for j < len(s) && ((s[j]|0x20) >= 'a' && (s[j]|0x20) <= 'z' || s[j] == '.') {
-				j++
-			}
-			w := strings.ToLower(strings.TrimRight(s[i:j], "."))
-			toks = append(toks, dateDtok{kind: 'w', word: w})
-			i = j
-		case c == ':' || c == '/' || c == '-' || c == '+' || c == '.':
-			toks = append(toks, dateDtok{kind: 'p', punct: c})
-			i++
-		default:
-			return nil, false
-		}
-	}
-	return toks, true
-}
-
-var dateTzAbbrevs = map[string]int64{
-	"gmt": 0, "utc": 0, "ut": 0, "z": 0,
-	"est": -300, "edt": -240, "cst": -360, "cdt": -300,
-	"mst": -420, "mdt": -360, "pst": -480, "pdt": -420,
-}
-
-func (rt *Runtime) parseLegacyDate(s string) float64 {
-	nan := math.NaN()
-	toks, ok := dateTokenizeDate(s)
-	if !ok || len(toks) == 0 {
-		return nan
-	}
-	year, month, day := int64(-1), int64(-1), int64(-1)
-	yearDigits := 0
-	h, mi, sec, ms := int64(-1), int64(0), int64(0), int64(0)
-	ampm := 0
-	tzSet := false
-	var tz int64
-	var nums []dateDtok
-	at := func(i int) dateDtok {
-		if i < len(toks) {
-			return toks[i]
-		}
-		return dateDtok{}
-	}
-	isP := func(i int, c byte) bool { t := at(i); return t.kind == 'p' && t.punct == c }
-	isN := func(i int) bool { return at(i).kind == 'n' }
-	for i := 0; i < len(toks); {
-		t := toks[i]
-		switch t.kind {
-		case 'n':
-			switch {
-			case isP(i+1, ':') && isN(i+2):
-				if h >= 0 {
-					return nan
-				}
-				h = t.num
-				mi = at(i + 2).num
-				i += 3
-				if isP(i, ':') && isN(i+1) {
-					sec = at(i + 1).num
-					i += 2
-					if isP(i, '.') && isN(i+1) {
-						f := at(i + 1)
-						ms = f.num
-						for d := f.ndig; d > 3; d-- {
-							ms /= 10
-						}
-						for d := f.ndig; d < 3; d++ {
-							ms *= 10
-						}
-						i += 2
-					}
-				}
-			case (isP(i+1, '/') || (isP(i+1, '-') && t.ndig >= 3)) && isN(i+2):
-				if month >= 0 || day >= 0 {
-					return nan
-				}
-				sep := at(i + 1).punct
-				a, b := t, at(i+2)
-				i += 3
-				var c dateDtok
-				hasC := false
-				if isP(i, sep) && isN(i+1) {
-					c = at(i + 1)
-					hasC = true
-					i += 2
-				}
-				if a.ndig >= 3 || a.num > 31 {
-					year, yearDigits = a.num, a.ndig
-					month = b.num
-					if hasC {
-						day = c.num
-					} else {
-						day = 1
-					}
-				} else {
-					month, day = a.num, b.num
-					if hasC {
-						year, yearDigits = c.num, c.ndig
-					}
-				}
-				if sep == '-' && h < 0 && at(i).kind == 'w' && at(i).word == "t" {
-					i++
-				}
-			default:
-				nums = append(nums, t)
-				i++
-			}
-		case 'p':
-			if (t.punct == '+' || t.punct == '-') && isN(i+1) && (h >= 0 || tzSet) {
-				n := at(i + 1)
-				i += 2
-				var off int64
-				if isP(i, ':') && isN(i+1) {
-					off = n.num*60 + at(i+1).num
-					i += 2
-				} else if n.ndig <= 2 {
-					off = n.num * 60
-				} else {
-					off = n.num/100*60 + n.num%100
-				}
-				if t.punct == '-' {
-					off = -off
-				}
-				tz = off
-				tzSet = true
-			} else if t.punct == '-' && isN(i+1) && h < 0 && len(nums) == 0 && year < 0 && month < 0 {
-				// negative year e.g. "-000001" is not supported in legacy form
-				return nan
-			} else {
-				i++
-			}
-		case 'w':
-			w := t.word
-			i++
-			if w == "am" || w == "pm" {
-				if w == "am" {
-					ampm = 1
-				} else {
-					ampm = 2
-				}
-				continue
-			}
-			if off, ok := dateTzAbbrevs[w]; ok {
-				tz = off
-				tzSet = true
-				continue
-			}
-			if len(w) >= 3 {
-				found := false
-				for k, m := range dateMonthFull {
-					if strings.HasPrefix(m, w) {
-						if month >= 0 {
-							return nan
-						}
-						month = int64(k) + 1
-						found = true
-						break
-					}
-				}
-				if found {
-					continue
-				}
-				for _, d := range dateDayFull {
-					if strings.HasPrefix(d, w) {
-						found = true
-						break
-					}
-				}
-				if found {
-					continue
-				}
-			}
-			if w == "t" && h < 0 {
-				continue
-			}
-			return nan
-		}
-	}
-	// assign loose numbers
-	for _, n := range nums {
-		switch {
-		case month >= 0 && day < 0 && n.ndig <= 2 && n.num >= 1 && n.num <= 31 && !(year < 0 && false):
-			day = n.num
-		case year < 0:
-			year, yearDigits = n.num, n.ndig
-		case day < 0 && n.num >= 1 && n.num <= 31:
-			day = n.num
-		default:
-			return nan
-		}
-	}
-	if month < 0 || year < 0 {
-		return nan
-	}
-	if day < 0 {
-		day = 1
-	}
-	if yearDigits <= 2 && year < 100 {
-		if year < 50 {
-			year += 2000
-		} else {
-			year += 1900
-		}
-	}
-	if h < 0 {
-		h = 0
-	}
-	if ampm != 0 {
-		if h > 12 || h == 0 && false {
-			return nan
-		}
-		if ampm == 1 && h == 12 {
-			h = 0
-		} else if ampm == 2 && h < 12 {
-			h += 12
-		}
-	}
-	if month < 1 || month > 12 || day < 1 || day > 31 || h > 24 || mi > 59 || sec > 59 {
-		return nan
-	}
-	t := makeDate(makeDay(float64(year), float64(month-1), float64(day)), makeTime(float64(h), float64(mi), float64(sec), float64(ms)))
-	if tzSet {
-		t -= float64(tz) * msPerMinute
-	} else {
 		t = rt.utcFromLocal(t)
 	}
 	return timeClip(t)
+}
+
+// dateParsed is the outcome of dateParseString: civil fields (month is
+// 0-based) and the UTC offset in seconds, if the string gave one.
+type dateParsed struct {
+	year, month, day         int
+	hour, minute, second, ms int
+	offsetSec                int
+	hasOffset                bool
+}
+
+const dateNone = math.MaxInt32
+
+type dateTokKind uint8
+
+const (
+	dateTokEnd dateTokKind = iota
+	dateTokNumber
+	dateTokSymbol  // one of : - + . )
+	dateTokSpace   // one white space character
+	dateTokWord    // letters (and anything above 'A'): keyword or garbage
+	dateTokUnknown // any other character, or a parenthesised comment
+	dateTokInvalid // result of a failed ES5 parse
+)
+
+type dateKwKind uint8
+
+const (
+	dateKwNone dateKwKind = iota
+	dateKwMonth
+	dateKwAmPm
+	dateKwZone
+	dateKwT
+)
+
+type dateTok struct {
+	kind  dateTokKind
+	kw    dateKwKind
+	sym   byte
+	n     int // number value, or keyword value
+	width int // characters of a number or word
+}
+
+func (t dateTok) isSym(c byte) bool      { return t.kind == dateTokSymbol && t.sym == c }
+func (t dateTok) isSign() bool           { return t.kind == dateTokSymbol && (t.sym == '+' || t.sym == '-') }
+func (t dateTok) isFixed(w int) bool     { return t.kind == dateTokNumber && t.width == w }
+func (t dateTok) isKw(k dateKwKind) bool { return t.kind == dateTokWord && t.kw == k }
+func (t dateTok) isZ() bool              { return t.isKw(dateKwZone) && t.width == 1 }
+
+// dateKeywords lists the words the parser knows by their first three
+// letters (lower case; shorter words are padded with 0).
+var dateKeywords = [...]struct {
+	pre  [3]rune
+	kind dateKwKind
+	val  int
+}{
+	{[3]rune{'j', 'a', 'n'}, dateKwMonth, 1}, {[3]rune{'f', 'e', 'b'}, dateKwMonth, 2},
+	{[3]rune{'m', 'a', 'r'}, dateKwMonth, 3}, {[3]rune{'a', 'p', 'r'}, dateKwMonth, 4},
+	{[3]rune{'m', 'a', 'y'}, dateKwMonth, 5}, {[3]rune{'j', 'u', 'n'}, dateKwMonth, 6},
+	{[3]rune{'j', 'u', 'l'}, dateKwMonth, 7}, {[3]rune{'a', 'u', 'g'}, dateKwMonth, 8},
+	{[3]rune{'s', 'e', 'p'}, dateKwMonth, 9}, {[3]rune{'o', 'c', 't'}, dateKwMonth, 10},
+	{[3]rune{'n', 'o', 'v'}, dateKwMonth, 11}, {[3]rune{'d', 'e', 'c'}, dateKwMonth, 12},
+	{[3]rune{'a', 'm', 0}, dateKwAmPm, 0}, {[3]rune{'p', 'm', 0}, dateKwAmPm, 12},
+	{[3]rune{'u', 't', 0}, dateKwZone, 0}, {[3]rune{'u', 't', 'c'}, dateKwZone, 0},
+	{[3]rune{'z', 0, 0}, dateKwZone, 0}, {[3]rune{'g', 'm', 't'}, dateKwZone, 0},
+	{[3]rune{'c', 'd', 't'}, dateKwZone, -5}, {[3]rune{'c', 's', 't'}, dateKwZone, -6},
+	{[3]rune{'e', 'd', 't'}, dateKwZone, -4}, {[3]rune{'e', 's', 't'}, dateKwZone, -5},
+	{[3]rune{'m', 'd', 't'}, dateKwZone, -6}, {[3]rune{'m', 's', 't'}, dateKwZone, -7},
+	{[3]rune{'p', 'd', 't'}, dateKwZone, -7}, {[3]rune{'p', 's', 't'}, dateKwZone, -8},
+	{[3]rune{'t', 0, 0}, dateKwT, 0},
+}
+
+// dateScanner splits a date string into tokens with one token of
+// lookahead. A NUL character ends the input, as in V8.
+type dateScanner struct {
+	s    string
+	pos  int
+	next dateTok
+}
+
+func (sc *dateScanner) ch() rune {
+	if sc.pos >= len(sc.s) {
+		return 0
+	}
+	if c := sc.s[sc.pos]; c < utf8.RuneSelf {
+		return rune(c)
+	}
+	r, _ := utf8.DecodeRuneInString(sc.s[sc.pos:])
+	return r
+}
+
+func (sc *dateScanner) adv() {
+	if sc.pos >= len(sc.s) {
+		return
+	}
+	if sc.s[sc.pos] < utf8.RuneSelf {
+		sc.pos++
+		return
+	}
+	_, n := utf8.DecodeRuneInString(sc.s[sc.pos:])
+	sc.pos += n
+}
+
+// dateIsSpace reports white space in the narrow sense: line terminators
+// are not part of it (the ASCII ones separate tokens like any other
+// punctuation, U+2028 and U+2029 count as word characters).
+func dateIsSpace(r rune) bool {
+	return isJSWhitespace(r) && r != '\n' && r != '\r' && r != 0x2028 && r != 0x2029
+}
+
+func (sc *dateScanner) scan() dateTok {
+	c := sc.ch()
+	switch {
+	case c == 0:
+		return dateTok{kind: dateTokEnd}
+	case c >= '0' && c <= '9':
+		// leading zeros count for the width only; at most 9 digits
+		// after them contribute to the value
+		start := sc.pos
+		for sc.ch() == '0' {
+			sc.pos++
+		}
+		n, digits := 0, 0
+		for c = sc.ch(); c >= '0' && c <= '9'; c = sc.ch() {
+			if digits < 9 {
+				n = n*10 + int(c-'0')
+			}
+			digits++
+			sc.pos++
+		}
+		return dateTok{kind: dateTokNumber, n: n, width: sc.pos - start}
+	case c == ':' || c == '-' || c == '+' || c == '.' || c == ')':
+		sc.pos++
+		return dateTok{kind: dateTokSymbol, sym: byte(c)}
+	case c >= 'A' && !dateIsSpace(c):
+		var pre [3]rune
+		width := 0
+		for c = sc.ch(); c >= 'A' && !dateIsSpace(c); c = sc.ch() {
+			if width < 3 {
+				if c >= 'A' && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				pre[width] = c
+			}
+			width++
+			sc.adv()
+		}
+		t := dateTok{kind: dateTokWord, width: width}
+		for _, k := range dateKeywords {
+			// only month names may be longer than their three letters
+			if k.pre == pre && (width <= 3 || k.kind == dateKwMonth) {
+				t.kw, t.n = k.kind, k.val
+				break
+			}
+		}
+		return t
+	case dateIsSpace(c):
+		sc.adv()
+		return dateTok{kind: dateTokSpace}
+	case c == '(':
+		// a parenthesised comment, nesting allowed, closed or not
+		depth := 0
+		for {
+			if c == ')' {
+				depth--
+			} else if c == '(' {
+				depth++
+			}
+			sc.adv()
+			c = sc.ch()
+			if depth <= 0 || c == 0 {
+				break
+			}
+		}
+		return dateTok{kind: dateTokUnknown}
+	}
+	sc.adv()
+	return dateTok{kind: dateTokUnknown}
+}
+
+func (sc *dateScanner) take() dateTok {
+	t := sc.next
+	sc.next = sc.scan()
+	return t
+}
+
+func (sc *dateScanner) skipSym(c byte) bool {
+	if sc.next.isSym(c) {
+		sc.next = sc.scan()
+		return true
+	}
+	return false
+}
+
+// dateDay collects up to three numbers and a named month.
+type dateDay struct {
+	comp  [3]int
+	n     int
+	named int
+	iso   bool
+}
+
+func (d *dateDay) add(v int) bool {
+	if d.n >= len(d.comp) {
+		return false
+	}
+	d.comp[d.n] = v
+	d.n++
+	return true
+}
+
+func dateIsDay(v int) bool   { return v >= 1 && v <= 31 }
+func dateIsMonth(v int) bool { return v >= 1 && v <= 12 }
+
+func (d *dateDay) write(out *dateParsed) bool {
+	if d.n < 1 {
+		return false
+	}
+	// missing day and month default to 1
+	for d.n < len(d.comp) {
+		d.comp[d.n] = 1
+		d.n++
+	}
+	year := 0 // a missing year is 0, read as 2000
+	var month, day int
+	if d.named == dateNone {
+		if d.iso || !dateIsDay(d.comp[0]) {
+			year, month, day = d.comp[0], d.comp[1], d.comp[2] // YMD
+		} else {
+			month, day, year = d.comp[0], d.comp[1], d.comp[2] // MDY
+		}
+	} else {
+		month = d.named
+		if !dateIsDay(d.comp[0]) {
+			year, day = d.comp[0], d.comp[1] // YMD, MYD or YDM
+		} else {
+			day, year = d.comp[0], d.comp[1] // DMY, MDY or DYM
+		}
+	}
+	if !d.iso {
+		if year >= 0 && year <= 49 {
+			year += 2000
+		} else if year >= 50 && year <= 99 {
+			year += 1900
+		}
+	}
+	if !dateIsMonth(month) || !dateIsDay(day) {
+		return false
+	}
+	out.year, out.month, out.day = year, month-1, day
+	return true
+}
+
+// dateTime collects hour, minute, second and millisecond.
+type dateTime struct {
+	comp       [4]int
+	n          int
+	hourOffset int
+}
+
+func (t *dateTime) empty() bool { return t.n == 0 }
+
+func (t *dateTime) expecting(v int) bool {
+	return t.n == 1 && v >= 0 && v <= 59 || t.n == 2 && v >= 0 && v <= 59 || t.n == 3 && v >= 0 && v <= 999
+}
+
+func (t *dateTime) add(v int) bool {
+	if t.n >= len(t.comp) {
+		return false
+	}
+	t.comp[t.n] = v
+	t.n++
+	return true
+}
+
+func (t *dateTime) addFinal(v int) bool {
+	if !t.add(v) {
+		return false
+	}
+	for t.n < len(t.comp) {
+		t.add(0)
+	}
+	return true
+}
+
+func (t *dateTime) write(out *dateParsed) bool {
+	for t.n < len(t.comp) {
+		t.add(0)
+	}
+	hour, minute, second, ms := t.comp[0], t.comp[1], t.comp[2], t.comp[3]
+	if t.hourOffset != dateNone {
+		if hour < 0 || hour > 12 {
+			return false
+		}
+		hour = hour%12 + t.hourOffset
+	}
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 || ms < 0 || ms > 999 {
+		// 24:00:00.000 is the end of the day
+		if hour != 24 || minute != 0 || second != 0 || ms != 0 {
+			return false
+		}
+	}
+	out.hour, out.minute, out.second, out.ms = hour, minute, second, ms
+	return true
+}
+
+// dateZone collects a UTC offset.
+type dateZone struct {
+	sign, hour, minute int
+}
+
+func (z *dateZone) set(hours int) {
+	z.sign = 1
+	if hours < 0 {
+		z.sign = -1
+	}
+	z.hour = hours * z.sign
+	z.minute = 0
+}
+
+func (z *dateZone) empty() bool { return z.hour == dateNone }
+func (z *dateZone) isUTC() bool { return z.hour == 0 && z.minute == 0 }
+
+func (z *dateZone) expecting(v int) bool {
+	return z.hour != dateNone && z.minute == dateNone && v >= 0 && v <= 59
+}
+
+func (z *dateZone) write(out *dateParsed) bool {
+	if z.sign == dateNone {
+		out.hasOffset = false
+		return true
+	}
+	if z.hour == dateNone {
+		z.hour = 0
+	}
+	if z.minute == dateNone {
+		z.minute = 0
+	}
+	// V8 computes the offset in 32 bits (it wraps) and rejects what does
+	// not fit its small integers
+	total := uint32(z.hour)*3600 + uint32(z.minute)*60
+	if total > 1<<30-1 {
+		return false
+	}
+	out.offsetSec = int(total) * z.sign
+	out.hasOffset = true
+	return true
+}
+
+// dateMillis turns the digits after a decimal point into milliseconds:
+// the first three digits count, but (as in V8) leading zeros are not
+// part of the value while they are part of the width.
+func dateMillis(t dateTok) int {
+	n, w := t.n, t.width
+	switch {
+	case w == 1:
+		n *= 100
+	case w == 2:
+		n *= 10
+	case w > 3:
+		if w > 9 {
+			w = 9
+		}
+		for ; w > 3; w-- {
+			n /= 10
+		}
+	}
+	return n
+}
+
+// dateParseES5 parses the ECMAScript date-time format. It returns the
+// end token on success, an invalid token if the string cannot be a date
+// at all, and otherwise the first token it did not use: the legacy rules
+// continue from there with the numbers already collected in day.
+func dateParseES5(sc *dateScanner, day *dateDay, tm *dateTime, tz *dateZone) dateTok {
+	invalid := dateTok{kind: dateTokInvalid}
+	// [+-]YYYYYY or YYYY, then optional -MM and -DD
+	if sc.next.isSign() {
+		sign := sc.take()
+		if !sc.next.isFixed(6) {
+			return sign
+		}
+		y := sc.take().n
+		if sign.sym == '-' && y == 0 {
+			return sign // -000000 is not a year (and its digits are gone)
+		}
+		if sign.sym == '-' {
+			y = -y
+		}
+		day.add(y)
+	} else if sc.next.isFixed(4) {
+		day.add(sc.take().n)
+	} else {
+		return sc.take()
+	}
+	if sc.skipSym('-') {
+		if !sc.next.isFixed(2) || !dateIsMonth(sc.next.n) {
+			return sc.take()
+		}
+		day.add(sc.take().n)
+		if sc.skipSym('-') {
+			if !sc.next.isFixed(2) || !dateIsDay(sc.next.n) {
+				return sc.take()
+			}
+			day.add(sc.take().n)
+		}
+	}
+	if !sc.next.isKw(dateKwT) {
+		if sc.next.kind != dateTokEnd {
+			return sc.take()
+		}
+	} else {
+		// THH:mm[:ss[.sss]] and an optional zone; from here on a
+		// mismatch is final
+		sc.take()
+		if !sc.next.isFixed(2) || sc.next.n > 24 {
+			return invalid
+		}
+		is24 := sc.next.n == 24
+		tm.add(sc.take().n)
+		if !sc.skipSym(':') {
+			return invalid
+		}
+		if !sc.next.isFixed(2) || sc.next.n > 59 || is24 && sc.next.n > 0 {
+			return invalid
+		}
+		tm.add(sc.take().n)
+		if sc.skipSym(':') {
+			if !sc.next.isFixed(2) || sc.next.n > 59 || is24 && sc.next.n > 0 {
+				return invalid
+			}
+			tm.add(sc.take().n)
+			if sc.skipSym('.') {
+				if sc.next.kind != dateTokNumber || is24 && sc.next.n > 0 {
+					return invalid
+				}
+				tm.add(dateMillis(sc.take()))
+			}
+		}
+		if sc.next.isZ() {
+			sc.take()
+			tz.set(0)
+		} else if sc.next.isSign() {
+			tz.sign = 1
+			if sc.take().sym == '-' {
+				tz.sign = -1
+			}
+			if sc.next.isFixed(4) {
+				hm := sc.take().n
+				if hm/100 > 23 || hm%100 > 59 {
+					return invalid
+				}
+				tz.hour, tz.minute = hm/100, hm%100
+			} else {
+				if !sc.next.isFixed(2) || sc.next.n > 23 {
+					return invalid
+				}
+				tz.hour = sc.take().n
+				if !sc.skipSym(':') {
+					return invalid
+				}
+				if !sc.next.isFixed(2) || sc.next.n > 59 {
+					return invalid
+				}
+				tz.minute = sc.take().n
+			}
+		}
+		if sc.next.kind != dateTokEnd {
+			return invalid
+		}
+	}
+	// a date without time is UTC, a date-time without zone is local
+	if tz.empty() && tm.empty() {
+		tz.set(0)
+	}
+	day.iso = true
+	return dateTok{kind: dateTokEnd}
+}
+
+// dateParseString parses s by the rules above. Legacy rules in short:
+// numbers go to the time when followed by ':' (or when a time is being
+// read), to the zone after a signed hour, else to the date; a word is a
+// month (by its first three letters), AM/PM after a time, a zone name
+// after the first number, and otherwise ignored before the first number
+// and fatal after it; '(...)' is a comment; other characters separate.
+func dateParseString(s string, out *dateParsed) bool {
+	sc := &dateScanner{s: s}
+	sc.next = sc.scan()
+	day := dateDay{named: dateNone}
+	tm := dateTime{hourOffset: dateNone}
+	tz := dateZone{sign: dateNone, hour: dateNone, minute: dateNone}
+
+	tok := dateParseES5(sc, &day, &tm, &tz)
+	if tok.kind == dateTokInvalid {
+		return false
+	}
+	readNumber := day.n > 0
+	for ; tok.kind != dateTokEnd; tok = sc.take() {
+		switch {
+		case tok.kind == dateTokNumber:
+			readNumber = true
+			n := tok.n
+			if sc.skipSym(':') {
+				if sc.skipSym(':') { // n::
+					if !tm.empty() {
+						return false
+					}
+					tm.add(n)
+					tm.add(0)
+				} else { // n:
+					if !tm.add(n) {
+						return false
+					}
+					if sc.next.isSym('.') {
+						sc.take()
+					}
+				}
+			} else if sc.skipSym('.') && tm.expecting(n) {
+				tm.add(n)
+				if sc.next.kind != dateTokNumber {
+					return false
+				}
+				if !tm.addFinal(dateMillis(sc.take())) {
+					return false
+				}
+			} else if tz.expecting(n) {
+				tz.minute = n
+			} else if tm.expecting(n) {
+				tm.addFinal(n)
+				// the time must end here: end, space, Z, + or -
+				if p := sc.next; p.kind != dateTokEnd && p.kind != dateTokSpace && !p.isZ() && !p.isSign() {
+					return false
+				}
+			} else {
+				if !day.add(n) {
+					return false
+				}
+				sc.skipSym('-')
+			}
+		case tok.kind == dateTokWord:
+			switch {
+			case tok.kw == dateKwAmPm && !tm.empty():
+				tm.hourOffset = tok.n
+			case tok.kw == dateKwMonth:
+				day.named = tok.n
+				sc.skipSym('-')
+			case tok.kw == dateKwZone && readNumber:
+				tz.set(tok.n)
+			default:
+				// other words are ignored before the first number, as
+				// long as they do not touch it
+				if readNumber || sc.next.kind == dateTokNumber {
+					return false
+				}
+			}
+		case tok.isSign() && (tz.isUTC() || !tm.empty()):
+			// UTC offset, only after a zone of UTC or a time
+			tz.sign = 1
+			if tok.sym == '-' {
+				tz.sign = -1
+			}
+			n, width := 0, 0
+			if sc.next.kind == dateTokNumber {
+				nt := sc.take()
+				n, width = nt.n, nt.width
+			}
+			readNumber = true
+			switch {
+			case sc.next.isSym(':'):
+				tz.hour, tz.minute = n, dateNone
+			case width == 1 || width == 2:
+				tz.hour, tz.minute = n, 0
+			case width == 3 || width == 4:
+				tz.hour, tz.minute = n/100, n%100
+			default:
+				return false
+			}
+		case (tok.isSign() || tok.isSym(')')) && readNumber:
+			return false
+		}
+	}
+	return day.write(out) && tm.write(out) && tz.write(out)
 }
 
 // ---- builtins ----
@@ -787,7 +951,11 @@ func (rt *Runtime) thisTime(this Value, method string) (*Object, float64, error)
 			return o, o.prim().num, nil
 		}
 	}
-	return nil, 0, rt.typeError("this is not a Date object.")
+	// V8 words the getters (and valueOf) differently from the rest
+	if method == "valueOf" || len(method) > 3 && method[:3] == "get" && method != "getYear" {
+		return nil, 0, rt.typeError("this is not a Date object.")
+	}
+	return nil, 0, rt.typeError("Method Date.prototype.%s called on incompatible receiver %s", method, rt.describeValue(this))
 }
 
 func (rt *Runtime) newDateObject(proto *Object, tv float64) *Object {
@@ -1093,7 +1261,7 @@ func (rt *Runtime) initDate() {
 	})
 	tp := rt.defineMethodSym(proto, SymToPrimitive, "[Symbol.toPrimitive]", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject {
-			return Undefined, rt.typeError("Date.prototype[Symbol.toPrimitive] called on non-object")
+			return Undefined, rt.typeError("Method Date.prototype [ @@toPrimitive ] called on incompatible receiver %s", rt.describeValue(this))
 		}
 		h := arg(args, 0)
 		hint := ""

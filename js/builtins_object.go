@@ -67,7 +67,7 @@ func (rt *Runtime) setIntegrity(o *Object, frozen bool) (bool, error) {
 		} else {
 			d = PropertyDescriptor{Configurable: false, HasConfigurable: true}
 		}
-		if err := rt.definePropertyOrThrow(o, k, d); err != nil {
+		if err := rt.definePropOrThrowV8(o, k, d); err != nil {
 			return false, err
 		}
 	}
@@ -269,7 +269,7 @@ func (rt *Runtime) objectDefineProperties(o *Object, props Value) error {
 		list = append(list, kd{k, d})
 	}
 	for _, e := range list {
-		if err := rt.definePropertyOrThrow(o, e.k, e.d); err != nil {
+		if err := rt.definePropOrThrowV8(o, e.k, e.d); err != nil {
 			return err
 		}
 	}
@@ -369,7 +369,7 @@ func (rt *Runtime) initObject() {
 	m("create", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		p := arg(args, 0)
 		if p.kind != KindObject && p.kind != KindNull {
-			return Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.describeValue(p))
+			return Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.v8Str(p))
 		}
 		var proto *Object
 		if p.kind == KindObject {
@@ -403,7 +403,7 @@ func (rt *Runtime) initObject() {
 		if err != nil {
 			return Undefined, err
 		}
-		return o, rt.definePropertyOrThrow(o.obj(), k, d)
+		return o, rt.definePropOrThrowV8(o.obj(), k, d)
 	})
 	for i, name := range []string{"keys", "values", "entries"} {
 		kind := i
@@ -424,12 +424,15 @@ func (rt *Runtime) initObject() {
 		if o.kind != KindObject {
 			return o, nil
 		}
+		if ta := taOf(o.obj()); ta != nil && ta.length() > 0 {
+			return Undefined, rt.integrityError(o.obj(), "freeze")
+		}
 		ok, err := rt.setIntegrity(o.obj(), true)
 		if err != nil {
 			return Undefined, err
 		}
 		if !ok {
-			return Undefined, rt.typeError("Cannot freeze")
+			return Undefined, rt.integrityError(o.obj(), "freeze")
 		}
 		return o, nil
 	})
@@ -438,12 +441,15 @@ func (rt *Runtime) initObject() {
 		if o.kind != KindObject {
 			return o, nil
 		}
+		if ta := taOf(o.obj()); ta != nil && ta.length() > 0 {
+			return Undefined, rt.integrityError(o.obj(), "seal")
+		}
 		ok, err := rt.setIntegrity(o.obj(), false)
 		if err != nil {
 			return Undefined, err
 		}
 		if !ok {
-			return Undefined, rt.typeError("Cannot seal")
+			return Undefined, rt.integrityError(o.obj(), "seal")
 		}
 		return o, nil
 	})
@@ -457,7 +463,7 @@ func (rt *Runtime) initObject() {
 			return Undefined, err
 		}
 		if !ok {
-			return Undefined, rt.typeError("Cannot prevent extensions")
+			return Undefined, rt.integrityError(o.obj(), "")
 		}
 		return o, nil
 	})
@@ -488,12 +494,12 @@ func (rt *Runtime) initObject() {
 	m("fromEntries", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		it := arg(args, 0)
 		if it.IsNullish() {
-			return Undefined, rt.typeError("%s is not iterable", rt.describeValue(it))
+			return Undefined, rt.typeError("%s is not iterable", rt.v8Str(it))
 		}
 		o := rt.NewObject()
 		err := rt.iterate(it, func(e Value) error {
 			if e.kind != KindObject {
-				return rt.typeError("Iterator value %s is not an entry object", rt.describeValue(e))
+				return rt.typeError("Iterator value %s is not an entry object", rt.v8Str(e))
 			}
 			k, err := e.obj().getV(rt, idxKey(0))
 			if err != nil {
@@ -595,7 +601,7 @@ func (rt *Runtime) initObject() {
 		}
 		p := arg(args, 1)
 		if p.kind != KindObject && p.kind != KindNull {
-			return Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.describeValue(p))
+			return Undefined, rt.typeError("Object prototype may only be an Object or null: %s", rt.v8Str(p))
 		}
 		if ov.kind != KindObject {
 			return ov, nil
@@ -609,7 +615,7 @@ func (rt *Runtime) initObject() {
 			return Undefined, err
 		}
 		if !ok {
-			return Undefined, rt.typeError("Cyclic __proto__ value or object not extensible")
+			return Undefined, rt.setProtoError(ov.obj(), true)
 		}
 		return ov, nil
 	})
@@ -707,11 +713,12 @@ func (rt *Runtime) initObject() {
 		return Bool(ok && d.Enumerable), nil
 	})
 	pm("toLocaleString", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+		if this.IsNullish() {
+			return Undefined, rt.nullThis("Object.prototype.toLocaleString")
+		}
 		return rt.invoke(this, wkey("toString"))
 	})
-	pm("toString", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		return rt.objectToString(this)
-	})
+	pm("toString", 0, objectProtoToString)
 	pm("valueOf", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		o, err := rt.ToObject(this)
 		if err != nil {
@@ -732,7 +739,7 @@ func (rt *Runtime) initObject() {
 	})
 	protoSet := rt.newNativeFunc("set __proto__", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.IsNullish() {
-			return Undefined, rt.typeError("Object.prototype.__proto__ called on null or undefined")
+			return Undefined, rt.typeError("set Object.prototype.__proto__ called on null or undefined")
 		}
 		p := arg(args, 0)
 		if (p.kind != KindObject && p.kind != KindNull) || this.kind != KindObject {
@@ -747,7 +754,7 @@ func (rt *Runtime) initObject() {
 			return Undefined, err
 		}
 		if !ok {
-			return Undefined, rt.typeError("Cyclic __proto__ value")
+			return Undefined, rt.setProtoError(this.obj(), false)
 		}
 		return Undefined, nil
 	})
@@ -772,7 +779,7 @@ func (rt *Runtime) initObject() {
 			} else {
 				d.Set, d.HasSet = f, true
 			}
-			return Undefined, rt.definePropertyOrThrow(o, k, d)
+			return Undefined, rt.definePropOrThrowV8(o, k, d)
 		})
 	}
 	defAcc("__defineGetter__", true)
@@ -813,6 +820,83 @@ func (rt *Runtime) initObject() {
 	lookAcc("__lookupSetter__", false)
 }
 
+// definePropOrThrowV8 is definePropertyOrThrow with the reason V8 gives.
+func (rt *Runtime) definePropOrThrowV8(o *Object, k PropertyKey, d PropertyDescriptor) error {
+	ok, err := o.defineOwnProperty(rt, k, d)
+	if err != nil || ok {
+		return err
+	}
+	return rt.definePropError(o, k)
+}
+
+// definePropError is the TypeError for a [[DefineOwnProperty]] of o that
+// returned false.
+func (rt *Runtime) definePropError(o *Object, k PropertyKey) error {
+	if _, ok := o.ex.(*proxyHandler); ok {
+		return rt.typeError("'defineProperty' on proxy: trap returned falsish for property '%s'", k.String())
+	}
+	if o.class == classTypedArray {
+		if _, isIdx := taNumericIndex(k); isIdx {
+			if _, has, _ := o.getOwnProperty(rt, k); !has {
+				return rt.typeError("Invalid typed array index")
+			}
+		}
+	}
+	if !o.extensible() {
+		if _, has, err := o.getOwnProperty(rt, k); err == nil && !has {
+			return rt.typeError("Cannot define property %s, object is not extensible", k.String())
+		}
+	}
+	return rt.typeError("Cannot redefine property: %s", k.String())
+}
+
+// integrityError is the TypeError for a failed Object.freeze, Object.seal
+// (level "freeze" or "seal") or Object.preventExtensions of o.
+func (rt *Runtime) integrityError(o *Object, level string) error {
+	if _, ok := o.ex.(*proxyHandler); ok {
+		return rt.typeError("'preventExtensions' on proxy: trap returned falsish")
+	}
+	if o.class == classTypedArray && level != "" {
+		return rt.typeError("Cannot %s array buffer views with elements", level)
+	}
+	switch level {
+	case "freeze":
+		return rt.typeError("Cannot freeze")
+	case "seal":
+		return rt.typeError("Cannot seal")
+	}
+	return rt.typeError("Cannot prevent extensions")
+}
+
+// setProtoError is the TypeError for a [[SetPrototypeOf]] of o that
+// returned false: V8 names the reason (immutable prototype, non-extensible
+// object, prototype cycle, proxy trap).
+func (rt *Runtime) setProtoError(o *Object, fromStatic bool) error {
+	if _, ok := o.ex.(*proxyHandler); ok {
+		if fromStatic {
+			return rt.typeError("'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'")
+		}
+		return rt.typeError("'setPrototypeOf' on proxy: trap returned falsish")
+	}
+	if o.flags&ofImmutableProto != 0 {
+		name := "Object.prototype"
+		if o != rt.objectProto {
+			name = rt.v8Str(o.Value())
+		}
+		return rt.typeError("Immutable prototype object '%s' cannot have their prototype set", name)
+	}
+	if !o.extensible() {
+		return rt.typeError("%s is not extensible", rt.v8Str(o.Value()))
+	}
+	return rt.typeError("Cyclic __proto__ value")
+}
+
+// objectProtoToString is Object.prototype.toString. It is a named function so
+// that isObjectProtoToString can recognise it.
+func objectProtoToString(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+	return rt.objectToString(this)
+}
+
 func (rt *Runtime) objectToString(this Value) (Value, error) {
 	switch this.kind {
 	case KindUndefined:
@@ -848,10 +932,13 @@ func (rt *Runtime) objectToString(this Value) (Value, error) {
 // groupBy implements GroupBy; cb receives (key, value).
 func (rt *Runtime) groupBy(items, cbv Value, propKeys bool, add func(k, v Value) error) error {
 	if items.IsNullish() {
-		return rt.typeError("groupBy called on null or undefined")
+		if propKeys {
+			return rt.typeError("Object.groupBy called on null or undefined")
+		}
+		return rt.typeError("Map.groupBy called on null or undefined")
 	}
 	if !cbv.IsCallable() {
-		return rt.typeError("%s is not a function", rt.describeValue(cbv))
+		return rt.notCallable(cbv)
 	}
 	cb := cbv.obj()
 	k := 0

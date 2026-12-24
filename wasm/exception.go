@@ -12,14 +12,18 @@ import (
 // the calling WebAssembly code, where try_table / try can catch it. Any
 // other host error (a trap, an interrupt) is not catchable.
 type Exception struct {
+	store   *Store
 	tag     *Tag
 	payload []Value
+	c       *gcCohort
 
 	// HostData is free for the embedder (the JS bindings keep the
 	// WebAssembly.Exception object, or the thrown JS value for JSTag
 	// exceptions, so identity is preserved across WebAssembly frames).
 	HostData any
 }
+
+const excValueBytes = 40 // approximate sizeof(Value)
 
 // JSTag is the tag of JavaScript exceptions seen from WebAssembly
 // (WebAssembly.JSTag): its payload is the thrown value as an externref.
@@ -37,6 +41,15 @@ func (s *Store) NewException(tag *Tag, payload []Value) (*Exception, error) {
 	if len(payload) != len(ps) {
 		return nil, fmt.Errorf("TypeError: exception payload has %d values, the tag expects %d", len(payload), len(ps))
 	}
+	bytes := gcObjectHeader + int64(len(ps))*excValueBytes
+	c, err := s.gcCharge(bytes)
+	if err != nil {
+		return nil, err
+	}
+	e := &Exception{store: s, tag: tag, c: c}
+	if c == nil {
+		gcOwnCharge(s, e, bytes)
+	}
 	vals := make([]Value, len(ps))
 	for i, p := range ps {
 		v := payload[i]
@@ -45,7 +58,11 @@ func (s *Store) NewException(tag *Tag, payload []Value) (*Exception, error) {
 		}
 		v.Type = p
 		if p.IsRef() {
-			ref, err := s.importRef(p, v.Ref)
+			var def *typeDef
+			if tag.def != nil && i < len(tag.def.params) {
+				def = tag.def.params[i].def
+			}
+			ref, err := s.importRef(p, v.Ref, def)
 			if err != nil {
 				return nil, err
 			}
@@ -58,7 +75,8 @@ func (s *Store) NewException(tag *Tag, payload []Value) (*Exception, error) {
 		}
 		vals[i] = v
 	}
-	return &Exception{tag: tag, payload: vals}, nil
+	e.payload = vals
+	return e, nil
 }
 
 // Tag returns the exception's tag.

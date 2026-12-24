@@ -247,7 +247,7 @@ func (rt *Runtime) rejectPromise(o *Object, v Value) {
 
 func (rt *Runtime) enqueueReaction(r *promiseReaction, v Value, rejected bool) {
 	r.val, r.rejected = v, rejected
-	rt.jobs = append(rt.jobs, job{r: r})
+	rt.jobs = append(rt.jobs, job{r: r, seq: rt.nextJobSeq()})
 }
 
 func (rt *Runtime) runReaction(r *promiseReaction, v Value, rejected bool) error {
@@ -463,7 +463,7 @@ func (rt *Runtime) initPromise() {
 		}
 		ex := arg(args, 0)
 		if !ex.IsCallable() {
-			return Undefined, rt.typeError("Promise resolver %s is not a function", rt.describeValue(ex))
+			return Undefined, rt.typeError("Promise resolver %s is not a function", rt.v8Str(ex))
 		}
 		pr, err := rt.getPrototypeFromCtor(nt, rt.promiseProto)
 		if err != nil {
@@ -492,7 +492,7 @@ func (rt *Runtime) initPromise() {
 	rt.promiseThen = rt.defineMethod(proto, "then", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		p := rt.thisPromise(this)
 		if p == nil {
-			return Undefined, rt.typeError("Method Promise.prototype.then called on incompatible receiver %s", rt.describeValue(this))
+			return Undefined, rt.typeError("Method Promise.prototype.then called on incompatible receiver %s", rt.v8Str(this))
 		}
 		var cap *promiseCap
 		if rt.promiseSpeciesIntact(p) {

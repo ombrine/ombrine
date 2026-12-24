@@ -3,13 +3,14 @@ package js
 import (
 	"math/big"
 	"reflect"
-	"runtime"
 	"runtime/metrics"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
+
+	"browser/internal/gctune"
 )
 
 // Per-runtime memory accounting.
@@ -34,22 +35,24 @@ import (
 //     amortized cost low, like a tracing collector's.
 //   - The walk is incremental: it runs in slices of walkSlice, driven by
 //     further charges (one slice per walkSliceCharge bytes) and by the
-//     watcher (one slice per tick), so a big page (hundreds of MB of JS
-//     heap, a second or more of walking) is not stalled at once. Charges
-//     made while it runs stay pending for the next walk (objects linked
-//     into parts already walked are missed by this one), which comes
-//     after another trigger's worth of charges. Slices take at most a
-//     third of the thread. Past limit/4 over the limit (by the smallest
-//     upper bound: last measurement, last walk plus charges since, process
-//     heap), or when the process heap grows by limit/4 during the walk,
-//     slices come faster (a walk known to be short then finishes at
-//     once); past twice the limit, or for a reservation of at least
-//     limit/16 (a native about to allocate) that does not fit under the
-//     bound, the walk finishes at once. A Runtime whose last walk took
-//     under walkShort walks in one go if its usage bound is under
-//     walkSmall, else for up to walkShort before slicing. The walk reads the VM's own
-//     structures, so it stays on the Runtime's goroutine, between
-//     instructions.
+//     watcher, so a big page (hundreds of MB of JS heap, a second or more
+//     of walking) is not stalled at once. Normal incremental slices are
+//     capped to walkCPUCap per walkCPUWindow (5% of one CPU) so a huge
+//     heap does not burn CPU walking continuously. When a recent walk
+//     already established the decision (the Runtime is already over its
+//     limit while the process heap remains above it, or a large heap
+//     under the limit stayed flat across walks), starting another full
+//     walk backs off exponentially (walkBackoffMin..walkBackoffMax) and
+//     reuses the last walk's result for the policy decision. Genuine
+//     runaway growth (marked live-heap growth rather than GC/boost
+//     garbage swings, extreme process-heap spikes, in-flight native
+//     memory, or a large upfront reservation that does not fit) breaks
+//     out of backoff and elevates the walk cap (walkHurryCPUCap) or
+//     finishes immediately so runaway pages are still stopped. A Runtime
+//     whose last walk took under walkShort walks in one go if its usage
+//     bound is under walkSmall, else for up to walkShort before slicing.
+//     The walk reads the VM's own structures, so it stays on the
+//     Runtime's goroutine, between instructions.
 //   - A watcher request starts a walk only when this Runtime has charged
 //     at least watchMinCharge since its last measurement: process heap
 //     growth caused by others (layout, images, other tabs) does not.
@@ -77,19 +80,33 @@ type memStats struct {
 	lastDur  time.Duration // CPU of the last complete walk (all its slices)
 	lastWalk time.Time
 
-	pw      *memWalker    // incremental walk in progress (nil: none)
-	pwBase  int64         // alloc when it started
-	pwHeap  int64         // process heap when it started
-	pwCPU   time.Duration // spent in its slices so far
-	pwNext  time.Time     // no slice before this (duty cycle), unless urgent
-	walked  int64         // result of the last complete walk
-	folded  int64         // charges folded into live without a walk since
-	pending atomic.Bool   // pw != nil (read by the watcher)
+	pw          *memWalker    // incremental walk in progress (nil: none)
+	pwBase      int64         // alloc when it started
+	pwHeap      int64         // process heap when it started
+	pwLive      int64         // marked live Go heap when it started
+	pwCPU       time.Duration // spent in its slices so far
+	pwNext      time.Time     // no normal slice before this (CPU cap)
+	pwHurryNext time.Time     // no hurry slice before this (elevated CPU cap)
+	walked      int64         // result of the last complete walk
+	folded      int64         // charges folded into live without a walk since
+	pending     atomic.Bool   // pw != nil (read by the watcher)
+
+	// Exponential backoff, decision reuse and per-second walk CPU cap.
+	overLimit    bool          // last completed walk exceeded rt.memLimit
+	backoff      time.Duration // current backoff before the next walk
+	nextWalk     time.Time     // earliest time to start a new walk while backed off
+	lastWalkHeap int64         // process heap at the end of the last walk
+	lastWalkLive int64         // marked live Go heap at the end of the last walk
+	walkWinStart time.Time     // start of the current walkCPUWindow
+	walkWinCPU   time.Duration // walk CPU spent in the current walkCPUWindow
+	walkCPUTotal time.Duration // cumulative walk CPU across all slices
+	reused       int           // policy decisions answered from the last walk without walking
 
 	usage     atomic.Int64 // last measured usage (read by the watchers)
 	walkHeap  atomic.Int64 // process heap at the last walk
 	walkReqAt atomic.Int64 // unix nanos of the last watcher request
 	walkDur   atomic.Int64 // duration of the last walk
+	pwNextAt  atomic.Int64 // unix nanos of pwNext (read by the watcher)
 }
 
 // Charges for the common allocations of the VM (approximate Go sizes).
@@ -121,6 +138,11 @@ func (rt *Runtime) MeasureMemory() int64 {
 	rt.mem.live = n
 	rt.mem.walked, rt.mem.folded = n, 0
 	rt.mem.alloc = 0
+	if rt.memLimit > 0 && n > rt.memLimit {
+		rt.mem.overLimit = true
+	} else {
+		rt.mem.clearBackoff()
+	}
 	rt.setTrigger(n)
 	return n
 }
@@ -205,6 +227,9 @@ func (rt *Runtime) chargeMem(n int) error {
 // a reservation for an allocation that has not happened yet.
 const chargeUpFront = 8 << 20
 
+// memNow is time.Now (replaced by tests for deterministic backoff checks).
+var memNow = time.Now
+
 // memCheck measures the Runtime and reports whether it is within its
 // limit (with extra more bytes about to be allocated).
 func (rt *Runtime) memCheck(extra int64) bool {
@@ -220,6 +245,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 		rt.rearmAfterAbort()
 		return true
 	}
+	limit := rt.memLimit
 	// The walk measures what this Runtime can reach, which is part of the
 	// process heap. When the whole heap (live objects plus garbage not yet
 	// swept) fits in the limit, the walk cannot fail: skip it (it costs
@@ -230,7 +256,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	// on (the heap of a big page swings around the limit: dropping it
 	// there would restart it from scratch again and again).
 	h := heapObjectBytes()
-	if h+extra <= rt.memLimit && m.pw == nil {
+	if h+extra <= limit && m.pw == nil {
 		u := m.live + m.alloc + m.inflight
 		if u > h {
 			u = h
@@ -241,46 +267,160 @@ func (rt *Runtime) memCheck(extra int64) bool {
 		}
 		m.folded += m.alloc
 		m.alloc = 0
+		m.clearBackoff()
 		m.usage.Store(u)
 		m.walkHeap.Store(h)
 		rt.setTrigger(u)
 		return true
 	}
+	now := memNow()
+	liveNow := liveHeapBytes()
+
+	// Backoff and last-result reuse: if a recent walk already established
+	// the decision and we are inside the exponential backoff window, reuse
+	// it instead of immediately re-walking a huge heap.
+	if m.pw == nil && now.Before(m.nextWalk) {
+		if m.overLimit {
+			// Still above the limit since the last walk (and process heap
+			// is still above the limit): stop immediately without walking.
+			m.folded += m.alloc
+			m.alloc = 0
+			m.walkHeap.Store(h)
+			m.reused++
+			rt.setOverLimitTrigger()
+			return false
+		}
+		// Previously under the limit on a steady large heap: keep reusing
+		// the result unless a genuine runaway signal appears (a large
+		// upfront reservation, in-flight native memory, marked live-heap
+		// growth rather than GC/boost garbage swings, or a huge heap spike).
+		headroom := limit - m.walked
+		if headroom < limit/4 {
+			headroom = limit / 4
+		}
+		liveBreak := max(headroom/2, limit/8)
+		// Once a Runtime has proven flat across walks (m.backoff > 0), ignore
+		// ordinary GOGC=100 / gcboost heap swings (which reach ~lastWalkLive)
+		// and rely on marked live-heap growth plus an extreme heap-spike
+		// fallback above normal GC headroom.
+		heapBreak := max(2*limit, m.lastWalkLive+limit/2)
+		breakout := (extra >= limit/16 && m.walked+m.inflight+extra > limit) ||
+			(m.walked+m.inflight > limit) ||
+			(m.folded+m.alloc >= watchMinCharge && liveNow-m.lastWalkLive > liveBreak) ||
+			(m.folded+m.alloc >= headroom && h-m.lastWalkHeap > heapBreak)
+		// The marked live heap and the process heap are process-wide (a
+		// big foreign heap delays both signals by a GC cycle of hundreds
+		// of MB): the Runtime's own charges bound what it can have added
+		// since the walk, so past limit/4 over by that bound, walk again.
+		// Charges are mostly garbage on a busy page: that walk keeps the
+		// backoff's lenient thresholds (and the CPU cap).
+		chargeBreak := m.walked+m.folded+m.alloc+m.inflight+extra > limit+limit/4
+		if !breakout && !chargeBreak {
+			m.folded += m.alloc
+			m.alloc = 0
+			m.walkHeap.Store(h)
+			m.reused++
+			rt.setTrigger(m.live + m.inflight)
+			return true
+		}
+		if breakout {
+			m.backoff = 0
+		}
+		m.nextWalk = time.Time{}
+	}
+
 	// Incremental walk (see the package comment): a slice now, the rest
 	// on later charges and watcher ticks. Three upper bounds of the usage:
 	// the figure above, the last walk plus every charge since, and the
 	// process heap (on a busy page most of what is charged is garbage, and
 	// the heap is shared with everything else: take the smallest).
-	limit := rt.memLimit
 	bound := min(m.live+m.alloc, m.walked+m.folded+m.alloc, h) + m.inflight
-	// The rest of the walk runs at once far past the limit, or for a
-	// large reservation that does not fit under the bound (a native about
-	// to allocate it needs an answer). Past limit/4 over, or when the
-	// process heap grows by limit/4 while the walk is under way (memory
-	// the charges undercount, or garbage: the heap of a big page swings
-	// by hundreds of MB between collections), slices get longer and come
-	// without the duty cycle gap, four times as often: a script
-	// allocating fast finishes the walk within a few MB of charges, while
-	// a page made of short tasks still pays only a slice per task. If
-	// the last walk took under walkShort, the walk is finished at once
-	// then.
-	grew := m.pw != nil && h-m.pwHeap > limit/4
-	urgent := bound > 2*limit || (extra >= limit/16 && bound+extra > limit) ||
-		(grew && m.lastDur < walkShort)
-	hurry := bound > limit+limit/4 || grew
-	start := time.Now()
-	if m.pw != nil && !urgent && !hurry && start.Before(m.pwNext) {
-		m.trigger = m.alloc + walkSliceCharge
-		return true
+
+	// If an already-over-limit Runtime is running a post-backoff re-check
+	// walk and the script keeps piling on lots of new allocations instead
+	// of freeing memory, stop it immediately and extend the backoff.
+	if m.pw != nil && m.overLimit && m.alloc-m.pwBase >= limit/4 {
+		rt.dropWalk()
+		m.folded += m.alloc
+		m.alloc = 0
+		m.walkHeap.Store(h)
+		m.reused++
+		m.bumpBackoff(now, max(m.lastDur, walkSlice))
+		rt.setOverLimitTrigger()
+		return false
 	}
+
+	// Outside a backoff (a first walk, a small Runtime, a large one that
+	// grew), the usage bound decides as before: slices come faster past
+	// limit/4 over, and the walk finishes at once past twice the limit.
+	// Measure genuine growth using Go's marked live heap (unaffected by
+	// GC/gcboost garbage swings) plus a heap-spike fallback for fast bombs
+	// that have not completed a GC cycle yet. For a Runtime already known
+	// to be steady (m.backoff > 0), require the spike to exceed normal
+	// GC headroom so garbage churn does not elevate the CPU cap.
+	var liveGrowth int64
+	if m.walks > 0 {
+		liveGrowth = liveNow - m.lastWalkLive
+	} else if m.pw != nil {
+		liveGrowth = liveNow - m.pwLive
+	}
+	var heapGrowth int64
+	if m.pw != nil {
+		heapGrowth = h - m.pwHeap
+	}
+	if m.walks > 0 {
+		if g := h - m.lastWalkHeap; g > heapGrowth {
+			heapGrowth = g
+		}
+	}
+	charged := m.folded + m.alloc
+	heapHurry := limit / 2
+	heapUrgent := limit
+	if m.backoff > 0 {
+		heapHurry = max(limit, m.lastWalkLive)
+		heapUrgent = max(2*limit, m.lastWalkLive+limit/2)
+	}
+	grew := (liveGrowth > limit/4 && charged >= watchMinCharge) ||
+		(heapGrowth > heapHurry && charged > limit/2)
+	urgent := (extra >= limit/16 && bound+extra > limit) ||
+		(grew && m.lastDur < walkShort) ||
+		(m.backoff == 0 && bound > 2*limit) ||
+		(liveGrowth > limit/2 && charged >= watchMinCharge) ||
+		(heapGrowth > heapUrgent && charged > limit)
+	hurry := grew ||
+		(m.backoff == 0 && bound > limit+limit/4) ||
+		(!m.overLimit && m.walked+m.inflight > limit)
+
+	fastSmall := m.lastDur < walkShort && (bound < walkSmall || m.pwCPU < walkShort)
+	cpuCap := walkCPUCap
+	if hurry {
+		cpuCap = walkHurryCPUCap
+	}
+	if !urgent && !fastSmall {
+		nextDue := m.pwNext
+		if hurry {
+			nextDue = m.pwHurryNext
+		}
+		if now.Before(nextDue) || m.walkCPURemaining(now, cpuCap) <= 0 {
+			if hurry {
+				m.trigger = m.alloc + walkSliceCharge/4
+			} else {
+				m.trigger = m.alloc + walkSliceCharge
+			}
+			return true
+		}
+	}
+
 	if m.pw == nil {
 		m.pw = newMemWalker(rt)
 		m.pwBase = m.alloc
 		m.pwHeap = h
+		m.pwLive = liveNow
 		m.pwCPU = 0
 		m.pending.Store(true)
 	}
 	var deadline time.Time
+	sliceStart := time.Now()
 	switch {
 	case urgent:
 	case m.lastDur < walkShort && bound < walkSmall:
@@ -290,32 +430,47 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	case m.lastDur < walkShort && m.pwCPU < walkShort:
 		// a small Runtime: finish the walk now (as when every check was
 		// a full walk), within walkShort
-		deadline = start.Add(walkShort - m.pwCPU)
+		deadline = sliceStart.Add(walkShort - m.pwCPU)
 	case hurry:
-		deadline = start.Add(4 * walkSlice)
+		d := 4 * walkSlice
+		if rem := m.walkCPURemaining(now, walkHurryCPUCap); rem > 0 && rem < d {
+			d = rem
+		}
+		deadline = sliceStart.Add(d)
 	default:
-		deadline = start.Add(walkSlice)
+		d := walkSlice
+		if rem := m.walkCPURemaining(now, walkCPUCap); rem > 0 && rem < d {
+			d = rem
+		}
+		deadline = sliceStart.Add(d)
 	}
 	m.walking = true
 	n, done, ok := m.pw.run(deadline)
 	m.walking = false
-	m.pwCPU += time.Since(start)
+	sliceDur := time.Since(sliceStart)
+	m.pwCPU += sliceDur
+	sliceEnd := now.Add(sliceDur)
+	m.noteWalkCPU(now, sliceEnd)
 	if !done {
 		if hurry {
 			m.trigger = m.alloc + walkSliceCharge/4
 		} else {
 			m.trigger = m.alloc + walkSliceCharge
 		}
-		m.pwNext = time.Now().Add(2 * walkSlice) // at most a third of the thread
 		return true
 	}
 	m.pw = nil
 	m.pending.Store(false)
+	prevHadWalk := m.walks > 0
+	prevWalked := m.walked
 	m.walks++
-	m.lastWalk = time.Now()
+	m.lastWalk = sliceEnd
 	m.lastDur = m.pwCPU
 	m.walkDur.Store(int64(m.lastDur))
-	m.walkHeap.Store(heapObjectBytes())
+	hEnd := heapObjectBytes()
+	m.walkHeap.Store(hEnd)
+	m.lastWalkHeap = hEnd
+	m.lastWalkLive = liveHeapBytes()
 	if !ok {
 		// interrupted: the termination is already on its way
 		rt.rearmAfterAbort()
@@ -329,8 +484,38 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	m.alloc = max(m.alloc-m.pwBase, 0)
 	u := n + m.inflight
 	m.usage.Store(u)
+
+	if n > limit {
+		// Reachable JS heap alone exceeds the limit: reuse this over-limit
+		// decision during an exponentially growing backoff window.
+		m.overLimit = true
+		m.bumpBackoff(sliceEnd, m.lastDur)
+	} else {
+		wasOver := m.overLimit
+		m.overLimit = false
+		switch {
+		case wasOver:
+			m.clearBackoff()
+		case n >= walkSmall:
+			// A large heap (walkSmall or more) under the limit: back off
+			// exponentially when live usage is flat (or comfortably under
+			// the limit on the first walk); reset if live usage grew.
+			if prevHadWalk && n <= prevWalked+limit/16 {
+				m.bumpBackoff(sliceEnd, m.lastDur)
+			} else if !prevHadWalk && n <= limit-limit/4 {
+				m.bumpBackoff(sliceEnd, m.lastDur)
+			} else {
+				m.clearBackoff()
+			}
+		default:
+			m.clearBackoff()
+		}
+	}
+
 	rt.setTrigger(u)
-	m.trigger += m.alloc // pace the next walk from this one's end
+	if !m.overLimit {
+		m.trigger += m.alloc // pace the next walk from this one's end
+	}
 	return u+extra <= limit
 }
 
@@ -341,7 +526,86 @@ const (
 	walkSliceCharge = 1 << 20
 	walkShort       = 100 * time.Millisecond
 	walkSmall       = 64 << 20 // usage bound under which a walk is done in one go
+
+	walkCPUWindow   = time.Second
+	walkCPUCap      = 50 * time.Millisecond  // normal walk CPU cap per second (5%)
+	walkHurryCPUCap = 250 * time.Millisecond // elevated cap under suspected runaway (25%)
+	walkBackoffMin  = 500 * time.Millisecond // initial backoff when a walk cannot change the decision
+	walkBackoffMax  = 30 * time.Second       // ceiling for exponential backoff
 )
+
+// walkCPURemaining returns how much walk CPU remains in the current
+// walkCPUWindow under cap, resetting the window once it has elapsed.
+func (m *memStats) walkCPURemaining(now time.Time, cap time.Duration) time.Duration {
+	if m.walkWinStart.IsZero() || now.Sub(m.walkWinStart) >= walkCPUWindow || now.Before(m.walkWinStart) {
+		m.walkWinStart = now
+		m.walkWinCPU = 0
+	}
+	if m.walkWinCPU >= cap {
+		return 0
+	}
+	return cap - m.walkWinCPU
+}
+
+// noteWalkCPU accounts for a walk slice and paces the next slice under
+// both the normal and hurry CPU caps.
+func (m *memStats) noteWalkCPU(start, end time.Time) {
+	dur := end.Sub(start)
+	if dur < 0 {
+		dur = 0
+	}
+	m.walkCPUTotal += dur
+	if m.walkWinStart.IsZero() || end.Sub(m.walkWinStart) >= walkCPUWindow || end.Before(m.walkWinStart) {
+		m.walkWinStart = start
+		m.walkWinCPU = dur
+	} else {
+		m.walkWinCPU += dur
+	}
+	m.pwNext = paceNext(end, dur, m.walkWinStart, m.walkWinCPU, walkCPUCap)
+	m.pwHurryNext = paceNext(end, dur, m.walkWinStart, m.walkWinCPU, walkHurryCPUCap)
+	m.pwNextAt.Store(m.pwNext.UnixNano())
+}
+
+func paceNext(end time.Time, dur time.Duration, winStart time.Time, winCPU, cap time.Duration) time.Time {
+	gap := 2 * walkSlice
+	if cap > 0 && cap < walkCPUWindow {
+		if g := dur * (walkCPUWindow - cap) / cap; g > gap {
+			gap = g
+		}
+	}
+	next := end.Add(gap)
+	if cap > 0 && winCPU >= cap {
+		if winEnd := winStart.Add(walkCPUWindow); winEnd.After(next) {
+			next = winEnd
+		}
+	}
+	return next
+}
+
+func (m *memStats) bumpBackoff(now time.Time, walkDur time.Duration) {
+	base := 4 * walkDur
+	if base < walkBackoffMin {
+		base = walkBackoffMin
+	}
+	if m.backoff <= 0 {
+		m.backoff = base
+	} else {
+		m.backoff *= 2
+		if m.backoff < base {
+			m.backoff = base
+		}
+	}
+	if m.backoff > walkBackoffMax {
+		m.backoff = walkBackoffMax
+	}
+	m.nextWalk = now.Add(m.backoff)
+}
+
+func (m *memStats) clearBackoff() {
+	m.overLimit = false
+	m.backoff = 0
+	m.nextWalk = time.Time{}
+}
 
 // dropWalk abandons the incremental walk in progress, if any.
 func (rt *Runtime) dropWalk() {
@@ -364,11 +628,35 @@ func (rt *Runtime) rearmAfterAbort() {
 	rt.setTrigger(m.live + m.inflight)
 }
 
+// setOverLimitTrigger arms a small allocation trigger while the Runtime
+// is already known to be over its limit: tiny cleanup scripts still run,
+// while any script that keeps allocating is stopped quickly in O(1)
+// during backoff.
+func (rt *Runtime) setOverLimitTrigger() {
+	limit := rt.memLimit
+	if limit <= 0 {
+		rt.mem.trigger = 1 << 62
+		return
+	}
+	gap := limit / 16
+	if gap > 4<<20 {
+		gap = 4 << 20
+	}
+	if gap < 1<<20 {
+		gap = 1 << 20
+	}
+	rt.mem.trigger = gap
+}
+
 // setTrigger paces the next walk after a measurement of u bytes.
 func (rt *Runtime) setTrigger(u int64) {
 	limit := rt.memLimit
 	if limit <= 0 {
 		rt.mem.trigger = 1 << 62
+		return
+	}
+	if rt.mem.overLimit {
+		rt.setOverLimitTrigger()
 		return
 	}
 	gap := limit - u
@@ -386,6 +674,16 @@ func (rt *Runtime) resetMemAccounting() {
 	rt.dropWalk()
 	rt.mem.folded += rt.mem.alloc
 	rt.mem.alloc = 0
+	rt.mem.clearBackoff()
+	rt.mem.pwNext = time.Time{}
+	rt.mem.pwHurryNext = time.Time{}
+	rt.mem.pwNextAt.Store(0)
+	rt.mem.walkWinStart = time.Time{}
+	rt.mem.walkWinCPU = 0
+	h := heapObjectBytes()
+	rt.mem.walkHeap.Store(h)
+	rt.mem.lastWalkHeap = h
+	rt.mem.lastWalkLive = liveHeapBytes()
 	rt.setTrigger(rt.mem.live)
 }
 
@@ -398,11 +696,16 @@ func (rt *Runtime) measure() (int64, bool) {
 	start := time.Now()
 	w := newMemWalker(rt)
 	n, _, ok := w.run(time.Time{})
+	dur := time.Since(start)
 	m.walks++
-	m.lastWalk = time.Now()
-	m.lastDur = m.lastWalk.Sub(start)
+	m.lastWalk = memNow()
+	m.lastDur = dur
+	m.walkCPUTotal += dur
 	m.walkDur.Store(int64(m.lastDur))
-	m.walkHeap.Store(heapObjectBytes())
+	h := heapObjectBytes()
+	m.walkHeap.Store(h)
+	m.lastWalkHeap = h
+	m.lastWalkLive = liveHeapBytes()
 	return n, ok
 }
 
@@ -1105,10 +1408,9 @@ func (w *memWalker) largeTotal() int64 {
 const DefaultProcessMemoryLimit = 4 << 30
 
 var (
-	processLimit  atomic.Int64
-	activeMu      sync.Mutex
-	activeRTs     = map[*Runtime]struct{}{}
-	lastCeilingGC atomic.Int64
+	processLimit atomic.Int64
+	activeMu     sync.Mutex
+	activeRTs    = map[*Runtime]struct{}{}
 )
 
 func init() { processLimit.Store(DefaultProcessMemoryLimit) }
@@ -1137,19 +1439,14 @@ func unregisterActive(rt *Runtime) {
 	activeMu.Unlock()
 }
 
-// ceilingGCInterval is the least time between two collections the
-// ceiling forces. A full collection of a heap of several GB takes about
-// a second of every core: forced every 200 ms (as it once was), the
-// collector never stopped once the heap passed the ceiling.
-const ceilingGCInterval = 5 * time.Second
-
 // Readings and actions of ceilingCheck (replaced by tests).
+// Forced collections share the process-wide limiter (internal/gctune.ForceGC),
+// so ceilingCheck reuses the most recent completed GC's live-heap figure
+// when another caller or an earlier tick already forced a collection.
 var (
 	ceilingReadHeap = heapObjectBytes // heap objects, garbage included
-	ceilingReadLive = liveHeapBytes   // live heap marked by the last completed cycle
 	ceilingReadGCs  = gcCycles        // completed collections
-	ceilingGC       = runtime.GC
-	ceilingNow      = time.Now
+	ceilingForceGC  = gctune.ForceGC  // rate-limited forced GC + live heap
 )
 
 // lastCeilingKill is the collection count at the last interrupt: one
@@ -1169,18 +1466,14 @@ func gcCycles() uint64 {
 // ceilingCheck enforces the process-wide ceiling (from a watcher). The
 // heap objects include garbage: a Runtime is interrupted only when the
 // live heap of a completed collection is over the ceiling. A collection
-// is forced to refresh that figure at most every ceilingGCInterval.
+// is forced to refresh that figure through the process-wide limiter.
 func ceilingCheck() {
 	limit := processLimit.Load()
 	if limit <= 0 || ceilingReadHeap() <= limit {
 		return
 	}
-	now := ceilingNow().UnixNano()
-	last := lastCeilingGC.Load()
-	if now-last >= int64(ceilingGCInterval) && lastCeilingGC.CompareAndSwap(last, now) {
-		ceilingGC()
-	}
-	if ceilingReadLive() <= limit {
+	_, live := ceilingForceGC()
+	if live <= limit {
 		return // garbage only: the collector reclaims it
 	}
 	gcs := ceilingReadGCs()

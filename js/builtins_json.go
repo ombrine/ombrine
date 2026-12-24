@@ -44,11 +44,118 @@ type jsonSnap struct {
 	props map[string]*jsonSnap
 }
 
+// fail reports a syntax error msg at p.i, in V8's words: "msg in JSON at
+// position N (line L column C)", with N, L and C counted in UTF-16 code
+// units as V8 does. The messages that name what was expected are given
+// at the end of the input too; an unexpected token goes through
+// unexpected.
 func (p *jsonParser) fail(msg string) error {
+	pos, line, col := p.location()
+	in := " in JSON"
+	if strings.HasSuffix(msg, "after JSON") {
+		in = ""
+	}
+	return p.rt.newError(SyntaxErrorKind, "%s%s at position %d (line %d column %d)", msg, in, pos, line, col)
+}
+
+// location returns p.i as a UTF-16 offset and V8's line and column of it
+// (a line ends at \n, \r or \r\n; both count from 1).
+func (p *jsonParser) location() (pos, line, col int) {
+	line = 1
+	lineStart := 0
+	end := min(p.i, len(p.s))
+	for i := 0; i < end; i++ {
+		c := p.s[i]
+		switch {
+		case c == '\r' && i+1 < end && p.s[i+1] == '\n':
+			pos++
+			continue // the line ends at the \n
+		case c == '\r' || c == '\n':
+			pos++
+			line++
+			lineStart = pos
+			continue
+		case c >= 0x80 && c < 0xC0:
+			continue // a continuation byte
+		case c >= 0xF0:
+			pos++ // a supplementary character is two UTF-16 units
+		}
+		pos++
+	}
+	return pos, line, pos - lineStart + 1
+}
+
+// failPropertyName reports a missing property name: right after "{" a
+// "}" would do too; after a comma only a name will (V8's two messages).
+func (p *jsonParser) failPropertyName(first bool) error {
+	if first {
+		return p.fail("Expected property name or '}'")
+	}
+	return p.fail("Expected double-quoted property name")
+}
+
+// jsonContextChars and jsonMinSourceForContext are V8's limits for
+// quoting the source around an unexpected token.
+const (
+	jsonContextChars        = 10
+	jsonMinSourceForContext = 2*jsonContextChars + 1
+)
+
+// unexpected reports the token at p.i as V8 does: the end of the input,
+// a number or a string by kind and position; the source "NaN",
+// "Infinity", "undefined" or "[object Object]" as not valid JSON; any
+// other token with the source, or the 10 UTF-16 units on each side of
+// it when the source is longer than 20.
+func (p *jsonParser) unexpected() error {
 	if p.i >= len(p.s) {
 		return p.rt.newError(SyntaxErrorKind, "Unexpected end of JSON input")
 	}
-	return p.rt.newError(SyntaxErrorKind, "%s in JSON at position %d", msg, p.i)
+	switch c := p.s[p.i]; {
+	case c == '-' || c >= '0' && c <= '9':
+		return p.fail("Unexpected number")
+	case c == '"':
+		return p.fail("Unexpected string")
+	}
+	switch p.s {
+	case "NaN", "Infinity", "undefined", "[object Object]":
+		return p.rt.newError(SyntaxErrorKind, "\"%s\" is not valid JSON", p.s)
+	}
+	pos, _, _ := p.location()
+	src := wtf8.ToUTF16(p.s)
+	if pos >= len(src) {
+		return p.rt.newError(SyntaxErrorKind, "Unexpected end of JSON input")
+	}
+	tok := wtf8.FromUTF16(src[pos : pos+1])
+	if len(src) < jsonMinSourceForContext {
+		return p.rt.newError(SyntaxErrorKind, "Unexpected token '%s', \"%s\" is not valid JSON", tok, p.s)
+	}
+	start, end := 0, len(src)
+	pre, post := "", ""
+	switch {
+	case pos < jsonContextChars:
+		end = pos + jsonContextChars
+		post = "..."
+	case pos < len(src)-jsonContextChars:
+		start, end = pos-jsonContextChars, pos+jsonContextChars
+		pre, post = "...", "..."
+	default:
+		start = pos - jsonContextChars
+		pre = "..."
+	}
+	return p.rt.newError(SyntaxErrorKind, "Unexpected token '%s', %s\"%s\"%s is not valid JSON", tok, pre, wtf8.FromUTF16(src[start:end]), post)
+}
+
+// literal checks that the keyword w starts at p.i and steps over it; at
+// the first character that differs it reports that one as unexpected.
+func (p *jsonParser) literal(w string) error {
+	for k := 0; k < len(w); k++ {
+		if p.i+k >= len(p.s) || p.s[p.i+k] != w[k] {
+			p.i += k
+			return p.unexpected()
+		}
+	}
+	p.i += len(w)
+	return nil
 }
 
 func (p *jsonParser) ws() {
@@ -95,7 +202,7 @@ func (p *jsonParser) value0() (Value, error) {
 	}
 	p.ws()
 	if p.i >= len(p.s) {
-		return Undefined, p.fail("Unexpected end")
+		return Undefined, p.unexpected()
 	}
 	c := p.s[p.i]
 	switch {
@@ -121,10 +228,10 @@ func (p *jsonParser) value0() (Value, error) {
 			p.snap = osnap
 			return o.Value(), nil
 		}
-		for {
+		for first := true; ; first = false {
 			p.ws()
 			if p.i >= len(p.s) || p.s[p.i] != '"' {
-				return Undefined, p.fail("Expected property name")
+				return Undefined, p.failPropertyName(first)
 			}
 			k, _, err := p.str()
 			if err != nil {
@@ -212,24 +319,24 @@ func (p *jsonParser) value0() (Value, error) {
 		}
 		return wstr(s), nil
 	case c == 't':
-		if strings.HasPrefix(p.s[p.i:], "true") {
-			p.i += 4
-			return valTrue, nil
+		if err := p.literal("true"); err != nil {
+			return Undefined, err
 		}
+		return valTrue, nil
 	case c == 'f':
-		if strings.HasPrefix(p.s[p.i:], "false") {
-			p.i += 5
-			return valFalse, nil
+		if err := p.literal("false"); err != nil {
+			return Undefined, err
 		}
+		return valFalse, nil
 	case c == 'n':
-		if strings.HasPrefix(p.s[p.i:], "null") {
-			p.i += 4
-			return Null, nil
+		if err := p.literal("null"); err != nil {
+			return Undefined, err
 		}
+		return Null, nil
 	case c == '-' || (c >= '0' && c <= '9'):
 		return p.num()
 	}
-	return Undefined, p.fail("Unexpected token '" + string(rune(c)) + "'")
+	return Undefined, p.unexpected()
 }
 
 // object parses an object (p.s[p.i] == '{'), outside track mode.
@@ -247,10 +354,10 @@ func (p *jsonParser) object() (Value, error) {
 		p.depth--
 		return p.rt.NewObject().Value(), nil
 	}
-	for {
+	for first := true; ; first = false {
 		p.ws()
 		if p.i >= len(p.s) || p.s[p.i] != '"' {
-			return Undefined, p.fail("Expected property name")
+			return Undefined, p.failPropertyName(first)
 		}
 		k, _, err := p.str()
 		if err != nil {
@@ -440,6 +547,9 @@ func (p *jsonParser) num() (Value, error) {
 	}
 	if p.s[p.i] == '0' {
 		p.i++
+		if p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
+			return Undefined, p.unexpected() // a leading zero
+		}
 	} else if p.s[p.i] >= '1' && p.s[p.i] <= '9' {
 		for p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
 			p.i++
@@ -538,14 +648,17 @@ func (p *jsonParser) str() (s string, ascii bool, err error) {
 			case 't':
 				b = append(b, '\t')
 			case 'u':
-				if p.i+4 > len(p.s) {
-					return "", false, p.fail("Bad Unicode escape")
+				// reported at the first character that is not a hex
+				// digit, as V8 does
+				var v uint64
+				for k := 0; k < 4; k++ {
+					d, ok := hexDigit(p.s, p.i)
+					if !ok {
+						return "", false, p.fail("Bad Unicode escape")
+					}
+					v = v<<4 | uint64(d)
+					p.i++
 				}
-				v, err := strconv.ParseUint(p.s[p.i:p.i+4], 16, 32)
-				if err != nil {
-					return "", false, p.fail("Bad Unicode escape")
-				}
-				p.i += 4
 				if v >= 0xD800 && v <= 0xDFFF {
 					surr = true
 				}
@@ -564,6 +677,23 @@ func (p *jsonParser) str() (s string, ascii bool, err error) {
 		}
 	}
 	return "", false, p.fail("Unterminated string")
+}
+
+// hexDigit returns the value of the hex digit s[i]; ok is false past the
+// end of s or for any other character.
+func hexDigit(s string, i int) (byte, bool) {
+	if i >= len(s) {
+		return 0, false
+	}
+	switch c := s[i]; {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
 }
 
 // normalizeJoined re-canonicalizes WTF-8 after appending surrogate units.
@@ -666,6 +796,8 @@ type jsonStringifier struct {
 	gap      string
 	indent   string
 	stack    []*Object
+	keys     []jsonKey // keys[i]: the key under which stack[i] was reached
+	lastKey  jsonKey   // the key of the value being serialized
 	b        *stringBuilder
 	steps    int
 	// plainProtos: %Object.prototype% and %Array.prototype% are ordinary
@@ -828,6 +960,7 @@ func quoteJSONFlat(rt *Runtime, b *stringBuilder, f string, ascii bool) error {
 // (nothing written).
 func (js *jsonStringifier) serialize(holder *Object, k jsonKey, val Value) (bool, error) {
 	rt := js.rt
+	js.lastKey = k
 	js.steps++
 	if js.steps&0xfff == 0 {
 		if err := rt.checkInterrupt(); err != nil {
@@ -941,16 +1074,73 @@ func (js *jsonStringifier) serialize(holder *Object, k jsonKey, val Value) (bool
 }
 
 func (js *jsonStringifier) push(o *Object) error {
-	for _, x := range js.stack {
+	for i, x := range js.stack {
 		if x == o {
-			return js.rt.typeError("Converting circular structure to JSON")
+			return js.rt.typeError("%s", js.circularMessage(i))
 		}
 	}
 	if len(js.stack) >= maxJSONDepth {
 		return js.rt.rangeError("Maximum call stack size exceeded")
 	}
 	js.stack = append(js.stack, o)
+	js.keys = append(js.keys, js.lastKey)
 	return nil
+}
+
+// circularMessage is V8's TypeError text for a cycle back to stack[start]
+// closed by js.lastKey: the path from that object, with only the first
+// two and the last link when it is longer.
+func (js *jsonStringifier) circularMessage(start int) string {
+	const prefix, postfix = 2, 1
+	var b strings.Builder
+	b.WriteString("Converting circular structure to JSON\n    --> starting at object with constructor '")
+	b.WriteString(js.rt.jsonConstructorName(js.stack[start]))
+	b.WriteString("'")
+	line := func(i int) {
+		b.WriteString("\n    |     ")
+		b.WriteString(js.keys[i].describe())
+		b.WriteString(" -> object with constructor '")
+		b.WriteString(js.rt.jsonConstructorName(js.stack[i]))
+		b.WriteString("'")
+	}
+	n := len(js.stack)
+	i := start + 1
+	for end := min(n, start+1+prefix); i < end; i++ {
+		line(i)
+	}
+	if n > i+postfix {
+		b.WriteString("\n    |     ...")
+	}
+	for i = max(i, n-postfix); i < n; i++ {
+		line(i)
+	}
+	b.WriteString("\n    --- ")
+	b.WriteString(js.lastKey.describe())
+	b.WriteString(" closes the circle")
+	return b.String()
+}
+
+// describe names a key as V8's cycle message does.
+func (k jsonKey) describe() string {
+	if k.idx {
+		return "index " + strconv.FormatInt(k.i, 10)
+	}
+	return "property '" + k.k.String() + "'"
+}
+
+// jsonConstructorName is the name of o's constructor for the cycle
+// message, found without running script: the name of the "constructor"
+// data property on its prototype chain, else Array or Object.
+func (rt *Runtime) jsonConstructorName(o *Object) string {
+	if cv := v8DataLookup(o, wkey("constructor")); cv.kind == KindObject {
+		if nv, ok := cv.obj().getOwnDataNoSide(wkey("name")); ok && nv.kind == KindString && nv.str().Len() != 0 {
+			return nv.str().GoString()
+		}
+	}
+	if o.class == classArray {
+		return "Array"
+	}
+	return "Object"
 }
 
 func (js *jsonStringifier) object(o *Object) error {
@@ -969,6 +1159,7 @@ func (js *jsonStringifier) object(o *Object) error {
 			return err
 		}
 		js.stack = js.stack[:len(js.stack)-1]
+		js.keys = js.keys[:len(js.keys)-1]
 		js.indent = stepback
 		return nil
 	}
@@ -1040,6 +1231,7 @@ func (js *jsonStringifier) object(o *Object) error {
 	}
 	js.b.appendUnit('}')
 	js.stack = js.stack[:len(js.stack)-1]
+	js.keys = js.keys[:len(js.keys)-1]
 	js.indent = stepback
 	return nil
 }
@@ -1153,6 +1345,7 @@ func (js *jsonStringifier) array(o *Object) error {
 	}
 	js.b.appendUnit(']')
 	js.stack = js.stack[:len(js.stack)-1]
+	js.keys = js.keys[:len(js.keys)-1]
 	js.indent = stepback
 	return nil
 }

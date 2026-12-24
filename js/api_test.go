@@ -314,7 +314,7 @@ func TestHostClasses(t *testing.T) {
 		{"root instanceof Element && root instanceof Node", "true"},
 		{"Object.prototype.toString.call(root)", "[object Element]"},
 		{"Element.create('P').nodeName", "P"},
-		{"try { new Node() } catch (e) { e.name + ': ' + e.message }", "TypeError: Illegal constructor"},
+		{"try { new Node() } catch (e) { e.name + ': ' + e.message }", "TypeError: Failed to construct 'Node': Illegal constructor"},
 		{"kids[1] + kids.length", "B2"},
 		{"Object.keys(kids).join()", "0,1,length"},
 		{"kids[0] = 'Z'; kids[0]", "A"},

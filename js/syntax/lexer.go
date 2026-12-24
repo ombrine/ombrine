@@ -207,6 +207,9 @@ type Lexer struct {
 	// set when lexing script goal (enables HTML-like comments)
 	htmlComments bool
 	afterNewline bool
+	// tmplErr maps the start of a template token with an invalid escape
+	// to the message an untagged use of it reports.
+	tmplErr map[int]string
 }
 
 // NewLexer creates a lexer over src.
@@ -317,7 +320,7 @@ func (l *Lexer) skipSpace() bool {
 						l.pos++
 					}
 					if !closed {
-						l.errorf(start, "unterminated comment")
+						l.errorf(start, "Invalid or unexpected token")
 					}
 					continue
 				}
@@ -404,7 +407,7 @@ func (l *Lexer) NextInto(t *Token) {
 				break
 			}
 		}
-		l.errorf(t.Pos, "unexpected character '#'")
+		l.errorf(t.Pos, "Invalid or unexpected token")
 	case c < 0x80 && (IsIDStart(rune(c)) || c == '\\'):
 		l.scanIdentifier(t)
 	case c >= 0x80:
@@ -412,7 +415,7 @@ func (l *Lexer) NextInto(t *Token) {
 		if IsIDStart(r) {
 			l.scanIdentifier(t)
 		} else {
-			l.errorf(l.pos, "unexpected character %q", r)
+			l.errorf(l.pos, "Invalid or unexpected token")
 		}
 	default:
 		l.scanPunct(t)
@@ -588,7 +591,7 @@ func (l *Lexer) scanPunct(t *Token) {
 			p = PQuestion
 		}
 	default:
-		l.errorf(l.pos, "unexpected character %q", rune(c))
+		l.errorf(l.pos, "Invalid or unexpected token")
 	}
 	t.P = p
 	l.pos += n
@@ -619,7 +622,7 @@ func (l *Lexer) readUnicodeEscape() rune {
 			}
 			v = v*16 + rune(h)
 			if v > 0x10FFFF {
-				return -1
+				return -2
 			}
 			digits++
 			l.pos++
@@ -687,15 +690,18 @@ func (l *Lexer) scanIdentifier(t *Token) {
 		if c == '\\' {
 			escPos := l.pos
 			if l.pos+1 >= len(l.s) || l.s[l.pos+1] != 'u' {
-				l.errorf(escPos, "invalid escape in identifier")
+				l.errorf(escPos, "Invalid or unexpected token")
 			}
 			if buf == nil {
 				buf = append([]byte{}, l.s[start:l.pos]...)
 			}
 			l.pos += 2
 			r = l.readUnicodeEscape()
-			if r < 0 || (first && !IsIDStart(r)) || (!first && !IsIDPart(r)) {
-				l.errorf(escPos, "invalid unicode escape in identifier")
+			if r < 0 {
+				l.errorf(escPos, "%s", unicodeEscapeMsg(r))
+			}
+			if (first && !IsIDStart(r)) || (!first && !IsIDPart(r)) {
+				l.errorf(escPos, "Invalid or unexpected token")
 			}
 			escaped = true
 			buf = utf8.AppendRune(buf, r)
@@ -737,14 +743,14 @@ func (l *Lexer) scanString(t *Token, quote byte) {
 	var buf []byte
 	for {
 		if l.pos >= len(l.s) {
-			l.errorf(start, "unterminated string literal")
+			l.errorf(start, "Invalid or unexpected token")
 		}
 		c := l.s[l.pos]
 		if c == quote {
 			break
 		}
 		if c == '\n' || c == '\r' {
-			l.errorf(start, "unterminated string literal")
+			l.errorf(start, "Invalid or unexpected token")
 		}
 		if c == '\\' {
 			if buf == nil {
@@ -798,7 +804,7 @@ func normalizeWTF8(b []byte) string {
 // cooked value. In template mode, returns nil-able error via ok flag.
 func (l *Lexer) readEscape(buf []byte, t *Token, template bool) []byte {
 	if l.pos >= len(l.s) {
-		l.errorf(l.pos, "unterminated string literal")
+		l.errorf(l.pos, "Invalid or unexpected token")
 	}
 	c := l.s[l.pos]
 	escPos := l.pos - 1
@@ -834,9 +840,9 @@ func (l *Lexer) readEscape(buf []byte, t *Token, template bool) []byte {
 		l.pos++
 		if l.pos+2 > len(l.s) || hexVal(rune(l.s[l.pos])) < 0 || hexVal(rune(l.s[l.pos+1])) < 0 {
 			if template {
-				panic(templateEscapeError{})
+				panic(templateEscapeError{"Invalid hexadecimal escape sequence"})
 			}
-			l.errorf(escPos, "invalid hexadecimal escape sequence")
+			l.errorf(escPos, "Invalid hexadecimal escape sequence")
 		}
 		v := hexVal(rune(l.s[l.pos]))*16 + hexVal(rune(l.s[l.pos+1]))
 		l.pos += 2
@@ -846,9 +852,9 @@ func (l *Lexer) readEscape(buf []byte, t *Token, template bool) []byte {
 		r := l.readUnicodeEscape()
 		if r < 0 {
 			if template {
-				panic(templateEscapeError{})
+				panic(templateEscapeError{unicodeEscapeMsg(r)})
 			}
-			l.errorf(escPos, "invalid Unicode escape sequence")
+			l.errorf(escPos, "%s", unicodeEscapeMsg(r))
 		}
 		if r >= 0xDC00 && r <= 0xDFFF {
 			return wtf8.AppendUnit(buf, uint16(r))
@@ -861,7 +867,7 @@ func (l *Lexer) readEscape(buf []byte, t *Token, template bool) []byte {
 			return append(buf, 0)
 		}
 		if template {
-			panic(templateEscapeError{})
+			panic(templateEscapeError{"Octal escape sequences are not allowed in template strings."})
 		}
 		t.Octal = true
 		// legacy octal escape
@@ -878,7 +884,7 @@ func (l *Lexer) readEscape(buf []byte, t *Token, template bool) []byte {
 		return wtf8.AppendRune(buf, rune(v))
 	case '8', '9':
 		if template {
-			panic(templateEscapeError{})
+			panic(templateEscapeError{"\\8 and \\9 are not allowed in template strings."})
 		}
 		t.Octal = true
 		l.pos++
@@ -893,7 +899,22 @@ func (l *Lexer) readEscape(buf []byte, t *Token, template bool) []byte {
 	return utf8.AppendRune(buf, r)
 }
 
-type templateEscapeError struct{}
+type templateEscapeError struct{ msg string }
+
+// unicodeEscapeMsg is the message for a failed \u escape (r is the
+// negative result of readUnicodeEscape).
+func unicodeEscapeMsg(r rune) string {
+	if r == -2 {
+		return "Undefined Unicode code-point"
+	}
+	return "Invalid Unicode escape sequence"
+}
+
+// TemplateEscapeError returns the message for the invalid escape of the
+// template token starting at pos ("" if unknown).
+func (l *Lexer) TemplateEscapeError(pos int) string {
+	return l.tmplErr[pos]
+}
 
 // scanTemplate scans template characters after ` or }.
 func (l *Lexer) scanTemplate(t *Token) {
@@ -905,7 +926,7 @@ func (l *Lexer) scanTemplate(t *Token) {
 	segStart := l.pos
 	for {
 		if l.pos >= len(l.s) {
-			l.errorf(t.Pos, "unterminated template literal")
+			l.errorf(l.pos, "Unexpected end of input")
 		}
 		c := l.s[l.pos]
 		if c == '`' {
@@ -921,7 +942,13 @@ func (l *Lexer) scanTemplate(t *Token) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						if _, ok := r.(templateEscapeError); ok {
+						if te, ok := r.(templateEscapeError); ok {
+							if valid {
+								if l.tmplErr == nil {
+									l.tmplErr = map[int]string{}
+								}
+								l.tmplErr[t.Pos] = te.msg
+							}
 							valid = false
 							// skip the bad escape char(s): continue scanning normally
 							return
@@ -995,13 +1022,13 @@ func (l *Lexer) RescanRegExp(tok Token) Token {
 	start := l.pos
 	for {
 		if l.pos >= len(l.s) || l.isLineTerm() {
-			l.errorf(tok.Pos, "unterminated regular expression literal")
+			l.errorf(tok.Pos, "Invalid regular expression: missing /")
 		}
 		c := l.s[l.pos]
 		if c == '\\' {
 			l.pos++
 			if l.pos >= len(l.s) || l.isLineTerm() {
-				l.errorf(tok.Pos, "unterminated regular expression literal")
+				l.errorf(tok.Pos, "Invalid regular expression: missing /")
 			}
 			_, size := utf8.DecodeRuneInString(l.s[l.pos:])
 			l.pos += size
@@ -1023,7 +1050,7 @@ func (l *Lexer) RescanRegExp(tok Token) Token {
 	for l.pos < len(l.s) {
 		r, size := l.peekRune()
 		if r == '\\' {
-			l.errorf(l.pos, "invalid regular expression flags")
+			l.errorf(l.pos, "Invalid regular expression flags")
 		}
 		if !IsIDPart(r) {
 			break
@@ -1056,8 +1083,14 @@ func (l *Lexer) scanDigits(base int, allowSep bool) string {
 	for l.pos < len(l.s) {
 		c := l.s[l.pos]
 		if c == '_' && allowSep {
-			if l.pos == start || l.pos+1 >= len(l.s) || !isDigitOf(l.s[l.pos+1], base) || l.s[l.pos-1] == '_' {
-				l.errorf(l.pos, "invalid numeric separator")
+			if l.pos == start {
+				l.errorf(l.pos, "Invalid or unexpected token")
+			}
+			if l.pos+1 < len(l.s) && l.s[l.pos+1] == '_' {
+				l.errorf(l.pos, "Only one underscore is allowed as numeric separator")
+			}
+			if l.pos+1 >= len(l.s) || !isDigitOf(l.s[l.pos+1], base) {
+				l.errorf(l.pos, "Numeric separators are not allowed at the end of numeric literals")
 			}
 			hasSep = true
 			l.pos++
@@ -1094,7 +1127,7 @@ func (l *Lexer) scanNumber(t *Token) {
 			l.pos += 2
 			d := l.scanDigits(base, true)
 			if d == "" {
-				l.errorf(start, "missing digits in numeric literal")
+				l.errorf(start, "Invalid or unexpected token")
 			}
 			if l.pos < len(l.s) && l.s[l.pos] == 'n' {
 				l.pos++
@@ -1110,7 +1143,7 @@ func (l *Lexer) scanNumber(t *Token) {
 		}
 		if l.s[l.pos+1] >= '0' && l.s[l.pos+1] <= '9' || l.s[l.pos+1] == '_' {
 			if l.s[l.pos+1] == '_' {
-				l.errorf(l.pos+1, "invalid numeric separator")
+				l.errorf(l.pos+1, "Numeric separator can not be used after leading 0.")
 			}
 			// legacy octal or noctal decimal
 			t.Octal = true
@@ -1158,7 +1191,7 @@ func (l *Lexer) scanFracExp(start int, t *Token, allowSep bool) {
 	if l.pos < len(l.s) && l.s[l.pos] == '.' {
 		l.pos++
 		if l.pos < len(l.s) && l.s[l.pos] == '_' {
-			l.errorf(l.pos, "invalid numeric separator")
+			l.errorf(l.pos, "Invalid or unexpected token")
 		}
 		l.scanDigits(10, allowSep)
 	}
@@ -1168,7 +1201,7 @@ func (l *Lexer) scanFracExp(start int, t *Token, allowSep bool) {
 			l.pos++
 		}
 		if l.pos >= len(l.s) || l.s[l.pos] < '0' || l.s[l.pos] > '9' {
-			l.errorf(start, "missing exponent in numeric literal")
+			l.errorf(start, "Invalid or unexpected token")
 		}
 		l.scanDigits(10, allowSep)
 	}
@@ -1178,7 +1211,7 @@ func (l *Lexer) scanFracExp(start int, t *Token, allowSep bool) {
 		if ne, ok := err.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
 			// f is ±Inf or 0 appropriately
 		} else {
-			l.errorf(start, "invalid number literal")
+			l.errorf(start, "Invalid or unexpected token")
 		}
 	}
 	t.Num = f
@@ -1189,7 +1222,7 @@ func (l *Lexer) checkAfterNumber() {
 	if l.pos < len(l.s) {
 		r, _ := l.peekRune()
 		if IsIDStart(r) || (r >= '0' && r <= '9') || r == '\\' {
-			l.errorf(l.pos, "identifier starts immediately after numeric literal")
+			l.errorf(l.pos, "Invalid or unexpected token")
 		}
 	}
 }

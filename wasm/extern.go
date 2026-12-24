@@ -130,6 +130,9 @@ func (m *Memory) SetGrowHook(f func()) { m.onGrow = f }
 // Grow adds delta pages and returns the previous size, or ok=false if the
 // memory cannot grow that much (maximum or resource limits).
 func (m *Memory) Grow(delta uint32) (old uint32, ok bool) {
+	if m.store.hooks > 0 {
+		return m.Pages(), false
+	}
 	if m.buf != nil {
 		return m.growShared(delta)
 	}
@@ -312,6 +315,11 @@ func (s *Store) newTable(tt TableType, initRef any) (*Table, error) {
 	t.elems = make([]any, tt.Min)
 	if initRef != nil {
 		for i := range t.elems {
+			if i > 0 && i&0xffff == 0 {
+				if err := s.poll(); err != nil {
+					return nil, err
+				}
+			}
 			t.elems[i] = initRef
 		}
 	}
@@ -352,6 +360,9 @@ func (t *Table) Set(i uint32, v Value) error {
 // Grow adds delta elements set to init and returns the previous size, or
 // ok=false if the table cannot grow that much.
 func (t *Table) Grow(delta uint32, init Value) (old uint32, ok bool) {
+	if t.store.hooks > 0 {
+		return uint32(len(t.elems)), false
+	}
 	old = uint32(len(t.elems))
 	n := uint64(old) + uint64(delta)
 	if n > uint64(t.max) {

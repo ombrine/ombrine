@@ -63,6 +63,9 @@ func DecodeModule(
 		sectionContentStart := r.Len()
 		switch sectionID {
 		case wasm.SectionIDCustom:
+			if len(m.CustomSections) >= maxCustomSections {
+				return nil, fmt.Errorf("too many custom sections (limit %d)", maxCustomSections)
+			}
 			name, nameSize, decodeErr := decodeUTF8(r, "custom section name")
 			if decodeErr != nil {
 				err = decodeErr

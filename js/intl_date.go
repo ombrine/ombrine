@@ -974,7 +974,7 @@ func (rt *Runtime) thisDTF(v Value, m string) (*dateTimeFormat, error) {
 			return f, nil
 		}
 	}
-	return nil, rt.typeError("Method Intl.DateTimeFormat.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+	return nil, rt.typeError("Method Intl.DateTimeFormat.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 }
 
 func (rt *Runtime) initIntlDateTimeFormat(intl *Object) {
@@ -1247,7 +1247,7 @@ func (rt *Runtime) initIntlRelativeTimeFormat(intl *Object) {
 				return r, nil
 			}
 		}
-		return nil, rt.typeError("Method Intl.RelativeTimeFormat.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method Intl.RelativeTimeFormat.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	args2 := func(rt *Runtime, args []Value) (float64, string, error) {
 		v, err := rt.ToNumber(arg(args, 0))

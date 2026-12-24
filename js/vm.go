@@ -51,6 +51,7 @@ func (vm *vm) resetIfIdle() {
 		vm.handlers = vm.handlers[:0]
 		vm.reentry = 0
 		vm.rt.callDepth = 0
+		vm.rt.truncateNatives(0)
 	}
 }
 
@@ -731,8 +732,8 @@ outer:
 					if fo.flags&ofCallable != 0 {
 						vm.sp = sp
 						f.pc = pc
-						if fd := fo.fn; fd != nil && fd.fast != 0 {
-							// a builtin run without the native call glue
+						if fd := fo.fn; fd != nil && (fd.fast != 0 || fd.kind == fkBound) {
+							// a fast builtin or bound function run inline without the native call glue
 							if ok, e := vm.fastCall(f, fd.fast, fnIdx, argc); ok {
 								if e != nil {
 									err = e
@@ -2040,7 +2041,7 @@ redispatch:
 		var v Value
 		v = vm.pop()
 		a := vm.stack[vm.sp-1].ref.(*Object)
-		if err = vm.spreadInto(a, v); err != nil {
+		if err = vm.spreadInto(a, v, code, pc); err != nil {
 			goto throw
 		}
 		pc++
@@ -2212,7 +2213,7 @@ redispatch:
 			if fd := fo.fn; fd != nil && fd.plain && fd.kind == fkClosure {
 				// inline JS-to-JS call
 				if rt.callDepth >= rt.maxCallDepth {
-					err = rt.rangeError("Maximum call stack size exceeded")
+					err = rt.stackOverflowIn(fo, vm.stack[fnIdx+1], false)
 					goto throw
 				}
 				if rt.interruptFlag.Load() != 0 {
@@ -2304,7 +2305,7 @@ redispatch:
 				// inline [[Construct]] of an ordinary or base-class constructor
 				if pv, ok := rt.ctorPrototype(fo); ok {
 					if rt.callDepth >= rt.maxCallDepth {
-						err = rt.rangeError("Maximum call stack size exceeded")
+						err = rt.stackOverflowIn(fo, Undefined, true)
 						goto throw
 					}
 					if rt.interruptFlag.Load() != 0 {
@@ -2984,7 +2985,7 @@ redispatch:
 		goto throw
 	case opCheckCoercible:
 		if a := vm.stack[vm.sp-1]; a.IsNullish() {
-			err = rt.typeError("Cannot destructure '%s' as it is %s.", rt.describeValue(a), rt.describeValue(a))
+			err = vm.notCoercibleAt(code, pc, a)
 			goto throw
 		}
 		pc++
@@ -2992,7 +2993,7 @@ redispatch:
 	case opGetIterator, opGetAsyncIterator:
 		ov := vm.pop()
 		var it, next Value
-		it, next, err = vm.getIterator(ov, op == opGetAsyncIterator)
+		it, next, err = vm.getIteratorAt(ov, op == opGetAsyncIterator, code, pc)
 		if err != nil {
 			goto throw
 		}

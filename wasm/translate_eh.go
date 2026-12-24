@@ -1,5 +1,11 @@
 package wasm
 
+import (
+	"sort"
+
+	"browser/wasm/internal/wazero/leb128"
+)
+
 // Translation of exception handling (try_table, throw, throw_ref and the
 // legacy try / catch / catch_all / rethrow / delegate), tail calls and the
 // typed function reference instructions.
@@ -7,7 +13,14 @@ package wasm
 // heapType reads an s33 heap type immediate and returns the nullable
 // reference type it denotes.
 func (t *translator) heapType() ValType {
-	v := t.i64() // s33
+	if t.pc > len(t.body) {
+		panic(errBadBody)
+	}
+	v, n, err := leb128.LoadInt33AsInt64(t.body[t.pc:])
+	if err != nil {
+		panic(errBadBody)
+	}
+	t.pc += int(n)
 	if v >= 0 {
 		return ConcreteRef(uint32(v), true)
 	}
@@ -64,11 +77,11 @@ func (t *translator) tagType(idx uint32) *FuncType {
 func (t *translator) openHandler(c *ctrlFrame) {
 	parent := int32(-1)
 	if n := len(t.openH); n > 0 {
-		parent = int32(t.openH[n-1])
+		parent = int32(t.openH[n-1].handler)
 	}
 	c.handler = len(t.handlers)
 	t.handlers = append(t.handlers, handler{start: uint32(t.bind()), parent: parent})
-	t.openH = append(t.openH, c.handler)
+	t.openH = append(t.openH, openHandler{handler: c.handler, frame: len(t.ctrls) - 1})
 }
 
 // closeHandler ends the protected range of c (at the current pc).
@@ -76,21 +89,10 @@ func (t *translator) closeHandler(c *ctrlFrame) {
 	if c.handler < 0 {
 		return
 	}
-	if n := len(t.openH); n > 0 && t.openH[n-1] == c.handler {
+	if n := len(t.openH); n > 0 && t.openH[n-1].handler == c.handler {
 		t.handlers[c.handler].end = uint32(len(t.code))
 		t.openH = t.openH[:n-1]
 	}
-}
-
-// legacyDepth is the number of enclosing legacy try frames.
-func (t *translator) legacyDepth() int {
-	n := 0
-	for i := range t.ctrls {
-		if t.ctrls[i].kind == ckTry {
-			n++
-		}
-	}
-	return n
 }
 
 func (t *translator) noteHeight(h int) {
@@ -168,8 +170,9 @@ func (t *translator) tryTable() {
 func (t *translator) tryLegacy() {
 	p, r := t.blockType()
 	t.enterBlock(ckTry, p, r)
+	t.legacyTryDepth++
 	c := t.cur()
-	depth := t.legacyDepth() - 1
+	depth := t.legacyTryDepth - 1
 	if depth+1 > t.tryDepth {
 		t.tryDepth = depth + 1
 	}
@@ -227,26 +230,18 @@ func (t *translator) delegateLegacy(d uint32) {
 		if target < 0 {
 			panic(errBadBody)
 		}
+		// openH is strictly ordered by frame index: find the rightmost
+		// open handler whose frame is <= target in O(log N).
 		parent := int32(-1)
-		for i := len(t.openH) - 1; i >= 0; i-- {
-			if t.handlerFrame(t.openH[i]) <= target {
-				parent = int32(t.openH[i])
-				break
-			}
+		idx := sort.Search(len(t.openH), func(i int) bool {
+			return t.openH[i].frame > target
+		})
+		if idx > 0 {
+			parent = int32(t.openH[idx-1].handler)
 		}
 		t.handlers[c.handler].parent = parent
 	}
 	t.doEnd()
-}
-
-// handlerFrame returns the index in t.ctrls of the frame owning handler h.
-func (t *translator) handlerFrame(h int) int {
-	for i := len(t.ctrls) - 1; i >= 0; i-- {
-		if t.ctrls[i].handler == h {
-			return i
-		}
-	}
-	return -1
 }
 
 // rethrowLegacy translates rethrow d.

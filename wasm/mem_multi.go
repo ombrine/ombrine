@@ -154,8 +154,12 @@ func (s *Store) memSel(fc *fastCtx, inst *Instance, cf *compiledFunc, pc int, r,
 	if !m.typ.Is64 {
 		addr = uint64(uint32(addr))
 	}
-	if isAtomicOp(acc.op) && off+uint64(1)<<atomicLog2(&acc) > memLimitOf(m) {
-		return pc, trap(TrapMemoryOutOfBounds) // V8: static bound before alignment
+	if isAtomicOp(acc.op) {
+		n := uint64(1) << atomicLog2(&acc)
+		lim := memLimitOf(m)
+		if off > lim || n > lim-off {
+			return pc, trap(TrapMemoryOutOfBounds) // V8: static bound before alignment
+		}
 	}
 	m.refresh()
 	data := m.data
@@ -208,20 +212,23 @@ func (s *Store) memGrowX(fc *fastCtx, inst *Instance, mi uint32, delta uint32) (
 	return uint64(old), nil
 }
 
-// memBulkX implements memory.fill/copy/init on memories other than 0
-// (operands at r[a...], 32-bit after saturation).
+// memBulkX implements memory.fill/copy/init on non-zero or 64-bit memories
+// (operands at r[a...], checked in full 64-bit arithmetic for memory64).
 func (s *Store) memBulkX(fc *fastCtx, inst *Instance, in *instr, r []uint64) error {
 	a := in.a
-	n := uint64(uint32(r[a+2]))
-	if err := s.bulkPoll(fc, inst, n>>16); err != nil {
-		return err
-	}
-	d := uint64(uint32(r[a]))
 	switch in.op {
 	case opMemoryFillX:
 		m := inst.memAt(in.c)
 		m.refresh()
-		if d+n > uint64(len(m.data)) {
+		d, n := r[a], r[a+2]
+		if !m.typ.Is64 {
+			d, n = uint64(uint32(d)), uint64(uint32(n))
+		}
+		if err := s.bulkPoll(fc, inst, n>>16); err != nil {
+			return err
+		}
+		size := uint64(len(m.data))
+		if d > size || n > size-d {
 			return trap(TrapMemoryOutOfBounds)
 		}
 		fill(m.data[d:d+n], byte(r[a+1]))
@@ -229,8 +236,21 @@ func (s *Store) memBulkX(fc *fastCtx, inst *Instance, in *instr, r []uint64) err
 		dm, sm := inst.memAt(in.b), inst.memAt(in.c)
 		dm.refresh()
 		sm.refresh()
-		sa := uint64(uint32(r[a+1]))
-		if d+n > uint64(len(dm.data)) || sa+n > uint64(len(sm.data)) {
+		d, sa, n := r[a], r[a+1], r[a+2]
+		if !dm.typ.Is64 {
+			d = uint64(uint32(d))
+		}
+		if !sm.typ.Is64 {
+			sa = uint64(uint32(sa))
+		}
+		if !dm.typ.Is64 || !sm.typ.Is64 {
+			n = uint64(uint32(n))
+		}
+		if err := s.bulkPoll(fc, inst, n>>16); err != nil {
+			return err
+		}
+		dsize, ssize := uint64(len(dm.data)), uint64(len(sm.data))
+		if d > dsize || n > dsize-d || sa > ssize || n > ssize-sa {
 			return trap(TrapMemoryOutOfBounds)
 		}
 		copy(dm.data[d:d+n], sm.data[sa:sa+n])
@@ -238,8 +258,17 @@ func (s *Store) memBulkX(fc *fastCtx, inst *Instance, in *instr, r []uint64) err
 		m := inst.memAt(in.c)
 		m.refresh()
 		seg := inst.data[in.b]
+		d := r[a]
+		if !m.typ.Is64 {
+			d = uint64(uint32(d))
+		}
 		sa := uint64(uint32(r[a+1]))
-		if sa+n > uint64(len(seg)) || d+n > uint64(len(m.data)) {
+		n := uint64(uint32(r[a+2]))
+		if err := s.bulkPoll(fc, inst, n>>16); err != nil {
+			return err
+		}
+		msize, ssize := uint64(len(m.data)), uint64(len(seg))
+		if sa > ssize || n > ssize-sa || d > msize || n > msize-d {
 			return trap(TrapMemoryOutOfBounds)
 		}
 		copy(m.data[d:d+n], seg[sa:sa+n])

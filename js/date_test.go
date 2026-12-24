@@ -99,7 +99,7 @@ func TestDateParse(t *testing.T) {
 		{`Date.parse("2022-03-01 10:00")`, "1646128800000"},
 		{`Date.parse("+002022-03-01T00:00:00Z")`, "1646092800000"},
 		{`Date.parse("-000000-01-01T00:00:00Z")`, "NaN"},
-		{`Date.parse("2022-02-30")`, "NaN"},
+		{`Date.parse("2022-02-30")`, "1646179200000"}, // V8 rolls the day over (March 2)
 		{`Date.parse("2022-13-01")`, "NaN"},
 		{`Date.parse("2022-03-01T25:00Z")`, "NaN"},
 		{`Date.parse("2022-03-01T24:00:00Z")`, "1646179200000"},
@@ -122,7 +122,7 @@ func TestDateParse(t *testing.T) {
 		{`var d = new Date(1234567890123); Date.parse(d.toISOString()) === 1234567890123`, "true"},
 		{`new Date("2022-03-01T10:00:00Z").getTime()`, "1646128800000"},
 		{`new Date(new Date(5)).getTime()`, "5"},
-		{`new Date("5").getTime() === new Date(2005, 0).getTime() || isNaN(new Date("5").getTime())`, "true"},
+		{`new Date("5").getTime() === new Date(2001, 4).getTime()`, "true"}, // V8: a lone number is the month of 2001
 	})
 }
 

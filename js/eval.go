@@ -197,6 +197,7 @@ func (rt *Runtime) compileEval(src string, arg Value, ctx *evalContext) (*FuncCo
 	}
 	code.unit.tag = rt.activeScriptTag()
 	code.unit.referrer = rt.activeReferrer()
+	code.unit.eval = rt.newEvalOrigin(false)
 	return code, nil
 }
 
@@ -252,6 +253,7 @@ func (rt *Runtime) createDynamicFunction(args []Value, nt *Object, async, gen bo
 	}
 	code.unit.tag = rt.activeScriptTag()
 	code.unit.referrer = rt.activeReferrer()
+	code.unit.eval = rt.newEvalOrigin(true)
 	v, err := rt.vm.runCode(code, nil, rt.global.Value(), nil, Undefined)
 	if err != nil {
 		return Undefined, err

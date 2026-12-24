@@ -3,6 +3,7 @@ package js
 import (
 	"math"
 	"math/big"
+	"reflect"
 	"strings"
 )
 
@@ -331,6 +332,22 @@ func (rt *Runtime) toIndex(v Value) (int64, error) {
 	return int64(f), nil
 }
 
+// toIndexOr is toIndex with the RangeError fail makes from the integer
+// value that is out of range (V8 names the argument in the message).
+func (rt *Runtime) toIndexOr(v Value, fail func(f float64) error) (int64, error) {
+	if v.kind == KindUndefined {
+		return 0, nil
+	}
+	f, err := rt.toIntegerOrInfinity(v)
+	if err != nil {
+		return 0, err
+	}
+	if f < 0 || f > 9007199254740991 {
+		return 0, fail(f)
+	}
+	return int64(f), nil
+}
+
 // lengthOf implements LengthOfArrayLike.
 func (rt *Runtime) lengthOf(o *Object) (int64, error) {
 	if o.class == classArray && o.ex == nil {
@@ -587,7 +604,29 @@ func (rt *Runtime) getMethod(v Value, k PropertyKey) (*Object, error) {
 		return nil, nil
 	}
 	if !f.IsCallable() {
-		return nil, rt.typeError("%s is not a function", k.String())
+		return nil, rt.notCallable(f)
+	}
+	return f.obj(), nil
+}
+
+// getMethodNamed is getMethod for the callers where V8 names the property
+// and its holder when the value is not callable (proxy traps, Iterator.from).
+func (rt *Runtime) getMethodNamed(v Value, k PropertyKey) (*Object, error) {
+	var f Value
+	var err error
+	if v.kind == KindObject {
+		f, err = v.obj().get(rt, k, v)
+	} else {
+		f, err = rt.getV(v, k)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if f.IsNullish() {
+		return nil, nil
+	}
+	if !f.IsCallable() {
+		return nil, rt.typeError("'%s' returned for property '%s' of object '%s' is not a function", rt.v8Str(f), k.String(), rt.v8Str(v))
 	}
 	return f.obj(), nil
 }
@@ -617,7 +656,7 @@ func (rt *Runtime) getV(v Value, k PropertyKey) (Value, error) {
 	case KindBigInt:
 		return rt.bigintProto.get(rt, k, v)
 	}
-	return Undefined, rt.typeError("Cannot read properties of %s (reading '%s')", rt.describeValue(v), k.String())
+	return Undefined, rt.typeError("Cannot read properties of %s (reading '%s')", rt.v8Str(v), k.String())
 }
 
 // invoke calls method k on v.
@@ -627,7 +666,7 @@ func (rt *Runtime) invoke(v Value, k PropertyKey, args ...Value) (Value, error) 
 		return Undefined, err
 	}
 	if !f.IsCallable() {
-		return Undefined, rt.typeError("%s is not a function", k.String())
+		return Undefined, rt.notCallable(f)
 	}
 	return rt.call(f.obj(), v, args)
 }
@@ -729,7 +768,7 @@ func (rt *Runtime) speciesConstructor(o *Object, def *Object) (*Object, error) {
 		return def, nil
 	}
 	if c.kind != KindObject {
-		return nil, rt.typeError("object.constructor is not an object")
+		return nil, rt.typeError("The .constructor property is not an object")
 	}
 	s, err := c.obj().get(rt, SymKey(SymSpecies), c)
 	if err != nil {
@@ -756,7 +795,7 @@ func (rt *Runtime) requireObjectCoercible(v Value, what string) error {
 func (rt *Runtime) toPropertyDescriptor(v Value) (PropertyDescriptor, error) {
 	var d PropertyDescriptor
 	if v.kind != KindObject {
-		return d, rt.typeError("Property description must be an object")
+		return d, rt.typeError("Property description must be an object: %s", rt.v8Str(v))
 	}
 	o := v.obj()
 	get := func(name string) (Value, bool, error) {
@@ -792,7 +831,7 @@ func (rt *Runtime) toPropertyDescriptor(v Value) (PropertyDescriptor, error) {
 		return d, err
 	} else if ok {
 		if !x.IsUndefined() && !x.IsCallable() {
-			return d, rt.typeError("Getter must be a function: %s", rt.describeValue(x))
+			return d, rt.typeError("Getter must be a function: %s", rt.v8Str(x))
 		}
 		d.HasGet, d.Get = true, x
 	}
@@ -800,12 +839,12 @@ func (rt *Runtime) toPropertyDescriptor(v Value) (PropertyDescriptor, error) {
 		return d, err
 	} else if ok {
 		if !x.IsUndefined() && !x.IsCallable() {
-			return d, rt.typeError("Setter must be a function: %s", rt.describeValue(x))
+			return d, rt.typeError("Setter must be a function: %s", rt.v8Str(x))
 		}
 		d.HasSet, d.Set = true, x
 	}
 	if (d.HasGet || d.HasSet) && (d.HasValue || d.HasWritable) {
-		return d, rt.typeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute")
+		return d, rt.typeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, %s", rt.v8Str(v))
 	}
 	return d, nil
 }
@@ -840,4 +879,210 @@ func (rt *Runtime) fromPropertyDescriptor(d PropertyDescriptor) *Object {
 		o.setOwn(wkey("configurable"), Bool(d.Configurable), pDefault)
 	}
 	return o
+}
+
+// ---- values in error messages ----
+
+// v8Str renders v the way V8 prints a value inside an error message: a
+// primitive as its string, a function as its source text, an error as
+// "name: message", an object whose toString is the original
+// Object.prototype.toString as #<ConstructorName>, and any other object as
+// [object Tag]. No script runs.
+func (rt *Runtime) v8Str(v Value) string {
+	switch v.kind {
+	case KindObject:
+		return rt.v8ObjStr(v.obj())
+	case KindString:
+		return v.str().GoString()
+	case KindSymbol:
+		return v.sym().String()
+	}
+	s, _ := rt.toStringNoSide(v)
+	return s
+}
+
+// v8DataLookup finds a data property along the prototype chain without
+// running script. A proxy is looked through to its target; an accessor
+// counts as undefined.
+func v8DataLookup(o *Object, k PropertyKey) Value {
+	for depth := 0; o != nil && depth < 1000; depth++ {
+		if p, ok := o.ex.(*proxyHandler); ok {
+			o = p.target
+			continue
+		}
+		if v, ok := o.getOwnDataNoSide(k); ok {
+			return v
+		}
+		if o.shape.lookup(k) >= 0 {
+			return Undefined
+		}
+		o = o.proto
+	}
+	return Undefined
+}
+
+// isObjectProtoToString reports whether v is an original
+// Object.prototype.toString (of any realm).
+func isObjectProtoToString(v Value) bool {
+	if v.kind != KindObject {
+		return false
+	}
+	fd := v.obj().fn
+	return fd != nil && fd.kind == fkNative && fd.native != nil &&
+		reflect.ValueOf(fd.native).Pointer() == reflect.ValueOf(nativeFn(objectProtoToString)).Pointer()
+}
+
+func (rt *Runtime) v8ObjStr(o *Object) string {
+	// a callable proxy prints as its target function
+	for depth := 0; depth < 100 && o.isCallable(); depth++ {
+		p, ok := o.ex.(*proxyHandler)
+		if !ok || p.target == nil {
+			break
+		}
+		o = p.target
+	}
+	_, isProxy := o.ex.(*proxyHandler)
+	if !isProxy && o.class == classFunction && o.fn != nil {
+		return rt.functionToString(o).GoString()
+	}
+	ts := v8DataLookup(o, wkey("toString"))
+	isErr := o.class == classError
+	if !isErr && ts.kind == KindObject && rt.errorProto != nil {
+		if ev, ok := rt.errorProto.getOwnDataNoSide(wkey("toString")); ok && ev.kind == KindObject && ev.obj() == ts.obj() && ts.obj().fn != nil && ts.obj().fn.kind == fkNative {
+			isErr = true
+		}
+	}
+	if isErr {
+		name, msg := "", ""
+		if nv := v8DataLookup(o, wkey("name")); nv.kind == KindString {
+			name = nv.str().GoString()
+		}
+		if mv := v8DataLookup(o, wkey("message")); mv.kind == KindString {
+			msg = mv.str().GoString()
+		}
+		if name == "" {
+			return msg
+		}
+		if msg == "" {
+			return name
+		}
+		return name + ": " + msg
+	}
+	if isObjectProtoToString(ts) {
+		if cv := v8DataLookup(o, wkey("constructor")); cv.kind == KindObject {
+			c := cv.obj()
+			if _, cp := c.ex.(*proxyHandler); !cp && c.class == classFunction && c.fn != nil {
+				if nv, ok := c.getOwnDataNoSide(wkey("name")); ok && nv.kind == KindString && nv.str().Len() != 0 {
+					return "#<" + nv.str().GoString() + ">"
+				}
+			}
+		}
+	}
+	tag := v8ClassName(o)
+	if tv := v8DataLookup(o, SymKey(SymToStringTag)); tv.kind == KindString {
+		tag = tv.str().GoString()
+	}
+	return "[object " + tag + "]"
+}
+
+// v8ClassName is the builtin tag V8 falls back to in v8ObjStr.
+func v8ClassName(o *Object) string {
+	if _, ok := o.ex.(*proxyHandler); ok {
+		if o.isCallable() {
+			return "Function"
+		}
+		return "Object"
+	}
+	switch o.class {
+	case classArray:
+		return "Array"
+	case classFunction:
+		return "Function"
+	case classError:
+		return "Error"
+	case classBoolean:
+		return "Boolean"
+	case classNumber:
+		return "Number"
+	case classString:
+		return "String"
+	case classSymbol:
+		return "Symbol"
+	case classBigInt:
+		return "BigInt"
+	case classDate:
+		return "Date"
+	case classRegExp:
+		return "RegExp"
+	case classArguments:
+		return "Arguments"
+	case classTypedArray:
+		if ta := taOf(o); ta != nil {
+			return taInfos[ta.kind].name
+		}
+	}
+	if o.isCallable() {
+		return "Function"
+	}
+	return "Object"
+}
+
+// v8CallSite renders a value V8 has no source text for in "... is not a
+// function" / "... is not iterable" messages thrown by builtins: the
+// typeof name, followed by the value for null, booleans, numbers and
+// (quoted, cut at 100 code units) strings.
+func (rt *Runtime) v8CallSite(v Value) string {
+	t := typeOf(v).GoString()
+	switch v.kind {
+	case KindNull:
+		return t + " null"
+	case KindBool:
+		if v.num != 0 {
+			return t + " true"
+		}
+		return t + " false"
+	case KindNumber:
+		return t + " " + numberToString(v.num)
+	case KindString:
+		s := v.str()
+		if s.Len() > 100 {
+			return t + " \"" + s.Substring(0, 100).GoString() + "<...>\""
+		}
+		return t + " \"" + s.GoString() + "\""
+	}
+	return t
+}
+
+// nullThis is the TypeError of a builtin method called on null or undefined.
+func (rt *Runtime) nullThis(method string) error {
+	return rt.typeError("%s called on null or undefined", method)
+}
+
+// badThis is the TypeError of a builtin method called on a receiver of
+// the wrong kind.
+func (rt *Runtime) badThis(method string, this Value) error {
+	return rt.typeError("Method %s called on incompatible receiver %s", method, rt.v8Str(this))
+}
+
+// notCallable is the TypeError a builtin throws for an argument that must
+// be a function.
+func (rt *Runtime) notCallable(v Value) error {
+	return rt.typeError("%s is not a function", rt.v8CallSite(v))
+}
+
+// v8TypeArticle names the type of v with its article, as in "which is a
+// number and not a function".
+func v8TypeArticle(v Value) string {
+	switch v.kind {
+	case KindUndefined:
+		return "undefined"
+	case KindNull:
+		return "null"
+	case KindObject:
+		if v.obj().isCallable() {
+			return "a function"
+		}
+		return "an object"
+	}
+	return "a " + typeOf(v).GoString()
 }

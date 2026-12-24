@@ -104,7 +104,7 @@ func (rt *Runtime) compileRegexp(pattern *jsString, flags string) (*regexp.Regex
 func (rt *Runtime) compileRegexpUncached(pattern *jsString, flags string) (*regexp.Regexp, error) {
 	fl, err := regexp.ParseFlags(flags)
 	if err != nil {
-		return nil, rt.newError(SyntaxErrorKind, "Invalid regular expression flags '%s'", flags)
+		return nil, rt.newError(SyntaxErrorKind, "Invalid flags supplied to RegExp constructor '%s'", flags)
 	}
 	// A compiled pattern is far larger than its source (several hundred
 	// bytes of syntax tree and program per atom); account for big ones.
@@ -569,7 +569,7 @@ func (rt *Runtime) initRegExp() {
 	rt.regexpExecFn = rt.defineMethod(rp, "exec", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		r := thisRegexp(this)
 		if r == nil {
-			return Undefined, rt.typeError("RegExp.prototype.exec called on incompatible receiver %s", rt.describeValue(this))
+			return Undefined, rt.typeError("RegExp.prototype.exec called on incompatible receiver %s", rt.v8Str(this))
 		}
 		s, err := rt.argStr(args, 0)
 		if err != nil {

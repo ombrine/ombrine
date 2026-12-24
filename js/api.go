@@ -55,9 +55,11 @@ func (rt *Runtime) NewConstructor(name string, length int, fn ConstructorFunc) *
 	f := rt.newNativeFunc(name, length, func(rt *Runtime, this Value, args []Value, nt *Object) (v Value, err error) {
 		vm := rt.vm
 		frames, sp, handlers, depth, reentry := len(vm.frames), vm.sp, len(vm.handlers), rt.callDepth, vm.reentry
+		natives := len(rt.natives)
 		defer func() {
 			if r := recover(); r != nil {
 				vm.truncateFrames(frames)
+				rt.truncateNatives(natives)
 				vm.sp = sp
 				vm.handlers = vm.handlers[:handlers]
 				rt.callDepth = depth
@@ -76,6 +78,7 @@ func (rt *Runtime) NewConstructor(name string, length int, fn ConstructorFunc) *
 		}
 		return v, err
 	})
+	f.fn.noFrame = true
 	f.flags |= ofConstructor
 	return f
 }
@@ -318,6 +321,19 @@ type Class struct {
 	proto *Object
 }
 
+// ConstructorLast makes the class prototype list its "constructor"
+// property after the members it has now, as Blink installs an
+// interface's constructor after its attributes and operations (properties
+// added later come after it). Call it once the members are defined.
+func (c *Class) ConstructorLast() {
+	p := c.proto
+	if p.ex != nil || p.class != classHost {
+		return
+	}
+	p.flags |= ofCtorLast | ofKeyOrder
+	p.alen = uint32(len(p.shape.props)) // unused by non-arrays: see ordinaryOwnKeys
+}
+
 // DefineClass creates a host class. The constructor is not installed on
 // the global object; use Global().DefineDataProperty for that.
 func (rt *Runtime) DefineClass(def ClassDef) *Class {
@@ -332,6 +348,9 @@ func (rt *Runtime) DefineClass(def ClassDef) *Class {
 	c.proto.class = classHost
 	c.ctor = rt.newNativeFunc(def.Name, def.Length, func(rt *Runtime, this Value, args []Value, nt *Object) (Value, error) {
 		if c.def.Constructor == nil {
+			if nt != nil {
+				return Undefined, rt.typeError("Failed to construct '%s': Illegal constructor", c.def.Name)
+			}
 			return Undefined, rt.typeError("Illegal constructor")
 		}
 		if nt == nil {
@@ -358,6 +377,7 @@ func (rt *Runtime) DefineClass(def ClassDef) *Class {
 		return obj.Value(), nil
 	})
 	c.ctor.flags |= ofConstructor
+	c.ctor.fn.noFrame = true
 	c.ctor.fn.hostClass = c
 	c.ctor.proto = parentCtor
 	c.ctor.setOwn(wkey("prototype"), c.proto.Value(), 0)
@@ -383,9 +403,11 @@ func (rt *Runtime) wrapNative(fn NativeFunc) nativeFn {
 	return func(rt *Runtime, this Value, args []Value, _ *Object) (v Value, err error) {
 		vm := rt.vm
 		frames, sp, handlers, depth, reentry := len(vm.frames), vm.sp, len(vm.handlers), rt.callDepth, vm.reentry
+		natives := len(rt.natives)
 		defer func() {
 			if r := recover(); r != nil {
 				vm.truncateFrames(frames)
+				rt.truncateNatives(natives)
 				vm.sp = sp
 				vm.handlers = vm.handlers[:handlers]
 				rt.callDepth = depth
@@ -413,9 +435,11 @@ func (c *Class) Accessor(name string, get NativeFunc, set NativeFunc) {
 	var g, s *Object
 	if get != nil {
 		g = rt.newNativeFunc("get "+name, 0, rt.wrapNative(get))
+		g.fn.noFrame = true
 	}
 	if set != nil {
 		s = rt.newNativeFunc("set "+name, 1, rt.wrapNative(set))
+		s.fn.noFrame = true
 	}
 	c.proto.setOwnAccessor(StrKey(name), g, s, pEnumerable|pConfigurable)
 }
@@ -485,7 +509,7 @@ func (o *Object) SetHostHooks(hooks HostHooks) bool {
 	if o == nil || hooks == nil || o.ex != nil || o.class == classArray {
 		return false
 	}
-	o.ex = &hostExotic{hooks: hooks}
+	o.ex = newHostExotic(hooks)
 	return true
 }
 
@@ -524,13 +548,29 @@ type HostDefineHooks interface {
 }
 
 // SetIntegrity runs SetIntegrityLevel(o, frozen ? frozen : sealed).
-func (o *Object) SetIntegrity(rt *Runtime, frozen bool) (bool, error) {
-	return rt.setIntegrity(o, frozen)
+func (o *Object) SetIntegrity(rt *Runtime, frozen bool) (ok bool, err error) {
+	err = rt.guardErr(func() error {
+		if o == nil {
+			return rt.nilObjectError()
+		}
+		var e error
+		ok, e = rt.setIntegrity(o, frozen)
+		return e
+	})
+	return ok, err
 }
 
 // PreventExtensions runs o.[[PreventExtensions]]().
-func (o *Object) PreventExtensions(rt *Runtime) (bool, error) {
-	return o.preventExtensions(rt)
+func (o *Object) PreventExtensions(rt *Runtime) (ok bool, err error) {
+	err = rt.guardErr(func() error {
+		if o == nil {
+			return rt.nilObjectError()
+		}
+		var e error
+		ok, e = o.preventExtensions(rt)
+		return e
+	})
+	return ok, err
 }
 
 // HostCallForwarder is an optional HostHooks extension for objects that
@@ -543,14 +583,69 @@ type HostCallForwarder interface {
 	ForwardNative(rt *Runtime, fn *Object, args []Value) (v Value, handled bool, err error)
 }
 
+// MatchingBuiltin returns rt's pristine built-in function corresponding to
+// fn (a non-constructor, non-eval built-in created during other's realm
+// initialization), or nil if fn is not such a built-in of other. A
+// cross-realm HostCallForwarder uses this so forwarding never reads a
+// page-replaceable global or prototype property.
+func (rt *Runtime) MatchingBuiltin(other *Runtime, fn *Object) *Object {
+	if rt == nil || other == nil || fn == nil || fn.fn == nil {
+		return nil
+	}
+	id := int(fn.fn.builtinID)
+	if id <= 0 || id > len(other.builtins) || other.builtins[id-1] != fn {
+		return nil
+	}
+	if fn == other.evalFn || fn.flags&ofConstructor != 0 {
+		return nil
+	}
+	if len(rt.builtins) != len(other.builtins) {
+		// realms initialized differently: indexes may not correspond
+		return nil
+	}
+	return rt.builtins[id-1]
+}
+
 // DefineOwnProperty runs o.[[DefineOwnProperty]](key, d) (no exception
 // when it returns false).
-func (o *Object) DefineOwnProperty(rt *Runtime, key PropertyKey, d PropertyDescriptor) (bool, error) {
-	return o.defineOwnProperty(rt, key, d)
+//
+// DefineOwnProperty, PreventExtensions and SetIntegrity run inside guard,
+// like the other entry points that can run script (a proxy trap, a host
+// hook): an API call nested in them (a trap that reads a property through
+// another realm, which calls back into rt) must not see rt as idle when
+// it returns, or exitAPI would reset the native call records of the call
+// still running here.
+func (o *Object) DefineOwnProperty(rt *Runtime, key PropertyKey, d PropertyDescriptor) (ok bool, err error) {
+	err = rt.guardErr(func() error {
+		if o == nil {
+			return rt.nilObjectError()
+		}
+		var e error
+		ok, e = o.defineOwnProperty(rt, key, d)
+		return e
+	})
+	return ok, err
+}
+
+// GetOwnProperty runs o.[[GetOwnProperty]](key) without walking the
+// prototype chain.
+func (o *Object) GetOwnProperty(rt *Runtime, key PropertyKey) (PropertyDescriptor, bool, error) {
+	var d PropertyDescriptor
+	var ok bool
+	err := rt.guardErr(func() error {
+		if o == nil {
+			return rt.nilObjectError()
+		}
+		var err error
+		d, ok, err = o.getOwnProperty(rt, key)
+		return err
+	})
+	return d, ok, err
 }
 
 type hostExotic struct {
 	hooks HostHooks
+	meta  HostMetaHooks // hooks, when they answer every internal method (hostmeta.go)
 }
 
 // NewExoticObject creates a host object whose own properties are partly
@@ -558,7 +653,7 @@ type hostExotic struct {
 func (rt *Runtime) NewExoticObject(c *Class, host any, hooks HostHooks) *Object {
 	o := rt.NewHostObject(c, host)
 	if hooks != nil {
-		o.ex = &hostExotic{hooks: hooks}
+		o.ex = newHostExotic(hooks)
 	}
 	return o
 }
@@ -581,18 +676,25 @@ func (h *hostExotic) hookGet(rt *Runtime, k PropertyKey) (v Value, ok bool, err 
 }
 
 func (h *hostExotic) getOwn(rt *Runtime, o *Object, k PropertyKey) (PropertyDescriptor, bool, error) {
+	if h.meta != nil {
+		return h.metaGetOwn(rt, k)
+	}
 	v, ok, err := h.hookGet(rt, k)
 	if err != nil {
 		return PropertyDescriptor{}, false, err
 	}
 	if ok {
-		return dataDesc(v, true, true, true), true, nil
+		wr, en, cf := h.hookAttrs(rt, k) // hostattrs.go
+		return dataDesc(v, wr, en, cf), true, nil
 	}
 	d, ok := o.ordinaryGetOwn(k)
 	return d, ok, nil
 }
 
 func (h *hostExotic) defineOwn(rt *Runtime, o *Object, k PropertyKey, d PropertyDescriptor) (bool, error) {
+	if h.meta != nil {
+		return h.metaDefineOwn(rt, k, d)
+	}
 	if dh, ok := h.hooks.(HostDefineHooks); ok {
 		if _, own := o.ordinaryGetOwn(k); !own {
 			handled, res, err := h.hookDefine(rt, dh, k, d)
@@ -694,6 +796,9 @@ func (h *hostExotic) hookSet(rt *Runtime, k PropertyKey, v Value) (handled bool,
 }
 
 func (h *hostExotic) has(rt *Runtime, o *Object, k PropertyKey) (bool, error) {
+	if h.meta != nil {
+		return h.metaHas(rt, k)
+	}
 	_, ok, err := h.hookGet(rt, k)
 	if err != nil || ok {
 		return ok, err
@@ -708,6 +813,9 @@ func (h *hostExotic) has(rt *Runtime, o *Object, k PropertyKey) (bool, error) {
 }
 
 func (h *hostExotic) get(rt *Runtime, o *Object, k PropertyKey, recv Value) (Value, error) {
+	if h.meta != nil {
+		return h.metaGet(rt, k, recv)
+	}
 	v, ok, err := h.hookGet(rt, k)
 	if err != nil || ok {
 		return v, err
@@ -716,6 +824,9 @@ func (h *hostExotic) get(rt *Runtime, o *Object, k PropertyKey, recv Value) (Val
 }
 
 func (h *hostExotic) set(rt *Runtime, o *Object, k PropertyKey, v Value, recv Value) (bool, error) {
+	if h.meta != nil {
+		return h.metaSet(rt, k, v, recv)
+	}
 	if recv.kind == KindObject && recv.obj() == o {
 		if _, own := o.ordinaryGetOwn(k); !own {
 			handled, err := h.hookSet(rt, k, v)
@@ -728,6 +839,9 @@ func (h *hostExotic) set(rt *Runtime, o *Object, k PropertyKey, v Value, recv Va
 }
 
 func (h *hostExotic) del(rt *Runtime, o *Object, k PropertyKey) (handled bool, err error) {
+	if h.meta != nil {
+		return h.metaDelete(rt, k)
+	}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -746,6 +860,9 @@ func (h *hostExotic) del(rt *Runtime, o *Object, k PropertyKey) (handled bool, e
 }
 
 func (h *hostExotic) keys(rt *Runtime, o *Object) (keys []PropertyKey, err error) {
+	if h.meta != nil {
+		return h.metaKeys(rt)
+	}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {

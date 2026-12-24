@@ -60,7 +60,8 @@ func TestBudgetCountsHeldDetachedTrees(t *testing.T) {
 	}
 	runtime.KeepAlive(keep)
 	keep = nil
-	_, n = b.Recount(true)
+	runtime.GC() // Recount(true) is rate-limited process-wide; collect dropped trees for this test
+	_, n = b.Recount(false)
 	if n > 10 {
 		t.Fatalf("dropped trees still counted after collection: %d nodes", n)
 	}

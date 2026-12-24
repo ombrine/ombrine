@@ -74,7 +74,8 @@ type typeDef struct {
 	pos            []uint32
 	numLen, refLen int
 
-	group *recGroup
+	group  *recGroup
+	recPos uint32 // position in group.defs, for O(1) keyBuf.ref
 }
 
 // recGroup is a canonical rec group.
@@ -132,12 +133,7 @@ func (k *keyBuf) ref(idx uint32) {
 	if i < len(k.defs) && k.defs[i] != nil {
 		d := k.defs[i]
 		k.u(d.group.id)
-		for p, gd := range d.group.defs {
-			if gd == d {
-				k.u(uint64(p))
-				break
-			}
-		}
+		k.u(uint64(d.recPos))
 		return
 	}
 	k.u(1 << 62) // invalid (validated modules never get here)
@@ -186,10 +182,31 @@ func canonicalize(types []rawType, groupOf func(i int) (start, size int)) []*typ
 func internGroup(types []rawType, defs []*typeDef, start, size int) *recGroup {
 	k := &keyBuf{start: start, size: size, defs: defs}
 	var refs []*recGroup
+	var seenRefs map[*recGroup]struct{}
 	noteRef := func(t ValType) {
 		if t.IsConcrete() {
 			if i := int(t.TypeIndex()); (i < start || i >= start+size) && i < len(defs) && defs[i] != nil {
-				refs = append(refs, defs[i].group)
+				rg := defs[i].group
+				if seenRefs != nil {
+					if _, ok := seenRefs[rg]; ok {
+						return
+					}
+					seenRefs[rg] = struct{}{}
+				} else {
+					for _, prev := range refs {
+						if prev == rg {
+							return
+						}
+					}
+					if len(refs) >= 8 {
+						seenRefs = make(map[*recGroup]struct{}, len(refs)+4)
+						for _, prev := range refs {
+							seenRefs[prev] = struct{}{}
+						}
+						seenRefs[rg] = struct{}{}
+					}
+				}
+				refs = append(refs, rg)
 			}
 		}
 	}
@@ -258,7 +275,7 @@ func internGroup(types []rawType, defs []*typeDef, start, size int) *recGroup {
 	g := &recGroup{id: reg.nextID, key: key, refs: refs}
 	g.defs = make([]*typeDef, size)
 	for j := range g.defs {
-		g.defs[j] = &typeDef{group: g}
+		g.defs[j] = &typeDef{group: g, recPos: uint32(j)}
 	}
 	resolve := func(t ValType) cvt {
 		c := cvt{t: t}

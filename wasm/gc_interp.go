@@ -33,7 +33,7 @@ func (s *Store) newStruct(d *typeDef) (*Struct, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &Struct{def: d, c: c}
+	st := &Struct{store: s, def: d, c: c}
 	if c == nil {
 		gcOwnCharge(s, st, gcObjectHeader+8*int64(d.numLen)+gcRefFieldBytes*int64(d.refLen))
 	}
@@ -56,7 +56,10 @@ func (s *Store) newArray(d *typeDef, n uint64) (*Array, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Array{def: d, c: c}
+	a := &Array{store: s, def: d, c: c}
+	if c == nil {
+		gcOwnCharge(s, a, bytes)
+	}
 	switch f := d.elem; {
 	case f.packed == packedI8:
 		a.b = make([]byte, n)
@@ -70,9 +73,6 @@ func (s *Store) newArray(d *typeDef, n uint64) (*Array, error) {
 		a.r = make([]any, n)
 	default:
 		a.d = make([]uint64, n)
-	}
-	if c == nil {
-		gcOwnCharge(s, a, bytes)
 	}
 	return a, nil
 }
@@ -413,8 +413,16 @@ func (s *Store) gcOp(fc *fastCtx, inst *Instance, in *instr, r []uint64, rr []an
 		}
 	case opAnyConvertExtern:
 		v := rr[in.b]
-		switch v.(type) {
-		case nil, *Struct, *Array, I31:
+		switch x := v.(type) {
+		case nil, I31:
+		case *Struct:
+			if x == nil || x.store != s {
+				v = hostAny{v}
+			}
+		case *Array:
+			if x == nil || x.store != s {
+				v = hostAny{v}
+			}
 		default:
 			v = hostAny{v}
 		}

@@ -20,10 +20,11 @@ import (
 
 // Struct is a WebAssembly GC struct.
 type Struct struct {
-	def  *typeDef
-	num  []uint64 // numeric fields (packed fields stored widened, v128 in two slots)
-	refs []any    // reference fields
-	c    *gcCohort
+	store *Store
+	def   *typeDef
+	num   []uint64 // numeric fields (packed fields stored widened, v128 in two slots)
+	refs  []any    // reference fields
+	c     *gcCohort
 
 	// HostData is free for the embedder (the JS bindings keep the
 	// object's JS wrapper here).
@@ -33,13 +34,14 @@ type Struct struct {
 // Array is a WebAssembly GC array. Exactly one backing slice is used,
 // chosen by the element type.
 type Array struct {
-	def *typeDef
-	b   []byte   // i8
-	h   []uint16 // i16
-	w   []uint32 // i32, f32
-	d   []uint64 // i64, f64; v128 (two per element)
-	r   []any    // references
-	c   *gcCohort
+	store *Store
+	def   *typeDef
+	b     []byte   // i8
+	h     []uint16 // i16
+	w     []uint32 // i32, f32
+	d     []uint64 // i64, f64; v128 (two per element)
+	r     []any    // references
+	c     *gcCohort
 
 	// HostData is free for the embedder (see Struct.HostData).
 	HostData any
@@ -138,11 +140,11 @@ func refMatches(r any, t ValType, def *typeDef) bool {
 	if def != nil {
 		switch v := r.(type) {
 		case *Func:
-			return v.def.subOf(def)
+			return v != nil && v.def.subOf(def)
 		case *Struct:
-			return v.def.subOf(def)
+			return v != nil && v.def.subOf(def)
 		case *Array:
-			return v.def.subOf(def)
+			return v != nil && v.def.subOf(def)
 		}
 		return false
 	}
@@ -150,31 +152,39 @@ func refMatches(r any, t ValType, def *typeDef) bool {
 	case ExternRef:
 		return true
 	case FuncRef:
-		_, ok := r.(*Func)
-		return ok
+		v, ok := r.(*Func)
+		return ok && v != nil
 	case ExnRef:
-		_, ok := r.(*Exception)
-		return ok
+		v, ok := r.(*Exception)
+		return ok && v != nil
 	case AnyRef:
-		switch r.(type) {
+		switch v := r.(type) {
 		case *Func, *Exception:
 			return false
+		case *Struct:
+			return v != nil
+		case *Array:
+			return v != nil
 		}
 		return true
 	case EqRef:
-		switch r.(type) {
-		case *Struct, *Array, I31:
+		switch v := r.(type) {
+		case *Struct:
+			return v != nil
+		case *Array:
+			return v != nil
+		case I31:
 			return true
 		}
 	case I31Ref:
 		_, ok := r.(I31)
 		return ok
 	case StructRef:
-		_, ok := r.(*Struct)
-		return ok
+		v, ok := r.(*Struct)
+		return ok && v != nil
 	case ArrayRef:
-		_, ok := r.(*Array)
-		return ok
+		v, ok := r.(*Array)
+		return ok && v != nil
 	}
 	return false // none, nofunc, noextern, noexn hold only null
 }
@@ -194,13 +204,50 @@ func (s *Store) importRef(t ValType, r any, def ...*typeDef) (any, error) {
 		}
 		return nil, nil
 	}
-	if f, ok := r.(*Func); ok {
-		if f == nil { // a typed nil *Func is not null: reject it
+	switch v := r.(type) {
+	case *Func:
+		if v == nil { // a typed nil *Func is not null: reject it
 			return nil, errors.New("TypeError: funcref value is not a function")
 		}
 		if (d != nil && d.kind == compFunc) || t.Heap() == FuncRef {
-			if f.store != s {
+			if v.store != s {
 				return nil, errors.New("TypeError: function belongs to another agent")
+			}
+		}
+	case *Struct:
+		if v == nil {
+			return nil, errNotRef
+		}
+		if v.store != s {
+			if t.Heap() == AnyRef {
+				return hostAny{r}, nil
+			}
+			if t.Heap() != ExternRef {
+				return nil, errors.New("TypeError: struct belongs to another agent")
+			}
+		}
+	case *Array:
+		if v == nil {
+			return nil, errNotRef
+		}
+		if v.store != s {
+			if t.Heap() == AnyRef {
+				return hostAny{r}, nil
+			}
+			if t.Heap() != ExternRef {
+				return nil, errors.New("TypeError: array belongs to another agent")
+			}
+		}
+	case *Exception:
+		if v == nil {
+			return nil, errNotRef
+		}
+		if v.store != nil && v.store != s {
+			if t.Heap() == AnyRef {
+				return hostAny{r}, nil
+			}
+			if t.Heap() != ExternRef {
+				return nil, errors.New("TypeError: exception belongs to another agent")
 			}
 		}
 	}

@@ -250,6 +250,24 @@ type Limits struct {
 	Min    uint32
 	Max    uint32 // valid if HasMax
 	HasMax bool
+
+	// Unclamped 64-bit limits for memory64/table64 import-linking checks.
+	// Zero means fall back to Min/Max.
+	min64, max64 uint64
+}
+
+func (l Limits) effectiveMin() uint64 {
+	if l.min64 != 0 {
+		return l.min64
+	}
+	return uint64(l.Min)
+}
+
+func (l Limits) effectiveMax() uint64 {
+	if l.max64 != 0 {
+		return l.max64
+	}
+	return uint64(l.Max)
 }
 
 // TableType describes a table.

@@ -167,10 +167,12 @@ func (c *compiler) params(f *syntax.Function) {
 			// names bound by this parameter's pattern are initialized
 			// progressively while it is destructured
 			syntax.BoundNames(t.Target, func(id *syntax.Identifier) { delete(c.paramTDZ, top.lookup(id.Name)) })
+			c.patSite = patSite{set: true, kind: siteDestruct, text: intermediateValue + intermediateValue + intermediateValue}
 			c.destructure(t.Target, "param")
 		default:
 			syntax.BoundNames(p, func(id *syntax.Identifier) { delete(c.paramTDZ, top.lookup(id.Name)) })
 			c.emit(opGetArg, int32(i))
+			c.patSite = patSite{set: true, kind: siteDestruct}
 			c.destructure(p, "param")
 		}
 	}
@@ -194,6 +196,8 @@ func (c *compiler) assignPattern(p syntax.Pattern) { c.destructure(p, "") }
 func (c *compiler) destructure(p syntax.Pattern, kind string) {
 	c.enter()
 	defer c.leave()
+	site := c.patSite
+	c.patSite = patSite{}
 	switch t := p.(type) {
 	case *syntax.Identifier:
 		if kind == "" {
@@ -242,10 +246,16 @@ func (c *compiler) destructure(p syntax.Pattern, kind string) {
 		}
 		c.exprNamed(t.Default, name)
 		c.bind(l)
+		if _, ok := t.Target.(*syntax.ObjectPattern); ok {
+			// V8 names the value after the default's source
+			c.patSite = patSite{set: true, kind: siteDestruct, text: siteText(c.an.src.Text, t.Default, false)}
+		}
 		c.destructure(t.Target, kind)
 	case *syntax.ObjectPattern:
+		c.patSite = site
 		c.objectPattern(t, kind)
 	case *syntax.ArrayPattern:
+		c.patSite = site
 		c.arrayPattern(t, kind)
 	case *syntax.ParenExpr:
 		c.destructure(t.X.(syntax.Pattern), kind)
@@ -255,7 +265,9 @@ func (c *compiler) destructure(p syntax.Pattern, kind string) {
 }
 
 func (c *compiler) objectPattern(t *syntax.ObjectPattern, kind string) {
-	c.emit(opCheckCoercible)
+	site := c.patSite
+	c.patSite = patSite{}
+	c.recordDestruct(c.emit(opCheckCoercible), t, site)
 	saveRegs := c.nextReg
 	var keyRegs []int
 	for _, pr := range t.Props {
@@ -296,7 +308,11 @@ func (c *compiler) objectPattern(t *syntax.ObjectPattern, kind string) {
 }
 
 func (c *compiler) arrayPattern(t *syntax.ArrayPattern, kind string) {
-	c.emit(opGetIteratorV)
+	site := c.patSite
+	c.patSite = patSite{}
+	if pc := c.emit(opGetIteratorV); site.set && site.kind != siteDestruct {
+		c.recordSite(pc, site.text, siteAux(site.kind, -1))
+	}
 	r := c.allocRegs(3)
 	c.emit(opPutLocal, int32(r+1))
 	c.emit(opPutLocal, int32(r))

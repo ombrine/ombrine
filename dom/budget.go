@@ -7,6 +7,8 @@ import (
 	"time"
 	"unsafe"
 	"weak"
+
+	"browser/internal/gctune"
 )
 
 // Aggregate DOM budget (security guidelines RES-01, RES-02).
@@ -81,7 +83,6 @@ var (
 var (
 	processBudgetLimit atomic.Int64 // 0: unlimited
 	procEst            atomic.Int64 // sum of the estimates of open budgets
-	lastBudgetGC       atomic.Int64 // unix nanos of the last forced collection
 )
 
 func init() { processBudgetLimit.Store(2 << 30) }
@@ -95,9 +96,6 @@ func ProcessBudgetLimit() int64 { return processBudgetLimit.Load() }
 
 // ProcessBudgetUsage returns the estimated weight of all open budgets.
 func ProcessBudgetUsage() int64 { return procEst.Load() }
-
-// budgetGCInterval rate-limits the collections forced by recounts.
-const budgetGCInterval = 2 * time.Second
 
 // Budget is the aggregate DOM budget of a page (see above).
 type Budget struct {
@@ -193,11 +191,11 @@ func (b *Budget) Close() {
 }
 
 // Recount walks what b can still reach and resets the estimate to it
-// (owner goroutine). collect forces a garbage collection first.
+// (owner goroutine). collect requests a rate-limited garbage collection
+// first (internal/gctune.ForceGC).
 func (b *Budget) Recount(collect bool) (weight, nodes int64) {
 	if collect {
-		lastBudgetGC.Store(time.Now().UnixNano())
-		runtime.GC()
+		gctune.ForceGC()
 	}
 	b.recount()
 	return b.Usage()
@@ -381,12 +379,14 @@ func (b *Budget) check() {
 	now := time.Now()
 	if b.since.Load() >= b.pace.Load() || b.since.Load() >= b.limW/8 || now.Sub(b.lastCount) >= time.Second {
 		b.recount()
-		if b.overNow() && now.UnixNano()-lastBudgetGC.Load() >= int64(budgetGCInterval) {
+		if b.overNow() {
 			// garbage that was not collected yet (dropped trees whose
-			// weak roots are still set) may be what the walk found
-			lastBudgetGC.Store(now.UnixNano())
-			runtime.GC()
-			b.recount()
+			// weak roots are still set) may be what the walk found;
+			// rate-limited process-wide so bursts fail closed instead of
+			// forcing back-to-back collections
+			if ran, _ := gctune.ForceGC(); ran {
+				b.recount()
+			}
 		}
 	}
 	over := b.overNow()

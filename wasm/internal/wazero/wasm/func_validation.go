@@ -14,12 +14,21 @@ import (
 	"browser/wasm/internal/wazero/leb128"
 )
 
-// The wazero specific limitation described at RATIONALE.md.
-const maximumValuesOnStack = 1 << 27
+// Bound the validator operand stack to match the interpreter's runtime
+// stack limit (1<<20 slots = 8 MiB) so crafted functions cannot exhaust memory
+// during validation.
+const maximumValuesOnStack = 1 << 20
 
 // MaxControlDepth bounds the nesting of blocks in a function body
 // (browser-go addition).
 const MaxControlDepth = 100000
+
+// maxBrTableLabels and maxTryTableCatches bound per-instruction fan-out
+// during validation.
+const (
+	maxBrTableLabels   = 100000
+	maxTryTableCatches = 10000
+)
 
 // validateFunction validates the instruction sequence of a function.
 // following the specification https://www.w3.org/TR/2019/REC-wasm-core-1-20191205/#instructions%E2%91%A2.
@@ -74,20 +83,25 @@ func readMemArg(pc uint64, body []byte, memories []*Memory, f api.CoreFeatures) 
 		err = fmt.Errorf("invalid memory alignment")
 		return
 	}
-	offset, num, err := leb128.LoadUint64(body[pc+read:])
-	if err != nil {
-		err = fmt.Errorf("read memory offset: %v", err)
-		return
-	}
-	read += num
 	if uint64(memIdx) >= uint64(len(memories)) {
 		return 0, 0, 0, fmt.Errorf("unknown memory %d", memIdx)
 	}
-	at = ValueTypeI32
 	if memories[memIdx].Is64 {
+		_, num, err = leb128.LoadUint64(body[pc+read:])
+		if err != nil {
+			err = fmt.Errorf("read memory offset: %v", err)
+			return
+		}
+		read += num
 		at = ValueTypeI64
-	} else if offset > 0xffffffff {
-		return 0, 0, 0, fmt.Errorf("offset out of range: %d", offset)
+	} else {
+		_, num, err = leb128.LoadUint32(body[pc+read:])
+		if err != nil {
+			err = fmt.Errorf("read memory offset: %v", err)
+			return
+		}
+		read += num
+		at = ValueTypeI32
 	}
 	return align, at, read, nil
 }
@@ -165,9 +179,13 @@ func (m *Module) validateFunctionWithMaxStackValues(
 	// control blocks and value types to check the validity of all instructions.
 	for pc := uint64(0); pc < uint64(len(body)); pc++ {
 		op := body[pc]
-		// browser-go: bound block nesting (memory per open block).
+		// browser-go: bound block nesting and operand stack height in-loop
+		// before validation can allocate unbounded memory.
 		if len(controlBlockStack.stack) > MaxControlDepth {
 			return fmt.Errorf("blocks nested deeper than %d", MaxControlDepth)
+		}
+		if valueTypeStack.maximumStackPointer > maxStackValues {
+			return fmt.Errorf("function may have %d stack values, which exceeds limit %d", valueTypeStack.maximumStackPointer, maxStackValues)
 		}
 		if false {
 			var instName string
@@ -534,6 +552,9 @@ func (m *Module) validateFunctionWithMaxStackValues(
 			if err != nil {
 				return fmt.Errorf("read immediate: %w", err)
 			}
+			if nl > maxBrTableLabels {
+				return fmt.Errorf("br_table target count %d exceeds limit %d", nl, maxBrTableLabels)
+			}
 
 			sts.ls = sts.ls[:0]
 			for i := uint32(0); i < nl; i++ {
@@ -560,7 +581,18 @@ func (m *Module) validateFunctionWithMaxStackValues(
 			lnTypes := labelTypes(&controlBlockStack.stack[len(controlBlockStack.stack)-1-int(ln)])
 			// Spec algorithm (reference types / GC): every label must take
 			// the operands, which are popped and pushed back per label.
+			// Deduplicate repeated labels to avoid O(nl * len(lt)) work.
+			var seenLabels map[uint32]struct{}
+			if len(sts.ls) > 16 {
+				seenLabels = make(map[uint32]struct{}, min(len(sts.ls), 64))
+			}
 			for _, l := range sts.ls {
+				if seenLabels != nil {
+					if _, ok := seenLabels[l]; ok {
+						continue
+					}
+					seenLabels[l] = struct{}{}
+				}
 				if uint64(l) >= uint64(len(controlBlockStack.stack)) {
 					return fmt.Errorf("invalid l param given for %s", OpcodeBrTableName)
 				}
@@ -637,9 +669,12 @@ func (m *Module) validateFunctionWithMaxStackValues(
 			if err != nil {
 				return fmt.Errorf("read catch count: %v", err)
 			}
+			if catchCount > maxTryTableCatches {
+				return fmt.Errorf("try_table catch clause count %d exceeds limit %d", catchCount, maxTryTableCatches)
+			}
 			pc += catchNum
 
-			// Validate each catch clause.
+			// Validate each catch clause without allocating per-clause type slices.
 			for i := uint32(0); i < catchCount; i++ {
 				pc++
 				if pc >= uint64(len(body)) {
@@ -678,17 +713,22 @@ func (m *Module) validateFunctionWithMaxStackValues(
 					} else {
 						expectedTypes = target.blockType.Results
 					}
-					var catchTypes []ValueType
-					catchTypes = append(catchTypes, tagType.Params...)
+					nCatch := len(tagType.Params)
 					if catchKind == CatchKindCatchRef {
-						catchTypes = append(catchTypes, ValueTypeExnref.AsNonNullable())
+						nCatch++
 					}
-					if len(catchTypes) != len(expectedTypes) {
-						return fmt.Errorf("catch clause type mismatch: catch delivers %d values but label expects %d", len(catchTypes), len(expectedTypes))
+					if nCatch != len(expectedTypes) {
+						return fmt.Errorf("catch clause type mismatch: catch delivers %d values but label expects %d", nCatch, len(expectedTypes))
 					}
-					for j := range catchTypes {
-						if !m.IsSubtype(catchTypes[j], expectedTypes[j]) {
-							return fmt.Errorf("catch clause type mismatch at index %d: %v is not a subtype of %v", j, catchTypes[j], expectedTypes[j])
+					for j, pt := range tagType.Params {
+						if !m.IsSubtype(pt, expectedTypes[j]) {
+							return fmt.Errorf("catch clause type mismatch at index %d: %v is not a subtype of %v", j, pt, expectedTypes[j])
+						}
+					}
+					if catchKind == CatchKindCatchRef {
+						exnNonNull := ValueTypeExnref.AsNonNullable()
+						if !m.IsSubtype(exnNonNull, expectedTypes[len(tagType.Params)]) {
+							return fmt.Errorf("catch clause type mismatch at index %d: %v is not a subtype of %v", len(tagType.Params), exnNonNull, expectedTypes[len(tagType.Params)])
 						}
 					}
 				case CatchKindCatchAll, CatchKindCatchAllRef:
@@ -708,16 +748,16 @@ func (m *Module) validateFunctionWithMaxStackValues(
 					} else {
 						expectedTypes = target.blockType.Results
 					}
-					var catchTypes []ValueType
+					nCatch := 0
 					if catchKind == CatchKindCatchAllRef {
-						catchTypes = append(catchTypes, ValueTypeExnref.AsNonNullable())
+						nCatch = 1
 					}
-					if len(catchTypes) != len(expectedTypes) {
-						return fmt.Errorf("catch_all clause type mismatch: catch delivers %d values but label expects %d", len(catchTypes), len(expectedTypes))
+					if nCatch != len(expectedTypes) {
+						return fmt.Errorf("catch_all clause type mismatch: catch delivers %d values but label expects %d", nCatch, len(expectedTypes))
 					}
-					for j := range catchTypes {
-						if !m.IsSubtype(catchTypes[j], expectedTypes[j]) {
-							return fmt.Errorf("catch_all clause type mismatch at index %d", j)
+					if catchKind == CatchKindCatchAllRef {
+						if !m.IsSubtype(ValueTypeExnref.AsNonNullable(), expectedTypes[0]) {
+							return fmt.Errorf("catch_all clause type mismatch at index 0")
 						}
 					}
 				default:

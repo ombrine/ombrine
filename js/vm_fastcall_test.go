@@ -106,3 +106,93 @@ r.join("|")`,
 		}
 	}
 }
+
+// TestFastBoundAndCallNatives checks semantic equivalence and zero-allocation
+// dispatch for Array.prototype.pop, Object.prototype.hasOwnProperty,
+// Function.prototype.call on fast natives, and bound calls (both plain
+// closures and Function.prototype.call.bind(native)).
+func TestFastBoundAndCallNatives(t *testing.T) {
+	rt := New()
+	src := `
+var r = [];
+var call = Function.prototype.call;
+var _cca = call.bind(String.prototype.charCodeAt);
+var _push = call.bind(Array.prototype.push);
+var _pop = call.bind(Array.prototype.pop);
+var _hasOwn = call.bind(Object.prototype.hasOwnProperty);
+var _mget = call.bind(Map.prototype.get);
+var _mhas = call.bind(Map.prototype.has);
+
+var s = "abc\u00e9";
+r.push(_cca(s, 0), _cca(s, 3), _cca(s, 99), String.prototype.charCodeAt.call(s, 1));
+try { _cca(null, 0); } catch (e) { r.push(e.constructor.name); }
+
+var a = [];
+r.push(_push(a, 10), Array.prototype.push.call(a, 20), _pop(a), Array.prototype.pop.call(a), _pop(a), a.pop());
+var sp = [1, , 3]; sp.pop(); r.push(sp.pop(), sp.length);
+var fz = Object.freeze([1]); try { _pop(fz); } catch (e) { r.push(e.constructor.name); }
+
+var o = Object.create({ inh: 1 }); o.own = 2; o[0] = 3;
+r.push(_hasOwn(o, "own"), _hasOwn(o, "inh"), _hasOwn(o, "0"), _hasOwn([1], "length"), Object.prototype.hasOwnProperty.call(o, "own"));
+
+r.push(Object.is(Math.abs(-0), 0), Math.abs(-3.5), Math.abs(NaN), Math.abs("-4"));
+
+var m = new Map([["k", 7], [1, 9]]);
+r.push(_mhas(m, "k"), _mget(m, "k"), _mhas(m, "z"), Map.prototype.get.call(m, 1));
+
+function add3(a, b, c) { return this.base + a + b + c; }
+var b1 = add3.bind({ base: 100 }, 10);
+var b2 = call.bind(add3);
+r.push(b1(2, 3), b2({ base: 50 }, 1, 2, 3));
+var bd = 0; function brec() { bd++; brecBound(); } var brecBound = brec.bind(null);
+try { brecBound(); } catch (e) { r.push(e.constructor.name, bd > 100); }
+r.join("|");
+`
+	v, err := rt.RunScript("bound_test.js", src)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := "97|233|NaN|98|TypeError|1|2|20|10||||1|TypeError|true|false|true|true|true|true|3.5|NaN|4|true|7|false|9|115|56|RangeError|true"
+	if got := rt.ToGoString(v); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+
+	// Verify bound closure + call.bind(native) dispatch allocates zero heap objects per call.
+	rt2 := New()
+	_, err = rt2.RunScript("alloc_setup.js", `
+var call = Function.prototype.call;
+var _cca = call.bind(String.prototype.charCodeAt);
+var _push = call.bind(Array.prototype.push);
+var _pop = call.bind(Array.prototype.pop);
+var _hasOwn = call.bind(Object.prototype.hasOwnProperty);
+function f(a, b) { return (this.x + a + b) | 0; }
+var bf = f.bind({ x: 3 }, 5);
+var obj = { a: 1 };
+var stk = [0, 0, 0, 0]; stk.length = 0;
+function bench() {
+	var sum = 0;
+	for (var i = 0; i < 100; i++) {
+		_push(stk, _cca("abcdef", i & 3));
+		var v = _pop(stk);
+		sum += bf(v) + (_hasOwn(obj, "a") ? 1 : 0);
+	}
+	return sum;
+}
+bench();
+`)
+	if err != nil {
+		t.Fatalf("setup error: %v", err)
+	}
+	fn, err := rt2.Global().Get(rt2, "bench")
+	if err != nil {
+		t.Fatalf("get bench: %v", err)
+	}
+	allocs := testing.AllocsPerRun(5, func() {
+		if _, err := rt2.Call(fn, Undefined); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs > 2 {
+		t.Fatalf("bound/native fast call loop allocated %.1f objects per 100-iter run (want <= 2)", allocs)
+	}
+}

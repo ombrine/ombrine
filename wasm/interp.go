@@ -230,8 +230,17 @@ func (f *Func) Call(args ...Value) (results []Value, err error) {
 		if s.hostDepth >= s.cfg.MaxHostDepth {
 			return nil, ErrStackOverflow
 		}
+		depth := s.hostDepth
 		s.hostDepth++
-		defer func() { s.hostDepth-- }()
+		defer func() {
+			s.hostDepth = depth
+			if depth == 0 {
+				s.pollAborted = false
+				if s.releasePending {
+					s.Release()
+				}
+			}
+		}()
 		return f.host(args)
 	}
 	if s.hostDepth >= s.cfg.MaxHostDepth {
@@ -275,6 +284,9 @@ func (f *Func) Call(args ...Value) (results []Value, err error) {
 			clear(s.frames[nframes:])
 		}
 		s.frames = s.frames[:nframes]
+		if depth == 0 && s.releasePending {
+			s.Release()
+		}
 	}()
 	cf := f.cf
 	if cf == nil {
@@ -2363,12 +2375,17 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 					return err
 				}
 			}
+			if callee.store != s {
+				return &Trap{Code: TrapIndirectCallType, Msg: "function belongs to another agent"}
+			}
 			if callee.host != nil {
 				s.sp = fp + cf.frameSize
 				if err := s.callHost(callee, fp+int(in.a)); err != nil {
-					if e, ok := err.(*Exception); ok {
-						exc = e
-						goto unwind
+					if !s.pollAborted {
+						if e, ok := err.(*Exception); ok && (e.store == nil || e.store == s) {
+							exc = e
+							goto unwind
+						}
 					}
 					if s.pollAborted {
 						inst.interrupted = true
@@ -2385,6 +2402,9 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 				mem, smem = memOf(inst), sharedMemOf(inst)
 				continue
 			}
+			if callee.inst != nil && callee.inst.interrupted {
+				return newTrap(TrapInterrupted)
+			}
 			ccf := callee.cf
 			if ccf == nil {
 				var err error
@@ -2395,7 +2415,7 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 			if len(s.frames)-baseFrames >= s.cfg.MaxCallDepth || len(s.frames) >= s.cfg.MaxCallDepth*4 {
 				return ErrStackOverflow
 			}
-			if ccf.native != nil && callee.inst == inst {
+			if ccf.native != nil && callee.inst == inst && smem == nil {
 				// A recognised function implemented in Go (intrinsics.go):
 				// arguments at slot a..., results there too. After the depth
 				// check, and only if the frame would fit: at the limits the
@@ -2483,13 +2503,18 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 			if h != nil {
 				copy(h[:np], h[a:a+np])
 			}
+			if callee.store != s {
+				return &Trap{Code: TrapIndirectCallType, Msg: "function belongs to another agent"}
+			}
 			if callee.host != nil {
 				s.sp = fp + max(cf.frameSize, np)
 				if err := s.callHost(callee, fp); err != nil {
-					if e, ok := err.(*Exception); ok {
-						// The throw happens in the caller's frame, at its call.
-						exc = e
-						goto unwindCaller
+					if !s.pollAborted {
+						if e, ok := err.(*Exception); ok && (e.store == nil || e.store == s) {
+							// The throw happens in the caller's frame, at its call.
+							exc = e
+							goto unwindCaller
+						}
 					}
 					if s.pollAborted {
 						inst.interrupted = true
@@ -2504,6 +2529,9 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 				*fr = frame{}
 				s.frames = s.frames[:len(s.frames)-1]
 			} else {
+				if callee.inst != nil && callee.inst.interrupted {
+					return newTrap(TrapInterrupted)
+				}
 				ccf := callee.cf
 				if ccf == nil {
 					var err error
@@ -2516,21 +2544,15 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 				}
 				cf, pc, inst = ccf, 0, callee.inst
 			}
-			code = cf.code
-			mem = memOf(inst)
-			r = s.stack[fp : fp+cf.frameSize]
-			if cf.usesRefs {
-				rr = s.refs[fp : fp+cf.frameSize]
-			} else {
-				rr = nil
-			}
-			if cf.usesV128 {
-				h = s.hi[fp : fp+cf.frameSize]
-			} else {
-				h = nil
-			}
+			// The callee may belong to another instance (an imported
+			// function, or a table or reference from elsewhere): install
+			// its memory views like any other frame switch.
+			goto install
 		case opThrow:
-			exc = s.newExc(inst.tags[in.b], r[in.a:], rr, h, int(in.a))
+			var err error
+			if exc, err = s.newExc(inst.tags[in.b], r[in.a:], rr, h, int(in.a)); err != nil {
+				return err
+			}
 			goto unwind
 		case opThrowRef:
 			e, _ := rr[in.a].(*Exception)
@@ -2551,10 +2573,26 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 			}
 		case opBrNull:
 			if rr[in.a] == nil {
+				if int(in.c) < pc {
+					if fc.budget--; fc.budget <= 0 {
+						fc.budget = s.cfg.PollInterval
+						if err := s.pollAt(inst); err != nil {
+							return err
+						}
+					}
+				}
 				pc = int(in.c)
 			}
 		case opBrNonNull:
 			if rr[in.a] != nil {
+				if int(in.c) < pc {
+					if fc.budget--; fc.budget <= 0 {
+						fc.budget = s.cfg.PollInterval
+						if err := s.pollAt(inst); err != nil {
+							return err
+						}
+					}
+				}
 				pc = int(in.c)
 			}
 
@@ -2569,19 +2607,7 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 			cf, inst, pc, fp = fr.cf, fr.inst, fr.pc, fr.fp
 			*fr = frame{}
 			s.frames = s.frames[:len(s.frames)-1]
-			code = cf.code
-			mem, smem = memOf(inst), sharedMemOf(inst)
-			r = s.stack[fp : fp+cf.frameSize]
-			if cf.usesRefs {
-				rr = s.refs[fp : fp+cf.frameSize]
-			} else {
-				rr = nil
-			}
-			if cf.usesV128 {
-				h = s.hi[fp : fp+cf.frameSize]
-			} else {
-				h = nil
-			}
+			goto install
 
 		case opMemoryFill:
 			if err := s.bulkPoll(&fc, inst, uint64(uint32(r[in.a+2]))>>16); err != nil {
@@ -2606,7 +2632,7 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 				return err
 			}
 		case opMemorySize: // shared memory (fast handles the others)
-			r[in.a] = uint64(smem.Pages())
+			r[in.a] = uint64(inst.mem.Pages())
 		case opI32Popcnt:
 			x := uint32(r[in.b])
 			r[in.a] = uint64(uint32(bits.OnesCount32(x)))
@@ -2770,6 +2796,9 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 				return err
 			}
 			r[in.a] = v
+			// Memory in.c may be memory 0 too (one memory imported twice):
+			// mem must not keep the view from before the growth.
+			mem = memOf(inst)
 		case opMemoryFillX, opMemoryCopyX, opMemoryInitX:
 			if err := s.memBulkX(&fc, inst, in, r); err != nil {
 				return err
@@ -2777,6 +2806,14 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 		case opBrOnCast, opBrOnCastFail:
 			t := ValType(cf.brTable[in.b]) | ValType(cf.brTable[in.b+1])<<32
 			if refMatches(rr[in.a], t, inst.module.heapDef(t)) == (in.op == opBrOnCast) {
+				if int(in.c) < pc {
+					if fc.budget--; fc.budget <= 0 {
+						fc.budget = s.cfg.PollInterval
+						if err := s.pollAt(inst); err != nil {
+							return err
+						}
+					}
+				}
 				pc = int(in.c)
 			}
 		default:
@@ -2806,15 +2843,23 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 		}
 	unwind:
 		{
-			fr, ok := s.unwind(exc, frame{cf: cf, inst: inst, pc: pc, fp: fp}, baseFrames)
+			fr, ok, err := s.unwind(&fc, exc, frame{cf: cf, inst: inst, pc: pc, fp: fp}, baseFrames)
+			if err != nil {
+				return err
+			}
 			if !ok {
 				return exc
 			}
 			exc = nil
 			cf, inst, pc, fp = fr.cf, fr.inst, fr.pc, fr.fp
 		}
+	install:
+		// Every frame switch that may change the instance (return,
+		// tail calls, exception unwinding) lands here, so that mem and
+		// smem always describe inst's memory 0: the slow path's refresh,
+		// retry and memory.size must never see another instance's memory.
 		code = cf.code
-		mem = memOf(inst)
+		mem, smem = memOf(inst), sharedMemOf(inst)
 		r = s.stack[fp : fp+cf.frameSize]
 		if cf.usesRefs {
 			rr = s.refs[fp : fp+cf.frameSize]

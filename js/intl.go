@@ -40,55 +40,81 @@ func (rt *Runtime) defLocale() string {
 
 const maxLocaleList = 1000
 
-// isStructurallyValidTag checks the BCP 47 syntax ECMA-402 requires (on
-// top of what x/text accepts).
+// isStructurallyValidTag checks that s is a Unicode BCP 47 locale
+// identifier (UTS 35), the syntax ECMA-402 requires: a language subtag
+// (2-3 or 5-8 letters), an optional script (4 letters) and region (2
+// letters or 3 digits), distinct variants (5-8 alphanumerics, or 4
+// starting with a digit), extensions (a singleton other than x followed
+// by subtags of 2-8 alphanumerics, each singleton once) and a private use
+// part (x followed by subtags of 1-8 alphanumerics) to the end.
 func isStructurallyValidTag(s string) bool {
 	if s == "" || len(s) > 255 {
 		return false
 	}
-	parts := strings.Split(s, "-")
+	parts := strings.Split(strings.ToLower(s), "-")
 	for _, p := range parts {
-		if p == "" || len(p) > 8 {
+		if p == "" || len(p) > 8 || !isAlnum(p) {
 			return false
 		}
-		for i := 0; i < len(p); i++ {
-			c := p[i]
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
-				return false
-			}
-		}
 	}
-	// language subtag: 2-3 or 5-8 letters (no extlang ranges checked)
-	l := parts[0]
-	if len(l) == 4 || len(l) == 1 {
+	i := 0
+	if l := parts[0]; !isAlpha(l) || len(l) < 2 || len(l) == 4 {
 		return false
 	}
-	for i := 0; i < len(l); i++ {
-		if l[i] >= '0' && l[i] <= '9' {
+	i++
+	if i < len(parts) && len(parts[i]) == 4 && isAlpha(parts[i]) {
+		i++
+	}
+	if i < len(parts) && (len(parts[i]) == 2 && isAlpha(parts[i]) || len(parts[i]) == 3 && isDigits(parts[i])) {
+		i++
+	}
+	seen := map[string]bool{}
+	for i < len(parts) {
+		p := parts[i]
+		if len(p) >= 5 || len(p) == 4 && p[0] >= '0' && p[0] <= '9' {
+			if seen[p] {
+				return false
+			}
+			seen[p] = true
+			i++
+			continue
+		}
+		break
+	}
+	singles := map[string]bool{}
+	for i < len(parts) {
+		p := parts[i]
+		if len(p) != 1 {
+			return false
+		}
+		i++
+		if p == "x" {
+			if i == len(parts) {
+				return false
+			}
+			return true // 1-8 alphanumerics each, checked above
+		}
+		if singles[p] {
+			return false
+		}
+		singles[p] = true
+		n := 0
+		for i < len(parts) && len(parts[i]) >= 2 {
+			i++
+			n++
+		}
+		if n == 0 {
 			return false
 		}
 	}
-	// no duplicate variants or singletons
-	seen := map[string]bool{}
-	inExt := false
-	for _, p := range parts[1:] {
-		lp := strings.ToLower(p)
-		if len(p) == 1 {
-			if lp == "x" {
-				break
-			}
-			if seen[lp] {
-				return false
-			}
-			seen[lp] = true
-			inExt = true
-			continue
-		}
-		if !inExt && (len(p) >= 5 || len(p) == 4 && p[0] >= '0' && p[0] <= '9') {
-			if seen["v:"+lp] {
-				return false
-			}
-			seen["v:"+lp] = true
+	return true
+}
+
+func isAlnum(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
 		}
 	}
 	return true
@@ -247,7 +273,7 @@ func (rt *Runtime) canonicalizeLocaleList(v Value) ([]string, error) {
 		}
 		c := canonicalizeTag(s)
 		if c == "" {
-			return rt.newError(RangeError, "Incorrect locale information provided")
+			return rt.newError(RangeError, "Invalid language tag: %s", s)
 		}
 		if !seen[c] {
 			seen[c] = true
@@ -1074,7 +1100,7 @@ func (rt *Runtime) initIntlLocale(intl *Object) {
 				return l, nil
 			}
 		}
-		return nil, rt.typeError("Method Intl.Locale.prototype.%s called on incompatible receiver %s", m, rt.describeValue(v))
+		return nil, rt.typeError("Method Intl.Locale.prototype.%s called on incompatible receiver %s", m, rt.v8Str(v))
 	}
 	rt.defineMethod(proto, "toString", 0, func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		l, err := this(tv, "toString")

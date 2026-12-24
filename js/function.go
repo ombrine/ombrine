@@ -16,9 +16,11 @@ type NativeFunc func(rt *Runtime, this Value, args []Value) (Value, error)
 
 type funcData struct {
 	kind      funcKind
-	plain     bool  // closure callable inline by the VM
-	instSlots uint8 // constructors: named properties instances end up with (slots presizing)
-	fast      uint8 // natives: a builtin opCall runs directly (vm_fastcall.go)
+	plain     bool   // closure callable inline by the VM
+	instSlots uint8  // constructors: named properties instances end up with (slots presizing)
+	fast      uint8  // natives: a builtin opCall runs directly (vm_fastcall.go)
+	noFrame   bool   // natives: not shown in stack traces (stacktrace.go)
+	builtinID uint16 // 1-based index in Runtime.builtins for initRealm built-ins
 	native    nativeFn
 	code      *FuncCode
 	env       *Env
@@ -49,6 +51,10 @@ func (rt *Runtime) newNativeFunc(name string, length int, fn nativeFn) *Object {
 	rt.nNative++
 	o := &Object{shape: rt.emptyShape, proto: rt.functionProto, class: classFunction, flags: ofCallable}
 	o.fn = &funcData{kind: fkNative, native: fn}
+	if rt.inInit && len(rt.builtins) < 0xffff {
+		rt.builtins = append(rt.builtins, o)
+		o.fn.builtinID = uint16(len(rt.builtins))
+	}
 	o.addSlot(wkey("length"), pConfigurable, Int(length))
 	o.addSlot(wkey("name"), pConfigurable, wstr(name))
 	return o
@@ -67,7 +73,9 @@ func (rt *Runtime) newNativeCtor(name string, length int, fn nativeFn, proto *Ob
 
 // NewFunction creates a JS function backed by a Go function.
 func (rt *Runtime) NewFunction(name string, length int, fn NativeFunc) *Object {
-	return rt.newNativeFunc(name, length, rt.wrapNative(fn))
+	f := rt.newNativeFunc(name, length, rt.wrapNative(fn))
+	f.fn.noFrame = true // host functions have no frame in stack traces
+	return f
 }
 
 // defineMethod installs a non-enumerable builtin method.
@@ -372,7 +380,11 @@ func (rt *Runtime) call(fn *Object, this Value, args []Value) (Value, error) {
 		}
 		inNative, inflight := rt.mem.inNative, rt.mem.inflight
 		rt.mem.inNative = true
+		nn := len(rt.natives)
+		rt.natives = append(rt.natives, nativeRec{fn: fn, this: this, depth: int32(len(rt.vm.frames))})
 		v, err := fd.native(rt, this, args, nil)
+		rt.natives[nn] = nativeRec{}
+		rt.natives = rt.natives[:nn]
 		rt.mem.inNative, rt.mem.inflight = inNative, inflight
 		rt.callDepth--
 		return v, err
@@ -427,7 +439,11 @@ func (rt *Runtime) construct(fn *Object, args []Value, newTarget *Object) (Value
 		}
 		inNative, inflight := rt.mem.inNative, rt.mem.inflight
 		rt.mem.inNative = true
+		nn := len(rt.natives)
+		rt.natives = append(rt.natives, nativeRec{fn: fn, depth: int32(len(rt.vm.frames)), construct: true})
 		v, err := fd.native(rt, Undefined, args, newTarget)
+		rt.natives[nn] = nativeRec{}
+		rt.natives = rt.natives[:nn]
 		rt.mem.inNative, rt.mem.inflight = inNative, inflight
 		rt.callDepth--
 		return v, err
@@ -444,7 +460,12 @@ func (rt *Runtime) construct(fn *Object, args []Value, newTarget *Object) (Value
 			this.slots = make([]Value, 0, n)
 		}
 		if fd.fields != nil {
-			if _, err := rt.call(fd.fields, this.Value(), nil); err != nil {
+			// the field initializers run as part of the constructor call
+			nn := len(rt.natives)
+			rt.natives = append(rt.natives, nativeRec{fn: fn, this: this.Value(), depth: int32(len(rt.vm.frames)), construct: true})
+			_, err := rt.call(fd.fields, this.Value(), nil)
+			rt.truncateNatives(nn)
+			if err != nil {
 				return Undefined, err
 			}
 		}

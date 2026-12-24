@@ -1,8 +1,6 @@
 package js
 
 import (
-	"sort"
-
 	"browser/js/regexp"
 	"browser/js/syntax"
 )
@@ -83,7 +81,7 @@ func (c *compiler) expr(e syntax.Expr) {
 	case *syntax.SuperMember:
 		c.loadThis()
 		c.superKey(x)
-		c.markPos(x.Start)
+		c.markPos(posOr(x.PropPos, x.Start))
 		c.emit(opGetSuper)
 	case *syntax.SuperCall:
 		c.superCall(x)
@@ -244,12 +242,14 @@ func (c *compiler) superCall(x *syntax.SuperCall) {
 	c.loadNewTarget()
 	c.markPos(x.Start)
 	if hasSpread(x.Args) {
-		c.argsArray(x.Args)
+		c.argsArray(x.Args, x.Start)
+		c.markPos(x.Start)
 		c.emit(opSuperCallSpread)
 	} else {
 		for _, a := range x.Args {
 			c.expr(a)
 		}
+		c.markPos(x.Start)
 		c.emit(opSuperCall, int32(len(x.Args)))
 	}
 	c.bindSuperResult()
@@ -302,8 +302,8 @@ func (c *compiler) taggedTemplate(x *syntax.TaggedTemplate) {
 	for _, e := range x.Quasi.Exprs {
 		c.expr(e)
 	}
-	c.markPos(x.Start)
-	c.emit(opCall, int32(len(x.Quasi.Exprs)+1))
+	c.markPos(x.Quasi.Start)
+	c.recordCall(c.emit(opCall, int32(len(x.Quasi.Exprs)+1)), x, x.Tag)
 }
 
 // maxArrayLit bounds the literals built by one opArrayLit from values on
@@ -335,8 +335,8 @@ func (c *compiler) arrayLiteral(x *syntax.ArrayLiteral) {
 		case nil:
 			c.emit(opArrayHole)
 		case *syntax.SpreadElement:
-			c.expr(e.X)
-			c.emit(opArraySpread)
+			c.exprIter(e.X, false)
+			c.recordIter(c.emit(opArraySpread), e.X, false)
 		default:
 			c.expr(e)
 			c.emit(opArrayPush)
@@ -650,7 +650,7 @@ func (c *compiler) operatorChain(e syntax.Expr) {
 		switch x := spine[i].(type) {
 		case *syntax.BinaryExpr:
 			c.expr(x.R)
-			c.markPos(x.Start)
+			c.markPos(posOr(x.OpPos, x.Start))
 			c.emit(binaryOp(x.Op))
 		case *syntax.LogicalExpr:
 			end := c.newLabel()
@@ -677,7 +677,7 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 			if c.isDynamicName(t.Name) {
 				c.emit(opResolveName, c.name(t.Name))
 				c.exprNamed(x.Value, t.Name)
-				c.markPos(x.Start)
+				c.markPos(posOr(x.OpPos, x.Start))
 				c.emit(opPutRef, c.name(t.Name), c.strictArg())
 				if !keep {
 					c.emit(opPop)
@@ -688,7 +688,7 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 			if keep {
 				c.emit(opDup)
 			}
-			c.markPos(x.Start)
+			c.markPos(posOr(x.OpPos, x.Start))
 			c.storeName(t.Name, x.Start)
 			return
 		case *syntax.MemberExpr:
@@ -696,16 +696,16 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 			if pn, ok := t.Property.(*syntax.PrivateName); ok {
 				c.loadPrivateName(pn)
 				c.expr(x.Value)
-				c.markPos(x.Start)
+				c.markPos(posOr(x.OpPos, x.Start))
 				c.emit(opPutPrivate)
 			} else if t.Computed {
 				c.expr(t.Property)
 				c.expr(x.Value)
-				c.markPos(x.Start)
+				c.markPos(posOr(x.OpPos, x.Start))
 				c.emit(opPutElem)
 			} else {
 				c.expr(x.Value)
-				c.markPos(x.Start)
+				c.markPos(posOr(x.OpPos, x.Start))
 				c.emit(opPutProp, c.name(t.Property.(*syntax.Identifier).Name), c.ic())
 			}
 			if !keep {
@@ -726,6 +726,9 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 			c.expr(x.Value)
 			if keep {
 				c.emit(opDup)
+			}
+			if _, ok := x.Target.(*syntax.ObjectPattern); ok {
+				c.patSite = patSite{set: true, kind: siteDestruct, text: siteText(c.an.src.Text, x.Value, false)}
 			}
 			c.assignPattern(x.Target)
 			return
@@ -755,7 +758,7 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 				done := c.newLabel()
 				c.emitJumpOp(jumpOp(), end)
 				c.exprNamed(x.Value, t.Name)
-				c.markPos(x.Start)
+				c.markPos(posOr(x.OpPos, x.Start))
 				c.emit(opPutRef, c.name(t.Name), c.strictArg())
 				c.jump(done)
 				c.bind(end)
@@ -764,7 +767,7 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 				c.bind(done)
 			} else {
 				c.expr(x.Value)
-				c.markPos(x.Start)
+				c.markPos(posOr(x.OpPos, x.Start))
 				c.emit(binop)
 				c.emit(opPutRef, c.name(t.Name), c.strictArg())
 			}
@@ -780,7 +783,7 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 			c.bind(end)
 		} else {
 			c.expr(x.Value)
-			c.markPos(x.Start)
+			c.markPos(posOr(x.OpPos, x.Start))
 			c.emit(binop)
 			if !keep {
 				c.storeName(t.Name, x.Start)
@@ -806,7 +809,7 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 			c.emit(opGetProp, c.name(t.Property.(*syntax.Identifier).Name), c.ic())
 		}
 		store := func() {
-			c.markPos(x.Start)
+			c.markPos(posOr(x.OpPos, x.Start))
 			if isPriv {
 				c.emit(opPutPrivate)
 			} else if t.Computed {
@@ -890,7 +893,7 @@ func (c *compiler) updateExprKeep(x *syntax.UpdateExpr, keep bool) {
 				c.emit(opRot3)
 				c.emit(op)
 			}
-			c.markPos(x.Start)
+			c.markPos(posOr(x.OpPos, x.Start))
 			c.emit(opPutRef, c.name(t.Name), c.strictArg())
 			if !x.Prefix {
 				c.emit(opPop)
@@ -941,7 +944,7 @@ func (c *compiler) updateExprKeep(x *syntax.UpdateExpr, keep bool) {
 			}
 			c.emit(op)
 		}
-		c.markPos(x.Start)
+		c.markPos(posOr(x.OpPos, x.Start))
 		if isPriv {
 			c.emit(opPutPrivate)
 		} else if t.Computed {
@@ -981,7 +984,7 @@ func (c *compiler) memberExpr(x *syntax.MemberExpr) {
 	if x.Optional {
 		c.emitJumpOp(opJumpIfNullish, c.optEnd)
 	}
-	c.markPos(x.Start)
+	c.markPos(posOr(x.PropPos, x.Start))
 	switch p := x.Property.(type) {
 	case *syntax.PrivateName:
 		c.loadPrivateName(p)
@@ -1002,6 +1005,14 @@ func (c *compiler) memberExpr(x *syntax.MemberExpr) {
 	}
 }
 
+// posOr returns pos, or def when the parser did not record pos.
+func posOr(pos, def int) int {
+	if pos > 0 {
+		return pos
+	}
+	return def
+}
+
 func hasSpread(args []syntax.Expr) bool {
 	for _, a := range args {
 		if _, ok := a.(*syntax.SpreadElement); ok {
@@ -1011,12 +1022,18 @@ func hasSpread(args []syntax.Expr) bool {
 	return false
 }
 
-func (c *compiler) argsArray(args []syntax.Expr) {
+// argsArray builds the array of a call's arguments; pos is the position
+// of the call, which an argument that cannot be spread is reported at.
+func (c *compiler) argsArray(args []syntax.Expr, pos int) {
 	c.emit(opNewArray, int32(len(args)))
-	for _, a := range args {
+	for i, a := range args {
 		if s, ok := a.(*syntax.SpreadElement); ok {
 			c.expr(s.X)
-			c.emit(opArraySpread)
+			c.markPos(pos)
+			pc := c.emit(opArraySpread)
+			if i == len(args)-1 && spreadCount(args) == 1 {
+				c.recordSite(pc, siteText(c.an.src.Text, s.X, false), siteAux(siteSpreadArg, -1))
+			}
 		} else {
 			c.expr(a)
 			c.emit(opArrayPush)
@@ -1032,7 +1049,7 @@ func (c *compiler) calleeAndThis(callee syntax.Expr) {
 		if x.Optional {
 			c.emitJumpOp(opJumpIfNullish, c.optEnd)
 		}
-		c.markPos(x.Start)
+		c.markPos(posOr(x.PropPos, x.Start))
 		switch p := x.Property.(type) {
 		case *syntax.PrivateName:
 			c.emit(opDup)
@@ -1050,6 +1067,7 @@ func (c *compiler) calleeAndThis(callee syntax.Expr) {
 	case *syntax.SuperMember:
 		c.loadThis()
 		c.superKey(x)
+		c.markPos(posOr(x.PropPos, x.Start))
 		c.emit(opGetSuperMethod)
 	case *syntax.Identifier:
 		r := c.resolve(x.Name)
@@ -1065,65 +1083,6 @@ func (c *compiler) calleeAndThis(callee syntax.Expr) {
 	}
 }
 
-func (c *compiler) calleeName(e syntax.Expr) string {
-	switch x := e.(type) {
-	case *syntax.Identifier:
-		return x.Name
-	case *syntax.MemberExpr:
-		base := c.calleeName(x.Object)
-		switch p := x.Property.(type) {
-		case *syntax.Identifier:
-			if !x.Computed {
-				if base == "" {
-					return "(intermediate value)." + p.Name
-				}
-				return base + "." + p.Name
-			}
-		case *syntax.PrivateName:
-			return base + ".#" + p.Name
-		}
-		if base == "" {
-			return ""
-		}
-		return base + "[...]"
-	case *syntax.ThisExpr:
-		return "this"
-	case *syntax.SuperMember:
-		if id, ok := x.Property.(*syntax.Identifier); ok && !x.Computed {
-			return "super." + id.Name
-		}
-		return "super[...]"
-	case *syntax.CallExpr:
-		n := c.calleeName(x.Callee)
-		if n != "" {
-			return n + "(...)"
-		}
-	}
-	return ""
-}
-
-func (c *compiler) recordCallName(pc int, e syntax.Expr) {
-	n := c.calleeName(e)
-	if n == "" {
-		return
-	}
-	cn := c.fc.callNames
-	if k := len(cn); k > 0 && int(cn[k-1].pc) >= pc {
-		// out of order (should not happen): keep the slice sorted
-		i := sort.Search(k, func(i int) bool { return int(cn[i].pc) >= pc })
-		if i < k && int(cn[i].pc) == pc {
-			cn[i].name = n
-			return
-		}
-		cn = append(cn, callName{})
-		copy(cn[i+1:], cn[i:])
-		cn[i] = callName{int32(pc), n}
-		c.fc.callNames = cn
-		return
-	}
-	c.fc.callNames = append(cn, callName{int32(pc), n})
-}
-
 func (c *compiler) callExpr(x *syntax.CallExpr) {
 	// direct eval
 	if id, ok := x.Callee.(*syntax.Identifier); ok && id.Name == "eval" && !x.Optional && !hasSpread(x.Args) {
@@ -1132,7 +1091,7 @@ func (c *compiler) callExpr(x *syntax.CallExpr) {
 		for _, a := range x.Args {
 			c.expr(a)
 		}
-		c.markPos(x.Start)
+		c.markPos(posOr(x.CallPos, x.Start))
 		c.emit(opCallEval, int32(len(x.Args)))
 		return
 	}
@@ -1160,28 +1119,29 @@ func (c *compiler) callExpr(x *syntax.CallExpr) {
 	if x.Optional {
 		c.emitJumpOp(opJumpIfNullishCall, c.optEnd)
 	}
-	c.markPos(x.Start)
+	callPos := posOr(x.CallPos, x.Start)
 	if hasSpread(x.Args) {
-		c.argsArray(x.Args)
+		c.argsArray(x.Args, callPos)
+		c.markPos(callPos)
 		pc := c.emit(opCallSpread)
-		c.recordCallName(pc, x.Callee)
+		c.recordCall(pc, x, x.Callee)
 		return
 	}
 	for _, a := range x.Args {
 		c.expr(a)
 	}
-	c.markPos(x.Start)
+	c.markPos(callPos)
 	pc := c.emit(opCall, int32(len(x.Args)))
-	c.recordCallName(pc, x.Callee)
+	c.recordCall(pc, x, x.Callee)
 }
 
 func (c *compiler) newExpr(x *syntax.NewExpr) {
 	c.expr(x.Callee)
 	if hasSpread(x.Args) {
-		c.argsArray(x.Args)
+		c.argsArray(x.Args, x.Start)
 		c.markPos(x.Start)
 		pc := c.emit(opNewSpread)
-		c.recordCallName(pc, x.Callee)
+		c.recordCall(pc, x, x.Callee)
 		return
 	}
 	for _, a := range x.Args {
@@ -1189,7 +1149,7 @@ func (c *compiler) newExpr(x *syntax.NewExpr) {
 	}
 	c.markPos(x.Start)
 	pc := c.emit(opNew, int32(len(x.Args)))
-	c.recordCallName(pc, x.Callee)
+	c.recordCall(pc, x, x.Callee)
 }
 
 func (c *compiler) loadPrivateName(pn *syntax.PrivateName) {

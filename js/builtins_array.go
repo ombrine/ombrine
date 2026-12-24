@@ -167,7 +167,7 @@ func (rt *Runtime) thisObjLen(this Value) (*Object, int64, error) {
 func (rt *Runtime) callbackArg(args []Value, name string) (*Object, error) {
 	f := arg(args, 0)
 	if !f.IsCallable() {
-		return nil, rt.typeError("%s is not a function", rt.describeValue(f))
+		return nil, rt.notCallable(f)
 	}
 	return f.obj(), nil
 }
@@ -515,7 +515,7 @@ func (rt *Runtime) initArray() {
 		mapFn := arg(args, 1)
 		thisArg := arg(args, 2)
 		if mapFn.kind != KindUndefined && !mapFn.IsCallable() {
-			return Undefined, rt.typeError("%s is not a function", rt.describeValue(mapFn))
+			return Undefined, rt.notCallable(mapFn)
 		}
 		useCtor := this.kind == KindObject && this.obj().isConstructor() && this.obj() != rt.arrayCtor
 		m, err := rt.getMethod(items, SymKey(SymIterator))
@@ -624,6 +624,9 @@ func (rt *Runtime) initArray() {
 		return rt.getIdx(o, int64(k))
 	})
 	m("concat", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+		if this.IsNullish() {
+			return Undefined, rt.nullThis("Array.prototype.concat")
+		}
 		o, err := rt.ToObject(this)
 		if err != nil {
 			return Undefined, err
@@ -801,6 +804,9 @@ func (rt *Runtime) initArray() {
 	)
 	iterMethod := func(name string, kind iterKind) {
 		m(name, 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+			if this.IsNullish() {
+				return Undefined, rt.nullThis("Array.prototype." + name)
+			}
 			o, n, err := rt.thisObjLen(this)
 			if err != nil {
 				return Undefined, err
@@ -889,6 +895,9 @@ func (rt *Runtime) initArray() {
 
 	findMethod := func(name string, last, index bool) {
 		m(name, 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+			if this.IsNullish() {
+				return Undefined, rt.nullThis("Array.prototype." + name)
+			}
 			o, n, err := rt.thisObjLen(this)
 			if err != nil {
 				return Undefined, err
@@ -1080,6 +1089,9 @@ func (rt *Runtime) initArray() {
 		return valFalse, nil
 	})
 	m("indexOf", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+		if this.IsNullish() {
+			return Undefined, rt.nullThis("Array.prototype.indexOf")
+		}
 		o, n, err := rt.thisObjLen(this)
 		if err != nil {
 			return Undefined, err
@@ -1255,6 +1267,9 @@ func (rt *Runtime) initArray() {
 	})
 	reduceMethod := func(name string, right bool) {
 		m(name, 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+			if this.IsNullish() {
+				return Undefined, rt.nullThis("Array.prototype." + name)
+			}
 			o, n, err := rt.thisObjLen(this)
 			if err != nil {
 				return Undefined, err
@@ -1566,7 +1581,7 @@ func (rt *Runtime) initArray() {
 	m("sort", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		cmp := arg(args, 0)
 		if cmp.kind != KindUndefined && !cmp.IsCallable() {
-			return Undefined, rt.typeError("The comparison function must be either a function or undefined")
+			return Undefined, rt.typeError("The comparison function must be either a function or undefined: %s", rt.v8Str(cmp))
 		}
 		o, n, err := rt.thisObjLen(this)
 		if err != nil {
@@ -1608,7 +1623,7 @@ func (rt *Runtime) initArray() {
 	m("toSorted", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		cmp := arg(args, 0)
 		if cmp.kind != KindUndefined && !cmp.IsCallable() {
-			return Undefined, rt.typeError("The comparison function must be either a function or undefined")
+			return Undefined, rt.typeError("The comparison function must be either a function or undefined: %s", rt.v8Str(cmp))
 		}
 		o, n, err := rt.thisObjLen(this)
 		if err != nil {

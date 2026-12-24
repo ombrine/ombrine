@@ -23,9 +23,10 @@ import (
 	"math/bits"
 )
 
-// opensslAESEncrypt is AES_encrypt(in l0, out l1, key l2).
-func opensslAESEncrypt(mem []byte, c *aesConsts, l0, l1, l2 uint32) {
-	var l3, l4, l5, l6, l7, l8, l9, l10, l11 uint32
+// opensslAESEncrypt is AES_encrypt(in l0, out l1, key l2) with pre-validated
+// half-rounds l11 (read once by the caller to prevent TOCTOU).
+func opensslAESEncrypt(mem []byte, c *aesConsts, l0, l1, l2, l11 uint32) {
+	var l3, l4, l5, l6, l7, l8, l9, l10 uint32
 	l3 = binary.LittleEndian.Uint32(mem[uint64(l0)+12:])
 	l7 = (binary.LittleEndian.Uint32(mem[uint64(l2)+12:]) ^ ((((l3 ^ bits.RotateLeft32(l3, -16)) & uint32(0xff00ff00)) >> 8) ^ bits.RotateLeft32(l3, -8)))
 	l3 = binary.LittleEndian.Uint32(mem[uint64(l0)+8:])
@@ -35,7 +36,6 @@ func opensslAESEncrypt(mem []byte, c *aesConsts, l0, l1, l2 uint32) {
 	l0 = binary.LittleEndian.Uint32(mem[uint64(l0):])
 	l4 = (binary.LittleEndian.Uint32(mem[uint64(l2):]) ^ ((((l0 ^ bits.RotateLeft32(l0, -16)) & uint32(0xff00ff00)) >> 8) ^ bits.RotateLeft32(l0, -8)))
 	l0 = l2
-	l11 = uint32(int32(binary.LittleEndian.Uint32(mem[uint64(l0)+240:])) >> 1)
 	l10 = l11
 label:
 	for {

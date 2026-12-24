@@ -74,6 +74,13 @@ func TestParseValid(t *testing.T) {
 		"for (let of of []);",
 		"for (let of in {});",
 		"for (const of of []);",
+		// destructured parameters with defaults in async arrows
+		"var f = async ({a = 1}) => a;",
+		"var f = async ({a = 1, b: {c = 2}}, [d = 3], ...{e = 4}) => a;",
+		"var f = async ({\n a,\n b = false,\n}) => a;",
+		"f(async ({a = 1}) => a);",
+		"async ({a = 1}) => a",
+		"x = async ({a = 1} = {}) => a",
 	}
 	for _, src := range valid {
 		if src == "x = new.target" {
@@ -136,6 +143,11 @@ func TestParseInvalid(t *testing.T) {
 		"x = ({a: 1} = b)",
 		"({a: 1}) = b",
 		"switch (x) { default: default: }",
+		"async({a = 1})",
+		"x = async({a = 1}, b)",
+		"async({a = 1})\n=> a",
+		"x = async.f({a = 1}) => a",
+		"x = (async)({a = 1}) => a",
 	}
 	for _, src := range invalid {
 		if _, err := parse(src); err == nil {

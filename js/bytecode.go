@@ -684,11 +684,18 @@ type codeUnit struct {
 	// eval / Function code ([[ScriptOrModule]] of the active script or
 	// module at creation), used as the referrer of import() inside it
 	referrer string
+	// eval is set for eval and Function code: where it was created (the
+	// "eval at" part of its stack frames)
+	eval *evalOrigin
+	// sourceURL caches the script's "//# sourceURL=" name (stacktrace.go)
+	sourceURL     string
+	sourceURLDone bool
 }
 
 // callName names the callee of a call instruction (for error messages).
 type callName struct {
 	pc   int32
+	aux  int32 // site kind and property name: see siteAux (callprinter.go)
 	name string
 }
 
@@ -738,6 +745,79 @@ func (fc *FuncCode) position(pc int) (int, int) {
 	}
 	return fc.source.Position(int(fc.lines[i].pos))
 }
+
+// paramStart is the source offset of the '(' opening the function's
+// parameter list, or its start when there is none before the body (an
+// arrow function with one bare parameter). The scan is bounded.
+func (fc *FuncCode) paramStart() int {
+	if fc.source == nil {
+		return 0
+	}
+	t := fc.source.Text
+	end := min(fc.srcEnd, len(t), fc.srcStart+4096)
+	for i := fc.srcStart; i >= 0 && i < end; i++ {
+		switch t[i] {
+		case '(':
+			return i
+		case '{', '=':
+			return fc.srcStart
+		}
+	}
+	return fc.srcStart
+}
+
+// sourceOffsetAt is the offset in the source text of the position key
+// (as positionAt), for CallSite.getPosition.
+func (fc *FuncCode) sourceOffsetAt(key int) int {
+	if fc.source == nil {
+		return 0
+	}
+	if key == posFuncStart {
+		return fc.srcStart
+	}
+	if key == posParamStart {
+		return fc.paramStart()
+	}
+	if len(fc.lines) == 0 {
+		return 0
+	}
+	i := sort.Search(len(fc.lines), func(i int) bool { return int(fc.lines[i].pc) > key }) - 1
+	if i < 0 {
+		i = 0
+	}
+	return int(fc.lines[i].pos)
+}
+
+// positionKey returns the key (for positionAt) of the instruction at pc,
+// which the frame is executing.
+func (fc *FuncCode) positionKey(pc int) int {
+	if pc >= 0 && pc < len(fc.code) {
+		switch op := fc.code[pc]; op {
+		case opFThisGetProp, opFArgGetProp, opFLocalGetProp:
+			// a fused load + property access: the access has the position
+			return pc + 1 + opInfo[op].n
+		}
+	}
+	return pc
+}
+
+// positionAt maps a position key to source line/col.
+func (fc *FuncCode) positionAt(key int) (int, int) {
+	if key == posFuncStart || key == posParamStart {
+		if fc.source == nil {
+			return 0, 0
+		}
+		if key == posParamStart {
+			return fc.source.Position(fc.paramStart())
+		}
+		return fc.source.Position(fc.srcStart)
+	}
+	return fc.position(key)
+}
+
+// inferredName is the name V8 infers for an anonymous function from the
+// assignment or property it is the value of ("o.f"); "" if none.
+func (fc *FuncCode) inferredName() string { return "" }
 
 // disassemble renders bytecode for debugging.
 func (fc *FuncCode) disassemble() string {

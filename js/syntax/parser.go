@@ -67,6 +67,8 @@ type Parser struct {
 	src            *Source
 	tok            Token
 	prevEnd        int
+	prevPos        int       // start of the previous token
+	prevType       TokenType // its type
 	strict         bool
 	noIn           bool
 	fn             *fnState
@@ -202,8 +204,35 @@ func ParseFunctionPartsInterruptible(name, params, body string, async, generator
 
 func (p *Parser) next() {
 	p.src.Poll()
-	p.prevEnd = p.tok.End
+	p.prevEnd, p.prevPos, p.prevType = p.tok.End, p.tok.Pos, p.tok.Type
 	p.lex.NextInto(&p.tok)
+}
+
+// callPos returns the position reported for a call whose "(" is the
+// current token: the token before it when that is a name that can be
+// called (an identifier, not a reserved word used as a property name),
+// else the "(" itself. Stack traces of every engine following V8 show it.
+func (p *Parser) callPos() int {
+	if p.prevType == TName && p.prevPos < p.prevEnd && p.prevEnd <= len(p.src.Text) && !notCallableWord(p.src.Text[p.prevPos:p.prevEnd]) {
+		return p.prevPos
+	}
+	return p.tok.Pos
+}
+
+// notCallableWord reports the reserved words that are not "callable"
+// tokens for callPos.
+func notCallableWord(s string) bool {
+	if len(s) < 2 || len(s) > 10 || s[0] < 'b' || s[0] > 'w' {
+		return false
+	}
+	switch s {
+	case "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do",
+		"else", "enum", "export", "extends", "false", "finally", "for", "function", "if", "import", "in",
+		"instanceof", "new", "null", "return", "switch", "this", "throw", "true", "try", "typeof", "var",
+		"void", "while", "with":
+		return true
+	}
+	return false
 }
 
 func (p *Parser) peek() Token {
@@ -246,7 +275,68 @@ func (p *Parser) tokText(t Token) string {
 }
 
 func (p *Parser) unexpected() {
-	p.errorf(p.tok.Pos, "Unexpected token '%s'", p.tokText(p.tok))
+	p.errorf(p.tok.Pos, "%s", p.unexpectedMsg(p.tok))
+}
+
+// unexpectedMsg words the error for a token the grammar does not allow
+// at its position the way V8 does (the text is observable by scripts).
+func (p *Parser) unexpectedMsg(t Token) string {
+	switch t.Type {
+	case TEOF:
+		return "Unexpected end of input"
+	case TNumber, TBigInt:
+		return "Unexpected number"
+	case TString:
+		return "Unexpected string"
+	case TTemplate:
+		return "Unexpected template string"
+	case TRegExp:
+		return "Unexpected regular expression"
+	case TPrivateName:
+		return "Unexpected identifier '" + p.tokText(t) + "'"
+	case TName:
+		k := t.Kw
+		switch {
+		case t.Escaped && (k.IsReserved() || k.IsStrictReserved()):
+			return "Keyword must not contain escaped characters"
+		case k == KwAwait || k == KwEnum:
+			return "Unexpected reserved word"
+		case k.IsStrictReserved() && p.strict:
+			return "Unexpected strict mode reserved word"
+		case k.IsReserved():
+			return "Unexpected token '" + t.Value + "'"
+		}
+		return "Unexpected identifier '" + t.Value + "'"
+	}
+	return "Unexpected token '" + p.tokText(t) + "'"
+}
+
+// octalEscapeMsg is the strict mode error for the string literal at pos
+// that holds a legacy octal escape or \8 / \9.
+func (p *Parser) octalEscapeMsg(pos int) string {
+	s := p.src.Text
+	for i := pos + 1; i+1 < len(s) && s[i] != '\n'; i++ {
+		if s[i] != '\\' {
+			continue
+		}
+		i++
+		switch c := s[i]; {
+		case c == '8' || c == '9':
+			return "\\8 and \\9 are not allowed in strict mode."
+		case c >= '1' && c <= '7', c == '0' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9':
+			return "Octal escape sequences are not allowed in strict mode."
+		}
+	}
+	return "Octal escape sequences are not allowed in strict mode."
+}
+
+// octalLiteralMsg is the strict mode error for a numeric literal with a
+// leading zero.
+func (p *Parser) octalLiteralMsg(t Token) string {
+	if t.Pos <= t.End && t.End <= len(p.src.Text) && strings.ContainsAny(p.src.Text[t.Pos:t.End], "89") {
+		return "Decimals with leading zeros are not allowed in strict mode."
+	}
+	return "Octal literals are not allowed in strict mode."
 }
 
 func (p *Parser) isP(x Punct) bool { return p.tok.Type == TPunct && p.tok.P == x }
@@ -261,7 +351,7 @@ func (p *Parser) eatP(x Punct) bool {
 
 func (p *Parser) expectP(x Punct) {
 	if !p.isP(x) {
-		p.errorf(p.tok.Pos, "Unexpected token '%s', expected '%s'", p.tokText(p.tok), x.String())
+		p.unexpected()
 	}
 	p.next()
 }
@@ -336,22 +426,22 @@ func (p *Parser) checkIdentName(t Token, binding bool) {
 	}
 	k := t.Kw
 	if k.IsReserved() {
-		p.errorf(t.Pos, "Unexpected reserved word '%s'", t.Value)
+		p.errorf(t.Pos, "%s", p.unexpectedMsg(t))
 	}
 	if p.strict && k.IsStrictReserved() {
-		p.errorf(t.Pos, "Unexpected strict mode reserved word '%s'", t.Value)
+		p.errorf(t.Pos, "%s", p.unexpectedMsg(t))
 	}
 	if k == KwYield && p.fn.generator {
-		p.errorf(t.Pos, "Unexpected 'yield'")
+		p.errorf(t.Pos, "%s", p.unexpectedMsg(t))
 	}
 	if k == KwAwait && (p.fn.async || p.fn.staticBlock || p.module) {
-		p.errorf(t.Pos, "Unexpected 'await'")
+		p.errorf(t.Pos, "%s", p.unexpectedMsg(t))
 	}
 	if binding && p.strict && (k == KwEval || k == KwArguments) {
 		p.errorf(t.Pos, "Unexpected eval or arguments in strict mode")
 	}
 	if !binding && k == KwArguments && p.fn.classField && !p.fn.inFuncNonArrowWithinField() {
-		p.errorf(t.Pos, "'arguments' is not allowed in class field initializer")
+		p.errorf(t.Pos, "'arguments' is not allowed in class field initializer or static initialization block")
 	}
 }
 
@@ -413,7 +503,7 @@ func (p *Parser) parseDirectivesAndBody(done func() bool) []Stmt {
 							if !p.strict {
 								p.strict = true
 								if octalPos >= 0 {
-									p.errorf(octalPos, "Octal escape sequences are not allowed in strict mode")
+									p.errorf(octalPos, "%s", p.octalEscapeMsg(octalPos))
 								}
 							}
 						}
@@ -480,7 +570,10 @@ func (p *Parser) parseStatementListItem() Stmt {
 		if p.isKw(KwImport) && nt.Type == TPunct && (nt.P == PLParen || nt.P == PDot) {
 			return p.parseStatement()
 		}
-		p.errorf(p.tok.Pos, "Cannot use import/export outside a module")
+		if p.isKw(KwExport) {
+			p.unexpected()
+		}
+		p.errorf(p.tok.Pos, "Cannot use import statement outside a module")
 	}
 	return p.parseStatement()
 }
@@ -506,11 +599,11 @@ func (p *Parser) parseVarDeclList(kind string, start int, inFor bool) *VarDecl {
 		if p.eatP(PAssign) {
 			init = p.parseAssign(nil)
 		} else if !inFor {
-			if kind == "const" {
-				p.errorf(p.tok.Pos, "Missing initializer in const declaration")
-			}
 			if _, ok := target.(*Identifier); !ok {
 				p.errorf(p.tok.Pos, "Missing initializer in destructuring declaration")
+			}
+			if kind == "const" {
+				p.errorf(p.tok.Pos, "Missing initializer in const declaration")
 			}
 		}
 		d.Decls = append(d.Decls, &VarDeclarator{Span: p.span(ds), Target: target, Init: init})
@@ -680,21 +773,24 @@ func (p *Parser) parseStatement() Stmt {
 			// position as if-bodies and labeled statements (Annex B), which
 			// are handled by their callers.
 			if p.strict {
-				p.errorf(start, "In strict mode code, functions can only be declared at top level or inside a block")
+				p.errorf(start, "In strict mode code, functions can only be declared at top level or inside a block.")
 			}
-			p.errorf(start, "Function declarations are not allowed in this position")
+			p.errorf(start, "In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.")
 		case KwClass:
 			p.unexpected()
 		case KwConst:
-			p.errorf(start, "Lexical declaration cannot appear in a single-statement context")
+			p.unexpected()
 		case KwLet:
 			nt := p.peek()
 			if nt.Type == TPunct && nt.P == PLBrack {
 				p.errorf(start, "Lexical declaration cannot appear in a single-statement context")
 			}
+			if !nt.NewlineBefore && (nt.Type == TPunct && nt.P == PLBrace || nt.Type == TName && (nt.Kw == KwNone || nt.Kw > KwSet)) {
+				p.errorf(start, "Lexical declaration cannot appear in a single-statement context")
+			}
 		}
 		if p.isAsyncFunction() {
-			p.errorf(start, "Async functions can only be declared at the top level or inside a block")
+			p.errorf(start, "Async functions can only be declared at the top level or inside a block.")
 		}
 		// labeled statement
 		if p.isIdentToken(p.tok) || (p.tok.Kw == KwYield || p.tok.Kw == KwAwait) && p.tok.Type == TName {
@@ -754,10 +850,10 @@ func (p *Parser) parseLabeled() Stmt {
 	var body Stmt
 	if p.isKw(KwFunction) {
 		if p.strict {
-			p.errorf(p.tok.Pos, "In strict mode code, functions can only be declared at top level or inside a block")
+			p.errorf(p.tok.Pos, "In strict mode code, functions can only be declared at top level or inside a block.")
 		}
 		if nt := p.peek(); nt.Type == TPunct && nt.P == PStar {
-			p.errorf(p.tok.Pos, "Generators can only be declared at top level or inside a block")
+			p.errorf(p.tok.Pos, "Generators can only be declared at the top level or inside a block.")
 		}
 		body = p.parseFunctionDecl(false, p.tok.Pos)
 	} else {
@@ -788,7 +884,10 @@ func (p *Parser) checkNoLabelledFunction(s Stmt) {
 			return
 		}
 		if _, ok := l.Body.(*FunctionDecl); ok {
-			p.errorf(l.Body.Pos(), "In this context, a labelled function declaration is not allowed")
+			if p.strict {
+				p.errorf(l.Body.Pos(), "In strict mode code, functions can only be declared at top level or inside a block.")
+			}
+			p.errorf(l.Body.Pos(), "In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.")
 		}
 		s = l.Body
 	}
@@ -845,7 +944,7 @@ func (p *Parser) parseIfBody() Stmt {
 	if p.isKw(KwFunction) && !p.strict {
 		// Annex B: function declaration as if body is treated as if in a block
 		if nt := p.peek(); nt.Type == TPunct && nt.P == PStar {
-			p.errorf(p.tok.Pos, "Generators can only be declared at top level or inside a block")
+			p.errorf(p.tok.Pos, "Generators can only be declared at the top level or inside a block.")
 		}
 		fs := p.parseFunctionDecl(false, p.tok.Pos)
 		return &BlockStmt{Span: Span{fs.Pos(), p.prevEnd}, Body: []Stmt{fs}}
@@ -890,7 +989,7 @@ func (p *Parser) parseFor() Stmt {
 				// Annex B: for (var x = 1 in obj) allowed in sloppy mode for simple var
 				_, simple := d.Target.(*Identifier)
 				if isOf || p.strict || kind != "var" || !simple {
-					p.errorf(d.Start, "for-%s loop variable declaration may not have an initializer", map[bool]string{true: "of", false: "in"}[isOf])
+					p.errorf(d.Start, "for-%s loop variable declaration may not have an initializer.", map[bool]string{true: "of", false: "in"}[isOf])
 				}
 			}
 			p.next()
@@ -901,11 +1000,11 @@ func (p *Parser) parseFor() Stmt {
 		}
 		for _, d := range decl.Decls {
 			if d.Init == nil {
-				if kind == "const" {
-					p.errorf(d.Start, "Missing initializer in const declaration")
-				}
 				if _, ok := d.Target.(*Identifier); !ok {
 					p.errorf(d.Start, "Missing initializer in destructuring declaration")
+				}
+				if kind == "const" {
+					p.errorf(d.Start, "Missing initializer in const declaration")
 				}
 			}
 		}
@@ -926,7 +1025,7 @@ func (p *Parser) parseFor() Stmt {
 		}
 		if isOf && !isAwait && startTok.Type == TName && startTok.Kw == KwAsync && !startTok.Escaped {
 			if id, ok := x.(*Identifier); ok && id.Name == "async" && !p.parens[x] {
-				p.errorf(startTok.Pos, "The left-hand side of a for-of loop may not be 'async'")
+				p.errorf(startTok.Pos, "The left-hand side of a for-of loop may not be 'async'.")
 			}
 		}
 		target := p.toAssignTarget(x, true)
@@ -1153,11 +1252,14 @@ func (p *Parser) parseFunctionRest(start int, name *Identifier, kind FuncKind, a
 	switch kind {
 	case FuncGetter:
 		if len(f.Params) != 0 || f.Rest != nil {
-			p.errorf(start, "Getter must not have any formal parameters")
+			p.errorf(start, "Getter must not have any formal parameters.")
 		}
 	case FuncSetter:
 		if len(f.Params) != 1 || f.Rest != nil {
-			p.errorf(start, "Setter must have exactly one formal parameter")
+			if f.Rest != nil && len(f.Params) == 0 {
+				p.errorf(start, "Setter function argument must not be a rest parameter")
+			}
+			p.errorf(start, "Setter must have exactly one formal parameter.")
 		}
 	}
 	p.parseFunctionBodyInto(f)
@@ -1404,13 +1506,13 @@ func (p *Parser) parsePropertyKey() (Expr, bool) {
 		return p.newIdent(t.Pos, t.End, t.Value), false
 	case TString:
 		if t.Octal && p.strict {
-			p.errorf(t.Pos, "Octal escape sequences are not allowed in strict mode")
+			p.errorf(t.Pos, "%s", p.octalEscapeMsg(t.Pos))
 		}
 		p.next()
 		return &StringLiteral{Span: Span{t.Pos, t.End}, Value: t.Value}, false
 	case TNumber:
 		if t.Octal && p.strict {
-			p.errorf(t.Pos, "Octal literals are not allowed in strict mode")
+			p.errorf(t.Pos, "%s", p.octalLiteralMsg(t))
 		}
 		p.next()
 		return &NumberLiteral{Span: Span{t.Pos, t.End}, Value: t.Num}, false
@@ -1544,13 +1646,13 @@ func (p *Parser) parseAssign(ref *coverRef) Expr {
 	}
 	arrowParamsCheck := func(async bool) {
 		if innerA >= 0 {
-			p.errorf(innerA, "Illegal await-expression in formal parameters of arrow function")
+			p.errorf(innerA, "Illegal await-expression in formal parameters of async function")
 		}
 		if innerY >= 0 {
 			p.errorf(innerY, "Yield expression not allowed in formal parameter")
 		}
 		if async && innerAI > 0 {
-			p.errorf(innerAI-1, "'await' is not a valid identifier in async arrow parameters")
+			p.errorf(innerAI-1, "'await' is not a valid identifier name in an async function")
 		}
 	}
 	if cp, ok := left.(*coverParams); ok {
@@ -1600,9 +1702,10 @@ func (p *Parser) parseAssign(ref *coverRef) Expr {
 		} else {
 			target = p.toAssignTarget(left, false)
 		}
+		opPos := p.tok.Pos
 		p.next()
 		val := p.parseAssign(nil)
-		return &AssignExpr{Span: p.span(start), Op: op, Target: target, Value: val}
+		return &AssignExpr{Span: p.span(start), Op: op, Target: target, Value: val, OpPos: opPos}
 	}
 	if ownRef && ref.initPos >= 0 {
 		p.errorf(ref.initPos, "Invalid shorthand property initializer")
@@ -1782,6 +1885,7 @@ func (p *Parser) parseBinary(minPrec int, ref *coverRef) Expr {
 				}
 			}
 		}
+		opPos := p.tok.Pos
 		p.next()
 		var right Expr
 		if op == "**" {
@@ -1807,7 +1911,7 @@ func (p *Parser) parseBinary(minPrec int, ref *coverRef) Expr {
 			}
 			left = &LogicalExpr{Span: p.span(start), Op: op, L: left, R: right}
 		default:
-			left = &BinaryExpr{Span: p.span(start), Op: op, L: left, R: right}
+			left = &BinaryExpr{Span: p.span(start), Op: op, L: left, R: right, OpPos: opPos}
 		}
 	}
 	return left
@@ -1835,7 +1939,7 @@ func (p *Parser) parseUnary(ref *coverRef) Expr {
 			x := p.parseUnary(nil)
 			target := p.toSimpleTarget(x)
 			_ = target
-			return &UpdateExpr{Span: p.span(start), Op: t.P.String(), Prefix: true, X: x}
+			return &UpdateExpr{Span: p.span(start), Op: t.P.String(), Prefix: true, X: x, OpPos: p.prevPos}
 		}
 	} else if t.Type == TName && !t.Escaped {
 		switch t.Kw {
@@ -1886,30 +1990,48 @@ func (p *Parser) parsePostfix(ref *coverRef) Expr {
 			return x
 		}
 		p.toSimpleTarget(x)
-		op := p.tok.P.String()
+		op, opPos := p.tok.P.String(), p.tok.Pos
 		p.next()
-		return &UpdateExpr{Span: p.span(start), Op: op, Prefix: false, X: x}
+		return &UpdateExpr{Span: p.span(start), Op: op, Prefix: false, X: x, OpPos: opPos}
 	}
 	return x
 }
 
 func (p *Parser) parseArgs() []Expr {
+	args, _ := p.parseArgsCover(false)
+	return args
+}
+
+// parseArgsCover parses call arguments. With cover (the arguments of a
+// call to `async`, which may turn out to be async arrow parameters), a
+// CoverInitializedName such as {a = 1} is not an error here: its
+// position is returned (-1: none) for the caller to report unless `=>`
+// follows.
+func (p *Parser) parseArgsCover(cover bool) ([]Expr, int) {
 	p.expectP(PLParen)
 	saveNoIn := p.noIn
 	p.noIn = false
 	var args []Expr
+	initPos := -1
 	for !p.isP(PRParen) {
+		var ref *coverRef
+		if cover {
+			ref = &coverRef{initPos: -1}
+		}
 		if p.isP(PEllipsis) {
 			s := p.tok.Pos
 			p.next()
-			x := p.parseAssign(nil)
+			x := p.parseAssign(ref)
 			sp := &SpreadElement{Span: p.span(s), X: x}
 			args = append(args, sp)
 			if p.isP(PComma) && p.peek().Type == TPunct && p.peek().P == PRParen {
 				p.trailingSpread[sp] = true
 			}
 		} else {
-			args = append(args, p.parseAssign(nil))
+			args = append(args, p.parseAssign(ref))
+		}
+		if ref != nil && ref.initPos >= 0 && (initPos < 0 || ref.initPos < initPos) {
+			initPos = ref.initPos
 		}
 		if !p.isP(PRParen) {
 			p.expectP(PComma)
@@ -1917,7 +2039,7 @@ func (p *Parser) parseArgs() []Expr {
 	}
 	p.noIn = saveNoIn
 	p.next()
-	return args
+	return args, initPos
 }
 
 func (p *Parser) parseLHS(ref *coverRef) Expr {
@@ -1940,32 +2062,41 @@ func (p *Parser) parseLHS(ref *coverRef) Expr {
 
 func (p *Parser) parseCallTail(start int, x Expr, noCall bool) Expr {
 	inChain := false
+	// cont is set after the first call or "?.": from there on the
+	// position of a ".name" access is that of the "." (PropPos)
+	cont := false
 	for {
 		t := p.tok
 		if t.Type == TPunct {
 			switch t.P {
 			case PDot:
 				p.next()
-				x = p.parseMemberName(start, x, false)
+				pos := p.tok.Pos
+				if cont {
+					pos = t.Pos
+				}
+				x = p.parseMemberName(start, x, false, pos)
 				continue
 			case POptChain:
 				if noCall {
 					p.errorf(t.Pos, "Invalid optional chain from new expression")
 				}
 				p.next()
-				inChain = true
+				inChain, cont = true, true
 				if p.isP(PLParen) {
+					pos := p.tok.Pos
 					args := p.parseArgs()
-					x = &CallExpr{Span: p.span(start), Callee: x, Args: args, Optional: true}
+					x = &CallExpr{Span: p.span(start), Callee: x, Args: args, Optional: true, CallPos: pos}
 				} else if p.isP(PLBrack) {
+					pos := p.tok.Pos
 					p.next()
 					prop := p.parseExpressionIn()
 					p.expectP(PRBrack)
-					x = &MemberExpr{Span: p.span(start), Object: x, Property: prop, Computed: true, Optional: true}
+					x = &MemberExpr{Span: p.span(start), Object: x, Property: prop, Computed: true, Optional: true, PropPos: pos}
 				} else if p.tok.Type == TTemplate {
 					p.errorf(p.tok.Pos, "Invalid tagged template on optional chain")
 				} else {
-					x = p.parseMemberName(start, x, true)
+					x = p.parseMemberName(start, x, true, t.Pos)
 				}
 				continue
 			case PLBrack:
@@ -1973,18 +2104,30 @@ func (p *Parser) parseCallTail(start int, x Expr, noCall bool) Expr {
 				prop := p.parseExpressionIn()
 				p.expectP(PRBrack)
 				m := p.members.alloc()
-				*m = MemberExpr{Span: p.span(start), Object: x, Property: prop, Computed: true}
+				*m = MemberExpr{Span: p.span(start), Object: x, Property: prop, Computed: true, PropPos: t.Pos}
 				x = m
 				continue
 			case PLParen:
 				if noCall {
 					break
 				}
-				args := p.parseArgs()
+				cont = true
+				callPos := p.callPos()
+				var args []Expr
+				if id, ok := x.(*Identifier); ok && id.Name == "async" && id.Start == start && !p.parens[x] {
+					// maybe an async arrow head: async ({a = 1}) => a
+					var initPos int
+					args, initPos = p.parseArgsCover(true)
+					if initPos >= 0 && (!p.isP(PArrow) || p.tok.NewlineBefore) {
+						p.errorf(initPos, "Invalid shorthand property initializer")
+					}
+				} else {
+					args = p.parseArgs()
+				}
 				if p.trailingSpreadArgs(args) {
 					// nothing
 				}
-				x = &CallExpr{Span: p.span(start), Callee: x, Args: args}
+				x = &CallExpr{Span: p.span(start), Callee: x, Args: args, CallPos: callPos}
 				continue
 			}
 		} else if t.Type == TTemplate {
@@ -2005,20 +2148,20 @@ func (p *Parser) parseCallTail(start int, x Expr, noCall bool) Expr {
 
 func (p *Parser) trailingSpreadArgs(args []Expr) bool { return false }
 
-func (p *Parser) parseMemberName(start int, obj Expr, optional bool) Expr {
+func (p *Parser) parseMemberName(start int, obj Expr, optional bool, pos int) Expr {
 	t := p.tok
 	if t.Type == TPrivateName {
 		p.next()
 		pn := &PrivateName{Span: Span{t.Pos, t.End}, Name: t.Value}
 		p.usePrivate(pn)
-		return &MemberExpr{Span: p.span(start), Object: obj, Property: pn, Optional: optional}
+		return &MemberExpr{Span: p.span(start), Object: obj, Property: pn, Optional: optional, PropPos: pos}
 	}
 	if t.Type != TName {
 		p.unexpected()
 	}
 	p.next()
 	m := p.members.alloc()
-	*m = MemberExpr{Span: p.span(start), Object: obj, Property: p.newIdent(t.Pos, t.End, t.Value), Optional: optional}
+	*m = MemberExpr{Span: p.span(start), Object: obj, Property: p.newIdent(t.Pos, t.End, t.Value), Optional: optional, PropPos: pos}
 	return m
 }
 
@@ -2053,9 +2196,6 @@ func (p *Parser) parseNew() Expr {
 		}
 	}
 	callee = p.parseCallTail(cs, callee, true)
-	if _, ok := callee.(*OptionalChain); ok {
-		p.errorf(start, "Invalid optional chain from new expression")
-	}
 	var args []Expr
 	if p.isP(PLParen) {
 		args = p.parseArgs()
@@ -2083,15 +2223,16 @@ func (p *Parser) parseSuper() Expr {
 			p.unexpected()
 		}
 		p.next()
-		return &SuperMember{Span: p.span(start), Property: p.newIdent(t.Pos, t.End, t.Value)}
+		return &SuperMember{Span: p.span(start), Property: p.newIdent(t.Pos, t.End, t.Value), PropPos: t.Pos}
 	case p.isP(PLBrack):
 		if !p.fn.superProp {
 			p.errorf(start, "'super' keyword unexpected here")
 		}
+		brack := p.tok.Pos
 		p.next()
 		prop := p.parseExpressionIn()
 		p.expectP(PRBrack)
-		return &SuperMember{Span: p.span(start), Property: prop, Computed: true}
+		return &SuperMember{Span: p.span(start), Property: prop, Computed: true, PropPos: brack}
 	}
 	p.errorf(start, "'super' keyword unexpected here")
 	return nil
@@ -2133,7 +2274,7 @@ func (p *Parser) parsePrimary(ref *coverRef) Expr {
 		return p.parseIdentRef()
 	case TNumber:
 		if t.Octal && p.strict {
-			p.errorf(t.Pos, "Octal literals are not allowed in strict mode")
+			p.errorf(t.Pos, "%s", p.octalLiteralMsg(t))
 		}
 		p.next()
 		return &NumberLiteral{Span: p.span(start), Value: t.Num}
@@ -2142,7 +2283,7 @@ func (p *Parser) parsePrimary(ref *coverRef) Expr {
 		return &BigIntLiteral{Span: p.span(start), Digits: t.Value}
 	case TString:
 		if t.Octal && p.strict {
-			p.errorf(t.Pos, "Octal escape sequences are not allowed in strict mode")
+			p.errorf(t.Pos, "%s", p.octalEscapeMsg(t.Pos))
 		}
 		p.next()
 		return &StringLiteral{Span: p.span(start), Value: t.Value}
@@ -2163,7 +2304,7 @@ func (p *Parser) parsePrimary(ref *coverRef) Expr {
 			p.tok = rt
 			p.next()
 			if err := validateRegExpFlags(rt.Flags); err != "" {
-				p.errorf(rt.Pos, "Invalid regular expression flags '%s'", rt.Flags)
+				p.errorf(rt.Pos, "Invalid regular expression flags")
 			}
 			return &RegExpLiteral{Span: p.span(start), Pattern: rt.Value, Flags: rt.Flags}
 		}
@@ -2195,7 +2336,11 @@ func (p *Parser) parseTemplate(tagged bool) *TemplateLiteral {
 			p.unexpected()
 		}
 		if !t.CookedValid && !tagged {
-			p.errorf(t.Pos, "Invalid escape sequence in template")
+			msg := p.lex.TemplateEscapeError(t.Pos)
+			if msg == "" {
+				msg = "Invalid escape sequence in template"
+			}
+			p.errorf(t.Pos, "%s", msg)
 		}
 		tl.Quasis = append(tl.Quasis, TemplateElement{Cooked: t.Value, CookedValid: t.CookedValid, Raw: t.Raw})
 		if t.TemplateEnd {
@@ -2778,7 +2923,7 @@ func (p *Parser) toBindingElement(x Expr) Pattern {
 
 func (p *Parser) toBindingTarget(x Expr) Pattern {
 	if p.parens[x] {
-		p.errorf(x.Pos(), "Invalid destructuring target")
+		p.errorf(x.Pos(), "Invalid destructuring assignment target")
 	}
 	switch t := x.(type) {
 	case *Identifier:
@@ -2787,7 +2932,7 @@ func (p *Parser) toBindingTarget(x Expr) Pattern {
 	case *ArrayLiteral, *ObjectLiteral:
 		return p.patternToBinding(p.toAssignTarget(x, true))
 	}
-	p.errorf(x.Pos(), "Invalid destructuring target")
+	p.errorf(x.Pos(), "Invalid destructuring assignment target")
 	return nil
 }
 
@@ -2836,7 +2981,7 @@ func (p *Parser) patternToBinding(pat Pattern) Pattern {
 		}
 		return t
 	}
-	p.errorf(pat.Pos(), "Invalid destructuring target")
+	p.errorf(pat.Pos(), "Invalid destructuring assignment target")
 	return nil
 }
 
@@ -2858,7 +3003,7 @@ func (p *Parser) parseImportExpr() Expr {
 		return &ImportMeta{Span: p.span(start)}
 	}
 	if !p.isP(PLParen) {
-		p.errorf(start, "Cannot use import outside a module")
+		p.errorf(start, "Cannot use import statement outside a module")
 	}
 	p.next()
 	saveNoIn := p.noIn

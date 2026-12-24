@@ -182,7 +182,7 @@ func (rt *Runtime) thisGenerator(this Value, method string) (*generator, error) 
 			return g, nil
 		}
 	}
-	return nil, rt.typeError("%s method called on incompatible receiver %s", method, rt.describeValue(this))
+	return nil, rt.badThis(method, this)
 }
 
 func (rt *Runtime) generatorResume(this Value, v Value, mode int, method string) (Value, error) {
@@ -230,7 +230,11 @@ func (rt *Runtime) generatorStep(g *generator) (Value, bool, error) {
 	case genCompleted:
 		return Undefined, true, nil
 	}
+	// the frame of Generator.prototype.next, which this stands for
+	nn := len(rt.natives)
+	rt.natives = append(rt.natives, nativeRec{fn: rt.genNext, this: Value{kind: KindObject, ref: g.obj}, depth: int32(len(rt.vm.frames))})
 	res, err := g.resume(rt, Undefined, resumeNext)
+	rt.truncateNatives(nn)
 	if err != nil {
 		return Undefined, true, err
 	}
@@ -248,13 +252,13 @@ func (rt *Runtime) initGenerators() {
 	gp := rt.generatorProto
 	gp.proto = rt.iteratorProto
 	rt.genNext = rt.defineMethod(gp, "next", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		return rt.generatorResume(this, arg(args, 0), resumeNext, "Generator.prototype.next")
+		return rt.generatorResume(this, arg(args, 0), resumeNext, "[Generator].prototype.next")
 	})
 	rt.defineMethod(gp, "return", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		return rt.generatorResume(this, arg(args, 0), resumeReturn, "Generator.prototype.return")
+		return rt.generatorResume(this, arg(args, 0), resumeReturn, "[Generator].prototype.return")
 	})
 	rt.defineMethod(gp, "throw", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		return rt.generatorResume(this, arg(args, 0), resumeThrow, "Generator.prototype.throw")
+		return rt.generatorResume(this, arg(args, 0), resumeThrow, "[Generator].prototype.throw")
 	})
 	gp.setOwn(SymKey(SymToStringTag), strVal(newFlatString("Generator")), pConfigurable)
 
@@ -377,7 +381,14 @@ func (rt *Runtime) agEnqueue(this Value, mode int, v Value) (Value, error) {
 		g, _ = this.obj().internal.(*generator)
 	}
 	if g == nil {
-		rt.capReject(cap, rt.newErrorObject(TypeError, "AsyncGenerator method called on incompatible receiver").Value())
+		name := "next"
+		switch mode {
+		case resumeReturn:
+			name = "return"
+		case resumeThrow:
+			name = "throw"
+		}
+		rt.capReject(cap, rt.newErrorObject(TypeError, "Method [AsyncGenerator].prototype."+name+" called on incompatible receiver "+rt.v8Str(this)).Value())
 		return cap.promise, nil
 	}
 	g.queue = append(g.queue, agRequest{mode: mode, v: v, cap: cap})
