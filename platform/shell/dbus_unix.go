@@ -1260,6 +1260,9 @@ func (b *busConn) call(dest string, path objectPath, iface, member, sig string, 
 		if r.replySerial != m.serial || (r.typ != msgMethodReturn && r.typ != msgError) {
 			continue
 		}
+		if (dest == "org.freedesktop.DBus" || strings.HasPrefix(dest, ":")) && r.sender != dest {
+			continue
+		}
 		if r.typ == msgError {
 			e := &busError{name: truncate(r.errName, maxErrText)}
 			if a, err := r.args(); err == nil && len(a) > 0 {
@@ -1274,15 +1277,17 @@ func (b *busConn) call(dest string, path objectPath, iface, member, sig string, 
 	return nil, errors.New("dbus: no reply")
 }
 
-// nextSignal reads messages until a signal for path/iface/member arrives.
-func (b *busConn) nextSignal(path objectPath, iface, member string) (*message, error) {
+// nextSignal reads messages until a signal for path/iface/member arrives
+// from sender (when non-empty).
+func (b *busConn) nextSignal(path objectPath, iface, member, sender string) (*message, error) {
 	for i := 0; i < maxSkipped; i++ {
 		r, err := b.r.readMessage()
 		b.r.closeFDs()
 		if err != nil {
 			return nil, err
 		}
-		if r.typ == msgSignal && r.path == path && r.iface == iface && r.member == member {
+		if r.typ == msgSignal && r.path == path && r.iface == iface && r.member == member &&
+			(sender == "" || r.sender == sender) {
 			return r, nil
 		}
 	}

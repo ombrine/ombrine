@@ -20,6 +20,7 @@ const (
 	appearance  = "org.freedesktop.appearance"
 	schemeKey   = "color-scheme"
 	coalesceFor = 100 * time.Millisecond
+	rereadFor   = 2 * time.Second // bound of a re-read after lost signals
 )
 
 // ColorSchemeWatcher follows the portal's color-scheme. It implements
@@ -79,17 +80,24 @@ func WatchSessionBus(ctx context.Context) (*ColorSchemeWatcher, error) {
 // back to the deprecated Read, whose reply wraps the value in a second
 // variant.
 func readScheme(ctx context.Context, conn *dbus.Conn) ptypes.ColorScheme {
+	cs, _ := readSchemeOK(ctx, conn)
+	return cs
+}
+
+// readSchemeOK is readScheme; ok is false when the portal did not answer
+// (cs is then ColorSchemeNoPreference).
+func readSchemeOK(ctx context.Context, conn *dbus.Conn) (cs ptypes.ColorScheme, ok bool) {
 	r, err := conn.Call(ctx, portalDest, portalPath, settingsIf, "ReadOne", "ss", appearance, schemeKey)
 	if err != nil {
 		r, err = conn.Call(ctx, portalDest, portalPath, settingsIf, "Read", "ss", appearance, schemeKey)
 		if err != nil {
-			return ptypes.ColorSchemeNoPreference
+			return ptypes.ColorSchemeNoPreference, false
 		}
 	}
 	if r.Signature != "v" || len(r.Body) != 1 {
-		return ptypes.ColorSchemeNoPreference
+		return ptypes.ColorSchemeNoPreference, true
 	}
-	return schemeFromValue(r.Body[0])
+	return schemeFromValue(r.Body[0]), true
 }
 
 // schemeFromValue converts the setting value (a uint32, possibly wrapped
@@ -117,6 +125,7 @@ func (w *ColorSchemeWatcher) loop(sub *dbus.Subscription) {
 	defer sub.Close()
 	var timer <-chan time.Time
 	pending, have := ptypes.ColorSchemeNoPreference, false
+	dropped := 0
 	for {
 		select {
 		case <-w.stop:
@@ -136,11 +145,41 @@ func (w *ColorSchemeWatcher) loop(sub *dbus.Subscription) {
 			}
 		case <-timer:
 			timer = nil
+			// A flood can overflow the subscription's queue, which drops
+			// the newest signals: the last one received is then not the
+			// current value. Read it again.
+			if d := sub.Dropped(); d != dropped {
+				dropped = d
+				if cs, ok := w.reread(); ok {
+					pending, have = cs, true
+				}
+			}
 			if have {
 				w.set(pending)
 				have = false
 			}
 		}
+	}
+}
+
+// reread reads the current scheme (bounded, and cut short by Close); ok
+// is false if the portal did not answer or Close was called.
+func (w *ColorSchemeWatcher) reread() (ptypes.ColorScheme, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), rereadFor)
+	defer cancel()
+	go func() {
+		select {
+		case <-w.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	cs, ok := readSchemeOK(ctx, w.conn)
+	select {
+	case <-w.stop:
+		return cs, false
+	default:
+		return cs, ok
 	}
 }
 

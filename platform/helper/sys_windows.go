@@ -10,6 +10,7 @@ package helper
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -292,16 +293,14 @@ func helperToken(spec tokenSpec) (syscall.Token, string, error) {
 			restrict = append(restrict, syscall.SIDAndAttributes{Sid: logon})
 		}
 	}
-	var denyP, restrictP uintptr
-	if len(deny) > 0 {
-		denyP = uintptr(unsafe.Pointer(&deny[0]))
-	}
-	if len(restrict) > 0 {
-		restrictP = uintptr(unsafe.Pointer(&restrict[0]))
-	}
+	// The arrays' addresses are converted in the call expression (nil when
+	// empty), so that LazyProc.Call's uintptrescapes keeps them on the
+	// heap and alive for the call.
 	var rt syscall.Token
-	r, _, e := procCreateRestrictedToken.Call(uintptr(self), disableMaxPrivilege, uintptr(len(deny)), denyP,
-		0, 0, uintptr(len(restrict)), restrictP, uintptr(unsafe.Pointer(&rt)))
+	r, _, e := procCreateRestrictedToken.Call(uintptr(self), disableMaxPrivilege,
+		uintptr(len(deny)), uintptr(unsafe.Pointer(unsafe.SliceData(deny))),
+		0, 0, uintptr(len(restrict)), uintptr(unsafe.Pointer(unsafe.SliceData(restrict))),
+		uintptr(unsafe.Pointer(&rt)))
 	if err := boolErr(r, e); err != nil {
 		return 0, "", fmt.Errorf("CreateRestrictedToken: %w", err)
 	}
@@ -388,18 +387,22 @@ func newACL(sids []*syscall.SID, masks []uint32) ([]uint64, error) {
 		n += 8 + int(syscall.GetLengthSid(s))
 	}
 	acl := make([]uint64, (n+7)/8)
-	pacl := uintptr(unsafe.Pointer(&acl[0]))
-	r, _, e := procInitializeAcl.Call(pacl, uintptr(len(acl)*8), aclRevision)
+	r, _, e := procInitializeAcl.Call(uintptr(unsafe.Pointer(&acl[0])), uintptr(len(acl)*8), aclRevision)
 	if err := boolErr(r, e); err != nil {
 		return nil, err
 	}
 	for i, s := range sids {
-		r, _, e := procAddAccessAllowedAce.Call(pacl, aclRevision, uintptr(masks[i]), uintptr(unsafe.Pointer(s)))
+		r, _, e := procAddAccessAllowedAce.Call(uintptr(unsafe.Pointer(&acl[0])), aclRevision, uintptr(masks[i]), uintptr(unsafe.Pointer(s)))
 		if err := boolErr(r, e); err != nil {
 			return nil, err
 		}
 	}
 	return acl, nil
+}
+
+// tokenDefaultDACL is TOKEN_DEFAULT_DACL.
+type tokenDefaultDACL struct {
+	dacl unsafe.Pointer // *ACL
 }
 
 // setDefaultDacl gives the token a default DACL granting GENERIC_ALL to
@@ -413,8 +416,12 @@ func setDefaultDacl(t syscall.Token, sids []*syscall.SID) error {
 	if err != nil {
 		return err
 	}
-	td := struct{ dacl uintptr }{uintptr(unsafe.Pointer(&acl[0]))}
-	r, _, e := procSetTokenInformation.Call(uintptr(t), tokenDefaultDacl, uintptr(unsafe.Pointer(&td)), unsafe.Sizeof(td))
+	// TOKEN_DEFAULT_DACL holds a typed pointer, so that the GC sees (and
+	// keeps alive) the ACL it refers to; td itself is kept alive by the
+	// call's uintptrescapes.
+	td := &tokenDefaultDACL{dacl: unsafe.Pointer(&acl[0])}
+	r, _, e := procSetTokenInformation.Call(uintptr(t), tokenDefaultDacl, uintptr(unsafe.Pointer(td)), unsafe.Sizeof(*td))
+	runtime.KeepAlive(acl)
 	return boolErr(r, e)
 }
 
@@ -439,19 +446,21 @@ func setTokenObjectSecurity(t syscall.Token, owners, helper []*syscall.SID) erro
 	}
 	low := mustSid(sidLowIL)
 	n := 8 + 8 + int(syscall.GetLengthSid(low))
+	// The SACL's address is converted in each call expression: a saved
+	// integer would go stale if the (possibly stack-allocated) buffer
+	// moved with stack growth between the calls.
 	sacl := make([]uint64, (n+7)/8)
-	psacl := uintptr(unsafe.Pointer(&sacl[0]))
-	r, _, e := procInitializeAcl.Call(psacl, uintptr(len(sacl)*8), aclRevision)
+	r, _, e := procInitializeAcl.Call(uintptr(unsafe.Pointer(&sacl[0])), uintptr(len(sacl)*8), aclRevision)
 	if err := boolErr(r, e); err != nil {
 		return err
 	}
-	r, _, e = procAddMandatoryAce.Call(psacl, aclRevision, 0, 1 /* NO_WRITE_UP */, uintptr(unsafe.Pointer(low)))
+	r, _, e = procAddMandatoryAce.Call(uintptr(unsafe.Pointer(&sacl[0])), aclRevision, 0, 1 /* NO_WRITE_UP */, uintptr(unsafe.Pointer(low)))
 	if err := boolErr(r, e); err != nil {
 		return fmt.Errorf("AddMandatoryAce: %w", err)
 	}
 	const seKernelObject, daclInfo, labelInfo = 6, 0x4, 0x10
 	r, _, _ = procSetSecurityInfo.Call(uintptr(t), seKernelObject, daclInfo|labelInfo, 0, 0,
-		uintptr(unsafe.Pointer(&dacl[0])), psacl)
+		uintptr(unsafe.Pointer(&dacl[0])), uintptr(unsafe.Pointer(&sacl[0])))
 	if r != 0 {
 		return fmt.Errorf("SetSecurityInfo: %w", syscall.Errno(r))
 	}

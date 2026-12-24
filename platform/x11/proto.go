@@ -203,6 +203,10 @@ func (c *conn) enableBigRequests() {
 		return
 	}
 	max := le.Uint32(data[8:])
+	const maxBigReqLen = 16 << 20 // 64 MiB in 32-bit words; prevents 32-bit int overflow in maxRequestBytes
+	if max > maxBigReqLen {
+		max = maxBigReqLen
+	}
 	if max > uint32(c.maxReqLen) {
 		c.wmu.Lock()
 		c.maxReqLen = max

@@ -227,8 +227,9 @@ func TestWaveShaperAndCompressor(t *testing.T) {
 	for _, v := range d[4000:] {
 		peak = math.Max(peak, math.Abs(float64(v)))
 	}
-	if r := CompressorReduction(c); !(r < -10 && r > -40) {
-		t.Errorf("reduction %v dB", r)
+	// Chromium 156 reports -6.2872443199157715 dB for this graph.
+	if r := CompressorReduction(c); math.Abs(r-(-6.2872443199157715)) > 1e-3 {
+		t.Errorf("reduction %v dB, Chromium -6.2872443", r)
 	}
 	if !(peak > 0.1 && peak < 1.5) {
 		t.Errorf("compressed peak %v", peak)

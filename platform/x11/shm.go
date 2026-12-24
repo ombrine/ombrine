@@ -130,10 +130,11 @@ func (w *Window) shmPresent(img *image.RGBA, r image.Rectangle) (handled bool, e
 		return false, nil
 	}
 	stride := w.pf.stride(r.Dx())
-	need := stride * r.Dy()
-	if need > maxShmBytes {
+	need64 := int64(stride) * int64(r.Dy())
+	if need64 <= 0 || need64 > maxShmBytes {
 		return false, nil
 	}
+	need := int(need64)
 	seg := &s.segs[s.next]
 	if seg.put != nil {
 		e := checkedResult(w.c.wait(seg.put))
@@ -149,10 +150,11 @@ func (w *Window) shmPresent(img *image.RGBA, r image.Rectangle) (handled bool, e
 		}
 	}
 	w.mu.Lock()
-	full := w.pf.stride(w.w) * w.h
+	full64 := int64(w.pf.stride(w.w)) * int64(w.h)
 	w.mu.Unlock()
-	if full > maxShmBytes {
-		full = need
+	full := need
+	if full64 > 0 && full64 <= maxShmBytes {
+		full = int(full64)
 	}
 	if len(seg.data) < need || len(seg.data) > 2*max(need, full)+2*shmAllocQuantum {
 		w.shmFree(seg, true)
@@ -169,7 +171,7 @@ func (w *Window) shmPresent(img *image.RGBA, r image.Rectangle) (handled bool, e
 		return false, nil
 	}
 	put := newReq(s.major, shmPutImage, 36).u32(w.id).u32(w.gc).
-		u16(uint16(r.Dx())).u16(uint16(r.Dy())). // total size of the image in the segment
+		u16(uint16(r.Dx())).u16(uint16(r.Dy())).               // total size of the image in the segment
 		u16(0).u16(0).u16(uint16(r.Dx())).u16(uint16(r.Dy())). // source rectangle
 		i16(int16(r.Min.X)).i16(int16(r.Min.Y)).
 		u8(w.depth).u8(2 /* ZPixmap */).u8(0 /* no ShmCompletion */).u8(0).

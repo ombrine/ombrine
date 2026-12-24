@@ -249,10 +249,33 @@ Chromium interop (rtc/ice chromium_test.go, BROWSERGO_CHROMIUM=<binary>) passes 
 with and without mDNS on both sides, and with our side relay-only over turnd UDP, TCP and TLS.
 
 For LEAD (rtc/pc, netreal.go):
-- ProxiedOnly (D4: proxy configured, DirectUDPWithProxy off): rtc/ice then opens no UDP socket and
-  gathers only TURN over TCP/TLS, but systemNet.DialTCP/DialTLS still connect directly. They must
-  tunnel through the configured proxy (HTTP CONNECT / SOCKS, like Chromium's TURN-over-proxy) in
-  that mode, else WebRTC goes direct over TCP despite the proxy.
+- DONE (vcgate, 2026-12-24, re-audit MR-1): ProxiedOnly no longer connects directly over TCP.
+  systemNet (rtc/pc/netreal.go) dials every stream through netload.DialContext (the profile's DNS
+  policy; Resolve uses netload.LookupNetIP too) and, when the environment's HTTPS proxy applies to
+  the TURN server (as engine's proxied() asks for the page), opens an HTTP CONNECT tunnel through
+  it (http or https proxy, Basic auth from the proxy URL), TLS for TURN/TLS on top. It never falls
+  back to a direct connection: a refused CONNECT, an unsupported scheme (SOCKS) or a proxy lookup
+  error fails the dial, and rtc/ice marks ProxiedOnly dials rtc.WithProxyRequired so they fail
+  (pc.ErrProxyRequired) when no proxy applies (NO_PROXY). Only the route lookup (netroute.go, a
+  UDP connect that sends nothing) uses the net package directly. Tests: TestTURNThroughProxy,
+  TestTURNProxyFailsClosed, TestTURNDirectWithoutProxy, TestProxiedOnlyTURNThroughProxy (real
+  sockets: turnd TCP through a recording CONNECT proxy, no direct dial, no UDP socket, ICE up over
+  the relay), TestRelayProxiedOnly (dials marked), TestRTCNoDirectDial, and netload's
+  TestNoResolverBypass (netreal.go no longer allowed; net.DialTCP/UDP/IP/Unix added).
+- DONE (vcgate, 2026-12-24): relayed calls. Two bugs, neither in DTLS nor in TURN framing:
+  - ICE answered checks on pairs it refuses to form (a loopback relay reaching a LAN host base). The
+    controlling side took the success as a valid pair and nominated it, the controlled side dropped
+    the nomination, each selected a different pair, and DTLS never got through. rtc/ice now drops
+    such checks unanswered (TestNoAnswerOutOfScope). This one only hit tests that put the relay on
+    127.0.0.1 next to a peer with LAN host candidates (TestProxiedOnlyTURNThroughProxy now requires
+    the data channel to open).
+  - After a rolled-back local offer (perfect-negotiation glare), our answer carried none of the
+    candidates already gathered and nothing was trickled again, so a remote that had ignored our
+    offer's trickle never learned our address. Without a relay it learns it as peer-reflexive from our
+    checks; over a TURN relay its server needs a permission first, so ICE failed whenever Chromium
+    offered. rtc/pc now puts gathered candidates into every later local description and, after a
+    rollback, trickles them again once setLocalDescription resolves, as Chromium re-gathers
+    (TestRelayAnswerAfterRollback).
 - Process singletons for Env.MDNS: `mdns.Open(SystemNet(), mdns.LimitsFrom(limits))` once per
   process (sockets open lazily, only while names are registered or lookups pending); Close at exit.
   rtc/ice charges rtc.ResMDNSNames on the per-PC Budget and releases names on Close.

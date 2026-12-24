@@ -39,7 +39,15 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 	var lastPTS time.Duration
 	for {
 		p.mu.Lock()
-		for !p.closed && p.err == nil && (p.suspend || v.seekGen == p.seekGen && (len(v.queue) >= p.cfg.VideoQueue || v.eos)) {
+		for !p.closed && p.err == nil {
+			qMax := p.cfg.VideoQueue
+			if v.curLayer != 0 && qMax > 5 {
+				qMax = 5
+			}
+			needSwitch := v.dec != nil && v.wantLayer != v.curLayer
+			if !p.suspend && (v.seekGen != p.seekGen || needSwitch || (len(v.queue) < qMax && !v.eos)) {
+				break
+			}
 			p.waitLocked()
 		}
 		if p.closed || p.err != nil {
@@ -48,7 +56,55 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 		}
 		gen, target, seq := p.seekGen, p.target, p.dataSeq
 		reseek := v.seekGen != gen
+		if !reseek && v.prerollTarget > target {
+			target = v.prerollTarget
+		}
+		wantLayer := v.wantLayer
+		switchLayer := !reseek && v.dec != nil && wantLayer != v.curLayer
+		var curPos time.Duration
+		if switchLayer {
+			// (only here: the clock may query the audio output)
+			curPos = p.clockLocked(p.cfg.Now())
+		}
 		p.mu.Unlock()
+		if switchLayer {
+			switched := false
+			if sl, ok := v.dec.(video.SurfaceLayerSetter); ok && sl.SetSurfaceLayer(wantLayer) {
+				switched = true
+			}
+			p.mu.Lock()
+			// A failed switch away from a Surface resets the decoder to
+			// CPU frames (it needs a key frame): restart from one too.
+			restart := switched || v.curLayer != 0
+			if !switched {
+				// Decoder cannot target a Surface (e.g. Go fallback): stay in software mode.
+				v.wantLayer = 0
+				wantLayer = 0
+			}
+			if restart {
+				for _, f := range v.queue {
+					releaseV(f)
+				}
+				v.queue = nil
+				v.eos = false
+				v.ready = false
+				v.showNext = true
+				v.prerollTarget = curPos
+			}
+			v.curLayer = wantLayer
+			if wantLayer != 0 {
+				p.ensureSurfacePacerLocked()
+			} else {
+				v.surfaceActive = false
+			}
+			p.cond.Broadcast()
+			p.wakePacer() // (exits once no layer is wanted)
+			p.mu.Unlock()
+			if restart {
+				v.r.Seek(curPos)
+			}
+			continue
+		}
 		if reseek {
 			if v.dec != nil {
 				for _, f := range v.dec.Flush() {
@@ -63,6 +119,7 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 			v.queue = nil
 			v.eos, v.ready, v.starved = false, false, false
 			v.seekGen = gen
+			v.prerollTarget = target
 			p.mu.Unlock()
 			continue
 		}
@@ -113,11 +170,26 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 						v.dec.Close()
 					}
 					v.dec = video.NewWithOptions(cfg.Codec, video.Options{Threads: p.cfg.DecoderThreads, MaxPixels: p.cfg.MaxPixels,
-						NoPlatform: p.cfg.NoPlatformVideo})
+						NoPlatform: p.cfg.NoPlatformVideo, SurfaceLayer: wantLayer})
 					if v.dec == nil {
 						p.fail(ErrSrcUnsupported, "DECODER_ERROR_NOT_SUPPORTED: no decoder for "+cfg.Codec)
 						return
 					}
+					p.mu.Lock()
+					if wantLayer != 0 {
+						if _, ok := v.dec.(video.SurfaceLayerSetter); ok {
+							v.curLayer = wantLayer
+							p.ensureSurfacePacerLocked()
+						} else {
+							v.curLayer = 0
+						}
+					} else {
+						v.curLayer = 0
+					}
+					if v.curLayer == 0 && p.pacerStarted {
+						p.wakePacer() // (exits once no layer is wanted)
+					}
+					p.mu.Unlock()
 				}
 				if cs, ok := v.dec.(video.ContainerColorSetter); ok {
 					// the container's colour description backs up a
@@ -185,8 +257,11 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 		wasReady := v.ready
 		p.pushLocked(v, conv, target)
 		p.decoded += len(frames)
+		surfAutonomous := p.realClock && v.curLayer != 0 && v.surfaceActive &&
+			p.clockRun && p.seekDone == p.seekGen && p.lastReady >= HaveEnoughData && !p.hasRVFC
+		notify := v.ready != wasReady || (len(conv) > 0 && !surfAutonomous)
 		p.mu.Unlock()
-		if v.ready != wasReady || len(conv) > 0 {
+		if notify {
 			p.notify()
 		}
 	}
@@ -237,6 +312,9 @@ func (p *Player) pushLocked(v *vtrack, frames []*vframe, target time.Duration) {
 		v.queue[i] = vf
 	}
 	p.cond.Broadcast()
+	if v.curLayer != 0 {
+		p.wakePacer()
+	}
 }
 
 // audioWorker decodes audio up to Config.AudioAhead ahead.
@@ -407,38 +485,37 @@ func (p *Player) audioOut(a *atrack) {
 	defer p.wg.Done()
 	defer p.guardWorker("audio output")
 	var outGen uint64
+	var padBuf []float32
+	var padFrames int64     // trailing silence frames written for the current EOS
+	var padLastPlayed int64 // last Position observed while draining EOS
+	var padAtProgress int64 // padFrames when padLastPlayed last advanced
+	var padInit bool
+	resetPad := func() {
+		padFrames = 0
+		padLastPlayed = 0
+		padAtProgress = 0
+		padInit = false
+	}
 	for {
 		p.mu.Lock()
-		needPad := func() bool {
-			return p.clockRun && a.eos && len(a.queue) == 0 && a.out != nil && !a.padded && !a.outFail &&
+		needDrain := func() bool {
+			return p.clockRun && a.eos && len(a.queue) == 0 && a.out != nil && !a.outEnded && !a.outFail &&
 				a.seekGen == p.seekGen && outGen == p.seekGen
 		}
 		for !p.closed && p.err == nil && !(p.clockRun && len(a.queue) > 0 && a.seekGen == p.seekGen && !a.outFail) &&
-			!(a.out != nil && outGen != p.seekGen) && !needPad() {
+			!(a.out != nil && outGen != p.seekGen) && !needDrain() {
 			p.waitLocked()
 		}
 		if p.closed || p.err != nil {
 			p.mu.Unlock()
 			return
 		}
-		if needPad() {
-			// end of stream: a device may hold back a partly filled
-			// period; trailing silence (not counted in written) pushes
-			// the last samples out so the played count reaches the end
-			a.padded = true
-			out, n := a.out, a.outRate/5*a.outCh
-			p.mu.Unlock()
-			if n > 0 {
-				out.Write(make([]float32, n))
-			}
-			continue
-		}
 		if a.out != nil && outGen != p.seekGen {
 			out := a.out
 			outGen = p.seekGen
 			a.segs = nil
-			a.padded = false
 			p.mu.Unlock()
+			resetPad()
 			out.Flush()
 			played, _ := out.Position()
 			p.mu.Lock()
@@ -446,11 +523,84 @@ func (p *Player) audioOut(a *atrack) {
 			p.mu.Unlock()
 			continue
 		}
+		if needDrain() {
+			// End of stream: keep feeding short chunks of trailing silence
+			// (not counted in a.written) until the device's played position
+			// reaches a.written. A single fixed pad is not enough when a
+			// device consumes whole periods larger than the pad or when a
+			// server (PulseAudio/PipeWire) subtracts sink latency from its
+			// read index and stops advancing on underrun.
+			out, rate, ch, written := a.out, a.outRate, a.outCh, a.written
+			p.mu.Unlock()
+			played, _ := out.Position()
+			if !padInit {
+				padInit = true
+				padLastPlayed = played
+				padAtProgress = 0
+			} else if played > padLastPlayed {
+				padLastPlayed = played
+				padAtProgress = padFrames
+			}
+			// Bound against a stalled device clock that accepts silence
+			// without advancing Position (e.g. absurd reported sink
+			// latency): hand over to the wall clock so playback still ends.
+			maxNoProgress := int64(rate) * 2
+			maxTotalPad := int64(rate) * 10
+			stalled := rate > 0 && (padFrames-padAtProgress >= maxNoProgress || padFrames >= maxTotalPad)
+			if played >= written || stalled || rate <= 0 || ch <= 0 {
+				p.mu.Lock()
+				if a.out == out && a.seekGen == p.seekGen && outGen == p.seekGen &&
+					a.eos && len(a.queue) == 0 && !a.outEnded {
+					p.rebaseWallLocked()
+					a.outEnded = true
+				}
+				p.mu.Unlock()
+				resetPad()
+				p.notify()
+				continue
+			}
+			chunkFrames := max(1, rate/50) // 20 ms
+			ns := chunkFrames * ch
+			if cap(padBuf) < ns {
+				padBuf = make([]float32, ns)
+			}
+			pad := padBuf[:ns]
+			clear(pad)
+			t0 := time.Now()
+			if _, err := out.Write(pad); err != nil {
+				p.mu.Lock()
+				if a.out == out {
+					a.out = nil
+					a.outFail = true
+					p.rebaseWallLocked()
+				}
+				p.mu.Unlock()
+				resetPad()
+				out.Close()
+				p.notify()
+				continue
+			}
+			padFrames += int64(chunkFrames)
+			// Pace briefly if an unbounded/non-blocking stream accepted over
+			// 1 s of silence without advancing Position yet.
+			chunkDur := time.Duration(chunkFrames) * time.Second / time.Duration(rate)
+			if time.Since(t0) < chunkDur/4 && padFrames-padAtProgress > int64(rate) {
+				t := time.NewTimer(10 * time.Millisecond)
+				select {
+				case <-t.C:
+				case <-p.done:
+					t.Stop()
+					return
+				}
+			}
+			continue
+		}
 		outGen = p.seekGen
-		a.padded = false
+		resetPad()
 		buf := a.queue[0]
 		a.queue = a.queue[1:]
 		a.queued -= buf.Duration()
+		a.writing = true
 		rate := p.rate
 		gain := float32(p.volume)
 		if p.muted {
@@ -470,6 +620,7 @@ func (p *Player) audioOut(a *atrack) {
 			if err != nil || o == nil {
 				a.out = nil
 				a.outFail = true
+				a.writing = false
 				p.rebaseWallLocked()
 				p.mu.Unlock()
 				continue
@@ -491,6 +642,7 @@ func (p *Player) audioOut(a *atrack) {
 			}
 		}
 		p.mu.Lock()
+		a.writing = false
 		if p.seekGen != outGen {
 			p.mu.Unlock()
 			continue
@@ -510,6 +662,7 @@ func (p *Player) audioOut(a *atrack) {
 			}
 			p.mu.Unlock()
 			out.Close()
+			p.notify()
 		}
 	}
 }

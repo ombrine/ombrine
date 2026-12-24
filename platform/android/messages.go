@@ -132,7 +132,7 @@ func parseTouch(p []byte) (t touch, ok bool) {
 	case actDown, actUp, actMove, actCancel:
 		t.index = 0
 	case actPointerDown, actPointerUp:
-		if t.index < 0 || t.index >= n {
+		if n < 2 || t.index < 0 || t.index >= n {
 			return touch{}, false
 		}
 	default:

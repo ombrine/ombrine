@@ -12,4 +12,6 @@
     <string name="profile_busy">Ombrine はまだ終了処理中です。プロファイルが使用中のため、このセッションは一時的なプライベート セッションで、何も保存されません。</string>
     <string name="retry">再試行</string>
     <string name="continue_temporary">一時セッションで続ける</string>
+    <string name="channel_playback">メディアの再生</string>
+    <string name="playback_title">Ombrine で音声を再生中</string>
 </resources>

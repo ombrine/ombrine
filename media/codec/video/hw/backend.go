@@ -215,6 +215,13 @@ type Decoder interface {
 	Close()
 }
 
+// SurfaceLayerSetter is optionally implemented by a backend Decoder
+// (Android MediaCodec proxy) that supports direct-to-Surface decoding
+// and switching between Surface mode (layerID > 0) and CPU YUV mode (0).
+type SurfaceLayerSetter interface {
+	SetSurfaceLayer(layerID uint32) error
+}
+
 // Backend is a platform codec implementation.
 type Backend interface {
 	// Name is a short identifier ("mediafoundation", "videotoolbox",

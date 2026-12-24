@@ -20,7 +20,7 @@ func h264CheckSupported(sps *h264syntax.SPS, pps *h264syntax.PPS) error {
 		return errUnsupportedf("H.264 bit depth %d/%d", sps.BitDepthLuma, sps.BitDepthChroma)
 	case pps.NumSliceGroups > 1:
 		return errUnsupportedf("H.264 slice groups (FMO)")
-	case sps.PicWidthInMbs > 512 || sps.PicHeightInMapUnits*2 > 512:
+	case sps.PicWidthInMbs > 512 || sps.PicHeightInMapUnits*2 > 512 || sps.PicWidthInMbs*h264FrameHeightMbs(sps) > 0xffff:
 		return errUnsupportedf("H.264 picture %dx%d MBs", sps.PicWidthInMbs, sps.PicHeightInMapUnits)
 	}
 	return nil

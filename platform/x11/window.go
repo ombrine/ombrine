@@ -761,6 +761,7 @@ func (w *Window) handle(ev [32]byte) {
 			return
 		}
 		nw, nh := int(le.Uint16(ev[20:])), int(le.Uint16(ev[22:]))
+		nw, nh = clampWindowDims(nw, nh)
 		w.noteConfigure(i16at(ev[16:]), i16at(ev[18:]), nw, nh, ev[0]&0x80 != 0) // placement.go
 		w.mu.Lock()
 		changed := nw != w.w || nh != w.h

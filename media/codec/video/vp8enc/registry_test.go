@@ -14,11 +14,17 @@ func isVP8Frame(b []byte) bool { return len(b) >= 3 && !(b[0] == 0 && b[1] == 0)
 
 func TestRegistryPrefersHardware(t *testing.T) {
 	cfg := video.EncoderConfig{Width: 64, Height: 48, FPS: 30, StartBitrate: 200000}
+	// The hw registry is process-wide and has no way to remove a backend,
+	// so the fake registered below stays for later runs (-count=N). The
+	// software baseline therefore forbids platform encoders explicitly
+	// instead of relying on none being registered yet.
+	swCfg := cfg
+	swCfg.NoPlatform = true
 	enc, err := video.NewEncoder(media.CodecVP8)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := enc.Configure(cfg); err != nil {
+	if err := enc.Configure(swCfg); err != nil {
 		t.Fatal(err)
 	}
 	d := vp8.New(video.Options{Threads: 1})
@@ -29,6 +35,11 @@ func TestRegistryPrefersHardware(t *testing.T) {
 	}
 	if out, err := d.Decode(media.Sample{Data: ef.Data}); err != nil || len(out) != 1 {
 		t.Fatalf("decode: %v", err)
+	}
+	if ir, ok := enc.(video.ImplementationReporter); ok {
+		if name, isHW := ir.Implementation(); name != BackendName || isHW {
+			t.Fatalf("software baseline used %q (hardware %v), want %s", name, isHW, BackendName)
+		}
 	}
 	enc.Close()
 

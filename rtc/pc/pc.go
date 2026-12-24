@@ -76,7 +76,11 @@ type PeerConnection struct {
 	nextUfrag, nextPwd string // ICE restart credentials, created but not applied
 	restartPending     bool
 	pendingDataMid     string
-	prevMlines         []mline // slots before the pending offer (rollback)
+	prevMlines         []mline        // slots before the pending offer (rollback)
+	gathered           []gatheredCand // local candidates of the current credentials
+	gatheredDone       bool           // ... and gathering completed
+	reemit             bool           // a local offer carrying them was rolled back
+	reemitEvs          []event        // re-emitted candidates, surfaced after setLocalDescription resolves
 	remoteCandidates   int
 	remoteStreams      map[string]*mstream.Stream
 	remoteSCTPPort     int
@@ -246,6 +250,11 @@ func (p *PeerConnection) SetLocalDescription(typ, text string, done func(err err
 		if done != nil {
 			p.env.post(func() { done(errOrNil(err)) })
 		}
+		p.mu.Lock()
+		re := p.reemitEvs
+		p.reemitEvs = nil
+		p.mu.Unlock()
+		p.emit(re)
 		if err == nil {
 			p.syncTransport()
 		}

@@ -49,13 +49,15 @@ final class TextState {
 
     /** Text before the caret, at most n chars of what we know. */
     String before(int n) {
+        if (n <= 0) return "";
         int caret = clamp(selStart - textStart);
-        return text.substring(Math.max(0, caret - n), caret);
+        return text.substring(caret - Math.min(caret, n), caret);
     }
 
     String after(int n) {
+        if (n <= 0) return "";
         int caret = clamp(selEnd - textStart);
-        return text.substring(caret, Math.min(text.length(), caret + n));
+        return text.substring(caret, caret + Math.min(text.length() - caret, n));
     }
 
     String selected() {

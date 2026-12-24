@@ -20,6 +20,7 @@ type countingNet struct {
 	mu        sync.Mutex
 	udp       []netip.AddrPort
 	tcp, tls  []netip.AddrPort
+	required  []bool // rtc.ProxyRequired of each TCP/TLS dial
 	resolved  []string
 	listenErr error
 }
@@ -37,6 +38,7 @@ func (n *countingNet) ListenUDP(l netip.AddrPort) (rtc.PacketConn, error) {
 func (n *countingNet) DialTCP(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
 	n.mu.Lock()
 	n.tcp = append(n.tcp, remote)
+	n.required = append(n.required, rtc.ProxyRequired(ctx))
 	n.mu.Unlock()
 	return n.Net.DialTCP(ctx, local, remote)
 }
@@ -44,6 +46,7 @@ func (n *countingNet) DialTCP(ctx context.Context, local netip.Addr, remote neti
 func (n *countingNet) DialTLS(ctx context.Context, remote netip.AddrPort, name string) (net.Conn, error) {
 	n.mu.Lock()
 	n.tls = append(n.tls, remote)
+	n.required = append(n.required, rtc.ProxyRequired(ctx))
 	n.mu.Unlock()
 	return n.Net.DialTLS(ctx, remote, name)
 }

@@ -774,13 +774,21 @@ func (e *executor) exec(op proto.Op, a []uint32) proto.Status {
 	case proto.OpBindVertexArray:
 		return e.bindVertexArray(a[0])
 	case proto.OpVertexAttribPointer, proto.OpVertexAttribIPointer:
-		if a[0] >= uint32(e.lim.maxAttribs) {
+		if a[0] >= uint32(e.lim.maxAttribs) || c.c.bufGL[btArray] == 0 {
+			return proto.StatusBadValue
+		}
+		isInt := op == proto.OpVertexAttribIPointer
+		stride := a[3]
+		if !isInt {
+			stride = a[4]
+		}
+		if !validAttribFormat(isInt, a[1], a[2]) || i32(stride) < 0 {
 			return proto.StatusBadValue
 		}
 		v := c.c.vao
 		v.buf[a[0]] = c.c.bufGL[btArray]
 		v.setHasBuf(a[0])
-		if op == proto.OpVertexAttribPointer {
+		if !isInt {
 			g.VertexAttribPointer(a[0], i32(a[1]), a[2], a[3] != 0, i32(a[4]), uintptr(a[5]))
 		} else {
 			g.VertexAttribIPointer(a[0], i32(a[1]), a[2], i32(a[3]), uintptr(a[4]))
@@ -948,6 +956,28 @@ func (e *executor) exec(op proto.Op, a []uint32) proto.Status {
 func queryTarget(t uint32) bool {
 	// Never EXT_disjoint_timer_query targets (TIME_ELAPSED, TIMESTAMP).
 	return t == glAnySamplesPassed || t == glAnySamplesPassedCons || t == glTFPrimitivesWritten
+}
+
+// validAttribFormat validates size and type for VertexAttribPointer /
+// VertexAttribIPointer so GLES never rejects the call after hasBuf is set.
+func validAttribFormat(isInt bool, size, typ uint32) bool {
+	if size < 1 || size > 4 {
+		return false
+	}
+	if isInt {
+		switch typ {
+		case 0x1400, 0x1401, 0x1402, 0x1403, 0x1404, 0x1405: // BYTE..UNSIGNED_INT
+			return true
+		}
+		return false
+	}
+	switch typ {
+	case 0x1400, 0x1401, 0x1402, 0x1403, 0x1404, 0x1405, 0x1406, 0x140B: // BYTE..FLOAT, HALF_FLOAT
+		return true
+	case 0x8D9F, 0x8368: // INT_2_10_10_10_REV, UNSIGNED_INT_2_10_10_10_REV
+		return size == 4
+	}
+	return false
 }
 
 // fixedState issues a fixed-function state call unless its arguments equal

@@ -35,11 +35,12 @@ final class Wire {
     static final int G_HELLO = 101, G_BUFFERS = 102, G_FRAME = 103, G_TITLE = 104, G_TEXT_INPUT = 105,
             G_CLIP_SET = 106, G_REQUEST = 107, G_OPEN_URI = 108, G_SHARE = 109, G_NOTIFY = 110,
             G_NOTIFY_DONE = 111, G_FULLSCREEN = 112, G_LOG = 113, G_MOVE_TO_BACK = 114, G_HAPTIC = 115,
-            G_OPEN_FILE = 116;
+            G_OPEN_FILE = 116, G_VIDEO_LAYERS = 117;
 
     // REQUEST kinds
     static final int REQ_CLIPBOARD = 1, REQ_OPEN_FILES = 2, REQ_CREATE = 3, REQ_PROTECT = 4,
-            REQ_UNPROTECT = 5, REQ_DOWNLOAD = 6, REQ_DEFAULT_BROWSER = 7, REQ_OPEN_FILE = 8;
+            REQ_UNPROTECT = 5, REQ_DOWNLOAD = 6, REQ_DEFAULT_BROWSER = 7, REQ_OPEN_FILE = 8,
+            REQ_MEDIA = 9, REQ_MEDIA_STOP = 10, REQ_AUDIO = 11;
 
     // REPLY statuses
     static final int OK = 0, CANCELLED = 1, ERROR = 2, NOT_FOUND = 3;
@@ -65,7 +66,8 @@ final class Wire {
 
         Enc bytes(byte[] v) {
             int max = MAX_PAYLOAD - b.position() - 4;
-            int n = Math.max(0, Math.min(v.length, max));
+            if (max < 0) return this;
+            int n = Math.min(v.length, max);
             // do not cut a UTF-8 sequence (harmless for binary data: the
             // only binary items are small keys and blobs)
             while (n > 0 && n < v.length && (v[n] & 0xc0) == 0x80) n--;

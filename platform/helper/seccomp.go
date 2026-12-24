@@ -136,11 +136,11 @@ var (
 		"readv", "writev", "pread64", "pwrite64", "ppoll", "poll", "pselect6", "select",
 		"epoll_ctl", "epoll_create1", "epoll_create", "eventfd2", "eventfd", "pipe2", "pipe",
 		"clock_getres", "gettimeofday", "time",
-		"sched_getaffinity", "sched_setaffinity", "sched_getparam", "sched_getscheduler", "getpriority",
+		"sched_getaffinity", "sched_getparam", "sched_getscheduler", "getpriority",
 		"set_robust_list", "set_tid_address", "rseq", "arch_prctl", "restart_syscall",
 		"exit", "exit_group", "getrandom", "memfd_create", "ftruncate", "fallocate", "fadvise64",
 		"msync", "mincore", "membarrier", "fsync", "fdatasync", "futex_waitv",
-		"prlimit64", "getrlimit", "getrusage", "uname", "sysinfo",
+		"getrlimit", "getrusage", "uname", "sysinfo",
 	}
 	// seccompKill: calls whose use means compromise: the process dies.
 	seccompKill = []string{
@@ -159,10 +159,12 @@ var (
 	// seccompEACCES: no new sockets or connections after initialisation
 	// (X11, D-Bus, Wayland, network); EACCES so callers fail cleanly.
 	seccompEACCES = []string{"socket", "socketpair", "connect", "bind", "listen", "accept", "accept4"}
-	// prctlAllowed: PR_SET_PDEATHSIG, PR_GET_PDEATHSIG, PR_GET_DUMPABLE,
+	// prctlAllowed: PR_GET_PDEATHSIG, PR_GET_DUMPABLE,
 	// PR_SET_NAME, PR_GET_NAME, PR_GET_SECCOMP, PR_CAPBSET_READ,
 	// PR_SET_TIMERSLACK, PR_GET_TIMERSLACK, PR_GET_NO_NEW_PRIVS, PR_SET_VMA.
-	prctlAllowed = []uint32{1, 2, 3, 15, 16, 21, 23, 29, 30, 39, 0x53564d41}
+	// PR_SET_PDEATHSIG is excluded: it is set before LockDown and must not
+	// be cleared by a compromised helper.
+	prctlAllowed = []uint32{2, 3, 15, 16, 21, 23, 29, 30, 39, 0x53564d41}
 )
 
 func stmt(code uint16, k uint32) Insn              { return Insn{Code: code, K: k} }
@@ -260,6 +262,32 @@ func BuildSeccomp(a *Arch, o SeccompOptions) ([]Insn, error) {
 	add("kill", self()...)
 	add("tgkill", self()...)
 	add("tkill", ret(errno(errEPERM)))
+	// prlimit64 and sched_setaffinity take a pid in arg0 (0 means self).
+	// Restrict them to self so a compromised helper in ModeLandlockOnly
+	// cannot alter limits or affinity of the browser or other processes.
+	selfOrZero := func() []Insn {
+		if o.PID <= 0 {
+			return []Insn{
+				stmt(bpfLdAbsW, offArg0),
+				jmp(bpfJeqK, 0, 0, 3),
+				stmt(bpfLdAbsW, offArg0H),
+				jmp(bpfJeqK, 0, 0, 1),
+				ret(RetAllow),
+				ret(errno(errEPERM)),
+			}
+		}
+		return []Insn{
+			stmt(bpfLdAbsW, offArg0H),
+			jmp(bpfJeqK, 0, 0, 4),
+			stmt(bpfLdAbsW, offArg0),
+			jmp(bpfJeqK, 0, 1, 0),
+			jmp(bpfJeqK, uint32(o.PID), 0, 1),
+			ret(RetAllow),
+			ret(errno(errEPERM)),
+		}
+	}
+	add("prlimit64", selfOrZero()...)
+	add("sched_setaffinity", selfOrZero()...)
 	pr := []Insn{stmt(bpfLdAbsW, offArg0)}
 	for _, opt := range prctlAllowed {
 		pr = append(pr, jmp(bpfJeqK, opt, 0, 1), ret(RetAllow))

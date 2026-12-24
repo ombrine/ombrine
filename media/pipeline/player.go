@@ -52,6 +52,9 @@ type Config struct {
 	OpenAudio AudioOpener
 	// Now is the clock (nil: time.Now); tests use a virtual clock.
 	Now func() time.Time
+	// RealClock marks Now as advancing in real wall-clock time (implicit
+	// when Now == nil). Enables the autonomous hardware Surface pacer.
+	RealClock bool
 	// VideoQueue is the number of decoded frames kept ahead (default 6).
 	VideoQueue int
 	// AudioAhead is how much decoded audio is kept ahead (default 1s).
@@ -117,13 +120,18 @@ type State struct {
 	Waiting          bool   // playback stalled for lack of data
 	NextWake         time.Duration
 	Dropped, Decoded int
+	// SurfaceLayer is non-zero when the currently shown video frame was
+	// presented directly to that hardware Surface layer (no CPU image).
+	SurfaceLayer uint32
 }
 
 // Frame is a video frame for painting. CurrentFrame returns it with Img
-// set (converted from the decoded YUV on first use).
+// set (converted from the decoded YUV on first use). When Surface is true
+// the frame was rendered directly to a hardware Surface (Img is nil).
 type Frame struct {
 	Img      *image.RGBA
 	PTS, Dur time.Duration
+	Surface  bool
 	yuv      *video.Frame // decoded frame, owned while shown
 }
 
@@ -134,17 +142,22 @@ type vframe struct {
 }
 
 type vtrack struct {
-	r        Reader
-	cfg      *media.Track
-	dec      video.Decoder
-	queue    []*vframe
-	eos      bool
-	starved  bool
-	seekGen  uint64 // seek generation the worker has applied
-	ready    bool   // the frame for the seek target was found
-	err      error
-	decoding bool
-	maxEnd   time.Duration // highest frame end decoded (unknown durations)
+	r             Reader
+	cfg           *media.Track
+	dec           video.Decoder
+	queue         []*vframe
+	eos           bool
+	starved       bool
+	seekGen       uint64 // seek generation the worker has applied
+	ready         bool   // the frame for the seek target was found
+	err           error
+	decoding      bool
+	maxEnd        time.Duration // highest frame end decoded (unknown durations)
+	wantLayer     uint32        // requested hardware Surface layer ID (0 = software)
+	curLayer      uint32        // active Surface layer ID on dec
+	surfaceActive bool          // at least one Surface frame presented for curLayer
+	showNext      bool          // present first post-switch frame immediately
+	prerollTarget time.Duration // preroll target (p.target on seek, curPos on layer switch)
 }
 
 type atrack struct {
@@ -166,7 +179,7 @@ type atrack struct {
 	outCh    int
 	outFail  bool
 	reopen   bool  // ReopenAudio: open a new output before the next write
-	padded   bool  // trailing silence written after the last sample
+	writing  bool  // a popped buffer is being prepared for Write (not yet in written)
 	written  int64 // frames written since the last flush base
 	segs     []aseg
 	outEnded bool // every decoded sample was written and played
@@ -221,18 +234,24 @@ type Player struct {
 	dropped   int
 	decoded   int
 
-	err       *MediaError
-	closed    bool
-	done      chan struct{} // closed by Close (wakes a probe waiting for bytes)
-	frozen    bool
-	progSrc   *ByteSource // progressive resource (nil: MSE)
-	dataSeq   uint64
-	lastReady Readiness
-	wg        sync.WaitGroup
+	err          *MediaError
+	closed       bool
+	done         chan struct{} // closed by Close (wakes a probe waiting for bytes)
+	frozen       bool
+	progSrc      *ByteSource // progressive resource (nil: MSE)
+	dataSeq      uint64
+	lastReady    Readiness
+	wantLayer    uint32        // pending SetSurfaceLayer before Attach
+	realClock    bool          // cfg.Now was nil (wall clock)
+	hasRVFC      bool          // page has pending requestVideoFrameCallback callbacks
+	pacerStarted bool          // surfacePacer goroutine started
+	pacerWake    chan struct{} // wakes surfacePacer
+	wg           sync.WaitGroup
 }
 
 // New creates a player.
 func New(cfg Config) *Player {
+	realClock := cfg.Now == nil || cfg.RealClock
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -242,9 +261,32 @@ func New(cfg Config) *Player {
 	if cfg.AudioAhead <= 0 {
 		cfg.AudioAhead = time.Second
 	}
-	p := &Player{cfg: cfg, rate: 1, volume: 1, done: make(chan struct{})}
+	p := &Player{
+		cfg:       cfg,
+		rate:      1,
+		volume:    1,
+		done:      make(chan struct{}),
+		realClock: realClock,
+		pacerWake: make(chan struct{}, 1),
+	}
 	p.cond = sync.NewCond(&p.mu)
 	return p
+}
+
+func (p *Player) wakePacer() {
+	select {
+	case p.pacerWake <- struct{}{}:
+	default:
+	}
+}
+
+func (p *Player) ensureSurfacePacerLocked() {
+	if !p.realClock || p.pacerStarted || p.closed {
+		return
+	}
+	p.pacerStarted = true
+	p.wg.Add(1)
+	go p.surfacePacer()
 }
 
 func (p *Player) notify() {
@@ -405,7 +447,7 @@ func (p *Player) Attach(vr Reader, vcfg *media.Track, ar Reader, acfg *media.Tra
 		return
 	}
 	if vr != nil && vcfg != nil {
-		p.v = &vtrack{r: vr, cfg: vcfg}
+		p.v = &vtrack{r: vr, cfg: vcfg, wantLayer: p.wantLayer}
 		p.width, p.height = naturalSize(vcfg)
 		vr.SetWake(p.dataWake)
 	}
@@ -584,6 +626,7 @@ func (p *Player) Seek(t time.Duration) uint64 {
 		p.seekDone = p.seekGen
 	}
 	p.cond.Broadcast()
+	p.wakePacer()
 	gen := p.seekGen
 	go p.notify()
 	return gen
@@ -602,6 +645,7 @@ func (p *Player) SetRate(r float64) {
 	if running {
 		p.startClockLocked(now)
 	}
+	p.wakePacer()
 	p.mu.Unlock()
 }
 
@@ -675,17 +719,81 @@ func (p *Player) CurrentFrame() *Frame {
 	return s
 }
 
+// SetSurfaceLayer directs the video track to decode directly to hardware
+// Surface layerID (>0) or back to CPU YUV frames (0).
+func (p *Player) SetSurfaceLayer(layerID uint32) {
+	p.mu.Lock()
+	p.wantLayer = layerID
+	if layerID != 0 {
+		p.ensureSurfacePacerLocked()
+	}
+	if p.v != nil && p.v.wantLayer != layerID {
+		p.v.wantLayer = layerID
+		if layerID == 0 {
+			p.v.surfaceActive = false
+		}
+		p.cond.Broadcast()
+		p.wakePacer()
+	}
+	p.mu.Unlock()
+}
+
+// SetHasRVFC tells the player whether script has pending
+// requestVideoFrameCallback callbacks that need page-loop wakeups on
+// hardware Surface frames.
+func (p *Player) SetHasRVFC(has bool) {
+	p.mu.Lock()
+	p.hasRVFC = has
+	p.mu.Unlock()
+}
+
+// HardwareLayer reports the active hardware Surface layer ID and whether
+// at least one hardware frame has been presented on it.
+func (p *Player) HardwareLayer() (uint32, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.v == nil || p.v.curLayer == 0 || !p.v.surfaceActive || p.shown == nil || !p.shown.Surface {
+		return 0, false
+	}
+	return p.v.curLayer, true
+}
+
+// VideoDecoderImpl reports the active video decoder implementation name
+// and hardware flag ("" before the first decoded frame).
+func (p *Player) VideoDecoderImpl() (string, bool) {
+	p.mu.Lock()
+	var dec video.Decoder
+	if p.v != nil {
+		dec = p.v.dec
+	}
+	p.mu.Unlock()
+	if r, ok := dec.(video.ImplementationReporter); ok {
+		return r.Implementation()
+	}
+	return "", false
+}
+
 // HasCurrentFrame reports whether CurrentFrame would return a frame,
 // without converting one.
 func (p *Player) HasCurrentFrame() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.shown != nil && (p.shown.Img != nil || p.shown.yuv != nil)
+	return p.shown != nil && (p.shown.Img != nil || p.shown.yuv != nil || p.shown.Surface)
+}
+
+// HasSoftwareFrame reports whether the shown frame has pixels
+// (CurrentFrame converts it): false before the first frame and while a
+// frame presented to a hardware Surface layer is shown, as right after
+// SetSurfaceLayer(0) until the first CPU frame is shown.
+func (p *Player) HasSoftwareFrame() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.shown != nil && !p.shown.Surface && (p.shown.Img != nil || p.shown.yuv != nil)
 }
 
 // CurrentFrameScaled returns the shown frame converted straight to w x h
 // pixels (the size it is painted at), or CurrentFrame's image when w x h
-// is not smaller than the display size (enlarging is left to the
+// is the display size or an enlargement past maxScaleUpArea (left to the
 // painter). The image stays valid until two later scaled frames were
 // converted.
 func (p *Player) CurrentFrameScaled(w, h int) *image.RGBA {
@@ -701,7 +809,7 @@ func (p *Player) CurrentFrameScaled(w, h int) *image.RGBA {
 		return img
 	}
 	dw, dh := displaySize(s.yuv)
-	if w <= 0 || h <= 0 || w > dw || h > dh || w == dw && h == dh {
+	if w <= 0 || h <= 0 || w == dw && h == dh || (w > dw || h > dh) && !scaleUp(w, h) {
 		p.mu.Unlock()
 		if f := p.CurrentFrame(); f != nil {
 			return f.Img
@@ -795,6 +903,7 @@ func (p *Player) startClockLocked(now time.Time) {
 		a.out.Resume()
 	}
 	p.cond.Broadcast()
+	p.wakePacer()
 }
 
 func (p *Player) stopClockLocked(now time.Time) {
@@ -809,11 +918,183 @@ func (p *Player) stopClockLocked(now time.Time) {
 }
 
 // ---------------------------------------------------------------------------
+// Hardware Surface pacing (autonomous of the page event loop)
+
+const surfaceLookahead = 40 * time.Millisecond
+
+type surfAction struct {
+	yuv    *video.Frame
+	render bool
+	delay  time.Duration
+}
+
+func execSurfActions(acts []surfAction) {
+	for _, a := range acts {
+		if a.yuv != nil {
+			a.yuv.Present(a.render, a.delay)
+		}
+	}
+}
+
+// advanceSurfaceLocked pops due hardware Surface frames from v.queue and
+// returns the OpPresent actions to run outside p.mu.
+func (p *Player) advanceSurfaceLocked(t time.Duration) (acts []surfAction, firstOrMeta bool, nextDelay time.Duration) {
+	v := p.v
+	if v == nil || v.seekGen != p.seekGen {
+		return nil, false, 0
+	}
+	fresh := p.shownSeek != p.seekGen || v.showNext
+	prerolling := false
+	for len(v.queue) > 0 {
+		f := v.queue[0]
+		if f.yuv == nil || !f.yuv.IsSurface() {
+			break
+		}
+		if fresh && !v.ready && !v.eos {
+			prerolling = true // pushLocked wakes the pacer
+			break
+		}
+		var surfDelay time.Duration
+		if !fresh {
+			if !p.clockRun {
+				break
+			}
+			surfDelay = time.Duration(float64(f.pts-t) / math.Max(p.rate, 0.0625))
+			if surfDelay > surfaceLookahead {
+				break
+			}
+			if surfDelay < 0 {
+				surfDelay = 0
+			}
+		}
+		if !fresh && len(v.queue) > 1 && v.queue[1].pts <= t {
+			p.dropped++
+			v.queue = v.queue[1:]
+			acts = append(acts, surfAction{yuv: f.yuv, render: false})
+			f.yuv = nil
+			p.cond.Broadcast()
+			continue
+		}
+		v.queue = v.queue[1:]
+		p.cond.Broadcast()
+		w, h := displaySize(f.yuv)
+		acts = append(acts, surfAction{yuv: f.yuv, render: true, delay: surfDelay})
+		f.yuv = nil
+		if old := p.shown; old != nil && old.yuv != nil {
+			old.yuv.Release()
+			old.yuv = nil
+		}
+		wasActive := v.surfaceActive
+		p.shown = &Frame{PTS: f.pts, Dur: f.dur, Surface: true}
+		v.surfaceActive = v.curLayer != 0
+		p.shownSeek = p.seekGen
+		v.showNext = false
+		p.frameGen++
+		fresh = false
+		if !wasActive && v.surfaceActive {
+			firstOrMeta = true
+		}
+		if w > 0 && h > 0 && (p.width == 0 || p.height == 0) {
+			p.width, p.height = w, h
+			firstOrMeta = true
+		}
+	}
+	if !prerolling && len(v.queue) > 0 && p.clockRun && v.queue[0].yuv != nil && v.queue[0].yuv.IsSurface() {
+		d := time.Duration(float64(v.queue[0].pts-t)/math.Max(p.rate, 0.0625)) - surfaceLookahead/2
+		if d < 2*time.Millisecond {
+			d = 2 * time.Millisecond
+		}
+		nextDelay = d
+	}
+	return acts, firstOrMeta, nextDelay
+}
+
+// surfacePacer presents hardware Surface frames on the audio/wall clock
+// without blocking on the page event loop (JS, layout, or paint stalls).
+func (p *Player) surfacePacer() {
+	defer p.wg.Done()
+	defer p.guardWorker("surface-pacer")
+	timer := time.NewTimer(time.Hour)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
+	for {
+		p.mu.Lock()
+		if p.closed || p.err != nil {
+			p.mu.Unlock()
+			return
+		}
+		want := p.wantLayer
+		if p.v != nil {
+			want = p.v.wantLayer
+		}
+		if want == 0 && (p.v == nil || p.v.curLayer == 0) {
+			// software mode: Update presents any Surface frame left
+			// over; SetSurfaceLayer or the worker starts a new pacer
+			p.pacerStarted = false
+			p.mu.Unlock()
+			return
+		}
+		var acts []surfAction
+		var firstOrMeta, needNotify bool
+		var nextDelay time.Duration
+		if v := p.v; v != nil && v.curLayer != 0 && v.seekGen == p.seekGen && len(v.queue) > 0 && (p.clockRun || p.shownSeek != p.seekGen || v.showNext) {
+			now := p.cfg.Now()
+			t := p.clockLocked(now)
+			if p.metadata && p.duration != DurationInf && p.duration > 0 && t > p.duration {
+				t = p.duration
+			}
+			acts, firstOrMeta, nextDelay = p.advanceSurfaceLocked(t)
+			if len(acts) > 0 {
+				needNotify = firstOrMeta || p.seekDone != p.seekGen || p.lastReady < HaveEnoughData || p.hasRVFC
+			}
+		}
+		p.mu.Unlock()
+
+		execSurfActions(acts)
+		if needNotify {
+			p.notify()
+		}
+
+		if nextDelay > 0 {
+			if nextDelay > 50*time.Millisecond {
+				nextDelay = 50 * time.Millisecond
+			}
+			timer.Reset(nextDelay)
+			select {
+			case <-timer.C:
+			case <-p.pacerWake:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+			case <-p.done:
+				return
+			}
+		} else {
+			select {
+			case <-p.pacerWake:
+			case <-p.done:
+				return
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Update (event loop)
 
 // Update advances presentation to now and returns the state.
 func (p *Player) Update() State {
 	p.notifyPending.Store(false)
+	var surfActs []surfAction
+	defer func() { execSurfActions(surfActs) }()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.cfg.Now()
@@ -838,12 +1119,27 @@ func (p *Player) Update() State {
 
 	// video: show the latest frame due at t; frames overtaken before
 	// being shown are dropped. Right after a seek the worker keeps only
-	// the frame for the target at the head of the queue.
+	// the frame for the target at the head of the queue. Hardware Surface
+	// frames are released slightly ahead (surfaceLookahead) with an exact
+	// render delay so SurfaceFlinger latches them on VSYNC without jitter.
 	if v := p.v; v != nil && v.seekGen == p.seekGen {
-		fresh := p.shownSeek != p.seekGen
+		var surfNext time.Duration
+		// (the running pacer presents a layer's frames alone: two
+		// presenters could send OpPresent out of order)
+		pacer := p.pacerStarted && v.curLayer != 0
+		if !pacer && len(v.queue) > 0 && v.queue[0].yuv != nil && v.queue[0].yuv.IsSurface() {
+			surfActs, _, surfNext = p.advanceSurfaceLocked(t)
+		}
+		fresh := p.shownSeek != p.seekGen || v.showNext
+		// back from a Surface, which has no pixels: show the preroll's
+		// frames as they come rather than nothing until the target
+		noPixels := v.showNext && p.shown != nil && p.shown.Surface
 		for len(v.queue) > 0 {
 			f := v.queue[0]
-			if fresh && !v.ready && !v.eos {
+			if f.yuv != nil && f.yuv.IsSurface() {
+				break
+			}
+			if fresh && !v.ready && !v.eos && !noPixels {
 				break
 			}
 			if !fresh && f.pts > t {
@@ -869,6 +1165,8 @@ func (p *Player) Update() State {
 			}
 			p.shown = &Frame{Img: f.img, PTS: f.pts, Dur: f.dur, yuv: f.yuv}
 			f.yuv = nil
+			v.surfaceActive = false
+			v.showNext = false
 			p.shownSeek = p.seekGen
 			p.frameGen++
 			fresh = false
@@ -883,11 +1181,20 @@ func (p *Player) Update() State {
 			}
 		}
 		if len(v.queue) > 0 && p.clockRun {
-			d := time.Duration(float64(v.queue[0].pts-t) / math.Max(p.rate, 0.0625))
-			if d < 0 {
-				d = 0
+			if v.queue[0].yuv != nil && v.queue[0].yuv.IsSurface() {
+				// Autonomous surfacePacer drives real-time Surface frames;
+				// only wake the page loop per frame when rvfc or a virtual
+				// clock needs it.
+				if !pacer && surfNext > 0 {
+					next = surfNext
+				}
+			} else {
+				d := time.Duration(float64(v.queue[0].pts-t) / math.Max(p.rate, 0.0625))
+				if d < 0 {
+					d = 0
+				}
+				next = d
 			}
-			next = d
 		}
 	}
 	// audio without an output: consume in time
@@ -906,7 +1213,7 @@ func (p *Player) Update() State {
 		}
 	}
 
-	if a := p.a; a != nil && a.out != nil && a.eos && len(a.queue) == 0 && !a.outEnded {
+	if a := p.a; a != nil && a.out != nil && a.eos && len(a.queue) == 0 && !a.writing && !a.outEnded {
 		if played, _ := a.out.Position(); played >= a.written {
 			// rebase while the audio clock still counts, then hand
 			// over to the wall clock
@@ -955,8 +1262,8 @@ func (p *Player) Update() State {
 		// as B-frame streams whose PTS start one frame late have, ends
 		// there)
 		vDone := p.v == nil || p.v.eos && len(p.v.queue) == 0 && (p.shown == nil || t >= p.shown.PTS+p.shown.Dur || atEnd || !p.clockRun && p.ended)
-		aDone := p.a == nil || p.a.eos && len(p.a.queue) == 0 && (p.a.out == nil || p.a.outEnded || p.a.outFail) && (t >= p.a.end-time.Millisecond || atEnd)
-		if p.a != nil && p.a.eos && len(p.a.queue) == 0 && p.a.out == nil && (t >= p.a.end || atEnd) {
+		aDone := p.a == nil || p.a.eos && len(p.a.queue) == 0 && !p.a.writing && (p.a.out == nil || p.a.outEnded || p.a.outFail) && (t >= p.a.end-time.Millisecond || atEnd)
+		if p.a != nil && p.a.eos && len(p.a.queue) == 0 && !p.a.writing && p.a.out == nil && (t >= p.a.end || atEnd) {
 			aDone = true
 		}
 		if p.v != nil && p.v.eos && len(p.v.queue) == 0 && p.shown == nil {
@@ -1014,30 +1321,42 @@ func (p *Player) Update() State {
 	if next < 0 {
 		next = 0
 	}
+	var surfLayer uint32
+	if p.v != nil && p.v.curLayer != 0 && p.v.surfaceActive && p.shown != nil && p.shown.Surface {
+		surfLayer = p.v.curLayer
+	}
 	return State{
-		Metadata: p.metadata,
-		Duration: p.duration,
-		HasVideo: p.v != nil,
-		HasAudio: p.a != nil,
-		Width:    p.width,
-		Height:   p.height,
-		Ready:    ready,
-		Position: t,
-		Ended:    p.ended,
-		Err:      p.err,
-		FrameGen: p.frameGen,
-		SeekDone: p.seekDone,
-		Waiting:  p.waiting,
-		NextWake: next,
-		Dropped:  p.dropped,
-		Decoded:  p.decoded,
+		Metadata:     p.metadata,
+		Duration:     p.duration,
+		HasVideo:     p.v != nil,
+		HasAudio:     p.a != nil,
+		Width:        p.width,
+		Height:       p.height,
+		Ready:        ready,
+		Position:     t,
+		Ended:        p.ended,
+		Err:          p.err,
+		FrameGen:     p.frameGen,
+		SeekDone:     p.seekDone,
+		Waiting:      p.waiting,
+		NextWake:     next,
+		Dropped:      p.dropped,
+		Decoded:      p.decoded,
+		SurfaceLayer: surfLayer,
 	}
 }
 
 // enoughLocked: the decoded queues hold enough to start or keep playing.
 func (p *Player) enoughLocked() bool {
-	if v := p.v; v != nil && !v.eos && len(v.queue) < min(3, p.cfg.VideoQueue) {
-		return false
+	if v := p.v; v != nil && !v.eos {
+		minV := min(3, p.cfg.VideoQueue)
+		if v.curLayer != 0 && v.surfaceActive {
+			// SurfaceFlinger already holds lookahead buffers in flight.
+			minV = 1
+		}
+		if len(v.queue) < minV {
+			return false
+		}
 	}
 	if a := p.a; a != nil && !a.eos && a.queued < 200*time.Millisecond && len(a.queue) < 8 {
 		return false
@@ -1069,8 +1388,14 @@ func (p *Player) audioDrainedLocked() bool {
 // drainingLocked: no more data will come for the tracks that are short
 // of data (end of stream), so playback continues to the end.
 func (p *Player) drainingLocked() bool {
-	if v := p.v; v != nil && !v.eos && len(v.queue) < min(3, p.cfg.VideoQueue) {
-		return false
+	if v := p.v; v != nil && !v.eos {
+		minV := min(3, p.cfg.VideoQueue)
+		if v.curLayer != 0 && v.surfaceActive {
+			minV = 1
+		}
+		if len(v.queue) < minV {
+			return false
+		}
 	}
 	if a := p.a; a != nil && !a.eos && a.queued < 200*time.Millisecond {
 		return false

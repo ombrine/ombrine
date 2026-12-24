@@ -3,12 +3,19 @@ package pc
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
+	"browser/netload"
 	"browser/rtc"
 	"browser/rtc/mdns"
 )
@@ -23,6 +30,13 @@ func SystemNet() rtc.Net { return systemNet{MulticastNet: mdns.SystemMulticast()
 
 type systemNet struct {
 	mdns.MulticastNet
+	// Stream connections (TURN/TCP, TURN/TLS, proxies) go through dial,
+	// netload.DialContext by default (the profile's DNS policy), never a
+	// dialer of their own; proxy picks the user's proxy for a
+	// destination (envProxy by default). Tests set both.
+	dial  netload.DialFunc
+	proxy func(netip.AddrPort) (*url.URL, error)
+	roots *x509.CertPool // nil: the system roots
 }
 
 var _ mdns.MulticastNet = systemNet{}
@@ -84,21 +98,6 @@ func (systemNet) Interfaces() ([]rtc.Interface, error) {
 		}
 	}
 	return out, nil
-}
-
-// defaultSource returns the local address the OS would use toward a
-// destination routed through the default route (a documentation-range
-// address; a UDP connect only looks up the route and sends nothing).
-func defaultSource(network, dst string) netip.Addr {
-	c, err := net.Dial(network, dst)
-	if err != nil {
-		return netip.Addr{}
-	}
-	defer c.Close()
-	if ua, ok := c.LocalAddr().(*net.UDPAddr); ok {
-		return ua.AddrPort().Addr().Unmap()
-	}
-	return netip.Addr{}
 }
 
 // interfaceKind guesses the link type from the name (network-cost hints
@@ -163,21 +162,148 @@ func (s *systemPacketConn) LocalAddr() netip.AddrPort {
 
 func (s *systemPacketConn) Close() error { return s.c.Close() }
 
-func (systemNet) DialTCP(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
-	d := net.Dialer{}
-	if local.IsValid() {
-		d.LocalAddr = &net.TCPAddr{IP: local.AsSlice(), Zone: local.Zone()}
-	}
-	return d.DialContext(ctx, "tcp", remote.String())
+// DialTCP opens a TCP connection to remote through netload's dialer.
+// When the user's proxy applies to remote (the environment's HTTPS
+// proxy, as for an https URL to it, the way the page's own requests
+// pick it), the connection is an HTTP CONNECT tunnel through that proxy
+// (as Chromium's TURN over a proxy), else a direct connection. It never
+// falls back to a direct connection: a proxy that cannot be used (an
+// unsupported scheme, a refused CONNECT) fails the dial, and a dial
+// marked rtc.WithProxyRequired (ProxiedOnly) fails when no proxy applies.
+// local is ignored (no caller binds one: TURN/TCP and TURN/TLS only).
+func (n systemNet) DialTCP(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
+	return n.dialStream(ctx, remote)
 }
 
-func (systemNet) DialTLS(ctx context.Context, remote netip.AddrPort, serverName string) (net.Conn, error) {
-	d := tls.Dialer{Config: &tls.Config{ServerName: serverName, MinVersion: tls.VersionTLS12}}
-	return d.DialContext(ctx, "tcp", remote.String())
+// DialTLS is DialTCP with TLS to serverName over the connection (or the
+// tunnel), with normal certificate verification.
+func (n systemNet) DialTLS(ctx context.Context, remote netip.AddrPort, serverName string) (net.Conn, error) {
+	c, err := n.dialStream(ctx, remote)
+	if err != nil {
+		return nil, err
+	}
+	tc := tls.Client(c, browserTLS(serverName, n.roots))
+	if err := tc.HandshakeContext(ctx); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return tc, nil
+}
+
+// browserTLS is the browser's TLS client configuration (the ClientHello
+// of page loads: netload.NewTLSConfig) for serverName, with roots (nil:
+// the system's).
+func browserTLS(serverName string, roots *x509.CertPool) *tls.Config {
+	c := netload.NewTLSConfig()
+	c.ServerName, c.RootCAs = serverName, roots
+	return c
+}
+
+// ErrProxyRequired is returned for a dial that must go through a proxy
+// (rtc.WithProxyRequired) when none applies to the destination.
+var ErrProxyRequired = errors.New("rtc: a proxy is required and none applies to this destination")
+
+// maxProxyHead bounds a proxy's CONNECT response head.
+const maxProxyHead = 8 << 10
+
+func (n systemNet) dialStream(ctx context.Context, remote netip.AddrPort) (net.Conn, error) {
+	if !remote.IsValid() {
+		return nil, errors.New("rtc: invalid address")
+	}
+	proxy, dial := n.proxy, n.dial
+	if proxy == nil {
+		proxy = envProxy
+	}
+	if dial == nil {
+		dial = netload.DialContext
+	}
+	pu, err := proxy(remote)
+	if err != nil {
+		return nil, fmt.Errorf("rtc: proxy: %w", err) // never direct instead
+	}
+	if pu == nil {
+		if rtc.ProxyRequired(ctx) {
+			return nil, ErrProxyRequired
+		}
+		return dial(ctx, "tcp", remote.String())
+	}
+	return connectTunnel(ctx, dial, pu, remote, n.roots)
+}
+
+// envProxy is the user's proxy for remote: the environment's, for an
+// https URL to it (engine's proxied() asks the same for the page).
+func envProxy(remote netip.AddrPort) (*url.URL, error) {
+	return http.ProxyFromEnvironment(&http.Request{URL: &url.URL{Scheme: "https", Host: remote.String()}})
+}
+
+// connectTunnel opens an HTTP CONNECT tunnel to remote through the
+// proxy pu (http or https; netload's WebSocket tunnel does the same).
+// The response head is read byte by byte (bounded), so nothing of the
+// tunnelled stream is consumed.
+func connectTunnel(ctx context.Context, dial netload.DialFunc, pu *url.URL, remote netip.AddrPort, roots *x509.CertPool) (net.Conn, error) {
+	scheme := strings.ToLower(pu.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("rtc: unsupported proxy scheme %q", pu.Scheme)
+	}
+	port := pu.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	c, err := dial(ctx, "tcp", net.JoinHostPort(pu.Hostname(), port))
+	if err != nil {
+		return nil, fmt.Errorf("rtc: proxy: %w", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			c.Close()
+		}
+	}()
+	raw := c
+	stop := context.AfterFunc(ctx, func() { raw.Close() })
+	defer stop()
+	if dl, has := ctx.Deadline(); has {
+		_ = c.SetDeadline(dl)
+	}
+	if scheme == "https" {
+		tc := tls.Client(c, browserTLS(pu.Hostname(), roots))
+		if err := tc.HandshakeContext(ctx); err != nil {
+			return nil, fmt.Errorf("rtc: proxy: %w", err)
+		}
+		c = tc
+	}
+	target := remote.String()
+	req := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n"
+	if pu.User != nil {
+		pw, _ := pu.User.Password()
+		req += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pu.User.Username()+":"+pw)) + "\r\n"
+	}
+	if _, err := io.WriteString(c, req+"\r\n"); err != nil {
+		return nil, fmt.Errorf("rtc: proxy: %w", err)
+	}
+	head := make([]byte, 0, 256)
+	var b [1]byte
+	for !strings.HasSuffix(string(head), "\r\n\r\n") {
+		if len(head) >= maxProxyHead {
+			return nil, errors.New("rtc: proxy: CONNECT response too long")
+		}
+		if _, err := io.ReadFull(c, b[:]); err != nil {
+			return nil, fmt.Errorf("rtc: proxy: %w", err)
+		}
+		head = append(head, b[0])
+	}
+	line, _, _ := strings.Cut(string(head), "\r\n")
+	f := strings.Fields(line)
+	if len(f) < 2 || !strings.HasPrefix(f[0], "HTTP/1.") || len(f[1]) != 3 || f[1][0] != '2' {
+		return nil, fmt.Errorf("rtc: proxy refused the tunnel: %.64q", line)
+	}
+	_ = c.SetDeadline(time.Time{})
+	ok = true
+	return c, nil
 }
 
 func (systemNet) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	addrs, err := netload.LookupNetIP(ctx, host) // the profile's DNS policy
 	if len(addrs) > 16 {
 		addrs = addrs[:16]
 	}

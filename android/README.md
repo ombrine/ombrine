@@ -43,7 +43,7 @@ How to install is in [docs/getting-started.md](../docs/getting-started.md#androi
 |---|---|
 | `build.sh` | builds the APK with the SDK's command-line tools (no Gradle) |
 | `PROTOCOL.md` | the shell ↔ browser protocol, version 1 |
-| `shell/AndroidManifest.xml` | package, permissions (INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS), intent filters (launcher, http/https VIEW for the default-browser role, SEND text, WEB_SEARCH) |
+| `shell/AndroidManifest.xml` | package, permissions (INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS, FOREGROUND_SERVICE and FOREGROUND_SERVICE_MEDIA_PLAYBACK for background media playback), intent filters (launcher, http/https VIEW for the default-browser role, SEND text, WEB_SEARCH) |
 | `shell/src/org/ombrine/browser/Wire.java` | framing and payload codec (mirror of `platform/android/wire.go`) |
 | `.../Shell.java` | process-wide part: browser process supervision, socket, requests (clipboard, Keystore, SAF, MediaStore, notifications, share, open), network and locale changes |
 | `.../MainActivity.java` | the Activity: insets, theme, configuration, lifecycle, intents, pickers, fullscreen, error screen |
@@ -51,7 +51,11 @@ How to install is in [docs/getting-started.md](../docs/getting-started.md#androi
 | `.../Presenter.java` | maps the shared frame buffers and copies frames to the Surface |
 | `.../TextState.java` | the focused editable (keyboard type, action, text around the caret) |
 | `.../FilesProvider.java` | read-only content provider for files handed to other apps |
+| `.../Shares.java` | one fresh directory and URI per file handed to other apps; expiry and revocation (host test: `android/shell/test`, run with `javac` and `java` as its comment says) |
 | `.../NotifyReceiver.java` | notification dismissals |
+| `.../Audio.java` | audio output: one AudioTrack per browser stream, audio focus, headphones unplugged, background policy |
+| `.../PlaybackService.java` | mediaPlayback foreground service while a page plays sound in the background |
+| `.../VideoLayers.java`, `.../VideoLayerSpec.java` | hardware video layers: VIDEO_LAYERS (117) parsed and bounded (at most 4 layers, clamped rectangles), one SurfaceView per layer behind GoView, its Surface handed to `:media` (MediaLink, MediaService) so MediaCodec decodes into it; `dumpsys activity org.ombrine.browser ombrine-video` shows them (host test: `VideoLayerProtoTest`) |
 
 ## Status (milestone M1: browse, type, tabs, bookmarks, downloads)
 
@@ -106,7 +110,14 @@ Milestone M2 (fixes from dogfooding on emulators), also done:
   a field opens the keyboard, the file dialog's path field takes it;
 - "no app can open this file" when opening a download, restart after the
   app was killed without sharing the profile, and start-up downloads that
-  survive the first network report.
+  survive the first network report;
+- sound: an AudioTrack per page stream, with audio focus (calls pause,
+  other apps duck it), pause when headphones are unplugged, and
+  background playback under a media notification.
+- hardware video layers: YouTube at 30 fps with no dropped frames; the
+  layers go away on Home, in the tab switcher (whose card shows the video
+  area black) and when the tab closes. Videos in iframes stay in
+  software, and a fast fling can move the video one frame behind the page.
 
 Open (`platform/android/TODO.md`, `ui/TODO.md`, `engine/TODO.md`):
 
@@ -124,7 +135,7 @@ Real-device numbers (Pixel 10a, Android 17):
 - drag scroll on a Wikipedia article: 41-46 fps, 25 ms from input to
   frame;
 - `oom_score_adj` 0/0 in the foreground and 700/700 in the background;
-- APK size 25 MB per ABI.
+- APK size about 30 MB per ABI; the release APK carries arm64-v8a and x86_64 (for Chromebooks and the emulator), about 61 MB.
 
 Debugging: `adb shell dumpsys activity org.ombrine.browser/.MainActivity
 ombrine-mem` prints the browser's memory counters, and `ombrine-heap` a
@@ -142,5 +153,5 @@ log is `adb logcat -s ombrine ombrine-go`.
   single-process browser. There is no per-site renderer isolation on
   Android yet.
 - **Storage.** With `extractNativeLibs`, the browser is stored twice: once
-  compressed in the APK (25 MB) and once unpacked (about 60 MB).
+  compressed in the APK (about 30 MB for the device's ABI) and once unpacked (about 60 MB).
 - **arm64 testing.** arm64 builds can only be tested on real devices.

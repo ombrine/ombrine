@@ -26,14 +26,31 @@ func memfdCreate(name string, size int) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	const mfdCloexec = 1
-	fd, _, e := syscall.Syscall(nr, uintptr(unsafe.Pointer(b)), mfdCloexec, 0)
+	const (
+		mfdCloexec      = 1
+		mfdAllowSealing = 2
+		fAddSeals       = 1033
+		fSealSeal       = 1
+		fSealShrink     = 2
+		fSealGrow       = 4
+	)
+	sealed := true
+	fd, _, e := syscall.Syscall(nr, uintptr(unsafe.Pointer(b)), mfdCloexec|mfdAllowSealing, 0)
+	if e == syscall.EINVAL {
+		sealed = false
+		fd, _, e = syscall.Syscall(nr, uintptr(unsafe.Pointer(b)), mfdCloexec, 0)
+	}
 	if e != 0 {
 		return -1, e
 	}
 	if err := syscall.Ftruncate(int(fd), int64(size)); err != nil {
 		syscall.Close(int(fd))
 		return -1, err
+	}
+	if sealed {
+		// Prevent shrinking or growing the mapping so the shell's read-only
+		// mmap cannot fault with SIGBUS.
+		_, _, _ = syscall.Syscall(syscall.SYS_FCNTL, fd, fAddSeals, fSealShrink|fSealGrow|fSealSeal)
 	}
 	return int(fd), nil
 }

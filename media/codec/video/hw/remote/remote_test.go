@@ -337,6 +337,45 @@ func TestIdleExit(t *testing.T) {
 	}
 }
 
+// The idle exit counts from the last session close, not from the helper's
+// start: a session closed just before a timer tick does not lose its
+// helper at once (seen on Android after a quality switch).
+func TestIdleCountsFromLastClose(t *testing.T) {
+	const idle = time.Second
+	e := newEnv(t, Options{IdleTimeout: idle})
+	start := time.Now()
+	if _, err := e.c.Probe(); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	p := e.procs[0]
+	e.mu.Unlock()
+	time.Sleep(idle - 150*time.Millisecond - time.Since(start))
+	samples, _ := pcmStream(t, 32, 32, 1, 0)
+	d := e.decoder(t)
+	if _, err := d.Decode(samples[0]); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	closed := time.Now()
+	select {
+	case <-p.Done():
+		t.Fatalf("helper exited %v after the session closed, want about %v", time.Since(closed), idle)
+	case <-time.After(idle / 2):
+	}
+	select {
+	case <-p.Done():
+	case <-time.After(3 * idle):
+		t.Fatal("idle helper did not exit")
+	}
+	e.mu.Lock()
+	n := len(e.procs)
+	e.mu.Unlock()
+	if n != 1 || e.c.Crashes.Load() != 0 {
+		t.Fatalf("%d helpers, %d crashes", n, e.c.Crashes.Load())
+	}
+}
+
 // hostile is a fake helper that answers every request with reply(msg).
 type hostile struct {
 	conn, peer Conn

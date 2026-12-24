@@ -21,6 +21,7 @@ package windows
 
 import (
 	"errors"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -162,10 +163,14 @@ func (w *wgcCap) init(hmon uintptr, cursor bool) error {
 	if err != nil {
 		return err
 	}
+	// Packed arguments hide &w.pool in an integer: pin w for the call.
+	var pin runtime.Pinner
+	pin.Pin(&w.pool)
 	args := []uintptr{w.winrtDev, pixelFormatB8G8R8A8, wgcPoolBuffers}
 	args = i64args(args, sizeInt32Arg(sz.W, sz.H))
 	args = append(args, uintptr(unsafe.Pointer(&w.pool)))
 	hr = comCall(statics, vtPoolStaticsCreateFreeThreaded, args...)
+	pin.Unpin()
 	comRelease(&statics)
 	if failed(hr) || w.pool == 0 {
 		w.pool = 0

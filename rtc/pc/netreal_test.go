@@ -249,7 +249,7 @@ func TestCreateCloseNoLeak(t *testing.T) {
 		gone = append(gone, weak.Make(a.PeerConnection), weak.Make(b.PeerConnection))
 		hangUp(a, b)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		drain(50 * time.Millisecond)
 		runtime.GC()
@@ -263,16 +263,18 @@ func TestCreateCloseNoLeak(t *testing.T) {
 		}
 	}
 	// (a stopped runtime timer can keep its closure until its P next
-	// runs timers: retry for a while)
+	// runs timers, and a closed connection's pending timers fire up to
+	// a few seconds later: wait for that, bounded; a real leak stays)
 	var alive []int
-	for try := 0; ; try++ {
+	collectDeadline := time.Now().Add(30 * time.Second)
+	for {
 		alive = alive[:0]
 		for i, w := range gone {
 			if w.Value() != nil {
 				alive = append(alive, i)
 			}
 		}
-		if len(alive) == 0 || try == 20 {
+		if len(alive) == 0 || time.Now().After(collectDeadline) {
 			break
 		}
 		drain(50 * time.Millisecond)

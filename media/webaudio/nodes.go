@@ -1,9 +1,6 @@
 package webaudio
 
-import (
-	"math"
-	"sync"
-)
+import "math"
 
 func (ctx *Context) addParam(n *Node, name string, def, lo, hi float64, rate AutomationRate) *Param {
 	p := newParam(ctx, name, def, lo, hi, rate)
@@ -59,8 +56,9 @@ func (g *gainProc) process(n *Node, in, out []*Bus, _ int64) {
 
 // Scheduled is the AudioScheduledSourceNode state shared by sources.
 type Scheduled struct {
-	startFrame int64 // -1: not started
-	stopFrame  int64 // -1: no stop scheduled
+	startFrame int64   // -1: not started
+	startTime  float64 // start() time (s), for sub-sample start offsets
+	stopFrame  int64   // -1: no stop scheduled
 	ended      bool
 	onEnded    func()
 	n          *Node
@@ -96,6 +94,7 @@ func (s *Scheduled) start(t float64) error {
 		return ErrRange
 	}
 	s.startFrame = s.timeToFrame(t)
+	s.startTime = t
 	s.n.ctx.activate(s.n)
 	return nil
 }
@@ -236,7 +235,10 @@ type oscillator struct {
 	freq, detune *Param
 	typ          string
 	wave         *PeriodicWave
-	phase        float64 // cycles, [0,1)
+	vri          float64 // read index into the wave tables
+	begun        bool    // the first playing quantum was rendered
+	incr         [Quantum]float32
+	detuneBuf    [Quantum]float32
 }
 
 func (o *oscillator) scheduled() *Scheduled { return &o.Scheduled }
@@ -245,7 +247,7 @@ func (o *oscillator) scheduled() *Scheduled { return &o.Scheduled }
 func (ctx *Context) NewOscillator() (*Node, error) {
 	ctx.mu.Lock()
 	defer ctx.mu.Unlock()
-	o := &oscillator{typ: WaveSine}
+	o := &oscillator{typ: WaveSine, wave: builtinWave(WaveSine)}
 	n, err := ctx.newNode("OscillatorNode", 0, 1, 2, ModeMax, InterpSpeakers, o)
 	if err != nil {
 		return nil, err
@@ -277,9 +279,7 @@ func SetOscillatorType(n *Node, typ string) error {
 		return ErrInvalidState
 	}
 	switch typ {
-	case WaveSine:
-		o.wave = nil
-	case WaveSquare, WaveSawtooth, WaveTriangle:
+	case WaveSine, WaveSquare, WaveSawtooth, WaveTriangle:
 		o.wave = builtinWave(typ)
 	case WaveCustom:
 		return ErrInvalidState
@@ -300,181 +300,7 @@ func SetPeriodicWave(n *Node, w *PeriodicWave) {
 	}
 }
 
-func (o *oscillator) process(n *Node, _, out []*Bus, frame int64) {
-	a, b, ok := o.span(frame)
-	ob := out[0]
-	ob.zero(1)
-	if !ok {
-		return
-	}
-	ob.silent = false
-	rate := n.ctx.rate
-	d := ob.ch[0][:]
-	fv, dv := o.freq.values[:], o.detune.values[:]
-	nyq := rate / 2
-	for i := a; i < b; i++ {
-		f := float64(fv[i])
-		if dt := dv[i]; dt != 0 {
-			f *= math.Exp2(float64(dt) / 1200)
-		}
-		if f > nyq || f < -nyq || f != f {
-			d[i] = 0 // spec: output silence outside the Nyquist range
-			continue
-		}
-		if o.wave == nil {
-			d[i] = float32(math.Sin(2 * math.Pi * o.phase))
-		} else {
-			d[i] = o.wave.sample(o.phase, math.Abs(f), rate)
-		}
-		o.phase += f / rate
-		o.phase -= math.Floor(o.phase)
-	}
-}
-
-// PeriodicWave is a band-limited wavetable set.
-type PeriodicWave struct {
-	real, imag []float64 // Fourier coefficients (index 0 ignored)
-	normalize  bool
-	mu         sync.Mutex
-	tables     *waveTables // built on first use
-}
-
-// MaxPeriodicWaveCoefficients bounds custom waves.
-const MaxPeriodicWaveCoefficients = 8192
-
-const (
-	waveTableSize   = 4096
-	rangesPerOctave = 3
-	numRanges       = 36 // covers 12 octaves of partial counts
-)
-
-type waveTables struct {
-	tables [numRanges][]float32
-	scale  float32
-}
-
-// NewPeriodicWave creates a custom wave from real and imag coefficients
-// (equal lengths, at least 2, at most MaxPeriodicWaveCoefficients).
-func NewPeriodicWave(real, imag []float32, disableNormalization bool) (*PeriodicWave, error) {
-	if len(real) != len(imag) || len(real) < 2 || len(real) > MaxPeriodicWaveCoefficients {
-		return nil, ErrIndexSize
-	}
-	w := &PeriodicWave{real: make([]float64, len(real)), imag: make([]float64, len(imag)), normalize: !disableNormalization}
-	for i := range real {
-		w.real[i] = float64(real[i])
-		w.imag[i] = float64(imag[i])
-	}
-	return w, nil
-}
-
-var (
-	builtinMu    sync.Mutex
-	builtinWaves = map[string]*PeriodicWave{}
-)
-
-// builtinWave returns the shared PeriodicWave of a standard type, with
-// the coefficients the spec defines.
-func builtinWave(typ string) *PeriodicWave {
-	builtinMu.Lock()
-	defer builtinMu.Unlock()
-	if w := builtinWaves[typ]; w != nil {
-		return w
-	}
-	const n = waveTableSize / 2
-	w := &PeriodicWave{real: make([]float64, n), imag: make([]float64, n), normalize: true}
-	for k := 1; k < n; k++ {
-		fk := float64(k)
-		var b float64
-		switch typ {
-		case WaveSquare:
-			if k%2 == 1 {
-				b = 4 / (math.Pi * fk)
-			}
-		case WaveSawtooth:
-			b = 2 / (math.Pi * fk)
-			if k%2 == 0 {
-				b = -b
-			}
-		case WaveTriangle:
-			if k%2 == 1 {
-				b = 8 / (math.Pi * math.Pi * fk * fk)
-				if (k/2)%2 == 1 {
-					b = -b
-				}
-			}
-		}
-		w.imag[k] = b
-	}
-	builtinWaves[typ] = w
-	return w
-}
-
-// tablesFor builds (once; they do not depend on the rate) the
-// band-limited tables: table r keeps the partials below Nyquist for
-// fundamentals in range r. One inverse FFT per range (36 x 4096 points:
-// a few ms), so custom waves cannot stall the render thread.
-func (w *PeriodicWave) tablesFor(float64) *waveTables {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tables != nil {
-		return w.tables
-	}
-	t := &waveTables{scale: 1}
-	maxPartials := min(len(w.real)-1, waveTableSize/2-1)
-	re, im := make([]float64, waveTableSize), make([]float64, waveTableSize)
-	var peak float64
-	for r := 0; r < numRanges; r++ {
-		// Range r covers partial counts maxPartials / 2^(r/rangesPerOctave).
-		np := int(float64(maxPartials) / math.Exp2(float64(r)/rangesPerOctave))
-		if np < 1 {
-			np = 1
-		}
-		// x[i] = sum a_k cos(2 pi k i/N) + b_k sin(2 pi k i/N)
-		//      = Re(FFT(a + j b)[i]) with the forward (e^-j) transform.
-		clear(re)
-		clear(im)
-		for k := 1; k <= np; k++ {
-			re[k], im[k] = w.real[k], w.imag[k]
-		}
-		fft(re, im)
-		if r == 0 {
-			for _, v := range re {
-				peak = math.Max(peak, math.Abs(v))
-			}
-		}
-		t.tables[r] = make([]float32, waveTableSize+1)
-		for i, v := range re {
-			t.tables[r][i] = float32(v)
-		}
-		t.tables[r][waveTableSize] = t.tables[r][0]
-	}
-	if w.normalize && peak > 0 {
-		t.scale = float32(1 / peak)
-	}
-	w.tables = t
-	return t
-}
-
-// sample returns the wave at phase (cycles) for fundamental f.
-func (w *PeriodicWave) sample(phase, f, rate float64) float32 {
-	t := w.tablesFor(rate)
-	maxPartials := float64(min(len(w.real)-1, waveTableSize/2-1))
-	// Highest partial allowed: nyquist / f.
-	allowed := rate / 2 / math.Max(f, 1e-9)
-	r := 0
-	if allowed < maxPartials {
-		r = int(math.Ceil(math.Log2(maxPartials/allowed) * rangesPerOctave))
-		r = min(r, numRanges-1)
-	}
-	tab := t.tables[r]
-	x := phase * waveTableSize
-	i := int(x)
-	if i >= waveTableSize {
-		i = waveTableSize - 1
-	}
-	fr := float32(x - float64(i))
-	return (tab[i] + fr*(tab[i+1]-tab[i])) * t.scale
-}
+// OscillatorNode rendering and PeriodicWave: blink_oscillator.go.
 
 // ---- AudioBufferSourceNode ----
 

@@ -272,11 +272,15 @@ func frame4571(b []byte) []byte {
 // dial starts a TCP or TLS dial on a goroutine; the result arrives as
 // itemDialed with id.
 func (a *Agent) dial(id int, tls bool, remote netip.AddrPort, serverName string) {
+	proxied := a.cfg.Policy.IPHandling == rtc.ProxiedOnly
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		ctx, cancel := context.WithTimeout(a.ctx, dialTimeout)
 		defer cancel()
+		if proxied {
+			ctx = rtc.WithProxyRequired(ctx) // through the user's proxy or not at all (BG-02)
+		}
 		var c net.Conn
 		var err error
 		if tls {

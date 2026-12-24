@@ -1024,11 +1024,11 @@ func (b *uiaBridge) flushEvents() {
 		if !p.root {
 			rid = uiaRuntimeID(ref)
 		}
-		var ptr uintptr
-		if len(rid) > 0 {
-			ptr = uintptr(unsafe.Pointer(&rid[0]))
-		}
-		procUiaRaiseStructureChangedEvent.Call(p.iface(ifSimple), structureChildrenInvalid, ptr, uintptr(len(rid)))
+		// The address is converted in the call expression, so that
+		// LazyProc.Call's uintptrescapes keeps rid on the heap and alive
+		// (nil for the root's empty runtime ID).
+		procUiaRaiseStructureChangedEvent.Call(p.iface(ifSimple), structureChildrenInvalid,
+			uintptr(unsafe.Pointer(unsafe.SliceData(rid))), uintptr(len(rid)))
 		p.release()
 	}
 }

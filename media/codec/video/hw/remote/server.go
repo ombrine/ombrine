@@ -65,6 +65,11 @@ func Serve(c Conn, shm []byte, o ServeOptions) error {
 			s.release(r)
 			continue
 		}
+		if h.Op == OpPresent {
+			// Surface-mode presentation is Android-only; ignore cleanly here.
+			_ = readPresent(r)
+			continue
+		}
 		if s.dispatch(h, r) {
 			return errors.New("remote: test crash")
 		}

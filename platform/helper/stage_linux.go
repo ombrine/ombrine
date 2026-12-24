@@ -136,6 +136,7 @@ func stage1(f Flags, spec RoleSpec) {
 		os.Exit(3)
 	}
 	setPdeathsig()
+	closeExtraFDs(ShmFD + 1)
 	exe, err := openSelfExe()
 	if err != nil {
 		fail("open executable", err)
@@ -164,7 +165,7 @@ func stage1(f Flags, spec RoleSpec) {
 		fail("landlock", err)
 	}
 	t["s1_landlock"] = mono() - f.T0
-	if err := dropCaps(); err != nil {
+	if err := dropCaps(f.Mode); err != nil {
 		fail("drop capabilities", err)
 	}
 	status = append(status, "landlock"+strconv.Itoa(abi), "nnp", "nocaps")
@@ -270,6 +271,12 @@ func stage2(f Flags, spec RoleSpec) {
 		s.extra = strings.Split(x, ",")
 	}
 	setPdeathsig()
+	setNonDumpable()
+	if f.Mode == ModeFull {
+		if err := checkNoCaps(); err != nil {
+			s.Fail(err)
+		}
+	}
 	shm, err := syscall.Mmap(ShmFD, 0, int(f.Shm), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
 		s.Fail(fmt.Errorf("map shared memory: %w", err))

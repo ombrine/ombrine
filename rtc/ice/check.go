@@ -374,6 +374,15 @@ func (a *Agent) handleRequest(now time.Time, base *localCand, m *stun.Message, r
 		a.dropped++
 		return
 	}
+	// Never answer a check on a pair we would refuse to form (a loopback
+	// relay reaching a LAN host base): the peer would take the success as
+	// a valid pair and nominate it, while learnFromRequest drops the
+	// nomination, so each side selects a different pair and nothing on
+	// top of ICE (DTLS) ever connects. Silence lets the peer fail it.
+	if tcp == nil && !base.tcpActive && !compatible(base, &remoteCand{c: Candidate{Protocol: "udp"}, addr: from}) {
+		a.dropped++
+		return
+	}
 	// Role conflict (RFC 8445 7.3.1.1).
 	if tb, ok := m.Uint64(stun.AttrICEControlling); ok && a.controlling {
 		if a.tieBreaker >= tb {

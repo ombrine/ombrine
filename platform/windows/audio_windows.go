@@ -366,15 +366,22 @@ func (w *wasapi) open() error {
 	// The endpoint buffer holds about a third of the target latency
 	// (30..200 ms); the ring holds the rest.
 	devBuf := min(max(c.TargetLatency/3, 30*time.Millisecond), 200*time.Millisecond)
+	// The 64-bit durations take two slots on 32-bit Windows, so the
+	// arguments are packed: wf's address is hidden in an integer there,
+	// and only pinning keeps it valid (a stack-allocated wf could move
+	// with stack growth during the call).
+	var pin runtime.Pinner
+	pin.Pin(wf)
 	args := []uintptr{audclntShareModeShared,
 		audclntStreamFlagsEventCB | audclntStreamFlagsAutoConv | audclntStreamFlagsSRCDefault}
 	args = i64args(args, int64(devBuf/100))
 	args = i64args(args, 0)
 	args = append(args, uintptr(unsafe.Pointer(wf)), 0)
-	if hr := comCall(w.client, vtClientInitialize, args...); failed(hr) {
+	hr = comCall(w.client, vtClientInitialize, args...)
+	pin.Unpin()
+	if failed(hr) {
 		return classifyOpen("IAudioClient::Initialize", hr)
 	}
-	runtime.KeepAlive(wf)
 	var bufFr uint32
 	if hr := comCall(w.client, vtClientGetBufferSize, uintptr(unsafe.Pointer(&bufFr))); failed(hr) || bufFr == 0 {
 		return classifyOpen("IAudioClient::GetBufferSize", hr)

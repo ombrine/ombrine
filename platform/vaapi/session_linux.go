@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64) && !novaapi
+//go:build linux && !android && (amd64 || arm64) && !novaapi && !nogpu
 
 package vaapi
 
@@ -227,10 +227,12 @@ func (s *session) mapSurfaceX(surface uint32, w, h int, read bool) (*mappedImage
 			if err := s.l.check("vaCreateImage", s.l.createImage(s.dpy, unsafe.Pointer(&f), int32(s.surfW), int32(s.surfH), unsafe.Pointer(&s.img))); err != nil {
 				return nil, err
 			}
-			s.hasImg = true
 			if !validNV12(&s.img, s.surfW, s.surfH) {
+				s.l.destroyImage(s.dpy, s.img.ImageID)
+				s.img = vaImage{}
 				return nil, fmt.Errorf("vaapi: driver returned an invalid NV12 image")
 			}
+			s.hasImg = true
 		}
 		m.img = s.img
 		if read {
@@ -286,15 +288,17 @@ func (s *session) readFrameX(surface uint32, w, h int, dst *video.Frame) error {
 // into surface as NV12, padding the coded area by edge replication.
 func (s *session) writeFrameX(surface uint32, f *video.Frame) error {
 	w, h := f.Width, f.Height
+	maxW, maxH := s.surfW, s.surfH
 	m, err := s.mapSurfaceX(surface, s.surfW, s.surfH, false)
 	if err != nil {
 		// Some drivers expose a derived image only of the visible size.
+		maxW, maxH = w, h
 		m, err = s.mapSurfaceX(surface, w, h, false)
 		if err != nil {
 			return err
 		}
 	}
-	pw, ph := min(int(m.img.Width), s.surfW), min(int(m.img.Height), s.surfH)
+	pw, ph := min(int(m.img.Width), maxW), min(int(m.img.Height), maxH)
 	i420ToNV12Padded(m.data[m.yOff:], m.yPitch, m.data[m.uvOff:], m.uvPitch, pw, ph, f)
 	return s.unmapX(m, surface, pw, ph, true)
 }

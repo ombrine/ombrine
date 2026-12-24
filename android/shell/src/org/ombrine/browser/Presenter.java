@@ -17,8 +17,9 @@ import java.nio.channels.FileChannel;
  * shared memory (a memfd it sends with BUFFERS); for each FRAME this class
  * copies the named buffer into an ImageWriter image of the SurfaceView's
  * Surface and queues it: one memcpy, then SurfaceFlinger composes it
- * (RGBX_8888 has Go's RGBA byte order). Called on the socket thread;
- * the surface comes and goes on the UI thread, hence the lock.
+ * (RGBA_8888 has Go's premultiplied RGBA byte order, so transparent holes
+ * show hardware video SurfaceViews behind GoView). Called on the socket
+ * thread; the surface comes and goes on the UI thread, hence the lock.
  */
 final class Presenter {
     private final Shell shell;
@@ -63,14 +64,23 @@ final class Presenter {
         }
     }
 
+    private static final long MAX_PIXELS = 64L << 20;
+    private static final int MAX_SIZE = 512 << 20;
+
     /** Maps a new set of shared buffers (BUFFERS); the fd is closed here. */
     synchronized void map(int w, int h, int stride, int gen, int nbuf, int size, FileDescriptor fd) {
+        boolean owned = false;
         try {
             if (fd == null) throw new IllegalArgumentException("BUFFERS without fd");
-            if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || stride < w * 4 || nbuf < 1 || nbuf > 4
-                    || (long) nbuf * h * stride != size) {
+            if (!android.system.OsConstants.S_ISREG(android.system.Os.fstat(fd).st_mode)) {
+                throw new IllegalArgumentException("BUFFERS fd is not a regular file");
+            }
+            if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || (long) w * h > MAX_PIXELS
+                    || stride < w * 4 || nbuf < 1 || nbuf > 4
+                    || size <= 0 || size > MAX_SIZE || (long) nbuf * h * stride != size) {
                 throw new IllegalArgumentException("bad BUFFERS " + w + "x" + h + " stride " + stride + " n " + nbuf + " size " + size);
             }
+            owned = true;
             try (FileInputStream in = new FileInputStream(fd)) {
                 FileChannel ch = in.getChannel();
                 if (ch.size() < size) throw new IllegalArgumentException("memfd smaller than announced");
@@ -83,7 +93,7 @@ final class Presenter {
             this.nbuf = nbuf;
         } catch (Exception e) {
             Log.w(Shell.TAG, "map", e);
-            Wire.closeQuietly(fd);
+            if (!owned) Wire.closeQuietly(fd);
         }
     }
 
@@ -104,14 +114,14 @@ final class Presenter {
         }
         long t0 = System.nanoTime();
         try {
-            if (writer == null) writer = ImageWriter.newInstance(surface, 3, PixelFormat.RGBX_8888);
+            if (writer == null) writer = ImageWriter.newInstance(surface, 3, PixelFormat.RGBA_8888);
             Image img = writer.dequeueInputImage(); // may wait for a free buffer
             if (img.getWidth() != w || img.getHeight() != h) {
                 // the writer still hands out buffers of the surface's old size
                 // (keyboard, rotation): start a new one at the current size
                 img.close();
                 closeWriter();
-                writer = ImageWriter.newInstance(surface, 3, PixelFormat.RGBX_8888);
+                writer = ImageWriter.newInstance(surface, 3, PixelFormat.RGBA_8888);
                 img = writer.dequeueInputImage();
             }
             long t1 = System.nanoTime();

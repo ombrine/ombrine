@@ -11,6 +11,9 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- PlaybackService: pages keep playing sound in the background -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
 
   <!-- package visibility: whether some app views a download's type, so that
        "Open" can say "no app can open this file" (Shell.canView) -->
@@ -67,5 +70,21 @@
         android:grantUriPermissions="true"/>
 
     <receiver android:name=".NotifyReceiver" android:exported="false"/>
+
+    <!-- the media helper: MediaCodec for the browser's video, in its own
+         process (MediaService.java, android/PROTOCOL.md). Not
+         isolatedProcess: isolated_app may not reach media.player or
+         hwservicemanager, and Codec2's client aborts the process there -->
+    <service
+        android:name=".MediaService"
+        android:process=":media"
+        android:exported="false"/>
+
+    <!-- runs while a page plays sound with the app in the background
+         (Audio.java), so that the system does not freeze the browser -->
+    <service
+        android:name=".PlaybackService"
+        android:exported="false"
+        android:foregroundServiceType="mediaPlayback"/>
   </application>
 </manifest>

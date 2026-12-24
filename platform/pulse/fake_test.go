@@ -30,6 +30,7 @@ type fakeServer struct {
 	neverDrain    bool   // never answer DRAIN
 	requestFlood  bool   // send REQUEST 0xFFFFFFFF after creation
 	absurdLatency bool   // latency replies with huge/negative values
+	sinkUsec      uint64 // custom sink latency in microseconds (0 = 10000)
 	afterCreate   []byte // raw bytes written after the CREATE reply
 
 	mu         sync.Mutex
@@ -46,6 +47,7 @@ type fakeServer struct {
 	tlength    int64
 	prebuf     int64
 	minreq     int64
+	frameBytes int
 	rate       float64 // bytes per second
 	gotAudio   bytes.Buffer
 	cmds       []uint32
@@ -149,7 +151,7 @@ func (f *fakeServer) loop(nc net.Conn) {
 		}
 		if ch != channelControl {
 			f.mu.Lock()
-			if n%8 != 0 {
+			if f.frameBytes > 0 && int(n)%f.frameBytes != 0 {
 				f.t.Errorf("memblock of %d bytes is not frame aligned", n)
 			}
 			f.gotAudio.Write(p)
@@ -205,7 +207,10 @@ func (f *fakeServer) handle(p []byte) {
 		f.mu.Lock()
 		ri, wi, playing := f.readIndex, f.writeIndex, f.started && !f.corked
 		f.mu.Unlock()
-		sinkUsec := uint64(10000)
+		sinkUsec := f.sinkUsec
+		if sinkUsec == 0 {
+			sinkUsec = 10000
+		}
 		if f.absurdLatency {
 			sinkUsec, ri, wi = 1<<62, -1<<40, 1<<62
 		}
@@ -309,6 +314,7 @@ func (f *fakeServer) create(tag uint32, r *tsReader) {
 	}
 	fb := int64(4 * int(channels))
 	f.mu.Lock()
+	f.frameBytes = int(fb)
 	f.tlength = int64(tlength)
 	f.minreq = int64(minreq)
 	f.prebuf = int64(tlength) - int64(minreq) + fb

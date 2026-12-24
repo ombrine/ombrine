@@ -22,8 +22,9 @@ import (
 
 // Tunables.
 const (
-	idleGraceDefault = 10 * time.Second // helper kept this long after the last context closes
-	ackEvery         = 32               // messages between unsolicited ring acknowledgements
+	idleGraceDefault  = 10 * time.Second // helper kept this long after the last context closes
+	ackEvery          = 32               // messages between unsolicited ring acknowledgements
+	maxDroppedReplies = 16               // unsolicited unknown-token replies before killing helper
 )
 
 // testKnobs are set only by this package's tests.
@@ -438,6 +439,8 @@ type helperProc struct {
 	doneCh     chan struct{} // closed once a death is fully processed (callbacks run, policy updated)
 	unmapped   bool
 	seq        uint64 // messages sent
+	ackedSeq   uint64 // highest message seq acknowledged by a reply
+	siteSeq    map[string]uint64
 	tok        uint32
 	pending    map[uint32]*waiter
 	ring       ring
@@ -577,6 +580,9 @@ func (h *helperProc) sendLocked(c *ctxConn, tok uint32, w *waiter) (func(), erro
 	if len(words) == 0 && w == nil {
 		return nil, nil
 	}
+	if h.siteSeq == nil {
+		h.siteSeq = map[string]uint64{}
+	}
 	if w == nil && !h.ackPending && (h.sinceAck+1 >= ackEvery || h.ring.used > h.up/2) {
 		tok = h.nextTokenLocked()
 		w = &waiter{ctx: c}
@@ -631,9 +637,12 @@ func (h *helperProc) sendLocked(c *ctxConn, tok uint32, w *waiter) (func(), erro
 		if _, err := h.sock.Write(b); err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
-				return h.dieLocked(lossHang, "GPU process stopped reading commands", c), ErrLost
+				return h.dieLocked(lossHang, "GPU process stopped reading commands", h.soleSiteLocked(c)), ErrLost
 			}
 			return h.dieLocked(lossCrash, "GPU process connection lost", nil), ErrLost
+		}
+		if c.site != "" {
+			h.siteSeq[c.site] = h.seq
 		}
 		if last {
 			break
@@ -662,10 +671,26 @@ func (h *helperProc) reader() {
 		w, ok := h.pending[r.Token]
 		if !ok {
 			h.dropped++ // IPC-01: never act on a reply we did not ask for
+			var after func()
+			if h.dropped >= maxDroppedReplies {
+				after = h.dieLocked(lossCrash, "GPU process protocol violation", nil)
+			}
 			h.mu.Unlock()
+			if after != nil {
+				after()
+				return
+			}
 			continue
 		}
 		delete(h.pending, r.Token)
+		if w.seq > h.ackedSeq {
+			h.ackedSeq = w.seq
+			for site, seq := range h.siteSeq {
+				if seq <= h.ackedSeq {
+					delete(h.siteSeq, site)
+				}
+			}
+		}
 		if h.ring.complete(w.seq) {
 			close(h.ringCh)
 			h.ringCh = make(chan struct{})
@@ -704,6 +729,21 @@ func guiltyFor(c *ctxConn, reset uint32) *ctxConn {
 		return c
 	}
 	return nil
+}
+
+// soleSiteLocked returns c only if no other site has unacknowledged
+// commands in flight on h; otherwise a hang on the shared helper cannot
+// be reliably attributed to c's site.
+func (h *helperProc) soleSiteLocked(c *ctxConn) *ctxConn {
+	if c == nil || c.site == "" {
+		return nil
+	}
+	for site, seq := range h.siteSeq {
+		if site != c.site && seq > h.ackedSeq {
+			return nil
+		}
+	}
+	return c
 }
 
 // ---------------------------------------------------------------------------
@@ -820,7 +860,13 @@ func (c *ctxConn) Upload(n int) (proto.Ref, []byte, error) {
 			if blockedByOther {
 				return proto.Ref{}, nil, ErrNoSpace
 			}
-			h.die(lossHang, "GPU process did not consume uploads", c)
+			h.mu.Lock()
+			guilty := h.soleSiteLocked(c)
+			after := h.dieLocked(lossHang, "GPU process did not consume uploads", guilty)
+			h.mu.Unlock()
+			if after != nil {
+				after()
+			}
 			return proto.Ref{}, nil, ErrLost
 		}
 		t := time.NewTimer(wait)
@@ -851,6 +897,7 @@ func (c *ctxConn) Download(n int) (proto.Ref, error) {
 	if !ok {
 		return proto.Ref{}, ErrNoSpace
 	}
+	clear(h.shm[h.up+off : h.up+off+uint32(n)])
 	r := proto.Ref{Off: h.up + off, Len: uint32(n)}
 	c.dlCur = append(c.dlCur, r)
 	return r, nil
@@ -907,7 +954,13 @@ func (c *ctxConn) Sync(timeout time.Duration) (*proto.Reply, error) {
 		h.awaitDeath()
 		return nil, ErrLost
 	case <-t.C:
-		h.die(lossHang, fmt.Sprintf("GPU process did not answer within %v", timeout), c)
+		h.mu.Lock()
+		guilty := h.soleSiteLocked(c)
+		after := h.dieLocked(lossHang, fmt.Sprintf("GPU process did not answer within %v", timeout), guilty)
+		h.mu.Unlock()
+		if after != nil {
+			after()
+		}
 		return nil, ErrLost
 	}
 	if r.Token != tok {

@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64) && !novaapi
+//go:build linux && !android && (amd64 || arm64) && !novaapi && !nogpu
 
 package vaapi
 

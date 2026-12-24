@@ -104,6 +104,7 @@ func (p *PeerConnection) setLocal(typ, text string) ([]event, *Error) {
 		p.mlines = p.offerSlots
 		p.commitCredentials(d.s)
 		p.restartPending = false
+		p.addGathered(d)
 		p.pendLocal = d
 		if p.signaling != "have-local-offer" {
 			p.signaling = "have-local-offer"
@@ -122,6 +123,7 @@ func (p *PeerConnection) setLocal(typ, text string) ([]event, *Error) {
 		}
 	}
 	p.commitCredentials(d.s)
+	p.addGathered(d)
 	if typ == "pranswer" {
 		p.pendLocal = d
 		if p.signaling != "have-local-pranswer" {
@@ -148,6 +150,7 @@ func (p *PeerConnection) commitCredentials(s *sdp.Session) {
 	if u := firstUfrag(s); u == p.nextUfrag {
 		p.ufrag, p.pwd = p.nextUfrag, p.nextPwd
 		p.nextUfrag, p.nextPwd = "", ""
+		p.gathered, p.gatheredDone, p.reemit = nil, false, false
 		if p.tc != nil {
 			p.tc.restartICE(p.ufrag, p.pwd)
 		}
@@ -164,11 +167,73 @@ func (p *PeerConnection) rollbackLocal() ([]event, *Error) {
 		return []event{sigEvent("have-remote-offer")}, nil
 	}
 	p.pendLocal = nil
+	p.reemit = len(p.gathered) > 0
 	p.undoPendingMids()
 	p.mlines = p.prevMlines
 	p.offerSlots = nil
 	p.signaling = "stable"
 	return []event{sigEvent("stable")}, nil
+}
+
+// maxGathered bounds the local candidates kept for later descriptions.
+const maxGathered = 256
+
+type gatheredCand struct{ text, url string }
+
+// addGathered puts the local candidates already gathered into a new local
+// description (mu held), as JSEP and Chromium do: candidates are trickled
+// once, while the description current at the time, so a description set
+// later (an answer after a rolled-back offer, a renegotiation) must carry
+// them itself. After a rollback they are also trickled again once the
+// operation resolves, as Chromium gathers anew: the remote may have dropped
+// the first ones while it ignored our colliding offer, and over a TURN
+// relay it needs them to permit our address (no peer-reflexive learning).
+func (p *PeerConnection) addGathered(d *desc) {
+	if len(p.gathered) == 0 {
+		return
+	}
+	idx := -1
+	for i, m := range d.s.Media {
+		if !m.Rejected() {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	m := d.s.Media[idx]
+	have := map[string]bool{}
+	for _, a := range m.Attributes {
+		if a.Key == "candidate" {
+			have[a.Value] = true
+		}
+	}
+	changed := false
+	for _, g := range p.gathered {
+		v := strings.TrimPrefix(g.text, "candidate:")
+		if have[v] || len(m.Attributes) >= 4000 {
+			continue
+		}
+		m.Attributes = append(m.Attributes, sdp.NewAttr("candidate", v))
+		changed = true
+	}
+	if changed {
+		d.text = d.s.Marshal()
+	}
+	if !p.reemit {
+		return
+	}
+	p.reemit = false
+	mid, i16, ufrag := m.Mid(), uint16(idx), p.ufrag
+	for _, g := range p.gathered {
+		init := &ICECandidateInit{Candidate: g.text, SDPMid: &mid, SDPMLineIndex: &i16, UsernameFragment: &ufrag}
+		url := g.url
+		p.reemitEvs = append(p.reemitEvs, func(o Observer) { o.OnICECandidate(init, url) })
+	}
+	if p.gatheredDone {
+		p.reemitEvs = append(p.reemitEvs, func(o Observer) { o.OnICECandidate(nil, "") })
+	}
 }
 
 // undoPendingMids clears mids that were set by the description being

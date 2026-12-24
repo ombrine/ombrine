@@ -148,14 +148,22 @@ func noNewPrivs() error {
 // securebits are locked so that a uid-0 exec gains nothing (when the
 // thread may set them, i.e. as root of its user namespace), the ambient
 // and bounding sets are cleared, then the effective, permitted and
-// inheritable sets.
-func dropCaps() error {
-	syscall.RawSyscall6(syscall.SYS_PRCTL, prSetSecurebits, secbitsAll, 0, 0, 0, 0)
-	syscall.RawSyscall6(syscall.SYS_PRCTL, prCapAmbient, prCapAmbientClear, 0, 0, 0, 0)
+// inheritable sets. In ModeFull, securebits/ambient/bounding errors are
+// fatal so stage 2 cannot regain capabilities across exec.
+func dropCaps(m Mode) error {
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetSecurebits, secbitsAll, 0, 0, 0, 0); e != 0 && m == ModeFull {
+		return fmt.Errorf("prctl securebits: %w", e)
+	}
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prCapAmbient, prCapAmbientClear, 0, 0, 0, 0); e != 0 && m == ModeFull {
+		return fmt.Errorf("prctl cap_ambient: %w", e)
+	}
 	for c := 0; c < 64; c++ {
 		_, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prCapbsetDrop, uintptr(c), 0, 0, 0, 0)
 		if e == syscall.EINVAL {
 			break
+		}
+		if e != 0 && m == ModeFull {
+			return fmt.Errorf("prctl capbset_drop(%d): %w", c, e)
 		}
 	}
 	type capHdr struct {
@@ -168,6 +176,19 @@ func dropCaps() error {
 	if _, _, e := syscall.RawSyscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); e != 0 {
 		return fmt.Errorf("capset: %w", e)
 	}
+	return checkNoCaps()
+}
+
+// checkNoCaps verifies that all effective, permitted and inheritable
+// capability sets are empty.
+func checkNoCaps() error {
+	type capHdr struct {
+		version uint32
+		pid     int32
+	}
+	type capData struct{ eff, perm, inh uint32 }
+	hdr := capHdr{version: 0x20080522}
+	var data [2]capData
 	if _, _, e := syscall.RawSyscall(syscall.SYS_CAPGET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); e != 0 {
 		return fmt.Errorf("capget: %w", e)
 	}
@@ -175,6 +196,29 @@ func dropCaps() error {
 		return errors.New("capabilities still present after capset")
 	}
 	return nil
+}
+
+// setNonDumpable disables core dumps and non-privileged ptrace attachment.
+func setNonDumpable() {
+	syscall.RawSyscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0)
+}
+
+// closeExtraFDs closes any unexpected inherited descriptors above ShmFD.
+func closeExtraFDs(first int) {
+	if nr, err := sysnr("close_range"); err == nil {
+		if _, _, e := syscall.RawSyscall(nr, uintptr(first), ^uintptr(0), 0); e == 0 {
+			return
+		}
+	}
+	ents, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if fd, err := strconv.Atoi(e.Name()); err == nil && fd >= first {
+			syscall.Close(fd)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -475,6 +519,7 @@ func buildRoot(p *Policy) error {
 		devs = append(devs, p.DevNodes...)
 	}
 	for _, n := range devs {
+		n = filepath.Clean(n)
 		st, err := os.Stat(n)
 		if err != nil || st.Mode()&os.ModeCharDevice == 0 || !strings.HasPrefix(n, "/dev/") ||
 			strings.HasPrefix(n, "/dev/dri/card") {

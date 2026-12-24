@@ -54,22 +54,23 @@ const (
 
 // Message types, Go to shell.
 const (
-	gHello      = 101 // version u32, pid u32
-	gBuffers    = 102 // w, h, stride, gen, nbuf, size; 1 fd (memfd)
-	gFrame      = 103 // gen, buf, x0, y0, x1, y1, seq, renderMicros
-	gTitle      = 104 // str
-	gTextInput  = 105 // see textInputPayload
-	gClipSet    = 106 // str
-	gRequest    = 107 // req u32, kind u32, flags u32, n u32, n × str
-	gOpenURI    = 108 // str
-	gShare      = 109 // title str, text str
-	gNotify     = 110 // id u32, flags u32, title str, body str, source str
-	gNotifyDone = 111 // id u32
-	gFullscreen = 112 // on u32
-	gLog        = 113 // str
-	gMoveToBack = 114 //
-	gHaptic     = 115 // kind u32 (1 long press)
-	gOpenFile   = 116 // mime str; 1 fd (superseded by reqOpenFile, which answers; the shell still accepts it)
+	gHello       = 101 // version u32, pid u32
+	gBuffers     = 102 // w, h, stride, gen, nbuf, size; 1 fd (memfd)
+	gFrame       = 103 // gen, buf, x0, y0, x1, y1, seq, renderMicros
+	gTitle       = 104 // str
+	gTextInput   = 105 // see textInputPayload
+	gClipSet     = 106 // str
+	gRequest     = 107 // req u32, kind u32, flags u32, n u32, n × str
+	gOpenURI     = 108 // str
+	gShare       = 109 // title str, text str
+	gNotify      = 110 // id u32, flags u32, title str, body str, source str
+	gNotifyDone  = 111 // id u32
+	gFullscreen  = 112 // on u32
+	gLog         = 113 // str
+	gMoveToBack  = 114 //
+	gHaptic      = 115 // kind u32 (1 long press)
+	gOpenFile    = 116 // mime str; 1 fd (superseded by reqOpenFile, which answers; the shell still accepts it)
+	gVideoLayers = 117 // count u32 (0..4), then count × {id, dst(4), clip(4), flags, z}
 )
 
 // Request kinds (gRequest), answered by sReply with the same req id.
@@ -188,7 +189,7 @@ func (e *enc) bool(v bool) *enc {
 func (e *enc) str(s string) *enc {
 	room := MaxPayload - len(e.b) - 4
 	if room < 0 {
-		room = 0
+		return e
 	}
 	if len(s) > room {
 		s = clipUTF8(s, room)

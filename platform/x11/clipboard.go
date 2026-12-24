@@ -48,6 +48,8 @@ const (
 	incrChunkMax = 256 << 10
 	// maxIncrTransfers bounds concurrent INCR transfers we serve.
 	maxIncrTransfers = 8
+	// maxIncrChunks bounds chunks read during a single INCR transfer.
+	maxIncrChunks = 4096
 )
 
 // Timeouts (variables so that tests can shorten them).
@@ -269,12 +271,21 @@ func (w *Window) readIncr(prop uint32) (string, error) {
 	}
 	var buf []byte
 	var typ uint32
+	total := time.NewTimer(10 * selectionTimeout)
+	defer total.Stop()
 	timer := time.NewTimer(selectionTimeout)
 	defer timer.Stop()
-	for {
+	for chunks := 0; ; chunks++ {
+		if chunks >= maxIncrChunks {
+			c.sendVoid(newReq(opDeleteProperty, 0, 8).u32(w.id).u32(prop))
+			return "", errors.New("x11: INCR transfer exceeded chunk limit")
+		}
 		select {
 		case <-w.clip.propNotify:
 		case <-timer.C:
+			return "", errors.New("x11: INCR transfer timed out")
+		case <-total.C:
+			c.sendVoid(newReq(opDeleteProperty, 0, 8).u32(w.id).u32(prop))
 			return "", errors.New("x11: INCR transfer timed out")
 		case <-c.done:
 			return "", ErrClosed
@@ -394,7 +405,10 @@ func (w *Window) handleSelectionRequest(ev [32]byte) {
 		w.clip.mu.Unlock()
 	}
 	ok := false
-	if owner == w.id && owned && requestor != 0 && png != nil {
+	// Refuse requests naming our own window or the root window so a peer
+	// cannot overwrite our properties or wipe our event mask via INCR.
+	validRequestor := requestor != 0 && requestor != w.id && requestor != c.screen.Root
+	if owner == w.id && owned && validRequestor && png != nil {
 		// an image: TARGETS and image/png only
 		var typ uint32
 		var data []byte
@@ -411,7 +425,7 @@ func (w *Window) handleSelectionRequest(ev [32]byte) {
 				ok = w.startIncr(requestor, prop, typ, data)
 			}
 		}
-	} else if owner == w.id && owned && requestor != 0 {
+	} else if owner == w.id && owned && validRequestor {
 		var typ uint32
 		var data []byte
 		switch target {

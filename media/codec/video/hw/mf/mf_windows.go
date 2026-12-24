@@ -4,6 +4,7 @@ package mf
 
 import (
 	"errors"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -70,8 +71,12 @@ func (c com) setUINT32(key *guid, v uint32) error {
 }
 
 func (c com) setUINT64(key *guid, v uint64) error {
-	args := append([]uintptr{uintptr(unsafe.Pointer(key))}, u64(v)...)
-	return hr(c.call(22, args...))
+	// The key's address is converted in the call expression (not packed
+	// into a slice) so that call's uintptrescapes covers it.
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		return hr(c.call(22, uintptr(unsafe.Pointer(key)), uintptr(v)))
+	}
+	return hr(c.call(22, uintptr(unsafe.Pointer(key)), uintptr(uint32(v)), uintptr(uint32(v>>32))))
 }
 
 func (c com) getUINT32(key *guid) (uint32, error) {
@@ -275,15 +280,35 @@ func (l *lockedBuffer) unlock() {
 
 type regType struct{ major, sub guid }
 
+// enumResult receives MFTEnumEx's outputs (array and count).
+type enumResult struct {
+	arr uintptr
+	n   uint32
+}
+
 // enumMFTs lists transforms of a category (activation objects, to be
 // released by the caller).
 func enumMFTs(category *guid, flags uint32, in, out *regType) ([]com, error) {
-	var arr uintptr
-	var n uint32
+	// The GUID goes by value, which takes a variable number of slots, so
+	// the arguments are packed into a slice and every Go address in it is
+	// an integer that uintptrescapes cannot see: pin each target (which
+	// also moves the outputs to the heap) for the whole call.
+	res := new(enumResult)
+	var pin runtime.Pinner
+	pin.Pin(res)
+	pin.Pin(category)
+	if in != nil {
+		pin.Pin(in)
+	}
+	if out != nil {
+		pin.Pin(out)
+	}
 	args := guidArg(category)
 	args = append(args, uintptr(flags), uintptr(unsafe.Pointer(in)), uintptr(unsafe.Pointer(out)),
-		uintptr(unsafe.Pointer(&arr)), uintptr(unsafe.Pointer(&n)))
+		uintptr(unsafe.Pointer(&res.arr)), uintptr(unsafe.Pointer(&res.n)))
 	r, _, _ := procMFTEnumEx.Call(args...)
+	pin.Unpin()
+	arr, n := res.arr, res.n
 	if err := hr(r); err != nil {
 		return nil, err
 	}

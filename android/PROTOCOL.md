@@ -135,6 +135,7 @@ Validation on the Go side (`messages.go`):
 | 114 | MOVE_TO_BACK | (Back with nowhere to go: `moveTaskToBack`) |
 | 115 | HAPTIC | kind u32 (1 long press) |
 | 116 | OPEN_FILE | mime str, name str; 1 fd (a regular file to open with ACTION_VIEW); superseded by REQUEST 8, which answers |
+| 117 | VIDEO_LAYERS | count u32 (0..4), then count × { id u32 (non-zero, unique), dstX0 i32, dstY0 i32, dstX1 i32, dstY1 i32, clipX0 i32, clipY0 i32, clipX1 i32, clipY1 i32, flags u32 (bit 0: visible), z i32 }; the shell rejects the whole message on a bad count, length, zero or duplicate id, clamps coordinates, confines the clip to dst and the surface, and hides a layer whose dst or clip is empty. Sent only when the active tab's hardware video layers or their device-pixel geometry change. Each layer maps to a `SurfaceView` stacked behind `GoView` (`RGBA_8888`, `ZOrderMediaOverlay`) whose `Surface` is sent over Binder to `MediaService` so `MediaCodec` decodes directly to it while the page punches a transparent hole |
 
 REQUEST kinds (the reply items):
 
@@ -147,12 +148,94 @@ REQUEST kinds (the reply items):
 | 5 unprotect | vault id, blob | 1 item: key |
 | 6 publish download | name, MIME type; 1 fd with the request: the finished file, read-only | 1 item: the content URI. The shell inserts a pending MediaStore Downloads entry, copies the file in, then clears IS_PENDING (deletes the entry on failure), so other apps never see a partial file (30 min timeout) |
 | 7 default browser | none | none: OK when Ombrine holds the browser role (RoleManager request), Cancelled otherwise |
-| 8 open file | MIME type, name; 1 fd (a regular file) | none: OK at once when some app views that type (the shell then copies the file into its cache and opens it with ACTION_VIEW through FilesProvider), NotFound when none does |
+| 8 open file | MIME type, name; 1 fd (a regular file) | none: OK at once when some app views that type (the shell then copies the file into a new share, cache/open/<random id>/<name>, never reusing an earlier share's file or URI, and opens it with ACTION_VIEW through FilesProvider; shares older than an hour or beyond the newest 16 are revoked and deleted at start and before each new share), NotFound when none does |
+| 9 media helper | shared memory size (decimal, 1 MiB..64 MiB), `test` (debuggable builds only: obey fault injection) or empty | none + 2 fds: the browser's end of a Unix stream socket connected to a fresh media service, and the shared memory region (ashmem or memfd) of that size; NotFound when the service cannot start (the shell answers within 10 s, across at most 4 bind attempts); Error for a bad size or flag |
+| 10 media stop | none (sent with req 0) | none: the shell unbinds the media service; the browser drops the reply |
+| 11 audio output | sample rate (8000..192000), channels (1 or 2), buffer frames (the latency asked for), stream name; flags 1 low latency, 2 call voice; 1 fd: the shell's end of a Unix stream socket pair the browser created | 1 item: the credit in frames (what the AudioTrack holds); Error when no track can be made (at most 16 streams). See Audio output |
 
-A REQUEST carries fds only for kinds 6 and 8; the shell closes any others.
+A REQUEST carries fds only for kinds 6, 8 and 11; the shell closes any others.
 At most 64 requests can be in flight. A late reply after a timeout is
 dropped and its fds closed. Every fd from the shell is checked with
-`fstat` (regular file or pipe only) before use.
+`fstat` (regular file or pipe only) before use, except REQUEST 9's socket
+and region, checked as described under Media service.
+
+## Media service
+
+Hardware video decoding runs in `MediaService`, a bound service in its
+own process (`:media`, same uid and SELinux domain as the shell; an
+isolated process cannot reach the codec services) that drives
+MediaCodec. The browser asks for it with REQUEST 9. The shell
+(`MediaLink.java`, on a worker thread):
+
+1. creates a `SharedMemory` region of the requested size and a stream
+   socket pair;
+2. binds the service (5 s per attempt, 10 s for the whole start) and
+   sends it the region and one socket end in a Binder transaction; an
+   instance that still serves an earlier browser answers busy with its
+   pid, and the shell kills it (after checking that the pid is its
+   `:media` process) and binds a fresh one;
+3. replies with the other socket end and the region's fd, then closes its
+   own copies, so that the browser sees EOF when the service dies.
+
+The browser checks the fds (`fstat`: a Unix stream socket, SO_TYPE and
+SO_DOMAIN checked; a memfd of at least the requested size, or an ashmem
+device whose ASHMEM_GET_SIZE is at least that size) and maps the region. From then on
+it talks to the service directly with the media helper protocol of
+`media/codec/video/hw/remote` (4-byte little-endian length before each
+message): the service is the helper, and the browser's `remote.Client`
+supervises it (per-call deadlines, restart with backoff, off after 3
+crashes in 2 minutes). The service process serves one connection and
+exits when its socket closes; REQUEST 10 unbinds it. The browser keeps
+all bitstream parsing and sends only validated access units. `adb shell
+dumpsys activity org.ombrine.browser/.MainActivity
+ombrine-media-crash|ombrine-media-hang|ombrine-media-panic` injects a
+fault into a running service (debuggable builds; DUMP holders only).
+
+## Audio output
+
+Each audio output stream (platform.OpenAudio: media elements, Web Audio,
+call voice) is an `AudioTrack` in the shell (`Audio.java`), opened with
+REQUEST 11 and fed over the stream socket sent with it. The browser mixes
+more than two channels down to stereo. Messages on that socket are a
+little-endian u32 type, a u32 payload length (at most 64 KiB), then the
+payload:
+
+| type | direction | payload |
+|---|---|---|
+| 1 DATA | browser → shell | float32 LE interleaved samples (whole frames) |
+| 2 PAUSE | browser → shell | none (the page paused) |
+| 3 RESUME | browser → shell | none (the page plays again; also undoes a pause the system imposed) |
+| 4 FLUSH | browser → shell | epoch u32 (the new one): queued samples are dropped |
+| 5 AUDIBLE | browser → shell | u32: 1 when the stream played sound in the last 2 s, 0 when not |
+| 101 POS | shell → browser | epoch u32, flags u32 (1 playing), consumed i64 (frames the track took in this epoch), played i64 (frames heard since open, monotonic), lag i64 (frames taken but not yet heard, from `getTimestamp`) |
+
+The browser never has more than the credit in frames queued (sent in
+the epoch minus consumed), so `AudioTrack.write` does not block for long
+and the latency is the buffer asked for. An AudioTrack starts only once
+its buffer is full, so the browser pads with silence when it drains. The
+shell reports every 10 ms (low-latency streams) or 20 ms while a track
+plays, and after each write or flush. Either side closing the socket
+ends the stream; a dead track (`ERROR_DEAD_OBJECT`, route lost) closes
+it and the browser's pipeline opens a new one.
+
+Policy (shell):
+
+- audio focus (`AUDIOFOCUS_GAIN`, delayed gain accepted) is requested
+  while some stream plays sound and abandoned 5 s after the last one
+  stops; a transient loss (a call) pauses every stream until focus comes
+  back; a "can duck" loss is left to the system's automatic ducking; a
+  permanent loss pauses the streams that were playing sound until the
+  page sends RESUME;
+- `ACTION_AUDIO_BECOMING_NOISY` (headphones unplugged, Bluetooth
+  disconnected) pauses the streams playing sound the same way; other
+  route changes are followed by the AudioTrack itself, and the reported
+  lag follows the new route;
+- when the activity stops, silent streams are paused until it starts
+  again, while streams playing sound and call voice keep playing under
+  `PlaybackService`, a `mediaPlayback` foreground service with an
+  ongoing notification (started within the background-start grace
+  period, stopped when the app is visible again or 10 s after the sound
+  stops), so that the system does not freeze the app.
 
 ## Frames
 
@@ -163,8 +246,10 @@ dropped and its fds closed. Every fd from the shell is checked with
 - `Present` takes a free buffer (initially both), copies the region
   damaged since that buffer was last written (per-buffer damage
   tracking), then sends FRAME. The shell copies the buffer into an
-  `ImageWriter` image of its Surface (format RGBX_8888, the same byte
-  order as Go's RGBA), queues it, and sends ACK for the buffer. The
+  `ImageWriter` image of its Surface (format RGBA_8888, premultiplied,
+  matching Go's RGBA so punched transparent holes reveal hardware video
+  SurfaceViews underneath while overlays blend natively), queues it, and
+  sends ACK for the buffer. The
   shell **must ACK every FRAME**, even one it could not draw (no
   surface, stale gen), or the browser runs out of buffers.
 - While the app is stopped (LIFECYCLE 2), `Present` only records

@@ -3,7 +3,7 @@
 // the Java shell's socket) provide them to the platform packages whose
 // API is process-wide rather than per window: platform/keyring
 // (keyring.Open), platform/notify (notify.System), platform/shell
-// (OpenFile) and platform.PreferredLanguages.
+// (OpenFile), platform.PreferredLanguages and platform.OpenAudio.
 //
 // The backend calls Set when its connection is up; those packages call
 // Get first and fall back to their usual implementation when it is nil.
@@ -11,7 +11,11 @@
 // time, and return an error (never panic) once the connection is gone.
 package hostsvc
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+
+	"browser/platform/internal/ptypes"
+)
 
 // Keyring wraps and unwraps the password store's data key (the
 // platform/keyring Protector interface, repeated to avoid an import
@@ -62,6 +66,9 @@ type Host struct {
 	Opener    Opener
 	Publisher Publisher
 	Languages func() []string
+	// Audio opens an audio output stream (platform.OpenAudio); errors
+	// wrap ptypes.ErrNoAudio when the host has no output for it.
+	Audio func(ptypes.AudioConfig) (ptypes.AudioStream, error)
 }
 
 var cur atomic.Pointer[Host]

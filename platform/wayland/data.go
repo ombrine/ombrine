@@ -283,11 +283,12 @@ func (s *selection) handleSource(src *object, op uint16, args []arg) {
 		}
 		args[1].fd = -1
 		data := s.text
-		if args[0].s == "STRING" {
-			data = latin1(data)
-		}
+		toLatin1 := args[0].s == "STRING"
 		s.writers++
 		go func() {
+			if toLatin1 {
+				data = latin1(data)
+			}
 			writeFD(fd, data)
 			s.mu.Lock()
 			s.writers--
@@ -325,8 +326,19 @@ func latin1(s string) string {
 	return string(b)
 }
 
-// writeFD writes data to a pipe fd from the compositor, bounded in time.
+// writeFD writes data to a pipe or socket fd from the compositor, bounded
+// in time. Regular files and other non-pollable fds are refused because
+// SetWriteDeadline has no effect on them.
 func writeFD(fd int, data string) {
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		syscall.Close(fd)
+		return
+	}
+	if mode := st.Mode & syscall.S_IFMT; mode != syscall.S_IFIFO && mode != syscall.S_IFSOCK {
+		syscall.Close(fd)
+		return
+	}
 	syscall.SetNonblock(fd, true)
 	f := os.NewFile(uintptr(fd), "selection")
 	defer f.Close()

@@ -261,7 +261,9 @@ const (
 // extension points (AppInit DLLs, hooks)
 // are disabled, images load only from local, non-low-integrity files
 // with System32 first, non-system fonts are refused, plus the extra steps
-// named (Lock* constants). It fails if a step fails.
+// named (Lock* constants). It fails if a step fails, except a step
+// named with a "?" suffix (LockWin32k+"?"): that one is best effort, and
+// a failure only shows in the sandbox description ("-win32k").
 func (s *Stage2) LockDown(extra ...string) error {
 	if s.locked {
 		return nil
@@ -274,10 +276,19 @@ func (s *Stage2) LockDown(extra ...string) error {
 		{"imageload", func() error { return mitigate(mitigationImageLoad, 1|2|4) }},
 		{"nofonts", func() error { return mitigate(mitigationFontDisable, 1) }},
 	}
+	type step struct {
+		name     string
+		optional bool
+		fn       func() error
+	}
+	var list []step
+	for _, st := range steps {
+		list = append(list, step{name: st.name, fn: st.fn})
+	}
 	for _, x := range extra {
-		x := x
+		name, optional := strings.CutSuffix(x, "?")
 		var fn func() error
-		switch x {
+		switch name {
 		case LockUntrusted:
 			fn = lowerIntegrity
 		case LockNoDynCode:
@@ -291,23 +302,26 @@ func (s *Stage2) LockDown(extra ...string) error {
 		default:
 			return fmt.Errorf("helper: unknown lock-down step %q", x)
 		}
-		steps = append(steps, struct {
-			name string
-			fn   func() error
-		}{x, fn})
+		list = append(list, step{name, optional, fn})
 	}
-	for _, st := range steps {
+	var desc []string
+	for _, st := range list {
 		if err := st.fn(); err != nil {
-			return fmt.Errorf("%s: %w", st.name, err)
+			if !st.optional {
+				return fmt.Errorf("%s: %w", st.name, err)
+			}
+			desc = append(desc, "-"+st.name)
+			continue
 		}
+		desc = append(desc, st.name)
 	}
 	if t, err := querySelfToken(); err == nil {
 		if t.integrity == 0 {
 			s.sandbox = strings.Replace(s.sandbox, "lowil", "untrustedil", 1)
 		}
 	}
-	for _, st := range steps {
-		s.sandbox += "+" + st.name
+	for _, d := range desc {
+		s.sandbox += "+" + d
 	}
 	s.locked = true
 	s.Mark("lockdown")

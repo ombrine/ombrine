@@ -4,6 +4,7 @@ package mf
 
 import (
 	"errors"
+	"os"
 	"unsafe"
 )
 
@@ -22,7 +23,17 @@ type d3dDevice struct {
 	manager com // IMFDXGIDeviceManager
 }
 
+// testFailD3D is a test hook (BROWSER_MF_TEST_FAIL_D3D, set by the media
+// helper's test-only "faild3d" argument): the probe reports DXVA decode
+// profiles and newD3DDevice fails, as on an adapter whose driver lists
+// profiles but cannot create a video device. Opening the hardware path
+// then fails and the software path must take over.
+func testFailD3D() bool { return os.Getenv("BROWSER_MF_TEST_FAIL_D3D") != "" }
+
 func newD3DDevice() (*d3dDevice, error) {
+	if testFailD3D() {
+		return nil, errors.New("mf: D3D11 device creation disabled (BROWSER_MF_TEST_FAIL_D3D)")
+	}
 	if err := procD3D11CreateDevice.Find(); err != nil {
 		return nil, err
 	}

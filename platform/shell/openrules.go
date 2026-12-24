@@ -33,16 +33,26 @@ var windowsDangerousExts = extSet(`
 	.diagcab .appx .appxbundle .msix .msixbundle .appinstaller .ocx .drv
 	.py .pyw .pyz .pyzw .pl .rb .vb .vbscript .ins .isp .its .theme
 	.themepack .deskthemepack .rdp .vsto .diagcfg .diagpkg .appcontent-ms
-	.wsb .wll .ahk .au3 .dqy .oqy .rqy .odc .pyd .mof .slk .iqy`)
+	.wsb .wll .ahk .au3 .dqy .oqy .rqy .odc .pyd .mof .slk .iqy
+	.iso .img .vhd .vhdx .wim`)
 
 // darwinDangerousExts are refused by OpenFile on macOS: bundles and
 // files that LaunchServices hands to a launcher that runs code
 // (Terminal command files, Automator workflows, Finder locations that
-// may point at executables).
+// may point at executables), installers, scripts, and disk images.
 var darwinDangerousExts = extSet(`
 	.app .command .tool .terminal .workflow .action .definition .fileloc
 	.inetloc .prefpane .qlgenerator .saver .kext .osax .scptd .sh .zsh
-	.bash .csh .ksh .jar`)
+	.bash .csh .ksh .jar .pkg .mpkg .scpt .applescript .webloc .url
+	.sparseimage .sparsebundle .iso .img .appex .service .plugin .bundle
+	.mobileconfig`)
+
+// unixDangerousExts are refused by OpenFile on Linux/Unix: desktop
+// launchers, scripts, AppImages, installers and archives executed by
+// handlers.
+var unixDangerousExts = extSet(`
+	.desktop .appimage .sh .bash .zsh .csh .ksh .py .pl .rb .jar .run
+	.deb .rpm .flatpakref .flatpakrepo .snap .exe`)
 
 func extSet(list string) map[string]bool {
 	m := map[string]bool{}
@@ -69,6 +79,9 @@ func checkOpenableWindows(p, pathext string) error {
 	if name == "" || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
 		return errRefusedTrailing
 	}
+	if i := strings.Index(name, ".{"); i >= 0 && strings.IndexByte(name[i+2:], '}') >= 0 {
+		return refusedType("CLSID")
+	}
 	ext := lowerExt(name)
 	if ext == "" {
 		return nil
@@ -92,11 +105,25 @@ func checkOpenableWindows(p, pathext string) error {
 }
 
 // checkOpenableDarwin refuses application bundles and launcher types for
-// the macOS path p (case-insensitive; a trailing slash is ignored).
+// the macOS path p (case-insensitive; a trailing slash is ignored). It
+// also inspects ancestor segments so files inside .app/.bundle packages
+// cannot be opened directly.
 func checkOpenableDarwin(p string) error {
 	p = strings.TrimRight(p, "/")
+	for _, seg := range strings.Split(p, "/") {
+		if ext := lowerExt(seg); darwinDangerousExts[ext] {
+			return refusedType(ext)
+		}
+	}
+	return nil
+}
+
+// checkOpenableUnix refuses desktop entries, scripts, AppImages and
+// package installers for Linux/Unix OpenFile.
+func checkOpenableUnix(p string) error {
+	p = strings.TrimRight(p, "/")
 	name := p[strings.LastIndexByte(p, '/')+1:]
-	if ext := lowerExt(name); darwinDangerousExts[ext] {
+	if ext := lowerExt(name); unixDangerousExts[ext] {
 		return refusedType(ext)
 	}
 	return nil

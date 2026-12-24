@@ -559,6 +559,46 @@ func (d *decoder) Implementation() (string, bool) {
 	return d.cand.b.Name(), d.cand.cap.Accel == AccelHardware
 }
 
+// SetSurfaceLayer implements video.SurfaceLayerSetter: directs a
+// Surface-capable backend (Android MediaCodec) to decode directly to
+// layerID (>0) or back to CPU YUV frames (0).
+func (d *decoder) SetSurfaceLayer(layerID uint32) bool {
+	if d.closed || d.fallback != nil {
+		return layerID == 0
+	}
+	if d.opts.SurfaceLayer == layerID && (d.be == nil || layerID == 0) {
+		return true
+	}
+	old := d.opts.SurfaceLayer
+	d.opts.SurfaceLayer = layerID
+	if d.be == nil {
+		return true
+	}
+	sl, ok := d.be.(SurfaceLayerSetter)
+	if !ok {
+		d.opts.SurfaceLayer = 0
+		return layerID == 0
+	}
+	for _, f := range d.reorder {
+		f.Release()
+	}
+	d.reorder = nil
+	if err := sl.SetSurfaceLayer(layerID); err != nil {
+		d.opts.SurfaceLayer = 0
+		if old != 0 {
+			// it may still render to the old Surface: reopen in
+			// CPU mode at the next key frame
+			d.dropBackend(false)
+		}
+		if layerID != 0 {
+			return false
+		}
+	}
+	d.resetParsers()
+	d.needKey = true
+	return true
+}
+
 // Flush implements video.Decoder: held frames are returned and the next
 // sample must be a key frame.
 func (d *decoder) Flush() (out []*video.Frame) {

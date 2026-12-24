@@ -433,10 +433,15 @@ func (st *secureTransport) localCandidate(c *ice.Candidate) {
 	ufrag := p.ufrag
 	var init *ICECandidateInit
 	url := ""
-	if c != nil {
+	if c == nil {
+		p.gatheredDone = true
+	} else {
 		text := c.String()
 		init = &ICECandidateInit{Candidate: text, SDPMid: &mid, SDPMLineIndex: &idx, UsernameFragment: &ufrag}
 		url = c.URL
+		if len(p.gathered) < maxGathered {
+			p.gathered = append(p.gathered, gatheredCand{text, url})
+		}
 		if d != nil && int(idx) < len(d.s.Media) && len(d.s.Media[idx].Attributes) < 4000 {
 			m := d.s.Media[idx]
 			m.Attributes = append(m.Attributes, sdp.NewAttr("candidate", strings.TrimPrefix(text, "candidate:")))

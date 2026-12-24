@@ -208,35 +208,46 @@ func TestEscapeProbes(t *testing.T) {
 	defer func() {
 		testCaps = func() []remote.BackendCaps { return []remote.BackendCaps{{Name: "fake", Caps: fake.Caps}} }
 	}()
+	full := []string{"untrustedil", "restricted", "job", "uilimits", "changenotifyonly", "imageload", "+win32k", "nodyncode", "signedonly", "stricthandle"}
+	base := []string{"restricted", "job", "uilimits", "changenotifyonly", "imageload", "stricthandle"}
 	for _, c := range []struct {
-		mode helper.Mode
-		dxva bool
-	}{{m, false}, {helper.ModeLandlockOnly, false}, {m, true}} {
+		mode    helper.Mode
+		arg     string   // "dxva": the default (DXVA on, desktop access)
+		want    []string // in the sandbox description
+		notWant []string
+	}{
+		{m, "", full, nil},                       // BROWSER_MEDIA_HELPER_DXVA=0
+		{helper.ModeLandlockOnly, "", full, nil}, // reduced mode, DXVA off
+		{m, "dxva", base, nil},                   // the default; on the VM no hardware decoder: lockNoHardware
+		{helper.ModeLandlockOnly, "dxva", base, nil},
+		{m, "dxva,faild3d", append(base, "lowil"), []string{"untrustedil", "win32k", "nodyncode", "signedonly"}}, // hardware decoder advertised: lockHardware
+	} {
 		mode := c.mode
-		o := helper.SpawnOptions{Role: Role, Mode: mode, ShmSize: 1 << 20,
+		what := fmt.Sprintf("mode %v arg %q", mode, c.arg)
+		o := helper.SpawnOptions{Role: Role, Mode: mode, ShmSize: 1 << 20, Arg: c.arg, Desktop: strings.HasPrefix(c.arg, "dxva"),
 			Test: &helper.TestOptions{Home: home, BrowserPID: os.Getpid()}}
-		want := []string{"untrustedil", "restricted", "job", "uilimits", "changenotifyonly", "imageload", "win32k", "nodyncode", "signedonly", "stricthandle"}
-		if c.dxva {
-			o.Desktop, o.Arg = true, "dxva"
-			want = []string{"lowil", "restricted", "job", "uilimits", "changenotifyonly", "imageload"}
-		}
 		p, err := spawn(o)
 		if err != nil {
-			t.Fatalf("mode %v dxva %v: %v", mode, c.dxva, err)
+			t.Fatalf("%s: %v", what, err)
 		}
-		t.Logf("mode %v dxva %v: token %s; helper reports %s, backends %v, timing %v", mode, c.dxva, p.p.Sandbox, p.ready.Sandbox,
+		t.Logf("%s: token %s; helper reports %s, backends %v, timing %v", what, p.p.Sandbox, p.ready.Sandbox,
 			p.payload.Backends, p.ready.Timing)
 		logProbes(t, p.payload.Probes)
-		for _, w := range want {
+		for _, w := range c.want {
 			if !strings.Contains(p.ready.Sandbox, w) {
-				t.Errorf("mode %v dxva %v: sandbox %q lacks %s", mode, c.dxva, p.ready.Sandbox, w)
+				t.Errorf("%s: sandbox %q lacks %s", what, p.ready.Sandbox, w)
+			}
+		}
+		for _, w := range c.notWant {
+			if strings.Contains(p.ready.Sandbox, w) {
+				t.Errorf("%s: sandbox %q has %s", what, p.ready.Sandbox, w)
 			}
 		}
 		if mode == helper.ModeFull && !strings.Contains(p.ready.Sandbox, "appcontainer") {
 			t.Errorf("sandbox %q is not an AppContainer", p.ready.Sandbox)
 		}
 		if bad := helper.CheckWinProbes(p.payload.Probes, mode != helper.ModeFull); len(bad) != 0 {
-			t.Errorf("mode %v dxva %v: escape probes: %v", mode, c.dxva, bad)
+			t.Errorf("%s: escape probes: %v", what, bad)
 		}
 		p.Kill()
 		<-p.Done()
@@ -248,6 +259,63 @@ func TestEscapeProbes(t *testing.T) {
 		t.Error("helper ran outside its job")
 	} else {
 		t.Logf("outside the job: %v", err)
+	}
+}
+
+// TestDXVAFallback: a helper whose Media Foundation advertises DXVA but
+// cannot create the D3D11 device (test argument "faild3d") still decodes
+// H.264: the hardware candidate fails at open and the decoder takes the
+// software MFT through the same helper.
+func TestDXVAFallback(t *testing.T) {
+	m := needSandbox(t)
+	ss, cfg := clip(t)
+	e := newEnv(t, remote.Options{}, "mediafoundation", helper.SpawnOptions{Mode: m, Desktop: true, Arg: "dxva,faild3d",
+		Test: &helper.TestOptions{}})
+	list, err := e.c.Probe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hwCap := false
+	for _, b := range list {
+		for _, c := range b.Caps {
+			if c.Codec == media.CodecH264 && !c.Encode && c.Accel == hw.AccelHardware {
+				hwCap = true
+			}
+		}
+	}
+	if !hwCap {
+		t.Fatalf("the helper advertises no hardware H.264 decoder: %+v", list)
+	}
+	d, err := hw.NewDecoder(media.CodecH264, hw.DecoderOptions{Backend: e.name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.Configure(cfg, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range ss {
+		fr, err := d.Decode(s)
+		if err != nil {
+			t.Fatalf("frame %d: %v", n, err)
+		}
+		for _, f := range fr {
+			n++
+			f.Release()
+		}
+	}
+	for _, f := range d.Flush() {
+		n++
+		f.Release()
+	}
+	name, hard := d.(video.ImplementationReporter).Implementation()
+	t.Logf("decoded %d/%d frames with %s (hardware %v); helper %s", n, len(ss), name, hard, e.last(t).ready.Sandbox)
+	if n != len(ss) || name != e.name || hard {
+		t.Errorf("decoded %d/%d frames with %s (hardware %v), want all through %s in software", n, len(ss), name, hard, e.name)
+	}
+	if sb := e.last(t).ready.Sandbox; !strings.Contains(sb, "lowil") || strings.Contains(sb, "nodyncode") {
+		t.Errorf("helper sandbox %q: want the hardware lock-down (low integrity, no dynamic-code ban)", sb)
 	}
 }
 
@@ -299,7 +367,8 @@ func TestSandboxMatrix(t *testing.T) {
 	for _, lock := range []string{"none", "untrusted", "nodyncode", "signedonly", "stricthandle", "win32k"} {
 		cfgs = append(cfgs, cfgT{"acr", "lock=" + lock, 0})
 	}
-	cfgs = append(cfgs, cfgT{"acrd", "dxva", 0}, cfgT{"acrd", "dxva,lock=untrusted.nodyncode.signedonly.stricthandle", 0})
+	cfgs = append(cfgs, cfgT{"acrd", "dxva", 0}, cfgT{"acrd", "dxva,faild3d", 0},
+		cfgT{"acrd", "dxva,lock=untrusted.nodyncode.signedonly.stricthandle", 0}, cfgT{"acrd", "dxva,lock=win32k", 0})
 	testCaps = func() []remote.BackendCaps { return remote.LocalCaps(10 * time.Second) }
 	defer func() {
 		testCaps = func() []remote.BackendCaps { return []remote.BackendCaps{{Name: "fake", Caps: fake.Caps}} }
@@ -568,7 +637,12 @@ func TestDecodeTiming(t *testing.T) {
 		report("in-process", lat, n, cpu(t)-c0, 0, time.Since(w0))
 		return
 	}
-	e := newEnv(t, remote.Options{}, "mediafoundation", helper.SpawnOptions{Mode: m})
+	_ = m
+	o, err := launchOptions(0) // as in production (BROWSER_MEDIA_HELPER_DXVA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, remote.Options{}, "mediafoundation", o)
 	decodeAll(e.name, ss, cfg, 1) // warm-up (starts the helper)
 	hp := e.last(t)
 	h0 := procCPU(t, hp)

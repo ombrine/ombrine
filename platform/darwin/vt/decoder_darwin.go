@@ -88,8 +88,10 @@ func formatDescription(c Codec, ps [][]byte) (uintptr, error) {
 	}
 	ptrs := make([]uintptr, len(ps))
 	sizes := make([]uintptr, len(ps))
-	// The parameter sets are copied into one pinned C-visible buffer: Go
-	// pointers inside a Go array must not be handed to C.
+	// The parameter sets are copied into one buffer whose element
+	// addresses go into ptrs as integers, which the GC neither updates
+	// nor traces: buf (and the two arrays) are pinned for the CoreMedia
+	// call, which also keeps a small buf off the movable goroutine stack.
 	total := 0
 	for _, p := range ps {
 		if len(p) == 0 || len(p) > 1<<16 {
@@ -98,6 +100,11 @@ func formatDescription(c Codec, ps [][]byte) (uintptr, error) {
 		total += len(p)
 	}
 	buf := make([]byte, total)
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(&buf[0])
+	pin.Pin(&ptrs[0])
+	pin.Pin(&sizes[0])
 	off := 0
 	base := uintptr(unsafe.Pointer(&buf[0]))
 	for i, p := range ps {
@@ -113,7 +120,6 @@ func formatDescription(c Codec, ps [][]byte) (uintptr, error) {
 	} else {
 		st = cmVideoFormatDescriptionCreateFromHEVCParameterSets(0, uintptr(len(ps)), unsafe.Pointer(&ptrs[0]), unsafe.Pointer(&sizes[0]), 4, 0, &fd)
 	}
-	runtime.KeepAlive(buf)
 	if err := status(st); err != nil {
 		return 0, fmt.Errorf("vt: format description: %w", err)
 	}

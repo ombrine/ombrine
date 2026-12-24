@@ -350,22 +350,29 @@ func (p *parser) parseSection(kind string) error {
 }
 
 func (p *parser) parseStmt(kind string, t token) error {
-	lw := strings.ToLower(t.s)
-	switch lw {
-	case "include", "augment", "override", "replace", "alternate":
-		// Merge-mode prefix or include "file" (no ';' needed).
-		nt := p.peek()
-		if nt.kind == tString {
-			p.next()
-			return nil
+	var lw string
+	for {
+		lw = strings.ToLower(t.s)
+		switch lw {
+		case "include", "augment", "override", "replace", "alternate":
+			// Merge-mode prefix or include "file" (no ';' needed).
+			// Consume consecutive merge-mode keywords iteratively to avoid
+			// unbounded recursion on hostile keymaps.
+			nt := p.peek()
+			if nt.kind == tString {
+				p.next()
+				return nil
+			}
+			if nt.kind == tIdent {
+				p.next()
+				t = nt
+				continue
+			}
+			return p.skipStmt()
+		case "virtual_modifiers":
+			return p.parseVmodDecl()
 		}
-		if nt.kind == tIdent {
-			p.next()
-			return p.parseStmt(kind, nt)
-		}
-		return p.skipStmt()
-	case "virtual_modifiers":
-		return p.parseVmodDecl()
+		break
 	}
 	switch kind {
 	case "keycodes":

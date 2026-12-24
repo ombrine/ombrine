@@ -3,6 +3,7 @@ package remote
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -144,6 +145,7 @@ type link struct {
 	sendMu sync.Mutex
 	users  atomic.Int32 // goroutines holding a channel or about to
 	live   atomic.Int32 // open sessions
+	used   atomic.Int64 // UnixNano when a session closed or a call ended last (idle exit)
 
 	mu      sync.Mutex
 	pending map[uint32]chan []byte
@@ -188,8 +190,30 @@ func (l *link) queueRelease(off int) {
 	}
 }
 
-// flushReleases sends the queued releases.
+// flushReleases sends the queued releases under a bounded watchdog and write
+// deadline so a non-reading helper cannot stall the timer or GC cleanup.
 func (l *link) flushReleases() {
+	if l.isDead() {
+		return
+	}
+	offs := l.takeReleases()
+	if len(offs) == 0 {
+		return
+	}
+	timeout := l.sendTimeout()
+	deadline := time.Now().Add(timeout)
+	watchdog := time.AfterFunc(timeout, func() {
+		if l.fail("deadline") && l.c != nil {
+			l.c.logf("mediahelper: %s send missed its %v deadline; killing the helper", OpRelease, timeout)
+		}
+	})
+	defer watchdog.Stop()
+	if err := l.sendReleasesUntil(offs, deadline); err != nil {
+		l.failSend(OpRelease, timeout, err)
+	}
+}
+
+func (l *link) takeReleases() []int {
 	l.relMu.Lock()
 	offs := l.rel
 	l.rel = nil
@@ -197,6 +221,20 @@ func (l *link) flushReleases() {
 		l.relTimer.Stop()
 	}
 	l.relMu.Unlock()
+	return offs
+}
+
+// flushReleasesUntil sends any queued releases within the caller's deadline
+// (the caller's watchdog already covers this call).
+func (l *link) flushReleasesUntil(deadline time.Time) error {
+	offs := l.takeReleases()
+	if len(offs) == 0 {
+		return nil
+	}
+	return l.sendReleasesUntil(offs, deadline)
+}
+
+func (l *link) sendReleasesUntil(offs []int, deadline time.Time) error {
 	for len(offs) > 0 && !l.isDead() {
 		k := min(len(offs), maxRelease)
 		w := newMessage(Header{Op: OpRelease, Channel: noChannel})
@@ -204,9 +242,15 @@ func (l *link) flushReleases() {
 		for _, o := range offs[:k] {
 			w.int(o)
 		}
-		l.send(w.b)
+		if err := l.sendUntil(w.b, deadline); err != nil {
+			return err
+		}
 		offs = offs[k:]
 	}
+	if l.isDead() {
+		return ErrClosed
+	}
+	return nil
 }
 
 func (l *link) isDead() bool {
@@ -218,15 +262,45 @@ func (l *link) isDead() bool {
 	}
 }
 
-// fail marks the helper dead, kills it and tells the client.
-func (l *link) fail(reason string) {
+// fail marks the helper dead, kills it, closes the transport to interrupt any
+// blocked I/O, and tells the client. It reports whether this call made the
+// transition.
+func (l *link) fail(reason string) bool {
+	won := false
 	l.once.Do(func() {
+		won = true
 		l.reason.Store(reason)
-		close(l.dead)
+		// Kill before closing the transport so synchronous Windows pipes fail
+		// immediately instead of waiting on CloseHandle; also close Conn in
+		// case a custom Process.Kill does not close it.
 		l.p.Kill()
-		l.c.lost(l, reason)
+		if c := l.p.Conn(); c != nil {
+			_ = c.Close()
+		}
+		if l.c != nil {
+			l.c.lost(l, reason)
+		}
+		close(l.dead)
 		l.maybeRelease()
 	})
+	return won
+}
+
+func (l *link) failSend(op Op, timeout time.Duration, err error) {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if l.fail("deadline") && l.c != nil {
+			l.c.logf("mediahelper: %s send missed its %v deadline; killing the helper", op, timeout)
+		}
+		return
+	}
+	l.fail("send failed")
+}
+
+func (l *link) sendTimeout() time.Duration {
+	if l.c != nil && l.c.o.CallTimeout > 0 {
+		return l.c.o.CallTimeout
+	}
+	return 2 * time.Second
 }
 
 // maybeRelease unmaps shared memory once the helper is dead and no
@@ -273,6 +347,27 @@ func (l *link) readLoop() {
 // missed deadline kills the helper. The reader is positioned after the
 // reply head; the status error is returned too.
 func (l *link) call(h Header, w *writer, timeout time.Duration) (*reader, error) {
+	_, r, err := l.callHeader(h, w, timeout)
+	return r, err
+}
+
+func (l *link) callHeader(h Header, w *writer, timeout time.Duration) (Header, *reader, error) {
+	if l.isDead() {
+		return Header{}, nil, ErrLost
+	}
+	if timeout <= 0 {
+		timeout = l.sendTimeout()
+	}
+	deadline := time.Now().Add(timeout)
+	// Start an independent watchdog before queueing, locking, flushing or
+	// sending so a non-reading helper cannot block the call past timeout.
+	watchdog := time.AfterFunc(timeout, func() {
+		if l.fail("deadline") && l.c != nil {
+			l.c.logf("mediahelper: %s call missed its %v deadline; killing the helper", h.Op, timeout)
+		}
+	})
+	defer watchdog.Stop()
+
 	ch := make(chan []byte, 1)
 	l.mu.Lock()
 	l.tok++
@@ -291,41 +386,122 @@ func (l *link) call(h Header, w *writer, timeout time.Duration) (*reader, error)
 	// Patch the header (the writer was created before the token existed).
 	nw := newMessage(h)
 	msg = append(nw.b, msg[headerSize:]...)
-	l.flushReleases()
-	if err := l.send(msg); err != nil {
-		l.fail("send failed")
-		return nil, ErrLost
+	if err := l.flushReleasesUntil(deadline); err != nil {
+		l.failSend(OpRelease, timeout, err)
+		return Header{}, nil, ErrLost
 	}
-	t := time.NewTimer(timeout)
-	defer t.Stop()
+	if err := l.sendUntil(msg, deadline); err != nil {
+		l.failSend(h.Op, timeout, err)
+		return Header{}, nil, ErrLost
+	}
 	select {
 	case m := <-ch:
-		_, r, err := parseHeader(m)
+		watchdog.Stop()
+		rh, r, err := parseHeader(m)
 		if err != nil {
 			l.fail("protocol violation")
-			return nil, ErrLost
+			return Header{}, nil, ErrLost
 		}
 		head := readReplyHead(r)
 		if r.err != nil {
 			l.fail("protocol violation")
-			return nil, ErrLost
+			return Header{}, nil, ErrLost
 		}
-		return r, errFor(head.Status, head.Msg)
+		return rh, r, errFor(head.Status, head.Msg)
 	case <-l.dead:
-		return nil, ErrLost
-	case <-t.C:
-		l.c.logf("mediahelper: %s call missed its %v deadline; killing the helper", h.Op, timeout)
-		l.fail("deadline")
-		return nil, ErrLost
+		return Header{}, nil, ErrLost
 	}
 }
 
-// send writes one message (requests and one-way releases come from
-// several goroutines).
-func (l *link) send(msg []byte) error {
+// sendPresent sends a one-way OpPresent for a hardware Surface frame.
+func (l *link) sendPresent(session uint32, frameID uint64, render bool, delay time.Duration) {
+	if l.isDead() {
+		return
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	if delay > time.Second {
+		delay = time.Second
+	}
+	w := newMessage(Header{Op: OpPresent, Session: session, Channel: noChannel})
+	writePresent(w, presentMsg{FrameID: frameID, Render: render, Delay: delay})
+	_ = l.sendOneWay(OpPresent, w.b)
+}
+
+type surfaceFrameState struct {
+	l    *link
+	sess uint32
+	fid  uint64
+	done atomic.Bool
+}
+
+func (s *surfaceFrameState) present(render bool, delay time.Duration) {
+	if s.done.CompareAndSwap(false, true) {
+		s.l.sendPresent(s.sess, s.fid, render, delay)
+	}
+}
+
+func (l *link) wrapSurfaceFrame(sess uint32, f surfaceFrameDesc) *video.Frame {
+	st := &surfaceFrameState{l: l, sess: sess, fid: f.FrameID}
+	vf := &video.Frame{
+		Width: f.Width, Height: f.Height, BitDepth: 8,
+		DisplayWidth: f.DispW, DisplayHeight: f.DispH,
+		PTS: f.PTS, Duration: f.Dur,
+		SurfaceFrame: f.FrameID,
+	}
+	vf.SetPresenter(st.present)
+	vf.SetRelease(func() { st.present(false, 0) })
+	runtime.AddCleanup(vf, func(s *surfaceFrameState) { s.present(false, 0) }, st)
+	return vf
+}
+
+type writeDeadliner interface {
+	SetWriteDeadline(time.Time) error
+}
+
+// sendOneWay sends a message with no reply under an independent watchdog and
+// write deadline; on stall or error the helper is killed.
+func (l *link) sendOneWay(op Op, msg []byte) error {
+	if l.isDead() {
+		return ErrLost
+	}
+	timeout := l.sendTimeout()
+	deadline := time.Now().Add(timeout)
+	watchdog := time.AfterFunc(timeout, func() {
+		if l.fail("deadline") && l.c != nil {
+			l.c.logf("mediahelper: %s send missed its %v deadline; killing the helper", op, timeout)
+		}
+	})
+	defer watchdog.Stop()
+	if err := l.sendUntil(msg, deadline); err != nil {
+		l.failSend(op, timeout, err)
+		return ErrLost
+	}
+	return nil
+}
+
+// sendUntil writes one message before deadline (requests and one-way messages
+// come from several goroutines). Callers must run an independent watchdog in
+// addition to this write deadline so transports without write deadlines and
+// sendMu contention are also bounded.
+func (l *link) sendUntil(msg []byte, deadline time.Time) error {
 	l.sendMu.Lock()
 	defer l.sendMu.Unlock()
-	return l.p.Conn().Send(msg)
+	if l.isDead() {
+		return ErrClosed
+	}
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return os.ErrDeadlineExceeded
+	}
+	conn := l.p.Conn()
+	if wd, ok := conn.(writeDeadliner); ok {
+		if err := wd.SetWriteDeadline(deadline); err != nil {
+			return err
+		}
+		defer wd.SetWriteDeadline(time.Time{})
+	}
+	return conn.Send(msg)
 }
 
 // sharedFrame is the state a zero-copy frame's release needs (kept apart
@@ -342,6 +518,7 @@ func (s *sharedFrame) release() {
 		s.refund()
 		s.l.queueRelease(s.off)
 		s.l.users.Add(-1)
+		s.l.touch()
 		s.l.maybeRelease()
 	})
 }
@@ -398,10 +575,12 @@ func (l *link) acquire(timeout time.Duration) (int, []byte, error) {
 		return i, l.shm[off : off+l.c.o.ChannelSize : off+l.c.o.ChannelSize], nil
 	case <-l.dead:
 		l.users.Add(-1)
+		l.touch()
 		l.maybeRelease()
 		return 0, nil, ErrLost
 	case <-t.C:
 		l.users.Add(-1)
+		l.touch()
 		l.maybeRelease()
 		return 0, nil, errBusy
 	}
@@ -410,6 +589,7 @@ func (l *link) acquire(timeout time.Duration) (int, []byte, error) {
 func (l *link) release(i int) {
 	l.chans <- i
 	l.users.Add(-1)
+	l.touch()
 	l.maybeRelease()
 }
 
@@ -532,17 +712,31 @@ func (c *Client) ensure() (*link, error) {
 	return l, nil
 }
 
-// armIdle stops l after IdleTimeout without sessions.
+// touch records that a session closed or a call ended (armIdle counts
+// idleness from the last one).
+func (l *link) touch() { l.used.Store(time.Now().UnixNano()) }
+
+// armIdle stops l once it has had no session and no call for IdleTimeout,
+// counted from the last session close or call end, not from the timer's
+// start (a session that just closed is not cut short at a tick).
 func (c *Client) armIdle(l *link) {
 	if c.o.IdleTimeout < 0 {
 		return
 	}
-	time.AfterFunc(c.o.IdleTimeout, func() {
+	c.armIdleAfter(l, c.o.IdleTimeout)
+}
+
+func (c *Client) armIdleAfter(l *link, d time.Duration) {
+	time.AfterFunc(d, func() {
 		if l.isDead() {
 			return
 		}
 		if l.live.Load() > 0 || l.users.Load() > 0 {
-			c.armIdle(l)
+			c.armIdleAfter(l, c.o.IdleTimeout)
+			return
+		}
+		if idle := time.Duration(time.Now().UnixNano() - l.used.Load()); l.used.Load() != 0 && idle < c.o.IdleTimeout {
+			c.armIdleAfter(l, c.o.IdleTimeout-idle)
 			return
 		}
 		l.intentional.Store(true)
@@ -562,7 +756,7 @@ func (c *Client) Inject(kind uint32) error {
 	}
 	w := newMessage(Header{Op: OpTest, Token: 0, Channel: noChannel})
 	w.u32(kind)
-	return l.send(w.b)
+	return l.sendOneWay(OpTest, w.b)
 }
 
 // Probe asks the helper what its backends can do (once per session; the
@@ -691,7 +885,7 @@ func (p *proxy) NewDecoder(cap hw.Capability, cfg hw.DecoderConfig) (hw.Decoder,
 	}
 	d := &remoteDecoder{c: p.c, open: openDecoder{Backend: p.name, Accel: cap.Accel, Codec: cfg.Codec,
 		Profile: max(cfg.Profile, -1), Level: max(cfg.Level, -1), Depth: min(max(cfg.BitDepth, 0), 16),
-		Width: cfg.Width, Height: cfg.Height, Low: cfg.LowLatency, Opts: cfg.Options}}
+		Width: cfg.Width, Height: cfg.Height, Low: cfg.LowLatency, Opts: cfg.Options, SurfaceID: cfg.Options.SurfaceLayer}}
 	if cfg.Codec != media.CodecH264 && cfg.Codec != media.CodecHEVC && len(cfg.Config) <= maxConfig {
 		d.open.Config = append([]byte(nil), cfg.Config...)
 	}
@@ -721,7 +915,11 @@ func (d *remoteDecoder) reopen() error {
 		return err
 	}
 	id := d.c.newSession()
-	h := Header{Op: OpOpenDecoder, Session: id, Channel: noChannel}
+	var flags uint16
+	if d.open.SurfaceID != 0 {
+		flags |= flagSurface
+	}
+	h := Header{Op: OpOpenDecoder, Flags: flags, Session: id, Channel: noChannel}
 	w := newMessage(h)
 	writeOpenDecoder(w, d.open)
 	if len(w.b) > MaxMessage {
@@ -783,6 +981,7 @@ func (d *remoteDecoder) alive() bool {
 func (d *remoteDecoder) drop() {
 	if d.l != nil {
 		d.l.live.Add(-1)
+		d.l.touch()
 		d.l = nil
 	}
 }
@@ -818,37 +1017,58 @@ func (d *remoteDecoder) Decode(au *hw.AccessUnit) ([]*video.Frame, error) {
 }
 
 // frames runs a call that answers with frames, following More, and copies
-// every frame out of shared memory.
+// every frame out of shared memory (or wraps metadata-only Surface frames).
 func (d *remoteDecoder) frames(l *link, h Header, w *writer, ch []byte) ([]*video.Frame, error) {
 	var out []*video.Frame
 	for round := 0; ; round++ {
-		r, err := l.call(h, w, d.c.o.CallTimeout)
+		rh, r, err := l.callHeader(h, w, d.c.o.CallTimeout)
 		if err != nil {
 			d.alive()
 			return out, err
 		}
-		fr := readFrames(r, len(ch), len(l.arena))
-		if r.done() != nil {
-			l.fail("bad frames reply")
-			d.alive()
-			return out, ErrLost
-		}
-		for _, f := range fr.Frames {
-			var vf *video.Frame
-			if f.Shared {
-				vf, err = l.wrapFrame(f)
-			} else {
-				vf, err = copyFrame(ch, f)
+		var more bool
+		if rh.Flags&flagSurfaceFrames != 0 {
+			// Planeless frames only for a session in Surface mode (the
+			// desktop helpers never send them; a frame without planes
+			// must not reach a consumer that converts it).
+			sfr := readSurfaceFrames(r)
+			if d.open.SurfaceID == 0 {
+				r.fail()
 			}
-			if err != nil {
-				for _, o := range out {
-					o.Release()
+			if r.done() != nil {
+				l.fail("bad surface frames reply")
+				d.alive()
+				return out, ErrLost
+			}
+			for _, f := range sfr.Frames {
+				out = append(out, l.wrapSurfaceFrame(d.id, f))
+			}
+			more = sfr.More
+		} else {
+			fr := readFrames(r, len(ch), len(l.arena))
+			if r.done() != nil {
+				l.fail("bad frames reply")
+				d.alive()
+				return out, ErrLost
+			}
+			for _, f := range fr.Frames {
+				var vf *video.Frame
+				if f.Shared {
+					vf, err = l.wrapFrame(f)
+				} else {
+					vf, err = copyFrame(ch, f)
 				}
-				return nil, err
+				if err != nil {
+					for _, o := range out {
+						o.Release()
+					}
+					return nil, err
+				}
+				out = append(out, vf)
 			}
-			out = append(out, vf)
+			more = fr.More
 		}
-		if !fr.More {
+		if !more {
 			return out, nil
 		}
 		if round >= 64 || len(out) > 4*MaxFrames {
@@ -934,6 +1154,35 @@ func (d *remoteDecoder) Reset() {
 	}
 }
 
+// SetSurfaceLayer implements hw.SurfaceLayerSetter: switches the remote
+// decoder between hardware Surface mode (layerID > 0) and ByteBuffer mode (0).
+func (d *remoteDecoder) SetSurfaceLayer(layerID uint32) error {
+	old := d.open.SurfaceID
+	if old == layerID {
+		return nil
+	}
+	d.open.SurfaceID = layerID
+	d.resend = true
+	if !d.alive() {
+		return nil
+	}
+	h := Header{Op: OpSetSurface, Session: d.id, Channel: noChannel}
+	w := newMessage(h)
+	w.u32(layerID)
+	r, err := d.l.call(h, w, d.c.o.OpenTimeout)
+	if err == nil && r.done() != nil {
+		d.l.fail("bad set-surface reply")
+		err = ErrLost
+	}
+	if err != nil {
+		// a reopen opens in the mode the caller still assumes
+		d.open.SurfaceID = old
+		d.alive()
+		return err
+	}
+	return nil
+}
+
 func (d *remoteDecoder) Close() {
 	if !d.alive() {
 		return
@@ -1006,6 +1255,7 @@ func (e *remoteEncoder) reopen() error {
 func (e *remoteEncoder) alive() bool {
 	if e.l != nil && e.l.isDead() {
 		e.l.live.Add(-1)
+		e.l.touch()
 		e.l = nil
 	}
 	return e.l != nil
@@ -1143,6 +1393,7 @@ func (e *remoteEncoder) Close() {
 	}
 	l := e.l
 	l.live.Add(-1)
+	l.touch()
 	e.l = nil
 	h := Header{Op: OpClose, Session: e.id, Channel: noChannel}
 	l.call(h, newMessage(h), e.c.o.CallTimeout)

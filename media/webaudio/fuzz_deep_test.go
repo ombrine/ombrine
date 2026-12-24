@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"strings"
 	"testing"
 	"time"
@@ -523,8 +524,15 @@ func FuzzDecodeAudioDataDeep(f *testing.F) {
 		}
 		rate := rates[int(rateSel)%len(rates)]
 		t0 := time.Now()
+		alloc0 := heapAllocBytes()
 
 		buf, err := DecodeAudioData(data, rate)
+		// Bound the bytes allocated during the call (failed decodes
+		// included), not the heap size: the heap also holds other tests'
+		// live data and garbage not yet collected.
+		if allocated := heapAllocBytes() - alloc0; allocated > 256<<20 {
+			t.Fatalf("DecodeAudioData allocated %d MB on %d bytes", allocated>>20, len(data))
+		}
 		if err != nil {
 			if strings.Contains(err.Error(), "internal error") {
 				t.Fatalf("DecodeAudioData recovered panic: %v", err)
@@ -559,15 +567,19 @@ func FuzzDecodeAudioDataDeep(f *testing.F) {
 				}
 			}
 		}
-		if d := time.Since(t0); d > 5*time.Second {
+		if d := time.Since(t0); d > 5*time.Second*raceSlowdown {
 			t.Fatalf("DecodeAudioData took %v on %d bytes", d, len(data))
 		}
-		if time.Since(t0) > 20*time.Millisecond {
-			var ms runtime.MemStats
-			runtime.ReadMemStats(&ms)
-			if ms.Alloc > 256<<20 {
-				t.Fatalf("DecodeAudioData heap alloc %d MB on %d bytes", ms.Alloc>>20, len(data))
-			}
-		}
 	})
+}
+
+// heapAllocBytes returns the cumulative bytes allocated on the heap by the
+// process (without stopping the world, unlike runtime.ReadMemStats).
+func heapAllocBytes() uint64 {
+	s := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return s[0].Value.Uint64()
 }

@@ -57,6 +57,9 @@ func probe() []hw.Capability {
 		if g == nil || os.Getenv("BROWSER_MF_NO_DXVA") != "" {
 			return false
 		}
+		if testFailD3D() {
+			return true // tests: advertise DXVA that cannot open (newD3DDevice fails)
+		}
 		for _, p := range profiles {
 			if p == *g {
 				return true

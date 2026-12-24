@@ -70,10 +70,15 @@ type Param struct {
 	inputs        []conn // audio-rate modulation inputs (connected node outputs)
 	values        [Quantum]float32
 	constantValue bool // values[] is constant this quantum
+	// implicitAt is the time of the setValueAtTime event that the value
+	// setter implies when no automation is scheduled (-1: none). Values
+	// do not depend on it (the intrinsic value covers it); it only feeds
+	// sampleAccurate, as that event stays in Chromium's timeline.
+	implicitAt float64
 }
 
 func newParam(ctx *Context, name string, def, lo, hi float64, rate AutomationRate) *Param {
-	return &Param{ctx: ctx, Name: name, Default: def, Min: lo, Max: hi, Rate: rate, intrinsic: def, last: def}
+	return &Param{ctx: ctx, Name: name, Default: def, Min: lo, Max: hi, Rate: rate, intrinsic: def, last: def, implicitAt: -1}
 }
 
 // Value returns the value attribute.
@@ -95,6 +100,63 @@ func (p *Param) SetValue(v float64) {
 	if len(p.events) > 0 {
 		p.SetValueAtTime(v, p.ctx.currentTimeLocked())
 	}
+}
+
+// SetValueAttribute is the value attribute setter of the JS binding:
+// SetValue, recording the implied setValueAtTime event even when no
+// other automation is scheduled. (Node constructor options use SetValue:
+// in Chromium they imply no event.)
+func (p *Param) SetValueAttribute(v float64) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return
+	}
+	implicit := len(p.events) == 0
+	p.SetValue(v)
+	if implicit {
+		p.implicitAt = p.ctx.currentTimeLocked()
+	}
+}
+
+// sampleAccurate reports whether the param's values may change within
+// the quantum at frame (Chromium's AudioParamHandler
+// HasSampleAccurateValues: modulation inputs, or timeline events that
+// run in this quantum, counting the value setter's implied event). The
+// oscillator uses it to choose between its per-sample and constant
+// frequency paths, whose rounding differs.
+func (p *Param) sampleAccurate(frame int64) bool {
+	if len(p.inputs) > 0 {
+		return true
+	}
+	n := len(p.events)
+	var first paramEvent
+	if n > 0 {
+		first = p.events[0]
+	}
+	if p.implicitAt >= 0 {
+		if n == 0 || p.implicitAt <= first.time {
+			first = paramEvent{kind: evSetValue, time: p.implicitAt}
+		}
+		n++
+	}
+	if n == 0 {
+		return false
+	}
+	rate := p.ctx.rate
+	now := float64(frame) / rate
+	end := float64(frame+Quantum) / rate
+	if first.time > end && (first.kind == evSetTarget || first.kind == evSetValue || first.kind == evSetCurve) {
+		return false
+	}
+	if n >= 2 {
+		return true
+	}
+	switch first.kind {
+	case evSetTarget:
+		return first.time <= end
+	case evSetCurve:
+		return first.time <= now && now < first.end()
+	}
+	return !(first.time < now)
 }
 
 // clamp limits a computed value to the nominal range. A NaN (from
@@ -219,6 +281,9 @@ func (p *Param) CancelScheduledValues(t float64) error {
 		i--
 	}
 	p.events = p.events[:i]
+	if p.implicitAt >= t {
+		p.implicitAt = -1
+	}
 	return nil
 }
 
@@ -347,6 +412,11 @@ func (p *Param) compute(frame int64) {
 		}
 	}
 	p.last = float64(p.values[0])
+	// The implied event stops mattering once it is in the past and alone,
+	// or once a later scheduled event has started (Chromium drops it then).
+	if p.implicitAt >= 0 && p.implicitAt < t0 && (len(p.events) == 0 || p.events[0].time <= t0 && p.events[0].time >= p.implicitAt) {
+		p.implicitAt = -1
+	}
 	if len(p.inputs) > 0 {
 		in := p.ctx.mixParamInputs(p)
 		if in != nil {

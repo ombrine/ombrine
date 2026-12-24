@@ -3,6 +3,7 @@ package x11
 import (
 	"errors"
 	"image"
+	"math"
 	"math/bits"
 
 	"browser/platform/internal/pixconv"
@@ -86,11 +87,35 @@ func (pf *pixfmt) pixel(r, g, b uint8) uint32 {
 	return scale8(r, pf.rbits)<<pf.rshift | scale8(g, pf.gbits)<<pf.gshift | scale8(b, pf.bbits)<<pf.bshift | pf.alphaMask
 }
 
+func clampWindowDims(w, h int) (int, int) {
+	const (
+		maxWindowDim    = 16384
+		maxWindowPixels = 64 << 20
+	)
+	if w > maxWindowDim {
+		w = maxWindowDim
+	}
+	if h > maxWindowDim {
+		h = maxWindowDim
+	}
+	if w > 0 && h > 0 && int64(w)*int64(h) > maxWindowPixels {
+		h = maxWindowPixels / w
+		if h < 1 {
+			h = 1
+		}
+	}
+	return w, h
+}
+
 // encode converts rect r of img to ZPixmap data in dst (resized as
 // needed); rows are stride-padded. r must lie within img.
 func (pf *pixfmt) encode(dst []byte, img *image.RGBA, r image.Rectangle) []byte {
 	stride := pf.stride(r.Dx())
-	n := stride * r.Dy()
+	n64 := int64(stride) * int64(r.Dy())
+	if n64 <= 0 || n64 > int64(math.MaxInt) {
+		return dst[:0]
+	}
+	n := int(n64)
 	if cap(dst) < n {
 		dst = make([]byte, n)
 	}
@@ -162,8 +187,12 @@ func expand(v uint32, nbits int) uint8 {
 
 // decode converts ZPixmap data of size w×h back to an opaque RGBA image.
 func (pf *pixfmt) decode(data []byte, w, h int) (*image.RGBA, error) {
+	if w <= 0 || h <= 0 {
+		return nil, errors.New("x11: invalid image dimensions")
+	}
 	stride := pf.stride(w)
-	if len(data) < stride*h {
+	need := int64(stride) * int64(h)
+	if need <= 0 || int64(len(data)) < need {
 		return nil, errors.New("x11: short image data")
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))

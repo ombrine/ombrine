@@ -1,6 +1,6 @@
 // Package mediahelper runs the hardware and OS video codecs in a
 // separate, sandboxed process: the media helper (owner decision
-// 2026-12-24; Linux, macOS and Windows).
+// 2026-12-24; Linux, macOS, Windows and Android).
 //
 // In the browser process this package replaces the platform's in-process
 // codec backends (hw.Replace) with proxies of the same names
@@ -15,7 +15,11 @@
 // On macOS a deny-default Seatbelt profile, applied after VideoToolbox is
 // loaded and probed, allows only Apple's coremedia decoder and encoder
 // XPC services. On Windows an AppContainer with no capabilities, a
-// restricted untrusted-integrity token and a kill-on-close job. The
+// restricted low-integrity token and a kill-on-close job; DXVA is on by
+// default (desktop access; with a hardware decoder the driver keeps
+// win32k, dynamic code and vendor images, otherwise the helper drops to
+// untrusted integrity with those locked too); BROWSER_MEDIA_HELPER_DXVA=0
+// runs the software MFTs only, fully locked down. The
 // helper owns every OS codec handle; the browser keeps all bitstream
 // validation and only sends validated access units.
 //
@@ -26,6 +30,19 @@
 // test binaries: TestMain), because VideoToolbox's callbacks cannot run
 // before package initialisation ends; other binaries get no hardware
 // codecs there (Spawn refuses).
+//
+// Linux device admission: a /dev/videoN node enters the sandbox only when
+// VIDIOC_QUERYCAP reports a memory-to-memory codec (USB nodes are never
+// opened, capture nodes never admitted). -tags novaapi keeps the helper
+// for V4L2 alone. Linux builds without a helper (-tags nogpu, architectures
+// other than amd64 and arm64) replace the platform backends with disabled
+// stand-ins: hardware codecs never run in the browser process by default.
+//
+// On Android the helper is the shell's MediaService, an Android service
+// in the app's own ":media" process running MediaCodec (a crash boundary,
+// not a sandbox: same uid and SELinux domain), which the shell starts on the
+// browser's request (androidshell.go, android/PROTOCOL.md); the browser
+// side is the same remote.Client with the "mediacodec" proxy.
 //
 // BROWSER_MEDIA_HELPER=0 keeps the codecs in the browser process. It is a
 // debugging aid and unsafe: native codec and driver code then parses
@@ -58,12 +75,19 @@ func logf(format string, args ...any) { log.Printf(format, args...) }
 // install puts proxies for the named backends in place of the in-process
 // ones.
 func install(names []string, launch remote.Launcher) *remote.Client {
-	c := remote.NewClient(remote.Options{Launch: launch, Logf: logf})
+	return installWith(names, remote.Options{Launch: launch}, "helper")
+}
+
+// installWith is install with client options (o.Launch set) and the
+// Status text.
+func installWith(names []string, o remote.Options, status string) *remote.Client {
+	o.Logf = logf
+	c := remote.NewClient(o)
 	for _, n := range names {
 		hw.Replace(c.Backend(n))
 	}
 	mu.Lock()
-	client, mode = c, "helper"
+	client, mode = c, status
 	mu.Unlock()
 	return c
 }
@@ -93,8 +117,12 @@ func Shutdown() {
 
 // inProcess records that hardware and OS codecs on this build run in the
 // browser process (no media helper role here).
+// It keeps the status of a helper installed by another file of this
+// package (the Android media service, androidshell.go).
 func inProcess(why string) {
 	mu.Lock()
-	mode = "in-process (" + why + ")"
+	if client == nil {
+		mode = "in-process (" + why + ")"
+	}
 	mu.Unlock()
 }

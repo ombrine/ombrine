@@ -193,7 +193,30 @@ func TestSecureMedia(t *testing.T) {
 	if audible < 200 {
 		t.Fatalf("audible blocks over SRTP %d of ~300", audible)
 	}
+	// a round-trip time needs a sender report of a, then a receiver
+	// report of b that answers it; RTCP intervals are randomized (RFC
+	// 3550 6.3.1), so 3 s of call do not always hold that sequence for
+	// both streams: let the call run on (virtual time) until they do
+	runUntil(clk, 20*time.Second, func() bool { return rttMeasured(a.PeerConnection) })
 	checkStats(t, a.PeerConnection, b.PeerConnection, audio)
+}
+
+// rttMeasured reports whether p has remote-inbound-rtp stats and each has
+// a round-trip time.
+func rttMeasured(p *pc.PeerConnection) bool {
+	var r pc.Report
+	p.GetStats(nil, func(rep pc.Report) { r = rep })
+	n := 0
+	for _, s := range r.Stats {
+		if s.Type != "remote-inbound-rtp" {
+			continue
+		}
+		n++
+		if _, ok := s.Fields["roundTripTime"]; !ok {
+			return false
+		}
+	}
+	return n > 0
 }
 
 // checkStats checks the getStats report of a media call: a sends audio

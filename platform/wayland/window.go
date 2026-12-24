@@ -817,7 +817,8 @@ func (w *Window) freeBuffer() (*shmBuffer, error) {
 			live++
 		}
 	}
-	if live >= 3 {
+	const maxTotalShmBuffers = 6
+	if live >= 3 || len(w.bufs) >= maxTotalShmBuffers {
 		return nil, nil
 	}
 	b, err := newShmBuffer(w.c, w.shm, w.bw, w.bh, shmFormatXRGB8888, w.onRelease)

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer (Android 13+): the fish (copper tail included) from
+     internal/brand/assets/icon-mono.svg, the eye cut out; the system tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <group android:translateX="15" android:translateY="15" android:scaleX="0.7" android:scaleY="0.7">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M28 64Q14 61 11 43Q26 44 31 57C36 30 61 16 88 26Q86 42 70 54Q68.5 55 66 55.1Q51 55.5 40 64Q38.5 65.2 34 65Q39 78 24 86Q19 74 28 64ZM70 35A4 4 0 1 0 78 35A4 4 0 1 0 70 35Z"/>
+    </group>
+</vector>

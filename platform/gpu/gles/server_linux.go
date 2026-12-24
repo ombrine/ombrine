@@ -55,8 +55,15 @@ func Init(o InitOptions) (*Server, *proto.Ready, error) {
 	}
 	rd.Timing["gles_dlopen"] = int64(time.Since(t0))
 	t1 := time.Now()
+	// initDisplay hands b's arrays to EGL as integer addresses through
+	// realGL.call, which (unlike SyscallN) does not keep them on the heap:
+	// pin b so that it is heap-allocated and cannot move during the calls.
 	b := new(eglBufs)
-	if err := g.initDisplay(o, b, rd); err != nil {
+	var pin runtime.Pinner
+	pin.Pin(b)
+	err = g.initDisplay(o, b, rd)
+	pin.Unpin()
+	if err != nil {
 		return nil, nil, err
 	}
 	rd.Timing["gles_display"] = int64(time.Since(t1))

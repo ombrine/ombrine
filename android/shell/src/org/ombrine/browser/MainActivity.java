@@ -41,6 +41,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     Shell shell;
     GoView view;
     private FrameLayout root;
+    private FrameLayout content;
+    private FrameLayout videoContainer;
     private int surfW, surfH;
     private final int[] insets = new int[4];
     private int imeHeight;
@@ -63,15 +65,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         win.setStatusBarColor(Color.TRANSPARENT);
         win.setNavigationBarColor(Color.TRANSPARENT);
         root = new FrameLayout(this);
+        content = new FrameLayout(this);
+        videoContainer = new FrameLayout(this);
         view = new GoView(this, shell);
-        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        // GoView sits above video SurfaceViews (ZOrderMediaOverlay) with
+        // premultiplied RGBA_8888 so punched transparent holes reveal the
+        // hardware video layers underneath while overlays blend on top.
+        view.setZOrderMediaOverlay(true);
+        content.addView(videoContainer, new FrameLayout.LayoutParams(-1, -1));
+        content.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets ins) { applyInsets(ins); return WindowInsets.CONSUMED; }
         });
         setContentView(root);
         applyTheme();
-        view.getHolder().setFormat(android.graphics.PixelFormat.RGBX_8888);
+        view.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
         view.getHolder().addCallback(this);
+        shell.videoLayers.attach(videoContainer);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                     new android.window.OnBackInvokedCallback() { public void onBackInvoked() { back(); } });
@@ -105,10 +116,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         insets[0] = l; insets[1] = t; insets[2] = r; insets[3] = b;
         imeHeight = ime;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) view.getLayoutParams();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) content.getLayoutParams();
         if (lp.leftMargin != l || lp.topMargin != t || lp.rightMargin != r || lp.bottomMargin != b) {
             lp.setMargins(l, t, r, b);
-            view.setLayoutParams(lp); // a new surface size follows: surfaceChanged sends CONFIG
+            content.setLayoutParams(lp); // a new surface size follows: surfaceChanged sends CONFIG
         }
     }
 
@@ -175,6 +186,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         surfW = w;
         surfH = hh;
         shell.presenter.setSurface(h.getSurface(), w, hh);
+        shell.videoLayers.setViewport(w, hh);
         sendConfig();
     }
 
@@ -213,6 +225,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // finishing late (singleTask relaunch, package update) must not
         // stop the browser a newer one started
         boolean current = shell.act == this;
+        shell.videoLayers.detach(videoContainer);
         if (current) shell.act = null;
         if (isFinishing() && current) shell.stop();
     }
@@ -238,32 +251,42 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** The http(s) link of a VIEW intent, else null. */
     private static String linkOf(Intent it) {
-        if (it == null || !Intent.ACTION_VIEW.equals(it.getAction()) || it.getData() == null) return null;
-        Uri u = it.getData();
-        String s = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
-        if (!s.equals("http") && !s.equals("https")) return null;
-        String str = u.toString();
-        return str.length() <= 4096 ? str : null;
+        if (it == null) return null;
+        try {
+            if (!Intent.ACTION_VIEW.equals(it.getAction()) || it.getData() == null) return null;
+            return Intents.validWebURL(it.getData().toString());
+        } catch (RuntimeException e) {
+            Log.w(Shell.TAG, "bad VIEW intent", e);
+            return null;
+        }
     }
 
     private void forwardIntent(Intent it) {
-        if (it == null || it.getAction() == null) return;
-        switch (it.getAction()) {
-            case Intent.ACTION_SEND: {
-                CharSequence t = it.getCharSequenceExtra(Intent.EXTRA_TEXT);
-                if (t != null && t.length() > 0) shell.sendIntent(2, t.toString());
-                break;
+        if (it == null) return;
+        try {
+            String action = it.getAction();
+            if (action == null) return;
+            switch (action) {
+                case Intent.ACTION_SEND: {
+                    CharSequence t = it.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                    if (t != null && t.length() > 0) shell.sendIntent(2, Intents.clipText(t.toString(), Intents.MAX_TEXT_LEN));
+                    break;
+                }
+                case Intent.ACTION_WEB_SEARCH: {
+                    String q = it.getStringExtra(android.app.SearchManager.QUERY);
+                    if (q != null && !q.isEmpty()) shell.sendIntent(2, Intents.clipText(q, Intents.MAX_TEXT_LEN));
+                    break;
+                }
+                case "org.ombrine.browser.NOTIFICATION": {
+                    if (!shell.validNotifyToken(it.getStringExtra("token"))) return;
+                    int id = it.getIntExtra("notification", 0);
+                    if (id != 0) shell.notificationEvent(id, 1);
+                    break;
+                }
             }
-            case Intent.ACTION_WEB_SEARCH: {
-                String q = it.getStringExtra(android.app.SearchManager.QUERY);
-                if (q != null && !q.isEmpty()) shell.sendIntent(2, q);
-                break;
-            }
-            case "org.ombrine.browser.NOTIFICATION": {
-                int id = it.getIntExtra("notification", 0);
-                if (id != 0) shell.notificationEvent(id, 1);
-                break;
-            }
+        } catch (RuntimeException e) {
+            // Exported Activity: crafted Parcelable extras must not crash the shell.
+            Log.w(Shell.TAG, "bad intent", e);
         }
     }
 
@@ -407,13 +430,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         box.addView(tv);
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
+        shell.videoLayers.detach(videoContainer);
         root.removeAllViews();
         root.addView(sv, new FrameLayout.LayoutParams(-1, -1));
     }
 
     private void recreateContent() {
         root.removeAllViews();
-        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        shell.videoLayers.attach(videoContainer);
         root.requestApplyInsets();
     }
 }

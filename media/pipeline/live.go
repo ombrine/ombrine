@@ -225,8 +225,8 @@ func (l *Live) CurrentFrame() *image.RGBA {
 // CurrentFrameScaled is CurrentFrame converted straight to w x h pixels
 // (the size it is painted at), so that a large frame shown small is not
 // converted at full size and then scaled down again by the painter. It
-// returns CurrentFrame's image when w x h is not smaller than the
-// display size (enlarging is left to the painter). The image stays
+// returns CurrentFrame's image when w x h is the display size or an
+// enlargement past maxScaleUpArea (left to the painter). The image stays
 // valid until two later scaled frames were converted.
 func (l *Live) CurrentFrameScaled(w, h int) *image.RGBA {
 	l.mu.Lock()
@@ -236,7 +236,7 @@ func (l *Live) CurrentFrameScaled(w, h int) *image.RGBA {
 		return nil
 	}
 	dw, dh := displaySize(f)
-	if w <= 0 || h <= 0 || w > dw || h > dh || w == dw && h == dh {
+	if w <= 0 || h <= 0 || w == dw && h == dh || (w > dw || h > dh) && !scaleUp(w, h) {
 		l.mu.Unlock()
 		return l.CurrentFrame()
 	}
@@ -259,6 +259,20 @@ func (l *Live) CurrentFrameScaled(w, h int) *image.RGBA {
 	l.mu.Unlock()
 	return img
 }
+
+// maxScaleUpArea bounds the painted size a frame is converted at when it
+// is enlarged (4K); larger enlargements are left to the painter. A player
+// then keeps at most liveFrameBuffers scaled images of 4K area (about
+// 100 MiB), less than shrinking a frame at the largest size the decoders
+// accept already allows.
+const maxScaleUpArea = 3840 * 2160
+
+// scaleUp reports whether a frame painted enlarged at w x h is converted
+// straight to that size. Converting YUV to RGBA at the painted size is
+// cheaper than converting at the frame's size and letting the painter
+// scale the RGBA up (a bilinear pattern fill, through any clip mask, on
+// every frame): a phone shows 360p video at 1080 device pixels.
+func scaleUp(w, h int) bool { return int64(w)*int64(h) <= maxScaleUpArea }
 
 // reducer halves 8-bit 4:2:0 frames with a 2x2 box (fast, SWAR) until
 // they are less than twice the target size, so that the scaled RGBA

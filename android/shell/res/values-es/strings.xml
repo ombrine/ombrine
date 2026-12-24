@@ -11,4 +11,6 @@
     <string name="profile_busy">Ombrine todavía se está cerrando. Tu perfil está en uso, así que esta sesión es temporal y privada: no se guardará nada.</string>
     <string name="retry">Reintentar</string>
     <string name="continue_temporary">Continuar en una sesión temporal</string>
+    <string name="channel_playback">Reproducción multimedia</string>
+    <string name="playback_title">Ombrine está reproduciendo audio</string>
 </resources>

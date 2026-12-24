@@ -75,7 +75,9 @@ final class Shell {
     final Context app;
     final Handler main = new Handler(Looper.getMainLooper());
     final Presenter presenter = new Presenter(this);
+    final VideoLayers videoLayers = new VideoLayers(this);
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
+    final Audio audio;
 
     volatile MainActivity act;
 
@@ -105,10 +107,20 @@ final class Shell {
     private final List<byte[]> queued = new ArrayList<>(); // INTENT messages before the connection
 
     private int seq;
+    private final String notifyToken;
 
     private Shell(Context app) {
         this.app = app;
+        byte[] nt = new byte[16];
+        new SecureRandom().nextBytes(nt);
+        StringBuilder nhex = new StringBuilder(32);
+        for (byte b : nt) nhex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+        notifyToken = nhex.toString();
+        audio = new Audio(this, app);
         watchNetwork();
+        // shares to other apps left by an earlier process: revoke and delete
+        // the expired ones (Shares; security re-audit AND-1)
+        bg.execute(new Runnable() { public void run() { expireShares(Shares.MAX_SHARES); } });
     }
 
     // ---- child process -------------------------------------------------
@@ -168,7 +180,11 @@ final class Shell {
         final String sockPath = new File(cache, "sock-" + hex.substring(0, 8)).getPath();
 
         List<String> argv = new ArrayList<>(Arrays.asList(exe, "-profile", prof.getPath()));
-        if (startURL != null) argv.add(startURL);
+        String safeStart = Intents.validWebURL(startURL);
+        if (safeStart != null) {
+            argv.add("--");
+            argv.add(safeStart);
+        }
         ProcessBuilder pb = new ProcessBuilder(argv);
         java.util.Map<String, String> env = pb.environment();
         env.put("OMBRINE_ANDROID_SOCK", sockPath);
@@ -454,6 +470,7 @@ final class Shell {
 
     /** Sends a message; false when there is no connection. Thread-safe. */
     boolean send(int type, byte[] p, FileDescriptor... fds) {
+        if (p.length > Wire.MAX_PAYLOAD || fds.length > Wire.MAX_FDS) return false;
         synchronized (outLock) {
             if (out == null) return false;
             try {
@@ -463,11 +480,14 @@ final class Shell {
                 System.arraycopy(p, 0, m, Wire.HEADER, p.length);
                 out.write(m);
                 out.flush();
-                if (fds.length > 0) sock.setFileDescriptorsForSend(null);
                 return true;
             } catch (Exception e) {
                 Log.w(TAG, "send", e);
                 return false;
+            } finally {
+                if (fds.length > 0) {
+                    try { sock.setFileDescriptorsForSend(null); } catch (Exception ignored) { }
+                }
             }
         }
     }
@@ -486,6 +506,7 @@ final class Shell {
 
     void sendLifecycle(int state) {
         synchronized (this) { lifecycle = state; }
+        audio.lifecycle(state);
         send(Wire.S_LIFECYCLE, new Wire.Enc().u32(state).done());
         main.removeCallbacks(oomPoll);
         main.postDelayed(oomPoll, 500);
@@ -538,6 +559,7 @@ final class Shell {
         } finally {
             r.closeQueued();
             presenter.reset();
+            videoLayers.clearAll();
             synchronized (outLock) {
                 if (sock == s) { sock = null; out = null; }
             }
@@ -545,6 +567,11 @@ final class Shell {
     }
 
     private void dispatch(Wire.Msg m) {
+        // Only G_BUFFERS, G_REQUEST and G_OPEN_FILE accept file descriptors;
+        // close any unexpected fds so a malformed message cannot leak them.
+        if (m.type != Wire.G_BUFFERS && m.type != Wire.G_REQUEST && m.type != Wire.G_OPEN_FILE) {
+            for (FileDescriptor fd : m.fds) Wire.closeQuietly(fd);
+        }
         Wire.Dec d = new Wire.Dec(m.payload);
         switch (m.type) {
             case Wire.G_HELLO:
@@ -552,7 +579,11 @@ final class Shell {
                 break;
             case Wire.G_BUFFERS: {
                 int w = d.u32(), h = d.u32(), stride = d.u32(), gen = d.u32(), nbuf = d.u32(), size = d.u32();
-                presenter.map(w, h, stride, gen, nbuf, size, m.fds.length == 1 ? m.fds[0] : null);
+                if (m.fds.length != 1) {
+                    for (FileDescriptor fd : m.fds) Wire.closeQuietly(fd);
+                    break;
+                }
+                presenter.map(w, h, stride, gen, nbuf, size, m.fds[0]);
                 break;
             }
             case Wire.G_FRAME: {
@@ -621,11 +652,25 @@ final class Shell {
             case Wire.G_HAPTIC:
                 ui(new ActRunnable() { void run(MainActivity a) { a.view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); } });
                 break;
-            case Wire.G_OPEN_FILE:
-                openFile(d.str(200), d.str(1024), m.fds.length == 1 ? m.fds[0] : null);
+            case Wire.G_OPEN_FILE: {
+                String mime = d.str(200), name = d.str(1024);
+                if (m.fds.length != 1 || !isRegularFile(m.fds[0])) {
+                    for (FileDescriptor fd : m.fds) Wire.closeQuietly(fd);
+                    break;
+                }
+                String type = viewType(mime, name);
+                if (Intents.blockedOpenType(type, name)) {
+                    Wire.closeQuietly(m.fds[0]);
+                    break;
+                }
+                openFile(type, name, m.fds[0]);
+                break;
+            }
+            case Wire.G_VIDEO_LAYERS:
+                videoLayers.update(VideoLayerSpec.parse(m.payload));
                 break;
             default:
-                for (FileDescriptor fd : m.fds) Wire.closeQuietly(fd);
+                break;
         }
     }
 
@@ -654,14 +699,23 @@ final class Shell {
 
     /**
      * Writes a browser dump for `adb shell dumpsys activity
-     * org.ombrine.browser/.MainActivity ombrine-heap|ombrine-mem` (only DUMP
+     * org.ombrine.browser/.MainActivity ombrine-heap|ombrine-mem|ombrine-cpu` (only DUMP
      * permission holders reach Activity.dump). The browser writes into a pipe;
      * the heap profile (pprof, binary) comes out base64-encoded between markers.
      */
     void debugDump(String what, PrintWriter w) {
-        int kind = "ombrine-heap".equals(what) ? 1 : "ombrine-mem".equals(what) ? 2 : 0;
+        if ("ombrine-video".equals(what)) {
+            videoLayers.dump(w);
+            MediaLink.get(this).dumpStats(w);
+            return;
+        }
+        if (what != null && what.startsWith("ombrine-media")) {
+            MediaLink.get(this).debug(what, w); // fault injection for the media service
+            return;
+        }
+        int kind = "ombrine-heap".equals(what) ? 1 : "ombrine-mem".equals(what) ? 2 : "ombrine-cpu".equals(what) ? 3 : 0;
         if (kind == 0) {
-            w.println("ombrine: dump args: ombrine-heap | ombrine-mem");
+            w.println("ombrine: dump args: ombrine-heap | ombrine-mem | ombrine-cpu");
             return;
         }
         ParcelFileDescriptor[] p = null;
@@ -679,10 +733,11 @@ final class Shell {
                 byte[] buf = new byte[64 << 10];
                 for (int n; (n = in.read(buf)) > 0 && b.size() < (64 << 20); ) b.write(buf, 0, n);
             }
-            if (kind == 1) {
-                w.println("-----BEGIN OMBRINE HEAP PROFILE-----");
+            if (kind == 1 || kind == 3) {
+                String tag = kind == 1 ? "HEAP" : "CPU";
+                w.println("-----BEGIN OMBRINE " + tag + " PROFILE-----");
                 w.print(android.util.Base64.encodeToString(b.toByteArray(), android.util.Base64.DEFAULT));
-                w.println("-----END OMBRINE HEAP PROFILE-----");
+                w.println("-----END OMBRINE " + tag + " PROFILE-----");
             } else {
                 w.print(b.toString("UTF-8"));
             }
@@ -711,7 +766,7 @@ final class Shell {
 
     private void request(final int req, int kind, final int flags, final String[] items, final byte[][] raw,
                          final FileDescriptor[] fds) {
-        if (kind != Wire.REQ_DOWNLOAD && kind != Wire.REQ_OPEN_FILE) for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
+        if (kind != Wire.REQ_DOWNLOAD && kind != Wire.REQ_OPEN_FILE && kind != Wire.REQ_AUDIO) for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
         switch (kind) {
             case Wire.REQ_CLIPBOARD:
                 main.post(new Runnable() { public void run() {
@@ -739,20 +794,37 @@ final class Shell {
                 break;
             }
             case Wire.REQ_DOWNLOAD:
-                if (items.length != 2 || fds.length != 1) {
+                if (items.length != 2 || fds.length != 1 || !isRegularFile(fds[0])) {
                     for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
                     replyError(req, Wire.ERROR, "bad download request");
                     return;
                 }
                 bg.execute(new Runnable() { public void run() { publish(req, items[0], items[1], fds[0]); } });
                 break;
+            case Wire.REQ_MEDIA:
+            case Wire.REQ_MEDIA_STOP:
+                MediaLink.get(this).request(req, kind, items); // the media service (MediaLink.java)
+                break;
+            case Wire.REQ_AUDIO:
+                if (fds.length != 1 || !isStreamSocket(fds[0])) {
+                    for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
+                    replyError(req, Wire.ERROR, "bad audio request");
+                    return;
+                }
+                audio.open(req, flags, items, fds[0]); // Audio.java
+                break;
             case Wire.REQ_OPEN_FILE:
-                if (items.length != 2 || fds.length != 1) {
+                if (items.length != 2 || fds.length != 1 || !isRegularFile(fds[0])) {
                     for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
                     replyError(req, Wire.ERROR, "bad open request");
                     return;
                 }
                 String type = viewType(items[0], items[1]);
+                if (Intents.blockedOpenType(type, items[1])) {
+                    Wire.closeQuietly(fds[0]);
+                    replyError(req, Wire.ERROR, "file type not openable");
+                    return;
+                }
                 if (!canView(type)) {
                     Wire.closeQuietly(fds[0]);
                     replyError(req, Wire.NOT_FOUND, null);
@@ -794,10 +866,12 @@ final class Shell {
 
     private static String displayName(ContentResolver cr, Uri u) {
         try (Cursor c = cr.query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                return Intents.clipText(c.getString(0), Intents.MAX_DISPLAY_NAME);
+            }
         } catch (Exception ignored) { }
         String s = u.getLastPathSegment();
-        return s == null ? "file" : s;
+        return s == null ? "file" : Intents.clipText(s, Intents.MAX_DISPLAY_NAME);
     }
 
     /**
@@ -808,9 +882,10 @@ final class Shell {
     private void publish(int req, String name, String mime, FileDescriptor src) {
         ContentResolver cr = app.getContentResolver();
         Uri u = null;
+        String safe = Shares.safeName(name);
         try {
             ContentValues v = new ContentValues();
-            v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            v.put(MediaStore.Downloads.DISPLAY_NAME, safe);
             v.put(MediaStore.Downloads.MIME_TYPE, mime.isEmpty() ? "application/octet-stream" : mime);
             v.put(MediaStore.Downloads.IS_PENDING, 1);
             u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
@@ -818,13 +893,18 @@ final class Shell {
             try (java.io.OutputStream out = cr.openOutputStream(u, "w")) {
                 if (out == null) throw new java.io.IOException("cannot write " + u);
                 byte[] buf = new byte[256 << 10];
-                for (int n; (n = Os.read(src, buf, 0, buf.length)) > 0; ) out.write(buf, 0, n);
+                long total = 0;
+                for (int n; (n = Os.read(src, buf, 0, buf.length)) > 0; ) {
+                    total += n;
+                    if (total > Shares.MAX_BYTES) throw new java.io.IOException("download too large");
+                    out.write(buf, 0, n);
+                }
             }
             v.clear();
             v.put(MediaStore.Downloads.IS_PENDING, 0);
             cr.update(u, v, null, null);
             reply(req, Wire.OK, new String[]{u.toString()});
-            final String shown = name;
+            final String shown = safe;
             ui(new ActRunnable() { void run(MainActivity a) { a.toast(Str.get(a, "saved_download", "Saved to Downloads: %1$s", shown)); } });
         } catch (Exception e) {
             Log.w(TAG, "publish download", e);
@@ -845,6 +925,10 @@ final class Shell {
      * associated data. Blob: version byte 1, 12-byte IV, ciphertext+tag.
      */
     private void keystore(int req, boolean protect, String id, byte[] data) {
+        if (id == null || id.isEmpty() || id.length() > 64 || data == null || data.length == 0 || data.length > 8192) {
+            replyError(req, Wire.ERROR, "bad keystore request");
+            return;
+        }
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);
@@ -903,7 +987,8 @@ final class Shell {
                     (flags & 1) != 0 ? NotificationManager.IMPORTANCE_LOW : NotificationManager.IMPORTANCE_DEFAULT);
             nm.createNotificationChannel(c);
         }
-        Intent click = new Intent(app, MainActivity.class).setAction("org.ombrine.browser.NOTIFICATION").putExtra("notification", id);
+        Intent click = new Intent(app, MainActivity.class).setAction("org.ombrine.browser.NOTIFICATION")
+                .putExtra("notification", id).putExtra("token", notifyToken);
         Intent del = new Intent(app, NotifyReceiver.class).putExtra("notification", id);
         int pf = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         Notification n = new Notification.Builder(app, ch)
@@ -919,6 +1004,8 @@ final class Shell {
         nm.notify(TAG, id, n);
     }
 
+    boolean validNotifyToken(String tok) { return Intents.validNotifyToken(notifyToken, tok); }
+
     void notificationEvent(int id, int event) {
         send(Wire.S_NOTIFY_EVENT, new Wire.Enc().u32(id).u32(event).done());
     }
@@ -933,7 +1020,25 @@ final class Shell {
         }});
     }
 
-    /** The browser's MIME type, or Android's for the name's extension when the browser only knows a generic one. */
+    /** Whether fd is a regular file (REQ_DOWNLOAD, REQ_OPEN_FILE, G_OPEN_FILE). */
+    private static boolean isRegularFile(FileDescriptor fd) {
+        if (fd == null) return false;
+        try {
+            return android.system.OsConstants.S_ISREG(Os.fstat(fd).st_mode);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Whether fd is a socket (REQUEST 11's audio stream: the browser's socketpair end). */
+    private static boolean isStreamSocket(FileDescriptor fd) {
+        try {
+            return android.system.OsConstants.S_ISSOCK(Os.fstat(fd).st_mode);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static String viewType(String mime, String name) {
         if (mime != null && !mime.isEmpty() && !mime.equals("application/octet-stream")) return mime;
         int dot = name.lastIndexOf('.');
@@ -944,7 +1049,7 @@ final class Shell {
 
     /** Whether an installed app views content of this MIME type (the manifest's <queries> makes them visible). */
     private boolean canView(String mime) {
-        Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(FilesProvider.uriFor("file"), mime);
+        Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(FilesProvider.uriFor("00000000000000000000000000000000", "file"), mime);
         try {
             return !app.getPackageManager().queryIntentActivities(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY).isEmpty();
         } catch (RuntimeException e) {
@@ -952,25 +1057,34 @@ final class Shell {
         }
     }
 
-    /** Copies a file the browser sent into cache/open and shows it with ACTION_VIEW through FilesProvider. */
+    /** Revokes and deletes the expired shares of cache/open, keeping at most keep (bg thread). */
+    private void expireShares(int keep) {
+        try {
+            Shares.expire(new File(app.getCacheDir(), FilesProvider.DIR), System.currentTimeMillis(), Shares.MAX_AGE_MS, keep,
+                    new Shares.Revoker() { public void revoke(String id, String name) {
+                        Uri u = id == null ? FilesProvider.legacyUriFor(name) : FilesProvider.uriFor(id, name);
+                        app.revokeUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    }});
+        } catch (RuntimeException e) {
+            Log.w(TAG, "expire shares", e);
+        }
+    }
+
+    /**
+     * Copies a file the browser sent into a new share of cache/open (a fresh
+     * directory and URI each time, never an earlier share's file: Shares) and
+     * shows it with ACTION_VIEW through FilesProvider.
+     */
     private void openFile(final String mime, final String name, final FileDescriptor fd) {
         if (fd == null) return;
         bg.execute(new Runnable() { public void run() {
             try {
-                File dir = new File(app.getCacheDir(), FilesProvider.DIR);
-                dir.mkdirs();
-                String safe = FilesProvider.safeName(name);
-                File f = new File(dir, safe);
-                try (InputStream in = new FileInputStream(fd); OutputStream o = new FileOutputStream(f)) {
-                    byte[] b = new byte[1 << 16];
-                    long total = 0;
-                    for (int n; (n = in.read(b)) > 0; ) {
-                        o.write(b, 0, n);
-                        total += n;
-                        if (total > (4L << 30)) throw new java.io.IOException("file too large");
-                    }
+                expireShares(Shares.MAX_SHARES - 1);
+                Shares.Share s;
+                try (InputStream in = new FileInputStream(fd)) {
+                    s = Shares.create(new File(app.getCacheDir(), FilesProvider.DIR), name, in);
                 }
-                final Uri u = FilesProvider.uriFor(safe);
+                final Uri u = FilesProvider.uriFor(s.id, s.name);
                 main.post(new Runnable() { public void run() {
                     startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));

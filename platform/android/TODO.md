@@ -35,8 +35,34 @@ Owner: the Android port (android-lead).
   Verified on the device.
 - File upload: `<input type=file>` → ACTION_OPEN_DOCUMENT → copied into
   cache/uploads. Verified on the device.
+- Media service (2026-12-24, mediahelper): REQUEST 9/10 start and stop
+  MediaService (MediaCodec) in the app's `:media` process; media.go checks
+  the socket and the region (type and size) and hands them to
+  platform/mediahelper through internal/androidenv (SetMediaStarter in
+  openAt, which also fixes the video capabilities before any page loads).
+  Hang/crash/panic injection (debuggable builds) verified on the emulator.
+- Audio output (2026-12-24): platform.OpenAudio goes to the shell
+  (hostsvc.Host.Audio; PulseAudio is never tried under the shell): one
+  AudioTrack per stream over its own socket (REQUEST 11, audio.go,
+  Audio.java), audio focus, becoming-noisy, background policy with a
+  mediaPlayback foreground service (PlaybackService). Checked on the
+  Pixel: YouTube with sound (focus held, track active, timestamp
+  latency about 290 ms), a Web Audio tone kept playing in the background
+  under the service, which stopped once the app was visible again.
 
 ## Open
+- Audio: Web Audio and media elements open streams alike (no latency
+  hint), so Web Audio gets the 100 ms default buffer, not a low-latency
+  track. Cross-package need (engine, webapi): pass a TargetLatency of
+  about 20-40 ms for real-time AudioContexts (latencyHint
+  "interactive"), which selects PERFORMANCE_MODE_LOW_LATENCY here. Also:
+  a pause the system imposes (focus lost for good, headphones unplugged)
+  is not reported to the page, which keeps showing "playing" until the
+  user pauses and plays again (needs an event the media pipeline turns
+  into the element's pause). Microphone capture still tries PulseAudio
+  under the shell (capture_unix.go); an AudioRecord path is not written.
+  The two new shell strings (channel_playback, playback_title) are in
+  English only.
 - Downloads keep the browser's own copy in filesDir/Downloads besides the
   published one, which doubles the storage they use. Options: drop the
   private copy after publishing and have the downloads list open the
@@ -57,6 +83,12 @@ Owner: the Android port (android-lead).
 - Mouse on Chromebooks: hover is passed through; the right button, the
   wheel (ACTION_SCROLL) and pointer icons are not yet.
 - Accessibility (TalkBack) over the a11y Hub: after M1.
+- Media service open items (mediahelper): no MediaCodec encoder yet (no
+  H.264 encode on Android); 8-bit 4:2:0 only;
+  frames are copied out of MediaCodec's Image into packed I420 (no
+  Surface/HardwareBuffer path); on the emulator the goldfish c2 decoders
+  fail (SELinux denies the vendor codec domain the app's memfd buffer
+  pool) and the system software decoder takes over.
 - (profile safety, 2026-12-24; dogfood RE5572 Critical 2) Relaunch
   after an ANR/kill: the new process now waits up to 10 s for the old
   one's profile lock (cmd/browser profileLockWait) and, if it is still

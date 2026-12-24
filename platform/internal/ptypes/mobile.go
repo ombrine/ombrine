@@ -255,3 +255,24 @@ const MaxTextInputText = 8 << 10
 type TextInputStater interface {
 	SetTextInputState(s TextInputState)
 }
+
+// MaxVideoLayers bounds how many hardware video layers may be active at
+// once in one tab/window.
+const MaxVideoLayers = 4
+
+// VideoLayer describes one hardware-composited <video> overlay layer in
+// window device pixels (Android: a SurfaceView behind GoView whose
+// MediaCodec decodes directly to its Surface).
+type VideoLayer struct {
+	ID      uint32          // non-zero unique identifier
+	Dst     image.Rectangle // destination rectangle (may extend outside viewport for scroll/cover)
+	Clip    image.Rectangle // visible clip rectangle inside window device pixels
+	Visible bool
+	Z       int
+}
+
+// VideoLayerer is optionally implemented by windows that host hardware
+// video layers behind a transparent punch-through page surface (Android).
+type VideoLayerer interface {
+	SetVideoLayers(layers []VideoLayer)
+}

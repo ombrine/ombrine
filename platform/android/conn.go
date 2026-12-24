@@ -51,7 +51,7 @@ var errClosed = errors.New("android: shell connection closed")
 func listenShell(path string, stdin io.Reader) (*conn, hello, error) {
 	tokc := make(chan string, 1)
 	go func() {
-		line, _ := bufio.NewReaderSize(stdin, 256).ReadString('\n')
+		line, _ := bufio.NewReaderSize(io.LimitReader(stdin, 256), 256).ReadString('\n')
 		tokc <- line
 	}()
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
@@ -67,7 +67,7 @@ func listenShell(path string, stdin io.Reader) (*conn, hello, error) {
 	case <-time.After(acceptTimeout):
 		return nil, hello{}, errors.New("android: no token from the shell on stdin")
 	}
-	if b, err := hex.DecodeString(token); err != nil || len(b) < 16 {
+	if b, err := hex.DecodeString(token); err != nil || len(b) != 16 {
 		return nil, hello{}, errors.New("android: bad token from the shell")
 	}
 	l.SetDeadline(time.Now().Add(acceptTimeout))
@@ -267,13 +267,15 @@ func (c *conn) deliverReply(m msg) {
 	ch := c.pending[r.req]
 	if ok && ch != nil {
 		delete(c.pending, r.req)
-	}
-	c.mu.Unlock()
-	if !ok || ch == nil {
-		closeFDs(m.fds) // late (timed out) or unknown reply
+		// Send while holding c.mu (ch is buffered 1) so a concurrent
+		// request timeout calling forget() cannot miss the reply and
+		// leak m.fds.
+		ch <- replyFDs{r: r, fds: m.fds}
+		c.mu.Unlock()
 		return
 	}
-	ch <- replyFDs{r: r, fds: m.fds}
+	c.mu.Unlock()
+	closeFDs(m.fds) // late (timed out) or unknown reply
 }
 
 // request sends a REQUEST and waits for its REPLY (timeout 0: as long as

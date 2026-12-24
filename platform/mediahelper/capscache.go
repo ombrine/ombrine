@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"browser/internal/androidenv"
 	"browser/media/codec/video/hw"
 )
 
@@ -49,6 +50,25 @@ func UseCapsCache(file string, save bool) {
 	useCapsCache(file, save, capsKey(), FirstProbeWait)
 }
 
+// deferFreeze reports whether, without a snapshot, the answers are fixed
+// later, when the media service can start (onMediaReady), instead of now:
+// under the Android shell the service starts only once platform/android
+// has connected to the shell, after this call and before the ui loads any
+// page, so waiting here would freeze empty answers for the session. That
+// happens on the first start and after an OS update (see capsKey).
+// hw.Install's automatic freeze stays as the safety net.
+var deferFreeze = androidenv.Active
+
+// onMediaReady runs f once the Android media service can be started
+// (synchronously in platform/android's Open, before the window is
+// returned).
+var onMediaReady = androidenv.OnMediaStarter
+
+// androidProbeVersion is part of the snapshot key under the Android shell:
+// bump it whenever the media service's capability mapping
+// (android/shell/.../MediaCodecs.java) or the media protocol changes.
+const androidProbeVersion = 1
+
 // savedHook, when set (tests), gets the background save's result.
 var savedHook func(error)
 
@@ -69,7 +89,11 @@ func useCapsCache(file string, save bool, key string, wait time.Duration) {
 			}
 		}
 	}
-	freezeCaps(snap, wait)
+	if snap == nil && deferFreeze() {
+		onMediaReady(func() { freezeCaps(nil, wait) })
+	} else {
+		freezeCaps(snap, wait)
+	}
 	if !save || file == "" {
 		return
 	}
@@ -127,7 +151,11 @@ func readCapped(file string) ([]byte, error) {
 func capsKey() string {
 	var k strings.Builder
 	fmt.Fprintf(&k, "%s/%s", runtime.GOOS, runtime.GOARCH)
-	if exe, err := os.Executable(); err == nil {
+	if androidenv.Active() {
+		// Android: every app update replaces the executable while the
+		// device's codecs stay; an OS update may change them.
+		fmt.Fprintf(&k, " android sdk=%d probe=%d", androidenv.SDK(), androidProbeVersion)
+	} else if exe, err := os.Executable(); err == nil {
 		if fi, err := os.Stat(exe); err == nil {
 			fmt.Fprintf(&k, " exe=%d,%d", fi.Size(), fi.ModTime().UnixNano())
 		}

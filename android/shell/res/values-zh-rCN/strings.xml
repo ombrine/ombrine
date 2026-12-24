@@ -12,4 +12,6 @@
     <string name="profile_busy">Ombrine 仍在关闭。您的配置文件正在使用中，因此本次会话是临时的私密会话，不会保存任何内容。</string>
     <string name="retry">重试</string>
     <string name="continue_temporary">在临时会话中继续</string>
+    <string name="channel_playback">媒体播放</string>
+    <string name="playback_title">Ombrine 正在播放音频</string>
 </resources>

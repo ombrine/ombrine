@@ -86,12 +86,26 @@ const (
 	// OpRelease (count, offsets...): the browser no longer reads these
 	// arena frames. One-way: no reply.
 	OpRelease
+	// OpSetSurface (session): layerID u32 (0 = ByteBuffer mode, >0 =
+	// render directly to hardware Surface layer).
+	OpSetSurface
+	// OpPresent (session): frameID u64, render bool, delayNs i64.
+	// One-way: releases a held Surface output buffer to SurfaceFlinger
+	// or drops it.
+	OpPresent
 	opCount
+)
+
+// Header.Flags bits for direct-to-Surface decoding (Android MediaCodec).
+const (
+	flagSurface       uint16 = 1 // OpOpenDecoder carries trailing surfaceID u32
+	flagSurfaceFrames uint16 = 2 // OpReply carries surface-mode frame metadata (no shm copy)
 )
 
 func (o Op) String() string {
 	names := [...]string{"none", "hello", "probe", "open-decoder", "decode", "more", "flush", "close",
-		"open-encoder", "enc-configure", "encode", "enc-rates", "enc-recovery", "enc-speed", "ping", "reply", "test", "release"}
+		"open-encoder", "enc-configure", "encode", "enc-rates", "enc-recovery", "enc-speed", "ping", "reply", "test", "release",
+		"set-surface", "present"}
 	if int(o) < len(names) {
 		return names[o]
 	}
@@ -502,17 +516,18 @@ func validName(s string) bool {
 // Decoder open request.
 
 type openDecoder struct {
-	Backend string
-	Accel   hw.Accel
-	Codec   string
-	Profile int
-	Level   int
-	Depth   int
-	Width   int
-	Height  int
-	Low     bool
-	Opts    video.Options
-	Config  []byte // codec configuration record for VP9/AV1; nil for H.264/HEVC (Annex B in band)
+	Backend   string
+	Accel     hw.Accel
+	Codec     string
+	Profile   int
+	Level     int
+	Depth     int
+	Width     int
+	Height    int
+	Low       bool
+	Opts      video.Options
+	Config    []byte // codec configuration record for VP9/AV1; nil for H.264/HEVC (Annex B in band)
+	SurfaceID uint32 // non-zero when Header.Flags has flagSurface
 }
 
 func writeOpenDecoder(w *writer, o openDecoder) {
@@ -533,9 +548,16 @@ func writeOpenDecoder(w *writer, o openDecoder) {
 	w.bool(o.Opts.SkipLoopFilter)
 	w.bool(o.Opts.LowLatency)
 	w.bytes(o.Config)
+	if o.SurfaceID != 0 {
+		w.u32(o.SurfaceID)
+	}
 }
 
 func readOpenDecoder(r *reader) openDecoder {
+	return readOpenDecoderFlags(r, 0)
+}
+
+func readOpenDecoderFlags(r *reader, flags uint16) openDecoder {
 	var o openDecoder
 	o.Backend = r.str()
 	o.Accel = hw.Accel(r.int(int64(hw.AccelUnknown), int64(hw.AccelSoftware)))
@@ -556,10 +578,85 @@ func readOpenDecoder(r *reader) openDecoder {
 	if c := r.bytes(maxConfig); len(c) > 0 {
 		o.Config = append([]byte(nil), c...)
 	}
+	if flags&flagSurface != 0 {
+		o.SurfaceID = r.u32()
+		if r.err == nil && o.SurfaceID == 0 {
+			r.fail()
+		}
+	}
 	if r.err == nil && (!validName(o.Backend) || !knownCodecs[o.Codec]) {
 		r.fail()
 	}
 	return o
+}
+
+// Surface-mode frames and presentation messages.
+
+type surfaceFrameDesc struct {
+	Width, Height int
+	DispW, DispH  int
+	PTS, Dur      time.Duration
+	FrameID       uint64
+}
+
+type surfaceFramesReply struct {
+	Frames []surfaceFrameDesc
+	More   bool
+}
+
+func writeSurfaceFrames(w *writer, fr surfaceFramesReply) {
+	w.u32(uint32(len(fr.Frames)))
+	for _, f := range fr.Frames {
+		w.int(f.Width)
+		w.int(f.Height)
+		w.int(f.DispW)
+		w.int(f.DispH)
+		w.dur(f.PTS)
+		w.dur(f.Dur)
+		w.u64(f.FrameID)
+	}
+	w.bool(fr.More)
+}
+
+func readSurfaceFrames(r *reader) surfaceFramesReply {
+	var fr surfaceFramesReply
+	n := r.u32()
+	if n > MaxFrames {
+		r.fail()
+		return fr
+	}
+	for i := uint32(0); i < n && r.err == nil; i++ {
+		var f surfaceFrameDesc
+		f.Width = r.int(1, maxDim)
+		f.Height = r.int(1, maxDim)
+		f.DispW = r.int(0, 4*maxDim)
+		f.DispH = r.int(0, 4*maxDim)
+		f.PTS = r.dur()
+		f.Dur = r.dur()
+		f.FrameID = r.u64()
+		if r.err == nil && f.FrameID == 0 {
+			r.fail()
+		}
+		fr.Frames = append(fr.Frames, f)
+	}
+	fr.More = r.bool()
+	return fr
+}
+
+type presentMsg struct {
+	FrameID uint64
+	Render  bool
+	Delay   time.Duration
+}
+
+func writePresent(w *writer, p presentMsg) {
+	w.u64(p.FrameID)
+	w.bool(p.Render)
+	w.dur(p.Delay)
+}
+
+func readPresent(r *reader) presentMsg {
+	return presentMsg{FrameID: r.u64(), Render: r.bool(), Delay: r.dur()}
 }
 
 // Samples and frames.

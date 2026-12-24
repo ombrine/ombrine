@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 	"sync"
 	"time"
 )
@@ -54,6 +55,15 @@ type pipeEnd struct {
 	in, out chan []byte
 	done    chan struct{}
 	close   func()
+	dlMu    sync.Mutex
+	writeDL time.Time
+}
+
+func (p *pipeEnd) SetWriteDeadline(t time.Time) error {
+	p.dlMu.Lock()
+	p.writeDL = t
+	p.dlMu.Unlock()
+	return nil
 }
 
 func (p *pipeEnd) Send(msg []byte) error {
@@ -66,12 +76,27 @@ func (p *pipeEnd) Send(msg []byte) error {
 		return ErrClosed
 	default:
 	}
+	p.dlMu.Lock()
+	dl := p.writeDL
+	p.dlMu.Unlock()
+	timeout := 10 * time.Second
+	if !dl.IsZero() {
+		timeout = time.Until(dl)
+		if timeout <= 0 {
+			return os.ErrDeadlineExceeded
+		}
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
 	select {
 	case p.out <- m:
 		return nil
 	case <-p.done:
 		return ErrClosed
-	case <-time.After(10 * time.Second):
+	case <-t.C:
+		if !dl.IsZero() {
+			return os.ErrDeadlineExceeded
+		}
 		return ErrClosed
 	}
 }
@@ -154,3 +179,11 @@ func (s *streamConn) Recv(buf []byte) (int, error) {
 }
 
 func (s *streamConn) Close() error { return s.rw.Close() }
+
+// SetWriteDeadline delegates to the underlying stream when it supports one.
+func (s *streamConn) SetWriteDeadline(t time.Time) error {
+	if wd, ok := s.rw.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		return wd.SetWriteDeadline(t)
+	}
+	return nil
+}

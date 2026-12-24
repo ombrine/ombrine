@@ -59,14 +59,14 @@ func ShowInFolder(path string) error {
 		b.Close()
 		return nil
 	}
-	pErr := portalCall(b, "OpenDirectory", path)
+	pErr := portalCall(b, "OpenDirectory", path, true)
 	if pErr == nil {
 		return nil
 	}
 	var be *busError
 	if errors.As(pErr, &be) && be.name == "org.freedesktop.DBus.Error.UnknownMethod" {
 		if b2, err := dialSessionBus(time.Now().Add(callTimeout)); err == nil {
-			if err := portalCall(b2, "OpenFile", filepath.Dir(path)); err == nil {
+			if err := portalCall(b2, "OpenFile", filepath.Dir(path), true); err == nil {
 				return nil
 			} else {
 				pErr = err
@@ -83,6 +83,9 @@ func OpenFile(path string) error {
 	if err := checkPath(path); err != nil {
 		return err
 	}
+	if err := checkOpenableUnix(path); err != nil {
+		return err
+	}
 	if h := hostsvc.Get(); h != nil && h.Opener != nil {
 		return h.Opener.OpenFile(path) // the Android app's shell (ACTION_VIEW)
 	}
@@ -90,7 +93,7 @@ func OpenFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("shell: %w", err)
 	}
-	if err := portalCall(b, "OpenFile", path); err != nil {
+	if err := portalCall(b, "OpenFile", path, false); err != nil {
 		return fmt.Errorf("shell: open: %w", err)
 	}
 	return nil
@@ -100,8 +103,8 @@ func OpenFile(path string) error {
 // for the Request's Response. It takes ownership of b: b is closed, or
 // handed to a background goroutine that keeps it open until the Response
 // arrives.
-func portalCall(b *busConn, method, path string) error {
-	fd, err := openForPortal(path)
+func portalCall(b *busConn, method, path string, allowDir bool) error {
+	fd, err := openForPortal(path, allowDir)
 	if err != nil {
 		b.Close()
 		return err
@@ -137,9 +140,10 @@ func portalCall(b *busConn, method, path string) error {
 	}
 
 	// Wait a little for the outcome so real failures can be reported.
+	portalOwner := reply.sender
 	wait := time.Now().Add(portalWait)
 	b.c.SetDeadline(wait)
-	sig, err := b.nextSignal(handle, portalReq, "Response")
+	sig, err := b.nextSignal(handle, portalReq, "Response", portalOwner)
 	if err == nil {
 		b.Close()
 		return responseError(sig)
@@ -155,7 +159,7 @@ func portalCall(b *busConn, method, path string) error {
 		go func() {
 			defer func() { <-lingerSlots }()
 			b.c.SetDeadline(time.Now().Add(linger))
-			b.nextSignal(handle, portalReq, "Response")
+			b.nextSignal(handle, portalReq, "Response", portalOwner)
 			b.Close()
 		}()
 	default:
@@ -182,13 +186,17 @@ func responseError(sig *message) error {
 }
 
 // openForPortal opens path read-only for fd passing. O_NONBLOCK keeps a
-// FIFO from blocking the open; only regular files and directories are
-// accepted.
-func openForPortal(path string) (int, error) {
+// FIFO from blocking the open; OpenFile (allowDir=false) also refuses
+// symlinks, directories and files with execute bits set.
+func openForPortal(path string, allowDir bool) (int, error) {
+	flags := syscall.O_RDONLY | syscall.O_CLOEXEC | syscall.O_NONBLOCK | syscall.O_NOCTTY
+	if !allowDir {
+		flags |= syscall.O_NOFOLLOW
+	}
 	var fd int
 	var err error
 	for {
-		fd, err = syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+		fd, err = syscall.Open(path, flags, 0)
 		if err != syscall.EINTR {
 			break
 		}
@@ -201,7 +209,19 @@ func openForPortal(path string) (int, error) {
 		syscall.Close(fd)
 		return -1, fmt.Errorf("shell: stat %s: %w", path, err)
 	}
-	if m := uint32(st.Mode) & syscall.S_IFMT; m != syscall.S_IFREG && m != syscall.S_IFDIR {
+	m := uint32(st.Mode) & syscall.S_IFMT
+	if !allowDir {
+		if m != syscall.S_IFREG {
+			syscall.Close(fd)
+			return -1, errors.New("shell: not a regular file")
+		}
+		if st.Mode&0o111 != 0 {
+			syscall.Close(fd)
+			return -1, errors.New("shell: refusing to open executable file")
+		}
+		return fd, nil
+	}
+	if m != syscall.S_IFREG && m != syscall.S_IFDIR {
 		syscall.Close(fd)
 		return -1, errors.New("shell: not a regular file or directory")
 	}

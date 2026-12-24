@@ -64,6 +64,7 @@ func DialPortalAddr(ctx context.Context, addr string) (*PortalConn, error) {
 	fc := &fdConn{UnixConn: uc, replies: map[uint32]fdReply{}}
 	conn, err := dbus.NewConn(ctx, fc, nil)
 	if err != nil {
+		fc.closeAll()
 		return nil, err
 	}
 	return &PortalConn{Conn: conn, fc: fc}, nil
@@ -87,16 +88,16 @@ func (c *PortalConn) FDPassing() bool {
 func (c *PortalConn) takeFDs(reply *dbus.Message) []int {
 	c.fc.mu.Lock()
 	defer c.fc.mu.Unlock()
-	r, ok := c.fc.replies[reply.ReplySerial]
-	if !ok {
-		return nil
+	if r, ok := c.fc.replies[reply.ReplySerial]; ok && r.sender == reply.Sender {
+		delete(c.fc.replies, reply.ReplySerial)
+		return r.fds
 	}
-	delete(c.fc.replies, reply.ReplySerial)
-	if r.sender != reply.Sender {
-		closeFDs(r.fds)
-		return nil
+	k := fdReplyKey{sender: reply.Sender, serial: reply.ReplySerial}
+	if r, ok := c.fc.extraReplies[k]; ok {
+		delete(c.fc.extraReplies, k)
+		return r.fds
 	}
-	return r.fds
+	return nil
 }
 
 func closeFDs(fds []int) {
@@ -120,7 +121,7 @@ func (c *PortalConn) callFD(ctx context.Context, dest string, path dbus.ObjectPa
 		return -1, errors.New("xdgportal: unexpected reply signature " + string(reply.Signature))
 	}
 	idx, ok := reply.Body[0].(dbus.UnixFD)
-	if !ok || int(idx) >= len(fds) {
+	if !ok || uint64(idx) >= uint64(len(fds)) {
 		closeFDs(fds)
 		return -1, errors.New("xdgportal: reply carries no file descriptor")
 	}
@@ -135,16 +136,22 @@ type fdReply struct {
 	fds    []int
 }
 
+type fdReplyKey struct {
+	sender string
+	serial uint32
+}
+
 type fdConn struct {
 	*net.UnixConn
 
-	mu      sync.Mutex
-	begun   bool // BEGIN sent: the message stream started
-	unixFDs bool
-	queue   []int // fds received, not yet claimed by a message
-	replies map[uint32]fdReply
-	order   []uint32
-	closed  bool
+	mu           sync.Mutex
+	begun        bool // BEGIN sent: the message stream started
+	unixFDs      bool
+	queue        []int // fds received, not yet claimed by a message
+	replies      map[uint32]fdReply
+	extraReplies map[fdReplyKey]fdReply
+	order        []fdReplyKey
+	closed       bool
 
 	// read side (only the dbus reader goroutine)
 	in    []byte // raw bytes received, not yet processed
@@ -308,7 +315,10 @@ func (c *fdConn) process() error {
 			return nil
 		}
 		hdr := c.in[:hdrLen]
-		c.header(hdr, order, 16+int(fieldsLen))
+		if err := c.header(hdr, order, 16+int(fieldsLen)); err != nil {
+			c.closeAll()
+			return err
+		}
 		c.out = append(c.out, hdr...)
 		c.in = c.in[hdrLen:]
 		c.body = bodyLen
@@ -317,8 +327,10 @@ func (c *fdConn) process() error {
 }
 
 // header parses the header fields we need (reply serial, sender,
-// unix fds), renames the UNIX_FDS field and assigns fds.
-func (c *fdConn) header(h []byte, order binaryOrder, end int) {
+// unix fds), renames the UNIX_FDS field and assigns fds. Any unknown
+// header field value is skipped per the D-Bus wire layout so UNIX_FDS
+// cannot be bypassed or desynchronized.
+func (c *fdConn) header(h []byte, order binaryOrder, end int) error {
 	typ := h[1]
 	var replySerial, nfds uint32
 	var sender string
@@ -330,8 +342,8 @@ func (c *fdConn) header(h []byte, order binaryOrder, end int) {
 		}
 		code := h[off]
 		sigLen := int(h[off+1])
-		if off+2+sigLen+1 > end {
-			break
+		if off+2+sigLen+1 > end || h[off+2+sigLen] != 0 {
+			return errors.New("xdgportal: malformed header field signature")
 		}
 		sig := string(h[off+2 : off+2+sigLen])
 		v := off + 2 + sigLen + 1
@@ -339,7 +351,7 @@ func (c *fdConn) header(h []byte, order binaryOrder, end int) {
 		case "u":
 			v = (v + 3) &^ 3
 			if v+4 > end {
-				return
+				return errors.New("xdgportal: truncated uint32 header field")
 			}
 			val := order.u32(h[v:])
 			switch code {
@@ -353,56 +365,241 @@ func (c *fdConn) header(h []byte, order binaryOrder, end int) {
 		case "s", "o":
 			v = (v + 3) &^ 3
 			if v+4 > end {
-				return
+				return errors.New("xdgportal: truncated string header field")
 			}
-			n := int(order.u32(h[v:]))
-			if n < 0 || v+4+n+1 > end {
-				return
+			n := uint64(order.u32(h[v:]))
+			if uint64(v)+4+n+1 > uint64(end) {
+				return errors.New("xdgportal: header string exceeds header")
 			}
 			if code == 7 {
-				sender = string(h[v+4 : v+4+n])
+				sender = string(h[v+4 : v+4+int(n)])
 			}
-			off = v + 4 + n + 1
+			off = v + 4 + int(n) + 1
 		case "g":
 			if v >= end {
-				return
+				return errors.New("xdgportal: truncated signature header field")
 			}
 			n := int(h[v])
+			if v+1+n+1 > end {
+				return errors.New("xdgportal: header signature exceeds header")
+			}
 			off = v + 1 + n + 1
 		default:
-			// Unknown value type: stop (fds, if any, were renamed before).
-			off = end
+			next, ok := skipHeaderValue(h, order, v, end, sig, 0)
+			if !ok {
+				return errors.New("xdgportal: malformed header field value")
+			}
+			off = next
 		}
 	}
 	if nfds == 0 {
-		return
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if int(nfds) > maxFdsPerMessage || int(nfds) > len(c.queue) {
-		n := min(int(nfds), len(c.queue))
+	if uint64(nfds) > maxFdsPerMessage || uint64(nfds) > uint64(len(c.queue)) {
+		n := len(c.queue)
+		if uint64(nfds) < uint64(n) {
+			n = int(nfds)
+		}
 		closeFDs(c.queue[:n])
 		c.queue = c.queue[n:]
-		return
+		return nil
 	}
-	fds := append([]int(nil), c.queue[:nfds]...)
-	c.queue = c.queue[nfds:]
+	n := int(nfds)
+	fds := append([]int(nil), c.queue[:n]...)
+	c.queue = c.queue[n:]
 	if typ != 2 || replySerial == 0 { // only method returns may carry fds to us
 		closeFDs(fds)
-		return
+		return nil
 	}
-	if old, ok := c.replies[replySerial]; ok {
-		closeFDs(old.fds)
-	}
-	c.replies[replySerial] = fdReply{sender: sender, fds: fds}
-	c.order = append(c.order, replySerial)
-	for len(c.order) > maxPendingFdReplies {
-		if r, ok := c.replies[c.order[0]]; ok {
-			closeFDs(r.fds)
-			delete(c.replies, c.order[0])
+	key := fdReplyKey{sender: sender, serial: replySerial}
+	if old, ok := c.replies[replySerial]; !ok || old.sender == sender {
+		if ok {
+			closeFDs(old.fds)
 		}
-		c.order = c.order[1:]
+		c.replies[replySerial] = fdReply{sender: sender, fds: fds}
+	} else {
+		if c.extraReplies == nil {
+			c.extraReplies = map[fdReplyKey]fdReply{}
+		}
+		if prev, ok := c.extraReplies[key]; ok {
+			closeFDs(prev.fds)
+		}
+		c.extraReplies[key] = fdReply{sender: sender, fds: fds}
 	}
+	c.order = append(c.order, key)
+	for len(c.order) > maxPendingFdReplies {
+		ev := c.order[0]
+		c.order = c.order[1:]
+		if r, ok := c.replies[ev.serial]; ok && r.sender == ev.sender {
+			closeFDs(r.fds)
+			delete(c.replies, ev.serial)
+		} else if r, ok := c.extraReplies[ev]; ok {
+			closeFDs(r.fds)
+			delete(c.extraReplies, ev)
+		}
+	}
+	return nil
+}
+
+// skipHeaderValue advances past one D-Bus value of single complete type sig
+// in h[off:end], bounded in recursion depth.
+func skipHeaderValue(h []byte, order binaryOrder, off, end int, sig string, depth int) (int, bool) {
+	if depth > 16 || len(sig) == 0 || off > end {
+		return 0, false
+	}
+	next, rest, ok := skipOneType(h, order, off, end, sig, depth)
+	if !ok || len(rest) != 0 {
+		return 0, false
+	}
+	return next, true
+}
+
+func alignOf(sig string) int {
+	if len(sig) == 0 {
+		return 1
+	}
+	switch sig[0] {
+	case 'y', 'g', 'v':
+		return 1
+	case 'n', 'q':
+		return 2
+	case 'b', 'i', 'u', 'h', 's', 'o', 'a':
+		return 4
+	case 'x', 't', 'd', '(', '{':
+		return 8
+	}
+	return 1
+}
+
+func splitOneSig(sig string) (head, rest string, ok bool) {
+	if len(sig) == 0 {
+		return "", "", false
+	}
+	switch sig[0] {
+	case 'y', 'b', 'n', 'q', 'i', 'u', 'x', 't', 'd', 'h', 's', 'o', 'g', 'v':
+		return sig[:1], sig[1:], true
+	case 'a':
+		el, rem, ok := splitOneSig(sig[1:])
+		if !ok {
+			return "", "", false
+		}
+		return "a" + el, rem, true
+	case '(', '{':
+		open, closeCh := sig[0], byte(')')
+		if open == '{' {
+			closeCh = '}'
+		}
+		depth := 0
+		for i := 0; i < len(sig); i++ {
+			if sig[i] == open {
+				depth++
+			} else if sig[i] == closeCh {
+				depth--
+				if depth == 0 {
+					return sig[:i+1], sig[i+1:], true
+				}
+			}
+		}
+	}
+	return "", "", false
+}
+
+func skipOneType(h []byte, order binaryOrder, off, end int, sig string, depth int) (int, string, bool) {
+	if depth > 16 || len(sig) == 0 {
+		return 0, "", false
+	}
+	align := func(a int) int { return (off + a - 1) &^ (a - 1) }
+	switch sig[0] {
+	case 'y':
+		if off+1 > end {
+			return 0, "", false
+		}
+		return off + 1, sig[1:], true
+	case 'n', 'q':
+		off = align(2)
+		if off+2 > end {
+			return 0, "", false
+		}
+		return off + 2, sig[1:], true
+	case 'b', 'i', 'u', 'h':
+		off = align(4)
+		if off+4 > end {
+			return 0, "", false
+		}
+		return off + 4, sig[1:], true
+	case 'x', 't', 'd':
+		off = align(8)
+		if off+8 > end {
+			return 0, "", false
+		}
+		return off + 8, sig[1:], true
+	case 's', 'o':
+		off = align(4)
+		if off+4 > end {
+			return 0, "", false
+		}
+		n := uint64(order.u32(h[off:]))
+		if uint64(off)+4+n+1 > uint64(end) {
+			return 0, "", false
+		}
+		return off + 4 + int(n) + 1, sig[1:], true
+	case 'g':
+		if off+1 > end {
+			return 0, "", false
+		}
+		n := int(h[off])
+		if off+1+n+1 > end {
+			return 0, "", false
+		}
+		return off + 1 + n + 1, sig[1:], true
+	case 'v':
+		if off+1 > end {
+			return 0, "", false
+		}
+		sl := int(h[off])
+		if off+1+sl+1 > end || h[off+1+sl] != 0 {
+			return 0, "", false
+		}
+		inner := string(h[off+1 : off+1+sl])
+		next, ok := skipHeaderValue(h, order, off+1+sl+1, end, inner, depth+1)
+		return next, sig[1:], ok
+	case 'a':
+		el, rest, ok := splitOneSig(sig[1:])
+		if !ok {
+			return 0, "", false
+		}
+		off = align(4)
+		if off+4 > end {
+			return 0, "", false
+		}
+		n := uint64(order.u32(h[off:]))
+		off += 4
+		ea := alignOf(el)
+		off = (off + ea - 1) &^ (ea - 1)
+		if uint64(off)+n > uint64(end) {
+			return 0, "", false
+		}
+		return off + int(n), rest, true
+	case '(', '{':
+		head, rest, ok := splitOneSig(sig)
+		if !ok || len(head) < 3 {
+			return 0, "", false
+		}
+		off = align(8)
+		inner := head[1 : len(head)-1]
+		for len(inner) > 0 {
+			var next int
+			next, inner, ok = skipOneType(h, order, off, end, inner, depth+1)
+			if !ok {
+				return 0, "", false
+			}
+			off = next
+		}
+		return off, rest, true
+	}
+	return 0, "", false
 }
 
 func (c *fdConn) closeAll() {
@@ -414,6 +611,10 @@ func (c *fdConn) closeAll() {
 	for k, r := range c.replies {
 		closeFDs(r.fds)
 		delete(c.replies, k)
+	}
+	for k, r := range c.extraReplies {
+		closeFDs(r.fds)
+		delete(c.extraReplies, k)
 	}
 }
 

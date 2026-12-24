@@ -15,36 +15,32 @@ import java.util.Locale;
 
 /**
  * Serves the files the browser hands to other apps (a finished download
- * opened with ACTION_VIEW): read-only, only from cache/open, and only to
- * apps granted the URI (the provider is not exported). A minimal stand-in
- * for AndroidX's FileProvider.
+ * opened with ACTION_VIEW): read-only, only shares in cache/open
+ * (content://…/open/&lt;id&gt;/&lt;name&gt;, one fresh id per share: Shares), and
+ * only to apps granted the URI (the provider is not exported). A minimal
+ * stand-in for AndroidX's FileProvider.
  */
 public final class FilesProvider extends ContentProvider {
     static final String AUTHORITY = "org.ombrine.browser.files";
     static final String DIR = "open";
 
-    static Uri uriFor(String name) {
+    /** The URI of share id's file name. */
+    static Uri uriFor(String id, String name) {
+        return new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(DIR).appendPath(id).appendPath(name).build();
+    }
+
+    /** The URI of a file of the old layout (open/<name>), only to revoke its grants. */
+    static Uri legacyUriFor(String name) {
         return new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(DIR).appendPath(name).build();
     }
 
-    /** A plain file name: no separators, no leading dots, bounded. */
-    static String safeName(String s) {
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < s.length() && b.length() < 200; i++) {
-            char c = s.charAt(i);
-            b.append(c < 0x20 || c == '/' || c == '\\' || c == ':' || c == 0x7f ? '_' : c);
-        }
-        String r = b.toString().trim();
-        while (r.startsWith(".")) r = r.substring(1);
-        return r.isEmpty() ? "file" : r;
-    }
+    static String safeName(String s) { return Shares.safeName(s); }
 
     private File fileOf(Uri uri) throws FileNotFoundException {
-        if (uri.getPathSegments().size() != 2 || !DIR.equals(uri.getPathSegments().get(0))) throw new FileNotFoundException();
-        String name = uri.getPathSegments().get(1);
-        if (!name.equals(safeName(name))) throw new FileNotFoundException();
-        File f = new File(new File(getContext().getCacheDir(), DIR), name);
-        if (!f.isFile()) throw new FileNotFoundException();
+        java.util.List<String> p = uri.getPathSegments();
+        if (p.size() != 3 || !DIR.equals(p.get(0))) throw new FileNotFoundException();
+        File f = Shares.resolve(new File(getContext().getCacheDir(), DIR), p.get(1), p.get(2));
+        if (f == null) throw new FileNotFoundException();
         return f;
     }
 

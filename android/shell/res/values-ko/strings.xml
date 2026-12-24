@@ -12,4 +12,6 @@
     <string name="profile_busy">Ombrine이 아직 종료 중입니다. 프로필이 사용 중이므로 이 세션은 임시 비공개 세션이며 아무것도 저장되지 않습니다.</string>
     <string name="retry">다시 시도</string>
     <string name="continue_temporary">임시 세션으로 계속</string>
+    <string name="channel_playback">미디어 재생</string>
+    <string name="playback_title">Ombrine에서 오디오 재생 중</string>
 </resources>

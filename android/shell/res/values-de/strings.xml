@@ -12,4 +12,6 @@
     <string name="profile_busy">Ombrine wird noch beendet. Dein Profil wird verwendet, daher ist diese Sitzung temporär und privat: Es wird nichts gespeichert.</string>
     <string name="retry">Erneut versuchen</string>
     <string name="continue_temporary">In temporärer Sitzung fortfahren</string>
+    <string name="channel_playback">Medienwiedergabe</string>
+    <string name="playback_title">Ombrine spielt Audio ab</string>
 </resources>

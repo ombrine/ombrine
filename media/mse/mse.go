@@ -97,6 +97,11 @@ type SourceBuffer struct {
 	// PrepareAppend's byte count does not see) and the first error.
 	appendCharge, appendLimit int
 	appendErr                 error
+
+	// page budget (budget.go): the charge (nil without a budget) and
+	// the bytes of accepted appends not run yet
+	charge   *sbCharge
+	reserved int64
 }
 
 // Infinity is the time value used for an unbounded append window end.
@@ -248,31 +253,38 @@ func (sb *SourceBuffer) quota() int {
 }
 
 // PrepareAppend runs the coded frame eviction of the prepare append
-// algorithm for n new bytes; ErrQuota means the buffer stays full.
+// algorithm for n new bytes; ErrQuota means the buffer stays full. With
+// a page budget (SetBudget) the n bytes are also reserved in it until
+// the append ran (Append) or was cancelled (CancelAppend).
 func (sb *SourceBuffer) PrepareAppend(n int) error {
 	if n > MaxAppendSize {
 		return ErrQuota
 	}
 	q := sb.quota()
-	have := sb.Bytes()
-	if have+n <= q {
-		return nil
+	if have := sb.Bytes(); have+n > q {
+		sb.evict(have + n - q)
+		if sb.Bytes()+n > q {
+			return ErrQuota
+		}
 	}
+	if !sb.reserveBudget(n) {
+		return ErrQuota
+	}
+	return nil
+}
+
+// evict runs the coded frame eviction for need bytes.
+func (sb *SourceBuffer) evict(need int) {
 	var cur time.Duration
 	if sb.Now != nil {
 		cur = sb.Now()
 	}
-	need := have + n - q
 	for _, tb := range sb.buffers {
 		if need <= 0 {
 			break
 		}
 		need -= tb.evict(need, cur)
 	}
-	if sb.Bytes()+n > q {
-		return ErrQuota
-	}
-	return nil
 }
 
 // Remove runs the coded frame removal algorithm on every track buffer.
@@ -284,6 +296,7 @@ func (sb *SourceBuffer) Remove(start, end time.Duration) {
 		// continues inside the removed window
 		tb.needRAP = true
 	}
+	sb.syncCharge()
 }
 
 // Abort resets the parser state (SourceBuffer.abort()) and the append
@@ -323,6 +336,12 @@ func (sb *SourceBuffer) Append(data []byte) (err error) {
 			err = ErrParse
 		}
 	}()
+	// the append's reservation (PrepareAppend) becomes the charge of
+	// what it stored
+	defer func() {
+		sb.reserved = max(0, sb.reserved-int64(len(data)))
+		sb.syncCharge()
+	}()
 	if sb.parser == nil {
 		return ErrParse
 	}
@@ -333,6 +352,10 @@ func (sb *SourceBuffer) Append(data []byte) (err error) {
 	// slack, no further: tiny frames cost far more than their payload
 	base := sb.Bytes()
 	sb.appendCharge, sb.appendLimit, sb.appendErr = base, max(sb.quota(), base)+len(data)+1<<20, nil
+	if room, ok := sb.budgetRoom(); ok {
+		// and no further than the page budget allows (budget.go)
+		sb.appendLimit = max(1, min(sb.appendLimit, base+room))
+	}
 	for _, tb := range sb.buffers {
 		tb.work = 0
 	}

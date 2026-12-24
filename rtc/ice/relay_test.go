@@ -181,6 +181,18 @@ func TestRelayProxiedOnly(t *testing.T) {
 	if len(udp) != 0 {
 		t.Fatalf("UDP sockets opened in ProxiedOnly: %v", udp)
 	}
+	// MR-1: every TURN TCP/TLS dial asks the Net for the proxy or nothing.
+	cn.mu.Lock()
+	req := append([]bool(nil), cn.required...)
+	cn.mu.Unlock()
+	if len(req) == 0 {
+		t.Fatal("no TCP/TLS dial in ProxiedOnly")
+	}
+	for i, r := range req {
+		if !r {
+			t.Fatalf("dial %d not marked rtc.WithProxyRequired", i)
+		}
+	}
 	for _, c := range a.cands {
 		if c.Type != Relay {
 			t.Errorf("non-relay candidate %v", c)

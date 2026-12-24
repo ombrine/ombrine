@@ -28,10 +28,13 @@ type (
 	TextInputAction     = ptypes.TextInputAction
 	TextInputState      = ptypes.TextInputState
 	TextInputStater     = ptypes.TextInputStater
+	VideoLayer          = ptypes.VideoLayer
+	VideoLayerer        = ptypes.VideoLayerer
 )
 
 const (
 	MaxTouchPoints = ptypes.MaxTouchPoints
+	MaxVideoLayers = ptypes.MaxVideoLayers
 
 	HapticLongPress = ptypes.HapticLongPress
 

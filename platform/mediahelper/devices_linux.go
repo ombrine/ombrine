@@ -33,9 +33,10 @@ func (d *devices) devNodes() []string {
 const maxNodes = 16
 
 // detect finds the devices under root ("" = the real system; tests pass a
-// fake tree). listM2M lists V4L2 M2M nodes (v4l2m2m.Probe on the real
-// system); nil skips them.
-func detect(root string, listM2M func() []string) *devices {
+// fake tree). vaapi: include the DRM render nodes (builds with VA-API).
+// listM2M lists the V4L2 memory-to-memory codec nodes (videoNodes with
+// queryCodec on the real system); nil skips them.
+func detect(root string, vaapi bool, listM2M func() []string) *devices {
 	at := func(p string) string { return filepath.Join(root, p) }
 	isDir := func(p string) bool { st, err := os.Stat(at(p)); return err == nil && st.IsDir() }
 	d := &devices{}
@@ -46,7 +47,10 @@ func detect(root string, listM2M func() []string) *devices {
 			d.SysDirs = append(d.SysDirs, p)
 		}
 	}
-	names, _ := filepath.Glob(at("/dev/dri/renderD*"))
+	var names []string
+	if vaapi {
+		names, _ = filepath.Glob(at("/dev/dri/renderD*"))
+	}
 	sort.Strings(names)
 	nvidia := false
 	for _, n := range names {

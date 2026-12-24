@@ -86,8 +86,13 @@ HWCODEC owners please keep them when refactoring:
   bit-exact (unchanged), PCM exact, encode/decode round trip, mf.test.exe.
 - all/all_windows.go imports platform/mediahelper and calls `mediahelper.Dispatch()` from init, as on
   Linux (MF does not call back into Go from its own threads, so init dispatch is safe).
-- DXVA through the helper is opt-in (BROWSER_MEDIA_HELPER_DXVA=1: desktop access for D3D11, fewer
-  mitigations) and untested on real GPU hardware (the VM has no video decode engine).
+- DXVA through the helper is ON by default (owner decision 2026-12-24; BROWSER_MEDIA_HELPER_DXVA=0 turns
+  it off; BROWSER_MF_NO_DXVA in the browser's environment does too, since the helper's environment is
+  clean). Untested on real GPU hardware (the VM has no video decode engine).
+- Test hook (mh-windows, 2026-12-24): BROWSER_MF_TEST_FAIL_D3D (set inside the helper by the media
+  helper's test-only "faild3d" argument) makes probe() advertise the DXVA profiles and newD3DDevice fail,
+  so a test can check that the hardware open fails and the software MFT takes over
+  (platform/mediahelper TestDXVAFallback: 120/120 frames in software through the same helper).
 
 ## Media helper: session-stable capability answers (2026-12-24, mediahelper, coordinator's request)
 - The canPlayType start-up race: proxies registered their codecs whenever the helper's probe finished,

@@ -35,8 +35,11 @@
   paths with filepath and compares against slash paths). It is a portable file; skip it off Linux or
   use path instead of filepath.
 - The interactive-session run (scheduled task /it, medium-integrity console user) and the SSH session
-  (elevated admin, session 0) pass alike. DXVA (SpawnOptions.Desktop) only checked to the point of
-  D3D11CreateDevice succeeding (the test VM has no video decode engine); needs a machine with a GPU.
+  (elevated admin, session 0) pass alike. DXVA (SpawnOptions.Desktop, on by default in the media role
+  since 2026-12-24) only checked to the point of D3D11CreateDevice succeeding (the test VM has no video
+  decode engine); needs a machine with a GPU. Process mitigations after user32 was loaded: win32k,
+  nodyncode, signedonly, stricthandle and untrusted integrity all still apply on the VM. LockDown steps
+  with a "?" suffix are best effort ("-step" in the sandbox description on failure).
 - The reduced mode (ModeLandlockOnly: no AppContainer, BROWSER_HELPER_NO_APPCONTAINER=1) leaves the
   network reachable (loopback connect succeeds); only for systems where lowbox tokens fail.
 - LPAC (less privileged AppContainer) needs the ALL_APPLICATION_PACKAGES_POLICY process attribute,

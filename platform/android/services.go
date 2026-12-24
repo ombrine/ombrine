@@ -174,6 +174,9 @@ func copyCapped(path string, src io.Reader) error {
 	if err == nil && n > maxUploadBytes {
 		err = errors.New("android: picked file too large")
 	}
+	if err != nil {
+		os.Remove(path)
+	}
 	return err
 }
 
@@ -186,6 +189,7 @@ func (w *Window) host() *hostsvc.Host {
 		Opener:    opener{w},
 		Publisher: publisher{w},
 		Languages: androidenv.Locales,
+		Audio:     w.openAudio, // audio.go
 	}
 }
 
@@ -288,6 +292,13 @@ var errNoApp = errors.New("no app can open this file")
 // openFileTimeout bounds the shell's answer, which comes before the copy.
 const openFileTimeout = 10 * time.Second
 
+// refusedOpenExts are Android package and executable types that must not
+// be handed to external handlers via ACTION_VIEW.
+var refusedOpenExts = map[string]bool{
+	".apk": true, ".aab": true, ".xapk": true, ".apks": true,
+	".dex": true, ".odex": true, ".vdex": true, ".so": true, ".jar": true,
+}
+
 // OpenFile sends an fd of a regular file with its MIME type and name.
 // The shell answers at once whether an app views that type, then copies
 // the file into its cache and opens it with ACTION_VIEW through its own
@@ -296,7 +307,10 @@ func (o opener) OpenFile(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(path) > 4096 {
 		return errors.New("android: bad path")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if ext := strings.ToLower(filepath.Ext(path)); refusedOpenExts[ext] {
+		return errors.New("android: refusing to open executable or package file")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return err
 	}
@@ -334,7 +348,7 @@ func (p publisher) PublishDownload(path, name, mimeType string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(path) > 4096 {
 		return errors.New("android: bad path")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return err
 	}
@@ -361,8 +375,16 @@ func (p publisher) PublishDownload(path, name, mimeType string) error {
 var openSchemes = map[string]bool{"mailto": true, "tel": true, "sms": true, "smsto": true, "geo": true, "market": true, "http": true, "https": true}
 
 func (o opener) OpenURI(uri string) error {
+	if len(uri) == 0 || len(uri) > 8192 {
+		return errors.New("android: URI scheme not handed to other apps")
+	}
+	for i := 0; i < len(uri); i++ {
+		if uri[i] < 0x20 || uri[i] == 0x7f {
+			return errors.New("android: URI scheme not handed to other apps")
+		}
+	}
 	u, err := url.Parse(uri)
-	if err != nil || len(uri) > 8192 || !openSchemes[strings.ToLower(u.Scheme)] {
+	if err != nil || !openSchemes[strings.ToLower(u.Scheme)] {
 		return errors.New("android: URI scheme not handed to other apps")
 	}
 	if !o.w.c.send(gOpenURI, new(enc).str(uri).b) {

@@ -77,6 +77,7 @@ type Stream struct {
 	cond      *sync.Cond
 	requested int64 // bytes the server asked for and we have not sent
 	written   int64 // bytes sent (our write index estimate)
+	flushGen  uint64
 	corked    bool
 	closed    bool
 	lost      error
@@ -487,6 +488,7 @@ func (s *Stream) Flush() error {
 	s.mu.Lock()
 	now := time.Now()
 	pos := s.positionLocked(now)
+	s.flushGen++
 	s.written = pos
 	s.measPlayed = pos
 	s.measAt = now
@@ -518,12 +520,37 @@ func (s *Stream) Drain() error {
 			return err
 		}
 	}
+	s.mu.Lock()
+	if err := s.errLocked(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	target := s.written
+	gen := s.flushGen
+	pending = time.Duration(float64(s.written-s.positionLocked(time.Now())) / s.bytesPerSec * float64(time.Second))
+	s.mu.Unlock()
 	wait := min(max(pending, 0)+s.sinkLatencyNow(), maxDrainWait)
 	_, err := s.c.callTimeout(cmdDrainPlaybackStream, func(w *tsWriter) { w.u32(s.channel) },
 		wait+replyTimeout, false)
 	if err != nil {
 		return s.opErr(err)
 	}
+	// The server confirmed every byte written before Drain has played out
+	// through the sink; advance the clock floor to target so Position does
+	// not remain behind by sinkLatency after underrun.
+	now := time.Now()
+	s.mu.Lock()
+	if s.flushGen == gen && s.errLocked() == nil {
+		if target > s.measPlayed {
+			s.measPlayed = target
+		}
+		if target > s.lastPos {
+			s.lastPos = target
+		}
+		s.measAt = now
+		s.measPlaying = false
+	}
+	s.mu.Unlock()
 	s.kickTiming()
 	return nil
 }

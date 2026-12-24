@@ -312,6 +312,11 @@ func (w *wasapiCap) initialize(flags uintptr, format []byte) uintptr {
 	if w.loopback {
 		flags |= audclntStreamFlagsLoopback
 	}
+	// Packed arguments hide format's address in an integer: pin it for
+	// the call.
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(&format[0])
 	args := []uintptr{audclntShareModeShared, flags}
 	args = i64args(args, int64(captureBufferDuration/100))
 	args = i64args(args, 0)

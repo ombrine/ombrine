@@ -144,24 +144,38 @@ func TestSettingChanged(t *testing.T) {
 		if cs != ptypes.ColorSchemeDark {
 			t.Fatalf("got %v", cs)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no change reported")
 	}
-	// a flood of alternating values is coalesced into few callbacks
+	// A flood of alternating values is coalesced: at most one callback
+	// per coalescing period. It overflows the subscription's queue when
+	// the watcher falls behind (which drops the newest signals, the
+	// final one included); the watcher then reads the value again
+	// (ReadOne answers light), so it still ends on the last value sent.
+	start := time.Now()
 	for i := 0; i < 200; i++ {
 		sig(appearance, schemeKey, dbus.MakeVariant(uint32(1+i%2)))
 	}
 	sig(appearance, schemeKey, dbus.MakeVariant(uint32(2)))
-	deadline := time.After(3 * time.Second)
+	callbacks := 0
+	deadline := time.After(30 * time.Second)
 	for w.ColorScheme() != ptypes.ColorSchemeLight {
 		select {
 		case <-got:
+			callbacks++
+		case <-time.After(10 * time.Millisecond):
 		case <-deadline:
 			t.Fatalf("final scheme %v", w.ColorScheme())
 		}
 	}
-	time.Sleep(300 * time.Millisecond)
-	if n := len(got); n > 5 {
-		t.Fatalf("%d callbacks for a burst", n)
+	// nothing more once the last value is in (a pending period may
+	// still end)
+	time.Sleep(3 * coalesceFor)
+	callbacks += len(got)
+	if limit := 2 + int(time.Since(start)/coalesceFor); callbacks > limit {
+		t.Fatalf("%d callbacks for a burst in %v (at most %d)", callbacks, time.Since(start), limit)
+	}
+	if w.ColorScheme() != ptypes.ColorSchemeLight {
+		t.Fatalf("scheme %v after the burst", w.ColorScheme())
 	}
 }

@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64) && !novaapi && !nogpu
+//go:build linux && !android && (amd64 || arm64) && !nogpu
 
 package mediahelper
 
@@ -11,14 +11,22 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"browser/media/codec/video/hw/remote"
 	"browser/platform/helper"
-	_ "browser/platform/vaapi" // the in-process VA-API backend, served inside the helper
 )
 
-// backends are the in-process backends the helper serves on Linux.
-var backends = []string{"vaapi", "v4l2m2m"}
+// backends are the in-process backends the helper serves on Linux
+// (role_linux_vaapi.go: VA-API unless -tags novaapi).
+var backends = linuxBackends()
+
+func linuxBackends() []string {
+	if vaapiBuilt {
+		return []string{"vaapi", "v4l2m2m"}
+	}
+	return []string{"v4l2m2m"}
+}
 
 // readyTimeout bounds the helper's start-up (sandbox, libva and driver
 // initialisation, the capability probe).
@@ -72,11 +80,14 @@ func policy(f *helper.Flags) (*helper.Policy, error) {
 	if fake {
 		return &helper.Policy{Env: driverEnv()}, nil
 	}
-	d := detect("", func() []string { return videoNodes("") })
+	d := detect("", vaapiBuilt, func() []string { return videoNodes("", queryCodec) })
 	if d.empty() {
 		return nil, errors.New("no VA-API render node or V4L2 codec device")
 	}
-	p := &helper.Policy{DevNodes: d.devNodes(), ReadOnly: readOnly(""), SysDirs: d.SysDirs, Env: driverEnv()}
+	p := &helper.Policy{DevNodes: d.devNodes(), SysDirs: d.SysDirs, Env: driverEnv()}
+	if vaapiBuilt {
+		p.ReadOnly = readOnly("")
+	}
 	if len(d.Render) > 0 {
 		p.ListDirs = append(p.ListDirs, "/dev/dri") // libva/libdrm enumerate render nodes
 	}
@@ -86,12 +97,13 @@ func policy(f *helper.Flags) (*helper.Policy, error) {
 	return p, nil
 }
 
-// videoNodes lists /dev/video* nodes that are not USB devices: memory to
-// memory codecs are SoC blocks, while USB nodes are cameras, which the
-// helper must not reach (and opening a UVC camera to classify it costs
-// hundreds of milliseconds). The helper's V4L2 backend classifies the
-// rest itself.
-func videoNodes(root string) []string {
+// videoNodes lists the /dev/video* nodes that are memory-to-memory codecs:
+// isCodec (queryCodec on the real system) must confirm each one. USB nodes
+// are cameras and are skipped without being opened (opening a UVC camera
+// costs hundreds of milliseconds); a non-USB node (a SoC camera or capture
+// block, a codec) is admitted only when isCodec says it is a codec, so
+// the helper's sandbox never exposes a capture device.
+func videoNodes(root string, isCodec func(node string) bool) []string {
 	ents, err := os.ReadDir(filepath.Join(root, "/dev"))
 	if err != nil {
 		return nil
@@ -106,9 +118,65 @@ func videoNodes(root string) []string {
 		if err != nil || strings.Contains(real, "/usb") {
 			continue
 		}
+		if isCodec == nil || !isCodec(filepath.Join(root, "/dev", n)) {
+			continue
+		}
 		out = append(out, "/dev/"+n)
 	}
 	return out
+}
+
+// V4L2 (linux/videodev2.h).
+const (
+	v4l2CapVideoM2MMplane = 0x00004000
+	v4l2CapVideoM2M       = 0x00008000
+	v4l2CapDeviceCaps     = 0x80000000
+	// VIDIOC_QUERYCAP: _IOR('V', 0, struct v4l2_capability), 104 bytes
+	// (amd64 and arm64 share the encoding).
+	vidiocQueryCap = 0x80685600
+)
+
+// v4l2Capability is struct v4l2_capability.
+type v4l2Capability struct {
+	Driver       [16]byte
+	Card         [32]byte
+	BusInfo      [32]byte
+	Version      uint32
+	Capabilities uint32
+	DeviceCaps   uint32
+	Reserved     [3]uint32
+}
+
+// isM2M reports whether QUERYCAP's answer describes a memory-to-memory
+// node: the node's own device_caps when the driver reports them
+// (V4L2_CAP_DEVICE_CAPS), else the device's capabilities.
+func isM2M(c v4l2Capability) bool {
+	caps := c.Capabilities
+	if caps&v4l2CapDeviceCaps != 0 {
+		caps = c.DeviceCaps
+	}
+	return caps&(v4l2CapVideoM2M|v4l2CapVideoM2MMplane) != 0
+}
+
+// queryCodec asks a video node for its capabilities (VIDIOC_QUERYCAP) and
+// reports whether it is a memory-to-memory codec. The descriptor is closed
+// before it returns (and is close-on-exec), so nothing of a rejected node
+// survives into the sandbox.
+func queryCodec(node string) bool {
+	fd, err := syscall.Open(node, syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_CLOEXEC|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return false
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFCHR {
+		return false
+	}
+	var c v4l2Capability
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), vidiocQueryCap, uintptr(unsafe.Pointer(&c))); e != 0 {
+		return false
+	}
+	return isM2M(c)
 }
 
 // launch starts a helper (browser side). Machines without a codec device
@@ -133,6 +201,7 @@ func spawn(o helper.SpawnOptions) (*process, error) {
 	r, err := p.WaitReady(readyTimeout, &ready)
 	if err != nil {
 		p.Kill()
+		p.Conn.Close()
 		<-p.Done()
 		p.Unmap()
 		if errors.Is(err, helper.ErrStartup) {
@@ -152,7 +221,7 @@ func allowNoUserns() bool { return os.Getenv("BROWSER_HELPER_NO_USERNS") == "1" 
 // hasCodecNodes is a cheap check for a render node or a /dev/video* node
 // (V4L2 M2M classification happens in the helper's first stage).
 func hasCodecNodes() bool {
-	if m, _ := filepath.Glob("/dev/dri/renderD*"); len(m) > 0 {
+	if m, _ := filepath.Glob("/dev/dri/renderD*"); vaapiBuilt && len(m) > 0 {
 		return true
 	}
 	ents, err := os.ReadDir("/dev")
@@ -261,6 +330,8 @@ func (u unixConn) Recv(buf []byte) (int, error) {
 }
 
 func (u unixConn) Close() error { return u.c.Close() }
+
+func (u unixConn) SetWriteDeadline(t time.Time) error { return u.c.SetWriteDeadline(t) }
 
 // process adapts a helper.Process to remote.Process.
 type process struct {

@@ -12,4 +12,6 @@
     <string name="profile_busy">Ombrine ещё закрывается. Профиль занят, поэтому этот сеанс временный и приватный: ничего не будет сохранено.</string>
     <string name="retry">Повторить</string>
     <string name="continue_temporary">Продолжить во временном сеансе</string>
+    <string name="channel_playback">Воспроизведение медиа</string>
+    <string name="playback_title">Ombrine воспроизводит звук</string>
 </resources>

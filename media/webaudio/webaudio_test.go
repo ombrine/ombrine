@@ -49,11 +49,17 @@ func TestOscillatorSine(t *testing.T) {
 	}
 	b := render(t, ctx)
 	d := b.Data[0]
+	// The phase drifts slowly (about 1e-4 after a second at 440 Hz):
+	// table increments use a float32 size/rate, as in Chromium, whose
+	// sample 46859 is -0.25365546.
 	for i := 0; i < rate; i += 997 {
 		want := math.Sin(2 * math.Pi * 440 * float64(i) / rate)
-		if !near(float64(d[i]), want, 1e-4) {
+		if !near(float64(d[i]), want, 3e-4) {
 			t.Fatalf("sample %d = %v, want %v", i, d[i], want)
 		}
+	}
+	if !near(float64(d[46859]), -0.25365546345710754, 1e-6) {
+		t.Errorf("sample 46859 = %v, Chromium -0.25365546", d[46859])
 	}
 }
 

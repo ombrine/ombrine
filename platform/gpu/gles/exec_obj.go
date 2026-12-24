@@ -642,7 +642,10 @@ func (e *executor) opTexImage(target, level, ifmt, w, h, d, format, typ, off, n 
 }
 
 func (e *executor) opTexSubImage(target, level, x, y, z, w, h, d, format, typ, off, n uint32, is3D bool) proto.Status {
-	if level >= maxTexLevels {
+	if level >= maxTexLevels || i32(x) < 0 || i32(y) < 0 || i32(z) < 0 {
+		return proto.StatusBadValue
+	}
+	if !is3D && target != glTexture2D && !isCubeFace(target) || is3D && target != glTexture3D && target != glTexture2DArray {
 		return proto.StatusBadValue
 	}
 	bpp := bytesPerPixel(format, typ)

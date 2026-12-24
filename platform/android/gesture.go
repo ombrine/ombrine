@@ -138,8 +138,10 @@ func (g *gestures) handle(t touch) {
 		// one finger of a pinch left: the gesture stays consumed
 		if g.pinching && len(t.ptrs) <= 2 {
 			g.pinching = false
-			left := t.ptrs[1-t.index]
-			g.id, g.lx, g.ly = left.id, left.x, left.y
+			if len(t.ptrs) == 2 && t.index >= 0 && t.index <= 1 {
+				left := t.ptrs[1-t.index]
+				g.id, g.lx, g.ly = left.id, left.x, left.y
+			}
 			g.samples = g.samples[:0]
 		}
 	case actUp:

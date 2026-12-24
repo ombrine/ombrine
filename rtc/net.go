@@ -19,7 +19,10 @@ type Net interface {
 	// default interface; port 0 picks an ephemeral port.
 	ListenUDP(local netip.AddrPort) (PacketConn, error)
 	// DialTCP opens a TCP connection (ICE-TCP active candidates, TURN/TCP).
-	// An invalid local address lets the implementation choose.
+	// An invalid local address lets the implementation choose. The real
+	// Net tunnels through the user's proxy when one applies, and fails a
+	// dial marked WithProxyRequired rather than connecting directly
+	// (DialTLS too).
 	DialTCP(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error)
 	// DialTLS opens a TLS connection with normal certificate and host name
 	// verification against serverName (TURN/TLS).
@@ -27,6 +30,21 @@ type Net interface {
 	// Resolve looks up a STUN/TURN server name. It is never used for
 	// candidate addresses (those are literals or mDNS names).
 	Resolve(ctx context.Context, host string) ([]netip.Addr, error)
+}
+
+type proxyRequiredKey struct{}
+
+// WithProxyRequired marks the dials made with ctx as ones that must go
+// through the user's proxy (IPHandling ProxiedOnly): a Net fails them
+// rather than connecting directly when no proxy applies.
+func WithProxyRequired(ctx context.Context) context.Context {
+	return context.WithValue(ctx, proxyRequiredKey{}, true)
+}
+
+// ProxyRequired reports whether ctx carries WithProxyRequired.
+func ProxyRequired(ctx context.Context) bool {
+	v, _ := ctx.Value(proxyRequiredKey{}).(bool)
+	return v
 }
 
 // PacketConn is a UDP socket.

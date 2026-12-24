@@ -22,7 +22,9 @@ func ramp(w, h int) *video.Frame {
 
 // CurrentFrameScaled converts straight to the painted size, caches per
 // frame and size, follows the paused/newest-frame rules of CurrentFrame,
-// and returns the display-size frame when asked for that size or more.
+// returns the display-size frame when asked for that size, converts
+// enlargements up to maxScaleUpArea at the painted size and leaves larger
+// ones to the painter.
 func TestLiveCurrentFrameScaled(t *testing.T) {
 	clock := time.Unix(100, 0)
 	l := NewLive(LiveConfig{Now: func() time.Time { return clock }})
@@ -54,8 +56,11 @@ func TestLiveCurrentFrameScaled(t *testing.T) {
 	if fr := l.CurrentFrameScaled(1920, 1080); fr == nil || fr.Rect.Dx() != 1920 {
 		t.Fatal("display size: want the full-size frame")
 	}
+	if fr := l.CurrentFrameScaled(2560, 1440); fr == nil || fr.Rect != image.Rect(0, 0, 2560, 1440) {
+		t.Fatalf("enlarging up to 4K: want the painted size, got %v", fr)
+	}
 	if fr := l.CurrentFrameScaled(4000, 3000); fr == nil || fr.Rect.Dx() != 1920 {
-		t.Fatal("enlarging: want the full-size frame")
+		t.Fatal("enlarging past 4K: want the full-size frame")
 	}
 	// paused: the shown frame stays
 	l.SetPlaying(false)

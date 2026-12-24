@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"image"
 	"io"
-	"net/url"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -38,6 +37,8 @@ import (
 	"unicode/utf16"
 
 	"browser/internal/androidenv"
+	"browser/internal/gctune"
+	"browser/internal/whatwgurl"
 	"browser/platform/internal/hostsvc"
 	"browser/platform/internal/ptypes"
 )
@@ -72,6 +73,8 @@ type Window struct {
 	imeShown bool       // an editable is described to the shell
 	tiMu     sync.Mutex // guards tiLast
 	tiLast   []byte     // the last TEXT_INPUT payload (sendTextInput)
+	vlMu     sync.Mutex // guards vlLast
+	vlLast   []byte     // the last VIDEO_LAYERS payload (SetVideoLayers)
 	lastTap  time.Time  // last finger lift (keyboardWanted)
 	lastMove time.Time  // last IME Next/Previous action (editorLocked)
 	edKind   ptypes.TextInputKind
@@ -140,6 +143,7 @@ func openAt(path string, stdin io.Reader) (*Window, error) {
 		return nil, errors.New("android: no CONFIG from the shell")
 	}
 	hostsvc.Set(w.host())
+	androidenv.SetMediaStarter(mediaStarter{c}) // the media service (media.go); may fix the video capabilities
 	w.logf("android: connected (shell API %d, protocol %d)", h.sdk, ProtocolVersion)
 	return w, nil
 }
@@ -439,7 +443,7 @@ func (w *Window) trim(level int) {
 	case level == trimRunningCritical || level >= trimModerate:
 		w.emit(ptypes.MemoryPressureEvent{Level: ptypes.MemoryCritical})
 		// give the ui time to drop its caches, then return the memory
-		time.AfterFunc(2*time.Second, debug.FreeOSMemory)
+		time.AfterFunc(2*time.Second, gctune.ReleaseMemory)
 	case level >= trimRunningModerate:
 		w.emit(ptypes.MemoryPressureEvent{Level: ptypes.MemoryModerate})
 	}
@@ -461,13 +465,37 @@ func (w *Window) intent(it intent) {
 }
 
 // webURL accepts absolute http and https URLs with a host and no
-// credentials.
+// credentials, parsed through the browser's WHATWG URL parser (ID-02).
 func webURL(s string) (string, bool) {
-	if len(s) > maxIntentText || strings.ContainsAny(s, " \t\r\n") {
+	if s == "" || len(s) > maxIntentText {
 		return "", false
 	}
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= 0x20 || s[i] == 0x7f {
+			return "", false
+		}
+	}
+	var rest string
+	switch {
+	case len(s) >= 7 && strings.EqualFold(s[:7], "http://"):
+		rest = s[7:]
+	case len(s) >= 8 && strings.EqualFold(s[:8], "https://"):
+		rest = s[8:]
+	default:
+		return "", false
+	}
+	// Reject credentials (including bare "@") and backslashes in the raw
+	// authority before WHATWG parsing.
+	authEnd := strings.IndexAny(rest, "/?#")
+	auth := rest
+	if authEnd >= 0 {
+		auth = rest[:authEnd]
+	}
+	if auth == "" || strings.ContainsAny(auth, "@\\") {
+		return "", false
+	}
+	u, ok := whatwgurl.Parse(s, nil)
+	if !ok || (u.Scheme != "http" && u.Scheme != "https") || !u.HasHost || u.Host == "" || u.IncludesCredentials() {
 		return "", false
 	}
 	return u.String(), true
@@ -737,12 +765,12 @@ func (w *Window) describedText(start, end int) (string, bool) {
 	if start > end {
 		start, end = end, start
 	}
-	if !has || s.Kind == ptypes.TextInputNone || start < s.TextStart {
+	if !has || s.Kind == ptypes.TextInputNone || s.TextStart < 0 || start < s.TextStart {
 		return "", false
 	}
 	u := utf16.Encode([]rune(s.Text))
 	a, b := start-s.TextStart, end-s.TextStart
-	if b > len(u) {
+	if a < 0 || b < a || b > len(u) {
 		return "", false
 	}
 	return string(utf16.Decode(u[a:b])), true
@@ -879,13 +907,18 @@ var (
 )
 
 // Debug dumps (DEBUG): requested through `adb shell dumpsys activity
-// org.ombrine.browser/.MainActivity ombrine-heap|ombrine-mem`, which only
+// org.ombrine.browser/.MainActivity ombrine-heap|ombrine-mem|ombrine-cpu`, which only
 // holders of the DUMP permission (adb, the system) can run. They carry
 // allocation sites and counters, never page content.
 const (
 	debugHeap = 1 // heap profile, pprof binary (after a GC)
 	debugMem  = 2 // runtime.MemStats and process counters, text
+	debugCPU  = 3 // CPU profile over debugCPUTime, pprof binary
 )
+
+// debugCPUTime is the CPU profile's length: the activity manager gives
+// Activity.dump 5 s (TransferPipe's default timeout).
+const debugCPUTime = 4 * time.Second
 
 func (w *Window) debug(p []byte, fd int) {
 	kind, ok := parseU32(p)
@@ -912,6 +945,12 @@ func (w *Window) debug(p []byte, fd int) {
 				ms.HeapAlloc, ms.HeapInuse, ms.HeapIdle, ms.HeapReleased, ms.HeapSys, ms.StackSys, ms.MSpanSys, ms.GCSys, ms.OtherSys, ms.Sys, ms.NumGC, runtime.NumGoroutine(), debug.SetMemoryLimit(-1))
 			if b, err := os.ReadFile("/proc/self/status"); err == nil {
 				f.Write(b)
+			}
+		case debugCPU:
+			// fails at once if a profile is already running
+			if pprof.StartCPUProfile(f) == nil {
+				time.Sleep(debugCPUTime)
+				pprof.StopCPUProfile()
 			}
 		}
 	}()

@@ -59,12 +59,49 @@ type Frame struct {
 	Duration time.Duration
 	Color    media.ColorInfo
 
+	// SurfaceFrame is non-zero when the frame resides in a hardware
+	// decoder's Surface buffer (Android MediaCodec Surface mode) and has
+	// no CPU YUV planes. Call Present(render, delay) to display or drop it.
+	SurfaceFrame uint64
+	presenter    *framePresenter
+
 	// release is shared by copies of the frame (a Frame may be copied by
 	// value; the planes are released once, by whichever copy goes first).
 	release *frameRelease
 }
 
 type frameRelease struct{ fn atomic.Pointer[func()] }
+type framePresenter struct {
+	fn atomic.Pointer[func(render bool, delay time.Duration)]
+}
+
+// IsSurface reports whether the frame is backed by a hardware output
+// Surface (no CPU YUV planes).
+func (f *Frame) IsSurface() bool { return f != nil && f.SurfaceFrame != 0 }
+
+// SetPresenter installs the callback Present calls (hardware Surface
+// decoders only, before the frame is returned).
+func (f *Frame) SetPresenter(fn func(render bool, delay time.Duration)) {
+	if fn == nil {
+		f.presenter = nil
+		return
+	}
+	p := &framePresenter{}
+	p.fn.Store(&fn)
+	f.presenter = p
+}
+
+// Present releases a hardware Surface frame to the display (render=true,
+// scheduled delay from now) or drops it (render=false). At most one call
+// takes effect; Release drops an unpresented frame.
+func (f *Frame) Present(render bool, delay time.Duration) {
+	if f == nil || f.presenter == nil {
+		return
+	}
+	if p := f.presenter.fn.Swap(nil); p != nil {
+		(*p)(render, delay)
+	}
+}
 
 // ChromaSize returns the size of the U/V planes.
 func (f *Frame) ChromaSize() (w, h int) {
@@ -160,6 +197,10 @@ type Options struct {
 	// (H.264, HEVC) fails with ErrPlatformNotAllowed. Read when the
 	// decoder chooses its backend (the first key frame).
 	NoPlatform bool
+	// SurfaceLayer, when non-zero, directs a capable hardware decoder
+	// (Android MediaCodec) to decode directly to the shell's video layer
+	// Surface with this ID instead of copying YUV frames back to Go.
+	SurfaceLayer uint32
 }
 
 // DefaultThreads is the worker count used when Options.Threads is 0:
@@ -211,6 +252,16 @@ type ImplementationReporter interface {
 // creating the decoder, before Configure.
 type ContainerColorSetter interface {
 	SetContainerColor(media.ColorInfo)
+}
+
+// SurfaceLayerSetter is optionally implemented by decoders that can
+// decode directly to a hardware Surface layer (Android MediaCodec) and
+// switch between Surface mode (layerID > 0) and CPU YUV mode (layerID == 0).
+// It reports whether the decoder is now targeting layerID (false when
+// unsupported, e.g. a pure-Go decoder). After a mode switch the next
+// sample must be a key frame.
+type SurfaceLayerSetter interface {
+	SetSurfaceLayer(layerID uint32) bool
 }
 
 // Errors returned by decoders; they wrap the media package's sentinels so

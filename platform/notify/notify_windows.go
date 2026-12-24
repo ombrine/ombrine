@@ -117,6 +117,12 @@ func ptrFromUintptr(u uintptr) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&u))
 }
 
+// comCall invokes method idx of the COM interface obj. Pointer arguments
+// must be converted with uintptr(unsafe.Pointer(p)) in the call
+// expression itself: uintptrescapes then moves their targets to the heap
+// and keeps them alive for the whole call.
+//
+//go:uintptrescapes
 func comCall(obj uintptr, idx int, args ...uintptr) uintptr {
 	vtbl := *(*uintptr)(ptrFromUintptr(obj))
 	fn := *(*uintptr)(ptrFromUintptr(vtbl + uintptr(idx)*unsafe.Sizeof(uintptr(0))))

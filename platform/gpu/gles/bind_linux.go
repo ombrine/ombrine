@@ -179,8 +179,19 @@ func loadGL() (*realGL, error) {
 			break
 		}
 	}
-	purego.RegisterFunc(&g.sampleCoverage, g.glProc("glSampleCoverage"))
-	purego.RegisterFunc(&g.clearBufferfi, g.glProc("glClearBufferfi"))
+	for _, f := range []struct {
+		dst  any
+		name string
+	}{
+		{&g.sampleCoverage, "glSampleCoverage"},
+		{&g.clearBufferfi, "glClearBufferfi"},
+	} {
+		p := g.glProc(f.name)
+		if p == 0 {
+			return nil, fmt.Errorf("libGLESv2: missing %s", f.name)
+		}
+		purego.RegisterFunc(f.dst, p)
+	}
 	return g, nil
 }
 
