@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // Inverse transforms, bit-exact with libvpx vp8/common/idctllm.c

@@ -32,7 +32,8 @@ type DataChannel struct {
 	id           int
 	state        string // connecting, open, closing, closed
 	observer     DataChannelObserver
-	buffered     int
+	buffered     int // bufferedAmount: in flight to the loop plus queued in SCTP
+	inFlight     int // bytes sent but not yet handed to SCTP (queued on the loop)
 	lowThreshold int
 	pending      []func(DataChannelObserver) // events before an observer is set
 
@@ -73,13 +74,16 @@ func (d *DataChannel) ReadyState() string {
 // Send queues a message; rtc.ErrBudget over the bufferedAmount cap
 // (OperationError in the binding), InvalidStateError unless open.
 func (d *DataChannel) Send(binary bool, data []byte) error {
+	// Lock order is p.mu before d.mu (collectStats); maxMessage takes
+	// p.mu, so it runs before d.mu is held.
+	p := d.pc
+	maxMsg := p.maxMessage()
 	d.mu.Lock()
 	if d.state != "open" {
 		d.mu.Unlock()
 		return errState("Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel.readyState is not 'open'")
 	}
-	p := d.pc
-	if max := p.maxMessage(); len(data) > max {
+	if len(data) > maxMsg {
 		d.mu.Unlock()
 		return &Error{Name: "TypeError", Message: "Failed to execute 'send' on 'RTCDataChannel': message too large", Err: rtc.ErrTooLarge}
 	}
@@ -88,16 +92,39 @@ func (d *DataChannel) Send(binary bool, data []byte) error {
 		return &Error{Name: "OperationError", Message: "Failed to execute 'send' on 'RTCDataChannel': send queue is full", Err: rtc.ErrBudget}
 	}
 	d.buffered += len(data)
+	d.inFlight += len(data)
 	d.msgsSent++
 	d.bytesSent += uint64(len(data))
 	d.mu.Unlock()
 	buf := append([]byte(nil), data...)
-	p.do(func() {
+	n := len(buf)
+	if !p.loop.do(func() {
 		if tc := p.tc; tc != nil {
 			tc.sendData(d, binary, buf)
+		} else {
+			d.handedOff(n)
+			d.sent(n)
 		}
-	}, nil)
+	}) {
+		// The loop is closed or its queue full: the message is not
+		// queued (no event: posting to the page from its own thread
+		// could block).
+		d.mu.Lock()
+		d.buffered = max(d.buffered-n, 0)
+		d.inFlight = max(d.inFlight-n, 0)
+		d.msgsSent--
+		d.bytesSent -= uint64(n)
+		d.mu.Unlock()
+		return &Error{Name: "OperationError", Message: "Failed to execute 'send' on 'RTCDataChannel': send queue is full", Err: rtc.ErrBudget}
+	}
 	return nil
+}
+
+// handedOff: n bytes left the loop queue (into SCTP, or dropped).
+func (d *DataChannel) handedOff(n int) {
+	d.mu.Lock()
+	d.inFlight = max(d.inFlight-n, 0)
+	d.mu.Unlock()
 }
 
 func (p *PeerConnection) maxMessage() int {

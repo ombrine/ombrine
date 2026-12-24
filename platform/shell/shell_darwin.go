@@ -32,14 +32,16 @@ func OpenFile(path string) error {
 	return withTimeout(func() error { return darwin.OpenWithDefaultApp(path) })
 }
 
-// MarkFromWeb sets the com.apple.quarantine attribute, best effort.
-// sourceURL and referrerURL may be "" (private mode); they are not
-// stored in the attribute.
+// MarkFromWeb quarantines a download, best effort: com.apple.quarantine
+// and the LaunchServices quarantine event (with the download and
+// referrer URLs) plus kMDItemWhereFroms, as Safari does
+// (darwin.SetQuarantineFrom). sourceURL and referrerURL may be ""
+// (private mode): then no URL is recorded.
 func MarkFromWeb(path, sourceURL, referrerURL string) error {
 	if err := checkPath(path); err != nil {
 		return err
 	}
-	return withTimeout(func() error { return darwin.SetQuarantine(path, sourceURL) })
+	return withTimeout(func() error { return darwin.SetQuarantineFrom(path, sourceURL, referrerURL) })
 }
 
 // withTimeout runs fn in a goroutine and waits at most callTimeout; on

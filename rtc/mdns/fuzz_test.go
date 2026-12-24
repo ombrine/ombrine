@@ -34,6 +34,7 @@ func FuzzMDNSMessage(f *testing.F) {
 	for _, s := range [][]byte{
 		queryPacket(name4, typeA), queryPacket(name4, typeAAAA), qu, mq,
 		answerPkt(peerName, 120, false, "10.0.0.7"),
+		additionalAfterUnrelated(), // G6: skip within the additional section
 		answerPkt(peerName, 120, true, "192.168.0.3", "fd00::3"),
 		answerPkt(peerName, 0, false, "10.0.0.7"),
 		negativePacket(&record{name: peerName, addr: netip.MustParseAddr("10.0.0.8")}),

@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
+//go:build linux && !android && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
 
 package v4l2m2m
 
@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"browser/internal/androidenv"
 )
 
 const (
@@ -100,6 +102,9 @@ func probeOne(d device, path string) (dev Device, ok bool) {
 
 // listVideoNodes returns /dev/videoN paths in numeric order.
 func listVideoNodes() []string {
+	if androidenv.Active() {
+		return nil // GOOS=linux inside the Android app sandbox: /dev is not listable
+	}
 	ents, err := os.ReadDir("/dev")
 	if err != nil {
 		return nil

@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package lf
 
 //go:generate go run gen.go
@@ -45,6 +47,9 @@ func filter[P Pixel](s []P, off, across, along, n int, blimit, limit, thresh uin
 		taps = 8
 	}
 	if !argsOK(len(s), off, across, along, n, taps) {
+		return
+	}
+	if filterSIMD(s, off, across, along, n, blimit, limit, thresh, bd, w) {
 		return
 	}
 	vertical := across == 1

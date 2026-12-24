@@ -36,10 +36,13 @@ type vsinkEntry struct {
 
 // AddVideoSink implements Source (re-adding a sink updates its Wants).
 func (b *SourceBase) AddVideoSink(s VideoSink, w Wants) {
+	if !comparableSink(s) {
+		return
+	}
 	b.mu.Lock()
 	found := false
 	for i := range b.vsinks {
-		if b.vsinks[i].s == s {
+		if sameSink(b.vsinks[i].s, s) {
 			b.vsinks[i].w, found = w, true
 		}
 	}
@@ -58,7 +61,7 @@ func (b *SourceBase) AddVideoSink(s VideoSink, w Wants) {
 func (b *SourceBase) RemoveVideoSink(s VideoSink) {
 	b.mu.Lock()
 	for i := range b.vsinks {
-		if b.vsinks[i].s == s {
+		if sameSink(b.vsinks[i].s, s) {
 			b.vsinks = removeAt(b.vsinks, i)
 			break
 		}
@@ -126,9 +129,12 @@ func (b *SourceBase) OnWants(fn func(Wants)) {
 
 // AddAudioSink implements Source.
 func (b *SourceBase) AddAudioSink(s AudioSink) {
+	if !comparableSink(s) {
+		return
+	}
 	b.mu.Lock()
 	for _, x := range b.asinks {
-		if x == s {
+		if sameSink(x, s) {
 			b.mu.Unlock()
 			return
 		}
@@ -143,7 +149,7 @@ func (b *SourceBase) AddAudioSink(s AudioSink) {
 func (b *SourceBase) RemoveAudioSink(s AudioSink) {
 	b.mu.Lock()
 	for i, x := range b.asinks {
-		if x == s {
+		if sameSink(x, s) {
 			b.asinks = removeAt(b.asinks, i)
 			break
 		}

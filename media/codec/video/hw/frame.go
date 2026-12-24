@@ -135,6 +135,9 @@ func NewFrame(w, h int, pts time.Duration) (*video.Frame, error) {
 	if !acct.Charge(int64(size)) {
 		return nil, ErrBudget
 	}
+	if f, ok := allocatedFrame(w, h, 8, size, int64(size), acct, pts); ok {
+		return f, nil
+	}
 	buf := pool.get(w, h, size)
 	f := &video.Frame{
 		Width: w, Height: h, BitDepth: 8, ChromaShiftX: 1, ChromaShiftY: 1,
@@ -195,6 +198,94 @@ func FrameFromI420(y []byte, yStride int, u, v []byte, uvStride int, w, h int, p
 	for r := 0; r < ch; r++ {
 		copy(f.U[r*cw:r*cw+cw], u[r*uvStride:])
 		copy(f.V[r*cw:r*cw+cw], v[r*uvStride:])
+	}
+	return f, nil
+}
+
+// pool16 recycles 16-bit planar buffers (high bit depth frames).
+var pool16 = struct {
+	mu   sync.Mutex
+	free map[[2]int][][]uint16
+	n    int
+}{free: map[[2]int][][]uint16{}}
+
+// NewFrame16 allocates a 4:2:0 frame of w x h with 16-bit planes (Y16,
+// U16, V16; even strides, planes sized exactly) for bitDepth 10 or 12,
+// charged to the accountant like NewFrame.
+func NewFrame16(w, h, bitDepth int, pts time.Duration) (*video.Frame, error) {
+	if w <= 0 || h <= 0 || w > 16384 || h > 16384 || (bitDepth != 10 && bitDepth != 12) {
+		return nil, fmt.Errorf("%w: frame %dx%d at %d bits", video.ErrTooLarge, w, h, bitDepth)
+	}
+	cw, ch := (w+1)/2, (h+1)/2
+	ys, cs := w*h, cw*ch
+	size := ys + 2*cs
+	acct := currentAccountant()
+	if !acct.Charge(int64(2 * size)) {
+		return nil, ErrBudget
+	}
+	if f, ok := allocatedFrame(w, h, bitDepth, size, int64(2*size), acct, pts); ok {
+		return f, nil
+	}
+	k := [2]int{w, h}
+	var buf []uint16
+	pool16.mu.Lock()
+	if l := pool16.free[k]; len(l) > 0 {
+		buf = l[len(l)-1]
+		pool16.free[k] = l[:len(l)-1]
+		pool16.n--
+	}
+	pool16.mu.Unlock()
+	if buf == nil {
+		buf = make([]uint16, size)
+	}
+	f := &video.Frame{
+		Width: w, Height: h, BitDepth: bitDepth, ChromaShiftX: 1, ChromaShiftY: 1,
+		Y16: buf[:ys:ys], U16: buf[ys : ys+cs : ys+cs], V16: buf[ys+cs : size : size],
+		YStride: w, UVStride: cw, PTS: pts,
+	}
+	c := &charge{n: int64(2 * size), acct: acct}
+	f.SetRelease(func() {
+		c.refund()
+		pool16.mu.Lock()
+		if pool16.n < maxPooled {
+			pool16.free[k] = append(pool16.free[k], buf)
+			pool16.n++
+		}
+		pool16.mu.Unlock()
+	})
+	runtime.AddCleanup(f, func(c *charge) { c.refund() }, c)
+	return f, nil
+}
+
+// FrameFromP010 copies a 10-bit semi-planar 4:2:0 picture (P010: little
+// endian 16-bit samples holding the value in their top 10 bits; a Y
+// plane, then interleaved U,V) into a new 10-bit frame. Strides are in
+// bytes. Lengths are checked like FrameFromNV12.
+func FrameFromP010(y []byte, yStride int, uv []byte, uvStride int, w, h int, pts time.Duration) (*video.Frame, error) {
+	cw, ch := (w+1)/2, (h+1)/2
+	if w <= 0 || h <= 0 || yStride < 2*w || uvStride < 4*cw ||
+		len(y) < (h-1)*yStride+2*w || len(uv) < (ch-1)*uvStride+4*cw {
+		return nil, fmt.Errorf("%w: P010 planes too small for %dx%d", video.ErrCorrupt, w, h)
+	}
+	f, err := NewFrame16(w, h, 10, pts)
+	if err != nil {
+		return nil, err
+	}
+	for r := 0; r < h; r++ {
+		src := y[r*yStride : r*yStride+2*w]
+		dst := f.Y16[r*w : r*w+w]
+		for i := range dst {
+			dst[i] = (uint16(src[2*i]) | uint16(src[2*i+1])<<8) >> 6
+		}
+	}
+	for r := 0; r < ch; r++ {
+		src := uv[r*uvStride : r*uvStride+4*cw]
+		du := f.U16[r*cw : r*cw+cw]
+		dv := f.V16[r*cw : r*cw+cw]
+		for i := range du {
+			du[i] = (uint16(src[4*i]) | uint16(src[4*i+1])<<8) >> 6
+			dv[i] = (uint16(src[4*i+2]) | uint16(src[4*i+3])<<8) >> 6
+		}
 	}
 	return f, nil
 }

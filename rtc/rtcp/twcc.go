@@ -46,7 +46,11 @@ type TransportCCPacket struct {
 // RefTicks returns the 24-bit reference time field.
 func (p *TransportCC) RefTicks() uint32 { return uint32(p.ReferenceTime/TCCRefTick) & 0xFFFFFF }
 
-func parseTransportCC(b []byte) (Packet, error) {
+func parseTransportCC(b []byte) (Packet, error) { return parseTransportCCLimit(b, MaxTCCPackets) }
+
+// parseTransportCCLimit parses one feedback of at most limit statuses
+// (the compound packet's remaining budget).
+func parseTransportCCLimit(b []byte, limit int) (Packet, error) {
 	if len(b) < 16 {
 		return nil, errShort
 	}
@@ -62,7 +66,7 @@ func parseTransportCC(b []byte) (Packet, error) {
 	if count == 0 {
 		return nil, errMalform
 	}
-	if count > MaxTCCPackets {
+	if count > MaxTCCPackets || count > limit {
 		return nil, errMalform
 	}
 	// Each chunk covers at least 7 statuses (or a run), so the chunk bytes

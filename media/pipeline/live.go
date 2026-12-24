@@ -69,15 +69,22 @@ type Live struct {
 
 	mu        sync.Mutex
 	cond      *sync.Cond
-	pending   *video.Frame // newest frame not yet converted
+	pending   *video.Frame // newest frame not yet taken for painting
 	seq       uint64       // frames received
-	shownSeq  uint64       // frame converted into shown
+	cur       *video.Frame // frame being shown (taken from pending)
+	curSeq    uint64
+	shownSeq  uint64 // frame converted into shown
 	width     int
 	height    int
 	dropped   int
-	shown     *image.RGBA
+	shown     *image.RGBA // cur at its display size (CurrentFrame)
 	imgs      [liveFrameBuffers]*image.RGBA
 	imgNext   int
+	sc        *image.RGBA // cur at the painted size (CurrentFrameScaled)
+	scSeq     uint64
+	scImgs    [liveFrameBuffers]*image.RGBA
+	scNext    int
+	red       reducer // page loop (CurrentFrameScaled)
 	playing   bool
 	clockRun  bool
 	anchor    time.Time
@@ -138,8 +145,8 @@ func (l *Live) PushVideo(f *video.Frame, captured time.Time) {
 // ended without a replacement: paint nothing until the next frame).
 func (l *Live) ResetVideo() {
 	l.mu.Lock()
-	l.pending, l.shown = nil, nil
-	l.seq, l.shownSeq = 0, 0
+	l.pending, l.shown, l.cur, l.sc = nil, nil, nil, nil
+	l.seq, l.shownSeq, l.curSeq, l.scSeq = 0, 0, 0, 0
 	l.width, l.height = 0, 0
 	l.mu.Unlock()
 	l.notify()
@@ -169,39 +176,126 @@ func (l *Live) Position() time.Duration {
 	return l.positionLocked()
 }
 
+// takeLocked returns the frame to show: the newest one while playing
+// (or before any was shown); while paused the frame shown when pausing
+// stays.
+func (l *Live) takeLocked() (*video.Frame, uint64) {
+	if l.pending != nil && (l.playing || l.cur == nil) {
+		l.cur, l.curSeq = l.pending, l.seq
+		l.pending = nil
+	}
+	return l.cur, l.curSeq
+}
+
+// HasCurrentFrame reports whether CurrentFrame would return a frame,
+// without converting one (page loop).
+func (l *Live) HasCurrentFrame() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cur != nil || l.pending != nil
+}
+
 // CurrentFrame returns the frame to paint (nil: none yet) converted to
-// RGBA; while paused the frame shown when pausing stays. The image stays
-// valid until two later frames were converted.
+// RGBA at its display size; while paused the frame shown when pausing
+// stays. The image stays valid until two later frames were converted.
 func (l *Live) CurrentFrame() *image.RGBA {
 	l.mu.Lock()
-	f, seq := l.pending, l.seq
-	if f == nil || !l.playing && l.shown != nil {
+	f, seq := l.takeLocked()
+	if f == nil || l.shown != nil && l.shownSeq == seq {
 		img := l.shown
+		if f == nil {
+			img = nil
+		}
 		l.mu.Unlock()
 		return img
 	}
-	l.pending = nil
 	img := l.imgs[l.imgNext]
 	l.mu.Unlock()
 	img = convertInto(img, f)
 	l.mu.Lock()
-	if seq >= l.shownSeq && !l.closed {
+	if seq == l.curSeq && !l.closed {
 		l.imgs[l.imgNext] = img
 		l.imgNext = (l.imgNext + 1) % liveFrameBuffers
 		l.shown, l.shownSeq = img, seq
 	}
-	img = l.shown
 	l.mu.Unlock()
 	return img
+}
+
+// CurrentFrameScaled is CurrentFrame converted straight to w x h pixels
+// (the size it is painted at), so that a large frame shown small is not
+// converted at full size and then scaled down again by the painter. It
+// returns CurrentFrame's image when w x h is not smaller than the
+// display size (enlarging is left to the painter). The image stays
+// valid until two later scaled frames were converted.
+func (l *Live) CurrentFrameScaled(w, h int) *image.RGBA {
+	l.mu.Lock()
+	f, seq := l.takeLocked()
+	if f == nil {
+		l.mu.Unlock()
+		return nil
+	}
+	dw, dh := displaySize(f)
+	if w <= 0 || h <= 0 || w > dw || h > dh || w == dw && h == dh {
+		l.mu.Unlock()
+		return l.CurrentFrame()
+	}
+	if s := l.sc; s != nil && l.scSeq == seq && s.Rect.Dx() == w && s.Rect.Dy() == h {
+		l.mu.Unlock()
+		return s
+	}
+	img := l.scImgs[l.scNext]
+	l.mu.Unlock()
+	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
+		img = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	video.ToRGBAScaled(img, img.Rect, l.red.reduce(f, w, h))
+	l.mu.Lock()
+	if seq == l.curSeq && !l.closed {
+		l.scImgs[l.scNext] = img
+		l.scNext = (l.scNext + 1) % liveFrameBuffers
+		l.sc, l.scSeq = img, seq
+	}
+	l.mu.Unlock()
+	return img
+}
+
+// reducer halves 8-bit 4:2:0 frames with a 2x2 box (fast, SWAR) until
+// they are less than twice the target size, so that the scaled RGBA
+// conversion that follows filters at most about 2x2 samples per pixel
+// (its general area filter costs several times more per source sample).
+// The scratch frames are reused; the result is valid until the next call.
+type reducer struct {
+	bufs [2]video.Frame
+}
+
+func (r *reducer) reduce(f *video.Frame, w, h int) *video.Frame {
+	if f.BitDepth != 8 || f.ChromaShiftX != 1 || f.ChromaShiftY != 1 || f.HighBitDepth() || w <= 0 || h <= 0 {
+		return f
+	}
+	for i := 0; i < 4 && f.Width >= 2*w && f.Height >= 2*h; i++ {
+		d := &r.bufs[i&1]
+		hw, hh := f.Width/2, f.Height/2
+		d.Width, d.Height = hw, hh
+		video.ScaleI420(d, f, image.Rect(0, 0, 2*hw, 2*hh), video.ScaleBox)
+		d.Color = f.Color
+		f = d
+	}
+	return f
+}
+
+// displaySize is the size f is shown at (its display size when valid).
+func displaySize(f *video.Frame) (w, h int) {
+	if f.DisplayWidth > 0 && f.DisplayHeight > 0 && f.DisplayWidth <= media.MaxVideoWidth && f.DisplayHeight <= media.MaxVideoHeight {
+		return f.DisplayWidth, f.DisplayHeight
+	}
+	return f.Width, f.Height
 }
 
 // convertInto converts f to RGBA at its display size, reusing img when
 // its size matches.
 func convertInto(img *image.RGBA, f *video.Frame) *image.RGBA {
-	w, h := f.Width, f.Height
-	if f.DisplayWidth > 0 && f.DisplayHeight > 0 && f.DisplayWidth <= media.MaxVideoWidth && f.DisplayHeight <= media.MaxVideoHeight {
-		w, h = f.DisplayWidth, f.DisplayHeight
-	}
+	w, h := displaySize(f)
 	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
 		img = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
@@ -271,8 +365,8 @@ func (l *Live) Close() {
 		return
 	}
 	l.closed = true
-	l.pending, l.shown = nil, nil
-	l.imgs = [liveFrameBuffers]*image.RGBA{}
+	l.pending, l.shown, l.cur, l.sc = nil, nil, nil, nil
+	l.imgs, l.scImgs = [liveFrameBuffers]*image.RGBA{}, [liveFrameBuffers]*image.RGBA{}
 	l.inputs = nil
 	if l.clockRun {
 		l.played += l.cfg.Now().Sub(l.anchor)

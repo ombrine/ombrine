@@ -45,6 +45,7 @@ type obs struct {
 	nn        int
 	dcs       []*pc.DataChannel
 	conn      []string
+	order     []string // signaling and track events, in firing order
 }
 
 func (o *obs) OnICECandidate(*pc.ICECandidateInit, string)          {}
@@ -52,9 +53,13 @@ func (o *obs) OnICECandidateError(string, int, string, int, string) {}
 func (o *obs) OnTrack(r *pc.Receiver, t *pc.Transceiver, s []*mstream.Stream) {
 	o.tracks = append(o.tracks, t)
 	o.streams = append(o.streams, s)
+	o.order = append(o.order, "track")
 }
-func (o *obs) OnDataChannel(d *pc.DataChannel)   { o.dcs = append(o.dcs, d) }
-func (o *obs) OnSignalingStateChange(s string)   { o.signaling = append(o.signaling, s) }
+func (o *obs) OnDataChannel(d *pc.DataChannel) { o.dcs = append(o.dcs, d) }
+func (o *obs) OnSignalingStateChange(s string) {
+	o.signaling = append(o.signaling, s)
+	o.order = append(o.order, s)
+}
 func (o *obs) OnICEConnectionStateChange(string) {}
 func (o *obs) OnICEGatheringStateChange(string)  {}
 func (o *obs) OnConnectionStateChange(s string)  { o.conn = append(o.conn, s) }
@@ -575,5 +580,127 @@ func TestCloseStopsEvents(t *testing.T) {
 		if tr.CurrentDirection() != "stopped" {
 			t.Fatal("transceiver not stopped by close")
 		}
+	}
+}
+
+// TestAnswererCodecPreferences: the answerer's setCodecPreferences order
+// wins over the offer's (Chromium; webrtc samples change-codecs): with
+// H.264 preferred, the answer lists H.264 first and both sides send it.
+func TestAnswererCodecPreferences(t *testing.T) {
+	a, b, _ := newPeers(t, probeAll)
+	_, err := a.AddTransceiver(mstream.Video, nil, pc.TransceiverInit{Direction: "sendonly"})
+	must(t, err)
+	o := offer(t, a)
+	must(t, setLocal(a, "offer", o))
+	must(t, setRemote(b, "offer", o))
+	if first := parse(t, o).Media[0].Codecs()[0].Name; !strings.EqualFold(first, "VP8") {
+		t.Fatalf("offer starts with %s, want VP8 (test premise)", first)
+	}
+	caps := b.ProbeCapabilities(mstream.Video, false).Codecs
+	var prefs []pc.CodecCapability
+	for _, c := range caps {
+		if strings.EqualFold(c.MimeType, "video/H264") {
+			prefs = append(prefs, c)
+		}
+	}
+	for _, c := range caps {
+		if !strings.EqualFold(c.MimeType, "video/H264") {
+			prefs = append(prefs, c)
+		}
+	}
+	if len(prefs) == 0 || !strings.EqualFold(prefs[0].MimeType, "video/H264") {
+		t.Skip("no H.264 receive capability in this build")
+	}
+	must(t, b.Transceivers()[0].SetCodecPreferences(prefs))
+	ans := answer(t, b)
+	if first := parse(t, ans).Media[0].Codecs()[0].Name; !strings.EqualFold(first, "H264") {
+		t.Fatalf("answer starts with %s, want H264:\n%s", first, ans)
+	}
+	must(t, setLocal(b, "answer", ans))
+	must(t, setRemote(a, "answer", ans))
+	if got := a.Transceivers()[0].Sender().Parameters().Codecs; len(got) == 0 || !strings.EqualFold(got[0].MimeType, "video/H264") {
+		t.Fatalf("offerer sends %v, want H264 first", got)
+	}
+}
+
+// TestTrackEventsAfterSignalingChange: track events fire after
+// signalingstatechange (webrtc-pc 4.4.1.6), for a remote offer and a
+// remote answer: the binding refreshes pc.remoteDescription on the state
+// change, and lib-jitsi-meet's track handler looks the m-line up there.
+func TestTrackEventsAfterSignalingChange(t *testing.T) {
+	a, b, w := newPeers(t, probeAll)
+	_, err := a.AddTrack(mstream.NewTrack(fake.NewAudioSource(w.clk, 48000)), "s")
+	must(t, err)
+	off := offer(t, a)
+	must(t, setLocal(a, "offer", off))
+	must(t, setRemote(b, "offer", off))
+	if got := strings.Join(b.o.order, ","); got != "have-remote-offer,track" {
+		t.Errorf("remote offer: events %s", got)
+	}
+	ans := answer(t, b)
+	must(t, setLocal(b, "answer", ans))
+	must(t, setRemote(a, "answer", ans))
+	// b now sends too: a sees its track on the answer.
+	_, err = b.AddTrack(mstream.NewTrack(fake.NewAudioSource(w.clk, 48000)), "s2")
+	must(t, err)
+	a.o.order = nil
+	off2 := offer(t, b)
+	must(t, setLocal(b, "offer", off2))
+	must(t, setRemote(a, "offer", off2))
+	ans2 := answer(t, a)
+	must(t, setLocal(a, "answer", ans2))
+	must(t, setRemote(b, "answer", ans2))
+	if got := strings.Join(a.o.order, ","); !strings.HasPrefix(got, "have-remote-offer,track") {
+		t.Errorf("renegotiated offer: events %s", got)
+	}
+}
+
+// TestRemoteMuteCallbackMayCallBack: a remote description that stops the
+// remote sending mutes the receiver track; its mute handlers run without
+// the PeerConnection lock held, so they may query the connection.
+func TestRemoteMuteCallbackMayCallBack(t *testing.T) {
+	a, b, w := newPeers(t, probeAll)
+	src := fake.NewAudioSource(w.clk, 48000)
+	s, err := a.AddTrack(mstream.NewTrack(src), "s")
+	must(t, err)
+	negotiate := func() {
+		t.Helper()
+		off := offer(t, a)
+		must(t, setLocal(a, "offer", off))
+		must(t, setRemote(b, "offer", off))
+		ans := answer(t, b)
+		must(t, setLocal(b, "answer", ans))
+		must(t, setRemote(a, "answer", ans))
+	}
+	negotiate()
+	if len(b.o.tracks) != 1 {
+		t.Fatalf("ontrack %d", len(b.o.tracks))
+	}
+	src.Start() // media unmutes the receiver track
+	for i := 0; i < 100 && b.o.tracks[0].Receiver().Track().Muted(); i++ {
+		w.clk.Advance(10 * time.Millisecond)
+	}
+	if b.o.tracks[0].Receiver().Track().Muted() {
+		t.Fatal("receiver track still muted with media flowing")
+	}
+	muted := make(chan string, 4)
+	b.o.tracks[0].Receiver().Track().OnMute(func(m bool) {
+		if m {
+			muted <- b.Snapshot().Signaling // takes b's lock
+		}
+	})
+	must(t, a.RemoveTrack(s))
+	done := make(chan struct{})
+	go func() { negotiate(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock: setRemoteDescription stuck in the mute handler")
+	}
+	select {
+	case st := <-muted:
+		t.Logf("muted in state %s", st)
+	default:
+		t.Error("receiver track not muted")
 	}
 }

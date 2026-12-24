@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
+//go:build linux && !android && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
 
 package v4l2m2m
 
@@ -126,6 +126,8 @@ const (
 	cidHEVCMinQP          = cidCodecBase + 600
 	cidHEVCMaxQP          = cidCodecBase + 601
 	cidPrependSPSPPSToIDR = cidCodecBase + 644
+	cidDecDisplayDelay    = cidCodecBase + 653
+	cidDecDisplayDelayOn  = cidCodecBase + 654
 
 	bitrateModeVBR = 0
 	bitrateModeCBR = 1

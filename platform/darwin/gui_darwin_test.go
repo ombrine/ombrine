@@ -54,7 +54,7 @@ func requireGUI(t *testing.T) {
 func openTest(t *testing.T, w, h int) *Window {
 	t.Helper()
 	requireGUI(t)
-	win, err := Open("browser-go darwin test", w, h)
+	win, err := Open("ombrine darwin test", w, h)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

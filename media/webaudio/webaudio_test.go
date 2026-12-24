@@ -1,6 +1,7 @@
 package webaudio
 
 import (
+	"errors"
 	"math"
 	"sync"
 	"testing"
@@ -426,4 +427,57 @@ func BenchmarkOscillatorGraph(b *testing.B) {
 		ctx.RenderQuanta(375) // 1 s
 	}
 	b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "x_realtime")
+}
+
+type latOut struct {
+	fakeOut
+	lat time.Duration
+}
+
+func (l *latOut) Latency() time.Duration { return l.lat }
+
+// TestOutputLatencyWaitsForOpen: outputLatency read right after resume
+// reports the device latency once the (slow) open finishes, not 0.
+func TestOutputLatencyWaitsForOpen(t *testing.T) {
+	out := &latOut{lat: 25 * time.Millisecond}
+	ctx, err := NewContext(Options{
+		SampleRate: 48000,
+		Open: func(rate, ch int) (Output, error) {
+			time.Sleep(30 * time.Millisecond)
+			return out, nil
+		},
+		Post: func(fn func()) { fn() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Close()
+	if l := ctx.OutputLatency(); l != 0 {
+		t.Errorf("suspended, not opened: %v", l)
+	}
+	ctx.Resume()
+	if l := ctx.OutputLatency(); l != 0.025 {
+		t.Errorf("outputLatency right after resume %v, want 0.025", l)
+	}
+}
+
+// TestOutputLatencyNoDevice: a failed open does not stall the reader.
+func TestOutputLatencyNoDevice(t *testing.T) {
+	ctx, err := NewContext(Options{
+		SampleRate: 48000,
+		Open:       func(rate, ch int) (Output, error) { return nil, errors.New("no device") },
+		Post:       func(fn func()) { fn() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctx.Close()
+	ctx.Resume()
+	start := time.Now()
+	if l := ctx.OutputLatency(); l != 0 {
+		t.Errorf("no device: %v", l)
+	}
+	if d := time.Since(start); d > 150*time.Millisecond {
+		t.Errorf("waited %v", d)
+	}
 }

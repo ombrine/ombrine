@@ -4,8 +4,8 @@
 //   - Linux and other Unix desktops: the Secret Service D-Bus API
 //     (org.freedesktop.secrets: GNOME Keyring, KWallet 5.97+, KeePassXC)
 //     over platform/internal/dbus. The data key is stored as a secret
-//     item ("browser-go Safe Storage", attributes application=browser-go
-//     and browser-go-vault=<vault id>) in the default collection; the
+//     item ("Ombrine Safe Storage", attributes application=ombrine
+//     and ombrine-vault=<vault id>) in the default collection; the
 //     transfer uses the dh-ietf1024-sha256-aes128-cbc-pkcs7 session
 //     algorithm, falling back to "plain" over the local bus.
 //   - Windows: DPAPI (CryptProtectData, current user, no UI) via syscall;
@@ -26,6 +26,9 @@ package keyring
 import (
 	"errors"
 	"time"
+
+	"browser/internal/brand"
+	"browser/platform/internal/hostsvc"
 )
 
 // ErrUnavailable is returned by Open when no OS keyring can be used.
@@ -50,10 +53,20 @@ type Deleter interface {
 
 // Item metadata shared by the backends.
 const (
-	itemLabel   = "browser-go Safe Storage"
-	appName     = "browser-go"
-	vaultAttr   = "browser-go-vault"
+	itemLabel   = brand.Name + " Safe Storage"
+	appName     = brand.ID
+	vaultAttr   = brand.ID + "-vault"
 	maxKeyBytes = 1024
+)
+
+// Item metadata of versions released before the rename (browser-go).
+// Their items are still read when no current item exists, and copied to
+// a current item then (the old item is kept, so no key is ever lost);
+// Delete removes both.
+const (
+	legacyItemLabel = brand.LegacyName + " Safe Storage"
+	legacyAppName   = brand.LegacyName
+	legacyVaultAttr = brand.LegacyName + "-vault"
 )
 
 // Timeouts.
@@ -83,6 +96,9 @@ func validID(id string) bool {
 func Open() (Protector, error) {
 	if disabled() {
 		return nil, ErrUnavailable
+	}
+	if h := hostsvc.Get(); h != nil && h.Keyring != nil {
+		return h.Keyring, nil // the Android Keystore, through the app's shell
 	}
 	return open()
 }

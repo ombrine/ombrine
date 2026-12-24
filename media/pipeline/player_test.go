@@ -164,3 +164,23 @@ func TestDroppedFrames(t *testing.T) {
 }
 
 var _ = media.KindVideo
+
+// TestEndsAtDurationWithLateLastFrame: the clock stops at the duration,
+// so a last frame reaching past it (H.264 with B-frames whose PTS start
+// one frame late, as ffmpeg muxes them without an edit list) must not
+// keep the video from ending.
+func TestEndsAtDurationWithLateLastFrame(t *testing.T) {
+	p, clk := newTestPlayer(t)
+	spec := fakemedia.Spec{Video: true, W: 16, H: 8, FPS: 10, Start: 50 * time.Millisecond, Duration: time.Second}
+	p.OpenProgressive(NewCompleteSource(fakemedia.File(spec)), "video/x-fake")
+	waitState(t, p, "enough data", func(s State) bool { return s.Ready == HaveEnoughData })
+	p.Play()
+	var st State
+	for i := 0; i < 40 && !st.Ended; i++ {
+		clk.Add(50 * time.Millisecond)
+		st = waitState(t, p, "advance", func(s State) bool { return s.Ended || s.Ready == HaveEnoughData && !s.Waiting })
+	}
+	if !st.Ended || st.Position != time.Second {
+		t.Fatalf("not ended at the duration: %+v", st)
+	}
+}

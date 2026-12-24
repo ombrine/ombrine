@@ -15,7 +15,7 @@ is device pixels, on Wayland logical pixels.
 | `PrimarySelection` (Read/WritePrimary) | PRIMARY | zwp_primary_selection_v1 (if offered) | no |
 | `Scaler` (ScaleFactor) + `ScaleEvent` | Xft.dpi/96, `$BROWSER_SCALE` | output scale / preferred_buffer_scale / fractional-scale-v1 | no |
 | `Fullscreener` (SetFullscreen, IsFullscreen) | _NET_WM_STATE (or resize to screen without a WM) | xdg_toplevel.set_fullscreen | no |
-| `Iconer` (SetIcon) | _NET_WM_ICON (default globe) | no (app_id "browser-go" instead) | no |
+| `Iconer` (SetIcon) | _NET_WM_ICON (default globe) | no (app_id "org.ombrine.Ombrine" instead) | no |
 | `ColorSchemer` (ColorScheme, SetColorSchemeHandler) | no: use `platform.SystemColorScheme(win)` (XDG portal over D-Bus) | same | yes (`SetColorScheme` triggers it in tests) |
 | `TitleBarThemer` (SetTitleBarDark) | `_GTK_THEME_VARIANT` dark/light | no (client-side decorations follow the compositor) | records it (`TitleBarDark`) |
 
@@ -36,6 +36,15 @@ Coordinates, Size(), wheel pixel deltas and Present are always device
 pixels; `ScaleFactor()` is device px per CSS px. See ui/TODO.md
 "Requests from platform" for how the ui should use these.
 
+## Requests from ui (session restore, 2026-12-23)
+- ui/sessionrestore.go saves each window's size and, via
+  `ScreenPositioner`, its screen position, and reopens windows at the
+  saved size. Wanted: a way to open a window at a position (e.g. an
+  optional `Positioner` with `SetPosition(x, y)` or an Open option), and a
+  maximized-state query/setter, so the position and maximized state can
+  be restored too. Also: the units of `Open(w, h)` differ by backend (X11
+  device px, Wayland logical px); ui guesses from the first `Size()`.
+
 ## Requests from netload (preferred languages)
 - Done: `platform.PreferredLanguages()` (locale_darwin.go: `[NSLocale
   preferredLanguages]` via platform/darwin; nil elsewhere, where netload
@@ -54,9 +63,26 @@ pixels; `ScaleFactor()` is device px per CSS px. See ui/TODO.md
   MIT-SHM).
 - `platform/internal/keysym`: keysym <-> Unicode, keysym names (generated
   from keysymdef.h + XF86keysym.h), DOM key values, evdev -> DOM code.
+  names_table.go and ucs_table.go have no generator in the tree. Source:
+  xorgproto's include/X11/keysymdef.h and XF86keysym.h (Open Group / DEC
+  notices, see THIRD_PARTY_NOTICES.md; /usr/include/X11 on Debian). Checked
+  against Debian 13's headers (2026-12-24), these rules reproduce the data
+  exactly: nameTable is every `#define XK_<name>` / `XF86XK_<name>` (XF86
+  names keep an XF86 prefix; `_EVDEVK(n)` is 0x10081000+n), sorted by name;
+  canonicalNames is, per value, the first name defined unless it is marked
+  "deprecated alias" (guillemotleft, masculine, dead_small_schwa, ...);
+  keysymUCS maps each keysym outside 0x01000100-0x0110FFFF to the first
+  `U+XXXX` of its comment (`/* U+...`, `/*<U+...>*/` or `/*(U+...)*/`). A
+  `//go:build ignore` gen_tables.go doing this is a small follow-up.
 - `platform/internal/compose`: Compose file parser + sequence state machine
   (`$XCOMPOSEFILE`, `~/.XCompose`, locale file via compose.dir, fallback
   en_US.UTF-8), bounded size/depth/sequences; used by x11 and wayland.
+- `platform/internal/xcursor`: Xcursor file parser (bounded, fuzzed;
+  libXcursor's nominal size choice), theme search path ($XCURSOR_PATH or
+  ~/.local/share/icons, ~/.icons, $XDG_DATA_DIRS/icons, /usr/share/pixmaps),
+  Inherits= chains (depth ≤ 10, cycle-safe, then "default"), CSS keyword →
+  theme names with legacy aliases, settings priority; used by x11 and
+  wayland.
 - `platform/internal/xkb`: XKB text keymap parser/evaluator (keycodes,
   types, compat interprets for vmod mapping, symbols, modifier_map, groups,
   Lock capitalization); used by wayland.
@@ -113,10 +139,25 @@ Set `BROWSER_X11_QUIET=1` / `BROWSER_WAYLAND_QUIET=1` to silence logging,
 - Clipboard: CLIPBOARD and PRIMARY with UTF8_STRING/STRING/TEXT/TARGETS and
   INCR both ways. Reads capped at 4 MiB for a single property and 64 MiB
   over INCR; served text up to 64 MiB; at most 8 concurrent INCR sends, idle
-  ones dropped after 10 s. No drag and drop (XDND). A stale SelectionClear
+  ones dropped after 10 s. Drops via XDND (xdnd.go); no drag source. A stale SelectionClear
   arriving after we re-take a selection still clears ownership.
-- Cursors come from the core "cursor" font only (no Xcursor themes / ARGB
-  cursors).
+- Cursors are themed ARGB cursors like libXcursor's (xcursor.go,
+  platform/internal/xcursor): theme from $XCURSOR_THEME, the Xcursor.theme
+  resource, else "default"; size from $XCURSOR_SIZE, Xcursor.size,
+  Xft.dpi×16/72, else 24 (device px); uploaded as RENDER ARGB32 pictures
+  (RenderCreateCursor; RenderCreateAnimCursor for animated ones with RENDER
+  ≥ 0.8). A RESOURCE_MANAGER change of theme/size recreates them. Without
+  RENDER/ARGB32/depth-32 pixmaps, or a shape missing from the theme chain,
+  the core "cursor" font glyphs are used. `BROWSER_XCURSOR=0` forces the
+  glyphs (the font lacks copy/alias/zoom/context-menu: arrow).
+- `ptypes.Cursor` has one kind per CSS cursor keyword (35; the first 15
+  values are the original ones, the rest appended); `Cursor.String()` is the
+  keyword and `CursorFromCSS` its inverse. Tables per backend: x11 theme
+  names (xcursor.Names) + glyphs, wayland cursor-shape-v1 enum + drawn
+  fallback (`drawnAs`), windows closest stock IDC_* (no stock copy, alias,
+  zoom, context-menu: IDC_ARROW; grabbing: IDC_SIZEALL), darwin NSCursor
+  selectors (private ones only behind respondsToSelector: with a public
+  fallback last), web the CSS keyword itself.
 - Window icon: default globe in `_NET_WM_ICON` (16/32/48); no WM_HINTS icon
   pixmap. Fullscreen via the WM (or resize-to-screen without one); no
   maximize/minimize or move/resize API.
@@ -131,10 +172,15 @@ Set `BROWSER_X11_QUIET=1` / `BROWSER_WAYLAND_QUIET=1` to silence logging,
   repeat is not bound (seat is bound at v8).
 - No client-side decorations: with xdg-decoration we request server-side;
   without it (weston, GNOME) the window has no title bar/borders.
-- No touch, tablet, pointer constraints, relative pointer, drag and drop or
-  xdg-activation; no window icon protocol (xdg-toplevel-icon).
-- Drawn fallback cursors are simple black/white shapes (no cursor theme
-  loading); cursor-shape-v1 is used when offered.
+- No touch, tablet, pointer constraints, relative pointer, drag source
+  (drops are handled, dnd.go) or xdg-activation; no window icon protocol (xdg-toplevel-icon).
+- Cursors: cursor-shape-v1 when offered (the compositor draws its theme at
+  the right size). Otherwise the Xcursor theme ($XCURSOR_THEME, else
+  "default") at $XCURSOR_SIZE (else 24) × buffer scale, first frame only (no
+  animation), on our own surface with set_buffer_scale; drawn black/white
+  shapes when the theme lacks a shape. Only the environment is read: a
+  follow-up could ask the settings portal for GNOME's
+  org.gnome.desktop.interface cursor-theme/cursor-size.
 - shm only (no dmabuf); one wl_shm_pool per buffer, at most 3 buffers.
   Present defers the commit while a frame callback is outstanding (pacing);
   if the compositor never answers frame callbacks, commits resume after 1s.
@@ -195,10 +241,19 @@ tests skip when the window cannot be brought to the foreground).
 - Key values for Ctrl+Shift+digit/punctuation shortcuts come from
   MapVirtualKey (unshifted character), e.g. Ctrl+Shift+1 → Key "1".
 - No WM_POINTER (pen/touch) or precision-touchpad gestures beyond what
-  Windows synthesizes as mouse/wheel messages; no drag and drop (OLE).
+  Windows synthesizes as mouse/wheel messages. Drops from other apps are
+  received (see "Windows file dialogs and drops" below); no drags out (IDropSource).
 - No PRIMARY selection (does not exist on Windows); no programmatic
   move/resize API; no min-size (WM_GETMINMAXINFO) policy.
-- Cursors are stock IDC_* cursors (CursorGrab uses IDC_HAND).
+- Cursors are stock IDC_* cursors (CursorGrab uses IDC_HAND; kinds without a
+  stock cursor use the closest: see "Known gaps (x11)" for the table).
+- Screen capture: monitors use Windows.Graphics.Capture, then DXGI
+  duplication, then GDI, with a blank-frame probe (capture_blank.go) that
+  hands over when a path shows only black while GDI sees the desktop.
+  Windows are still captured with PrintWindow only (no WGC CreateForWindow
+  yet: it would need the yellow border policy and resize handling). The
+  WGC border can only be switched off where Windows allows it for
+  unpackaged apps (IGraphicsCaptureSession3; no RequestAccessAsync).
 - No DPI-aware non-client metrics for the initial window before it is
   created on its final monitor (the frame is re-adjusted right after
   creation using the window's actual DPI).
@@ -247,6 +302,10 @@ NSDraggingDestination/NSDraggingSource on macOS): an event for an external
 drag entering/moving over/leaving/dropping on the window (with the offered
 MIME types and, on drop, text/uri-list/plain data), and a call to start an
 OS drag with plain text/URL data when a page drag leaves the window.
+Drops INTO the window: done on every backend (2026-12-23): `platform.DragEvent`
+(ptypes/files.go) → ui/filedialogs.go → `engine.Page.ExternalDrag` (DataTransfer
+files at drop, file inputs take dropped files). Still open: starting an OS drag
+when a page drag leaves the window, and the drop effect following the page.
 
 ## Trackpad pinch as Ctrl+wheel (dogfix ctrl-wheel-not-delivered, 2026-12-23)
 The UI asks the page before zooming on Ctrl+wheel, and pinch must arrive the same way (as in browsers).
@@ -650,8 +709,9 @@ Status per backend is kept in the subsections below.
   AGC on). The stream implements `VoiceOutputter`: call playback must be
   opened with `OpenVoiceOutput` (any rate/channels; converted to the unit's
   mono at the capture rate), because VPIO cancels only what it renders
-  itself; audio through `OpenAudio` is not cancelled. One voice output per
-  capture; it ends with ErrAudioLost with the capture. If the unit cannot be
+  itself; audio through `OpenAudio` is not cancelled. Up to 64 voice
+  outputs per capture, mixed in the render callback; they end with
+  ErrAudioLost with the capture. If the unit cannot be
   set up, the AudioQueue path is used (reason logged once, no flags, no
   `VoiceOutputter`). Details, VM results and gaps in platform/darwin/TODO.md
   "VoiceProcessingIO". Known cost: purego's callback dispatch allocates
@@ -729,3 +789,109 @@ Status per backend is kept in the subsections below.
 - Echo reference for other browser audio: while a call is active, the media-element and Web Audio
   output should also be handed to `audiodevice.Engine.AddRenderReference(pcm, rate, channels)`
   (a tap where those streams are written; any rate and channel count, 10-20 ms chunks).
+
+- Native save-file dialog (requested by printing, ui/printsave.go, and usable by downloads'
+  AskWhereToSave): Windows IFileSaveDialog (COM) or GetSaveFileNameW (comdlg32) with the window as
+  owner, macOS NSSavePanel (purego, platform/darwin), Linux xdg-desktop-portal FileChooser.SaveFile
+  (D-Bus, platform/shell). Shape: an optional Window interface
+  `SaveFileDialog(suggestedDir, name string, filters []Filter, reply func(path string, ok bool))`,
+  non-blocking; ui falls back to its own dialog when the window does not implement it. The
+  Windows 11 dogfood report asked for it (Save as PDF went straight to Downloads).
+  Linux/BSD: done, see "Linux file dialogs and drops" below. Done on every OS (2026-12-23): the
+  contract is `platform.OpenFileDialog` / `platform.SaveFileDialog` (platform/filedialog.go) over the
+  optional `FileDialoger` window interface (ptypes/files.go); macOS: see "macOS file dialogs, drops,
+  menu bar" below.
+
+## macOS file dialogs, drops, menu bar (2026-12-23)
+- `*darwin.Window` implements `FileDialoger` (filedialog_darwin.go): NSOpenPanel / NSSavePanel as
+  sheets on the window (app-modal runModal if a block cannot be made). Filters become
+  allowedFileTypes (the union of the "*.ext" patterns; NSOpenPanel has no type choice, so a "*"
+  pattern means any file). Open files, several files or one folder (webkitdirectory); at most
+  MaxDragFiles paths. A window closing with a sheet open replies "cancelled".
+- Drops from Finder: the view is an NSDraggingDestination for file URLs, URLs and text
+  (drop_darwin.go): Enter/Over (HasFiles), Drop with Files, URIs (non-file URLs) and Text; the
+  view always answers copy. Gaps: no drags out of the window, no file promises (Photos, Mail
+  attachments), the drop effect does not follow the page.
+- Menu bar (menu.go table, app_darwin.go buildMenu): App (About, Settings ⌘,, Hide, Hide Others,
+  Show All, Quit, with internal/product's name), File, Edit, View, History, Bookmarks, Window
+  (setWindowsMenu:), Help (setHelpMenu:). Items with a browser shortcut deliver that KeyEvent
+  (synthesized when picked with the mouse); About/Help send `platform.CommandEvent`. Automatic
+  window tabbing is off (no "Show Tab Bar").
+- Screen share (2026-12-23, coordinator decision): a whole-display share includes the browser's
+  own windows on every OS, as in Chromium (presenting something in the browser is the usual case).
+  macOS used to exclude them (SCContentFilter initWithDisplay:excludingWindows:); it now passes an
+  empty list. X11 and Windows already included them in monitor captures; all three still leave our
+  windows out of the window list (the picker offers the tab instead). Verified on macOS 26.
+- VoiceOver: buttons, check boxes, radio buttons, tabs, images, sliders and collapsed pop-ups are
+  exposed without their text content (axLeaf), keeping interactive children such as a tab's Close
+  button, so VoiceOver no longer says "button, group" / "pop up button, group".
+
+## Windows file dialogs and drops (2026-12-23)
+- `*windows.Window` implements `FileDialoger` (filedialog_windows.go): IFileOpenDialog /
+  IFileSaveDialog over raw COM vtables, each on its own goroutine locked to an OS thread with an
+  STA (Show blocks), owned by the window's HWND (which the dialog disables, so it is modal).
+  FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR always; multi-select, pick-folder, overwrite prompt;
+  filters -> COMDLG_FILTERSPEC (patterns, or MIME types expanded via built-in wildcards and
+  `mime.ExtensionsByType`) plus "All files (*.*)"; the save dialog's default extension comes from
+  the first filter (or the suggested name). One dialog per window (a second request replies
+  cancelled), at most 8 at once. Verified under wine (open cancel, save IDOK -> `dir\report.pdf`).
+- Drops (drop_windows.go): OLE IDropTarget registered on the window thread (OleInitialize on the
+  existing STA) -> `DragEvent` Enter/Over/Leave/Drop; files from CF_HDROP (decoded by our own
+  bounded DROPFILES parser, files known from Enter), text from CF_UNICODETEXT and URLs from
+  "UniformResourceLocatorW" at Drop (javascript:/vbscript: dropped). DROPEFFECT_COPY (else link,
+  else move) when something usable is offered. Resting-pointer DragOver repeats are not sent, and
+  pending DragOver events coalesce in the queue. Fallback when OLE or a target slot (256) is not
+  available: DragAcceptFiles + WM_DROPFILES, synthesising Enter, Over, Drop at the drop point.
+- Gaps: the drop effect does not follow the page (always copy while files/text are offered: no
+  "not allowed" cursor over non-drop zones); no drag images (IDropTargetHelper); virtual files
+  (CFSTR_FILEDESCRIPTOR/FILECONTENTS, e.g. Outlook attachments or zip contents) are ignored; drags
+  out of the window (IDropSource/DoDragDrop) are not implemented; no SetClientGuid (the dialogs
+  share their last-folder memory with other apps); not yet tried on real Windows 11 (wine only).
+
+## Linux file dialogs and drops (2026-12-23)
+- `platform.OpenFileDialog`/`SaveFileDialog` on Linux/BSD (filedialog_unix.go) use the XDG desktop
+  portal FileChooser (platform/internal/xdgportal/filechooser.go) on a fresh session-bus
+  connection per dialog (dial bounded at 2 s, calls at 5 s, the wait for the user unbounded but
+  ended by the connection): OpenFile (multiple, directory from portal v3, filters a(sa(us)) with
+  case-insensitive globs plus MIME types, "All files" appended, current_filter, current_folder
+  from v4, modal) and SaveFile (current_name, current_folder). Response 1 = cancelled (no paths,
+  nil error); no bus/portal/interface, response 2, malformed answers = ErrNoFileDialog, so ui shows
+  its own dialog. Chosen URIs go through platform/internal/urilist (file: only, localhost or
+  this host, at most MaxDragFiles). The x11 window implements `PortalParenter` ("x11:<xid>"); the
+  Wayland window does not (no zxdg_exporter_v2 yet), so portal dialogs are not parented there.
+  Not yet run against a real portal (fake-bus tests only).
+- Drops from other clients: X11 XDND v5 (platform/x11/xdnd.go: XdndAware, Enter with
+  XdndTypeList, Position -> TranslateCoordinates + XdndStatus accepting XdndActionCopy, Leave,
+  Drop -> ConvertSelection(XdndSelection) to text/uri-list or text through the clipboard
+  reader (INCR included), at most 1 MiB used, XdndFinished) and Wayland wl_data_device
+  (platform/wayland/dnd.go: accept + set_actions(copy), receive through a pipe on drop, 1 MiB and
+  selectionTimeout bounds, finish once an action was negotiated, leave-after-drop handled) emit
+  `ptypes.DragEvent`. HasFiles is set when text/uri-list is offered without a browser link type
+  (text/x-moz-url, _NETSCAPE_URL); Files/URIs/Text are filled at Drop. DragOver is coalesced in
+  the Wayland event queue. Server-created Wayland objects (wl_data_offer) now take the version of
+  the object announcing them (they were version 1, which hid finish/set_actions).
+- Gaps: no OS drag source (dragging out of the window), no per-position accept feedback from the
+  page (we always offer copy when files/text are offered), modifiers are not reported during
+  XDND (XdndPosition carries none), XDND direct-save (XDS) and Motif DnD are not supported, not
+  tried with a real file manager yet.
+
+## platform/web (js/wasm backend)
+- One window only: `Open` for a second window (Ctrl+N, tab drag-out) fails
+  with ErrOneWindow; a real fix needs a multi-canvas page or in-canvas
+  window management.
+- No IME/composition (`isComposing` key events are dropped), no drag and
+  drop, no fullscreen (`Fullscreener` via requestFullscreen), no
+  PrimarySelection, no a11y bridge, no audio output (AudioWorklet), no file
+  dialogs (`<input type=file>` could use showOpenFilePicker).
+- Clipboard: read only from paste events (Ctrl+V lets the page's paste event
+  through); context-menu "Paste" uses the last pasted/copied text.
+- DONE (winstate, 2026-12-24): ptypes.WindowStateEvent{Hidden}: X11
+  _NET_WM_STATE_HIDDEN, Wayland xdg_toplevel "suspended" (v6),
+  Windows WM_SIZE SIZE_MINIMIZED, macOS isMiniaturized + occlusionState
+  (platform/darwin/hidden_darwin.go).
+- (timer throttling, 2026-12-24) Report a window's minimised state to
+  the ui (e.g. a WindowStateEvent{Minimized bool}): X11
+  _NET_WM_STATE_HIDDEN / WM_STATE IconicState, Windows WM_SIZE
+  SIZE_MINIMIZED, macOS windowDidMiniaturize/Deminiaturize. The ui then
+  hides the active tab's page (Page.SetVisible(false)) so its timers are
+  throttled like a background tab's (ui/TODO.md).

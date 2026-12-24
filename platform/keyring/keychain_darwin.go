@@ -9,9 +9,11 @@ import (
 	"browser/platform/darwin"
 )
 
-// The macOS Keychain: a generic-password item (service "browser-go Safe
+// The macOS Keychain: a generic-password item (service "Ombrine Safe
 // Storage", account = vault id) holding the data key, through
-// platform/darwin (Security.framework via purego).
+// platform/darwin (Security.framework via purego). An item of an older
+// version (service "browser-go Safe Storage") is read when the current
+// one is missing and copied to a current item.
 
 func disabled() bool { return os.Getenv("BROWSER_KEYRING") == "none" }
 
@@ -51,7 +53,15 @@ func (keychain) Unprotect(id string, blob []byte) ([]byte, error) {
 	}
 	k, err := darwin.KeychainGet(itemLabel, id, maxKeyBytes)
 	if errors.Is(err, darwin.ErrKeychainNotFound) {
-		return nil, ErrNotFound
+		k, err = darwin.KeychainGet(legacyItemLabel, id, maxKeyBytes)
+		if errors.Is(err, darwin.ErrKeychainNotFound) {
+			return nil, ErrNotFound
+		}
+		if err == nil {
+			// copy it to the current name (best effort; the old item
+			// stays, so a failure here loses nothing)
+			_ = darwin.KeychainSet(itemLabel, id, k)
+		}
 	}
 	return k, err
 }
@@ -60,7 +70,11 @@ func (keychain) Delete(id string) error {
 	if !validID(id) {
 		return errors.New("keyring: bad id")
 	}
-	return darwin.KeychainDelete(itemLabel, id)
+	err := darwin.KeychainDelete(itemLabel, id) // (a missing item is no error)
+	if lerr := darwin.KeychainDelete(legacyItemLabel, id); err == nil {
+		err = lerr
+	}
+	return err
 }
 
 func zero(b []byte) {

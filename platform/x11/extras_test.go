@@ -58,11 +58,34 @@ func TestIconEncoding(t *testing.T) {
 	if p := le.Uint32(b[12:]); p != 0xff112233 {
 		t.Errorf("pixel 1 %#x", p)
 	}
-	for _, n := range iconSizes {
-		ic := defaultIcon(n)
-		if ic.RGBAAt(n/2, n/2).A != 255 || ic.RGBAAt(0, 0).A != 0 {
-			t.Errorf("default icon %d: centre %v corner %v", n, ic.RGBAAt(n/2, n/2), ic.RGBAAt(0, 0))
+	// the default icon is the logo at every size, each as width,
+	// height and width*height ARGB cardinals
+	icons := defaultIcons(1 << 30)
+	if len(icons) != len(defaultIconSizes) {
+		t.Fatalf("%d default icons, want %d", len(icons), len(defaultIconSizes))
+	}
+	prop := encodeNetWMIcon(icons)
+	off := 0
+	for _, n := range defaultIconSizes {
+		if off+8 > len(prop) || le.Uint32(prop[off:]) != uint32(n) || le.Uint32(prop[off+4:]) != uint32(n) {
+			t.Fatalf("icon %d: bad header at %d", n, off)
 		}
+		px := prop[off+8:]
+		corner, centre := le.Uint32(px), le.Uint32(px[4*(n/8*n+n/2):])
+		if corner>>24 != 0 || centre>>24 != 0xff {
+			t.Errorf("icon %d: corner %#x, disc %#x", n, corner, centre)
+		}
+		off += 8 + 4*n*n
+	}
+	if off != len(prop) || 24+len(prop) > 65535*4 {
+		t.Errorf("property is %d bytes (parsed %d), must fit a core request", len(prop), off)
+	}
+	if small := defaultIcons(48); len(small) != 4 || small[3].Bounds().Dx() != 48 {
+		t.Errorf("defaultIcons(48): %d icons", len(small))
+	}
+	// 16 px is the logo's dedicated drawing, Ink disc (#102B40) opaque
+	if p := icons[0].RGBAAt(8, 2); p != (color.RGBA{0x10, 0x2b, 0x40, 0xff}) {
+		t.Errorf("16 px icon disc colour %v", p)
 	}
 	src := image.NewRGBA(image.Rect(10, 10, 13, 1000))
 	for i := range src.Pix {

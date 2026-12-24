@@ -45,7 +45,7 @@ func (l *errLog) get() []string {
 
 func openTest(t *testing.T, w, h int) (*Window, *errLog) {
 	t.Helper()
-	win, err := OpenDisplay(testDisplay(t), "browser-go test ✓", w, h)
+	win, err := OpenDisplay(testDisplay(t), "ombrine test ✓", w, h)
 	if err != nil {
 		t.Fatal(err)
 	}

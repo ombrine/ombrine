@@ -426,6 +426,9 @@ func (s *yuvSrc) chromaRows(y int) (r0, r1, w0, w1 int) {
 }
 
 func (s *yuvSrc) rows1to1(dst *image.RGBA, org image.Point, x0, x1, y0, y1 int) {
+	if rows1to1SIMD(s, dst, org, x0, x1, y0, y1) { // yuv_simd_amd64.go
+		return
+	}
 	bufs := bufPool.Get().(*yuvBufs)
 	defer bufPool.Put(bufs)
 	n := x1 - x0
@@ -698,6 +701,9 @@ func rowFull[T uint8 | uint16](d []byte, ys []T, cu, cv []uint16, c *coefs) {
 
 // rowMono converts a luma-only row (grey: R = G = B = luma scaling).
 func rowMono[T uint8 | uint16](d []byte, ys []T, c *coefs) {
+	if rowMonoSIMD(d, ys, c) { // yuv_simd_amd64.go
+		return
+	}
 	cy, k, maxY, a := c.monoCy, c.monoK, c.maxY, c.alpha
 	n := len(ys)
 	d = d[:4*n]

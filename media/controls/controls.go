@@ -67,6 +67,11 @@ type State struct {
 	Menu           Menu
 	Hover          Part
 	CueLines       []string // active cue text to render
+	// Seeking: the seek bar thumb is being dragged to SeekFrac (0..1):
+	// the thumb, the time text and a time bubble above the thumb show
+	// that position until the drag ends.
+	Seeking  bool
+	SeekFrac float64
 }
 
 // Sig returns a signature of everything Paint draws from s.
@@ -110,6 +115,10 @@ func Sig(s *State) uint64 {
 	for _, c := range s.CueLines {
 		h.WriteString(c)
 		h.WriteByte(1)
+	}
+	b(s.Seeking)
+	if s.Seeking {
+		f(s.SeekFrac)
 	}
 	v := h.Sum64()
 	if v == 0 {
@@ -286,8 +295,51 @@ func FormatTime(t float64) string {
 	return strconv.FormatInt(m, 10) + ":" + two(s)
 }
 
+// shownTime is the current time the controls show (the drag position
+// while seeking).
+func shownTime(s *State) float64 {
+	if s.Seeking && s.Duration > 0 && !math.IsInf(s.Duration, 0) {
+		return clamp01(s.SeekFrac) * s.Duration
+	}
+	return s.Current
+}
+
+func clamp01(v float64) float64 {
+	if !(v > 0) {
+		return 0
+	}
+	return math.Min(1, v)
+}
+
+// TrackFraction returns the value (0..1) of seek bar (Timeline) or volume
+// slider (Volume) position x in content box r, clamped: a drag that
+// leaves the control keeps tracking it horizontally. ok is false when
+// the control is not shown.
+func TrackFraction(r geom.Rect, s *State, part Part, x float64) (v float64, ok bool) {
+	if r.Empty() {
+		return 0, false
+	}
+	g := layoutFor(r, s)
+	var q geom.Rect
+	switch part {
+	case Timeline:
+		if g.compact {
+			return 0, false
+		}
+		q = g.track
+	case Volume:
+		q = inset(g.volume, 6, 0)
+	default:
+		return 0, false
+	}
+	if q.Empty() || q.W() <= 0 {
+		return 0, false
+	}
+	return clamp01((x - q.Min.X) / q.W()), true
+}
+
 func timeString(s *State) string {
-	cur := FormatTime(s.Current)
+	cur := FormatTime(shownTime(s))
 	if math.IsInf(s.Duration, 1) || math.IsNaN(s.Duration) {
 		return cur
 	}
@@ -430,13 +482,20 @@ func Paint(c *gfx.Canvas, db *text.FontDB, r geom.Rect, s *State) {
 					roundBar(c, geom.Rect{Min: geom.Pt(x0, t.Min.Y), Max: geom.Pt(x1, t.Max.Y)}, buf)
 				}
 			}
-			px := t.Min.X + t.W()*math.Max(0, math.Min(1, s.Current/d))
+			px := t.Min.X + t.W()*clamp01(shownTime(s)/d)
 			if px > t.Min.X {
 				roundBar(c, geom.Rect{Min: t.Min, Max: geom.Pt(px, t.Max.Y)}, fg)
 			}
 			th := gfx.NewPath()
-			th.Circle(px, center(t).Y, thumbR)
+			rad := thumbR
+			if s.Seeking {
+				rad = thumbR + 2
+			}
+			th.Circle(px, center(t).Y, rad)
 			c.Fill(th, gfx.NonZero, fg)
+			if s.Seeking && face != nil && !s.Audio {
+				paintTimeBubble(c, face, r, px, t.Min.Y-10, FormatTime(shownTime(s)))
+			}
 		}
 	}
 	// mute / volume
@@ -490,6 +549,20 @@ func Paint(c *gfx.Canvas, db *text.FontDB, r geom.Rect, s *State) {
 			drawText(c, face, 13, labels[i], it.Min.X+16, center(it).Y, dark)
 		}
 	}
+}
+
+// paintTimeBubble draws the drag preview time centered above x, its
+// bottom at y, kept inside r.
+func paintTimeBubble(c *gfx.Canvas, face text.Face, r geom.Rect, x, y float64, label string) {
+	const size, padX, h = 12.0, 8.0, 22.0
+	run := text.Shape(face, size, label, text.ShapeOptions{})
+	w := run.Width() + 2*padX
+	bx := math.Max(r.Min.X+2, math.Min(x-w/2, r.Max.X-2-w))
+	by := math.Max(r.Min.Y+2, y-h)
+	p := gfx.NewPath()
+	p.RoundRect(bx, by, w, h, gfx.UniformRadii(4))
+	c.Fill(p, gfx.NonZero, menuBg)
+	drawText(c, face, size, label, bx+padX, by+h/2, dark)
 }
 
 func roundBar(c *gfx.Canvas, r geom.Rect, p gfx.Paint) {

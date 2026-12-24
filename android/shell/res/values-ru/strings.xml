@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Machine translated (not reviewed by a native speaker). -->
+<resources>
+    <string name="restart">Перезапустить Ombrine</string>
+    <string name="start_failed">Не удалось запустить Ombrine: %1$s</string>
+    <string name="crash_loop">Ombrine постоянно аварийно завершается (код выхода %1$d).</string>
+    <string name="restarted">Ombrine перезапущен после сбоя</string>
+    <string name="no_app">Нет приложения, которое может это открыть</string>
+    <string name="saved_download">Сохранено в «Загрузки»: %1$s</string>
+    <string name="channel_web">Уведомления сайтов</string>
+    <string name="channel_web_silent">Беззвучные уведомления сайтов</string>
+    <string name="profile_busy">Ombrine ещё закрывается. Профиль занят, поэтому этот сеанс временный и приватный: ничего не будет сохранено.</string>
+    <string name="retry">Повторить</string>
+    <string name="continue_temporary">Продолжить во временном сеансе</string>
+</resources>

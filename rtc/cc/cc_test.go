@@ -417,3 +417,73 @@ func FuzzFeedbackGenerator(f *testing.F) {
 		}, b)
 	})
 }
+
+// TestFeedbackGeneratorLongLossRun: a loss run longer than one packet's
+// statuses (a hostile sequence jump, or a long outage) is skipped: the
+// next received packet is reported at once, in one feedback packet, not
+// crawled towards one lost status per packet.
+func TestFeedbackGeneratorLongLossRun(t *testing.T) {
+	g := NewFeedbackGenerator(1, 2)
+	now := t0
+	seq := uint16(1)
+	g.OnPacket(now, seq)
+	g.Poll(now)
+	total, reported := 0, 0
+	for i := 1; i <= 30; i++ {
+		seq += 4500
+		at := now.Add(time.Duration(i) * 100 * time.Millisecond)
+		g.OnPacket(at, seq)
+		fbs, _ := g.Poll(at.Add(time.Millisecond))
+		total += len(fbs)
+		for _, fb := range fbs {
+			for _, p := range fb.Received {
+				if p.Received && p.Seq == seq {
+					reported++
+				}
+			}
+		}
+	}
+	if total > 30 || reported != 30 {
+		t.Fatalf("30 packets after 4500-packet gaps: %d feedback packets, %d reported", total, reported)
+	}
+}
+
+// TestPeriodicALRProbe: while an active layer is left off for lack of
+// bandwidth and the sender is application-limited, the probe controller
+// probes at twice the estimate every alrProbeInterval, and not at all
+// once the allocation is no longer limited or the sender fills the
+// estimate.
+func TestPeriodicALRProbe(t *testing.T) {
+	var p probeController
+	now := t0
+	p.setBitrates(now, 300_000, 10_000_000)
+	p.take()
+	p.process(now.Add(2 * time.Second)) // start probes time out
+	p.setEstimate(now, 600_000)
+	p.onMaxAllocated(now, 3_000_000, false)
+	p.limited = true
+	now = now.Add(10 * time.Second)
+	p.periodicALR(now, false)
+	if len(p.take()) != 0 {
+		t.Fatal("probed while not application-limited")
+	}
+	p.periodicALR(now, true)
+	pr := p.take()
+	if len(pr) != 1 || pr[0].Bps != 1_200_000 {
+		t.Fatalf("probes %+v, want one at 1.2 Mb/s", pr)
+	}
+	p.periodicALR(now.Add(time.Second), true)
+	if len(p.take()) != 0 {
+		t.Fatal("probed again within the interval")
+	}
+	p.setEstimate(now, 1_200_000)
+	p.periodicALR(now.Add(alrProbeInterval), true)
+	if pr := p.take(); len(pr) != 1 || pr[0].Bps != 2_400_000 {
+		t.Fatalf("second probe %+v, want 2.4 Mb/s", pr)
+	}
+	p.limited = false
+	p.periodicALR(now.Add(3*alrProbeInterval), true)
+	if len(p.take()) != 0 {
+		t.Fatal("probed with every layer running")
+	}
+}

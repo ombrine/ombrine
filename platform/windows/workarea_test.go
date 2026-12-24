@@ -3,6 +3,8 @@ package windows
 import (
 	"image"
 	"testing"
+
+	"browser/platform/internal/ptypes"
 )
 
 func TestFitToWork(t *testing.T) {
@@ -27,5 +29,36 @@ func TestFitToWork(t *testing.T) {
 	r := image.Rect(1, 2, 3000, 4000)
 	if got := fitToWork(r, image.Rectangle{}); got != r {
 		t.Errorf("empty work area: %v", got)
+	}
+}
+
+func TestScreenInfoFrom(t *testing.T) {
+	mon := image.Rect(0, 0, 1920, 1080)
+	work := image.Rect(0, 0, 1920, 1008) // bottom taskbar, 72 px at 150%
+	frame := image.Rect(312, 132, 1608, 948)
+	si, ok := screenInfoFrom(mon, work, frame)
+	if !ok || si.Monitor != mon || si.Work != work || si.Frame != frame {
+		t.Fatalf("got %+v %v", si, ok)
+	}
+	// second monitor to the left, work area outside the monitor, minimized
+	si, ok = screenInfoFrom(image.Rect(-2560, 0, 0, 1440), image.Rect(5000, 0, 6000, 10), image.Rect(-32000, -32000, -31840, -31972))
+	if !ok || si.Work != image.Rect(-2560, 0, 0, 1440) || !si.Frame.Empty() {
+		t.Fatalf("got %+v %v", si, ok)
+	}
+	if _, ok := screenInfoFrom(image.Rectangle{}, work, frame); ok {
+		t.Fatal("empty monitor reported")
+	}
+}
+
+func TestQueueCoalescesScreenEvents(t *testing.T) {
+	q := newEvQueue()
+	for range 100 {
+		q.push(ptypes.ScreenEvent{})
+	}
+	q.mu.Lock()
+	n := len(q.items)
+	q.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d pending screen events, want 1", n)
 	}
 }

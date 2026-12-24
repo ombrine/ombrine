@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"browser/internal/brand"
 	"browser/platform/internal/dbus"
 	"browser/platform/internal/ptypes"
 )
@@ -228,7 +229,7 @@ func screenCastProps(ctx context.Context, conn *PortalConn) (version, types, cur
 func newToken() string {
 	var b [8]byte
 	rand.Read(b[:])
-	return "browsergo_" + hex.EncodeToString(b[:])
+	return brand.ID + "_" + hex.EncodeToString(b[:])
 }
 
 // senderPath is the unique name as it appears in request paths.

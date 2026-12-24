@@ -1,8 +1,11 @@
 // Package platform is the window-system abstraction of the browser: a
 // Window that displays an *image.RGBA back buffer and delivers input
-// events. Backends: platform/wayland (pure-Go Wayland client),
-// platform/x11 (pure-Go X11 wire protocol client) and platform/headless
-// (in-memory, for tests and screenshots).
+// events, plus audio output, capture devices, accessibility bridges and
+// desktop preferences. Open picks the backend for the OS: platform/wayland
+// (pure-Go Wayland client) or platform/x11 (pure-Go X11 wire protocol
+// client) on Linux and BSD, platform/windows on Windows, platform/darwin on
+// macOS (call RunMain from main) and platform/web in a js/wasm build.
+// platform/headless is the in-memory Window for tests and screenshots.
 //
 // All types are defined in an internal package (so that backends can use
 // them without an import cycle) and re-exported here as aliases.
@@ -15,28 +18,45 @@ import (
 )
 
 type (
-	Window      = ptypes.Window
-	Clipboard   = ptypes.Clipboard
-	Event       = ptypes.Event
-	KeyEvent    = ptypes.KeyEvent
-	MouseEvent  = ptypes.MouseEvent
-	MouseKind   = ptypes.MouseKind
-	WheelEvent  = ptypes.WheelEvent
-	ResizeEvent = ptypes.ResizeEvent
-	CloseEvent  = ptypes.CloseEvent
-	ExposeEvent = ptypes.ExposeEvent
-	FocusEvent  = ptypes.FocusEvent
-	Mods        = ptypes.Mods
-	Cursor      = ptypes.Cursor
-	ScaleEvent  = ptypes.ScaleEvent
+	Window       = ptypes.Window
+	Clipboard    = ptypes.Clipboard
+	Event        = ptypes.Event
+	KeyEvent     = ptypes.KeyEvent
+	MouseEvent   = ptypes.MouseEvent
+	MouseKind    = ptypes.MouseKind
+	WheelEvent   = ptypes.WheelEvent
+	ResizeEvent  = ptypes.ResizeEvent
+	CloseEvent   = ptypes.CloseEvent
+	ExposeEvent  = ptypes.ExposeEvent
+	FocusEvent   = ptypes.FocusEvent
+	Mods         = ptypes.Mods
+	Cursor       = ptypes.Cursor
+	ScaleEvent   = ptypes.ScaleEvent
+	ScreenEvent  = ptypes.ScreenEvent
+	ScreenInfo   = ptypes.ScreenInfo
+	DragEvent    = ptypes.DragEvent
+	CommandEvent = ptypes.CommandEvent
+	DragKind     = ptypes.DragKind
+
+	// File dialogs (filedialog.go).
+	FileFilter      = ptypes.FileFilter
+	OpenFileOptions = ptypes.OpenFileOptions
+	SaveFileOptions = ptypes.SaveFileOptions
 
 	// Optional interfaces (check with a type assertion on Window).
 	Scaler           = ptypes.Scaler
+	ScreenInfoer     = ptypes.ScreenInfoer
 	Fullscreener     = ptypes.Fullscreener
 	PrimarySelection = ptypes.PrimarySelection
 	Iconer           = ptypes.Iconer
+	Raiser           = ptypes.Raiser
 	ColorSchemer     = ptypes.ColorSchemer
 	TitleBarThemer   = ptypes.TitleBarThemer
+	FileDialoger     = ptypes.FileDialoger
+	// MenuCommandShower: optional menu bar items (macOS File › New
+	// Regular Window).
+	MenuCommandShower = ptypes.MenuCommandShower
+	PortalParenter   = ptypes.PortalParenter
 
 	// ColorScheme is the system light/dark preference (SystemColorScheme).
 	ColorScheme = ptypes.ColorScheme
@@ -77,6 +97,17 @@ const (
 	ColorSchemeLight        = ptypes.ColorSchemeLight
 	ColorSchemeDark         = ptypes.ColorSchemeDark
 
+	DragEnter = ptypes.DragEnter
+	DragOver  = ptypes.DragOver
+	DragLeave = ptypes.DragLeave
+	DragDrop  = ptypes.DragDrop
+
+	MaxDragFiles = ptypes.MaxDragFiles
+
+	CommandAbout            = ptypes.CommandAbout
+	CommandHelp             = ptypes.CommandHelp
+	CommandNewRegularWindow = ptypes.CommandNewRegularWindow
+
 	CursorDefault    = ptypes.CursorDefault
 	CursorPointer    = ptypes.CursorPointer
 	CursorText       = ptypes.CursorText
@@ -92,6 +123,27 @@ const (
 	CursorNWSEResize = ptypes.CursorNWSEResize
 	CursorGrab       = ptypes.CursorGrab
 	CursorNone       = ptypes.CursorNone
+
+	CursorContextMenu  = ptypes.CursorContextMenu
+	CursorCell         = ptypes.CursorCell
+	CursorVerticalText = ptypes.CursorVerticalText
+	CursorAlias        = ptypes.CursorAlias
+	CursorCopy         = ptypes.CursorCopy
+	CursorNoDrop       = ptypes.CursorNoDrop
+	CursorGrabbing     = ptypes.CursorGrabbing
+	CursorEResize      = ptypes.CursorEResize
+	CursorNResize      = ptypes.CursorNResize
+	CursorNEResize     = ptypes.CursorNEResize
+	CursorNWResize     = ptypes.CursorNWResize
+	CursorSResize      = ptypes.CursorSResize
+	CursorSEResize     = ptypes.CursorSEResize
+	CursorSWResize     = ptypes.CursorSWResize
+	CursorWResize      = ptypes.CursorWResize
+	CursorColResize    = ptypes.CursorColResize
+	CursorRowResize    = ptypes.CursorRowResize
+	CursorAllScroll    = ptypes.CursorAllScroll
+	CursorZoomIn       = ptypes.CursorZoomIn
+	CursorZoomOut      = ptypes.CursorZoomOut
 )
 
 // NumCursors is the number of defined Cursor values.

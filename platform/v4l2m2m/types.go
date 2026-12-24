@@ -41,6 +41,10 @@ type DecoderOptions struct {
 	OutputBuffers, ExtraCaptureBuffers int
 	// Timeout bounds every wait on the device (0 = 2 s).
 	Timeout time.Duration
+	// LowLatency (real-time streams) asks the driver to return each
+	// picture as soon as it is decoded (display delay 0) where it has the
+	// V4L2_CID_MPEG_VIDEO_DEC_DISPLAY_DELAY controls.
+	LowLatency bool
 }
 
 // MaxSampleSize bounds one coded sample (and the OUTPUT buffer size the

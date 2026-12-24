@@ -189,6 +189,14 @@ type AccessUnit struct {
 	// H264 is the validated unit with parsed headers (valid during the
 	// Decode call only).
 	H264 *h264.AccessUnit
+	// VP9 holds the frames of a VP9 sample (superframe split) with their
+	// parsed, validated headers. Valid during the Decode call only. Data
+	// is the whole sample.
+	VP9 []VP9Frame
+	// AV1 is the parsed temporal unit (frame headers and tile positions
+	// relative to Data, the whole sample). Valid during the Decode call
+	// only.
+	AV1 *AV1Unit
 }
 
 // Decoder is implemented by backends.
@@ -337,13 +345,14 @@ type candidate struct {
 }
 
 // Capabilities returns the capabilities of every backend whose probe has
-// completed (waiting up to ProbeTimeout for each), filtered by the policy.
+// completed (waiting up to ProbeTimeout for each), filtered by the policy;
+// after FreezeCaps, the media helper's backends report the frozen ones.
 func Capabilities() []Capability {
 	var out []Capability
-	for _, c := range candidates("", false, true) {
+	for _, c := range candidatesFor("", false, true, true) {
 		out = append(out, c.cap)
 	}
-	for _, c := range candidates("", true, true) {
+	for _, c := range candidatesFor("", true, true, true) {
 		out = append(out, c.cap)
 	}
 	return out
@@ -351,24 +360,41 @@ func Capabilities() []Capability {
 
 // candidates lists matching capabilities, hardware first. codec "" = all.
 func candidates(codec string, encode bool, wait bool) []candidate {
+	return candidatesFor(codec, encode, wait, false)
+}
+
+// candidatesFor is candidates; answers: for capability answers (the codec
+// registries, Capabilities), where frozen backends report their frozen
+// capabilities (FreezeCaps) instead of the live probe.
+func candidatesFor(codec string, encode, wait, answers bool) []candidate {
 	regMu.Lock()
 	list := append([]*entry(nil), backends...)
 	regMu.Unlock()
 	pol := effectivePolicy()
 	var out []candidate
 	for _, e := range list {
-		w := time.Duration(0)
-		if wait {
-			w = ProbeTimeout
+		caps, ok := []Capability(nil), false
+		if answers {
+			caps, ok = answerCaps(e)
 		}
-		if !e.probe(w) {
-			continue
-		}
-		regMu.Lock()
-		caps, err := e.caps, e.err
-		regMu.Unlock()
-		if err != nil {
-			continue
+		if !ok {
+			w := time.Duration(0)
+			if wait {
+				w = ProbeTimeout
+				if codec != "" {
+					w = openProbeWait(e.b) // an open: wait for slow first probes (ProbeWaiter)
+				}
+			}
+			if !e.probe(w) {
+				continue
+			}
+			var err error
+			regMu.Lock()
+			caps, err = e.caps, e.err
+			regMu.Unlock()
+			if err != nil {
+				continue
+			}
 		}
 		for _, c := range caps {
 			if c.Encode != encode || (codec != "" && c.Codec != codec) {

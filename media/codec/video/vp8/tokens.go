@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // mbCoeffs holds the dequantised coefficients (natural order) of one

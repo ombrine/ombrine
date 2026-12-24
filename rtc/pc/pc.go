@@ -415,7 +415,9 @@ func (p *PeerConnection) Close() {
 	p.loop.close(func() {
 		if p.tc != nil {
 			p.tc.close()
+			p.mu.Lock() // page-thread readers (SetParameters) read tc under mu
 			p.tc = nil
+			p.mu.Unlock()
 		}
 	}, 5*time.Second)
 	p.env.Budget.Release(rtc.ResPeerConnections, 1)
@@ -613,7 +615,7 @@ func (p *PeerConnection) CreateDataChannel(init datachannel.Init) (*DataChannel,
 		if d.ReadyState() != "closed" {
 			open++
 		}
-		if init.ID != nil && d.id == int(*init.ID) && d.ReadyState() != "closed" {
+		if init.ID != nil && d.ID() == int(*init.ID) && d.ReadyState() != "closed" {
 			p.mu.Unlock()
 			return nil, newErr("OperationError", "RTCDataChannel creation failed: id in use")
 		}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Machine translated (not reviewed by a native speaker). -->
+<resources>
+    <string name="restart">Ombrine neu starten</string>
+    <string name="start_failed">Ombrine konnte nicht starten: %1$s</string>
+    <string name="crash_loop">Ombrine stürzt wiederholt ab (Exit-Status %1$d).</string>
+    <string name="restarted">Ombrine wurde nach einem Absturz neu gestartet</string>
+    <string name="no_app">Keine App kann dies öffnen</string>
+    <string name="saved_download">In Downloads gespeichert: %1$s</string>
+    <string name="channel_web">Website-Benachrichtigungen</string>
+    <string name="channel_web_silent">Lautlose Website-Benachrichtigungen</string>
+    <string name="profile_busy">Ombrine wird noch beendet. Dein Profil wird verwendet, daher ist diese Sitzung temporär und privat: Es wird nichts gespeichert.</string>
+    <string name="retry">Erneut versuchen</string>
+    <string name="continue_temporary">In temporärer Sitzung fortfahren</string>
+</resources>

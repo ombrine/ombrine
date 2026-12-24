@@ -37,6 +37,7 @@ func Install() {
 			}
 		}
 		registerReady()
+		autoFreeze()
 	})
 }
 
@@ -44,7 +45,7 @@ func registerReady() {
 	installMu.Lock()
 	defer installMu.Unlock()
 	for _, codec := range installCodecs {
-		if dec := candidates(codec, false, false); len(dec) > 0 && validatedCodecs[codec] && !installed["dec:"+codec] {
+		if dec := candidatesFor(codec, false, false, true); len(dec) > 0 && validatedCodecs[codec] && !installed["dec:"+codec] {
 			installed["dec:"+codec] = true
 			c := codec
 			video.Register(c, func() video.Decoder {
@@ -54,9 +55,13 @@ func registerReady() {
 				}
 				return d
 			})
-			video.RegisterCaps(c, mergeCaps(dec))
+			if fallbackFor(c) == nil {
+				// With a Go fallback (VP9) the Go decoder's caps, a
+				// superset of the hardware's, stay registered.
+				video.RegisterCaps(c, mergeCaps(dec))
+			}
 		}
-		if enc := candidates(codec, true, false); len(enc) > 0 && !installed["enc:"+codec] {
+		if enc := candidatesFor(codec, true, false, true); len(enc) > 0 && !installed["enc:"+codec] {
 			installed["enc:"+codec] = true
 			c := codec
 			video.RegisterEncoder(c, func() video.Encoder { return NewEncoder(c) })

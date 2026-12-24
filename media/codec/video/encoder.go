@@ -50,6 +50,10 @@ type EncoderConfig struct {
 	MaxNALSize int
 	// Fmtp holds negotiated SDP format parameters (profile-level-id, ...).
 	Fmtp map[string]string
+	// NoPlatform forbids hardware and OS encoders (the per-site hardware
+	// video policy): only pure-Go encoders (VP8) may serve the stream;
+	// otherwise Configure fails with ErrPlatformNotAllowed.
+	NoPlatform bool
 }
 
 // EncodedFrame is one compressed frame.

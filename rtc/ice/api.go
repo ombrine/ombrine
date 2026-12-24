@@ -177,7 +177,10 @@ type PairStats struct {
 	Nominated                     bool
 	BytesSent, BytesReceived      uint64
 	RequestsSent, ResponsesRecv   uint64
-	CurrentRTT                    time.Duration
+	CurrentRTT                    time.Duration // latest unambiguous STUN round trip (valid when RTTMeasured)
+	RTTMeasured                   bool          // a response was timed (CurrentRTT may be 0 on loopback)
+	TotalRTT                      time.Duration // sum of the timed round trips
+	RTTMeasurements               uint64
 	LastPacketSent, LastPacketRcv time.Time
 	Priority                      uint64
 	RequestsReceived              uint64

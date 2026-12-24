@@ -34,7 +34,7 @@ func testCompositor(t *testing.T) string {
 
 func openReal(t *testing.T, w, h int) *Window {
 	t.Helper()
-	win, err := OpenDisplay(testCompositor(t), "browser-go test", w, h)
+	win, err := OpenDisplay(testCompositor(t), "ombrine test", w, h)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -172,10 +172,11 @@ func Open(r Request) ([]*mstream.Track, *Error) {
 	for _, p := range picks {
 		var src mstream.Source
 		var err error
+		var t *mstream.Track
 		if p.kind == mstream.Audio {
 			src, err = OpenMicrophone(p.sel)
 		} else {
-			src, err = OpenCamera(p.sel)
+			src, err = openSharedCamera(p.sel.Device, p.c) // share.go
 		}
 		if err != nil {
 			for _, t := range tracks {
@@ -183,7 +184,12 @@ func Open(r Request) ([]*mstream.Track, *Error) {
 			}
 			return nil, DOMError(err, p.kind)
 		}
-		tracks = append(tracks, mstream.NewTrackFromSelection(src, p.sel, p.c))
+		if p.kind == mstream.Audio {
+			t = mstream.NewTrackFromSelection(src, p.sel, p.c)
+		} else {
+			t = mstream.NewTrack(src) // the view's selection (the shared format)
+		}
+		tracks = append(tracks, t)
 	}
 	return tracks, nil
 }
@@ -488,19 +494,15 @@ func (i *initial) InitialTrack() (mstream.Selection, mstream.Constraints, bool) 
 // mstream.NewTrack get the selected settings and scaling.
 type Sources struct{}
 
-// Camera opens dev at the format selected for c.
+// Camera opens dev at the format selected for c, or shares it when it
+// is already open (share.go).
 func (Sources) Camera(dev platform.DeviceInfo, c mstream.Constraints) (mstream.Source, error) {
 	devs := Devices([]platform.DeviceInfo{dev})
-	sel, oe := mstream.SelectSettings(devs, mstream.Video, c)
-	if oe != nil {
-		return nil, oe
+	if len(devs) != 1 || devs[0].Kind != mstream.Video {
+		return nil, platform.ErrDeviceNotFound
 	}
-	s, err := OpenCamera(sel)
-	if err != nil {
-		return nil, err
-	}
-	s.setInitial(sel, c)
-	return s, nil
+	// an open camera is shared (share.go)
+	return openSharedCamera(devs[0], c)
 }
 
 // Microphone opens dev with the settings selected for c.

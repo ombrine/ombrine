@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
+//go:build linux && !android && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
 
 package v4l2m2m
 
@@ -100,7 +100,7 @@ func (hwBackend) NewDecoder(c hw.Capability, cfg hw.DecoderConfig) (hw.Decoder, 
 	if w == 0 || h == 0 {
 		w, h = cfg.Width, cfg.Height
 	}
-	d, err := openDecoder(adapterDev, p, c.Codec, DecoderOptions{Width: w, Height: h, MaxWidth: maxW, MaxHeight: maxH, MaxPixels: maxPix})
+	d, err := openDecoder(adapterDev, p, c.Codec, DecoderOptions{Width: w, Height: h, MaxWidth: maxW, MaxHeight: maxH, MaxPixels: maxPix, LowLatency: cfg.LowLatency})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", video.ErrUnsupported, err)
 	}

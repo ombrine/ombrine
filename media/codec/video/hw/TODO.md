@@ -45,3 +45,61 @@
   Min/Max); Configure re-chooses the backend when the current one cannot take a new size.
 - `RecoveryRequester` / `SpeedSetter` (SpeedAuto, SpeedFastest) implemented by the wrapper and forwarded.
 - vp8enc is blank-imported by media/all (not hw/all, which waits on the dynamic-linking decision).
+
+## Media helper changes (2026-12-24, mediahelper agent, owner decision: codecs out of process)
+Made in this package for the media helper (`media/codec/video/hw/remote`, `platform/mediahelper`);
+HWCODEC owners please keep them when refactoring:
+- isolate.go: `Replace` (proxies take a real backend's name), `ProbeResults`, `NewEncoderFor`,
+  `DecoderOptions.Backend/Accel` (one backend, no Go fallback: the helper runs this wrapper over the real
+  backends), `FrameAllocator`/`SetFrameAllocator` (helper decodes straight into the shared frame arena;
+  used by NewFrame/NewFrame16), `Charge`, `ProbeWaiter` (opens wait up to ProbeWait for a proxy's first
+  probe; backend.go candidates passes `openProbeWait` when a codec is named).
+- all/all.go: helper processes never call hw.Install from init (`helperRole`); all_linux.go imports
+  platform/mediahelper and calls `mediahelper.Dispatch()` from init (the helper role runs there, after
+  every backend registered).
+- Open: Windows (MF) and macOS (VT) still run in-process; their helpers are phases 3 and 4.
+
+## remote: server read a reused receive buffer (fixed 2026-12-24 by vcgate, coordinator's approval)
+- remote/server.go serve() reads every message into one buffer, and dispatch() queued a reader over it
+  to the session goroutine. Under load the next message (often the browser's batched OpRelease) overwrote
+  a request before the session parsed it: decodes failed with StatusProtocol "decode" (rtc then waited
+  for a key frame: ~1 s receive freezes), and opens or configures could fail the same way. Now
+  `ownReader` copies the payload before queueing (both session branches). The client already copied
+  replies (readLoop) and has no such bug. Test: remote TestServerCopiesQueuedRequest (fails without the
+  fix, deterministic, no -race needed).
+- Open, for the owner: StatusProtocol/StatusInternal map to video.ErrUnsupported, and proxy.NewDecoder
+  and the encoder's Configure log only non-ErrUnsupported failures, so a protocol error at open time is
+  silent. The hw decoder then marks the backend failed for the stream (`d.failed`), and with no Go
+  fallback (H.264, HEVC) the stream never decodes; that is how rtcinterop row 3 got 0 frames. Suggest
+  logging protocol/internal failures, and retrying an open that failed for a transient reason
+  (ErrBackoff, "media helper busy", protocol) instead of marking the backend failed.
+
+## mf: COM from combase.dll, no panics on missing DLLs (2026-12-24, mh-windows, coordinator's approval)
+- mf/com_windows.go loads CoInitializeEx, CoUninitialize, CoCreateInstance and CoTaskMemFree from
+  combase.dll (Windows 8+, supported targets are Windows 10 and later) instead of ole32.dll, which only
+  forwards them. ole32 pulls in user32 and gdi32, which cannot initialise in the sandboxed media helper
+  (no window station access: ERROR_DLL_INIT_FAILED), and the helper then panicked in newWorker.
+- newWorker calls Find on its procs first and returns an error instead of panicking in Call. Every
+  other proc was already checked: startup() Finds the COM and mfplat procs before any Call (so Windows N
+  without the Media Feature Pack gets an error), and d3d_windows.go Finds its two.
+- Verified on the Windows 11 VM: in-process (BROWSER_MEDIA_HELPER=0) and through the helper, JVT 116/135
+  bit-exact (unchanged), PCM exact, encode/decode round trip, mf.test.exe.
+- all/all_windows.go imports platform/mediahelper and calls `mediahelper.Dispatch()` from init, as on
+  Linux (MF does not call back into Go from its own threads, so init dispatch is safe).
+- DXVA through the helper is opt-in (BROWSER_MEDIA_HELPER_DXVA=1: desktop access for D3D11, fewer
+  mitigations) and untested on real GPU hardware (the VM has no video decode engine).
+
+## Media helper: session-stable capability answers (2026-12-24, mediahelper, coordinator's request)
+- The canPlayType start-up race: proxies registered their codecs whenever the helper's probe finished,
+  so a page asking first got "" and a later one "probably". Now `FreezeCaps(snapshot, wait)` (isolate.go)
+  fixes, once per process, what ProbeWaiter backends contribute to the answer paths: the registries
+  (registerReady) and `Capabilities()` use `candidatesFor(..., answers=true)` (backend.go), which reads the
+  frozen capabilities; opens keep `candidates` (live probe). A probe already finished at freeze time wins
+  over the snapshot. Install calls `autoFreeze` (no snapshot, once every helper probe finished), so tools
+  that never call FreezeCaps see at most one change. `capscache.go`: MarshalCaps/ParseCaps (bounded,
+  validated, keyed, fuzzed). cmd/browser calls platform/mediahelper.UseCapsCache with the profile's
+  `hwvideo-caps.json`. Tests: freeze_test.go.
+- Transient open failures (decoder.go, HWCODEC's file): an open error wrapping `ErrTransient` no longer
+  marks the backend failed for the stream; it is retried at the next key frame, `maxTransient` (3) times.
+  remote wraps ErrBackoff, ErrLost, the busy error and StatusProtocol/StatusInternal replies (the latter
+  also logged). This answers vcgate's note above. Tests: transient_test.go, remote TestErrorClasses.

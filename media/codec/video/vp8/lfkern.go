@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // Loop filter kernels (libvpx loopfilter_filters.c), one function per

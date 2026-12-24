@@ -1,9 +1,11 @@
 package h264syntax
 
 // Default scaling lists (Tables 7-3 and 7-4) in raster order: [0] intra,
-// [1] inter. Copied from media/codec/video/h264/tables_gen.go, which
+// [1] inter. Carried over from the tables_gen.go of the former pure-Go
+// H.264 decoder in media/codec/video/h264 (since removed), which
 // transcribed them via the OpenH264 tables (Copyright (c) 2013 Cisco
-// Systems, BSD-2-Clause) and checked them against the specification.
+// Systems, BSD-2-Clause; see THIRD_PARTY_NOTICES.md) and checked them
+// against the specification.
 var defaultScaling4x4Raster = [2][16]uint8{
 	{6, 13, 20, 28, 13, 20, 28, 32, 20, 28, 32, 37, 28, 32, 37, 42},
 	{10, 14, 20, 24, 14, 20, 24, 27, 20, 24, 27, 30, 24, 27, 30, 34},

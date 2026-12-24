@@ -33,30 +33,52 @@ func fallbackFor(codec string) func(video.Options) video.Decoder {
 }
 
 // validatedCodecs are the codecs whose input this package can validate
-// before it reaches OS code. Others (VP9, AV1 until their pre-parsers
-// exist) are decoded by the Go fallback only.
-var validatedCodecs = map[string]bool{media.CodecH264: true, media.CodecHEVC: true}
+// before it reaches OS code (VP9: the Go decoder's header parser). Others
+// (AV1 until its pre-parser exists) are decoded by the Go fallback only.
+var validatedCodecs = map[string]bool{media.CodecH264: true, media.CodecHEVC: true, media.CodecVP9: true, media.CodecAV1: true}
 
 // DecoderOptions are the per-stream settings of NewDecoder.
 type DecoderOptions struct {
 	Options    video.Options
-	LowLatency bool // WebRTC: minimal output delay
+	LowLatency bool // WebRTC: minimal output delay (also set by Options.LowLatency)
+	// Backend and Accel restrict the decoder to one backend (and
+	// acceleration; AccelUnknown = any), with no Go fallback: the media
+	// helper's side of a proxied decoder (isolate.go).
+	Backend string
+	Accel   Accel
 }
 
 // NewDecoder returns a video.Decoder for codec backed by the best
 // backend (chosen at the first key frame) and the Go fallback. It fails
 // only when nothing can possibly decode the codec.
 func NewDecoder(codec string, o DecoderOptions) (video.Decoder, error) {
+	if o.Backend != "" {
+		if !validatedCodecs[codec] || len(restrict(candidates(codec, false, true), o.Backend, o.Accel)) == 0 {
+			return nil, fmt.Errorf("%w: backend %s does not decode %q", video.ErrUnsupported, o.Backend, codec)
+		}
+		d := &decoder{codec: codec, llFixed: o.LowLatency, needKey: true, only: o.Backend, onlyAccel: o.Accel}
+		d.SetOptions(o.Options)
+		return d, nil
+	}
 	if !validatedCodecs[codec] {
 		if fb := fallbackFor(codec); fb != nil {
 			return fb(o.Options), nil
 		}
 		return nil, fmt.Errorf("%w: no decoder for %q", video.ErrUnsupported, codec)
 	}
-	if len(candidates(codec, false, true)) == 0 && fallbackFor(codec) == nil {
-		return nil, fmt.Errorf("%w: no hardware or OS decoder for %q", video.ErrUnsupported, codec)
+	if o.Options.NoPlatform && goDecoded(codec) {
+		return fallbackFor(codec)(o.Options), nil // per-site policy: Go only
 	}
-	d := &decoder{codec: codec, lowLatency: o.LowLatency, needKey: true}
+	if len(candidates(codec, false, true)) == 0 {
+		if fb := fallbackFor(codec); fb != nil && goDecoded(codec) {
+			// No backend (or the policy turned them off): the Go decoder.
+			return fb(o.Options), nil
+		}
+		if fallbackFor(codec) == nil {
+			return nil, fmt.Errorf("%w: no hardware or OS decoder for %q", video.ErrUnsupported, codec)
+		}
+	}
+	d := &decoder{codec: codec, llFixed: o.LowLatency, needKey: true}
 	d.SetOptions(o.Options)
 	return d, nil
 }
@@ -65,18 +87,24 @@ func NewDecoder(codec string, o DecoderOptions) (video.Decoder, error) {
 type decoder struct {
 	codec      string
 	opts       video.Options
-	lowLatency bool
+	lowLatency bool // llFixed or opts.LowLatency
+	llFixed    bool // DecoderOptions.LowLatency
 	container  *media.ColorInfo
 
 	cfg    []byte
 	format h264.Format
 	val    *h264.Validator
 	hevc   *hevcState
+	vp9    *vp9State
+	av1    *av1State
 
-	be       Decoder
-	cand     candidate
-	failed   map[string]bool // backend name + accel that failed for this stream
-	fallback video.Decoder
+	be        Decoder
+	cand      candidate
+	failed    map[string]bool // backend name + accel that failed for this stream
+	transient map[string]int  // transient open failures (ErrTransient) by the same key
+	fallback  video.Decoder
+	only      string // DecoderOptions.Backend
+	onlyAccel Accel
 
 	needKey  bool
 	reorder  []*video.Frame
@@ -89,12 +117,23 @@ type decoder struct {
 
 func (d *decoder) SetOptions(o video.Options) {
 	d.opts = o
+	// Takes effect when the backend opens (at the next key frame after
+	// creation or a backend change).
+	d.lowLatency = d.llFixed || o.LowLatency
 	maxW, maxH, maxPix := o.Limits()
 	// Interlaced streams pass the syntax check; open only picks backends
 	// whose capability says they decode them.
 	lim := h264.Limits{MaxWidth: maxW, MaxHeight: maxH, MaxPixels: maxPix, AllowInterlaced: true}
 	d.val = h264.NewValidator(lim)
 	d.hevc = newHEVCState(maxW, maxH, maxPix)
+	if d.codec == media.CodecVP9 && d.vp9 == nil {
+		// Created once: options set mid-stream must not lose the
+		// reference state the headers depend on.
+		d.vp9 = newVP9State(o)
+	}
+	if d.codec == media.CodecAV1 && d.av1 == nil {
+		d.av1 = newAV1State(o)
+	}
 	if d.cfg != nil {
 		d.Configure(d.cfg, 0, 0)
 	}
@@ -136,6 +175,10 @@ func (d *decoder) Configure(cfg []byte, width, height int) error {
 		}
 	case media.CodecHEVC:
 		return d.hevc.configure(cfg)
+	case media.CodecAV1:
+		if d.av1 != nil {
+			return d.av1.configure(cfg)
+		}
 	}
 	return nil
 }
@@ -212,10 +255,11 @@ func (d *decoder) Decode(s media.Sample) (out []*video.Frame, err error) {
 		}
 		au = AccessUnit{PTS: s.PTS, Dur: s.Duration, Key: key, NewSequence: newSeq, H264: a}
 		d.depth = sps.ReorderDepth()
-		if d.lowLatency && sps.ProfileIdc == h264.ProfileBaseline {
-			// Real-time Baseline streams do not reorder (Chromium's
-			// assumption for WebRTC); others wait for the DPB.
-			d.depth = 0
+		if n := sps.RealTimeReorder(); d.lowLatency && n >= 0 {
+			// Real-time streams that cannot reorder (Baseline,
+			// Constrained Baseline, POC type 2: Chromium's assumption
+			// for WebRTC) are output at once; others wait for the DPB.
+			d.depth = min(n, 16)
 		}
 		if vui := &sps.VUI; sps.VUIPresent && vui.VideoSignalTypePresent {
 			d.color = media.ColorInfo{Matrix: 2, Primaries: 2, Transfer: 2, FullRange: vui.VideoFullRange}
@@ -244,6 +288,40 @@ func (d *decoder) Decode(s media.Sample) (out []*video.Frame, err error) {
 		param = info.params
 		d.depth = info.reorder
 		au = AccessUnit{PTS: s.PTS, Dur: s.Duration, Key: info.irap, NewSequence: newSeq, Data: info.annexB}
+	case media.CodecVP9:
+		a, info, err := d.vp9Sample(s)
+		if err != nil {
+			if errors.Is(err, video.ErrNeedKeyFrame) {
+				d.needKey = true
+			}
+			return nil, err
+		}
+		if len(a.VP9) == 0 {
+			return nil, nil
+		}
+		if d.needKey && !a.Key {
+			return nil, video.ErrNeedKeyFrame
+		}
+		au, newSeq = a, a.Key
+		w, h, profile, level, depth = info.w, info.h, info.profile, -1, info.depth
+		d.depth = 0
+	case media.CodecAV1:
+		a, aw, ah, ap, ad, err := d.av1Sample(s)
+		if err != nil {
+			if errors.Is(err, video.ErrNeedKeyFrame) {
+				d.needKey = true
+			}
+			return nil, err
+		}
+		if len(a.AV1.TU.Frames) == 0 {
+			return nil, nil
+		}
+		if d.needKey && !a.Key {
+			return nil, video.ErrNeedKeyFrame
+		}
+		au, newSeq = a, a.NewSequence
+		w, h, profile, level, depth = aw, ah, ap, -1, ad
+		d.depth = 0
 	default:
 		return nil, video.ErrUnsupported
 	}
@@ -281,6 +359,15 @@ func (d *decoder) Decode(s media.Sample) (out []*video.Frame, err error) {
 	out = append(out, frames...)
 	if err != nil {
 		d.needKey = true
+		if d.only == "" && goDecoded(d.codec) {
+			// A codec the Go decoder also handles: give up on the backend
+			// for this stream (a driver or validation failure mid-stream)
+			// and continue in Go from the next key frame.
+			out = d.finish(out)
+			d.dropBackend(true)
+			d.resetParsers()
+			return out, err
+		}
 		return d.finish(out), err
 	}
 	d.needKey = false
@@ -321,8 +408,11 @@ func (d *decoder) submit(au *AccessUnit, param [][]byte) ([]*video.Frame, error)
 // the Go fallback, if any.
 func (d *decoder) open(cfg DecoderConfig, au *AccessUnit, param [][]byte) ([]*video.Frame, error) {
 	var lastErr error
-	for _, c := range candidates(d.codec, false, true) {
+	for _, c := range restrict(candidates(d.codec, false, true), d.only, d.onlyAccel) {
 		key := c.b.Name() + "/" + c.cap.Accel.String()
+		if d.opts.NoPlatform && c.cap.Accel != AccelGo {
+			continue // the per-site policy forbids hardware/OS codecs
+		}
 		if d.failed[key] || !c.cap.hasProfile(cfg.Profile) || !c.cap.hasBitDepth(cfg.BitDepth) || !c.cap.fits(cfg.Width, cfg.Height) {
 			continue
 		}
@@ -346,13 +436,20 @@ func (d *decoder) open(cfg DecoderConfig, au *AccessUnit, param [][]byte) ([]*vi
 			}
 			d.dropBackend(false)
 		}
+		lastErr = err
+		if errors.Is(err, ErrTransient) && d.transient[key] < maxTransient {
+			if d.transient == nil {
+				d.transient = map[string]int{}
+			}
+			d.transient[key]++ // tried again at the next key frame
+			continue
+		}
 		if d.failed == nil {
 			d.failed = map[string]bool{}
 		}
 		d.failed[key] = true
-		lastErr = err
 	}
-	if fb := fallbackFor(d.codec); fb != nil {
+	if fb := fallbackFor(d.codec); fb != nil && d.only == "" {
 		d.fallback = fb(d.opts)
 		if d.container != nil {
 			if s, ok := d.fallback.(video.ContainerColorSetter); ok {
@@ -363,6 +460,9 @@ func (d *decoder) open(cfg DecoderConfig, au *AccessUnit, param [][]byte) ([]*vi
 			return nil, err
 		}
 		return nil, nil // the caller decodes the sample with the fallback
+	}
+	if lastErr == nil && d.opts.NoPlatform {
+		return nil, fmt.Errorf("%w (%s)", video.ErrPlatformNotAllowed, d.codec)
 	}
 	if lastErr == nil {
 		il := ""
@@ -443,6 +543,22 @@ func (d *decoder) dropBackend(panicked bool) {
 	d.needKey = true
 }
 
+// Implementation implements video.ImplementationReporter: the backend
+// decoding the stream (its name and whether it is hardware), the Go
+// fallback's, or "" before the first key frame.
+func (d *decoder) Implementation() (string, bool) {
+	if d.fallback != nil {
+		if r, ok := d.fallback.(video.ImplementationReporter); ok {
+			return r.Implementation()
+		}
+		return "go", false
+	}
+	if d.be == nil {
+		return "", false
+	}
+	return d.cand.b.Name(), d.cand.cap.Accel == AccelHardware
+}
+
 // Flush implements video.Decoder: held frames are returned and the next
 // sample must be a key frame.
 func (d *decoder) Flush() (out []*video.Frame) {
@@ -459,10 +575,28 @@ func (d *decoder) Flush() (out []*video.Frame) {
 	if d.be != nil {
 		d.be.Reset()
 	}
-	d.val.Reset()
-	d.hevc.reset()
+	d.resetParsers()
 	d.needKey = true
 	return out
+}
+
+// resetParsers drops the validators' stream state (the next sample must
+// be a key frame).
+func (d *decoder) resetParsers() {
+	d.val.Reset()
+	d.hevc.reset()
+	if d.vp9 != nil {
+		d.vp9.reset()
+	}
+	if d.av1 != nil {
+		d.av1.reset()
+	}
+}
+
+// goDecoded reports whether codec has a pure-Go decoder (SetFallback) that
+// takes over when the backend fails mid-stream.
+func goDecoded(codec string) bool {
+	return (codec == media.CodecVP9 || codec == media.CodecAV1) && fallbackFor(codec) != nil
 }
 
 func (d *decoder) Close() {

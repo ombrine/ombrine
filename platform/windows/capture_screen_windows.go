@@ -4,7 +4,8 @@ package windows
 
 // Screen and window capture (ptypes.ScreenCapturer).
 //
-// Monitors are captured with DXGI desktop duplication (D3D11 device on
+// Monitors are captured with Windows.Graphics.Capture where Windows has
+// it (capture_wgc_windows.go), else with DXGI desktop duplication (D3D11 device on
 // the output's adapter, IDXGIOutput1::DuplicateOutput, AcquireNextFrame
 // with a timeout, CopyResource into a CPU-readable staging texture, Map:
 // BGRA). The mouse pointer is not part of a duplicated image: when asked
@@ -14,7 +15,9 @@ package windows
 // (no WDDM driver, too many duplications, a remote session) the capture
 // falls back to GDI (BitBlt of the screen DC). Windows are captured with
 // PrintWindow(PW_RENDERFULLCONTENT), falling back to BitBlt of the window
-// DC; a closed window ends the capture with ErrDeviceLost.
+// DC; a closed window ends the capture with ErrDeviceLost. A monitor path
+// whose first frames stay black while a GDI grab shows the desktop hands
+// over to the next path (capture_blank.go); runMonitor logs each choice.
 //
 // Capture threads run per-monitor DPI aware (thread DPI context), so all
 // sizes are physical pixels whatever the process awareness is.
@@ -26,12 +29,15 @@ package windows
 import (
 	"errors"
 	"image"
+	"log"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 	"unsafe"
 
+	"browser/internal/i18n"
 	"browser/platform/internal/ptypes"
 )
 
@@ -138,6 +144,7 @@ type monitorEntry struct {
 	num    int
 	device string
 	bounds image.Rectangle
+	hmon   uintptr // HMONITOR (Windows.Graphics.Capture)
 }
 
 // listMonitors enumerates the monitors (call on a DPI-aware thread).
@@ -163,7 +170,7 @@ func listMonitors() []monitorEntry {
 		if b.Dx() <= 0 || b.Dy() <= 0 || b.Dx() > ptypes.MaxVideoDimension || b.Dy() > ptypes.MaxVideoDimension {
 			continue
 		}
-		out = append(out, monitorEntry{num: n, device: dev, bounds: b})
+		out = append(out, monitorEntry{num: n, device: dev, bounds: b, hmon: h})
 	}
 	return out
 }
@@ -259,7 +266,7 @@ func (screenCapturer) Sources() ([]ptypes.DisplaySource, error) {
 	withDPIThread(func() {
 		for _, m := range listMonitors() {
 			out = append(out, ptypes.DisplaySource{ID: monitorID(m.num), Kind: ptypes.DisplayMonitor,
-				Title: monitorTitle(m.num), Bounds: m.bounds})
+				Title: i18n.T("platform_capture.screen_n", "Screen {n}", "n", m.num), Bounds: m.bounds})
 		}
 		out = append(out, listWindows()...)
 	})
@@ -915,13 +922,7 @@ func (c *screenCap) run(deliver func(*ptypes.RawFrame)) {
 			c.setPath("printwindow")
 			err = c.runWindow(deliver)
 		default:
-			if !captureForceGDI {
-				err = c.runDXGI(deliver)
-			}
-			if (captureForceGDI || errors.Is(err, errNoDuplication)) && !c.isClosed() {
-				c.setPath("gdi")
-				err = c.runGDIMonitor(deliver)
-			}
+			err = c.runMonitor(deliver)
 		}
 		if err != nil {
 			c.end(err)
@@ -929,8 +930,100 @@ func (c *screenCap) run(deliver func(*ptypes.RawFrame)) {
 	})
 }
 
+// monitorPaths lists the monitor capture methods to try, best first.
+func monitorPaths() []string {
+	switch {
+	case captureForceGDI:
+		return []string{"gdi"}
+	case captureDisableWGC:
+		return []string{"dxgi", "gdi"}
+	}
+	return []string{"wgc", "dxgi", "gdi"}
+}
+
+// fallbackErr reports whether a capture path ended in a way the next
+// path may fix: unavailable, or only black frames.
+func fallbackErr(err error) bool {
+	return errors.Is(err, errNoWGC) || errors.Is(err, errNoDuplication) || errors.Is(err, errBlankCapture)
+}
+
+// runMonitor captures a monitor with Windows.Graphics.Capture, else
+// desktop duplication, else GDI; a path that cannot start, fails, or
+// delivers only black frames while GDI sees content hands over to the
+// next one. Every choice is logged (one line per capture and fallback).
+func (c *screenCap) runMonitor(deliver func(*ptypes.RawFrame)) error {
+	paths := monitorPaths()
+	for i, p := range paths {
+		if c.isClosed() {
+			return nil
+		}
+		c.setPath(p)
+		log.Printf("capture: %s (%s, %dx%d): using %s", monitorTitle(c.mon.num), c.mon.device, c.mon.bounds.Dx(), c.mon.bounds.Dy(), pathName(p))
+		var err error
+		switch p {
+		case "wgc":
+			err = c.runWGC(deliver)
+		case "dxgi":
+			err = c.runDXGI(deliver)
+		default:
+			return c.runGDIMonitor(deliver)
+		}
+		if err == nil || c.isClosed() || !fallbackErr(err) || i == len(paths)-1 {
+			return err
+		}
+		log.Printf("capture: %s: %s stopped (%s); falling back to %s", monitorTitle(c.mon.num), pathName(p),
+			strings.ReplaceAll(err.Error(), "\n", "; "), pathName(paths[i+1]))
+	}
+	return nil
+}
+
+func pathName(p string) string {
+	switch p {
+	case "wgc":
+		return "Windows.Graphics.Capture"
+	case "dxgi":
+		return "DXGI desktop duplication"
+	case "gdi":
+		return "GDI BitBlt"
+	}
+	return p
+}
+
+// passBlank runs the blank-frame probe on one raw frame (no pointer drawn
+// in by us): ok says whether to deliver it; errBlankCapture means the
+// path only shows black while GDI sees the desktop.
+func (c *screenCap) passBlank(p *blankProbe, pix []byte, stride, w, h int) (ok bool, err error) {
+	switch p.observe(time.Now(), blankFrame(pix, stride, w, h)) {
+	case blankDeliver:
+		return true, nil
+	case blankHold:
+		return false, nil
+	}
+	gdiBlank := c.gdiMonitorBlank()
+	if p.settle(gdiBlank) {
+		return false, errBlankCapture
+	}
+	log.Printf("capture: %s: the screen is black (GDI agrees); keeping %s", monitorTitle(c.mon.num), pathName(c.capturePath()))
+	return true, nil
+}
+
+// gdiMonitorBlank grabs the monitor once with GDI: true when that is
+// black too (or GDI fails: then there is nothing better to switch to).
+func (c *screenCap) gdiMonitorBlank() bool {
+	g, err := newGDIGrab(c.mon.bounds.Dx(), c.mon.bounds.Dy())
+	if err != nil {
+		return true
+	}
+	defer g.free()
+	if err := g.grabScreen(c.mon.bounds.Min, false); err != nil {
+		return true
+	}
+	return blankFrame(g.pixels(), g.w*4, g.w, g.h)
+}
+
 // runDXGI captures a monitor through desktop duplication; it returns
-// errNoDuplication when it cannot (the caller falls back to GDI).
+// errNoDuplication when it cannot and errBlankCapture when it delivers
+// only black (the caller falls back to GDI).
 func (c *screenCap) runDXGI(deliver func(*ptypes.RawFrame)) error {
 	d, err := newDXGIDup(c.mon.device)
 	if err != nil {
@@ -944,6 +1037,7 @@ func (c *screenCap) runDXGI(deliver func(*ptypes.RawFrame)) error {
 	f := &ptypes.RawFrame{}
 	started := time.Now()
 	delivered := false
+	var probe blankProbe
 	for !c.isClosed() {
 		if !delivered && time.Since(started) > dxgiFirstFrameTimeout {
 			return errors.Join(errNoDuplication, errors.New("capture: desktop duplication delivered no frame"))
@@ -964,7 +1058,15 @@ func (c *screenCap) runDXGI(deliver func(*ptypes.RawFrame)) error {
 		}
 		d.ptrMoved = false
 		now := time.Now()
+		var blankErr error
 		ok := d.mapFrame(func(pix []byte, stride int) {
+			if probe.probing() {
+				// before the pointer is drawn in: our own pointer is not content
+				if pass, err := c.passBlank(&probe, pix, stride, d.stW, d.stH); err != nil || !pass {
+					blankErr = err
+					return
+				}
+			}
 			if c.cursor && d.ptrVisible {
 				need := d.stW * 4 * d.stH
 				if cap(d.copyBuf) < need {
@@ -982,6 +1084,9 @@ func (c *screenCap) runDXGI(deliver func(*ptypes.RawFrame)) error {
 			f.Planes[0], f.Strides[0] = pix, stride
 			c.emit(deliver, f)
 		})
+		if blankErr != nil {
+			return blankErr
+		}
 		delivered = delivered || ok
 		last = now
 		if !c.wait(now.Add(interval)) {

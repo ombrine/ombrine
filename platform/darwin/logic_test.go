@@ -299,6 +299,50 @@ func TestCursorSelectors(t *testing.T) {
 	if CursorSelectors(ptypes.CursorPointer)[0] != "pointingHandCursor" || CursorSelectors(ptypes.CursorText)[0] != "IBeamCursor" {
 		t.Fatal("cursor mapping")
 	}
+	for c, want := range map[ptypes.Cursor]string{ptypes.CursorGrabbing: "closedHandCursor",
+		ptypes.CursorCopy: "dragCopyCursor", ptypes.CursorAlias: "dragLinkCursor",
+		ptypes.CursorContextMenu: "contextualMenuCursor", ptypes.CursorNoDrop: "operationNotAllowedCursor",
+		ptypes.CursorVerticalText: "IBeamCursorForVerticalLayout"} {
+		if got := CursorSelectors(c)[0]; got != want {
+			t.Errorf("%v: %s, want %s", c, got, want)
+		}
+	}
+	// Every list ends with a public selector, so a cursor never depends on
+	// a private method alone.
+	for c := ptypes.Cursor(0); int(c) < ptypes.NumCursors; c++ {
+		sels := CursorSelectors(c)
+		if last := sels[len(sels)-1]; last[0] == '_' {
+			t.Errorf("%v: only private fallbacks %v", c, sels)
+		}
+	}
+}
+
+// TestCursorSelectorsVerified: every NSCursor selector in the table was
+// sent on macOS 26 (2026-12-24, one process per selector) and returned a
+// cursor. respondsToSelector: does not protect against a method that
+// raises: _moveCursor does, and aborted the browser on cursor: move. Add
+// a selector here only after trying it on a real Mac.
+func TestCursorSelectorsVerified(t *testing.T) {
+	verified := map[string]bool{}
+	for _, s := range []string{"arrowCursor", "pointingHandCursor", "IBeamCursor", "crosshairCursor",
+		"_helpCursor", "operationNotAllowedCursor", "resizeLeftRightCursor", "resizeUpDownCursor",
+		"_windowResizeNorthEastSouthWestCursor", "_windowResizeNorthWestSouthEastCursor",
+		"openHandCursor", "closedHandCursor", "contextualMenuCursor", "IBeamCursorForVerticalLayout",
+		"dragLinkCursor", "dragCopyCursor", "_windowResizeEastCursor", "_windowResizeWestCursor",
+		"_windowResizeNorthCursor", "_windowResizeSouthCursor", "_windowResizeNorthEastCursor",
+		"_windowResizeNorthWestCursor", "_windowResizeSouthEastCursor", "_windowResizeSouthWestCursor",
+		"resizeUpCursor", "resizeDownCursor", "resizeLeftCursor", "resizeRightCursor",
+		"columnResizeCursor", "rowResizeCursor", "zoomInCursor", "zoomOutCursor",
+		"_waitCursor"} { // _waitCursor: not answered on macOS 26 (skipped), harmless on older
+		verified[s] = true
+	}
+	for c := ptypes.Cursor(0); int(c) < ptypes.NumCursors; c++ {
+		for _, s := range CursorSelectors(c) {
+			if !verified[s] {
+				t.Errorf("%v: selector %s not verified on a Mac", c, s)
+			}
+		}
+	}
 }
 
 func TestUTF16(t *testing.T) {

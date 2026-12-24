@@ -35,7 +35,7 @@ var (
 
 func openTest(t *testing.T, w, h int) *Window {
 	t.Helper()
-	win, err := Open("browser-go test ✓", w, h)
+	win, err := Open("ombrine test ✓", w, h)
 	if err != nil {
 		t.Fatal(err)
 	}

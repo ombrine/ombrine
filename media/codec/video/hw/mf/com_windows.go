@@ -23,14 +23,17 @@ func (g guid) String() string {
 }
 
 var (
-	ole32  = syscall.NewLazyDLL("ole32.dll")
-	mfplat = syscall.NewLazyDLL("mfplat.dll")
-	d3d11  = syscall.NewLazyDLL("d3d11.dll")
+	// COM from combase.dll (Windows 8+; ole32.dll forwards these to it):
+	// ole32 pulls in user32 and gdi32, which cannot initialise in the
+	// sandboxed media helper (no window station access).
+	combase = syscall.NewLazyDLL("combase.dll")
+	mfplat  = syscall.NewLazyDLL("mfplat.dll")
+	d3d11   = syscall.NewLazyDLL("d3d11.dll")
 
-	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
-	procCoUninitialize   = ole32.NewProc("CoUninitialize")
-	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
-	procCoTaskMemFree    = ole32.NewProc("CoTaskMemFree")
+	procCoInitializeEx   = combase.NewProc("CoInitializeEx")
+	procCoUninitialize   = combase.NewProc("CoUninitialize")
+	procCoCreateInstance = combase.NewProc("CoCreateInstance")
+	procCoTaskMemFree    = combase.NewProc("CoTaskMemFree")
 
 	procMFStartup             = mfplat.NewProc("MFStartup")
 	procMFTEnumEx             = mfplat.NewProc("MFTEnumEx")
@@ -149,6 +152,12 @@ type worker struct {
 }
 
 func newWorker() (*worker, error) {
+	// A missing DLL or export is an error, never a panic in Call.
+	for _, p := range []*syscall.LazyProc{procCoInitializeEx, procCoUninitialize} {
+		if err := p.Find(); err != nil {
+			return nil, fmt.Errorf("mf: %w", err)
+		}
+	}
 	w := &worker{req: make(chan func()), quit: make(chan struct{})}
 	ready := make(chan error, 1)
 	go func() {

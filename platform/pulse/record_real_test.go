@@ -125,7 +125,7 @@ func TestRealRecordLoopback(t *testing.T) {
 // show up in the monitor capture, relative to when the playback stream
 // says they became audible.
 func clickLatency(t *testing.T, s *RecordStream) {
-	p, err := Open(ptypes.AudioConfig{SampleRate: 48000, Channels: 2, Name: "browser-go click", TargetLatency: 20 * time.Millisecond})
+	p, err := Open(ptypes.AudioConfig{SampleRate: 48000, Channels: 2, Name: "ombrine click", TargetLatency: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func clickLatency(t *testing.T, s *RecordStream) {
 // setDefaultSource changes the server's default source (SET_DEFAULT_SOURCE).
 func setDefaultSource(t *testing.T, name string) {
 	t.Helper()
-	c, err := dial("browser-go test")
+	c, err := dial("ombrine test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestRealRecordSource(t *testing.T) {
 	// The default source becomes a monitor: a microphone stream must not
 	// follow it onto system audio, and a new one must not open.
 	si := func() serverInfo {
-		c, err := dial("browser-go test")
+		c, err := dial("ombrine test")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -682,7 +682,7 @@ func TestOpenFile(t *testing.T) {
 			ask = reflect.DeepEqual(de.val, variant{"b", false})
 		case "handle_token":
 			s, _ := de.val.(variant).val.(string)
-			token = strings.HasPrefix(s, "browsergo")
+			token = strings.HasPrefix(s, "ombrine")
 		}
 	}
 	if !ask || !token {

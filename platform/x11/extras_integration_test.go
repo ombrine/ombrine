@@ -299,15 +299,33 @@ func TestX11WindowIcon(t *testing.T) {
 		}
 		return val
 	}
-	want := 4 * (2 + 16*16 + 2 + 32*32 + 2 + 48*48)
+	// The default icon is the logo at every size of defaultIconSizes
+	// (16 = its dedicated small drawing): width, height, then ARGB.
 	val := read()
-	if len(val) != want || le.Uint32(val) != 16 || le.Uint32(val[4:]) != 16 {
-		t.Fatalf("icon property %d bytes, header %v", len(val), val[:8])
+	off := 0
+	for _, n := range defaultIconSizes {
+		if off+8 > len(val) || le.Uint32(val[off:]) != uint32(n) || le.Uint32(val[off+4:]) != uint32(n) {
+			t.Fatalf("icon property %d bytes: no %d px icon at %d", len(val), n, off)
+		}
+		px := val[off+8:]
+		// transparent corner, opaque Ink disc (#102B40) near the top,
+		// matching the embedded rendering
+		if p := le.Uint32(px); p>>24 != 0 {
+			t.Errorf("%d px: corner %#x", n, p)
+		}
+		if p := le.Uint32(px[4*((n/8)*n+n/2):]); p != 0xff102b40 {
+			t.Errorf("%d px: disc pixel %#x, want 0xff102b40", n, p)
+		}
+		off += 8 + 4*n*n
 	}
-	// Centre pixel of the 16x16 icon is opaque.
-	if p := le.Uint32(val[8+4*(8*16+8):]); p>>24 != 0xff {
-		t.Errorf("centre pixel %#x", p)
+	if off != len(val) {
+		t.Errorf("icon property %d bytes, the %d sizes take %d", len(val), len(defaultIconSizes), off)
 	}
+	if want := encodeNetWMIcon(defaultIcons(1 << 30)); string(val) != string(want) {
+		t.Error("icon property differs from the logo's encoding")
+	}
+	// SetIcon (any image) writes 16, 32 and 48 px.
+	want := 4 * (2 + 16*16 + 2 + 32*32 + 2 + 48*48)
 	img := image.NewRGBA(image.Rect(0, 0, 100, 60))
 	for i := range img.Pix {
 		img.Pix[i] = 0xff

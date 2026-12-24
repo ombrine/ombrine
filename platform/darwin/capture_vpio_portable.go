@@ -621,10 +621,11 @@ func rtPtr(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(
 type vpioRT struct {
 	ch     int // unit channels
 	cap    *rtCapture
-	out    atomic.Pointer[voiceOut]
-	inList *audioBufferList1 // preallocated (C memory on macOS)
-	inAddr uintptr           // inList's address
-	inData []float32         // preallocated input samples, vpioMaxFrames*ch
+	outs   [maxVoiceOutputs]atomic.Pointer[voiceOut] // open voice outputs (nil: free slot), mixed
+	mix    []float32                                 // render scratch for the second and later outputs
+	inList *audioBufferList1                         // preallocated (C memory on macOS)
+	inAddr uintptr                                   // inList's address
+	inData []float32                                 // preallocated input samples, vpioMaxFrames*ch
 	// renderInput pulls the microphone signal (AudioUnitRender on bus 1).
 	renderInput func(flags, ts, frames, list uintptr) int32
 
@@ -669,19 +670,27 @@ func (r *vpioRT) input(flags, ts uintptr, frames uint32) int32 {
 	return 0
 }
 
+// maxVoiceOutputs bounds the voice outputs of one capture: while a call
+// runs, every output stream of the process plays through them (page
+// media, Web Audio, call audio), so they all are in the echo reference.
+const maxVoiceOutputs = 64
+
 // render is the body of the unit's render callback (bus 0): the voice
-// output's queued frames, silence on underrun or without one.
+// outputs' queued frames mixed, silence on underrun or without any.
 func (r *vpioRT) render(flags uintptr, list uintptr) int32 {
 	r.renders.Add(1)
-	renderSilenceOr(flags, list, r.out.Load())
+	renderSilenceOr(flags, list, r.outs[:], r.mix)
 	return 0
 }
 
-// renderSilenceOr fills the render list from o's queue (first buffer;
-// any other buffer gets silence) or with silence when o is nil, and
-// flags silent output. It reports whether audio was played. The list
-// comes from the OS: the buffer count and sizes are bounded.
-func renderSilenceOr(flags, list uintptr, o *voiceOut) bool {
+// renderSilenceOr fills the render list (first buffer; any other buffer
+// gets silence) with the sum of the open outputs' queues, clipped to
+// [-1, 1], or with silence when none plays, and flags silent output. The
+// first output renders in place; the others go through mix (only its
+// length is mixed: no allocation here). It reports whether audio was
+// played. The list comes from the OS: the buffer count and sizes are
+// bounded.
+func renderSilenceOr(flags, list uintptr, outs []atomic.Pointer[voiceOut], mix []float32) bool {
 	if list == 0 {
 		return false
 	}
@@ -698,8 +707,8 @@ func renderSilenceOr(flags, list uintptr, o *voiceOut) bool {
 			continue
 		}
 		out := unsafe.Slice((*float32)(rtPtr(b.Data)), min(b.DataByteSize, maxRenderBytes)/4)
-		if i == 0 && o != nil {
-			played = o.pb.render(out, time.Now().UnixNano())
+		if i == 0 {
+			played = mixVoices(out, outs, mix, time.Now().UnixNano())
 		} else {
 			clear(out)
 		}
@@ -708,6 +717,40 @@ func renderSilenceOr(flags, list uintptr, o *voiceOut) bool {
 		*(*uint32)(rtPtr(flags)) |= kAudioUnitRenderActionOutputIsSilence
 	}
 	return played > 0
+}
+
+// mixVoices (real time) fills out with the sum of the outputs' queued
+// frames and returns the most frames any of them supplied.
+func mixVoices(out []float32, outs []atomic.Pointer[voiceOut], mix []float32, now int64) int {
+	played, rendered := 0, 0
+	for i := range outs {
+		o := outs[i].Load()
+		if o == nil {
+			continue
+		}
+		if rendered == 0 {
+			played = o.pb.render(out, now) // silence after its frames
+			rendered = 1
+			continue
+		}
+		k := min(len(out), len(mix))
+		n := o.pb.render(mix[:k], now)
+		for j, v := range mix[:n] {
+			out[j] += v
+		}
+		played = max(played, n)
+		rendered++
+	}
+	if rendered == 0 {
+		clear(out)
+		return 0
+	}
+	if rendered > 1 {
+		for j, v := range out[:played] {
+			out[j] = min(max(v, -1), 1)
+		}
+	}
+	return played
 }
 
 // maxRenderBytes bounds one render buffer (8 channels of vpioMaxFrames).

@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"syscall"
 	"unsafe"
+
+	"browser/internal/brand"
 )
 
 // memfd_create flags and fcntl sealing constants (not in package syscall).
@@ -61,7 +63,7 @@ func Create(size int, requireSeal bool) (int, error) {
 	}
 	fd := -1
 	if nr := memfdSyscall(); nr != 0 {
-		name := []byte("browser-go-shm\x00")
+		name := []byte(brand.ID + "-shm\x00")
 		r, _, e := syscall.Syscall(nr, uintptr(unsafe.Pointer(&name[0])), mfdCloexec|mfdAllowSealing, 0)
 		runtime.KeepAlive(name)
 		if e == 0 {

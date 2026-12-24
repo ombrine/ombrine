@@ -2,6 +2,7 @@ package rtc
 
 import (
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -129,7 +130,7 @@ func TestBuffer(t *testing.T) {
 
 func TestPrefs(t *testing.T) {
 	d := DefaultPrefs()
-	if d.Enabled || d.AllowInsecureContexts || d.DirectUDPWithProxy || d.IPHandling != IPHandlingDefault {
+	if !d.Enabled || d.EnabledChosen || d.AllowInsecureContexts || d.DirectUDPWithProxy || d.IPHandling != IPHandlingDefault {
 		t.Fatalf("defaults %+v", d)
 	}
 	if p := ParsePrefs(nil); p != d {
@@ -142,9 +143,31 @@ func TestPrefs(t *testing.T) {
 	if !p.Enabled || p.IPHandling != IPHandlingDefault {
 		t.Fatalf("parsed %+v", p)
 	}
-	q := Prefs{Enabled: true, IPHandling: IPHandlingDisableNonProxiedUDP}
-	if ParsePrefs(q.Marshal()) != q {
-		t.Fatal("round trip")
+	for _, q := range []Prefs{
+		{Enabled: true, EnabledChosen: true, IPHandling: IPHandlingDisableNonProxiedUDP},
+		{Enabled: false, EnabledChosen: true, IPHandling: IPHandlingDefault, AllowInsecureContexts: true},
+		{Enabled: true, IPHandling: IPHandlingPublicInterfaceOnly},
+	} {
+		if got := ParsePrefs(q.Marshal()); got != q {
+			t.Fatalf("round trip %+v: %+v", q, got)
+		}
+	}
+	// a profile that never touched the switch follows the default
+	if b := (Prefs{IPHandling: IPHandlingPublicInterfaceOnly}).Marshal(); strings.Contains(string(b), "enabled") {
+		t.Fatalf("switch stored without a choice: %s", b)
+	}
+	// profiles written while WebRTC was off by default
+	for raw, want := range map[string]bool{
+		`{"enabled":false}`:                                             false, // only the switch could have changed
+		`{"enabled":false,"ipHandling":"default"}`:                      false,
+		`{"enabled":false,"allowInsecureContexts":true}`:                true, // another setting was saved
+		`{"enabled":false,"ipHandling":"disable_non_proxied_udp"}`:      true,
+		`{"enabled":true}`:                                              true,
+		`{"enabled":false,"enabledSet":true,"directUDPWithProxy":true}`: false,
+	} {
+		if got := ParsePrefs([]byte(raw)); got.Enabled != want {
+			t.Errorf("%s: enabled %v, want %v", raw, got.Enabled, want)
+		}
 	}
 	cases := []struct {
 		p             Prefs

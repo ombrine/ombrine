@@ -46,3 +46,26 @@ Open (RX):
 - Such a capture reports `Processing()` EchoCancelled/NoiseSuppressed/GainControlled = true:
   pass them to audioproc (`Config.OS`) so it does not process twice. `AddRenderReference` audio
   played through other streams (media elements) is still not cancelled by VPIO.
+
+## LEAD-PC wiring (2026-12-23)
+- DONE: engine/rtcaudio.go creates the process engine (platform adapters: OpenInput over
+  platform.OpenAudioInput, OpenOutput via VoiceOutputter.OpenVoiceOutput when a VPIO capture is
+  open, else platform.OpenAudio; NewProcessor = audioproc.New). `ProcessorConfig.OS` carries the
+  input's OS processing (optional `OSProcessor` Input extension; the engine maps
+  `Processing()`), so audioproc skips what the OS does.
+- DONE: remote call audio stays on media elements (coordinator decision). Every page output stream
+  (engine webHost.OpenAudio) feeds `AddRenderReference` while a processing microphone is open
+  (`WantsReference`); with no playout the reference owner microphone's capture loop hands 10 ms of
+  reference to every processor per captured frame (`feedReference`), the render loop does it
+  otherwise. Test: TestReferenceWithoutPlayout.
+- DONE (macOS, unverified on hardware): page output streams move to the VPIO voice output while a
+  Voice capture implementing VoiceOutputter is open and back to a normal output when it ends
+  (engine callStream; TestCallStreamFollowsVoiceOutput with a fake). 2026-12-24: every page
+  stream moves at once (not on its next write) and the voice outputs are mixed, so nothing plays
+  on a normal output during a call; checked on the macOS VM (rtc/TODO.md). The engine's own
+  playout output (openCallOutput) is opened on a voice output when a capture is open but is not
+  moved when one opens later (no playout is used today: remote audio plays through media
+  elements).
+- Open: the processed fake-microphone tone arrives about 15 dB lower (NS/AGC on a stationary
+  tone: rms 0.18 -> 0.03 in the loopback page); check AGC's target level against Chromium with a
+  speech file.

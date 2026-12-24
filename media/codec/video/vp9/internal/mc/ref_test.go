@@ -1,3 +1,5 @@
+// Test-only; derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package mc
 
 // A literal transcription of libvpx's C convolution code

@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package mc
 
 // kernels holds the VP9 sub-pixel interpolation filters indexed by

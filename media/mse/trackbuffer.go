@@ -48,6 +48,14 @@ type TrackBuffer struct {
 	bytes  int
 	maxDur time.Duration // largest frame duration seen (gap tolerance)
 
+	// Ranges cache: the media element asks for buffered on every frame it
+	// paints (controls, MediaElementState), and computing it sorts every
+	// frame held (thousands for a minute of YouTube video).
+	gen       uint64 // bumped by every change of frames
+	rngGen    uint64 // gen the cache was computed at (+1: 0 = none)
+	rngMaxDur time.Duration
+	rng       media.Ranges
+
 	// coded frame processing state (event loop only)
 	lastDTS, lastDur, highestEnd time.Duration
 	lastDTSSet, highestEndSet    bool
@@ -110,6 +118,15 @@ func (tb *TrackBuffer) rangesLocked() media.Ranges {
 	if len(tb.frames) == 0 {
 		return nil
 	}
+	if tb.rngGen == tb.gen+1 && tb.rngMaxDur == tb.maxDur {
+		return append(media.Ranges(nil), tb.rng...)
+	}
+	r := tb.computeRangesLocked()
+	tb.rng, tb.rngGen, tb.rngMaxDur = r, tb.gen+1, tb.maxDur
+	return append(media.Ranges(nil), r...)
+}
+
+func (tb *TrackBuffer) computeRangesLocked() media.Ranges {
 	// frames sorted by PTS
 	type iv struct{ s, e time.Duration }
 	ivs := make([]iv, len(tb.frames))
@@ -169,6 +186,7 @@ func (tb *TrackBuffer) resetProcessing() {
 
 // insertLocked adds a frame keeping decode order.
 func (tb *TrackBuffer) insertLocked(f codedFrame) {
+	tb.gen++
 	n := len(tb.frames)
 	if n == 0 || tb.frames[n-1].DTS <= f.DTS {
 		tb.frames = append(tb.frames, f)
@@ -271,6 +289,7 @@ func (tb *TrackBuffer) removeSpanLocked(i0, i1 int, drop func(f *codedFrame) boo
 		fs[k] = codedFrame{} // drop references
 	}
 	tb.frames = out
+	tb.gen++
 	// (the bounds stay conservative: removal never needs them narrower)
 	return true
 }
@@ -406,6 +425,7 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 			tb.frames[k] = codedFrame{}
 		}
 		tb.frames = tb.frames[:n]
+		tb.gen++
 	}
 	// back: drop trailing GOPs that start after cur+keepAhead
 	for tb.bytes > before-need && len(tb.frames) > 0 {
@@ -421,6 +441,7 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 			tb.frames[k] = codedFrame{}
 		}
 		tb.frames = tb.frames[:j]
+		tb.gen++
 		// later appends continue from scratch
 		tb.lastDTSSet, tb.highestEndSet, tb.needRAP = false, false, true
 	}
@@ -579,8 +600,11 @@ func (r *Reader) Next() (media.Sample, *media.Track, ReadStatus) {
 	}
 	f := &fs[i]
 	// a gap in presentation time: wait for it to be filled (unless the
-	// stream ended, then playback stops at the gap's start)
-	if f.PTS > r.lastEnd+tb.tolerance() {
+	// stream ended, then playback stops at the gap's start). With
+	// B-frames the next frame in decode order is often presented several
+	// frames later (H.264 I0 P4 B2 B1 B3): only a jump in decode time
+	// too is a gap (Chromium detects discontinuities on DTS).
+	if tol := tb.tolerance(); f.PTS > r.lastEnd+tol && f.DTS > r.lastDTS+tol {
 		if tb.eos {
 			return media.Sample{}, nil, ReadEOF
 		}
@@ -612,12 +636,15 @@ func (tb *TrackBuffer) maxEndLocked() time.Duration {
 // cover presentation time up to t without a gap larger than tolerance.
 func (tb *TrackBuffer) contiguousLocked(idx int, t time.Duration) bool {
 	end := tb.frames[idx].end()
+	dts := tb.frames[idx].DTS
 	tol := tb.tolerance()
 	for i := idx + 1; i < len(tb.frames) && satAdd(end, tol) <= t; i++ {
 		f := &tb.frames[i]
-		if f.PTS > satAdd(end, tol) {
+		// (reordered frames jump ahead in PTS, not in DTS: see Next)
+		if f.PTS > satAdd(end, tol) && f.DTS > satAdd(dts, tol) {
 			return false
 		}
+		dts = f.DTS
 		if e := f.end(); e > end {
 			end = e
 		}

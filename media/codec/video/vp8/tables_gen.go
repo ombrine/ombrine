@@ -1,4 +1,5 @@
 // Code generated from the RFC 6386 / libvpx constant tables; DO NOT EDIT.
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 
 package vp8
 

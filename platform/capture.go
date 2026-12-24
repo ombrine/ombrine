@@ -74,7 +74,18 @@ func BestVideoFormat(formats []VideoFormat, want VideoFormat) (VideoFormat, bool
 var (
 	captureMu      sync.Mutex
 	captureBackend CaptureBackend // nil: native
+	captureGen     uint64         // bumped by every SetCaptureBackend
 )
+
+// CaptureBackendGeneration identifies the current capture backend: it
+// changes with every SetCaptureBackend (and its restore), so that state
+// kept for open devices (capturesrc's shared cameras) is not reused
+// across backends.
+func CaptureBackendGeneration() uint64 {
+	captureMu.Lock()
+	defer captureMu.Unlock()
+	return captureGen
+}
 
 func currentCapture() CaptureBackend {
 	captureMu.Lock()
@@ -93,10 +104,12 @@ func SetCaptureBackend(b CaptureBackend) (restore func()) {
 	captureMu.Lock()
 	prev := captureBackend
 	captureBackend = b
+	captureGen++
 	captureMu.Unlock()
 	return func() {
 		captureMu.Lock()
 		captureBackend = prev
+		captureGen++
 		captureMu.Unlock()
 	}
 }

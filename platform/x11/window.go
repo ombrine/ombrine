@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"browser/internal/brand"
 	"browser/platform/internal/compose"
 	"browser/platform/internal/ptypes"
 )
@@ -34,13 +35,19 @@ type Window struct {
 	xkbEvents    bool
 	xkbEventBase byte
 
-	mu      sync.Mutex
-	w, h    int
-	title   string
+	mu     sync.Mutex
+	w, h   int
+	title  string
+	closed bool
+
+	// Cursors (xcursor.go), guarded by curMu: the current shape, the
+	// cursors made so far for the current theme settings, the core
+	// cursor font for the glyph fallback.
+	curMu   sync.Mutex
 	cursor  ptypes.Cursor
 	cursors [ptypes.NumCursors]uint32
 	curFont uint32
-	closed  bool
+	xc      xcurState
 
 	presentMu sync.Mutex
 	buf       []byte
@@ -58,17 +65,22 @@ type Window struct {
 	lastTime     atomic.Uint32
 
 	clip clipState
+	dnd  dndState // XDND drops (xdnd.go), event goroutine
 
 	compose *compose.State // event goroutine only
 
 	// HiDPI scale (guarded by mu).
 	scale float64
 
+	scr screenState // screen geometry cache (screen.go)
+
 	// Fullscreen state (guarded by fsMu).
 	fsMu       sync.Mutex
 	fullscreen bool
 	fsFallback bool            // fullscreen applied by ConfigureWindow (no WM)
 	fsSaved    image.Rectangle // geometry restored when leaving fallback fullscreen
+
+	pl plState // window placement (placement.go)
 }
 
 type atomSet struct {
@@ -76,13 +88,15 @@ type atomSet struct {
 	netWMPid, netWMWindowType, netWMWindowTypeNormal, wmHints,
 	clipboard, targets, text, incr, timestamp, clipProp uint32
 	resourceManager, netWMIcon, netWMState, netWMStateFullscreen, netSupportingWMCheck uint32
+	netWMStateMaxVert, netWMStateMaxHorz, netWMStateHidden                             uint32
 }
 
 var atomNames = []string{"WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_PING", "_NET_WM_NAME",
 	"_NET_WM_ICON_NAME", "UTF8_STRING", "_NET_WM_PID", "_NET_WM_WINDOW_TYPE",
 	"_NET_WM_WINDOW_TYPE_NORMAL", "WM_HINTS", "CLIPBOARD", "TARGETS", "TEXT", "INCR", "TIMESTAMP",
 	"_BROWSER_GO_SELECTION", "RESOURCE_MANAGER", "_NET_WM_ICON", "_NET_WM_STATE",
-	"_NET_WM_STATE_FULLSCREEN", "_NET_SUPPORTING_WM_CHECK"}
+	"_NET_WM_STATE_FULLSCREEN", "_NET_SUPPORTING_WM_CHECK",
+	"_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_HIDDEN"}
 
 // useXKBAutoRepeat enables XKB detectable auto-repeat (tests turn it off
 // to exercise the Release+Press folding fallback).
@@ -90,11 +104,22 @@ var useXKBAutoRepeat = true
 
 // Open creates a window on $DISPLAY.
 func Open(title string, w, h int) (*Window, error) {
-	return OpenDisplay("", title, w, h)
+	return OpenDisplayWith("", title, w, h, ptypes.OpenOptions{})
+}
+
+// OpenWith creates a window on $DISPLAY at a saved placement
+// (placement.go).
+func OpenWith(title string, w, h int, o ptypes.OpenOptions) (*Window, error) {
+	return OpenDisplayWith("", title, w, h, o)
 }
 
 // OpenDisplay creates a window on the named display ("" for $DISPLAY).
 func OpenDisplay(display, title string, w, h int) (*Window, error) {
+	return OpenDisplayWith(display, title, w, h, ptypes.OpenOptions{})
+}
+
+// OpenDisplayWith is OpenDisplay at a saved placement (placement.go).
+func OpenDisplayWith(display, title string, w, h int, o ptypes.OpenOptions) (*Window, error) {
 	if w <= 0 || h <= 0 || w > 32767 || h > 32767 {
 		return nil, fmt.Errorf("x11: bad window size %dx%d", w, h)
 	}
@@ -102,7 +127,7 @@ func OpenDisplay(display, title string, w, h int) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	win, err := newWindow(c, title, w, h)
+	win, err := newWindow(c, title, w, h, o)
 	if err != nil {
 		c.close()
 		return nil, err
@@ -142,7 +167,7 @@ func chooseVisual(s *Setup, sc *Screen) (depth byte, v VisualType, isRoot bool, 
 	return 0, VisualType{}, false, errors.New("x11: no TrueColor visual available")
 }
 
-func newWindow(c *conn, title string, w, h int) (*Window, error) {
+func newWindow(c *conn, title string, w, h int, o ptypes.OpenOptions) (*Window, error) {
 	c.enableBigRequests()
 	win := &Window{c: c, w: w, h: h, title: title,
 		events: make(chan ptypes.Event, 256), closing: make(chan struct{}), done: make(chan struct{})}
@@ -168,7 +193,8 @@ func newWindow(c *conn, title string, w, h int) (*Window, error) {
 	for i, p := range []*uint32{&a.wmProtocols, &a.wmDeleteWindow, &a.netWMPing, &a.netWMName,
 		&a.netWMIconName, &a.utf8String, &a.netWMPid, &a.netWMWindowType, &a.netWMWindowTypeNormal,
 		&a.wmHints, &a.clipboard, &a.targets, &a.text, &a.incr, &a.timestamp, &a.clipProp,
-		&a.resourceManager, &a.netWMIcon, &a.netWMState, &a.netWMStateFullscreen, &a.netSupportingWMCheck} {
+		&a.resourceManager, &a.netWMIcon, &a.netWMState, &a.netWMStateFullscreen, &a.netSupportingWMCheck,
+		&a.netWMStateMaxVert, &a.netWMStateMaxHorz, &a.netWMStateHidden} {
 		*p = atoms[i]
 	}
 
@@ -191,6 +217,13 @@ func newWindow(c *conn, title string, w, h int) (*Window, error) {
 		maskEnterWindow | maskLeaveWindow | maskPointerMotion | maskExposure |
 		maskStructureNotify | maskFocusChange | maskPropertyChange
 	root := c.screen.Root
+	px, py := 0, 0
+	if o.HasPos { // placement.go: a saved position, fitted to a monitor
+		f := fitOpen(o, w, h, win.fitMonitors())
+		px, py, w, h = f.Min.X, f.Min.Y, f.Dx(), f.Dy()
+		win.w, win.h = w, h
+	}
+	win.pl.normal, win.pl.posOK = image.Rect(px, py, px+w, py+h), o.HasPos
 	var mask uint32
 	var vals []uint32
 	visual := uint32(0) // CopyFromParent
@@ -213,7 +246,7 @@ func newWindow(c *conn, title string, w, h int) (*Window, error) {
 		vals = []uint32{1 /* NorthWest */, evmask}
 	}
 	r := newReq(opCreateWindow, wdepth, 28+4*len(vals)).
-		u32(win.id).u32(root).i16(0).i16(0).u16(uint16(w)).u16(uint16(h)).
+		u32(win.id).u32(root).i16(int16(px)).i16(int16(py)).u16(uint16(w)).u16(uint16(h)).
 		u16(0). /* border */ u16(1). /* InputOutput */ u32(visual).u32(mask)
 	for _, v := range vals {
 		r.u32(v)
@@ -230,22 +263,21 @@ func newWindow(c *conn, title string, w, h int) (*Window, error) {
 	}
 
 	win.setTitleProps(title)
-	c.changeProperty(propModeReplace, win.id, atomWMClass, atomString, 8, []byte("browser-go\x00Browser-go\x00"))
+	c.changeProperty(propModeReplace, win.id, atomWMClass, atomString, 8, []byte(brand.ID+"\x00"+brand.AppID+"\x00"))
 	c.changeProperty(propModeReplace, win.id, a.wmProtocols, atomAtom, 32, u32list(a.wmDeleteWindow, a.netWMPing))
 	c.changeProperty(propModeReplace, win.id, a.netWMPid, atomCardinal, 32, u32list(uint32(os.Getpid())))
 	if host, err := os.Hostname(); err == nil && len(host) < 256 {
 		c.changeProperty(propModeReplace, win.id, atomWMClientMachine, atomString, 8, []byte(host))
 	}
 	c.changeProperty(propModeReplace, win.id, a.netWMWindowType, atomAtom, 32, u32list(a.netWMWindowTypeNormal))
-	// WM_NORMAL_HINTS: PSize | PMinSize.
-	hints := make([]uint32, 18)
-	hints[0] = 1<<3 | 1<<4
-	hints[3], hints[4] = uint32(w), uint32(h)
-	hints[5], hints[6] = 32, 32
+	// WM_NORMAL_HINTS: PSize | PMinSize (and the position: placement.go).
+	hints := normalHints(px, py, w, h, o.HasPos)
 	c.changeProperty(propModeReplace, win.id, atomWMNormHints, atomWMSizeHints, 32, u32list(hints...))
+	win.setOpenState(o) // placement.go: maximized
 	// WM_HINTS: InputHint | StateHint, input=True, NormalState.
 	c.changeProperty(propModeReplace, win.id, a.wmHints, a.wmHints, 32, u32list(1|2, 1, 1, 0, 0, 0, 0, 0, 0))
 
+	win.initXDND()
 	if err := c.sendVoid(newReq(opMapWindow, 0, 4).u32(win.id)); err != nil {
 		return nil, err
 	}
@@ -424,7 +456,9 @@ func (w *Window) Bell() {
 
 // --- cursors ---
 
-// Glyph indices in the standard "cursor" font.
+// Glyph indices in the standard "cursor" font: the fallback when the
+// cursor theme has no image for a shape or the server lacks RENDER
+// (themed cursors: xcursor.go).
 var cursorGlyphs = [ptypes.NumCursors]int{
 	ptypes.CursorDefault:    68,  // left_ptr
 	ptypes.CursorPointer:    60,  // hand2
@@ -441,13 +475,40 @@ var cursorGlyphs = [ptypes.NumCursors]int{
 	ptypes.CursorNWSEResize: 134, // top_left_corner
 	ptypes.CursorGrab:       58,  // hand1
 	ptypes.CursorNone:       -1,  // blank
+	// The font has no copy, alias, zoom or context-menu shapes: the arrow.
+	ptypes.CursorContextMenu:  68,  // left_ptr
+	ptypes.CursorCell:         90,  // plus
+	ptypes.CursorVerticalText: 152, // xterm
+	ptypes.CursorAlias:        68,  // left_ptr
+	ptypes.CursorCopy:         68,  // left_ptr
+	ptypes.CursorNoDrop:       0,   // X_cursor
+	ptypes.CursorGrabbing:     58,  // hand1
+	ptypes.CursorEResize:      96,  // right_side
+	ptypes.CursorNResize:      138, // top_side
+	ptypes.CursorNEResize:     136, // top_right_corner
+	ptypes.CursorNWResize:     134, // top_left_corner
+	ptypes.CursorSResize:      16,  // bottom_side
+	ptypes.CursorSEResize:     14,  // bottom_right_corner
+	ptypes.CursorSWResize:     12,  // bottom_left_corner
+	ptypes.CursorWResize:      70,  // left_side
+	ptypes.CursorColResize:    108, // sb_h_double_arrow
+	ptypes.CursorRowResize:    116, // sb_v_double_arrow
+	ptypes.CursorAllScroll:    52,  // fleur
+	ptypes.CursorZoomIn:       90,  // plus
+	ptypes.CursorZoomOut:      68,  // left_ptr
 }
 
 func (w *Window) cursorID(cur ptypes.Cursor) (uint32, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.curMu.Lock()
+	defer w.curMu.Unlock()
 	if id := w.cursors[cur]; id != 0 {
 		return id, nil
+	}
+	if cur != ptypes.CursorNone {
+		if id, ok := w.themedCursor(cur); ok {
+			w.cursors[cur] = id
+			return id, nil
+		}
 	}
 	c := w.c
 	id, err := c.newID()
@@ -499,9 +560,9 @@ func (w *Window) SetCursor(cur ptypes.Cursor) {
 	if cur < 0 || int(cur) >= ptypes.NumCursors {
 		cur = ptypes.CursorDefault
 	}
-	w.mu.Lock()
+	w.curMu.Lock()
 	same := w.cursor == cur && w.cursors[cur] != 0
-	w.mu.Unlock()
+	w.curMu.Unlock()
 	if same {
 		return
 	}
@@ -510,9 +571,9 @@ func (w *Window) SetCursor(cur ptypes.Cursor) {
 		w.c.logf("x11: cursor: %v", err)
 		return
 	}
-	w.mu.Lock()
+	w.curMu.Lock()
 	w.cursor = cur
-	w.mu.Unlock()
+	w.curMu.Unlock()
 	w.c.sendVoid(newReq(opChangeWindowAttributes, 0, 12).u32(w.id).u32(cwCursor).u32(id))
 }
 
@@ -700,6 +761,7 @@ func (w *Window) handle(ev [32]byte) {
 			return
 		}
 		nw, nh := int(le.Uint16(ev[20:])), int(le.Uint16(ev[22:]))
+		w.noteConfigure(i16at(ev[16:]), i16at(ev[18:]), nw, nh, ev[0]&0x80 != 0) // placement.go
 		w.mu.Lock()
 		changed := nw != w.w || nh != w.h
 		w.w, w.h = nw, nh
@@ -707,7 +769,11 @@ func (w *Window) handle(ev [32]byte) {
 		if changed && nw > 0 && nh > 0 {
 			w.emit(ptypes.ResizeEvent{W: nw, H: nh})
 		}
+		w.emit(ptypes.ScreenEvent{}) // moved (synthetic notify from the WM) or resized: screen.go
 	case evClientMessage:
+		if w.handleXdnd(ev) {
+			return
+		}
 		if le.Uint32(ev[4:]) != w.id || ev[1] != 32 || le.Uint32(ev[8:]) != w.atoms.wmProtocols {
 			return
 		}
@@ -740,8 +806,11 @@ func (w *Window) handle(ev [32]byte) {
 			}
 		case win == w.c.screen.Root:
 			if atom != 0 && atom == w.atoms.resourceManager {
-				w.updateScale()
+				res := w.readResources()
+				w.updateScale(res)
+				w.updateCursorTheme(res)
 			}
+			w.noteRootProperty(atom) // screen.go: _NET_WORKAREA
 		default:
 			w.handleIncrProperty(ev)
 		}

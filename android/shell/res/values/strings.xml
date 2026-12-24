@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- User-visible strings of the Java shell (Str.java looks them up by
+     name; the Go browser translates its own UI). -->
+<resources>
+    <string name="restart">Restart Ombrine</string>
+    <string name="start_failed">Ombrine could not start: %1$s</string>
+    <string name="crash_loop">Ombrine keeps crashing (exit status %1$d).</string>
+    <string name="restarted">Ombrine restarted after a crash</string>
+    <string name="no_app">No app can open this</string>
+    <string name="saved_download">Saved to Downloads: %1$s</string>
+    <string name="channel_web">Site notifications</string>
+    <string name="channel_web_silent">Silent site notifications</string>
+    <string name="profile_busy">Ombrine is still closing. Your profile is in use, so this session is temporary and private: nothing will be saved.</string>
+    <string name="retry">Retry</string>
+    <string name="continue_temporary">Continue in a temporary session</string>
+</resources>

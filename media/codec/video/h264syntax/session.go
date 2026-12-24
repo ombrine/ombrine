@@ -54,7 +54,7 @@ type Event struct {
 	// NewSequence
 	SPS        *SPS
 	DPBSize    int
-	NumReorder int // max_num_reorder_frames, -1 when not signalled
+	NumReorder int // max_num_reorder_frames (with LowLatency: SPS.RealTimeReorder), -1 when unknown
 	// PictureStart, Slice, PictureEnd, Output
 	Pic *Picture
 	// Slice
@@ -127,6 +127,13 @@ type Session struct {
 	// events. Without it the caller assigns Pic.ID while handling the
 	// PictureStart event, before its next call into the Session.
 	AllocID func(*Picture) int
+
+	// LowLatency (real-time streams such as WebRTC): when the SPS does
+	// not signal max_num_reorder_frames, pictures of a stream that cannot
+	// reorder in practice (SPS.RealTimeReorder) are output as soon as
+	// they are decoded instead of when the DPB fills. Set it before the
+	// first NAL unit.
+	LowLatency bool
 }
 
 // NewSession returns a Session with the given limits (zero fields take
@@ -470,6 +477,9 @@ func (s *Session) activate(sps *SPS, h *SliceHeader) {
 		s.dpbSize = MaxDPBFrames
 	}
 	s.numReorder = sps.NumReorderFrames()
+	if s.LowLatency {
+		s.numReorder = sps.RealTimeReorder()
+	}
 	s.poc.reset()
 	s.prevRefFrameNum = 0
 	s.lastRefID = -1

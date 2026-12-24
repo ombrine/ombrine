@@ -461,3 +461,53 @@ func TestReferenceWithoutPlayout(t *testing.T) {
 		t.Error("reference still wanted after the microphone closed")
 	}
 }
+
+// TestMicShutdownClosesStalledInput: stopping the last source closes the
+// input from the stopping goroutine, so a Read blocked in a stalled
+// device returns and the capture goroutine exits; an OnEnded handler
+// installed after the device was lost fires at once.
+func TestMicShutdownClosesStalledInput(t *testing.T) {
+	in := newFakeInput() // Read blocks until a frame, an error or Close
+	opens := 0
+	e := New(Config{
+		OpenInput: func(InputConfig) (Input, error) {
+			opens++
+			if opens > 1 {
+				return nil, errors.New("gone")
+			}
+			return in, nil
+		},
+		Sleep: func(time.Duration) {},
+	})
+	defer e.Close()
+	s, err := e.OpenMicrophone("mic0", MicOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	select {
+	case <-in.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stalled input not closed by Stop")
+	}
+
+	in = newFakeInput()
+	opens = 0
+	s, err = e.OpenMicrophone("mic1", MicOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan struct{})
+	s.OnEnded(func() { close(first) })
+	in.err <- errors.New("unplugged") // reopen fails: the source ends
+	select {
+	case <-first:
+	case <-time.After(10 * time.Second):
+		t.Fatal("source not ended by the loss")
+	}
+	late := false
+	s.OnEnded(func() { late = true })
+	if !late {
+		t.Error("OnEnded installed after the loss did not fire")
+	}
+}

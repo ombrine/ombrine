@@ -90,14 +90,17 @@ func TestHeadlessCaptureVPIO(t *testing.T) {
 			t.Errorf("0.5 s of audio in %v", time.Since(start))
 		}
 
-		// Voice output: one per capture; it plays at the device's pace.
+		// Voice outputs: several per capture, mixed; they play at the
+		// device's pace.
 		o, err := s.OpenVoiceOutput(ptypes.AudioConfig{SampleRate: 48000, Channels: 2, TargetLatency: 20 * time.Millisecond}) // what rtc/audiodevice asks for
 		if err != nil {
 			t.Fatalf("OpenVoiceOutput: %v", err)
 		}
-		if _, err := s.OpenVoiceOutput(ptypes.AudioConfig{SampleRate: 48000, Channels: 1}); err == nil {
-			t.Error("second voice output opened")
+		o2, err := s.OpenVoiceOutput(ptypes.AudioConfig{SampleRate: 44100, Channels: 1})
+		if err != nil {
+			t.Fatalf("second OpenVoiceOutput: %v", err)
 		}
+		go o2.Write(make([]float32, 44100/4))
 		tone := make([]float32, 2*48000/2) // 0.5 s, 440 Hz
 		for i := 0; i < len(tone)/2; i++ {
 			v := float32(0.2 * math.Sin(2*math.Pi*440*float64(i)/48000))
@@ -118,6 +121,10 @@ func TestHeadlessCaptureVPIO(t *testing.T) {
 		if time.Since(start) < 300*time.Millisecond {
 			t.Errorf("0.5 s played in %v", time.Since(start))
 		}
+		if p2, _ := o2.Position(); p2 == 0 {
+			t.Error("the second voice output did not play (not mixed)")
+		}
+		o2.Close()
 
 		// Allocations while the unit runs (callbacks only: nobody reads,
 		// writes or watches during the window).

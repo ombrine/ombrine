@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2015 Xiph.Org Foundation
 // Written by Jean-Marc Valin
-// Copyright (c) 2026 The browser-go Authors
+// Go port co-authored by Claude Opus 5.5 (Anthropic) for Ombrine
 //
 // Ported from libopus src/analysis.c and src/mlp.c (float build);
 // BSD-3-Clause, see doc.go.

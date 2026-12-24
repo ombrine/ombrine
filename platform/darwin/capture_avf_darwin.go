@@ -23,6 +23,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"browser/internal/brand"
 	"browser/platform/internal/ptypes"
 )
 
@@ -420,11 +421,15 @@ func (c *avfCapture) run() error {
 	if !runTimeout(avfStartTimeout, func() { capPool(func() { msg(c.session, "startRunning") }) }) {
 		return errors.Join(ptypes.ErrDeviceBusy, errors.New("darwin capture: startRunning timed out"))
 	}
-	if c.locked {
-		msg(c.device, "unlockForConfiguration")
-		c.locked = false
-	}
-	if !msgBool(c.session, "isRunning") || c.isClosed() {
+	running := false
+	withPool(func() {
+		if c.locked {
+			msg(c.device, "unlockForConfiguration")
+			c.locked = false
+		}
+		running = msgBool(c.session, "isRunning")
+	})
+	if !running || c.isClosed() {
 		if err := c.Err(); err != nil {
 			return err
 		}
@@ -529,7 +534,7 @@ func (c *avfCapture) build(choose func(avail []uint32) uint32) error {
 		return errors.Join(ptypes.ErrNoCapture, err)
 	}
 	c.delegate = msg(msg(cls, "alloc"), "init")
-	label := []byte("org.browser-go.camera\x00")
+	label := []byte(brand.AppID + ".camera\x00")
 	c.queue = dispatchQueueCreate(&label[0], 0)
 	if c.delegate == 0 || c.queue == 0 {
 		return ptypes.ErrNoCapture
@@ -568,19 +573,23 @@ func (c *avfCapture) release() {
 			})
 		})
 	}
-	if c.locked && c.device != 0 {
-		msg(c.device, "unlockForConfiguration")
-		c.locked = false
-	}
-	if c.output != 0 {
-		msg(c.output, "setSampleBufferDelegate:queue:", uintptr(0), uintptr(0))
-	}
+	withPool(func() {
+		if c.locked && c.device != 0 {
+			msg(c.device, "unlockForConfiguration")
+			c.locked = false
+		}
+		if c.output != 0 {
+			msg(c.output, "setSampleBufferDelegate:queue:", uintptr(0), uintptr(0))
+		}
+	})
 	drainQueue(c.queue, avfStopTimeout)
 	avfDelegates.del(c.delegate)
 	avfSessions.del(c.session)
-	for _, o := range []uintptr{c.session, c.output, c.input, c.delegate, c.device} {
-		release(o)
-	}
+	withPool(func() { // -dealloc may autorelease
+		for _, o := range []uintptr{c.session, c.output, c.input, c.delegate, c.device} {
+			release(o)
+		}
+	})
 	if c.queue != 0 {
 		dispatchRelease(c.queue)
 	}

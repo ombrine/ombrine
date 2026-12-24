@@ -2,7 +2,8 @@ package windows
 
 import (
 	"image"
-	"math"
+
+	"browser/internal/brand"
 )
 
 // iconPixels resamples src to n×n (box filter when shrinking, nearest
@@ -44,43 +45,14 @@ func iconPixels(src image.Image, n int) []byte {
 	return out
 }
 
-// defaultIconPixels draws the built-in icon (a blue globe, as on X11) at
-// size n as straight-alpha BGRA.
+// defaultIconPixels returns the built-in icon, the product logo, at size
+// n as straight-alpha BGRA: the logo's own rendering when n is one of
+// its sizes (16 = the dedicated small drawing, 24, 32, 48, 64, ...), else
+// the next larger one scaled down.
 func defaultIconPixels(n int) []byte {
-	out := make([]byte, n*n*4)
-	c := float64(n) / 2
-	r := c - 0.5
-	lw := math.Max(0.6, float64(n)/24)
-	for y := 0; y < n; y++ {
-		for x := 0; x < n; x++ {
-			var cov, line float64
-			for sy := 0; sy < 4; sy++ {
-				for sx := 0; sx < 4; sx++ {
-					px := float64(x) + (float64(sx)+0.5)/4 - c
-					py := float64(y) + (float64(sy)+0.5)/4 - c
-					d := math.Hypot(px, py)
-					if d > r {
-						continue
-					}
-					cov++
-					ex, ey := px/(r*0.5), py/r
-					if math.Abs(py) < lw/2 || math.Abs(math.Abs(py)-r*0.5) < lw/2 || math.Abs(px) < lw/2 ||
-						math.Abs(math.Hypot(ex, ey)-1)*r*0.5 < lw/2 || d > r-lw {
-						line++
-					}
-				}
-			}
-			if cov == 0 {
-				continue
-			}
-			t := line / cov
-			mix := func(a, b float64) uint8 { return uint8(a*(1-t) + b*t + 0.5) }
-			o := (y*n + x) * 4
-			out[o+0] = mix(0xd9, 0xff) // B
-			out[o+1] = mix(0x6f, 0xf4) // G
-			out[o+2] = mix(0x1e, 0xe8) // R
-			out[o+3] = uint8(255*cov/16 + 0.5)
-		}
+	src := brand.IconAtLeast(n)
+	if src == nil {
+		return make([]byte, n*n*4)
 	}
-	return out
+	return iconPixels(src, n)
 }

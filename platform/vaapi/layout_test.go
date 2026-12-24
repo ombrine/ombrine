@@ -31,6 +31,15 @@ var cLayout = []struct {
 	{vaEncMiscHRD{}, 28, []uintptr{}},
 	{vaEncMiscTemporalLayers{}, 156, []uintptr{}},
 	{vaEncPackedHeaderParameterBuffer{}, 28, []uintptr{0, 4, 8, 12}},
+	// va_dec_vp9.h, va_dec_av1.h
+	{vaDecPictureParameterBufferVP9{}, 92, []uintptr{0, 2, 4, 36, 40, 41, 42, 43, 44, 46, 48, 55, 58, 59, 60}},
+	{vaSegmentParameterVP9{}, 36, []uintptr{0, 2, 10, 12, 14, 16, 20}},
+	{vaSliceParameterBufferVP9{}, 316, []uintptr{0, 4, 8, 12, 300}},
+	{vaSegmentationStructAV1{}, 156, []uintptr{0, 4, 132, 140}},
+	{vaFilmGrainStructAV1{}, 176, []uintptr{0, 4, 6, 7, 21, 35, 36, 46, 56, 57, 67, 77, 101, 126, 151, 152, 154, 156, 157, 158, 160}},
+	{vaWarpedMotionParamsAV1{}, 56, []uintptr{0, 4, 36, 40}},
+	{vaDecPictureParameterBufferAV1{}, 1160, []uintptr{0, 1, 2, 3, 4, 8, 12, 16, 24, 32, 34, 36, 38, 40, 72, 79, 80, 84, 240, 416, 417, 418, 544, 670, 672, 676, 680, 681, 682, 684, 685, 686, 687, 695, 697, 698, 699, 700, 701, 702, 704, 708, 712, 713, 714, 722, 730, 732, 1124}},
+	{vaSliceParameterBufferAV1{}, 40, []uintptr{0, 4, 8, 12, 14, 16, 18, 20, 22, 24}},
 }
 
 func TestABILayout(t *testing.T) {

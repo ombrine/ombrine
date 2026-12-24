@@ -1,6 +1,6 @@
 // Copyright (c) 2010-2011 Xiph.Org Foundation, Skype Limited
 // Written by Jean-Marc Valin and Koen Vos
-// Copyright (c) 2026 The browser-go Authors
+// Go port co-authored by Claude Opus 5.5 (Anthropic) for Ombrine
 //
 // Ported from libopus src/opus_encoder.c (float build, without DRED and
 // surround energy masking); BSD-3-Clause, see doc.go.

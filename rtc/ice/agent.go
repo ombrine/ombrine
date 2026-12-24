@@ -559,7 +559,10 @@ func (a *Agent) State() ConnectionState { return a.state }
 
 // Stats returns the counters.
 func (a *Agent) Stats() Stats {
-	st := Stats{Selected: -1, Controlling: a.controlling, Dropped: a.dropped + a.in.dropped}
+	a.in.mu.Lock() // the socket readers count inbox drops under it
+	inDropped := a.in.dropped
+	a.in.mu.Unlock()
+	st := Stats{Selected: -1, Controlling: a.controlling, Dropped: a.dropped + inDropped}
 	inUse := a.sendPair()
 	for _, l := range a.published {
 		st.Local = append(st.Local, l.c)
@@ -747,6 +750,7 @@ func (a *Agent) gatherInterfaces(now time.Time) {
 			a.closeSock(s)
 		}
 	}
+	first := len(a.bases)
 	for idx, x := range addrs {
 		var have *udpSock
 		for _, s := range a.socks {
@@ -797,7 +801,29 @@ func (a *Agent) gatherInterfaces(now time.Time) {
 			a.bases = append(a.bases, t)
 		}
 	}
+	a.pairNewBases(a.bases[first:])
 	a.publishHosts()
+}
+
+// pairNewBases pairs host bases gathered after remote candidates arrived:
+// an answerer whose offer carried the candidates (Jitsi's JVB, mediasoup)
+// learns them at setRemoteDescription, before it gathers.
+func (a *Agent) pairNewBases(bases []*localCand) {
+	g := a.cur
+	if len(g.remotes) == 0 {
+		return
+	}
+	for _, l := range bases {
+		if l.relay != nil {
+			continue // paired when the allocation succeeds
+		}
+		for _, rc := range g.remotes {
+			a.addPair(g, l, rc)
+		}
+	}
+	if a.state == StateNew && g.remote.ufrag != "" && len(g.pairs) > 0 {
+		a.setState(StateChecking)
+	}
 }
 
 // publishHosts emits the host candidates the policy allows.

@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // Macroblock-level luma prediction modes (libvpx MB_PREDICTION_MODE).

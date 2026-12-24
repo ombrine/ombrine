@@ -146,6 +146,20 @@ type Options struct {
 	// when the pipeline is late (allowed because those frames are not
 	// used for prediction). Decoders may ignore it.
 	SkipLoopFilter bool
+	// LowLatency marks a real-time stream (WebRTC): every frame is output
+	// as soon as it is decoded. OS and hardware decoders switch to their
+	// low-latency modes (Media Foundation MF_LOW_LATENCY, VideoToolbox
+	// real-time sessions, V4L2 display delay 0) and H.264 frames are not
+	// held for reordering when the SPS rules it out (max_num_reorder_frames
+	// 0, Baseline / Constrained Baseline, POC type 2). Decoders that never
+	// delay output ignore it.
+	LowLatency bool
+	// NoPlatform forbids hardware and operating-system codecs for this
+	// stream (the per-site hardware video policy, engine/hwvpolicy.go):
+	// only the pure-Go decoders run (VP8, VP9, AV1). A codec without one
+	// (H.264, HEVC) fails with ErrPlatformNotAllowed. Read when the
+	// decoder chooses its backend (the first key frame).
+	NoPlatform bool
 }
 
 // DefaultThreads is the worker count used when Options.Threads is 0:
@@ -182,6 +196,15 @@ type Tunable interface {
 	SetOptions(Options)
 }
 
+// ImplementationReporter is implemented by decoders and encoders that
+// can name the implementation in use (WebRTC statistics:
+// decoderImplementation / encoderImplementation, powerEfficientDecoder /
+// powerEfficientEncoder). name is "" while none is chosen yet; hardware
+// is true for GPU or fixed-function codecs.
+type ImplementationReporter interface {
+	Implementation() (name string, hardware bool)
+}
+
 // ContainerColorSetter is implemented by decoders that can fall back to
 // the container's colour description (media.Track.Color) when the
 // bitstream leaves matrix/range unspecified. The pipeline calls it after
@@ -203,6 +226,10 @@ var (
 	// ErrNeedKeyFrame: an inter frame arrived before any key frame (after
 	// creation or Flush); the sample is dropped.
 	ErrNeedKeyFrame = errors.New("video: waiting for a key frame")
+	// ErrPlatformNotAllowed: the stream needs a hardware or OS codec
+	// and Options.NoPlatform (EncoderConfig.NoPlatform) forbids it. It
+	// wraps ErrUnsupported.
+	ErrPlatformNotAllowed = fmt.Errorf("%w: hardware/OS codec not allowed for this site", ErrUnsupported)
 )
 
 // Corruptf returns an error wrapping ErrCorrupt.
@@ -273,6 +300,14 @@ func New(name string) Decoder {
 		return nil
 	}
 	return f()
+}
+
+// FactoryOf returns the factory registered for a codec (nil if none);
+// tests that register a stand-in use it to restore the original.
+func FactoryOf(name string) Factory {
+	mu.RLock()
+	defer mu.RUnlock()
+	return codec[name]
 }
 
 // NewWithOptions is New followed by SetOptions when the decoder is

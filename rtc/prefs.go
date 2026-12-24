@@ -11,9 +11,13 @@ const PrefsKey = "webrtc"
 // Prefs are the user-facing WebRTC switches (design decisions D3, D4, D5).
 type Prefs struct {
 	// Enabled exposes RTCPeerConnection and navigator.mediaDevices at
-	// all. Off by default until the M2 gate and a security review pass
-	// (D5); demos and tests switch it on.
-	Enabled bool `json:"enabled"`
+	// all. On by default (owner decision 2026-12-23, after the M2 gate);
+	// the about:settings switch turns it off.
+	Enabled bool `json:"-"`
+	// EnabledChosen: the user set Enabled with the switch. Only then is
+	// it stored, so a profile that never touched the switch follows the
+	// default.
+	EnabledChosen bool `json:"-"`
 	// AllowInsecureContexts exposes RTCPeerConnection to insecure
 	// documents as Chromium does. Off: secure contexts only (D3).
 	// navigator.mediaDevices is secure-context-only regardless.
@@ -29,6 +33,21 @@ type Prefs struct {
 	IPHandling string `json:"ipHandling,omitempty"`
 }
 
+// prefsWire is the stored form. "enabled" is written only with
+// "enabledSet" (a choice made with the switch). Profiles written while
+// WebRTC was off by default stored "enabled" on every save of the form,
+// without "enabledSet": there "enabled": true is kept, and "enabled":
+// false counts as a choice only when nothing else differs from the
+// defaults (saving the form without changing another setting means the
+// switch itself was turned off).
+type prefsWire struct {
+	Enabled               *bool  `json:"enabled,omitempty"`
+	EnabledSet            bool   `json:"enabledSet,omitempty"`
+	AllowInsecureContexts bool   `json:"allowInsecureContexts,omitempty"`
+	DirectUDPWithProxy    bool   `json:"directUDPWithProxy,omitempty"`
+	IPHandling            string `json:"ipHandling,omitempty"`
+}
+
 // Values of Prefs.IPHandling (Chromium's names).
 const (
 	IPHandlingDefault              = "default"
@@ -36,9 +55,9 @@ const (
 	IPHandlingDisableNonProxiedUDP = "disable_non_proxied_udp"
 )
 
-// DefaultPrefs returns the defaults: WebRTC off, secure contexts only, no
-// direct UDP with a proxy.
-func DefaultPrefs() Prefs { return Prefs{IPHandling: IPHandlingDefault} }
+// DefaultPrefs returns the defaults: WebRTC on, secure contexts only, no
+// direct UDP with a proxy, Chromium's default IP handling.
+func DefaultPrefs() Prefs { return Prefs{Enabled: true, IPHandling: IPHandlingDefault} }
 
 // ParsePrefs decodes a stored section; nil, malformed or unknown values
 // fall back to the defaults field by field.
@@ -47,18 +66,31 @@ func ParsePrefs(raw json.RawMessage) Prefs {
 	if len(raw) == 0 || len(raw) > 64<<10 {
 		return p
 	}
-	var in Prefs
+	var in prefsWire
 	if json.Unmarshal(raw, &in) != nil {
 		return p
 	}
-	in.IPHandling = sanitizeIPHandling(in.IPHandling)
-	return in
+	p.AllowInsecureContexts, p.DirectUDPWithProxy = in.AllowInsecureContexts, in.DirectUDPWithProxy
+	p.IPHandling = sanitizeIPHandling(in.IPHandling)
+	if in.Enabled != nil {
+		legacyChoice := !in.EnabledSet && !*in.Enabled && !p.AllowInsecureContexts && !p.DirectUDPWithProxy &&
+			p.IPHandling == IPHandlingDefault
+		if in.EnabledSet || legacyChoice {
+			p.Enabled, p.EnabledChosen = *in.Enabled, true
+		}
+	}
+	return p
 }
 
 // Marshal encodes p for profile.PrefStore.SetExtra.
 func (p Prefs) Marshal() json.RawMessage {
-	p.IPHandling = sanitizeIPHandling(p.IPHandling)
-	b, _ := json.Marshal(p)
+	w := prefsWire{AllowInsecureContexts: p.AllowInsecureContexts, DirectUDPWithProxy: p.DirectUDPWithProxy,
+		IPHandling: sanitizeIPHandling(p.IPHandling)}
+	if p.EnabledChosen {
+		on := p.Enabled
+		w.Enabled, w.EnabledSet = &on, true
+	}
+	b, _ := json.Marshal(w)
 	return b
 }
 

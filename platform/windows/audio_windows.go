@@ -30,6 +30,7 @@ import (
 	"time"
 	"unsafe"
 
+	"browser/internal/brand"
 	"browser/platform/internal/audiobuf"
 	"browser/platform/internal/ptypes"
 )
@@ -285,7 +286,7 @@ func OpenAudio(c ptypes.AudioConfig) (*AudioStream, error) {
 	c.ChannelMask = audiobuf.ChannelMask(c)
 	c.TargetLatency = audiobuf.ClampLatency(c.TargetLatency)
 	if c.Name == "" {
-		c.Name = "browser-go"
+		c.Name = brand.Name
 	}
 	wake, _, _ := procCreateEventW.Call(0, 0, 0, 0)
 	if wake == 0 {

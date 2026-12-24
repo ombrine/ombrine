@@ -20,6 +20,7 @@ import (
 	"unsafe"
 
 	"browser/a11y"
+	"browser/internal/brand"
 )
 
 type uiaQueued struct {
@@ -296,7 +297,7 @@ func (b *uiaBridge) property(p *uiaProv, n *a11y.Node, prop int32, v *uiaVariant
 			v.setStr(n.Tag)
 		}
 	case propFrameworkID:
-		v.setStr("browser-go")
+		v.setStr(brand.Name)
 	case propHasKeyboardFocus:
 		v.setBool(b.nav.focus() == ref)
 	case propIsKeyboardFocusable:

@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"browser/internal/brand"
 	"browser/platform/internal/ptypes"
 )
 
@@ -244,7 +245,7 @@ func getDevice(c *conn, sink bool, index uint32, name string) (devInfo, error) {
 // "pulse:<name>". Without a reachable server the error wraps
 // ptypes.ErrNoCapture.
 func Devices() ([]ptypes.DeviceInfo, error) {
-	c, err := dial("browser-go")
+	c, err := dial(brand.Name)
 	if err != nil {
 		return nil, captureError(err, ptypes.ErrNoCapture)
 	}

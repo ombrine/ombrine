@@ -113,6 +113,8 @@ type encoder struct {
 	errs      int
 	forceNext bool
 	speed     int
+	only      string // NewEncoderFor: one backend
+	onlyAccel Accel
 }
 
 func (e *encoder) Configure(c video.EncoderConfig) (err error) {
@@ -150,7 +152,7 @@ func (e *encoder) Configure(c video.EncoderConfig) (err error) {
 	e.val = h264.NewValidator(h264.Limits{})
 	e.forceNext = true
 	if e.be != nil {
-		if e.cand.cap.encodeFits(c.Width, c.Height) && c.TemporalLayers <= max(1, e.cand.cap.MaxTemporalLayers) &&
+		if (!c.NoPlatform || e.cand.cap.Accel == AccelGo) && e.cand.cap.encodeFits(c.Width, c.Height) && c.TemporalLayers <= max(1, e.cand.cap.MaxTemporalLayers) &&
 			(c.MaxNALSize == 0 || e.cand.cap.SliceSizeLimit) {
 			if err := e.be.Configure(c); err == nil {
 				return nil
@@ -163,8 +165,11 @@ func (e *encoder) Configure(c video.EncoderConfig) (err error) {
 
 func (e *encoder) open() error {
 	var lastErr error
-	for _, c := range candidates(e.codec, true, true) {
+	for _, c := range restrict(candidates(e.codec, true, true), e.only, e.onlyAccel) {
 		key := c.b.Name() + "/" + c.cap.Accel.String()
+		if e.cfg.NoPlatform && c.cap.Accel != AccelGo {
+			continue // the per-site policy forbids hardware/OS codecs
+		}
 		if e.failed[key] || !c.cap.encodeFits(e.cfg.Width, e.cfg.Height) {
 			continue
 		}
@@ -206,11 +211,23 @@ func (e *encoder) open() error {
 		}
 		return nil
 	}
+	if lastErr == nil && e.cfg.NoPlatform && len(restrict(candidates(e.codec, true, false), e.only, e.onlyAccel)) > 0 {
+		return fmt.Errorf("%w (%s encoder)", video.ErrPlatformNotAllowed, e.codec)
+	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("%w: no backend encodes %s at %dx%d with %d temporal layers", video.ErrUnsupported,
 			e.codec, e.cfg.Width, e.cfg.Height, e.cfg.TemporalLayers)
 	}
 	return lastErr
+}
+
+// Implementation implements video.ImplementationReporter: the backend
+// in use ("" until Configure opened one).
+func (e *encoder) Implementation() (string, bool) {
+	if e.be == nil {
+		return "", false
+	}
+	return e.cand.b.Name(), e.cand.cap.Accel == AccelHardware
 }
 
 func (e *encoder) drop(failed bool) {

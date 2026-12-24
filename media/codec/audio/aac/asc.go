@@ -56,12 +56,16 @@ type Config struct {
 	SampleRate    int // core sampling frequency
 	ChannelConfig int // 0 = described by PCE
 	FrameLength   int // 1024 or 960
-	// SBR: 1 explicitly signalled, 0 explicitly absent, -1 not signalled
-	// (implicit signalling: detected in the first frame carrying SBR data).
+	// SBR: 1 explicitly signalled, 0 explicitly absent (or not
+	// decodable), -1 not signalled (implicit signalling: detected in the
+	// first frame carrying SBR data). The decoder only runs SBR when an
+	// SBR tool is plugged in (ext.go); otherwise it outputs the core at
+	// SampleRate whatever this says.
 	SBR int
 	// PS: 1 signalled, 0 absent, -1 not signalled.
 	PS int
-	// ExtSampleRate is the SBR output sampling frequency when SBR == 1.
+	// ExtSampleRate is the signalled SBR output sampling frequency
+	// (extensionSamplingFrequency) when SBR == 1.
 	ExtSampleRate int
 	// PCE is the program_config_element when ChannelConfig == 0.
 	PCE *ProgramConfig
@@ -195,13 +199,13 @@ func ParseConfig(b []byte) (*Config, error) {
 			}
 		}
 	}
-	if c.SBR == 1 {
-		// Single-rate signalling (ExtSampleRate == SampleRate) selects
-		// downsampled SBR: SBR still runs at twice the core rate but the
-		// output stays at the core rate.
-		if (c.ExtSampleRate != 2*c.SampleRate && c.ExtSampleRate != c.SampleRate) || 2*c.SampleRate > 96000 {
-			return nil, audio.Unsupportedf("aac: SBR output rate %d for core rate %d", c.ExtSampleRate, c.SampleRate)
-		}
+	// Single-rate signalling (ExtSampleRate == SampleRate) selects
+	// downsampled SBR: SBR still runs at twice the core rate but the
+	// output stays at the core rate. An SBR extension with any other
+	// rate, or above 96 kHz, cannot be decoded; its AAC-LC core still
+	// plays, as in decoders without SBR.
+	if c.SBR == 1 && ((c.ExtSampleRate != 2*c.SampleRate && c.ExtSampleRate != c.SampleRate) || 2*c.SampleRate > 96000) {
+		c.SBR, c.PS = 0, 0
 	}
 	if c.PS == 1 && c.SBR != 1 {
 		c.PS = 0

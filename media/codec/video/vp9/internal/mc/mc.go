@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 // Package mc implements VP9 inter prediction filters: the 8-tap sub-pixel
 // convolutions (regular, smooth, sharp) and bilinear, unscaled and scaled
 // (reference frames of a different size), with averaging for compound
@@ -74,6 +76,9 @@ func Predict[P Pixel](dst []P, dstOff, dstStride int, ref []P, refOff, refStride
 	}
 	if !areaOK(len(ref), refOff, refStride, w, h, l, r, t, b) {
 		return
+	}
+	if (mx != 0 || my != 0) && predictSIMD(dst, dstOff, dstStride, ref, refOff, refStride, w, h, mx, my, filter, avg, maxV) {
+		return // GOEXPERIMENT=simd builds only (simd_amd64.go)
 	}
 	if d8, ok := any(dst).([]uint8); ok {
 		r8 := any(ref).([]uint8)

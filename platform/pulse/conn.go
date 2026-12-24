@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"browser/internal/brand"
 )
 
 // Protocol constants (pulsecore/native-common.h, pulse/def.h).
@@ -250,10 +252,10 @@ func newConn(nc net.Conn, clientName string) (*conn, error) {
 	c.version = min(sv, protocolVersion)
 
 	if clientName == "" {
-		clientName = "browser-go"
+		clientName = brand.Name
 	}
 	if _, err := c.call(cmdSetClientName, func(w *tsWriter) {
-		w.proplist("application.name", clientName, "application.process.binary", "browser-go",
+		w.proplist("application.name", clientName, "application.process.binary", brand.ID,
 			"application.icon_name", "web-browser")
 	}); err != nil {
 		c.close(err)

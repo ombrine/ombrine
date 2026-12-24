@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"browser/internal/brand"
 	"browser/platform/internal/ptypes"
 )
 
@@ -160,9 +161,9 @@ func (c *client) nodeProps() map[string]string {
 		"media.category":      "Capture",
 		"media.class":         "Stream/Input/Video",
 		"media.name":          "capture",
-		"node.name":           "browser-go",
-		"node.description":    "browser-go capture",
-		"application.name":    "browser-go",
+		"node.name":           brand.ID,
+		"node.description":    brand.Name + " capture",
+		"application.name":    brand.Name,
 		"node.want-driver":    "true",
 		"node.autoconnect":    "true",
 		"node.dont-reconnect": "true",
@@ -183,7 +184,7 @@ func (c *client) nodeProps() map[string]string {
 func (c *client) start() {
 	c.send(idCore, coreHello, msgHello())
 	c.send(idClient, clientUpdateProperties, msgUpdateProperties(map[string]string{
-		"application.name": "browser-go",
+		"application.name": brand.Name,
 	}))
 	c.send(idCore, coreGetRegistry, msgGetRegistry(idRegistry))
 	if !c.list {

@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64) && !novaapi
+//go:build linux && !android && (amd64 || arm64) && !novaapi
 
 package vaapi
 
@@ -26,6 +26,11 @@ type H264Decoder struct {
 	s    *session
 	cap  Capability
 	sess *h264syntax.Session
+
+	// lowLatency: real-time stream (hw.DecoderConfig.LowLatency): pictures
+	// of streams that cannot reorder are output as soon as they are
+	// decoded (h264syntax.Session.LowLatency).
+	lowLatency bool
 
 	profile    int32
 	codedW     int // MB-aligned frame size of the current surfaces
@@ -58,6 +63,13 @@ const (
 	maxSlicesPerPicture = 1024
 	maxPictureBytes     = 32 << 20
 )
+
+// SetLowLatency switches real-time output on or off (before the first
+// Decode).
+func (d *H264Decoder) SetLowLatency(on bool) {
+	d.lowLatency = on
+	d.sess.LowLatency = on
+}
 
 // NewH264Decoder opens a decoder on the first device that decodes H.264.
 func NewH264Decoder() (*H264Decoder, error) {
@@ -124,6 +136,7 @@ func (d *H264Decoder) Reset() {
 		return
 	}
 	d.sess = h264syntax.NewSession(h264syntax.Limits{})
+	d.sess.LowLatency = d.lowLatency
 	d.inPic = false
 	d.free = append(d.free[:0], d.s.surfaces...)
 	clear(d.pts)

@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || riscv64 || loong64)
+//go:build linux && !android && (amd64 || arm64 || riscv64 || loong64)
 
 package v4l2m2m
 

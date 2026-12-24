@@ -79,6 +79,10 @@ func UnmarshalLimit(compound []byte, max int, emit func(Packet)) error {
 	}
 	var bodyErr error
 	n := 0
+	// One budget of transport-cc statuses for the whole compound packet:
+	// 64 run-length "all lost" feedbacks of MaxTCCPackets statuses each
+	// would expand ~2 KiB of input into a million entries.
+	tccBudget := MaxTCCPackets
 	for len(compound) > 0 {
 		if n == max {
 			return errTooMany
@@ -105,7 +109,7 @@ func UnmarshalLimit(compound []byte, max int, emit func(Packet)) error {
 			body = body[:len(body)-pad]
 		}
 		count := int(pkt[0] & 0x1F)
-		p, err := parseOne(pkt[1], count, body)
+		p, err := parseOne(pkt[1], count, body, &tccBudget)
 		if err != nil {
 			if bodyErr == nil {
 				bodyErr = err
@@ -119,7 +123,7 @@ func UnmarshalLimit(compound []byte, max int, emit func(Packet)) error {
 	return bodyErr
 }
 
-func parseOne(pt byte, count int, body []byte) (Packet, error) {
+func parseOne(pt byte, count int, body []byte, tccBudget *int) (Packet, error) {
 	switch pt {
 	case TypeSR:
 		return parseSR(count, body)
@@ -136,7 +140,11 @@ func parseOne(pt byte, count int, body []byte) (Packet, error) {
 		case FmtNACK:
 			return parseNack(body)
 		case FmtTransportCC:
-			return parseTransportCC(body)
+			p, err := parseTransportCCLimit(body, *tccBudget)
+			if err == nil {
+				*tccBudget -= len(p.(*TransportCC).Received)
+			}
+			return p, err
 		case FmtCCFB:
 			return parseCCFB(body)
 		}

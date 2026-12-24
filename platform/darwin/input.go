@@ -146,24 +146,50 @@ func ClassifyWheelPhase(phase, momentum uint64) WheelPhase {
 // cursorSelectors lists, per Cursor, the NSCursor class methods to try
 // in order (the first one NSCursor responds to wins; arrowCursor is the
 // final fallback). Names starting with "_" are private but long-stable
-// AppKit methods also used by Chromium/GLFW; macOS 15 added public
-// frame-resize cursors which need an argument and are not used here.
+// AppKit methods also used by Chromium/GLFW; window_darwin.go checks
+// respondsToSelector: before sending any of them, so a missing one is
+// skipped. That check is not enough: on macOS 26 NSCursor responds to
+// _moveCursor but the method raises "unrecognized selector", which
+// aborts the process, so every selector here must be one tried on a real
+// Mac (TestCursorSelectorsVerified). macOS 15 added public column/row resize and zoom cursors
+// (used first) and frame-resize cursors, which need an argument and are
+// not used here.
 var cursorSelectors = [ptypes.NumCursors][]string{
-	ptypes.CursorDefault:    {"arrowCursor"},
-	ptypes.CursorPointer:    {"pointingHandCursor"},
-	ptypes.CursorText:       {"IBeamCursor"},
-	ptypes.CursorWait:       {"_waitCursor", "arrowCursor"},
-	ptypes.CursorCrosshair:  {"crosshairCursor"},
-	ptypes.CursorMove:       {"_moveCursor", "openHandCursor"},
-	ptypes.CursorProgress:   {"_waitCursor", "arrowCursor"},
-	ptypes.CursorHelp:       {"_helpCursor", "arrowCursor"},
-	ptypes.CursorNotAllowed: {"operationNotAllowedCursor"},
-	ptypes.CursorEWResize:   {"resizeLeftRightCursor"},
-	ptypes.CursorNSResize:   {"resizeUpDownCursor"},
-	ptypes.CursorNESWResize: {"_windowResizeNorthEastSouthWestCursor", "crosshairCursor"},
-	ptypes.CursorNWSEResize: {"_windowResizeNorthWestSouthEastCursor", "crosshairCursor"},
-	ptypes.CursorGrab:       {"openHandCursor"},
-	ptypes.CursorNone:       {"arrowCursor"}, // hidden with [NSCursor hide]
+	ptypes.CursorDefault:      {"arrowCursor"},
+	ptypes.CursorPointer:      {"pointingHandCursor"},
+	ptypes.CursorText:         {"IBeamCursor"},
+	ptypes.CursorWait:         {"_waitCursor", "arrowCursor"},
+	ptypes.CursorCrosshair:    {"crosshairCursor"},
+	ptypes.CursorMove:         {"openHandCursor"},
+	ptypes.CursorProgress:     {"_waitCursor", "arrowCursor"},
+	ptypes.CursorHelp:         {"_helpCursor", "arrowCursor"},
+	ptypes.CursorNotAllowed:   {"operationNotAllowedCursor"},
+	ptypes.CursorEWResize:     {"resizeLeftRightCursor"},
+	ptypes.CursorNSResize:     {"resizeUpDownCursor"},
+	ptypes.CursorNESWResize:   {"_windowResizeNorthEastSouthWestCursor", "crosshairCursor"},
+	ptypes.CursorNWSEResize:   {"_windowResizeNorthWestSouthEastCursor", "crosshairCursor"},
+	ptypes.CursorGrab:         {"openHandCursor"},
+	ptypes.CursorNone:         {"arrowCursor"}, // hidden with [NSCursor hide]
+	ptypes.CursorContextMenu:  {"contextualMenuCursor"},
+	ptypes.CursorCell:         {"crosshairCursor"},
+	ptypes.CursorVerticalText: {"IBeamCursorForVerticalLayout", "IBeamCursor"},
+	ptypes.CursorAlias:        {"dragLinkCursor"},
+	ptypes.CursorCopy:         {"dragCopyCursor"},
+	ptypes.CursorNoDrop:       {"operationNotAllowedCursor"},
+	ptypes.CursorGrabbing:     {"closedHandCursor"},
+	ptypes.CursorEResize:      {"_windowResizeEastCursor", "resizeRightCursor"},
+	ptypes.CursorNResize:      {"_windowResizeNorthCursor", "resizeUpCursor"},
+	ptypes.CursorNEResize:     {"_windowResizeNorthEastCursor", "_windowResizeNorthEastSouthWestCursor", "crosshairCursor"},
+	ptypes.CursorNWResize:     {"_windowResizeNorthWestCursor", "_windowResizeNorthWestSouthEastCursor", "crosshairCursor"},
+	ptypes.CursorSResize:      {"_windowResizeSouthCursor", "resizeDownCursor"},
+	ptypes.CursorSEResize:     {"_windowResizeSouthEastCursor", "_windowResizeNorthWestSouthEastCursor", "crosshairCursor"},
+	ptypes.CursorSWResize:     {"_windowResizeSouthWestCursor", "_windowResizeNorthEastSouthWestCursor", "crosshairCursor"},
+	ptypes.CursorWResize:      {"_windowResizeWestCursor", "resizeLeftCursor"},
+	ptypes.CursorColResize:    {"columnResizeCursor", "resizeLeftRightCursor"}, // public since macOS 15
+	ptypes.CursorRowResize:    {"rowResizeCursor", "resizeUpDownCursor"},
+	ptypes.CursorAllScroll:    {"openHandCursor"},
+	ptypes.CursorZoomIn:       {"zoomInCursor", "arrowCursor"},
+	ptypes.CursorZoomOut:      {"zoomOutCursor", "arrowCursor"},
 }
 
 // CursorSelectors returns the NSCursor class-method names to try for c.

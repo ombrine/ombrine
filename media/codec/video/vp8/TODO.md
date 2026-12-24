@@ -136,3 +136,10 @@ anything.
   case media/canplaytype lists video/webm;codecs="vp8").
 - media/TODO.md (lead): the "no VP8 decoder" note can be dropped once
   media/all imports this package.
+
+## Decode cost at 1080p (capfix-perf, 2026-12-23)
+- A 1080p30 VP8 file (4 Mb/s) played in a <video> costs ~1.6 cores on a
+  loaded Zen3 host. About 40 % of decode samples are in the loop filter
+  (innerFilterV/H, mbFilterV/H, sclamp, abs32), ~15 % in predictInter
+  (mostly memmove of whole blocks). Filtering several pixels per uint64
+  (as media/codec/video.half2x2 does) is the obvious next step.

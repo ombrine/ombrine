@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
+//go:build linux && !android && (amd64 || arm64 || arm || 386 || riscv64 || loong64)
 
 package v4l2m2m
 
@@ -139,6 +139,12 @@ func (d *Decoder) init(opts DecoderOptions) (err error) {
 	}
 	if got != d.coded {
 		return fmt.Errorf("%w: device chose %s instead of %s", ErrUnsupported, fourccString(got), fourccString(d.coded))
+	}
+	if opts.LowLatency {
+		// Optional: drivers without the controls keep their delay.
+		if setCtrlClamped(d.dev, cidDecDisplayDelayOn, 1) {
+			setCtrlClamped(d.dev, cidDecDisplayDelay, 0)
+		}
 	}
 	if err := subscribe(d.dev, eventSourceChange); err != nil {
 		return fmt.Errorf("%w: source change events: %v", ErrUnsupported, err)

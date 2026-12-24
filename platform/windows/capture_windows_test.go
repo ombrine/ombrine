@@ -385,8 +385,9 @@ func TestScreenCaptureReal(t *testing.T) {
 		guiRequired(t, err)
 	}
 	t.Logf("thumbnail %v", img.Bounds())
-	for _, gdi := range []bool{false, true} {
-		captureForceGDI = gdi
+	for _, mode := range []string{"auto", "nowgc", "gdi"} {
+		gdi := mode == "gdi"
+		captureForceGDI, captureDisableWGC = gdi, mode == "nowgc"
 		v, err := sc.Open(mon, 30, true)
 		if err != nil {
 			t.Fatalf("open %s: %v", mon, err)
@@ -403,11 +404,11 @@ func TestScreenCaptureReal(t *testing.T) {
 		if !lit {
 			t.Errorf("%s frames are all black", path)
 		}
-		if !gdi && path != "dxgi" {
-			t.Logf("desktop duplication not used (fell back to %s)", path)
+		if !gdi && path != "wgc" && path != "dxgi" {
+			t.Logf("neither WGC nor desktop duplication used (fell back to %s)", path)
 		}
 	}
-	captureForceGDI = false
+	captureForceGDI, captureDisableWGC = false, false
 }
 
 func TestWindowCaptureReal(t *testing.T) {

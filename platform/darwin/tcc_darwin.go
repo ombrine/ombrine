@@ -37,7 +37,9 @@ func authStatus(mediaType uintptr) int64 {
 	if cls == 0 || mediaType == 0 {
 		return -1
 	}
-	return int64(msg(cls, "authorizationStatusForMediaType:", mediaType))
+	var st int64
+	withPool(func() { st = int64(msg(cls, "authorizationStatusForMediaType:", mediaType)) })
+	return st
 }
 
 func tccStatusName(st int64) string {

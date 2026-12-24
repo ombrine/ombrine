@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="restart">Redémarrer Ombrine</string>
+    <string name="start_failed">Ombrine n’a pas pu démarrer\u00A0: %1$s</string>
+    <string name="crash_loop">Ombrine plante à répétition (code de sortie %1$d).</string>
+    <string name="restarted">Ombrine a redémarré après un plantage</string>
+    <string name="no_app">Aucune application ne peut ouvrir ce contenu</string>
+    <string name="saved_download">Enregistré dans Téléchargements\u00A0: %1$s</string>
+    <string name="channel_web">Notifications des sites</string>
+    <string name="channel_web_silent">Notifications silencieuses des sites</string>
+    <string name="profile_busy">Ombrine est encore en train de se fermer. Votre profil est utilisé\u00A0: cette session est temporaire et privée, rien ne sera enregistré.</string>
+    <string name="retry">Réessayer</string>
+    <string name="continue_temporary">Continuer en session temporaire</string>
+</resources>

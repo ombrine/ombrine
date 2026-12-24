@@ -260,7 +260,7 @@ func (t *trendline) updateThreshold(mt, nowMs float64) {
 	if a < t.threshold {
 		k = thresholdKDown
 	}
-	dt := math.Min(nowMs-t.lastUpdate, 100)
+	dt := math.Max(math.Min(nowMs-t.lastUpdate, 100), 0) // a reference-time jump backwards must not slam the threshold
 	t.threshold += k * (a - t.threshold) * dt
 	t.threshold = math.Max(6, math.Min(600, t.threshold))
 	t.lastUpdate = nowMs

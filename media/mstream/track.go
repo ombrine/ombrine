@@ -278,6 +278,11 @@ func (t *Track) ApplyConstraints(c Constraints) *OverconstrainedError {
 		t.mu.Unlock()
 		return nil
 	}
+	if f, ok := t.reconfigTarget(c); ok {
+		// the only track of an unshared device: switch its native
+		// format (reconfig.go); on failure the device keeps its mode
+		_, _ = t.src.(Reconfigurable).Reconfigure(f)
+	}
 	var ss Settings
 	if t.src != nil {
 		ss = t.src.Settings()
@@ -370,10 +375,11 @@ func (t *Track) end(local bool) {
 
 // ---------------------------------------------------------------- sinks
 
-// AddVideoSink attaches a consumer of the track's (adapted) frames. The
-// first sink makes the track consume its source.
+// AddVideoSink attaches a consumer of the track's (adapted) frames, a
+// comparable value (sinkeq.go). The first sink makes the track consume
+// its source.
 func (t *Track) AddVideoSink(s VideoSink) {
-	if s == nil || t.kind != Video {
+	if s == nil || t.kind != Video || !comparableSink(s) {
 		return
 	}
 	t.mu.Lock()
@@ -382,7 +388,7 @@ func (t *Track) AddVideoSink(s VideoSink) {
 		return
 	}
 	for _, x := range t.vsinks {
-		if x == s {
+		if sameSink(x, s) {
 			t.mu.Unlock()
 			return
 		}
@@ -395,7 +401,7 @@ func (t *Track) AddVideoSink(s VideoSink) {
 func (t *Track) RemoveVideoSink(s VideoSink) {
 	t.mu.Lock()
 	for i, x := range t.vsinks {
-		if x == s {
+		if sameSink(x, s) {
 			t.vsinks = removeAt(t.vsinks, i)
 			break
 		}
@@ -405,7 +411,7 @@ func (t *Track) RemoveVideoSink(s VideoSink) {
 
 // AddAudioSink attaches a consumer of the track's audio.
 func (t *Track) AddAudioSink(s AudioSink) {
-	if s == nil || t.kind != Audio {
+	if s == nil || t.kind != Audio || !comparableSink(s) {
 		return
 	}
 	t.mu.Lock()
@@ -414,7 +420,7 @@ func (t *Track) AddAudioSink(s AudioSink) {
 		return
 	}
 	for _, x := range t.asinks {
-		if x == s {
+		if sameSink(x, s) {
 			t.mu.Unlock()
 			return
 		}
@@ -427,7 +433,7 @@ func (t *Track) AddAudioSink(s AudioSink) {
 func (t *Track) RemoveAudioSink(s AudioSink) {
 	t.mu.Lock()
 	for i, x := range t.asinks {
-		if x == s {
+		if sameSink(x, s) {
 			t.asinks = removeAt(t.asinks, i)
 			break
 		}

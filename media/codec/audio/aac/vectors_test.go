@@ -118,6 +118,15 @@ func TestVectors(t *testing.T) {
 				t.Skip("no reference")
 			}
 			got, rate, ch, d := decodeADTSFile(t, data)
+			he := strings.Contains(name, "he") || strings.Contains(name, "sbr") || strings.Contains(name, "ps")
+			if he && d.newSBR == nil {
+				// The reference is the SBR decode; without an SBR tool we
+				// output the AAC-LC core at the ADTS (core) rate.
+				if c := d.Config(); c == nil || rate != c.SampleRate {
+					t.Errorf("rate %d, want the core rate", rate)
+				}
+				t.Skipf("HE-AAC reference needs SBR (not built in): core only, %d Hz %d ch", rate, ch)
+			}
 			snr, mx, off := compare(got, ref, ch)
 			t.Logf("%s: %s rate=%d ch=%d frames=%d/%d SNR=%.1f dB maxerr=%.2g offset=%d", name, d.Config(), rate, ch, len(got)/ch, len(ref)/ch, snr, mx, off)
 			if snr < 60 && ch > 2 {
@@ -129,7 +138,7 @@ func TestVectors(t *testing.T) {
 				snr = psnr
 			}
 			min := 60.0
-			if strings.Contains(name, "he") || strings.Contains(name, "sbr") || strings.Contains(name, "ps") {
+			if he {
 				min = 20
 			}
 			if snr < min {

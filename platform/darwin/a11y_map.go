@@ -71,12 +71,64 @@ func axRawChildren(h *a11y.Hub, ref a11y.NodeRef) []a11y.NodeRef {
 	return out
 }
 
+// axLeaf reports whether n is exposed without its content: roles whose
+// children are presentational (ARIA "Children Presentational", WebKit's
+// canHaveChildren) such as buttons, check boxes, radio buttons, tabs,
+// images and sliders, so VoiceOver reads one control instead of "button,
+// group". Interactive children stay (a browser tab's Close button,
+// axChildren). A collapsed pop-up button (select, menu button) hides its
+// options; an expanded one shows them.
+func axLeaf(n *a11y.Node) bool {
+	switch n.Role {
+	case a11y.RoleToggleButton, a11y.RoleCheckBox, a11y.RoleSwitch, a11y.RoleRadio, a11y.RoleTab,
+		a11y.RoleImage, a11y.RoleSlider, a11y.RoleProgressBar, a11y.RoleMeter, a11y.RoleSeparator,
+		a11y.RoleDisclosureTriangle, a11y.RoleStaticText, a11y.RoleOption:
+		return true
+	case a11y.RoleButton:
+		if n.HasPopup != "" && n.HasPopup != "false" {
+			return !n.States.Has(a11y.StateExpanded)
+		}
+		return true
+	case a11y.RoleComboBox:
+		return !n.States.Has(a11y.StateEditable) && !n.States.Has(a11y.StateExpanded)
+	}
+	return false
+}
+
 // axChildren returns the exposed children of ref: flattened children
 // are replaced by their own exposed children.
 func axChildren(h *a11y.Hub, ref a11y.NodeRef) []a11y.NodeRef {
+	_, n, ok := axNode(h, ref)
+	if ok && axLeaf(&n) {
+		if n.Role == a11y.RoleComboBox || n.Role == a11y.RoleButton && n.HasPopup != "" && n.HasPopup != "false" {
+			return nil // collapsed pop-up: its options
+		}
+		var out []a11y.NodeRef
+		axAppendInteractive(h, axRawChildren(h, ref), &out, 0)
+		return out
+	}
 	var out []a11y.NodeRef
 	axAppendExposed(h, axRawChildren(h, ref), &out, 0)
 	return out
+}
+
+// axAppendInteractive appends the interactive descendants of refs (those
+// with actions or focus), not looking inside them.
+func axAppendInteractive(h *a11y.Hub, refs []a11y.NodeRef, out *[]a11y.NodeRef, depth int) {
+	if depth > axMaxDepth || len(*out) >= a11y.MaxChildren {
+		return
+	}
+	for _, c := range refs {
+		_, n, ok := axNode(h, c)
+		if !ok || axSkipped(&n) {
+			continue
+		}
+		if n.Actions != 0 || n.States.Has(a11y.StateFocusable) {
+			*out = append(*out, c)
+			continue
+		}
+		axAppendInteractive(h, axRawChildren(h, c), out, depth+1)
+	}
 }
 
 func axAppendExposed(h *a11y.Hub, refs []a11y.NodeRef, out *[]a11y.NodeRef, depth int) {
@@ -191,10 +243,26 @@ func axExposedSelfOrAncestor(h *a11y.Hub, ref a11y.NodeRef) (a11y.NodeRef, bool)
 	if !ok {
 		return a11y.NodeRef{}, false
 	}
-	if !axFlattened(&n) && !axSkipped(&n) {
-		return ref, true
+	out := ref
+	if axFlattened(&n) || axSkipped(&n) {
+		if out, ok = axParent(h, ref); !ok {
+			return a11y.NodeRef{}, false
+		}
 	}
-	return axParent(h, ref)
+	// inside a control exposed without its content: the control
+	if _, on, ok := axNode(h, out); ok && (on.Actions != 0 || on.States.Has(a11y.StateFocusable)) {
+		return out, true
+	}
+	for p, i := out, 0; i < axMaxDepth; i++ {
+		var ok bool
+		if p, ok = axParent(h, p); !ok {
+			break
+		}
+		if _, pn, ok := axNode(h, p); ok && axLeaf(&pn) {
+			out = p
+		}
+	}
+	return out, true
 }
 
 // axWindowRect returns ref's bounds in window device pixels.
@@ -793,6 +861,14 @@ func axSelectorAllowed(n *a11y.Node, selector string) bool {
 		return n.States.Has(a11y.StateFocusable) || n.Actions&a11y.ActFocus != 0
 	case "setAccessibilitySelectedTextRange:":
 		return axIsText(n) && n.Role != a11y.RoleStaticText
+	case "isAccessibilityExpanded":
+		// Only nodes with an expanded/collapsed state: answering NO for
+		// every element makes VoiceOver say "collapsed" everywhere.
+		return n.States&(a11y.StateExpanded|a11y.StateCollapsed) != 0
+	case "isAccessibilitySelected":
+		return n.States&(a11y.StateSelectable|a11y.StateSelected) != 0
+	case "isAccessibilityRequired":
+		return n.States.Has(a11y.StateRequired)
 	case "accessibilityPerformConfirm", "accessibilityPerformCancel", "accessibilityPerformRaise",
 		"accessibilityPerformPick", "accessibilityPerformDelete":
 		return false

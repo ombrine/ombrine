@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64) && !novaapi
+//go:build linux && !android && (amd64 || arm64) && !novaapi
 
 package vaapi
 
@@ -53,6 +53,34 @@ func (backend) Probe() ([]hw.Capability, error) {
 		out = append(out, c)
 	}
 	for _, info := range infos[:1] { // the first render node serves everything
+		if vp9DecodeReady {
+			if m := vp9DeviceProfiles(&info); len(m) > 0 {
+				c := hw.Capability{Codec: media.CodecVP9, Accel: hw.AccelHardware, LowLatency: true,
+					MinWidth: vp9MinSize, MinHeight: vp9MinSize, BitDepths: []int{8}}
+				var profiles []int
+				for _, p := range []int{0, 2} {
+					if dc, ok := m[p]; ok {
+						profiles = append(profiles, p)
+						c.MaxWidth, c.MaxHeight = max(c.MaxWidth, dc.MaxWidth), max(c.MaxHeight, dc.MaxHeight)
+						if p == 2 {
+							c.BitDepths = []int{8, 10}
+						}
+					}
+				}
+				add(c, profiles)
+			}
+		}
+		if av1DecodeReady {
+			if m := av1DeviceProfiles(&info); m[8].Decode {
+				c := hw.Capability{Codec: media.CodecAV1, Accel: hw.AccelHardware, LowLatency: true,
+					MinWidth: av1MinSize, MinHeight: av1MinSize, BitDepths: []int{8},
+					MaxWidth: m[8].MaxWidth, MaxHeight: m[8].MaxHeight}
+				if m[10].Decode {
+					c.BitDepths = []int{8, 10}
+				}
+				add(c, []int{0})
+			}
+		}
 		for _, c := range info.Caps {
 			if c.Codec != media.CodecH264 {
 				continue // HEVC/VP9/AV1: not wired up yet
@@ -75,6 +103,20 @@ func (backend) Probe() ([]hw.Capability, error) {
 
 // NewDecoder implements hw.Backend.
 func (backend) NewDecoder(c hw.Capability, cfg hw.DecoderConfig) (hw.Decoder, error) {
+	if c.Codec == media.CodecVP9 && vp9DecodeReady {
+		d, err := NewVP9Decoder()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", video.ErrUnsupported, err)
+		}
+		return d, nil
+	}
+	if c.Codec == media.CodecAV1 && av1DecodeReady {
+		d, err := NewAV1Decoder()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", video.ErrUnsupported, err)
+		}
+		return d, nil
+	}
 	if c.Codec != media.CodecH264 || !h264DecodeReady {
 		return nil, fmt.Errorf("%w: vaapi %s decode not available", video.ErrUnsupported, c.Codec)
 	}
@@ -82,6 +124,7 @@ func (backend) NewDecoder(c hw.Capability, cfg hw.DecoderConfig) (hw.Decoder, er
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", video.ErrUnsupported, err)
 	}
+	d.SetLowLatency(cfg.LowLatency)
 	return d, nil
 }
 
@@ -99,3 +142,9 @@ func (backend) NewEncoder(c hw.Capability) (video.Encoder, error) {
 
 // h264DecodeReady enables H.264 decode (JVT AVCv1: 130 of 135 bit-exact on radeonsi, the rest use FMO/ASO or SP/SI, which VA does not decode; FRExt: every 4:2:0 8-bit stream).
 var h264DecodeReady = true
+
+// vp9DecodeReady enables VP9 decode (profiles 0 and 2).
+var vp9DecodeReady = true
+
+// av1DecodeReady enables AV1 decode (main profile, 8 and 10-bit).
+var av1DecodeReady = true

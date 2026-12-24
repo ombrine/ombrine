@@ -1,13 +1,15 @@
 package pc
 
 import (
-	"browser/rtc"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"browser/media/codec/video"
 	"browser/media/mstream"
+	"browser/rtc"
 	"browser/rtc/sdp"
 )
 
@@ -41,7 +43,11 @@ type Transceiver struct {
 	recvExt          []sdp.Extmap
 	remoteSSRCs      []uint32
 	remoteRIDs       []string
-	remoteSending    bool // the remote description lets the peer send to us
+	remoteSim        []uint32 // a=ssrc-group:SIM of the remote description (video)
+	remoteSimRTX     []uint32
+	sendRIDs         []string // simulcast layers the answer accepted (we offered rids), paused ones included
+	pausedRIDs       []string // the accepted layers the answer paused ("~rid", RFC 8853): not sent
+	remoteSending    bool     // the remote description lets the peer send to us
 
 	sender   *Sender
 	receiver *Receiver
@@ -219,6 +225,26 @@ type Sender struct {
 
 	encodings []Encoding
 	txnID     string
+
+	// Legacy (SSRC) simulcast from a=ssrc-group:SIM in the applied local
+	// description (SDP munging, as lib-jitsi-meet does): layer SSRCs low
+	// to high and their FID (RTX) partners, 0 when none.
+	sim, simRTX []uint32
+	legacyEncs  bool // encodings were created for sim (reset when sim goes away)
+
+	xform atomic.Pointer[TransformPort] // encoded transform (transform.go)
+}
+
+// layerActive reports whether encoding i (rid when simulcast) sends:
+// active in the parameters and not paused by the answer (p.mu held).
+func (s *Sender) layerActive(i int, rid string) bool {
+	if rid != "" && slices.Contains(s.t.pausedRIDs, rid) {
+		return false
+	}
+	if i < len(s.encodings) {
+		return s.encodings[i].Active
+	}
+	return true
 }
 
 // Track returns the track being sent (nil when none).
@@ -357,6 +383,8 @@ type Receiver struct {
 
 	mu          sync.Mutex
 	bufferDelay time.Duration
+
+	xform atomic.Pointer[TransformPort] // encoded transform (transform.go)
 }
 
 // Track returns the remote track.

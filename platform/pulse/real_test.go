@@ -15,7 +15,7 @@ func TestRealServer(t *testing.T) {
 		t.Skip("set BROWSERGO_PULSE_REAL=1 to test against the running PulseAudio/PipeWire server")
 	}
 	const rate = 48000
-	s, err := Open(ptypes.AudioConfig{SampleRate: rate, Channels: 2, Name: "browser-go test"})
+	s, err := Open(ptypes.AudioConfig{SampleRate: rate, Channels: 2, Name: "ombrine test"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("B118\xe8\xe81A01010X\xe8'xa08\xe8'020807x\xe8'12Z1B")

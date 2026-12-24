@@ -18,13 +18,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
 
 	"github.com/ebitengine/purego"
 
+	"browser/internal/product"
 	"browser/platform/internal/ptypes"
 )
 
@@ -261,6 +261,11 @@ func doInitApp() error {
 				nsString("AppleInterfaceThemeChangedNotification"), uintptr(0))
 		})
 	}
+	// No "Show Tab Bar"/"Show All Tabs" in the View menu: the browser has
+	// its own tabs (native window tabbing would group our windows).
+	if c := class("NSWindow"); c != 0 && msgBool(c, "respondsToSelector:", sel("setAllowsAutomaticWindowTabbing:")) {
+		msg(c, "setAllowsAutomaticWindowTabbing:", false)
+	}
 	buildMenu(nsApp)
 	app.nsApp = nsApp
 	return nil
@@ -359,6 +364,7 @@ func becomeForegroundApp() {
 	app.policyOnce.Do(func() {
 		const nsApplicationActivationPolicyRegular = 0
 		msg(app.nsApp, "setActivationPolicy:", int64(nsApplicationActivationPolicyRegular))
+		setDefaultDockIcon() // dockicon_darwin.go: the logo when not in a bundle
 	})
 	activateApp()
 }
@@ -383,67 +389,71 @@ func recoverCallback(where string) {
 	}
 }
 
-// appName is the process name shown in the menu.
-func appName() string {
-	n := filepath.Base(os.Args[0])
-	if n == "" || n == "." || n == "/" {
-		n = "Browser"
-	}
-	return n
-}
+// appName is the product name used in the menu bar ("About X", "Hide
+// X", "Quit X"). AppKit titles the application menu itself from the
+// bundle's CFBundleName (or the process name when unbundled).
+func appName() string { return product.Name }
 
-// buildMenu installs: <App> → Hide/Quit; Edit → Undo/Redo/Cut/Copy/
-// Paste/Select All; View → Enter Full Screen. Edit actions go to the
-// first responder (our view), which turns them into key events.
+// menuActions are the items of the menu bar that deliver a shortcut or a
+// command, indexed by their NSMenuItem tag (written once by buildMenu on
+// the main thread before the menu exists, read-only afterwards).
+var menuActions []menuItem
+
+// menuOptional holds the NSMenuItems of optional items by command name
+// (main thread only).
+var menuOptional = map[string]uintptr{}
+
+// buildMenu installs the menu bar of appMenus (menu.go). Shortcut and
+// command items go to the first responder (our view: viewMenuShortcut,
+// viewMenuCommand), so they are disabled while no browser window is key;
+// the Edit actions are the view's edit handlers.
 func buildMenu(nsApp uintptr) {
-	const (
-		modShift   = 1 << 17
-		modControl = 1 << 18
-		modOption  = 1 << 19
-		modCommand = 1 << 20
-	)
 	menubar := allocInit("NSMenu")
-	addSubmenu := func(title string) uintptr {
-		item := allocInit("NSMenuItem")
-		msg(menubar, "addItem:", item)
-		release(item)
-		sub := msg(msg(class("NSMenu"), "alloc"), "initWithTitle:", nsString(title))
-		msg(item, "setSubmenu:", sub)
+	menuActions = menuActions[:0]
+	for _, def := range appMenus(appName()) {
+		top := allocInit("NSMenuItem")
+		msg(menubar, "addItem:", top)
+		release(top)
+		sub := msg(msg(class("NSMenu"), "alloc"), "initWithTitle:", nsString(def.Title))
+		msg(top, "setSubmenu:", sub)
 		release(sub)
-		return sub
-	}
-	add := func(menu uintptr, title, action, key string, mask uint64) {
-		var a uintptr
-		if action != "" {
-			a = sel(action)
+		for _, it := range def.Items {
+			if it.Title == "" {
+				msg(sub, "addItem:", msg(class("NSMenuItem"), "separatorItem"))
+				continue
+			}
+			action := it.Action
+			tag := -1
+			switch {
+			case it.Command != "":
+				action, tag = "browserGoMenuCommand:", len(menuActions)
+				menuActions = append(menuActions, it)
+			case action == "":
+				action, tag = "browserGoMenuShortcut:", len(menuActions)
+				menuActions = append(menuActions, it)
+			}
+			item := msg(sub, "addItemWithTitle:action:keyEquivalent:", nsString(it.Title), sel(action), nsString(it.Key))
+			if item == 0 {
+				continue
+			}
+			if it.Key != "" {
+				msg(item, "setKeyEquivalentModifierMask:", it.modifierMask())
+			}
+			if tag >= 0 {
+				msg(item, "setTag:", int64(tag))
+			}
+			if it.Optional {
+				menuOptional[it.Command] = item
+				msg(item, "setHidden:", !menuItemShown(it))
+			}
 		}
-		item := msg(menu, "addItemWithTitle:action:keyEquivalent:", nsString(title), a, nsString(key))
-		if item != 0 && mask != 0 {
-			msg(item, "setKeyEquivalentModifierMask:", mask)
+		switch def.Role {
+		case "window":
+			msg(nsApp, "setWindowsMenu:", sub)
+		case "help":
+			msg(nsApp, "setHelpMenu:", sub)
 		}
 	}
-	sep := func(menu uintptr) { msg(menu, "addItem:", msg(class("NSMenuItem"), "separatorItem")) }
-
-	name := appName()
-	appMenu := addSubmenu(name)
-	add(appMenu, "Hide "+name, "hide:", "h", 0)
-	add(appMenu, "Hide Others", "hideOtherApplications:", "h", modCommand|modOption)
-	add(appMenu, "Show All", "unhideAllApplications:", "", 0)
-	sep(appMenu)
-	add(appMenu, "Quit "+name, "terminate:", "q", 0)
-
-	edit := addSubmenu("Edit")
-	add(edit, "Undo", "undo:", "z", 0)
-	add(edit, "Redo", "redo:", "z", modCommand|modShift)
-	sep(edit)
-	add(edit, "Cut", "cut:", "x", 0)
-	add(edit, "Copy", "copy:", "c", 0)
-	add(edit, "Paste", "paste:", "v", 0)
-	add(edit, "Select All", "selectAll:", "a", 0)
-
-	view := addSubmenu("View")
-	add(view, "Enter Full Screen", "toggleFullScreen:", "f", modCommand|modControl)
-
 	msg(nsApp, "setMainMenu:", menubar)
 	release(menubar)
 }

@@ -102,7 +102,6 @@ func buildTables() {
 	kbdShort = kbdWindow(128, 6)
 	kbdLong960 = kbdWindow(960, 4)
 	kbdShort120 = kbdWindow(120, 6)
-	initSBRTables()
 }
 
 // sineWindow returns the rising half (n values) of a sine window of

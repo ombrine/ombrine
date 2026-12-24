@@ -362,8 +362,19 @@ func release(obj uintptr) {
 	}
 }
 
-// withPool runs fn inside an autorelease pool.
+// withPool runs fn inside an autorelease pool, on a locked OS thread.
+//
+// Autorelease pools belong to a thread: the pop must run on the thread of
+// the push. A goroutine that blocks inside fn (a Keychain or XPC call, a
+// channel wait) may otherwise resume on another thread, and popping
+// there pops that thread's pools (or none) and crashes later in
+// objc_autoreleasePoolPop (dogfood: SIGSEGV saving a password). Every
+// Objective-C call made off the main thread must run inside withPool (or
+// a main-thread dispatch); LockOSThread nests, so calling it on an
+// already locked goroutine (the main thread, a capture worker) is fine.
 func withPool(fn func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	p := objc_autoreleasePoolPush()
 	defer objc_autoreleasePoolPop(p)
 	fn()

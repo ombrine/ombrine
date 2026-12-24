@@ -84,8 +84,45 @@ func TestSmooth(t *testing.T) {
 		{"h264", 3840, 2160, 60, true},
 		{"av1", 0, 0, 0, true},
 	} {
-		if got := Smooth(c.codec, c.w, c.h, c.fr); got != c.want {
+		if got := Smooth(c.codec, c.w, c.h, c.fr); got != c.want && cpuShare() == 1 && !HardwareDecodes(c.codec) {
 			t.Errorf("Smooth(%s %vx%v@%v) = %v", c.codec, c.w, c.h, c.fr, got)
+		}
+		if c.w > 0 && c.codec != "h264" {
+			if got := smoothSW(c.codec, c.w, c.h, c.fr, 1); got != c.want {
+				t.Errorf("smoothSW(%s %vx%v@%v) = %v", c.codec, c.w, c.h, c.fr, got)
+			}
+		}
+	}
+	// a 4-thread machine: VP9 720p30 but not 1080p30, AV1 480p30
+	for _, c := range []struct {
+		codec    string
+		w, h, fr float64
+		want     bool
+	}{
+		{"vp9", 1280, 720, 30, true},
+		{"vp9", 1920, 1080, 30, false},
+		{"vp9", 1280, 720, 60, false},
+		{"av1", 854, 480, 30, true},
+		{"av1", 1280, 720, 30, false},
+	} {
+		if got := smoothSW(c.codec, c.w, c.h, c.fr, 0.25); got != c.want {
+			t.Errorf("smoothSW(%s %vx%v@%v, 4 threads) = %v", c.codec, c.w, c.h, c.fr, got)
+		}
+	}
+}
+
+// TestHEAAC: HE-AAC (mp4a.40.5) and HE-AAC v2 (mp4a.40.29) are reported
+// playable. The AAC decoder plays their AAC-LC core (no SBR/PS tool for
+// now: reduced bandwidth, PS streams mono or duplicated), as decoders
+// without SBR do; see media/codec/audio/aac/TODO.md.
+func TestHEAAC(t *testing.T) {
+	for _, c := range []string{"mp4a.40.5", "mp4a.40.05", "mp4a.40.29"} {
+		typ := `audio/mp4; codecs="` + c + `"`
+		if got := CanPlayType(typ); got != "probably" {
+			t.Errorf("CanPlayType(%s) = %q", typ, got)
+		}
+		if !IsTypeSupported(typ) {
+			t.Errorf("IsTypeSupported(%s) = false", typ)
 		}
 	}
 }

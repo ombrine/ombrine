@@ -46,6 +46,18 @@ func (q *evQueue) push(e ptypes.Event) {
 				q.mu.Unlock()
 				return
 			}
+		case ptypes.DragEvent:
+			if last, ok := q.items[n-1].(ptypes.DragEvent); ok && ev.Kind == ptypes.DragOver && last.Kind == ptypes.DragOver {
+				q.items[n-1] = ev
+				q.mu.Unlock()
+				return
+			}
+		case ptypes.ScreenEvent:
+			// a window drag sends WM_MOVE per step: one pending re-read is enough
+			if _, ok := q.items[n-1].(ptypes.ScreenEvent); ok {
+				q.mu.Unlock()
+				return
+			}
 		case ptypes.WheelEvent:
 			if last, ok := q.items[n-1].(ptypes.WheelEvent); ok && last.DeltaMode == ev.DeltaMode &&
 				last.Mods == ev.Mods && last.X == ev.X && last.Y == ev.Y {

@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 // Package ipred implements VP9 intra prediction: the edge preparation and
 // the ten predictors of the VP9 specification section 8.5.1 (bit-exact with
 // libvpx vp9/common/vp9_reconintra.c + vpx_dsp/intrapred.c as used by the

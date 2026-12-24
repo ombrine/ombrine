@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"browser/a11y"
+	"browser/internal/brand"
 	"browser/platform/internal/dbus"
 )
 
@@ -488,7 +489,7 @@ func (b *Bridge) serveRoot(m *dbus.Message) (dbus.Signature, []any, error) {
 		case "GetState":
 			return "au", []any{[]uint32{0, 0}}, nil
 		case "GetAttributes":
-			return "a{ss}", []any{map[string]string{"toolkit": "browser-go"}}, nil
+			return "a{ss}", []any{map[string]string{"toolkit": brand.Name}}, nil
 		case "GetApplication":
 			return "(so)", []any{b.ref(obj{root: true})}, nil
 		case "GetInterfaces":
@@ -535,7 +536,7 @@ func (b *Bridge) rootProp(iface, prop, name string, nkids int) (dbus.Variant, bo
 	case ifApplication:
 		switch prop {
 		case "ToolkitName":
-			return dbus.MakeVariant("browser-go"), true
+			return dbus.MakeVariant(brand.Name), true
 		case "Version":
 			v := b.opts.Version
 			if v == "" {

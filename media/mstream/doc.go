@@ -3,7 +3,11 @@
 // sink fan-out for raw video frames and 10 ms audio chunks, constraint
 // resolution (the getUserMedia fitness-distance algorithm),
 // settings/capabilities, and per-source adapters (frame-rate decimation,
-// scaling/cropping per track).
+// scaling/cropping per track). A capture device that can switch its
+// native format implements Reconfigurable (reconfig.go):
+// applyConstraints on the only track of an unshared camera reopens it at
+// the selected mode; capturesrc shares an open camera between
+// getUserMedia calls (capturesrc/share.go).
 //
 // Owner: WEB-MEDIA (videoconferencing design, seat 12). The M0 skeleton
 // (types.go, track.go) was landed by LEAD-PC from contract b.6; the owner

@@ -491,7 +491,9 @@ type micDevice struct {
 	opts   MicOptions
 	ch     int
 	proc   Processor
-	in     Input
+	in     Input // replaced only by the loop goroutine (reopen), under inMu
+	inMu   sync.Mutex
+	inDone bool // in is closed (closeInput)
 	mu     sync.Mutex
 	tracks []*micTrack
 	stop   chan struct{}
@@ -564,7 +566,7 @@ func (m *micDevice) loop() {
 	for {
 		select {
 		case <-m.stop:
-			m.in.Close()
+			m.closeInput()
 			return
 		default:
 		}
@@ -576,14 +578,14 @@ func (m *micDevice) loop() {
 		if err != nil {
 			select {
 			case <-m.stop:
-				m.in.Close()
+				m.closeInput()
 				return
 			default:
 			}
 			m.e.count(func(s *Stats) { s.InputErrors++ })
 			errs++
 			if !m.reopen() {
-				m.in.Close()
+				m.closeInput()
 				m.shutdown(err)
 				return
 			}
@@ -593,7 +595,7 @@ func (m *micDevice) loop() {
 		if n == 0 {
 			errs++
 			if errs > 1000 { // a device that never delivers
-				m.in.Close()
+				m.closeInput()
 				m.shutdown(errors.New("audiodevice: input stalled"))
 				return
 			}
@@ -656,7 +658,7 @@ func (m *micDevice) streamDelay() time.Duration {
 
 // reopen tries to reopen a failed input; false when it cannot.
 func (m *micDevice) reopen() bool {
-	m.in.Close()
+	m.closeInput()
 	for i := 0; i < reopenAttempts; i++ {
 		select {
 		case <-m.stop:
@@ -667,12 +669,34 @@ func (m *micDevice) reopen() bool {
 		in, err := m.e.cfg.OpenInput(InputConfig{DeviceID: m.id, SampleRate: rate, Channels: m.ch, Frames: frame10,
 			Voice: m.opts.EchoCancellation || m.opts.NoiseSuppression || m.opts.AutoGainControl})
 		if err == nil {
-			m.in = in
+			m.inMu.Lock()
+			select {
+			case <-m.stop: // shut down meanwhile: it closed the old input only
+				m.inMu.Unlock()
+				in.Close()
+				return false
+			default:
+			}
+			m.in, m.inDone = in, false
+			m.inMu.Unlock()
 			m.e.count(func(s *Stats) { s.Reopens++ })
 			return true
 		}
 	}
 	return false
+}
+
+// closeInput closes the current input once. shutdown calls it from
+// another goroutine so that a Read blocked in a stalled device returns
+// and the loop exits.
+func (m *micDevice) closeInput() {
+	m.inMu.Lock()
+	in, done := m.in, m.inDone
+	m.inDone = true
+	m.inMu.Unlock()
+	if !done && in != nil {
+		in.Close()
+	}
 }
 
 // shutdown ends the device: from Close (err nil), the last track's Stop
@@ -708,6 +732,7 @@ func (m *micDevice) shutdown(err error) {
 	default:
 		close(m.stop)
 	}
+	m.closeInput() // unblocks a Read stuck in a stalled device
 	for _, t := range tracks {
 		t.end()
 	}
@@ -718,6 +743,7 @@ type micTrack struct {
 	dev     *micDevice
 	sinks   []mstream.AudioSink // guarded by dev.mu
 	stopped bool
+	lost    bool // ended by the device (not by Stop): late OnEnded handlers fire at once
 	onEnded []func()
 	onMuted []func(bool)
 	endOnce sync.Once
@@ -817,6 +843,7 @@ func (t *micTrack) end() {
 		t.dev.mu.Lock()
 		was := t.stopped
 		t.stopped = true
+		t.lost = !was
 		cbs := append([]func(){}, t.onEnded...)
 		t.dev.mu.Unlock()
 		if was {
@@ -833,6 +860,11 @@ func (t *micTrack) OnEnded(fn func()) {
 		return
 	}
 	t.dev.mu.Lock()
+	if t.lost {
+		t.dev.mu.Unlock()
+		fn() // the device was lost before the handler was installed
+		return
+	}
 	t.onEnded = append(t.onEnded, fn)
 	t.dev.mu.Unlock()
 }

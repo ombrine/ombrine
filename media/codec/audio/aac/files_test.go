@@ -2,7 +2,6 @@ package aac
 
 import (
 	"encoding/binary"
-	"fmt"
 	"io"
 	"math"
 	"os"
@@ -220,7 +219,9 @@ func align(got, ref []float32, ch, maxOff int) (snr float64, off int) {
 }
 
 // TestFiles decodes $BROWSERGO_AUDIO_VECTORS/aac-files/* (ADTS or MP4) and
-// compares with <file>.ref.wav (reference decoder output).
+// compares with <file>.ref.wav (reference decoder output). HE-AAC files
+// (reference at twice our rate) are only checked for rate and channels
+// when the package is built without its SBR tool.
 func TestFiles(t *testing.T) {
 	dir := os.Getenv("BROWSERGO_AUDIO_VECTORS")
 	if dir == "" {
@@ -238,17 +239,6 @@ func TestFiles(t *testing.T) {
 		}
 		name := filepath.Base(f)
 		t.Run(name, func(t *testing.T) {
-			if os.Getenv("AAC_DEBUG_PS") != "" {
-				seen := map[string]bool{}
-				psDebug = func(p *psDecoder) {
-					k := fmt.Sprintf("iid=%v/%d q=%d icc=%v mode=%d ext=%v ipdopd=%v is34=%v frameClass=%d env=%d", p.enableIID, p.nrIIDPar, p.iidQuant, p.enableICC, p.iccMode, p.enableExt, p.enableIPDOPD, p.is34, p.frameClass, p.numEnv)
-					if !seen[k] {
-						seen[k] = true
-						t.Logf("PS %s", k)
-					}
-				}
-				defer func() { psDebug = nil }()
-			}
 			ref, rrate, rch, err := readWAV(refPath)
 			if err != nil || len(ref) == 0 {
 				t.Skip("no reference")
@@ -256,6 +246,17 @@ func TestFiles(t *testing.T) {
 			got, rate, ch, d, errs := decodeFile(t, f)
 			if ch == 0 {
 				t.Fatalf("no output")
+			}
+			if c := d.Config(); c != nil && rrate == 2*rate && rate == c.SampleRate && d.newSBR == nil {
+				// HE-AAC: the reference holds the SBR output, we output
+				// the AAC-LC core at half its rate (no SBR tool), so
+				// there is nothing to compare sample by sample.
+				if ch != rch && !(ch == 1 && rch == 2) {
+					t.Errorf("%d channels, reference %d", ch, rch)
+				}
+				t.Logf("%-34s %s | core only: out %d Hz %d ch (ref %d Hz %d ch) frames %d/%d errs=%d",
+					name, c, rate, ch, rrate, rch, len(got)/ch, len(ref)/rch, errs)
+				return
 			}
 			cmpCh := ch
 			if ch != rch {

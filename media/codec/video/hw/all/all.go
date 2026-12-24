@@ -14,9 +14,17 @@ import (
 	"browser/media/codec/video/av1"
 	"browser/media/codec/video/hw"
 	"browser/media/codec/video/vp9"
+	"browser/platform/helper"
 )
 
+// Helper processes (GPU, media: platform/helper) never probe codecs from
+// package init: no libva, no driver, no device opened before or outside
+// their sandbox. The media helper probes its backends itself when the
+// browser asks.
 func init() {
+	if helper.IsInvocation() {
+		return
+	}
 	hw.SetFallback(media.CodecVP9, func(o video.Options) video.Decoder { return vp9.New(o) })
 	hw.SetFallback(media.CodecAV1, func(o video.Options) video.Decoder { return av1.New(o) })
 	hw.Install()

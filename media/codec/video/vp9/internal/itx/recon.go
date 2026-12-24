@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package itx
 
 import "encoding/binary"
@@ -165,8 +167,11 @@ func ceilLog2(v int) int {
 func pass2D[P Pixel](dst []P, off, stride int, c, tmp []int32, log2n, rowT, colT, ri, ci int, lim int32, maxv int) bool {
 	n := 1 << log2n
 	nr := 1 << ri
-	last := -1
-	for r := 0; r < nr; r++ {
+	last, r0 := rowsSIMD(c, tmp, n, rowT, ri, ci, lim)
+	if last < -1 {
+		return false
+	}
+	for r := r0; r < nr; r++ {
 		nz, mg := row1D(rowT, ci, c[r*n:], tmp[r*n:])
 		if mg >= lim {
 			return false
@@ -179,6 +184,9 @@ func pass2D[P Pixel](dst []P, off, stride int, c, tmp []int32, log2n, rowT, colT
 		return true
 	}
 	kr := ceilLog2(last + 1)
+	if colsAddSIMD(dst, off, stride, tmp, n, colT, kr, last+1, maxv) {
+		return true
+	}
 	for i := 0; i < n; i++ {
 		col1D(colT, kr, tmp[i:], tmp[i:])
 	}
@@ -188,6 +196,9 @@ func pass2D[P Pixel](dst []P, off, stride int, c, tmp []int32, log2n, rowT, colT
 
 // addRes adds the n x n residual res to dst with clipping to [0, maxv].
 func addRes[P Pixel](dst []P, off, stride int, res []int32, n, maxv int) {
+	if addResSIMD(dst, off, stride, res, n, maxv) {
+		return
+	}
 	for j := 0; j < n; j++ {
 		r := res[j*n : j*n+n]
 		p := off + j*stride
@@ -251,6 +262,9 @@ func addDC[P Pixel](dst []P, off, stride int, c []int32, log2n, maxv int) {
 	shift := min(6, log2n+2)
 	a1 := int(int32(o+1<<(shift-1)) >> shift)
 	if a1 == 0 {
+		return
+	}
+	if addDCSIMD(dst, off, stride, n, a1, maxv) {
 		return
 	}
 	if d8, ok := any(dst).([]uint8); ok && n >= 8 {

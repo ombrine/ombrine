@@ -1,7 +1,7 @@
 // Package ptypes holds the window-system-neutral types shared by package
-// platform and its backends (platform/x11, platform/headless). Package
-// platform re-exports every identifier here via type aliases; import
-// browser/platform instead of this package.
+// platform and its backends (x11, wayland, windows, darwin, web,
+// headless). Package platform re-exports every identifier here via type
+// aliases; import browser/platform instead of this package.
 package ptypes
 
 import (
@@ -208,15 +208,40 @@ const (
 	CursorNWSEResize
 	CursorGrab
 	CursorNone
+	// The rest of the CSS keywords (appended: the values above stay).
+	CursorContextMenu
+	CursorCell
+	CursorVerticalText
+	CursorAlias
+	CursorCopy
+	CursorNoDrop
+	CursorGrabbing
+	CursorEResize
+	CursorNResize
+	CursorNEResize
+	CursorNWResize
+	CursorSResize
+	CursorSEResize
+	CursorSWResize
+	CursorWResize
+	CursorColResize
+	CursorRowResize
+	CursorAllScroll
+	CursorZoomIn
+	CursorZoomOut
 	numCursors
 )
 
 // NumCursors is the number of defined Cursor values.
 const NumCursors = int(numCursors)
 
-var cursorNames = [...]string{"default", "pointer", "text", "wait", "crosshair", "move",
+// cursorNames are the CSS keywords of the cursors, in Cursor order.
+var cursorNames = [numCursors]string{"default", "pointer", "text", "wait", "crosshair", "move",
 	"progress", "help", "not-allowed", "ew-resize", "ns-resize", "nesw-resize",
-	"nwse-resize", "grab", "none"}
+	"nwse-resize", "grab", "none",
+	"context-menu", "cell", "vertical-text", "alias", "copy", "no-drop", "grabbing",
+	"e-resize", "n-resize", "ne-resize", "nw-resize", "s-resize", "se-resize", "sw-resize", "w-resize",
+	"col-resize", "row-resize", "all-scroll", "zoom-in", "zoom-out"}
 
 func (c Cursor) String() string {
 	if c >= 0 && int(c) < len(cursorNames) {
@@ -226,37 +251,26 @@ func (c Cursor) String() string {
 }
 
 // CursorFromCSS maps a CSS cursor keyword to a Cursor (CursorDefault for
-// unknown values; "auto" is also CursorDefault).
+// unknown values; "auto" is also CursorDefault). Every CSS Basic UI
+// cursor keyword has its own Cursor; the legacy -webkit-grab/-webkit-
+// grabbing/-webkit-zoom-in/-webkit-zoom-out and "hand" are accepted too.
 func CursorFromCSS(s string) Cursor {
 	switch s {
-	case "pointer":
-		return CursorPointer
-	case "text", "vertical-text":
-		return CursorText
-	case "wait":
-		return CursorWait
-	case "crosshair", "cell":
-		return CursorCrosshair
-	case "move", "all-scroll":
-		return CursorMove
-	case "progress":
-		return CursorProgress
-	case "help", "context-menu":
-		return CursorHelp
-	case "not-allowed", "no-drop":
-		return CursorNotAllowed
-	case "ew-resize", "col-resize", "e-resize", "w-resize":
-		return CursorEWResize
-	case "ns-resize", "row-resize", "n-resize", "s-resize":
-		return CursorNSResize
-	case "nesw-resize", "ne-resize", "sw-resize":
-		return CursorNESWResize
-	case "nwse-resize", "nw-resize", "se-resize":
-		return CursorNWSEResize
-	case "grab", "grabbing":
+	case "-webkit-grab":
 		return CursorGrab
-	case "none":
-		return CursorNone
+	case "-webkit-grabbing":
+		return CursorGrabbing
+	case "-webkit-zoom-in":
+		return CursorZoomIn
+	case "-webkit-zoom-out":
+		return CursorZoomOut
+	case "hand":
+		return CursorPointer
+	}
+	for i, n := range cursorNames {
+		if n == s {
+			return Cursor(i)
+		}
 	}
 	return CursorDefault
 }
@@ -278,6 +292,33 @@ func (ScaleEvent) isEvent() {}
 type Scaler interface {
 	ScaleFactor() float64
 }
+
+// ScreenInfo describes the monitor a window is on, in device pixels in
+// the desktop's coordinate space (origin at the top left of the primary
+// monitor where the window system has global coordinates; Wayland has
+// none, so Monitor and Work start at 0,0 there and Frame is empty).
+type ScreenInfo struct {
+	// Monitor is the whole monitor; Work its work area: the monitor
+	// minus taskbars, docks and panels (Work = Monitor when unknown).
+	Monitor, Work image.Rectangle
+	// Frame is the window's outer rectangle, title bar and borders
+	// included (empty when unknown).
+	Frame image.Rectangle
+}
+
+// ScreenInfoer is optionally implemented by windows that know the
+// geometry of their monitor (screen.width/availWidth, outerWidth,
+// screenX in pages). ok is false when nothing is known. A ScreenEvent
+// is emitted when the result may have changed.
+type ScreenInfoer interface {
+	ScreenInfo() (si ScreenInfo, ok bool)
+}
+
+// ScreenEvent reports that the window moved, moved to another monitor,
+// or that the monitor's size or work area changed: re-read ScreenInfo.
+type ScreenEvent struct{}
+
+func (ScreenEvent) isEvent() {}
 
 // Fullscreener is optionally implemented by windows that can switch to
 // fullscreen (X11: _NET_WM_STATE_FULLSCREEN; Wayland:
@@ -301,4 +342,37 @@ type PrimarySelection interface {
 // window icon (X11 _NET_WM_ICON). Backends set a built-in default icon.
 type Iconer interface {
 	SetIcon(img image.Image) error
+}
+
+// Raiser is optionally implemented by windows that can bring themselves
+// to the front and take focus (Windows: restore and SetForegroundWindow),
+// e.g. when the user clicks a notification of one of its tabs. The
+// window system may refuse (focus-stealing prevention).
+type Raiser interface {
+	Raise()
+}
+
+// CommandEvent is an application command chosen from the system menu
+// bar that has no keyboard shortcut of its own (macOS "About" and
+// "Help"); commands with a shortcut arrive as the shortcut's KeyEvent.
+type CommandEvent struct{ Name string }
+
+// CommandEvent names.
+const (
+	CommandAbout = "about" // About <product>
+	CommandHelp  = "help"  // <product> Help
+	// CommandNewRegularWindow is File › New Regular Window, an optional
+	// item (MenuCommandShower) the UI shows while new windows are private.
+	CommandNewRegularWindow = "new-regular-window"
+)
+
+func (CommandEvent) isEvent() {}
+
+// MenuCommandShower is optionally implemented by windows of platforms
+// with a menu bar that has optional items (macOS): ShowMenuCommand shows
+// or hides the item sending CommandEvent{name}. Optional items start
+// hidden. The menu bar belongs to the application, so any window may
+// call it; unknown names are ignored.
+type MenuCommandShower interface {
+	ShowMenuCommand(name string, show bool)
 }

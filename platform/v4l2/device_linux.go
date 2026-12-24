@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"browser/internal/androidenv"
 )
 
 var (
@@ -177,6 +179,12 @@ func readNames(dir string, limit int) []string {
 
 // videoNodes returns the /dev/videoN names, sorted by N.
 func videoNodes() []string {
+	if androidenv.Active() {
+		// the x86_64 Android build is GOOS=linux: the app sandbox may not
+		// list /dev (each try is an SELinux denial in the log); cameras
+		// there would come through the Android shell
+		return nil
+	}
 	var out []string
 	for _, n := range readNames("/dev", 8192) {
 		if videoIndex(n) >= 0 {

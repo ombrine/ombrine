@@ -42,6 +42,7 @@ import (
 	"sync"
 	"time"
 
+	"browser/internal/i18n"
 	"browser/platform/internal/ptypes"
 )
 
@@ -347,7 +348,7 @@ func capMonitorList(c *conn) ([]capMonitor, []string) {
 			}
 		}
 		if titles[i] == "" {
-			titles[i] = "Screen " + strconv.Itoa(i+1)
+			titles[i] = i18n.T("platform_capture.screen_n", "Screen {n}", "n", i+1)
 		}
 	}
 	return mons, titles

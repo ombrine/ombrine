@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 // Package vp8 is a pure-Go VP8 decoder (RFC 6386), bit-exact with
 // libvpx. It registers itself with media/codec/video for media.CodecVP8.
 //

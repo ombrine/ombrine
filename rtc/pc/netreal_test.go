@@ -1,8 +1,10 @@
 package pc_test
 
 import (
+	"errors"
 	"os"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 	"weak"
@@ -291,3 +293,62 @@ type nopSink struct{}
 
 func (*nopSink) OnAudio(*mstream.AudioChunk)     {}
 func (*nopSink) OnFrame(*video.Frame, time.Time) {}
+
+// TestDataChannelSendWhileGetStats: RTCDataChannel.send on the page
+// goroutine racing getStats on the transport loop (collectStats holds
+// p.mu and takes each channel's lock) must not deadlock. Before the fix
+// Send held the channel lock and then took p.mu (maxMessage): a frozen
+// page within seconds of a real call. The test runs both for 3 s and
+// fails when getStats stops completing for 5 s; it skips Close then, so a
+// deadlock fails fast instead of hanging. Run with -race too.
+func TestDataChannelSendWhileGetStats(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real sockets")
+	}
+	loop := make(pageLoop, 4096)
+	a, b, dc, _ := loopbackPair(t, loop, nil)
+	stop := make(chan struct{})
+	var reports, last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	go func() { // getStats back to back
+		for {
+			got := make(chan struct{})
+			a.GetStats(nil, func(pc.Report) { close(got) })
+			select {
+			case <-got:
+				reports.Add(1)
+				last.Store(time.Now().UnixNano())
+			case <-stop:
+				return
+			}
+		}
+	}()
+	// GetStats completions are posted to the page loop: serve it while
+	// sending from it, as a page does.
+	msg := []byte("ping")
+	end := time.Now().Add(3 * time.Second)
+	sent := 0
+	for time.Now().Before(end) || reports.Load() < 20 {
+		if stall := time.Since(time.Unix(0, last.Load())); stall > 5*time.Second {
+			t.Fatalf("deadlock: no getStats for %v (%d reports, %d sends)", stall, reports.Load(), sent)
+		}
+		select {
+		case fn := <-loop:
+			fn()
+		default:
+		}
+		if dc.BufferedAmount() > 64<<10 {
+			// The race needs sends, not a flood that only fills the
+			// receive queues.
+			continue
+		}
+		if err := dc.Send(false, msg); err != nil && !errors.Is(err, rtc.ErrBudget) {
+			t.Fatal(err)
+		}
+		sent++
+	}
+	close(stop)
+	t.Logf("%d reports, %d sends", reports.Load(), sent)
+	a.Close()
+	b.Close()
+}

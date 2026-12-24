@@ -113,3 +113,39 @@ func TestIPv6AndDualStack(t *testing.T) {
 	}
 	e.exchangeData(a, b)
 }
+
+// TestRemoteCandidatesBeforeGather: an answerer whose offer carried the
+// candidates (Jitsi's JVB, mediasoup) adds them before it gathers; its
+// host bases must still pair with them. The offerer never learns the
+// answerer's candidates here, so only the answerer's checks can connect.
+func TestRemoteCandidatesBeforeGather(t *testing.T) {
+	e := newEnv(t, 1)
+	ha := e.host(nil, "a", "198.51.100.10", 5*time.Millisecond)
+	hb := e.host(nil, "b", "198.51.100.20", 5*time.Millisecond)
+	a := e.agent("a", ha, true, nil)
+	b := e.agent("b", hb, false, nil)
+	a.noTrick, b.noTrick = true, true
+	a.other, b.other = b, a
+	a.a.SetRemote(b.ufrag, b.pwd, false)
+	a.a.Gather()
+	if !e.run([]*peer{a}, 2*time.Second, func() bool { return a.gdone }) {
+		t.Fatal("offerer gathering did not complete")
+	}
+	b.a.SetRemote(a.ufrag, a.pwd, false)
+	for _, c := range a.cands {
+		c2, err := ParseCandidate(c.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.a.AddRemoteCandidate(c2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.state() != StateNew {
+		t.Fatalf("state %v before gathering", b.state())
+	}
+	b.a.Gather()
+	if !e.run([]*peer{a, b}, 5*time.Second, bothConnected(a, b)) {
+		t.Fatalf("not connected: a %v b %v", a.state(), b.state())
+	}
+}

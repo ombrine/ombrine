@@ -1,17 +1,19 @@
-// Package aac decodes MPEG-4 AAC: AAC-LC, HE-AAC v1 (SBR) and HE-AAC v2
-// (Parametric Stereo), from raw access units (MP4/Matroska, with an
-// AudioSpecificConfig) or ADTS frames.
+// Package aac decodes MPEG-4 AAC-LC, HE-AAC (SBR) and HE-AAC v2
+// (Parametric Stereo) from raw access units (MP4/Matroska, with an
+// AudioSpecificConfig) or ADTS frames. The SBR and PS tools (sbr_*.go,
+// ps_*.go, written from ISO/IEC 14496-3) plug in through sbrTool
+// (ext.go); with the tool cleared (tests), HE-AAC plays as its AAC-LC
+// core at the core sampling frequency, as decoders without SBR do.
 //
 // Output is interleaved float32 PCM in WAVE channel order (Buffer.Layout
 // set). Behaviour follows FFmpeg (and so Chromium) where streams are
 // ambiguous:
-//   - With SBR the output rate is twice the core rate, except for
-//     single-rate ("downsampled") SBR signalling. Implicitly signalled
-//     SBR is detected in the first frame after Configure; SBR data
-//     appearing later in such a stream is ignored, so the output format
-//     does not change mid-stream.
-//   - A mono SBR stream that does not rule PS out is output as stereo
-//     (identical channels until PS data appears).
+//   - With an SBR tool plugged in, the output rate is twice the core
+//     rate, except for single-rate ("downsampled") SBR signalling.
+//     Implicitly signalled SBR is detected in the first frame after
+//     Configure; SBR data appearing later in such a stream is ignored,
+//     so the output format does not change mid-stream. A mono SBR stream
+//     that does not rule PS out is then output as stereo.
 //   - Channel configuration 7 is decoded as 7.1 (side pair in the second
 //     front CPE) rather than the specification's 7.1(wide).
 //
@@ -40,8 +42,8 @@ type chanState struct {
 // elemState is the state of one channel element of the layout.
 type elemState struct {
 	ch      [2]chanState
-	sbr     *sbrDecoder
-	decoded bool // seen in the current frame
+	sbr     sbrTool // nil until SBR runs on the element
+	decoded bool    // seen in the current frame
 }
 
 // Decoder decodes one AAC stream. The Buffer returned by Decode (and its
@@ -63,7 +65,10 @@ type Decoder struct {
 	msUsed                  [8][maxSfb]bool
 	randState               uint32
 
-	sbrOn bool // SBR active (signalled or detected)
+	// newSBR creates SBR tools (newSBRTool, copied by NewDecoder); nil
+	// when there is no SBR implementation: the core is output alone.
+	newSBR func(sbrParams) sbrTool
+	sbrOn  bool // SBR active (signalled or detected; needs newSBR)
 	// sbrDown selects downsampled SBR (single-rate signalling): the
 	// output stays at the core rate.
 	sbrDown bool
@@ -71,7 +76,12 @@ type Decoder struct {
 	// locked is set once a frame has been decoded: implicit SBR is no
 	// longer enabled afterwards.
 	locked bool
-	psOn   bool // PS active: mono element rendered as stereo
+	// stereoOut renders the mono element of a mono layout as two output
+	// channels: through PS when SBR runs, else as a copy of the core.
+	stereoOut bool
+	// containerCh is the channel count Configure was given (0 if none).
+	containerCh int
+	extBuf      [maxExtPayload]byte // SBR payload handed to the tool
 
 	core [][]float32 // per output channel, frameLen
 	out  [][]float32 // per output channel, output frame length
@@ -88,7 +98,7 @@ type Decoder struct {
 // NewDecoder returns an unconfigured decoder.
 func NewDecoder() *Decoder {
 	initTables()
-	return &Decoder{randState: 0x1f2e3d4c}
+	return &Decoder{randState: 0x1f2e3d4c, newSBR: newSBRTool}
 }
 
 // Config returns the active stream configuration (nil before Configure
@@ -108,6 +118,7 @@ func (d *Decoder) SetCodecDelay(t time.Duration) {
 func (d *Decoder) Configure(cfg []byte, sampleRate, channels int) error {
 	d.cfg = nil
 	d.fromADTS = false
+	d.containerCh = max(channels, 0)
 	if len(cfg) == 0 {
 		if sampleRate <= 0 || channels <= 0 {
 			return nil // wait for ADTS headers
@@ -156,8 +167,10 @@ func (d *Decoder) setup(c *Config) error {
 	if d.fb == nil || d.fb.frameLen != d.frameLen {
 		d.fb = newFilterbank(d.frameLen)
 	}
-	d.sbrOn = c.SBR == 1
-	d.sbrDown = c.SBR == 1 && c.ExtSampleRate == c.SampleRate
+	// Explicitly signalled SBR runs only with a tool; without one the
+	// core is output at its own rate.
+	d.sbrOn = c.SBR == 1 && d.sbrUsable()
+	d.sbrDown = d.sbrOn && c.ExtSampleRate == c.SampleRate
 	d.locked = false
 	d.skip = -1
 	d.lay = nil
@@ -179,10 +192,17 @@ func (d *Decoder) setLayout(lay *chanLayout) {
 			d.elems[i].ch[c].overlap = make([]float32, d.frameLen)
 		}
 	}
-	// Mono SBR streams that do not rule PS out are rendered as stereo from
-	// the start (as FFmpeg/Chromium do), so PS data appearing later does
-	// not change the output format.
-	d.psOn = lay.channels == 1 && (c.PS == 1 || (c.PS == -1 && c.SBR == 1))
+	// With SBR running, mono streams that do not rule PS out are rendered
+	// as stereo from the start (as FFmpeg/Chromium do), so PS data
+	// appearing later does not change the output format. Without SBR the
+	// mono core is duplicated when the container announces stereo (the
+	// usual MP4 signalling of HE-AAC v2), unless PS is ruled out.
+	mono := lay.channels == 1 && lay.elems[0].typ == idSCE
+	if d.sbrOn {
+		d.stereoOut = mono && (c.PS == 1 || (c.PS == -1 && c.SBR == 1))
+	} else {
+		d.stereoOut = mono && c.PS != 0 && d.containerCh == 2
+	}
 	n := lay.channels
 	if n < 2 {
 		n = 2 // room for PS output
@@ -206,7 +226,7 @@ func (d *Decoder) Flush() {
 			e.ch[c].prevShape = 0
 		}
 		if e.sbr != nil {
-			e.sbr.clear()
+			e.sbr.Reset()
 		}
 	}
 	d.skip = -1
@@ -238,7 +258,7 @@ func (d *Decoder) OutputFormat() (rate, channels int) {
 		return rate, 0
 	}
 	channels = d.lay.channels
-	if d.psOn {
+	if d.stereoOut {
 		channels = 2
 	}
 	return rate, channels
@@ -344,7 +364,6 @@ func (d *Decoder) decodeRawLen(data []byte) (int, error) {
 	}
 	seq := 0   // order matching for channel configurations
 	last := -1 // element index for following FIL/SBR data
-	sbrSeen := false
 	elements := 0
 	for {
 		if r.overrun() {
@@ -420,16 +439,16 @@ func (d *Decoder) decodeRawLen(data []byte) (int, error) {
 				return 0, audio.Corruptf("aac: truncated fill element")
 			}
 			end := r.pos + 8*cnt
+			// extension_payload(): SBR data goes to the SBR tool of the
+			// preceding element (if any); everything else (fill bits,
+			// dynamic range control, data elements) is skipped.
 			typ := r.peek(4)
 			if (typ == extSBR || typ == extSBRCRC) && last >= 0 {
-				if err := d.handleSBR(r, last, cnt, typ == extSBRCRC); err == nil {
-					sbrSeen = true
-				}
+				d.handleSBR(r, last, cnt, typ == extSBRCRC)
 			}
 			r.pos = end
 		}
 	}
-	_ = sbrSeen
 	if d.lay == nil {
 		return 0, audio.Corruptf("aac: no program_config_element for channel configuration 0")
 	}
@@ -621,7 +640,7 @@ func (d *Decoder) skipCCE(r *bitReader) error {
 }
 
 // render produces the output channels of the frame in d.out: core samples
-// directly, or through SBR (and PS).
+// directly (duplicated for stereoOut), or through the SBR (and PS) tools.
 func (d *Decoder) render() {
 	n := d.frameLen
 	for i, le := range d.lay.elems {
@@ -645,24 +664,29 @@ func (d *Decoder) render() {
 			for c := 0; c < cnt; c++ {
 				copy(d.out[le.out[c]][:n], d.core[le.out[c]][:n])
 			}
+			if d.stereoOut {
+				copy(d.out[1][:n], d.core[0][:n])
+			}
 			continue
 		}
 		// Elements without SBR data (an LFE, or before the first SBR
-		// header) still go through the QMF banks, which then only
-		// resample, as in other decoders.
+		// header) still go through the tool, which then only resamples,
+		// as in other decoders.
 		if e.sbr == nil {
-			e.sbr = newSBRDecoder(d.cfg.SampleRate, d.frameLen, le.typ == idCPE, d.sbrDown)
+			e.sbr = d.newElemTool(i)
 		}
 		m := n * d.outMul()
-		if cnt == 1 {
-			if d.psOn {
-				e.sbr.apply(d.core[le.out[0]][:n], nil, d.out[0][:m], d.out[1][:m], true)
-			} else {
-				e.sbr.apply(d.core[le.out[0]][:n], nil, d.out[le.out[0]][:m], nil, false)
-			}
-		} else {
-			e.sbr.apply(d.core[le.out[0]][:n], d.core[le.out[1]][:n], d.out[le.out[0]][:m], d.out[le.out[1]][:m], false)
+		var core, out [2][]float32
+		core[0] = d.core[le.out[0]][:n]
+		out[0] = d.out[le.out[0]][:m]
+		switch {
+		case cnt == 2:
+			core[1] = d.core[le.out[1]][:n]
+			out[1] = d.out[le.out[1]][:m]
+		case d.stereoOut:
+			out[1] = d.out[1][:m]
 		}
+		e.sbr.Synthesize(core, out)
 	}
 }
 
@@ -711,7 +735,7 @@ func (d *Decoder) emit(s media.Sample, _ int) *audio.Buffer {
 		Channels:   chans,
 		Data:       pcm,
 	}
-	if d.psOn {
+	if d.stereoOut {
 		d.buf.Layout = audio.LayoutStereo
 	} else {
 		d.buf.Layout = d.lay.layout

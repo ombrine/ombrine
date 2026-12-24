@@ -1,4 +1,4 @@
-//go:build linux && arm
+//go:build linux && !android && arm
 
 package v4l2m2m
 

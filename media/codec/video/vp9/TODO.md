@@ -113,6 +113,48 @@ allocations per frame at T>1; the difference between runs is mostly host
 noise.) Single-thread profile (1080p): MC kernels ~43 %, loop filter
 kernels ~25 %, entropy parse ~17 %, the rest recon/LF mask glue.
 
+## Experimental SIMD build (GOEXPERIMENT=simd, amd64 AVX2; 2026-12-24)
+
+Optional, unsupported experimental variant (owner decision 2026-12-24: release
+and CI builds stay plain Go, GOAMD64=v1; docs/building.md, "Experimental
+SIMD build"): `GOEXPERIMENT=simd GOAMD64=v3 go build ./cmd/browser`. The
+default build is unchanged: each DSP package has `simd_amd64.go` (tag
+`goexperiment.simd && amd64`, `simd/archsimd`), a `simd_stub.go` whose
+hooks inline to false otherwise, and `simd_amd64_test.go` (SIMD vs scalar
+on random blocks with `useAVX2` flipped, plus a fuzz target). Every path
+is bit-identical to the scalar code; the libvpx vectors pass in the SIMD
+build (304/305 at Threads 1 and 4, as plain).
+
+- internal/mc: Predict (unscaled, any filter, w = 4 or 8k, at least one
+  non-zero phase), 8-bit (pmaddubsw tap pairs + wrapped 16-bit sums, the
+  SWAR range argument) and 16-bit (biased samples, pmaddwd; exact for any
+  uint16 contents, bilinear unclamped like the scalar code); 2-D passes
+  keep an 8-row sliding window in registers, w = 4/8 blocks put two rows
+  in one 256-bit vector. Falls back near the end of ref (loads read up to
+  13 samples / 2 rows past the block). PredictScaled stays scalar.
+  `FuzzPredictSIMD` 16.7 M execs, `FuzzConvolve` 3.2 M in the SIMD build.
+  Constant vectors come from tables, not Broadcast*: the compiler spilled
+  the scalars with legacy-SSE moves, which cost more than an 8x8 filter.
+- internal/lf: 8 edge positions per pass (int16 lanes, 8x8 transpose for
+  vertical edges), 8/10/12-bit, early out when no lane passes the mask;
+  edges shorter than 8, odd addressing and out-of-range uint16 samples go
+  to the scalar kernels. `FuzzLFSIMD` 48 M execs. Later: Filter4/8 "dual"
+  entry points (16 lanes), 16x8 transpose for vertical 16-wide edges.
+- internal/itx: 8/16/32-point row/column passes generated from
+  transforms_gen.go by `gensimd.go` (rerun after gen.go), V = plain int32
+  lanes below the generated `rowVLim`/`colVLim`, W = split-operand exact
+  rounding up to 2^24; residual and DC adds vectorised. Still scalar: 4x4,
+  row passes with fewer than 4 rows, AddWHT. `FuzzITXSIMD` 4.6 M execs.
+- YUV->RGBA (media/codec/video, see its TODO.md): ToRGBA ~4.5x faster,
+  scaled paths 1.3-2x.
+
+Decode fps, a Ryzen 7 5700G desktop, BenchmarkDecode, plain -> SIMD, mean of
+2 runs: 1080p30 8-bit T1 45.5 -> 70.1, T8 194 -> 287; 1080p60 8-bit T1
+47.9 -> 71.6, T8 200 -> 301; 1440p30 8-bit T1 21.6 -> 33.1, T8 85 -> 124;
+1080p30 10-bit T1 27.9 -> 57.5, T8 118 -> 243. GOAMD64=v3 alone is within
+noise. Remaining single-thread profile (8-bit, SIMD build): entropy parse
+~20 %, LF (kernels + mask glue) ~30 %, MC ~25 %.
+
 ## Gaps / leftovers
 
 - Frames wider than 8192 (media.MaxVideoWidth) are rejected by policy.
@@ -126,3 +168,18 @@ kernels ~25 %, entropy parse ~17 %, the rest recon/LF mask glue.
   1..80, fine).
 - Sub-8x8 chroma in 4:2:0 is predicted as one 4x4 block with the averaged
   MV (libvpx), not 2x2 blocks; the kernels handle any w,h, fine.
+
+## Possible later work (from the DSP status notes)
+- SIMD-free speedups for the full 16x16/32x32 inverse transforms (fused
+  column pass + add), and a SWAR DC-only path for 10-bit (uint16) blocks.
+  Current timings: internal/itx benchmarks.
+
+## Header-only parser for hardware decoders (vaapivp9, 2026-12-24)
+
+- syntax.go (added by vaapivp9, additive): `HeaderParser` / `Frames` /
+  `FrameHeader` export the uncompressed header and the reference state it
+  needs for VA-API (media/codec/video/hw, platform/vaapi), running the
+  decoder's own parseUncompressedHeader without decoding tiles. Its
+  `segmentParams` duplicates the dequant/loop-filter level code of
+  setupFrame: vp9core, if you change one, change the other (or factor them
+  into one helper); TestHeaderParserMatchesDecoder catches drift.

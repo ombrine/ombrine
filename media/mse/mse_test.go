@@ -253,3 +253,61 @@ func TestDurationlessFramesAndFrontTrim(t *testing.T) {
 		t.Fatalf("first frame %v: pts %v dur %v discard %v", st, s.PTS, s.Duration, s.DiscardFront)
 	}
 }
+
+// TestReaderBFrames: H.264 with B-frames (YouTube's avc1) stores frames in
+// decode order with presentation times jumping ahead (I0 P3 B1 B2 ...);
+// the reader must not take those jumps for gaps, from the start or after
+// a seek, while a real hole is still waited at.
+func TestReaderBFrames(t *testing.T) {
+	sb := newSB(t)
+	spec := fakemedia.Spec{Video: true, FPS: 30, Duration: 4 * time.Second, KeyEvery: 30}
+	sb.Append(fakemedia.Header(spec))
+	reorder := func(from, to time.Duration) []media.Sample {
+		ss := spec.Samples(from, to)
+		fd := ss[0].Duration
+		// decode order I P B B B per group of 4 after each key frame:
+		// PTS 0 4 1 2 3 8 5 6 7 ..., DTS one frame behind, increasing
+		out := make([]media.Sample, len(ss))
+		copy(out, ss)
+		for g := 0; g < len(ss); g += spec.KeyEvery {
+			for i := g + 1; i+3 < g+spec.KeyEvery && i+3 < len(ss); i += 4 {
+				out[i].PTS, out[i+1].PTS, out[i+2].PTS, out[i+3].PTS = ss[i+3].PTS, ss[i].PTS, ss[i+1].PTS, ss[i+2].PTS
+			}
+		}
+		for i := range out {
+			out[i].DTS = ss[i].PTS - fd
+		}
+		return out
+	}
+	first := reorder(0, 2*time.Second)
+	sb.Append(fakemedia.EncodeSamples(first))
+	sb.Append(fakemedia.EncodeSamples(reorder(3*time.Second, 4*time.Second)))
+	r := sb.TrackBuffers()[0].NewReader()
+	n, last := 0, time.Duration(0)
+	for {
+		s, _, st := r.Next()
+		if st != ReadOK {
+			break
+		}
+		n++
+		last = s.PTS
+	}
+	if n != len(first) {
+		t.Fatalf("read %d frames before the hole (last PTS %v), want %d; buffered %s", n, last, len(first), rangesString(sb.Buffered(false)))
+	}
+	// seek to the middle of a GOP: from its key frame, through the
+	// reordered frames
+	r.Seek(1500 * ms)
+	s, _, st := r.Next()
+	if st != ReadOK || (s.PTS-time.Second).Abs() > ms || !s.Key {
+		t.Fatalf("seek: %v %v %v", st, s.PTS, s.Key)
+	}
+	for i := 31; i < len(first); i++ { // the key frame at 1s is frame 30
+		if _, _, st := r.Next(); st != ReadOK {
+			t.Fatalf("after seek: frame %d: %v", i, st)
+		}
+	}
+	if _, _, st := r.Next(); st != ReadWait {
+		t.Fatalf("hole at 2s: %v", st)
+	}
+}

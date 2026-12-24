@@ -7,8 +7,10 @@
 // output: Scan walks the marker structure in bounded linear time and
 // rejects everything but 8-bit baseline/extended-sequential Huffman JPEG
 // with at most MaxScans scans, so a decode costs at most a few passes over
-// a frame of the negotiated size. Decoding uses the standard library's
-// image/jpeg (pure Go).
+// a frame of the negotiated size. The common camera variants are decoded
+// by a fast path straight into I420 (fast.go); others use the standard
+// library's image/jpeg (pure Go). Both give the same image up to IDCT
+// rounding (at most a level or two per sample).
 package mjpeg
 
 import (
@@ -226,6 +228,7 @@ type Frame struct {
 	YStride       int // = Width
 	CStride       int // = (Width+1)/2, also for V
 	scratch       []byte
+	fd            *fastDec // fast.go state, reused
 }
 
 func grow(b []byte, n int) []byte {
@@ -256,10 +259,32 @@ func DecodeI420(jpg []byte, w, h int, dst *Frame) (err error) {
 		data = dst.scratch
 	}
 	defer func() {
-		if r := recover(); r != nil { // defence in depth: image/jpeg should not panic
+		if r := recover(); r != nil { // defence in depth: neither decoder should panic
 			err = ErrFormat
 		}
 	}()
+	cw, ch := (w+1)/2, (h+1)/2
+	dst.Width, dst.Height, dst.YStride, dst.CStride = w, h, w, cw
+	dst.Y = grow(dst.Y, w*h)
+	dst.U = grow(dst.U, cw*ch)
+	dst.V = grow(dst.V, cw*ch)
+	// The fast path (fast.go) handles what cameras send; anything it
+	// skips or rejects goes through image/jpeg as before.
+	if decodeFast(data, dst) == nil {
+		if in.Components == 1 {
+			for i := range dst.U {
+				dst.U[i], dst.V[i] = 128, 128
+			}
+		}
+		return nil
+	}
+	return decodeStd(data, dst)
+}
+
+// decodeStd decodes with image/jpeg into dst (planes sized for its
+// Width x Height).
+func decodeStd(data []byte, dst *Frame) error {
+	w, h := dst.Width, dst.Height
 	m, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
 		return ErrFormat
@@ -267,11 +292,6 @@ func DecodeI420(jpg []byte, w, h int, dst *Frame) (err error) {
 	if m.Bounds() != image.Rect(0, 0, w, h) {
 		return ErrFormat
 	}
-	cw, ch := (w+1)/2, (h+1)/2
-	dst.Width, dst.Height, dst.YStride, dst.CStride = w, h, w, cw
-	dst.Y = grow(dst.Y, w*h)
-	dst.U = grow(dst.U, cw*ch)
-	dst.V = grow(dst.V, cw*ch)
 	switch m := m.(type) {
 	case *image.YCbCr:
 		return ycbcrToI420(m, dst)

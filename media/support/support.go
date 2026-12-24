@@ -174,14 +174,23 @@ func CanonicalCodec(s string) (string, bool) {
 	case "1": // WAVE format tag: PCM
 		return media.CodecPCM, true
 	case "mp4a.40.2", "mp4a.40.02", "mp4a.40.5", "mp4a.40.05", "mp4a.40.29", "mp4a.40", "mp4a.67", "mp4a.40.1":
+		// HE-AAC (40.5) and HE-AAC v2 (40.29) play as their AAC-LC core
+		// until the decoder has an SBR/PS tool (reduced bandwidth), as in
+		// decoders without SBR.
 		return media.CodecAAC, true
 	}
 	return "", false
 }
 
 // codecPlayable reports whether a decoder handles the entry (profile and
-// bit depth checks for video).
-func codecPlayable(entry, canon string) bool {
+// bit depth checks for video). noPlatform: the site may not use hardware
+// or OS video codecs (scope.go).
+func codecPlayable(entry, canon string, noPlatform bool) bool {
+	if noPlatform {
+		if ok, isVideo := playableNoPlatform(entry, canon); isVideo {
+			return ok
+		}
+	}
 	switch canon {
 	case media.CodecVP8, media.CodecVP9, media.CodecAV1, media.CodecH264, media.CodecHEVC:
 		return video.SupportsCodecString(entry)
@@ -212,7 +221,9 @@ func containerAvailable(c container, mse bool) bool {
 
 // CanPlayType implements HTMLMediaElement.canPlayType: "", "maybe" or
 // "probably".
-func CanPlayType(t string) string {
+func CanPlayType(t string) string { return canPlayType(t, false) }
+
+func canPlayType(t string, noPlatform bool) string {
 	essence, codecs, hasCodecs, ok := ParseType(t)
 	if !ok {
 		return ""
@@ -234,7 +245,7 @@ func CanPlayType(t string) string {
 		// the container could hold a codec we lack: "maybe" when we can
 		// decode at least one of its codecs
 		for _, k := range c.codecs {
-			if (k == media.CodecVP8 || k == media.CodecVP9 || k == media.CodecAV1 || k == media.CodecH264 || k == media.CodecHEVC) && video.Supported(k) || audio.Supported(k) {
+			if (k == media.CodecVP8 || k == media.CodecVP9 || k == media.CodecAV1 || k == media.CodecH264 || k == media.CodecHEVC) && videoCodecIn(k, noPlatform) || audio.Supported(k) {
 				return "maybe"
 			}
 		}
@@ -246,7 +257,7 @@ func CanPlayType(t string) string {
 	ambiguous := false
 	for _, e := range codecs {
 		canon, ok := CanonicalCodec(e)
-		if !ok || !allowed(c, canon) || !codecPlayable(e, canon) || legacyInMP4(c, e) {
+		if !ok || !allowed(c, canon) || !codecPlayable(e, canon, noPlatform) || legacyInMP4(c, e) {
 			return ""
 		}
 		if isAmbiguous(e) {
@@ -281,7 +292,9 @@ func allowed(c container, canon string) bool {
 // IsTypeSupported implements MediaSource.isTypeSupported (and
 // ManagedMediaSource's): true when the byte stream format has a segment
 // parser and every listed codec is decodable and allowed in it.
-func IsTypeSupported(t string) bool {
+func IsTypeSupported(t string) bool { return isTypeSupported(t, false) }
+
+func isTypeSupported(t string, noPlatform bool) bool {
 	essence, codecs, hasCodecs, ok := ParseType(t)
 	if !ok {
 		return false
@@ -301,10 +314,16 @@ func IsTypeSupported(t string) bool {
 	}
 	for _, e := range codecs {
 		canon, ok := CanonicalCodec(e)
-		if !ok || !allowed(c, canon) || !codecPlayable(e, canon) {
+		if !ok || !allowed(c, canon) || !codecPlayable(e, canon, noPlatform) {
 			return false
 		}
 		if legacyInMP4(c, e) {
+			return false
+		}
+		// Chromium's MSE refuses the ambiguous strings canPlayType
+		// answers "maybe" for ("avc1", "mp4a.40") and the "vp8.0" and
+		// "vp9.0" forms ("vp8" and "vp9" are accepted)
+		if isAmbiguous(e) || strings.EqualFold(e, "vp8.0") || strings.EqualFold(e, "vp9.0") {
 			return false
 		}
 		// MP3 in MP4 plays but is not an MSE byte stream codec (Chromium)
@@ -385,7 +404,8 @@ func lookup(essence string) (container, bool) {
 // and 720p at ~107 fps. VP9 is smooth up to 1080p60 and 1440p30; AV1 up
 // to 1080p30 (720p60 too), so pages pick VP9 for 1080p60 and nothing
 // above 1080p in AV1. Codecs without an entry (VP8, hardware H.264/HEVC)
-// are reported smooth.
+// are reported smooth. Machines with fewer than 16 hardware threads get
+// proportionally lower rates (cpuShare); a hardware decoder is smooth.
 func Smooth(codec string, width, height, fps float64) bool {
 	if !(fps > 0) {
 		fps = 30
@@ -393,15 +413,24 @@ func Smooth(codec string, width, height, fps float64) bool {
 	if !(width > 0) || !(height > 0) {
 		return true // no size given
 	}
+	if HardwareDecodes(codec) {
+		return true
+	}
+	return smoothSW(codec, width, height, fps, cpuShare())
+}
+
+// smoothSW is Smooth for the Go decoders on a machine with share times
+// the measured machine's threads.
+func smoothSW(codec string, width, height, fps, share float64) bool {
 	long, short := max(width, height), min(width, height)
 	rate := width * height * fps
 	switch codec {
 	case media.CodecVP9:
-		return long <= 2560 && short <= 1440 && rate <= 1920*1080*60
+		return long <= 2560 && short <= 1440 && rate <= 1920*1080*60*share
 	case media.CodecAV1:
-		return long <= 1920 && short <= 1080 && rate <= 1920*1080*30
+		return long <= 1920 && short <= 1080 && rate <= 1920*1080*30*share
 	case media.CodecVP8:
-		return rate <= 1920*1080*60
+		return rate <= 1920*1080*60*share
 	}
 	return true
 }

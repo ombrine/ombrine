@@ -40,7 +40,11 @@ func (w *Window) setFullscreen(on bool) {
 		w.fsStyle = getWindowLong(hwnd, gwlStyle)
 		w.fsPlace = windowPlacement{}
 		w.fsPlace.Length = uint32(unsafe.Sizeof(w.fsPlace))
-		procGetWindowPlacement.Call(hwnd, uintptr(unsafe.Pointer(&w.fsPlace)))
+		if r, _, _ := procGetWindowPlacement.Call(hwnd, uintptr(unsafe.Pointer(&w.fsPlace))); r != 0 {
+			w.plc.saveFullscreen(w.fsPlace) // placement_windows.go: Placement while fullscreen
+		} else {
+			w.plc.saveFullscreen(windowPlacement{})
+		}
 		mon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
 		mi := monitorInfo{}
 		mi.CbSize = uint32(unsafe.Sizeof(mi))

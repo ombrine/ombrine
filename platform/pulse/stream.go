@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"browser/internal/brand"
 	"browser/platform/internal/ptypes"
 )
 
@@ -169,7 +170,7 @@ func newStream(c *conn, cfg ptypes.AudioConfig) (*Stream, error) {
 		// v13
 		w.boolean(false) // muted
 		w.boolean(true)  // adjust_latency
-		w.proplist("media.name", name, "media.role", "video", "application.name", "browser-go")
+		w.proplist("media.name", name, "media.role", "video", "application.name", brand.Name)
 		if ver >= 14 {
 			w.boolean(false) // volume_set
 			w.boolean(false) // early_requests

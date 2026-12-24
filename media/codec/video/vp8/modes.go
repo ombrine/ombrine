@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // mv is a motion vector in 1/8 luma pixels (luma vectors are quarter-pel,

@@ -4,7 +4,8 @@
 
 Consumer: webapi/webaudio_stream.go (MediaStreamAudioSourceNode, MediaStreamAudioDestinationNode).
 
-1. Destination tap node (needed for MediaStreamAudioDestinationNode to carry audio; today its track is
+1. DONE 2026-12-23 (streamdest.go, used by webapi/webaudio_stream.go; `at` is time.Now() at the
+   quantum). Destination tap node (needed for MediaStreamAudioDestinationNode to carry audio; today its track is
    silent, it delivers no chunks). Something like:
 
    ```go

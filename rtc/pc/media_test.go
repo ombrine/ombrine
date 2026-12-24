@@ -141,3 +141,107 @@ func TestMediaLoopbackJitterReorder(t *testing.T) {
 		t.Fatalf("audible blocks %d of ~500", audible)
 	}
 }
+
+// TestMediaCongestionControl: transport-cc feedback drives the send
+// target and the encoder rate. On a 400 kb/s bottleneck the target
+// settles below the capacity and the queue stops overflowing; on an open
+// link it ramps up from the 300 kb/s start towards the streams' maximum.
+func TestMediaCongestionControl(t *testing.T) {
+	t.Run("bottleneck", func(t *testing.T) {
+		m := newMediaCall(t, vnet.LinkConfig{Delay: 20 * time.Millisecond, BandwidthBps: 400_000, QueueBytes: 40_000})
+		m.run(20 * time.Second)
+		st0 := m.pipe.A.Stats()
+		n0 := m.sink.Count()
+		m.run(10 * time.Second)
+		st1 := m.pipe.A.Stats()
+		target := m.a.CCTargetBps()
+		delivered := int64(st1.Bytes-st0.Bytes) * 8 / 10
+		t.Logf("target %d b/s, delivered %d b/s, queue drops %d (last 10 s), frames %d", target, delivered, st1.QueueDropped-st0.QueueDropped, m.sink.Count()-n0)
+		if target <= 0 || target > 400_000 {
+			t.Errorf("target %d b/s on a 400 kb/s link", target)
+		}
+		if target < 150_000 {
+			t.Errorf("target %d b/s: backed off too far", target)
+		}
+		if drops := st1.QueueDropped - st0.QueueDropped; drops > 30 {
+			t.Errorf("%d queue drops in the last 10 s: not adapting", drops)
+		}
+		if f := m.sink.Count() - n0; f < 200 {
+			t.Errorf("%d frames in 10 s", f)
+		}
+	})
+	t.Run("open", func(t *testing.T) {
+		m := newMediaCall(t, vnet.LinkConfig{Delay: 20 * time.Millisecond})
+		m.run(2 * time.Second)
+		early := m.a.CCTargetBps()
+		m.run(28 * time.Second)
+		target := m.a.CCTargetBps()
+		t.Logf("target %d b/s after 2 s, %d b/s after 30 s", early, target)
+		if early < 600_000 {
+			t.Errorf("target %d b/s after 2 s: the start probes did not lift it", early)
+		}
+		if target < 450_000 {
+			t.Errorf("target %d b/s after 30 s on an open link (start 300k, max ~630k)", target)
+		}
+	})
+}
+
+// TestReplaceTrack: replaceTrack(null) stops sending at once (the camera
+// must not keep streaming), and replaceTrack(other) sends the other
+// track's frames without renegotiation.
+func TestReplaceTrack(t *testing.T) {
+	setupFake()
+	clk := vnet.NewClock(time.Unix(1_800_000_000, 0))
+	ta, tb, _ := pctest.NewTransportPair(clk, vnet.LinkConfig{Delay: 10 * time.Millisecond}, 5)
+	w := &world{clk: clk, ta: ta, tb: tb}
+	a, b := w.peer(t, ta, probeFake), w.peer(t, tb, probeFake)
+	v1 := fake.NewVideoSource(clk, 160, 120, 30)
+	s, err := a.AddTrack(mstream.NewTrack(v1), "s")
+	must(t, err)
+	off := offer(t, a)
+	must(t, setLocal(a, "offer", off))
+	must(t, setRemote(b, "offer", off))
+	ans := answer(t, b)
+	must(t, setLocal(b, "answer", ans))
+	must(t, setRemote(a, "answer", ans))
+	sink := &fake.FrameSink{}
+	b.o.tracks[0].Receiver().Track().AddVideoSink(sink)
+	v1.Start()
+	run := func(d time.Duration) {
+		for el := time.Duration(0); el < d; el += 10 * time.Millisecond {
+			clk.Advance(10 * time.Millisecond)
+		}
+	}
+	run(2 * time.Second)
+	if sink.Count() < 30 {
+		t.Fatalf("decoded %d frames before replaceTrack", sink.Count())
+	}
+	replace := func(tr *mstream.Track) {
+		t.Helper()
+		var rerr error
+		called := false
+		s.ReplaceTrack(tr, func(e error) { rerr, called = e, true })
+		if !called || rerr != nil {
+			t.Fatalf("replaceTrack: called %v, err %v", called, rerr)
+		}
+	}
+	replace(nil)
+	run(500 * time.Millisecond) // in flight
+	n := sink.Count()
+	run(2 * time.Second)
+	if d := sink.Count() - n; d > 0 {
+		t.Errorf("replaceTrack(null): %d more frames decoded", d)
+	}
+	v2 := fake.NewVideoSource(clk, 320, 240, 30)
+	replace(mstream.NewTrack(v2))
+	v2.Start()
+	run(time.Second)
+	n = sink.Count()
+	run(2 * time.Second)
+	if d := sink.Count() - n; d < 30 {
+		t.Errorf("replaceTrack(other): %d frames in 2 s", d)
+	}
+	if sink.Last == nil || sink.Last.Width != 320 {
+		t.Errorf("receiver decodes %v, want the 320 px track", sink.Last)
+	}
+}

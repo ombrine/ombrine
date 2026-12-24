@@ -1,4 +1,5 @@
 // Code generated from X11/keysymdef.h and X11/XF86keysym.h; DO NOT EDIT.
+// X11 keysym data: The Open Group and DEC notices; see THIRD_PARTY_NOTICES.md.
 
 package keysym
 

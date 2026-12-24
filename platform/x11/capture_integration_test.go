@@ -186,11 +186,11 @@ func TestCaptureX11Integration(t *testing.T) {
 	testDisplay(t)
 	const tx, ty, tw, th = 100, 60, 320, 200
 	pat := capPattern(tw, th, 0)
-	browser := capShow(t, "browser-go capture host", 700, 500, capPattern(200, 100, 77))
+	browser := capShow(t, "ombrine capture host", 700, 500, capPattern(200, 100, 77))
 	target := capShow(t, "capture target ✓", tx, ty, pat)
 	// Another window of this process is not listed (_NET_WM_PID); the
 	// target pretends to belong to another process.
-	other := capShow(t, "browser-go second window", 900, 100, capPattern(50, 50, 1))
+	other := capShow(t, "ombrine second window", 900, 100, capPattern(50, 50, 1))
 	target.c.changeProperty(propModeReplace, target.id, target.atoms.netWMPid, atomCardinal, 32, u32list(uint32(os.Getpid()+1)))
 	target.c.sync()
 

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("0 1 tCp 1 0A0A0A0A-0AAA-0A0A-0A0A-0A0A00AA0A00.loCAl 0 typ host")

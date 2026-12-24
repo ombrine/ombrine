@@ -31,6 +31,11 @@ see "Verification status" below.
 | `a11y_darwin.go` | darwin | `Window.SetAccessibility(hub, appName)`: `BrowserGoAXElement` (NSAccessibilityElement subclass) per node, content-view `accessibilityChildren`/`HitTest:`/`FocusedUIElement`, actions, notifications from hub events |
 | `draw_darwin.go` | darwin | CGImage creation from the backing store, drawing into the view's CGContext |
 | `main_darwin_test.go`, `headless_darwin_test.go`, `gui_darwin_test.go` | darwin | tests to run on a Mac (see below) |
+| `menu.go` | none | menu bar table (App/File/Edit/View/History/Bookmarks/Window/Help), shortcut synthesis for menu items |
+| `menu_darwin.go` | darwin | menu actions of the view: shortcut items deliver their KeyEvent, About/Help a `CommandEvent` |
+| `filedialog.go`, `filedialog_darwin.go` | none / darwin | `FileDialoger`: NSOpenPanel / NSSavePanel sheets, filters as allowedFileTypes, replies once (cancelled when the window closes) |
+| `drop.go`, `drop_darwin.go` | none / darwin | NSDraggingDestination: Finder drops as `DragEvent` (files, URLs, text) |
+| `quarantine.go`, `shell_darwin.go` | none / darwin | quarantine of downloads through NSURLQuarantinePropertiesKey (LaunchServices event with the URLs) and kMDItemWhereFroms; Finder reveal / open |
 | `cmd/macdemo` | none | manual test program (also runs on X11/Wayland/Windows) |
 
 ## Design

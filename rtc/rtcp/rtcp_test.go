@@ -2,6 +2,7 @@ package rtcp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"reflect"
 	"testing"
@@ -240,5 +241,37 @@ func TestMarshalBufferSmall(t *testing.T) {
 		if _, err := p.MarshalTo(buf[:]); err == nil && !bytes.Equal(buf[:], make([]byte, 8)) {
 			t.Errorf("%T: marshalled into a short buffer", p)
 		}
+	}
+}
+
+// TestTransportCCCompoundBudget: one compound packet expands to at most
+// MaxTCCPackets transport-cc statuses in total, however many run-length
+// "all lost" feedbacks it packs.
+func TestTransportCCCompoundBudget(t *testing.T) {
+	one := func() []byte {
+		b := make([]byte, 28)
+		b[0] = 0x80 | FmtTransportCC
+		b[1] = TypeRTPFB
+		binary.BigEndian.PutUint16(b[2:], uint16(len(b)/4-1))
+		binary.BigEndian.PutUint16(b[4+8+2:], MaxTCCPackets) // packet status count
+		// three run-length chunks of "not received": 8191 + 8191 + 2
+		binary.BigEndian.PutUint16(b[20:], 0x1FFF)
+		binary.BigEndian.PutUint16(b[22:], 0x1FFF)
+		binary.BigEndian.PutUint16(b[24:], 0x0002)
+		return b
+	}
+	var compound []byte
+	for i := 0; i < MaxCompoundPackets; i++ {
+		compound = append(compound, one()...)
+	}
+	total, fbs := 0, 0
+	Unmarshal(compound, func(p Packet) {
+		if fb, ok := p.(*TransportCC); ok {
+			fbs++
+			total += len(fb.Received)
+		}
+	})
+	if fbs == 0 || total > MaxTCCPackets {
+		t.Fatalf("%d feedbacks, %d statuses from %d bytes", fbs, total, len(compound))
 	}
 }

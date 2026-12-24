@@ -27,3 +27,18 @@ Status (2026-12-23): complete real-time encoder; see doc.go for scope.
 - Done: media/all imports this package; hw has AccelGo (never filtered by policy), per-backend size limits, and
   forwards RequestRecovery/SetSpeed (hw.RecoveryRequester, hw.SpeedSetter).
 - rtc/pc: use RequestRecovery on loss reports where a key frame is not required (not wired yet).
+
+## 720p call cost (capfix-perf, 2026-12-23)
+- BenchmarkCall720p (bench_test.go: rtc/pc's configuration, one encoder
+  thread, automatic speed, 1.5 Mb/s, plus our decoder): Zen3 host under
+  load, GOMAXPROCS=4: encode 20.3 ms, decode 3.5 ms (wall) per frame.
+  40-thread Xeon host: encode 42-60 ms (over the 33 ms frame interval
+  even at speed 3: the automatic speed cannot keep up, so a 720p30 call
+  saturates a core there), decode 11-19 ms.
+- Profile (encode): fdct4x4, satd4, quantizeBlock, loop filter, residual4;
+  no allocation churn (24 allocs/frame). Decode: the loop filter is ~40 %
+  (innerFilter*/mbFilter*, sclamp). Gains now need data-parallel kernels
+  (several pixels per uint64, as video.half2x2 does) or a cheaper
+  first-stage motion search (above). rtc/pc should also downscale the
+  sent resolution when encode time stays above the frame interval at
+  speed 3 (see "Spatial scaling on CPU overload").

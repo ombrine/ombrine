@@ -2,9 +2,17 @@
 
 package platform
 
+import "browser/internal/androidenv"
+
 // PreferredLanguages returns the user's preferred UI languages from the
 // OS, or nil where the platform has no such setting beyond the locale
 // environment, which netload reads itself (netload.OSLanguages:
 // LANGUAGE/LC_ALL/LC_MESSAGES/LANG, and the Windows UI language). On macOS
-// it is [NSLocale preferredLanguages] (locale_darwin.go).
-func PreferredLanguages() []string { return nil }
+// it is [NSLocale preferredLanguages] (locale_darwin.go); in the Android
+// app, the system's LocaleList passed by the shell.
+func PreferredLanguages() []string {
+	if androidenv.Active() {
+		return androidenv.Locales()
+	}
+	return nil
+}

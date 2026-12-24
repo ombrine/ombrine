@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp9
 
 // Block sizes (libvpx BLOCK_SIZE order).

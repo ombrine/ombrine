@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"browser/rtc"
+	"browser/rtc/cc"
 	"browser/rtc/datachannel"
 	"browser/rtc/ice"
 	"browser/rtc/sctp"
@@ -34,10 +35,17 @@ type transportController struct {
 	sends      map[*Sender]*sendStream
 	rx         map[*Transceiver]*rxState
 	bySSRC     map[uint32]*rxState
+	signalled  map[uint32]*rxState  // the bySSRC entries the remote description signals (media.go)
+	streamMem  map[uint32]streamMem // numbering of stopped send streams, by SSRC (media.go)
 	twccSeq    uint16
 	rtcpSSRC   uint32
 	rtcpStop   func() bool
 	unknownRTP uint64
+	cc         ccState                          // congestion control (cc.go)
+	layerSSRC  map[*Sender]map[string][2]uint32 // simulcast layer SSRCs (media.go)
+	pacer      *cc.Pacer                        // created with the first transport-cc stream (pace.go)
+	paceStop   func() bool
+	paceAt     time.Time
 
 	sec *secureTransport // production transport (nil with Env.NewTransport)
 }
@@ -265,10 +273,11 @@ func (tc *transportController) takeDataEvents() {
 }
 
 func (tc *transportController) sendData(d *DataChannel, binary bool, data []byte) {
+	d.handedOff(len(data))
 	if d.ch == nil {
+		d.sent(len(data))
 		return
 	}
-	before := d.ch.BufferedAmount()
 	if err := d.ch.Send(binary, data); err != nil {
 		// send() validated state, size and the queue synchronously; this
 		// is the protocol's late verdict (the state or the peer's limit
@@ -278,7 +287,6 @@ func (tc *transportController) sendData(d *DataChannel, binary bool, data []byte
 		d.fire(func(o DataChannelObserver) { o.OnError(e) })
 		return
 	}
-	_ = before
 	tc.kick()
 }
 
@@ -421,7 +429,7 @@ func (tc *transportController) updateBuffered() {
 	for ch, d := range tc.channels {
 		now := ch.BufferedAmount()
 		d.mu.Lock()
-		diff := d.buffered - now
+		diff := d.buffered - d.inFlight - now // bytes still on the loop queue are not sent yet
 		d.mu.Unlock()
 		if diff > 0 {
 			d.sent(diff)
@@ -463,8 +471,21 @@ func (tc *transportController) addRemoteCandidate(c ice.Candidate) {
 		tc.p.loop.do(tc.sec.pump)
 	}
 }
-func (tc *transportController) senderTrackChanged(s *Sender)  {}
-func (tc *transportController) senderParamsChanged(s *Sender) {}
+
+// senderTrackChanged applies replaceTrack: updateMedia restarts the
+// sender's pipeline on the new track, or stops it for null.
+func (tc *transportController) senderTrackChanged(s *Sender) {
+	if !tc.closed {
+		tc.updateMedia()
+	}
+}
+
+func (tc *transportController) senderParamsChanged(s *Sender) {
+	if !tc.closed {
+		tc.ccStreamsChanged() // maxBitrate and active reach the allocation at the next tick
+		tc.updateScales(s)
+	}
+}
 
 func (tc *transportController) close() {
 	if tc.closed {
@@ -477,8 +498,9 @@ func (tc *transportController) close() {
 	if tc.rtcpStop != nil {
 		tc.rtcpStop()
 	}
+	tc.ccStop()
 	for s, ss := range tc.sends {
-		ss.pipe.stop()
+		ss.stop()
 		delete(tc.sends, s)
 	}
 	for _, rx := range tc.rx {

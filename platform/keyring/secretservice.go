@@ -282,6 +282,12 @@ func attrs(id string) map[string]string {
 	return map[string]string{"application": appName, vaultAttr: id}
 }
 
+// legacyAttrs are the attributes of items stored by versions released
+// before the rename.
+func legacyAttrs(id string) map[string]string {
+	return map[string]string{"application": legacyAppName, legacyVaultAttr: id}
+}
+
 func objectPaths(v any) []dbus.ObjectPath {
 	arr, _ := v.([]any)
 	var out []dbus.ObjectPath
@@ -360,7 +366,13 @@ func (ss *session) prompt(ctx context.Context, p dbus.ObjectPath) (dbus.Variant,
 // findItems returns unlocked items with the vault's attributes,
 // unlocking locked ones.
 func (ss *session) findItems(ctx context.Context, id string) ([]dbus.ObjectPath, error) {
-	r, err := ss.call(ctx, ssPath, ssService, "SearchItems", "a{ss}", attrs(id))
+	return ss.findItemsWith(ctx, attrs(id))
+}
+
+// findItemsWith returns unlocked items with attributes a, unlocking
+// locked ones.
+func (ss *session) findItemsWith(ctx context.Context, a map[string]string) ([]dbus.ObjectPath, error) {
+	r, err := ss.call(ctx, ssPath, ssService, "SearchItems", "a{ss}", a)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +386,7 @@ func (ss *session) findItems(ctx context.Context, id string) ([]dbus.ObjectPath,
 			return nil, err
 		}
 		// search again: what the prompt reports may include collections
-		r, err := ss.call(ctx, ssPath, ssService, "SearchItems", "a{ss}", attrs(id))
+		r, err := ss.call(ctx, ssPath, ssService, "SearchItems", "a{ss}", a)
 		if err != nil {
 			return nil, err
 		}
@@ -424,6 +436,14 @@ func (s *secretService) unprotect(id string, blob []byte, max int) ([][]byte, er
 	if err != nil {
 		return nil, err
 	}
+	legacy := false
+	if len(items) == 0 {
+		// an item of an older version (keyring.go)
+		if items, err = ss.findItemsWith(ctx, legacyAttrs(id)); err != nil {
+			return nil, err
+		}
+		legacy = true
+	}
 	if len(items) == 0 {
 		return nil, ErrNotFound
 	}
@@ -454,6 +474,12 @@ func (s *secretService) unprotect(id string, blob []byte, max int) ([][]byte, er
 	}
 	if len(keys) == 0 {
 		return nil, firstErr
+	}
+	if legacy && len(keys) == 1 && len(items) == 1 {
+		// copy the old item to a current one (best effort: the old item
+		// stays, so a failure loses nothing). Several old items are left
+		// as they are: only the vault knows which one opens it.
+		_ = ss.createItem(ctx, id, keys[0])
 	}
 	return keys, nil
 }
@@ -518,31 +544,8 @@ func (s *secretService) Protect(id string, key []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer ss.close()
-	col, err := ss.defaultCollection(ctx)
-	if err != nil {
+	if err := ss.createItem(ctx, id, key); err != nil {
 		return nil, err
-	}
-	secret, err := ss.encode(key)
-	if err != nil {
-		return nil, err
-	}
-	props := map[string]dbus.Variant{
-		ssItem + ".Label":      {Sig: "s", Value: itemLabel},
-		ssItem + ".Attributes": {Sig: "a{ss}", Value: attrs(id)},
-	}
-	r, err := ss.call(ctx, col, ssCollection, "CreateItem", "a{sv}(oayays)b", props, secret, true)
-	if err != nil {
-		return nil, err
-	}
-	if r.Signature != "oo" || len(r.Body) != 2 {
-		return nil, errors.New("secret service: bad CreateItem reply")
-	}
-	item, _ := r.Body[0].(dbus.ObjectPath)
-	prompt, _ := r.Body[1].(dbus.ObjectPath)
-	if (item == "" || item == noPrompt) && prompt != "" && prompt != noPrompt {
-		if _, err := ss.prompt(ctx, prompt); err != nil {
-			return nil, err
-		}
 	}
 	// read it back: a keyring that silently drops items must not leave
 	// the vault with an unrecoverable key
@@ -565,7 +568,39 @@ func (s *secretService) Protect(id string, key []byte) ([]byte, error) {
 	return []byte("ss:" + id), nil
 }
 
-// Delete removes the vault's item.
+// createItem stores key as the vault's item in the default collection
+// (replacing an item with the same attributes).
+func (ss *session) createItem(ctx context.Context, id string, key []byte) error {
+	col, err := ss.defaultCollection(ctx)
+	if err != nil {
+		return err
+	}
+	secret, err := ss.encode(key)
+	if err != nil {
+		return err
+	}
+	props := map[string]dbus.Variant{
+		ssItem + ".Label":      {Sig: "s", Value: itemLabel},
+		ssItem + ".Attributes": {Sig: "a{ss}", Value: attrs(id)},
+	}
+	r, err := ss.call(ctx, col, ssCollection, "CreateItem", "a{sv}(oayays)b", props, secret, true)
+	if err != nil {
+		return err
+	}
+	if r.Signature != "oo" || len(r.Body) != 2 {
+		return errors.New("secret service: bad CreateItem reply")
+	}
+	item, _ := r.Body[0].(dbus.ObjectPath)
+	prompt, _ := r.Body[1].(dbus.ObjectPath)
+	if (item == "" || item == noPrompt) && prompt != "" && prompt != noPrompt {
+		if _, err := ss.prompt(ctx, prompt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Delete removes the vault's items (current and older versions').
 func (s *secretService) Delete(id string) error {
 	if !validID(id) {
 		return errors.New("keyring: bad id")
@@ -581,7 +616,11 @@ func (s *secretService) Delete(id string) error {
 	if err != nil {
 		return err
 	}
-	for _, it := range items {
+	old, err := ss.findItemsWith(ctx, legacyAttrs(id))
+	if err != nil {
+		return err
+	}
+	for _, it := range append(items, old...) {
 		if !strings.HasPrefix(string(it), "/org/freedesktop/secrets/") {
 			continue
 		}

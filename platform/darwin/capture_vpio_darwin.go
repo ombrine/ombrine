@@ -19,9 +19,13 @@ package darwin
 //
 // VPIO cancels the echo of what it renders itself on element 0, so call
 // playback has to go through OpenVoiceOutput (ptypes.VoiceOutputter): the
-// returned stream queues into a lock-free ring that the render callback
-// drains (silence when empty or when no voice output is open). Playback
-// through the normal AudioQueue output is not part of the echo reference.
+// returned streams queue into lock-free rings that the render callback
+// drains and mixes (silence when empty or when no voice output is open).
+// Playback through the normal AudioQueue output is not part of the echo
+// reference, and on the macOS VM an AudioQueue output open in the same
+// process (even idle) stopped the cancellation altogether, so callers
+// move all of the process's playback onto voice outputs while the
+// capture is open (engine/rtcaudio.go).
 //
 // Real time: both callbacks only copy into or out of preallocated
 // lock-free rings (capture_vpio_portable.go) and update atomics; the
@@ -207,6 +211,7 @@ func openVPIO(c ptypes.AudioCaptureConfig, uid string, dev uint32) (*vpioStream,
 	s.rt.ch = vpioUnitChannels
 	frames := int(int64(c.SampleRate) * int64(ptypes.MaxAudioCaptureBuffer) / int64(time.Second))
 	s.rt.cap = newRTCapture(vpioUnitChannels, frames)
+	s.rt.mix = make([]float32, maxRenderBytes/4)
 	s.scratch = make([]float32, vpioUnitChannels*max(c.Frames, 480))
 	s.timer = time.NewTimer(time.Hour)
 	s.timer.Stop()
@@ -427,7 +432,7 @@ func vpioRenderCallback(refCon, flags, ts, bus, frames, ioData uintptr) uintptr 
 	s := vpios.enter(refCon)
 	if s == nil {
 		defer func() { recover() }()
-		renderSilenceOr(flags, ioData, nil)
+		renderSilenceOr(flags, ioData, nil, nil)
 		return 0
 	}
 	defer func() {
@@ -548,8 +553,10 @@ func (s *vpioStream) end(err error) {
 		s.errMu.Unlock()
 		s.closing.Store(true)
 		close(s.stop)
-		if o := s.rt.out.Load(); o != nil {
-			o.lose()
+		for i := range s.rt.outs {
+			if o := s.rt.outs[i].Load(); o != nil {
+				o.lose()
+			}
 		}
 		go s.teardown()
 	})
@@ -646,17 +653,31 @@ func (s *vpioStream) Close() error {
 // on its output element, so that it is the echo reference. Any rate and
 // channel count is accepted: channels are averaged to the unit's mono
 // (LFE left out) and the rate converted linearly to the capture rate.
-// One voice output per capture at a time.
+// Up to maxVoiceOutputs streams may be open at once; the render callback
+// mixes them (the sum is clipped), so every one is in the echo reference.
 func (s *vpioStream) OpenVoiceOutput(c ptypes.AudioConfig) (ptypes.AudioStream, error) {
 	if s.closing.Load() {
 		return nil, ptypes.ErrAudioLost
 	}
-	o, err := newVoiceOut(c, s.unitRate, s.outLat, func(o *voiceOut) { s.rt.out.CompareAndSwap(o, nil) })
+	o, err := newVoiceOut(c, s.unitRate, s.outLat, func(o *voiceOut) {
+		for i := range s.rt.outs {
+			if s.rt.outs[i].CompareAndSwap(o, nil) {
+				return
+			}
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
-	if !s.rt.out.CompareAndSwap(nil, o) {
-		return nil, errors.Join(ptypes.ErrNoAudio, errors.New("darwin capture: this capture already has a voice output"))
+	placed := false
+	for i := range s.rt.outs {
+		if s.rt.outs[i].CompareAndSwap(nil, o) {
+			placed = true
+			break
+		}
+	}
+	if !placed {
+		return nil, errors.Join(ptypes.ErrNoAudio, fmt.Errorf("darwin capture: more than %d voice outputs", maxVoiceOutputs))
 	}
 	if s.closing.Load() {
 		o.lose()

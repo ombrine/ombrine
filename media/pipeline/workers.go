@@ -112,7 +112,8 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 					if v.dec != nil {
 						v.dec.Close()
 					}
-					v.dec = video.NewWithOptions(cfg.Codec, video.Options{Threads: p.cfg.DecoderThreads, MaxPixels: p.cfg.MaxPixels})
+					v.dec = video.NewWithOptions(cfg.Codec, video.Options{Threads: p.cfg.DecoderThreads, MaxPixels: p.cfg.MaxPixels,
+						NoPlatform: p.cfg.NoPlatformVideo})
 					if v.dec == nil {
 						p.fail(ErrSrcUnsupported, "DECODER_ERROR_NOT_SUPPORTED: no decoder for "+cfg.Codec)
 						return
@@ -137,6 +138,15 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 			if errors.Is(err, video.ErrNeedKeyFrame) {
 				continue
 			}
+			if errors.Is(err, video.ErrPlatformNotAllowed) {
+				// the site may not use the hardware/OS decoder this
+				// codec needs: no retries, ask the owner (prompt)
+				if f := p.cfg.OnPlatformNeeded; f != nil {
+					f(cfg.Codec)
+				}
+				p.fail(ErrSrcUnsupported, "DECODER_ERROR_NOT_SUPPORTED: hardware video decoding is not allowed for this site")
+				return
+			}
 			errs++
 			if errs >= maxDecodeErrors {
 				p.fail(ErrDecode, "PIPELINE_ERROR_DECODE: "+err.Error())
@@ -157,17 +167,12 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 			}
 			lastPTS = f.PTS
 		}
-		// convert outside the lock (frames for the seek preroll are
-		// converted on demand: most are dropped)
+		// frames are converted for painting on demand
+		// (Player.CurrentFrame*): dropped frames never are, and frames
+		// painted small are converted at that size
 		conv := make([]*vframe, len(frames))
 		for i, f := range frames {
-			vf := &vframe{yuv: f, pts: f.PTS, dur: f.Duration}
-			if f.PTS+f.Duration > target {
-				vf.img = convert(f)
-				f.Release()
-				vf.yuv = nil
-			}
-			conv[i] = vf
+			conv[i] = &vframe{yuv: f, pts: f.PTS, dur: f.Duration}
 		}
 		p.mu.Lock()
 		if p.seekGen != gen {

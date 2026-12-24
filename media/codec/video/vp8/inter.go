@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // Inter prediction (RFC 6386 section 14, libvpx reconinter.c / filter.c).

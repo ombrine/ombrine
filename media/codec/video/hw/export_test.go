@@ -7,6 +7,7 @@ func ResetRegistry() {
 	regMu.Lock()
 	backends = nil
 	policy = Policy{}
+	frozen = nil
 	regMu.Unlock()
 	installMu.Lock()
 	installed = map[string]bool{}
@@ -17,4 +18,12 @@ func ResetRegistry() {
 func RegisterReady() {
 	waitForProbes(time.Second)
 	registerReady()
+}
+
+// Installed reports whether Install registered key ("dec:<codec>",
+// "enc:<codec>") (tests).
+func Installed(key string) bool {
+	installMu.Lock()
+	defer installMu.Unlock()
+	return installed[key]
 }

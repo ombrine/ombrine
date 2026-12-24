@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 // Package vp9 is a pure-Go VP9 decoder (profiles 0-3, 8/10/12-bit,
 // 4:2:0 / 4:2:2 / 4:4:0 / 4:4:4), bit-exact with libvpx. It registers
 // itself with media/codec/video for media.CodecVP9.

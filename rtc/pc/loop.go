@@ -23,6 +23,7 @@ type loop struct {
 	queue   []func() // inline: re-entrant calls
 	ch      chan func()
 	exited  chan struct{}
+	last    func() // goroutine mode: run after the queue drains (close)
 }
 
 // loopQueue bounds the commands waiting for the goroutine loop.
@@ -44,6 +45,13 @@ func (l *loop) run() {
 	defer close(l.exited)
 	for fn := range l.ch {
 		fn()
+	}
+	l.mu.Lock()
+	last := l.last
+	l.last = nil
+	l.mu.Unlock()
+	if last != nil {
+		last()
 	}
 }
 
@@ -98,10 +106,9 @@ func (l *loop) after(d time.Duration, fn func()) (stop func() bool) {
 
 // close stops accepting work; fn (may be nil) runs as the last function.
 // In goroutine mode close waits up to timeout for the loop to finish.
+// last runs even when the queue is full, and strictly after everything
+// queued before close.
 func (l *loop) close(last func(), timeout time.Duration) {
-	if last != nil {
-		l.do(last)
-	}
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -109,9 +116,26 @@ func (l *loop) close(last func(), timeout time.Duration) {
 	}
 	l.closed = true
 	if !l.inline {
+		l.last = last
 		close(l.ch)
+		l.mu.Unlock()
+	} else if l.running {
+		// Re-entered from a running function: the drain loop in do
+		// runs it after the functions already queued.
+		if last != nil {
+			l.queue = append(l.queue, last)
+		}
+		l.mu.Unlock()
+	} else {
+		l.running = true // do now refuses work: nothing re-enters
+		l.mu.Unlock()
+		if last != nil {
+			last()
+		}
+		l.mu.Lock()
+		l.running = false
+		l.mu.Unlock()
 	}
-	l.mu.Unlock()
 	if !l.inline {
 		select {
 		case <-l.exited:

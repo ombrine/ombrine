@@ -1,6 +1,9 @@
 package pc
 
 import (
+	"errors"
+	"fmt"
+	"image"
 	"math"
 	"strings"
 	"sync"
@@ -11,6 +14,7 @@ import (
 	"browser/media/codec/audio"
 	"browser/media/codec/video"
 	"browser/media/mstream"
+	"browser/rtc/cc"
 	"browser/rtc/neteq"
 	"browser/rtc/rtcp"
 	"browser/rtc/rtp"
@@ -33,7 +37,7 @@ const (
 
 // sendExts are the negotiated header extension ids for a sender.
 type sendExts struct {
-	mid, absSend, twcc, audioLevel uint8
+	mid, absSend, twcc, audioLevel, rid, rrid, dd uint8
 }
 
 func extsFrom(list []sdp.Extmap) sendExts {
@@ -51,6 +55,12 @@ func extsFrom(list []sdp.Extmap) sendExts {
 			e.twcc = uint8(x.ID)
 		case extAudioLevel:
 			e.audioLevel = uint8(x.ID)
+		case extRID:
+			e.rid = uint8(x.ID)
+		case extRepairedRID:
+			e.rrid = uint8(x.ID)
+		case extDD:
+			e.dd = uint8(x.ID)
 		}
 	}
 	return e
@@ -89,6 +99,120 @@ type sendStream struct {
 	rr                                remoteRR
 
 	pipe pipeline
+
+	// Simulcast: rid of this layer ("" without simulcast), its encoding
+	// index; the first layer (in tc.sends) holds the others in layers.
+	rid     string
+	encIdx  int
+	layered bool   // one of several simulcast layers (rid or SSRC simulcast)
+	key     string // layer configuration (updateMedia restarts on change)
+	layers  []*sendStream
+	dead    bool // removed from the transport (frames still in flight are dropped)
+
+	// Dependency descriptor (ddCodec streams with the extension
+	// negotiated): the next frame number, and whether a structure went
+	// out (delta frames before it carry none).
+	ddFrame uint16
+	ddSent  bool
+}
+
+// all returns the stream and its simulcast layers.
+func (ss *sendStream) all() []*sendStream {
+	if len(ss.layers) == 0 {
+		return []*sendStream{ss}
+	}
+	return append([]*sendStream{ss}, ss.layers...)
+}
+
+// stop stops the stream and its layers.
+func (ss *sendStream) stop() {
+	for _, l := range ss.all() {
+		l.dead = true
+		l.pipe.stop()
+	}
+}
+
+// eachSend calls fn for every outgoing stream, simulcast layers included.
+func (tc *transportController) eachSend(fn func(ss *sendStream)) {
+	for _, ss := range tc.sends {
+		fn(ss)
+		for _, l := range ss.layers {
+			fn(l)
+		}
+	}
+}
+
+// layerKey identifies a sender's simulcast configuration.
+func layerKey(rids []string, sim, simRTX []uint32) string {
+	if len(sim) > 1 {
+		var b strings.Builder
+		for i, id := range sim {
+			fmt.Fprintf(&b, "%d/%d,", id, simRTX[i])
+		}
+		return b.String()
+	}
+	return strings.Join(rids, ",")
+}
+
+// layerSSRCs returns the SSRCs of a sender's simulcast layer (stable for
+// the sender and rid; the first layer uses the sender's own).
+func (tc *transportController) layerSSRCs(s *Sender, rid string) (uint32, uint32) {
+	if tc.layerSSRC == nil {
+		tc.layerSSRC = map[*Sender]map[string][2]uint32{}
+	}
+	m := tc.layerSSRC[s]
+	if m == nil {
+		m = map[string][2]uint32{}
+		tc.layerSSRC[s] = m
+	}
+	v, ok := m[rid]
+	if !ok {
+		v = [2]uint32{randUint32(), randUint32()}
+		m[rid] = v
+	}
+	return v[0], v[1]
+}
+
+// layerScale is the scaleResolutionDownBy of a stream: its encoding's
+// (simulcast default for layers), else 1.
+func layerScale(encs []Encoding, ss *sendStream) float64 {
+	if ss.layered || ss.rid != "" { // one accepted rid keeps its encoding's scale
+		return simulcastScale(encs, ss.encIdx, len(encs))
+	}
+	if len(encs) > 0 && encs[0].ScaleResolutionDownBy >= 1 {
+		return encs[0].ScaleResolutionDownBy
+	}
+	return 1
+}
+
+// updateScales applies setParameters' scaleResolutionDownBy to the
+// sender's running streams (loop goroutine).
+func (tc *transportController) updateScales(s *Sender) {
+	ss := tc.sends[s]
+	if ss == nil || ss.kind != mstream.Video {
+		return
+	}
+	p := tc.p
+	p.mu.Lock()
+	encs := append([]Encoding(nil), s.encodings...)
+	p.mu.Unlock()
+	for _, l := range ss.all() {
+		if v, ok := l.pipe.(*videoPipeline); ok {
+			v.scale.Store(math.Float64bits(layerScale(encs, l)))
+		}
+	}
+}
+
+// simulcastScale is a layer's scaleResolutionDownBy: the encoding's, else
+// Chromium's default (factors of two below the last encoding).
+func simulcastScale(encs []Encoding, i, n int) float64 {
+	if i >= 0 && i < len(encs) && encs[i].ScaleResolutionDownBy >= 1 {
+		return encs[i].ScaleResolutionDownBy
+	}
+	if i < 0 || i >= n {
+		return 1
+	}
+	return float64(int(1) << min(n-1-i, 4))
 }
 
 // remoteRR is the latest reception report about a sender's stream
@@ -118,6 +242,13 @@ type rxState struct {
 	codecs  map[uint8]negCodec
 	rtxApt  map[uint8]uint8
 	midExt  uint8
+	twccExt uint8 // transport-cc extension id (feedback, cc.go)
+
+	// SSRC simulcast received (a=ssrc-group:SIM in the remote
+	// description): one layer is decoded, the highest one flowing.
+	sim, simRTX []uint32
+	simSeen     []time.Time
+	simSwitched time.Time
 
 	neteq *neteq.Stream
 
@@ -150,6 +281,20 @@ type rxStats struct {
 	jitter                                 float64
 	bytes                                  uint64
 	lastPacket                             time.Time
+	// SSRC-simulcast layer switches: packets expected on earlier layers,
+	// and the next packet restarts the sequence space.
+	extra  uint32
+	resync bool
+}
+
+// rebase keeps the counters across a switch to another sequence space
+// (a different simulcast layer).
+func (s *rxStats) rebase() {
+	if !s.started {
+		return
+	}
+	s.extra += s.cycles + uint32(s.maxSeq) - uint32(s.baseSeq) + 1
+	s.cycles, s.transit, s.resync = 0, 0, true
 }
 
 func (s *rxStats) update(seq uint16, ts uint32, clockRate int, now time.Time, n int) {
@@ -161,6 +306,10 @@ func (s *rxStats) update(seq uint16, ts uint32, clockRate int, now time.Time, n 
 		return
 	}
 	s.received++
+	if s.resync {
+		s.resync, s.baseSeq, s.maxSeq = false, seq, seq
+		return
+	}
 	if d := seq - s.maxSeq; d < 0x8000 && d != 0 {
 		if seq < s.maxSeq {
 			s.cycles += 1 << 16
@@ -187,12 +336,12 @@ func (s *rxStats) lost() int64 {
 	if !s.started {
 		return 0
 	}
-	return int64(s.cycles+uint32(s.maxSeq)-uint32(s.baseSeq)+1) - int64(s.received)
+	return int64(s.extra+s.cycles+uint32(s.maxSeq)-uint32(s.baseSeq)+1) - int64(s.received)
 }
 
 func (s *rxStats) report(ssrc uint32, lastSR uint32, lastSRAt, now time.Time) rtcp.ReceptionReport {
 	ext := s.cycles + uint32(s.maxSeq)
-	expected := ext - uint32(s.baseSeq) + 1
+	expected := s.extra + ext - uint32(s.baseSeq) + 1
 	lost := int64(expected) - int64(s.received)
 	expInt := expected - s.expectedPrior
 	recvInt := s.received - s.receivedPrior
@@ -240,6 +389,12 @@ func (tc *transportController) updateMedia() {
 		ssrc   uint32
 		rtx    uint32
 		remote []uint32
+		rsim   []uint32
+		rsimTX []uint32
+		rids   []string
+		sim    []uint32
+		simRTX []uint32
+		encs   []Encoding
 	}
 	p.mu.Lock()
 	var ws []want
@@ -257,41 +412,128 @@ func (tc *transportController) updateMedia() {
 		w.exts = append([]sdp.Extmap(nil), t.sendExt...)
 		w.rext = append([]sdp.Extmap(nil), t.recvExt...)
 		w.remote = append([]uint32(nil), t.remoteSSRCs...)
+		w.rsim = append([]uint32(nil), t.remoteSim...)
+		w.rsimTX = append([]uint32(nil), t.remoteSimRTX...)
+		w.rids = append([]string(nil), t.sendRIDs...)
+		w.sim = append([]uint32(nil), t.sender.sim...)
+		w.simRTX = append([]uint32(nil), t.sender.simRTX...)
+		w.encs = append([]Encoding(nil), t.sender.encodings...)
 		ws = append(ws, w)
 	}
 	p.mu.Unlock()
 
+	oldSig := tc.signalled
+	tc.signalled = make(map[uint32]*rxState, len(oldSig))
 	for _, w := range ws {
 		s := w.t.sender
 		cur := tc.sends[s]
-		if w.send == nil || (cur != nil && (cur.codec.PT != w.send.PT || cur.codec.desc.Name != w.send.desc.Name || cur.pipeTrack() != w.track)) {
+		if w.send == nil || (cur != nil && (cur.codec.PT != w.send.PT || cur.codec.desc.Name != w.send.desc.Name ||
+			cur.pipeTrack() != w.track || cur.key != layerKey(w.rids, w.sim, w.simRTX))) {
 			if cur != nil {
-				cur.pipe.stop()
+				tc.rememberStream(cur)
+				cur.stop()
 				delete(tc.sends, s)
 				cur = nil
 			}
 		}
 		if w.send != nil && cur == nil {
-			ss := &sendStream{s: s, kind: w.t.kind, codec: *w.send, ssrc: w.ssrc, mid: w.mid,
-				exts: extsFrom(w.exts), seq: uint16(randUint32()), rtxSeq: uint16(randUint32())}
-			if w.send.RTXPT != 0 {
-				ss.rtxSSRC = w.rtx
+			layered := len(w.rids) > 1 || len(w.sim) > 1
+			// Simulcast layers share one RTP timestamp clock (a captured
+			// frame has the same timestamp in every layer, as libwebrtc
+			// does): an SFU switching layers keeps the receiver's timing.
+			var shared *rtpClock
+			if layered {
+				shared = &rtpClock{base: randUint32()}
 			}
-			if w.t.kind == mstream.Video {
-				pl, err := newPayloader(w.send.desc, w.send.Fmtp)
-				if err != nil {
-					continue
+			resumed := false
+			mk := func(rid string, encIdx int, ssrc, rtx uint32) *sendStream {
+				ss := &sendStream{s: s, kind: w.t.kind, codec: *w.send, ssrc: ssrc, mid: w.mid, rid: rid, encIdx: encIdx,
+					layered: layered, key: layerKey(w.rids, w.sim, w.simRTX),
+					exts: extsFrom(w.exts), seq: uint16(randUint32()), rtxSeq: uint16(randUint32())}
+				if w.send.RTXPT != 0 {
+					ss.rtxSSRC = rtx
 				}
-				ss.payloader = pl
-				ss.history = make([]histEntry, historySize)
-				ss.pipe = newVideoPipeline(tc, ss, w.track)
-			} else {
-				ss.pipe = newAudioPipeline(tc, ss, w.track)
+				tsBase, cont := tc.resumeStream(ss)
+				if w.t.kind == mstream.Video {
+					pl, err := newPayloader(w.send.desc, w.send.Fmtp)
+					if err != nil {
+						return nil
+					}
+					if vp, ok := pl.(*rtp.VP8Payloader); ok && layered {
+						pl = &vp8LayerPayloader{inner: vp}
+					}
+					ss.payloader = pl
+					ss.history = make([]histEntry, historySize)
+					v := newVideoPipeline(tc, ss, w.track, layerScale(w.encs, ss))
+					if shared != nil {
+						if cont && !resumed {
+							shared.base, resumed = tsBase, true
+						}
+						v.clock = shared
+					} else if cont {
+						v.clock.base = tsBase
+					}
+					v.setActive(v.active()) // before the first allocation: no start probes on a paused layer
+					ss.pipe = v
+				} else {
+					a := newAudioPipeline(tc, ss, w.track)
+					if cont {
+						a.ts = tsBase
+					}
+					ss.pipe = a
+				}
+				return ss
+			}
+			var ss *sendStream
+			switch {
+			case len(w.sim) > 1:
+				// SSRC simulcast (a=ssrc-group:SIM in the local description)
+				for i, ssrc := range w.sim {
+					l := mk("", i, ssrc, w.simRTX[i])
+					if l == nil {
+						continue
+					}
+					if ss == nil {
+						ss = l
+					} else {
+						ss.layers = append(ss.layers, l)
+					}
+				}
+			case len(w.rids) == 0:
+				// no simulcast: the first encoding, unscaled by default
+				ss = mk("", 0, w.ssrc, w.rtx)
+			default:
+				for i, rid := range w.rids {
+					ei := 0
+					for j, e := range w.encs {
+						if e.RID == rid {
+							ei = j
+						}
+					}
+					ssrc, rtx := w.ssrc, w.rtx
+					if i > 0 {
+						ssrc, rtx = tc.layerSSRCs(s, rid)
+					}
+					l := mk(rid, ei, ssrc, rtx)
+					if l == nil {
+						continue
+					}
+					if ss == nil {
+						ss = l
+					} else {
+						ss.layers = append(ss.layers, l)
+					}
+				}
+			}
+			if ss == nil {
+				continue
 			}
 			tc.sends[s] = ss
 		}
 		if cur != nil {
-			cur.exts = extsFrom(w.exts)
+			for _, l := range cur.all() {
+				l.exts = extsFrom(w.exts)
+			}
 		}
 
 		rx := tc.rx[w.t]
@@ -317,13 +559,195 @@ func (tc *transportController) updateMedia() {
 			}
 		}
 		rx.midExt = extsFrom(w.rext).mid
+		rx.twccExt = extsFrom(w.rext).twcc
 		for _, ss := range w.remote {
-			if _, ok := tc.bySSRC[ss]; !ok && len(tc.bySSRC) < maxRxPerPC*2 {
-				tc.bySSRC[ss] = rx
+			tc.bindSignalled(ss, rx)
+		}
+		if rx.kind == mstream.Video && len(w.rsim) > 1 {
+			if layerKey(nil, rx.sim, rx.simRTX) != layerKey(nil, w.rsim, w.rsimTX) {
+				rx.sim, rx.simRTX = w.rsim, w.rsimTX
+				rx.simSeen = make([]time.Time, len(w.rsim))
 			}
+			for i, id := range rx.sim {
+				for _, ss := range []uint32{id, rx.simRTX[i]} {
+					if ss != 0 {
+						tc.bindSignalled(ss, rx)
+					}
+				}
+			}
+		} else {
+			rx.sim, rx.simRTX, rx.simSeen = nil, nil, nil
+		}
+	}
+	// SSRCs no longer signalled (source-remove) stop routing to their
+	// receiver; packets of them may bind afresh by MID or payload type.
+	for ss, rx := range oldSig {
+		if _, still := tc.signalled[ss]; !still && tc.bySSRC[ss] == rx {
+			delete(tc.bySSRC, ss)
 		}
 	}
 	tc.scheduleRTCP()
+	tc.ccStreamsChanged()
+}
+
+// rtpClock maps capture times to 90 kHz RTP timestamps from the first
+// frame on; simulcast layers share one.
+type rtpClock struct {
+	mu      sync.Mutex
+	base    uint32
+	start   time.Time
+	started bool
+}
+
+func (c *rtpClock) at(captured time.Time) uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.started {
+		c.started, c.start = true, captured
+	}
+	return c.base + uint32(captured.Sub(c.start)*90000/time.Second)
+}
+
+// vp8LayerPayloader adds TL0PICIDX and TID (0) to the VP8 descriptors of
+// a simulcast layer, as libwebrtc's simulcast VP8 always carries them:
+// the JVB rewrites picture IDs across a layer switch only for streams
+// that have them (otherwise the receiver sees a picture ID jump at each
+// switch and stalls until a key frame).
+type vp8LayerPayloader struct {
+	inner *rtp.VP8Payloader
+	tl0   uint8
+	n     int // frames
+	buf   []byte
+}
+
+func (p *vp8LayerPayloader) Payload(f *rtp.Unit, mtu int, emit func([]byte, bool)) {
+	if len(f.Data) == 0 {
+		return
+	}
+	if f.TemporalID > 0 {
+		p.inner.Payload(f, mtu, emit) // real temporal layers: the inner payloader adds them
+		return
+	}
+	if p.n > 0 {
+		p.tl0++
+	}
+	p.n++
+	p.inner.Payload(f, mtu-2, func(b []byte, marker bool) {
+		// X|I with a 15-bit picture ID and no L/T: insert TL0PICIDX and
+		// TID/Y/KEYIDX after the picture ID.
+		if len(b) < 4 || b[0]&0x80 == 0 || b[1]&0xE0 != 0x80 || b[2]&0x80 == 0 {
+			emit(b, marker)
+			return
+		}
+		p.buf = append(p.buf[:0], b[:4]...)
+		p.buf[1] |= 0x60                   // L, T
+		p.buf = append(p.buf, p.tl0, 0x20) // TID 0, Y (base layer frames are sync points)
+		p.buf = append(p.buf, b[4:]...)
+		emit(p.buf, marker)
+	})
+}
+
+// streamMem is where a stopped send stream left its RTP numbering.
+type streamMem struct {
+	seq, rtxSeq uint16
+	ts          uint32
+	at          time.Time
+	clock       int
+}
+
+// maxStreamMem bounds the remembered streams.
+const maxStreamMem = 64
+
+// rememberStream records the numbering of a stream being restarted
+// (replaceTrack, codec or layer change) so its successor on the same SSRC
+// continues it: receivers see one RTP stream (sequence numbers and
+// timestamps without a jump), as with Chromium's replaceTrack.
+func (tc *transportController) rememberStream(cur *sendStream) {
+	for _, l := range cur.all() {
+		if l.packets == 0 {
+			continue
+		}
+		if tc.streamMem == nil {
+			tc.streamMem = map[uint32]streamMem{}
+		}
+		if _, ok := tc.streamMem[l.ssrc]; !ok && len(tc.streamMem) >= maxStreamMem {
+			continue
+		}
+		tc.streamMem[l.ssrc] = streamMem{seq: l.seq, rtxSeq: l.rtxSeq, ts: l.lastTS, at: l.lastTSAt, clock: l.codec.desc.ClockRate}
+	}
+}
+
+// resumeStream continues a remembered stream's numbering on ss; it
+// returns the RTP timestamp to continue from.
+func (tc *transportController) resumeStream(ss *sendStream) (uint32, bool) {
+	m, ok := tc.streamMem[ss.ssrc]
+	if !ok {
+		return 0, false
+	}
+	delete(tc.streamMem, ss.ssrc)
+	ss.seq, ss.rtxSeq = m.seq, m.rtxSeq
+	clock := ss.codec.desc.ClockRate
+	if clock <= 0 || clock != m.clock {
+		return 0, false
+	}
+	gap := max(tc.p.env.now().Sub(m.at), 0)
+	return m.ts + uint32(gap*time.Duration(clock)/time.Second) + uint32(clock/100), true
+}
+
+// bindSignalled routes an SSRC the remote description signals for rx.
+// It overrides a binding learned from packets (bindSSRC's MID or payload
+// type guess, made before the description arrived: Jitsi's JVB sends a
+// new source's packets before its source-add) and a binding signalled
+// by an earlier description, but not one signalled by this description
+// for another receiver (the first wins).
+//
+// A receiver that loses an SSRC keeps its rx.ssrc: the next different
+// SSRC it gets starts it over (handleRTP's SSRC change).
+func (tc *transportController) bindSignalled(ss uint32, rx *rxState) {
+	if _, dup := tc.signalled[ss]; dup {
+		return
+	}
+	old, bound := tc.bySSRC[ss]
+	if !bound && len(tc.bySSRC) >= maxRxPerPC*2 {
+		return
+	}
+	if old != nil && old != rx {
+		old.lose(tc, ss)
+	}
+	tc.signalled[ss] = rx
+	tc.bySSRC[ss] = rx
+}
+
+// lose detaches an SSRC that moved to another receiver: the receiver
+// that took its packets by a guess (bindSSRC, before the source-add
+// that signals it elsewhere) or by an earlier description starts over,
+// as if it never got them. Otherwise it keeps reporting the stream
+// (getStats then has two inbound-rtp with one id, and the stale one
+// hides the live one), sends reception reports and key frame requests
+// for it, and does not take a new SSRC by payload type.
+func (rx *rxState) lose(tc *transportController, ss uint32) {
+	if rx.rtxSSRC == ss {
+		rx.rtxSSRC = 0
+	}
+	if rx.ssrc != ss {
+		return
+	}
+	rx.ssrc, rx.rtxSSRC = 0, 0
+	rx.stats, rx.lastPT = rxStats{}, 0
+	rx.lastSR, rx.lastSRAt, rx.srNTP, rx.srPackets, rx.srOctets, rx.srCount = 0, time.Time{}, 0, 0, 0, 0
+	if rx.neteq != nil {
+		rx.neteq = nil
+		rx.t.receiver.source.setAudio(nil)
+	}
+	if rx.dec != nil {
+		rx.dec.stop()
+		rx.dec = nil
+	}
+	if rx.pollStop != nil {
+		rx.pollStop()
+		rx.pollStop, rx.pollAt = nil, time.Time{}
+	}
+	rx.vjb, rx.vjbCodec = nil, ""
 }
 
 func (ss *sendStream) pipeTrack() *mstream.Track {
@@ -360,7 +784,7 @@ func (tc *transportController) stopRx(rx *rxState) {
 }
 
 // writeRTP builds and sends one RTP packet of ss.
-func (tc *transportController) writeRTP(ss *sendStream, payload []byte, marker bool, ts uint32, level int) {
+func (tc *transportController) writeRTP(ss *sendStream, payload []byte, marker bool, ts uint32, level int, dd []byte) {
 	now := tc.p.env.now()
 	var h rtp.Header
 	h.Marker = marker
@@ -375,13 +799,20 @@ func (tc *transportController) writeRTP(ss *sendStream, payload []byte, marker b
 	if ss.exts.mid != 0 && ss.mid != "" && len(ss.mid) <= 16 {
 		_ = h.SetExtension(ss.exts.mid, []byte(ss.mid))
 	}
+	if ss.exts.rid != 0 && ss.rid != "" && len(ss.rid) <= 16 {
+		_ = h.SetExtension(ss.exts.rid, []byte(ss.rid))
+	}
+	if ss.exts.dd != 0 && len(dd) > 0 && len(dd) <= 16 {
+		_ = h.SetExtension(ss.exts.dd, dd)
+	}
+	// abs-send-time and the transport-wide sequence are stamped when
+	// the packet leaves (emit, after the pacer)
 	if ss.exts.absSend != 0 {
-		e = rtp.PutAbsSendTime(e, rtp.AbsSendTime(time.Duration(now.UnixNano())))
+		e = append(e, 0, 0, 0)
 		_ = h.SetExtension(ss.exts.absSend, e[len(e)-3:])
 	}
 	if ss.exts.twcc != 0 {
-		e = rtp.PutTransportSeq(e, tc.twccSeq)
-		tc.twccSeq++
+		e = append(e, 0, 0)
 		_ = h.SetExtension(ss.exts.twcc, e[len(e)-2:])
 	}
 	if ss.exts.audioLevel != 0 && level >= 0 {
@@ -404,7 +835,11 @@ func (tc *transportController) writeRTP(ss *sendStream, payload []byte, marker b
 	ss.packetsSent++
 	ss.bytesSent += uint64(len(payload))
 	ss.lastTS, ss.lastTSAt = ts, now
-	_ = tc.tr.WriteRTP(pkt)
+	prio := cc.PriorityVideo
+	if ss.kind == mstream.Audio {
+		prio = cc.PriorityAudio
+	}
+	tc.sendPacket(&outPkt{ss: ss, pkt: pkt}, prio)
 }
 
 // retransmit resends a NACKed packet, over RTX when negotiated.
@@ -414,6 +849,10 @@ func (tc *transportController) retransmit(ss *sendStream, seq uint16) {
 	}
 	he := &ss.history[int(seq)%len(ss.history)]
 	if !he.ok || he.seq != seq {
+		// too old to resend: let the encoder repair the loss
+		if v, ok := ss.pipe.(*videoPipeline); ok {
+			v.requestRecovery()
+		}
 		return
 	}
 	pkt := he.pkt
@@ -422,7 +861,7 @@ func (tc *transportController) retransmit(ss *sendStream, seq uint16) {
 		if h.Unmarshal(pkt) != nil {
 			return
 		}
-		out, err := rtp.RTXPacket(nil, &h, h.Payload(pkt), ss.codec.RTXPT, ss.rtxSSRC, ss.rtxSeq, 0, 0)
+		out, err := rtp.RTXPacket(nil, &h, h.Payload(pkt), ss.codec.RTXPT, ss.rtxSSRC, ss.rtxSeq, ss.exts.rid, ss.exts.rrid)
 		if err != nil {
 			return
 		}
@@ -431,30 +870,163 @@ func (tc *transportController) retransmit(ss *sendStream, seq uint16) {
 	}
 	ss.retransmittedPackets++
 	ss.retransmittedBytes += uint64(len(pkt))
-	_ = tc.tr.WriteRTP(pkt)
+	tc.sendPacket(&outPkt{ss: ss, pkt: pkt, rtx: true}, cc.PriorityRetransmission)
 }
 
 // sendAudioFrame is called on the loop with one encoded audio frame.
 func (tc *transportController) sendAudioFrame(ss *sendStream, payload []byte, ts uint32, level int) {
-	if tc.closed || tc.sends[ss.s] != ss {
+	if tc.closed || ss.dead {
 		return
 	}
 	ss.framesEncoded++
-	tc.writeRTP(ss, payload, false, ts, level)
+	if tc.transformSentAudio(ss, payload, ts, level) {
+		return // the transform writes it back (transform.go)
+	}
+	tc.writeRTP(ss, payload, false, ts, level, nil)
 }
 
 // sendVideoFrame packetizes one encoded video frame.
 func (tc *transportController) sendVideoFrame(ss *sendStream, u *rtp.Unit) {
-	if tc.closed || tc.sends[ss.s] != ss {
+	if tc.closed || ss.dead {
 		return
 	}
 	ss.framesEncoded++
 	if u.Key {
 		ss.keyFramesEncoded++
 	}
-	ss.payloader.Payload(u, rtpPayloadMax, func(b []byte, marker bool) {
-		tc.writeRTP(ss, b, marker, u.Timestamp, -1)
+	if tc.transformSentVideo(ss, u) {
+		return // the transform writes it back (transform.go)
+	}
+	tc.packetize(ss, u)
+}
+
+// packetize sends one encoded video frame as RTP packets (loop).
+func (tc *transportController) packetize(ss *sendStream, u *rtp.Unit) {
+	ss.payload(u, func(b []byte, marker bool, dd []byte) {
+		tc.writeRTP(ss, b, marker, u.Timestamp, -1, dd)
 	})
+}
+
+// payload splits u into RTP payloads, with the dependency descriptor
+// of each packet when the stream sends one (dd is nil otherwise; both
+// slices are valid during the call only).
+func (ss *sendStream) payload(u *rtp.Unit, emit func(b []byte, marker bool, dd []byte)) {
+	var dd *rtp.DependencyDescriptor
+	mtu := rtpPayloadMax
+	if ss.exts.dd != 0 && ddCodec(ss.codec.desc.Name) && u.TemporalID == 0 && u.SpatialLayers <= 1 && (u.Key || ss.ddSent) {
+		dd = &rtp.DependencyDescriptor{TemplateID: 1, FrameNumber: ss.ddFrame, StartOfFrame: true}
+		if u.Key {
+			st := *ddL1T1
+			if u.Width > 0 && u.Height > 0 {
+				st.Resolutions = []rtp.DDResolution{{Width: u.Width, Height: u.Height}}
+			}
+			dd.TemplateID, dd.Structure = 0, &st
+			ss.ddSent = true
+		}
+		ss.ddFrame++
+		mtu -= 20 // room for the extension (at most 16 bytes and its header)
+	}
+	var buf [16]byte
+	ss.payloader.Payload(u, mtu, func(b []byte, marker bool) {
+		var ext []byte
+		if dd != nil {
+			dd.EndOfFrame = marker
+			if e, err := rtp.AppendDependencyDescriptor(buf[:0], dd, ddL1T1); err == nil && len(e) <= len(buf) {
+				ext = e
+			}
+			dd.StartOfFrame, dd.Structure = false, nil // the structure goes on the first packet only
+		}
+		emit(b, marker, ext)
+	})
+}
+
+// ddCodec reports whether video of a codec carries the dependency
+// descriptor when it is negotiated: H.264, whose payload format says
+// nothing about frames or layers. Jitsi's JVB routes H.264 simulcast
+// by it: without it, it cannot tell key frames, switches layers in the
+// middle of a group of pictures and the receiver stops decoding.
+// libwebrtc's H.264 encoder sends it (from its L1T1 scalability
+// structure). VP8 keeps its payload descriptor, which the JVB reads.
+func ddCodec(name string) bool {
+	return name == media.CodecH264
+}
+
+// ddL1T1 is libwebrtc's L1T1 structure: one decode target and one
+// chain; template 0 for key frames, 1 for delta frames referencing the
+// previous frame.
+var ddL1T1 = &rtp.DDStructure{DecodeTargets: 1, Chains: 1, ProtectedBy: []int{0},
+	Templates: []rtp.DDTemplate{
+		{DTIs: []uint8{rtp.DTISwitch}, ChainDiffs: []int{0}},
+		{DTIs: []uint8{rtp.DTISwitch}, FDiffs: []int{1}, ChainDiffs: []int{1}},
+	}}
+
+// SSRC-simulcast reception: a layer is "flowing" while its packets keep
+// arriving within simFresh; the receiver moves to the highest flowing
+// layer at most every simHold (at once when the current one stops).
+const (
+	simFresh = 500 * time.Millisecond
+	simHold  = time.Second
+)
+
+// simAccept tracks the layers of an SSRC-simulcast receiver and reports
+// whether the packet belongs to the decoded layer (its media or RTX
+// SSRC). Packets of the other layers are dropped (after transport-cc).
+func (tc *transportController) simAccept(rx *rxState, h *rtp.Header, now time.Time) bool {
+	layer, isRTX := -1, false
+	for i, id := range rx.sim {
+		if h.SSRC == id {
+			layer = i
+			break
+		}
+		if r := rx.simRTX[i]; r != 0 && h.SSRC == r {
+			layer, isRTX = i, true
+			break
+		}
+	}
+	if layer < 0 {
+		// not in the group: an RTX packet here could belong to any layer
+		return rx.rtxApt[h.PayloadType] == 0
+	}
+	if !isRTX {
+		rx.simSeen[layer] = now
+	}
+	cur := -1
+	for i, id := range rx.sim {
+		if id == rx.ssrc {
+			cur = i
+		}
+	}
+	best := -1
+	for i := len(rx.sim) - 1; i >= 0; i-- {
+		if t := rx.simSeen[i]; !t.IsZero() && now.Sub(t) < simFresh {
+			best = i
+			break
+		}
+	}
+	if best < 0 {
+		best = layer
+	}
+	if cur < 0 || (best != cur && (now.Sub(rx.simSwitched) >= simHold || now.Sub(rx.simSeen[cur]) >= simFresh)) {
+		if cur >= 0 || !isRTX {
+			tc.simSwitch(rx, best, now)
+			cur = best
+		}
+	}
+	return layer == cur
+}
+
+// simSwitch makes layer i the decoded one: the jitter buffer restarts
+// (it asks the new layer for a key frame) and the counters continue.
+func (tc *transportController) simSwitch(rx *rxState, i int, now time.Time) {
+	if rx.ssrc == rx.sim[i] {
+		return
+	}
+	if rx.ssrc != 0 {
+		rx.stats.rebase()
+		rx.vjb = nil // recreated by the next packet; the decode worker restarts with it
+	}
+	rx.ssrc, rx.rtxSSRC = rx.sim[i], rx.simRTX[i]
+	rx.simSwitched = now
 }
 
 // handleRTP demultiplexes an incoming RTP packet (transport loop).
@@ -473,6 +1045,10 @@ func (tc *transportController) handleRTP(b []byte) {
 		}
 	}
 	now := tc.p.env.now()
+	tc.ccReceived(now, &h, rx.twccExt)
+	if len(rx.sim) > 1 && !tc.simAccept(rx, &h, now) {
+		return
+	}
 	rtx := false
 	if h.SSRC == rx.rtxSSRC && rx.rtxSSRC != 0 || rx.rtxApt[h.PayloadType] != 0 {
 		apt := rx.rtxApt[h.PayloadType]
@@ -511,6 +1087,9 @@ func (tc *transportController) handleRTP(b []byte) {
 	}
 	switch rx.kind {
 	case mstream.Audio:
+		if tc.transformRecvAudio(rx, &h, payload, now) {
+			return // the transform writes it back (transform.go)
+		}
 		if rx.neteq == nil {
 			rx.neteq = tc.newNetEq(rx)
 			rx.t.receiver.source.setAudio(rx.neteq)
@@ -720,9 +1299,9 @@ func (tc *transportController) sendReports() {
 	cname := tc.p.cname
 	sdes := &rtcp.SDES{}
 	first := true
-	for _, ss := range tc.sends {
-		if ss.packets == 0 {
-			continue
+	tc.eachSend(func(ss *sendStream) {
+		if ss.packets == 0 || len(pkts) >= 31 {
+			return
 		}
 		ts := ss.lastTS
 		if !ss.lastTSAt.IsZero() {
@@ -735,7 +1314,7 @@ func (tc *transportController) sendReports() {
 		}
 		pkts = append(pkts, sr)
 		sdes.Chunks = append(sdes.Chunks, rtcp.SDESChunk{Source: ss.ssrc, Items: []rtcp.SDESItem{{Type: rtcp.SDESCNAME, Text: cname}}})
-	}
+	})
 	if first {
 		ssrc := tc.feedbackSSRC()
 		pkts = append(pkts, &rtcp.ReceiverReport{SSRC: ssrc, Reports: reports})
@@ -764,8 +1343,12 @@ func (tc *transportController) handleRTCP(b []byte) {
 				}
 			}
 			tc.receptionReports(p.Reports, now)
+			tc.ccFeedback(now, &rtcp.ReceiverReport{SSRC: p.SSRC, Reports: p.Reports}, tc.lastRTT())
 		case *rtcp.ReceiverReport:
 			tc.receptionReports(p.Reports, now)
+			tc.ccFeedback(now, p, tc.lastRTT())
+		case *rtcp.TransportCC, *rtcp.REMB:
+			tc.ccFeedback(now, pk, 0)
 		case *rtcp.Nack:
 			if ss := tc.sendBySSRC(p.MediaSSRC); ss != nil {
 				ss.nackCount++
@@ -828,13 +1411,25 @@ func (tc *transportController) receptionReports(rrs []rtcp.ReceptionReport, now 
 	}
 }
 
-func (tc *transportController) sendBySSRC(ssrc uint32) *sendStream {
-	for _, ss := range tc.sends {
-		if ss.ssrc == ssrc {
-			return ss
+// lastRTT is the latest RTT measured from reception reports (0: none).
+func (tc *transportController) lastRTT() time.Duration {
+	var rtt time.Duration
+	tc.eachSend(func(ss *sendStream) {
+		if ss.rr.rtt > 0 && (rtt == 0 || ss.rr.rtt < rtt) {
+			rtt = ss.rr.rtt
 		}
-	}
-	return nil
+	})
+	return rtt
+}
+
+func (tc *transportController) sendBySSRC(ssrc uint32) *sendStream {
+	var found *sendStream
+	tc.eachSend(func(ss *sendStream) {
+		if ss.ssrc == ssrc {
+			found = ss
+		}
+	})
+	return found
 }
 
 // audioPipeline encodes a local audio track: 10 ms chunks are collected
@@ -856,6 +1451,10 @@ type audioPipeline struct {
 	ts      uint32
 	clock   int
 	failed  bool
+
+	// Congestion control (setRate from the loop, applied here).
+	wantBps, wantLoss atomic.Int64
+	bps, loss         int64 // applied to enc
 }
 
 func newAudioPipeline(tc *transportController, ss *sendStream, t *mstream.Track) *audioPipeline {
@@ -867,6 +1466,12 @@ func newAudioPipeline(tc *transportController, ss *sendStream, t *mstream.Track)
 }
 
 func (a *audioPipeline) requestKeyFrame() {}
+
+// setRate sets the congestion controller's share (loop goroutine).
+func (a *audioPipeline) setRate(bps, lossPercent int) {
+	a.wantBps.Store(int64(bps))
+	a.wantLoss.Store(int64(max(0, min(lossPercent, 100))))
+}
 
 func (a *audioPipeline) stop() {
 	a.mu.Lock()
@@ -931,6 +1536,15 @@ func (a *audioPipeline) OnAudio(c *mstream.AudioChunk) {
 		}
 		a.enc, a.rate, a.ch = enc, c.SampleRate, c.Channels
 		a.buf = a.buf[:0]
+		a.bps, a.loss = 0, 0
+	}
+	if b := a.wantBps.Load(); b > 0 && b != a.bps {
+		a.enc.SetBitrate(int(b))
+		a.bps = b
+	}
+	if l := a.wantLoss.Load(); l != a.loss {
+		a.enc.SetExpectedLoss(int(l))
+		a.loss = l
 	}
 	frame := int(int64(a.rate)*int64(audioFrame)/int64(time.Second)) * a.ch
 	a.buf = append(a.buf, c.Data...)
@@ -985,6 +1599,11 @@ type videoPipeline struct {
 	inline bool
 
 	forceKey atomic.Bool
+	recover  atomic.Bool  // NACKed packet no longer in the history: recovery frame
+	wantBps  atomic.Int64 // congestion controller's share; 0 before the first allocation
+	paused   atomic.Bool  // the share is below the stream's minimum: frames are dropped
+	dims     atomic.Uint64
+	impl     atomic.Pointer[codecImpl] // encoderImplementation (nil before the first Configure)
 	mu       sync.Mutex
 	stopped  bool
 	pending  *video.Frame
@@ -993,18 +1612,23 @@ type videoPipeline struct {
 	done     chan struct{}
 
 	// Encoder state (encode goroutine, or the caller when inline).
-	enc     video.Encoder
-	w, h    int
-	failed  bool
-	start   time.Time
-	tsBase  uint32
-	started bool
+	enc    video.Encoder
+	w, h   int
+	failed bool     // encoder set-up gave up for the call (encRetry exhausted)
+	retry  encRetry // encoder set-up backoff and software fallback
+	clock  *rtpClock
+	bps    int64 // rate applied to enc
+
+	// Simulcast layer: frames are scaled down by scale (>= 1) into scaled.
+	scale  atomic.Uint64 // float64 bits
+	scaled *video.Frame
 }
 
-func newVideoPipeline(tc *transportController, ss *sendStream, t *mstream.Track) *videoPipeline {
-	v := &videoPipeline{tc: tc, ss: ss, track: t, inline: tc.p.env.Inline, tsBase: randUint32(),
+func newVideoPipeline(tc *transportController, ss *sendStream, t *mstream.Track, scale float64) *videoPipeline {
+	v := &videoPipeline{tc: tc, ss: ss, track: t, inline: tc.p.env.Inline, clock: &rtpClock{base: randUint32()},
 		wake: make(chan struct{}, 1), done: make(chan struct{})}
 	v.forceKey.Store(true)
+	v.scale.Store(math.Float64bits(max(scale, 1)))
 	if !v.inline {
 		go v.run()
 	}
@@ -1015,6 +1639,108 @@ func newVideoPipeline(tc *transportController, ss *sendStream, t *mstream.Track)
 }
 
 func (v *videoPipeline) requestKeyFrame() { v.forceKey.Store(true) }
+
+// requestRecovery asks for a frame the receiver can decode after a loss
+// (the encoder's long-term reference, else a key frame).
+func (v *videoPipeline) requestRecovery() { v.recover.Store(true) }
+
+// setRate sets the congestion controller's share (loop goroutine); 0
+// pauses the stream.
+func (v *videoPipeline) setRate(bps int) {
+	if bps <= 0 {
+		v.paused.Store(true)
+		return
+	}
+	if v.paused.Swap(false) {
+		v.forceKey.Store(true) // resume with a key frame
+	}
+	v.wantBps.Store(int64(bps))
+}
+
+// setActive pauses or resumes the stream without changing its rate (no
+// congestion controller).
+func (v *videoPipeline) setActive(on bool) {
+	if !on {
+		v.paused.Store(true)
+	} else if v.paused.Swap(false) {
+		v.forceKey.Store(true)
+	}
+}
+
+// frameSize is the size last given to the encoder (0, 0 before).
+func (v *videoPipeline) frameSize() (int, int) {
+	d := v.dims.Load()
+	return int(d >> 32), int(uint32(d))
+}
+
+// targetBps is the congestion controller's share (0: none yet or paused).
+func (v *videoPipeline) targetBps() int64 {
+	if v.paused.Load() {
+		return 0
+	}
+	return v.wantBps.Load()
+}
+
+// screen reports screen content (contentHint detail/text).
+func (v *videoPipeline) screen() bool {
+	h := v.track.ContentHint()
+	return h == "detail" || h == "text"
+}
+
+// defaultMaxBps is the stream's maximum for its current size (libwebrtc's
+// VP8 defaults: about 0.6, 1.2, 2.5 Mb/s for QVGA, VGA/360p, 720p).
+// simulcastRates is libwebrtc's simulcast ladder (kSimulcastFormats, in
+// kb/s), the 720p target lowered to what Chromium reaches in calls: a
+// layer's rates by its pixel count, the first row not larger than the
+// layer. SFUs (the JVB) allocate layers in order and expect each to cost
+// more than the one below.
+var simulcastRates = []struct {
+	px            int64
+	max, tgt, min int64
+}{
+	{1920 * 1080, 5000, 4000, 800},
+	{1280 * 720, 2500, 1700, 600},
+	{960 * 540, 1200, 1200, 350},
+	{640 * 360, 700, 500, 150},
+	{480 * 270, 450, 350, 150},
+	{320 * 180, 200, 150, 30},
+	{0, 200, 150, 30},
+}
+
+// layerRates returns a simulcast layer's min, target and max bitrates
+// from its frame size (the 640x360 row before the first frame).
+func (v *videoPipeline) layerRates() (mn, tgt, mx int64) {
+	d := v.dims.Load()
+	px := int64(d>>32) * int64(uint32(d))
+	if px == 0 {
+		px = 640 * 360
+	}
+	for _, r := range simulcastRates {
+		if px >= r.px {
+			return r.min * 1000, r.tgt * 1000, r.max * 1000
+		}
+	}
+	return 30_000, 150_000, 200_000
+}
+
+func (v *videoPipeline) defaultMaxBps() int64 {
+	d := v.dims.Load()
+	px := int64(d>>32) * int64(uint32(d))
+	switch {
+	case px == 0:
+		return 1_200_000
+	case px <= 160*120: // simulcast bottom layers (libwebrtc: 320x180 at 200k)
+		return 150_000
+	case px <= 320*240:
+		return 600_000
+	case px <= 640*480:
+		return 1_200_000
+	case px <= 1280*720:
+		return 2_500_000
+	default:
+		return 4_000_000
+	}
+}
 
 // OnFrame implements mstream.VideoSink.
 func (v *videoPipeline) OnFrame(f *video.Frame, captured time.Time) {
@@ -1032,11 +1758,14 @@ func (v *videoPipeline) OnFrame(f *video.Frame, captured time.Time) {
 		return
 	}
 	v.pending, v.pendAt = f, captured
-	v.mu.Unlock()
+	// Signal under v.mu: stop closes v.wake under it too, so a frame
+	// racing stop never sends on the closed channel. Non-blocking, and
+	// run takes v.mu only after receiving.
 	select {
 	case v.wake <- struct{}{}:
 	default:
 	}
+	v.mu.Unlock()
 }
 
 func (v *videoPipeline) run() {
@@ -1067,73 +1796,187 @@ func (v *videoPipeline) stop() {
 	}
 	v.stopped = true
 	v.pending = nil
+	if !v.inline {
+		close(v.wake) // under v.mu, as OnFrame's send
+	}
 	v.mu.Unlock()
 	v.track.RemoveVideoSink(v.shim)
 	v.shim.p.Store(nil)
-	if v.inline {
-		if v.enc != nil {
-			v.enc.Close()
-			v.enc = nil
-		}
-		return
+	if v.inline && v.enc != nil {
+		v.enc.Close()
+		v.enc = nil
 	}
-	close(v.wake)
 }
 
 func (v *videoPipeline) encode(f *video.Frame, captured time.Time) {
 	if v.failed {
 		return
 	}
-	if v.enc == nil || f.Width != v.w || f.Height != v.h {
-		if v.enc == nil {
-			enc, err := video.NewEncoder(v.ss.codec.desc.Name)
-			if err != nil {
-				v.failed = true
-				return
+	if sc := math.Float64frombits(v.scale.Load()); sc > 1 {
+		w, h := scaledSize(f.Width, f.Height, sc)
+		if w != f.Width || h != f.Height {
+			if v.scaled == nil || v.scaled.Width != w || v.scaled.Height != h {
+				v.scaled = video.NewI420(w, h)
 			}
-			v.enc = enc
+			video.ScaleI420(v.scaled, f, image.Rect(0, 0, f.Width, f.Height), video.ScaleBox)
+			f = v.scaled
 		}
+	}
+	if v.enc == nil || f.Width != v.w || f.Height != v.h {
+		now := v.tc.p.env.now()
+		if !v.retry.due(now) {
+			return // waiting for the next set-up attempt: the frame is dropped
+		}
+		if noPlatform, err := v.setupEncoder(f); err != nil {
+			v.failed = !v.retry.fail(now, noPlatform)
+			return
+		}
+		v.retry.ok()
+	}
+	if v.paused.Load() {
+		return
+	}
+	if b := v.wantBps.Load(); b > 0 && b != v.bps {
 		fps := v.track.Settings().FrameRate
 		if fps <= 0 {
 			fps = 30
 		}
-		cfg := video.EncoderConfig{Width: f.Width, Height: f.Height, FPS: fps, TemporalLayers: 1,
-			Screen: v.track.ContentHint() == "detail" || v.track.ContentHint() == "text",
-			Fmtp:   sdp.FmtpParams(v.ss.codec.Fmtp)}
-		if mb := v.maxBitrate(); mb > 0 {
-			cfg.MaxBitrate = mb
-		}
-		if err := v.enc.Configure(cfg); err != nil {
-			v.enc.Close()
-			v.enc = nil
-			v.failed = true
-			return
-		}
-		v.w, v.h = f.Width, f.Height
-		v.forceKey.Store(true)
+		v.enc.SetRates(int(b), fps)
+		v.bps = b
 	}
-	if !v.started {
-		v.started, v.start = true, captured
+	if v.recover.Swap(false) {
+		if r, ok := v.enc.(interface{ RequestRecovery() }); ok {
+			r.RequestRecovery()
+		} else {
+			v.forceKey.Store(true)
+		}
 	}
 	ef, err := v.enc.Encode(f, v.forceKey.Swap(false))
 	if err != nil || ef == nil || len(ef.Data) == 0 {
 		return
 	}
-	ts := v.tsBase + uint32(captured.Sub(v.start)*90000/time.Second)
+	if ef.Key {
+		noteImpl(&v.impl, v.enc, "go-"+strings.ToLower(v.ss.codec.desc.Name)) // failover to another backend restarts with a key frame
+	}
+	ts := v.clock.at(captured)
 	u := &rtp.Unit{Data: append([]byte(nil), ef.Data...), Key: ef.Key, TemporalID: ef.TemporalID,
 		LayerSync: ef.LayerSync, Droppable: ef.Droppable, Width: ef.Width, Height: ef.Height, Timestamp: ts}
+	if u.Key && u.Width == 0 && ddCodec(v.ss.codec.desc.Name) {
+		u.Width, u.Height = f.Width, f.Height // the dependency descriptor's resolution
+	}
 	ss, tc := v.ss, v.tc
 	tc.p.loop.do(func() { tc.sendVideoFrame(ss, u) })
+}
+
+// setupEncoder creates (if needed) and configures the encoder for f's
+// size. noPlatform reports whether hardware/OS encoders were excluded
+// (site policy or software fallback). On error the encoder is closed.
+func (v *videoPipeline) setupEncoder(f *video.Frame) (noPlatform bool, err error) {
+	env := v.tc.p.env
+	noPlatform = v.retry.soft || (env.NoPlatformVideo != nil && env.NoPlatformVideo())
+	if v.enc == nil {
+		enc, err := video.NewEncoder(v.ss.codec.desc.Name)
+		if err != nil {
+			return noPlatform, err
+		}
+		v.enc = enc
+	}
+	fps := v.track.Settings().FrameRate
+	if fps <= 0 {
+		fps = 30
+	}
+	cfg := video.EncoderConfig{Width: f.Width, Height: f.Height, FPS: fps, TemporalLayers: 1,
+		Screen: v.track.ContentHint() == "detail" || v.track.ContentHint() == "text",
+		Fmtp:   sdp.FmtpParams(v.ss.codec.Fmtp), NoPlatform: noPlatform}
+	if mb := v.maxBitrate(); mb > 0 {
+		cfg.MaxBitrate = mb
+	}
+	if err := v.enc.Configure(cfg); err != nil {
+		v.enc.Close()
+		v.enc = nil
+		return noPlatform, err
+	}
+	v.w, v.h = f.Width, f.Height
+	v.dims.Store(uint64(f.Width)<<32 | uint64(uint32(f.Height)))
+	noteImpl(&v.impl, v.enc, "go-"+strings.ToLower(v.ss.codec.desc.Name))
+	v.forceKey.Store(true)
+	v.bps = 0
+	return noPlatform, nil
+}
+
+// Encoder set-up retry. Hardware and OS encoders can fail transiently
+// (the media helper restarting after a crash, an encoder that registers
+// late under load), so a failed video.NewEncoder or Configure does not end
+// the stream: like libwebrtc, which keeps the send stream and falls back
+// to a software encoder, the set-up is retried after encRetryFirst,
+// doubling up to encRetryMax, until encRetryAttempts retries have failed;
+// then once more with hardware/OS encoders excluded (the pure-Go encoder,
+// for codecs that have one); after that the stream sends no video for the
+// rest of the call. Frames arriving before the next attempt are dropped.
+// The state is driven by the encode path with the time passed in.
+const (
+	encRetryFirst    = time.Second
+	encRetryMax      = 8 * time.Second
+	encRetryAttempts = 6
+)
+
+type encRetry struct {
+	fails int       // consecutive failed set-ups
+	next  time.Time // no attempt before
+	soft  bool      // software fallback: hardware/OS encoders excluded from now on
+}
+
+// due reports whether a set-up may be attempted at now.
+func (r *encRetry) due(now time.Time) bool { return !now.Before(r.next) }
+
+// ok records a successful set-up.
+func (r *encRetry) ok() { r.fails, r.next = 0, time.Time{} }
+
+// fail records a failed set-up at now; noPlatform tells whether it already
+// excluded hardware/OS encoders. It returns false when nothing is left to
+// try.
+func (r *encRetry) fail(now time.Time, noPlatform bool) bool {
+	if noPlatform {
+		// Pure-Go encoders do not fail transiently, and there is no
+		// further fallback.
+		return false
+	}
+	r.fails++
+	if r.fails > encRetryAttempts {
+		r.soft, r.fails, r.next = true, 0, now
+		return true
+	}
+	d := encRetryFirst << (r.fails - 1)
+	if d > encRetryMax || d <= 0 {
+		d = encRetryMax
+	}
+	r.next = now.Add(d)
+	return true
 }
 
 func (v *videoPipeline) maxBitrate() int {
 	p := v.tc.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(v.ss.s.encodings) > 0 {
-		return v.ss.s.encodings[0].MaxBitrate
+	if i := v.ss.encIdx; i < len(v.ss.s.encodings) {
+		return v.ss.s.encodings[i].MaxBitrate
 	}
 	return 0
+}
+
+// active reports setParameters' encodings[i].active for the layer.
+func (v *videoPipeline) active() bool {
+	p := v.tc.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return v.ss.s.layerActive(v.ss.encIdx, v.ss.rid)
+}
+
+// scaledSize divides a frame size by scale (even sides, at least 16x16,
+// as Chromium rounds).
+func scaledSize(w, h int, scale float64) (int, int) {
+	sw, sh := int(float64(w)/scale)&^1, int(float64(h)/scale)&^1
+	return max(sw, min(w, 16)), max(sh, min(h, 16))
 }
 
 // decodeWorker decodes a remote video stream for the track's sinks. It
@@ -1145,25 +1988,58 @@ type decodeWorker struct {
 	jb     *vjb.Stream
 	codec  negCodec
 	inline bool
+	ssrc   uint32 // the stream's SSRC when the worker started (a change restarts it)
+
+	// Frames written back by a receiver transform (transform.go).
+	injector     decodeInjector
+	dropInjected atomic.Bool
 
 	stopc chan struct{}
 	done  chan struct{}
 	once  sync.Once
 
 	// Decoder state (worker goroutine, or the loop when inline).
-	dec     video.Decoder
-	needKey bool
-	timer   func() bool
-	timerAt time.Time
+	dec        video.Decoder
+	needKey    bool
+	retry      encRetry // decoder set-up backoff and software fallback, as the encoder's
+	noPlatform bool     // dec excludes hardware/OS decoders
+	failed     bool     // set-up gave up for the stream (retry exhausted)
+	keyFails   int      // consecutive key frames dec rejected as unsupported
+	timer      func() bool
+	timerAt    time.Time
 
 	// Stats, read by getStats on the loop.
 	framesDecoded, keyFramesDecoded atomic.Uint64
-	lastSize                        atomic.Uint64 // width<<32 | height
+	lastSize                        atomic.Uint64             // width<<32 | height
+	impl                            atomic.Pointer[codecImpl] // decoderImplementation
+}
+
+// codecImpl names a codec implementation for getStats
+// (encoderImplementation/decoderImplementation, powerEfficient*).
+type codecImpl struct {
+	name     string
+	hardware bool
+}
+
+// noteImpl stores the implementation c reports (def for our own Go
+// codecs that do not name themselves), when it changed.
+func noteImpl(dst *atomic.Pointer[codecImpl], c any, def string) {
+	name, hwAccel := def, false
+	if r, ok := c.(video.ImplementationReporter); ok {
+		if name, hwAccel = r.Implementation(); name == "" {
+			return
+		}
+	}
+	if cur := dst.Load(); cur != nil && cur.name == name && cur.hardware == hwAccel {
+		return
+	}
+	dst.Store(&codecImpl{name: name, hardware: hwAccel})
 }
 
 func newDecodeWorker(tc *transportController, rx *rxState, jb *vjb.Stream, c negCodec) *decodeWorker {
-	d := &decodeWorker{tc: tc, rx: rx, jb: jb, codec: c, inline: tc.p.env.Inline,
+	d := &decodeWorker{tc: tc, rx: rx, jb: jb, codec: c, inline: tc.p.env.Inline, ssrc: rx.ssrc,
 		stopc: make(chan struct{}), done: make(chan struct{})}
+	d.injector.wake = make(chan struct{}, 1)
 	if !d.inline {
 		go d.run()
 	}
@@ -1215,6 +2091,7 @@ func (d *decodeWorker) run() {
 		case <-d.stopc:
 			return
 		case <-d.jb.Ready():
+		case <-d.injector.wake:
 		case <-t.C:
 		}
 	}
@@ -1229,6 +2106,20 @@ func (d *decodeWorker) step() time.Duration {
 	default:
 	}
 	src := d.rx.t.receiver.source
+	if q := d.takeInjected(); len(q) > 0 || d.dropInjected.Load() {
+		if d.dropInjected.Swap(false) {
+			d.needKey = true // the queue overflowed: restart from a key frame
+		}
+		for _, in := range q {
+			if !src.hasVideoSinks() {
+				d.needKey = true
+				continue
+			}
+			if !d.decodeSample(in.s, in.w, in.h, in.render) {
+				return time.Second
+			}
+		}
+	}
 	for i := 0; i < 64; i++ {
 		now := d.tc.p.env.now()
 		f, wait := d.jb.NextFrame(now)
@@ -1245,42 +2136,94 @@ func (d *decodeWorker) step() time.Duration {
 			d.needKey = true
 			continue
 		}
-		if d.dec == nil {
-			d.dec = video.New(d.codec.desc.Name)
-			if d.dec == nil || d.dec.Configure(nil, f.Width, f.Height) != nil {
-				d.jb.Release(f)
-				d.closeDecoder()
-				return time.Second
-			}
-		}
-		if d.needKey && !f.Sample.Key {
-			d.jb.Release(f)
-			d.jb.RequestKeyFrame()
+		if d.transformRecvVideo(&frameForTransform{sample: f.Sample, render: f.RenderTime, now: now,
+			rtpTS: f.RTPTimestamp, ssrc: d.ssrc, w: f.Width, h: f.Height, tid: f.TemporalID, sid: f.SpatialID}) {
+			d.jb.Release(f) // the transform got a copy and writes it back (inject)
 			continue
 		}
-		d.needKey = false
-		t0 := time.Now()
-		frames, err := safeDecode(d.dec, f.Sample)
-		d.jb.ReportDecodeTime(time.Since(t0))
-		render := f.RenderTime
+		ok := d.decodeSample(f.Sample, f.Width, f.Height, f.RenderTime)
 		d.jb.Release(f)
-		if err != nil {
-			d.jb.RequestKeyFrame()
-			d.needKey = true
-			continue
-		}
-		if f.Sample.Key {
-			d.keyFramesDecoded.Add(1)
-		}
-		for _, vf := range frames {
-			d.framesDecoded.Add(1)
-			if vf != nil {
-				d.lastSize.Store(uint64(vf.Width)<<32 | uint64(uint32(vf.Height)))
-			}
-			src.publishVideo(vf, render)
+		if !ok {
+			return time.Second
 		}
 	}
 	return time.Millisecond
+}
+
+// decodeSample decodes one frame and publishes the pictures; false when
+// no decoder could be set up (worker goroutine, or the loop when inline).
+func (d *decodeWorker) decodeSample(s media.Sample, w, h int, render time.Time) bool {
+	src := d.rx.t.receiver.source
+	if d.dec == nil {
+		env := d.tc.p.env
+		now := env.now()
+		if d.failed || !d.retry.due(now) {
+			d.needKey = true
+			return false // no decoder (yet): the frame is dropped
+		}
+		// Real-time: OS/hardware decoders in low-latency mode, no
+		// frames held for reordering the stream cannot have.
+		d.noPlatform = d.retry.soft || (env.NoPlatformVideo != nil && env.NoPlatformVideo())
+		d.dec = video.NewWithOptions(d.codec.desc.Name, video.Options{LowLatency: true, NoPlatform: d.noPlatform})
+		if d.dec == nil || d.dec.Configure(nil, w, h) != nil {
+			d.closeDecoder()
+			d.setupFailed(now)
+			return false
+		}
+	}
+	if d.needKey && !s.Key {
+		d.jb.RequestKeyFrame()
+		return true
+	}
+	d.needKey = false
+	t0 := time.Now()
+	frames, err := safeDecode(d.dec, s)
+	d.jb.ReportDecodeTime(time.Since(t0))
+	if err != nil {
+		if s.Key && errors.Is(err, video.ErrUnsupported) && !errors.Is(err, video.ErrTooLarge) {
+			// No backend took the key frame (the hardware/OS decoders
+			// open at key frames). After decKeyFails of them in a row,
+			// set the decoder up afresh with the set-up backoff.
+			if d.keyFails++; d.keyFails >= decKeyFails {
+				d.keyFails = 0
+				d.closeDecoder()
+				d.setupFailed(d.tc.p.env.now())
+				return true
+			}
+		}
+		d.jb.RequestKeyFrame()
+		d.needKey = true
+		return true
+	}
+	if s.Key {
+		d.keyFails = 0
+		d.retry.ok()
+		d.keyFramesDecoded.Add(1)
+		noteImpl(&d.impl, d.dec, "go-"+strings.ToLower(d.codec.desc.Name)) // the backend is chosen at key frames
+	}
+	for _, vf := range frames {
+		d.framesDecoded.Add(1)
+		if vf != nil {
+			d.lastSize.Store(uint64(vf.Width)<<32 | uint64(uint32(vf.Height)))
+		}
+		src.publishVideo(vf, render)
+	}
+	return true
+}
+
+// decKeyFails is how many key frames in a row a decoder may reject as
+// unsupported before it is set up afresh: more than the hardware
+// wrapper's own retries of a transient backend open (3, one per key
+// frame), so a backend it can still open is kept.
+const decKeyFails = 4
+
+// setupFailed schedules the next decoder set-up (encRetry: 1 s, 2 s,
+// 4 s, then 8 s, 6 times, then once without hardware/OS decoders, as
+// libwebrtc falls back to software), or gives up for the stream. A
+// key frame is needed once a decoder is back.
+func (d *decodeWorker) setupFailed(now time.Time) {
+	d.failed = !d.retry.fail(now, d.noPlatform)
+	d.needKey = true
 }
 
 func (d *decodeWorker) arm(wait time.Duration) {

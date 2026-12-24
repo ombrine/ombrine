@@ -151,6 +151,12 @@ func (e *Encoder) configure() error {
 		}
 	}
 	vtCompressionSessionPrepareToEncodeFrames(s)
+	// A session created with RequireHardwareAcceleratedVideoEncoder is
+	// hardware: VideoToolbox refuses to create it otherwise. Low-latency
+	// rate control sessions do not support the property below
+	// (kVTPropertyNotSupportedErr on an M2 with macOS 26), so keep that
+	// answer unless the property says otherwise.
+	e.hw = c.RequireHardware
 	if kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder != 0 {
 		var v uintptr
 		if vtSessionCopyProperty(s, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, 0, &v) == 0 && v != 0 {

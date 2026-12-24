@@ -63,8 +63,9 @@ var primaryKind = &selKind{name: "primary", ifSource: ifPrimarySource, ifDevice:
 	evSourceSend: 0, evSourceCancel: 1, evDeviceOffer: 0, evDeviceSel: 1, evDeviceEnter: -1}
 
 type selOffer struct {
-	obj   *object
-	mimes []string
+	obj    *object
+	mimes  []string
+	action uint32 // wl_data_offer.action (drag and drop, dnd.go)
 }
 
 // selection is the state of one selection (clipboard or primary).
@@ -81,6 +82,7 @@ type selection struct {
 	offers  map[uint32]*selOffer
 	current *selOffer
 	writers int
+	drag    *dndDrag // drag over our surface (clipboard kind only, dnd.go)
 
 	rmu sync.Mutex // serializes reads
 }
@@ -145,6 +147,10 @@ func (s *selection) destroy() {
 		s.destroyOfferLocked(s.current)
 		s.current = nil
 	}
+	if s.drag != nil {
+		s.destroyOfferLocked(s.drag.offer)
+		s.drag = nil
+	}
 	if s.device != nil {
 		if s.device.version >= s.kind.deviceDestroyMinVer {
 			c.request(s.device, s.kind.opDeviceDestroy, nil)
@@ -176,6 +182,12 @@ func (s *selection) handleDevice(op uint16, args []arg) {
 		}
 		off := &selOffer{obj: obj}
 		c.setHandler(obj, func(op uint16, a []arg) {
+			if op == 2 && s.kind == clipboardKind { // action(dnd_action)
+				s.mu.Lock()
+				off.action = a[0].u
+				s.mu.Unlock()
+				return
+			}
 			if op != 0 { // offer(mime)
 				return
 			}
@@ -194,13 +206,13 @@ func (s *selection) handleDevice(op uint16, args []arg) {
 		}
 		s.offers[obj.id] = off
 	case int(op) == s.kind.evDeviceEnter:
-		// Drag and drop is not supported: decline the offer.
-		if a := args[4]; !a.null {
-			if o := s.offers[a.u]; o != nil {
-				s.destroyOfferLocked(o)
-				delete(s.offers, a.u)
-			}
-		}
+		s.dndEnter(args) // dnd.go
+	case s.kind == clipboardKind && op == 2: // leave
+		s.dndAbandonLocked(true)
+	case s.kind == clipboardKind && op == 3: // motion
+		s.dndMotion(args)
+	case s.kind == clipboardKind && op == 4: // drop
+		s.dndDrop()
 	case op == s.kind.evDeviceSel:
 		if s.current != nil {
 			s.destroyOfferLocked(s.current)

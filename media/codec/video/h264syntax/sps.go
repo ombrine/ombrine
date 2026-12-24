@@ -202,6 +202,24 @@ func (s *SPS) NumReorderFrames() int {
 	return -1
 }
 
+// RealTimeReorder is the number of pictures a real-time (low-latency)
+// decoder holds back for output reordering: max_num_reorder_frames when
+// the VUI signals it, else 0 when the stream cannot reorder in practice
+// (POC type 2, where output order is decode order; Baseline or a stream
+// declaring Baseline conformance with constraint_set0, which has no B
+// slices: Chromium's and libwebrtc's assumption for WebRTC, whose
+// encoders rarely write bitstream_restriction), else -1 (unknown: wait
+// for the DPB).
+func (s *SPS) RealTimeReorder() int {
+	if n := s.NumReorderFrames(); n >= 0 {
+		return n
+	}
+	if s.PicOrderCntType == 2 || s.ProfileIdc == 66 || s.ConstraintFlags&0x80 != 0 {
+		return 0
+	}
+	return -1
+}
+
 func profileHasChromaInfo(p int) bool {
 	switch p {
 	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:

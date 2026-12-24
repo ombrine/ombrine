@@ -459,7 +459,7 @@ func TestVPIORegistryConcurrent(t *testing.T) {
 // fakeRT builds callback state over Go memory: renderInput writes a ramp
 // starting at base.
 func fakeRT(t testing.TB) (*vpioRT, *float32) {
-	r := &vpioRT{ch: 1, cap: newRTCapture(1, 48000)}
+	r := &vpioRT{ch: 1, cap: newRTCapture(1, 48000), mix: make([]float32, maxRenderBytes/4)}
 	list := &heapList().hdr
 	r.inList, r.inAddr = list, uintptr(unsafe.Pointer(list))
 	r.inData = make([]float32, vpioMaxFrames)
@@ -548,7 +548,7 @@ func TestVPIOCallbackBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.out.Store(o)
+	r.outs[0].Store(o)
 	o.Write([]float32{0.25, 0.25, 0.25})
 	*flags = 0
 	r.render(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)))
@@ -582,7 +582,12 @@ func TestVPIOCallbackAllocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.out.Store(o)
+	r.outs[0].Store(o)
+	o2, err := newVoiceOut(ptypes.AudioConfig{SampleRate: 44100, Channels: 1}, 48000, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.outs[5].Store(o2)
 	a := heapF32(480)
 	l := heapList()
 	l.hdr.NumberBuffers = 1
@@ -598,7 +603,12 @@ func TestVPIOCallbackAllocs(t *testing.T) {
 			o.pb.push(read)
 			r.render(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)))
 		},
-		"render silence": func() { renderSilenceOr(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)), nil) },
+		"render mixed": func() {
+			o.pb.push(read)
+			o2.pb.push(read)
+			r.render(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)))
+		},
+		"render silence": func() { renderSilenceOr(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)), nil, nil) },
 		"registry":       func() { reg.enter(key); reg.leave(key) },
 		"ring":           func() { r.cap.ring.write(read, 1); r.cap.ring.read(read, 1) },
 		"write+render": func() {
@@ -820,4 +830,65 @@ func FuzzVPIORenderList(f *testing.F) {
 			}
 		}, count, size)
 	})
+}
+
+// TestVPIOMixVoices: several voice outputs are summed (clipped) into the
+// render buffer, each advancing its own position; free slots and
+// underruns contribute silence.
+func TestVPIOMixVoices(t *testing.T) {
+	r, _ := fakeRT(t)
+	mk := func() *voiceOut {
+		o, err := newVoiceOut(ptypes.AudioConfig{SampleRate: 48000, Channels: 1}, 48000, 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	a, b, c := mk(), mk(), mk()
+	r.outs[3].Store(a)
+	r.outs[7].Store(b)
+	r.outs[maxVoiceOutputs-1].Store(c)
+	a.Write([]float32{0.25, 0.25, 0.25, 0.25})
+	b.Write([]float32{0.5, -0.5})
+	c.Write([]float32{0.5, 0.5, 0.5})
+	out := heapF32(8)
+	l := heapList()
+	l.hdr.NumberBuffers = 1
+	l.hdr.Buffers[0] = audioBuffer{NumberChannels: 1, DataByteSize: 8 * 4, Data: uintptr(unsafe.Pointer(&out[0]))}
+	flags := heapU32()
+	r.render(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)))
+	want := []float32{1, 0.25, 0.75, 0.25, 0, 0, 0, 0} // 1.25 clipped
+	for i := range want {
+		if out[i] != want[i] {
+			t.Fatalf("mixed %v, want %v", out, want)
+		}
+	}
+	if *flags != 0 {
+		t.Fatalf("flags %#x", *flags)
+	}
+	for _, x := range []struct {
+		o    *voiceOut
+		want int64
+	}{{a, 4}, {b, 2}, {c, 3}} {
+		if p, _ := x.o.Position(); p != x.want {
+			t.Fatalf("position %d, want %d", p, x.want)
+		}
+	}
+	// A short scratch mixes only its length; nothing queued: silence.
+	r.mix = r.mix[:2]
+	a.Write([]float32{0.1, 0.1, 0.1})
+	b.Write([]float32{0.1, 0.1, 0.1})
+	r.render(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)))
+	if out[0] != float32(0.1)+float32(0.1) || out[2] != 0.1 || out[3] != 0 {
+		t.Fatalf("short scratch: %v", out)
+	}
+	for i := range r.outs {
+		r.outs[i].Store(nil)
+	}
+	*flags = 0
+	r.render(uintptr(unsafe.Pointer(flags)), uintptr(unsafe.Pointer(l)))
+	if *flags&kAudioUnitRenderActionOutputIsSilence == 0 || out[0] != 0 {
+		t.Fatalf("no outputs: flags %#x %v", *flags, out[:2])
+	}
+	runtime.KeepAlive(out)
 }

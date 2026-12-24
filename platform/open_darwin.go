@@ -17,7 +17,14 @@ import (
 // any goroutine). Without a GUI session (e.g. over SSH) Open returns an
 // error wrapping ErrNoDisplay.
 func Open(title string, w, h int) (Window, error) {
-	win, err := darwin.Open(title, w, h)
+	return OpenWith(title, w, h, OpenOptions{})
+}
+
+// OpenWith is Open at a saved placement: o.X, o.Y are the content's top
+// left in points from the primary screen's top left (fitted to a current
+// screen), o.Maximized zooms the window (see ptypes/placement.go).
+func OpenWith(title string, w, h int, o OpenOptions) (Window, error) {
+	win, err := darwin.OpenWith(title, w, h, o)
 	if err != nil {
 		if errors.Is(err, darwin.ErrNoGUI) {
 			return nil, errors.Join(ErrNoDisplay, err)

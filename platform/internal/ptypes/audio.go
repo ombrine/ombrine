@@ -14,7 +14,7 @@ type AudioConfig struct {
 	// means the default for Channels: mono=FC, 2=FL FR, 3=+FC, 4=FL FR
 	// BL BR, 5=FL FR FC SL SR, 6=+LFE, 7=+BC, 8=FL FR FC LFE BL BR SL SR.
 	ChannelMask uint32
-	// Name labels the stream in the system mixer ("browser-go", a page
+	// Name labels the stream in the system mixer ("Ombrine", a page
 	// title, ...). Empty means a default.
 	Name string
 	// TargetLatency is the desired buffer between Write and the speaker;

@@ -184,6 +184,12 @@ func (c *Controller) SetMaxAllocated(now time.Time, bps int64) {
 	c.probe.onMaxAllocated(now, float64(bps), c.alr.inALR())
 }
 
+// SetAllocationLimited reports whether the last allocation left an active
+// simulcast layer off for lack of bandwidth (Allocation.Limited): while it
+// is and the encoders send less than the estimate, Poll probes upward
+// every few seconds.
+func (c *Controller) SetAllocationLimited(limited bool) { c.probe.limited = limited }
+
 // OnProbeSent registers a probe cluster the pacer started (so feedback for
 // its packets can be evaluated). Poll's probes are registered
 // automatically; call this only for probes created elsewhere.
@@ -421,6 +427,7 @@ func (c *Controller) Poll(now time.Time) (target Target, probes []Probe, next ti
 	c.loss.update(now)
 	c.probe.process(now)
 	c.changed(now)
+	c.probe.periodicALR(now, c.alr.inALR())
 	probes = c.probe.take()
 	for _, p := range probes {
 		c.OnProbeSent(p)

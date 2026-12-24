@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Machine translated (not reviewed by a native speaker). -->
+<resources>
+    <string name="restart">Reiniciar o Ombrine</string>
+    <string name="start_failed">Não foi possível iniciar o Ombrine: %1$s</string>
+    <string name="crash_loop">O Ombrine continua travando (status de saída %1$d).</string>
+    <string name="restarted">O Ombrine foi reiniciado após uma falha</string>
+    <string name="no_app">Nenhum app pode abrir isto</string>
+    <string name="saved_download">Salvo em Downloads: %1$s</string>
+    <string name="channel_web">Notificações de sites</string>
+    <string name="channel_web_silent">Notificações silenciosas de sites</string>
+    <string name="profile_busy">O Ombrine ainda está fechando. Seu perfil está em uso, então esta sessão é temporária e privada: nada será salvo.</string>
+    <string name="retry">Tentar novamente</string>
+    <string name="continue_temporary">Continuar em uma sessão temporária</string>
+</resources>

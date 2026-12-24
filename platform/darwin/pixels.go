@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"browser/platform/internal/pixconv"
+	"browser/platform/internal/ptypes"
 )
 
 // SwizzleToBGRA converts a w×h block of RGBA pixels (src, row stride
@@ -155,4 +156,39 @@ func clampInt(f float64) int {
 		return -lim
 	}
 	return int(f)
+}
+
+// ScreenFromCocoa converts Cocoa screen geometry (points, origin at the
+// bottom left of the primary screen, y up) to a ptypes.ScreenInfo in
+// device pixels with the origin at the top left of the primary screen:
+// frame and visible are the window's NSScreen frame and visibleFrame
+// (without the menu bar and the Dock), win the window frame (empty:
+// unknown), primaryH the primary screen's height and scale the window's
+// backing scale factor.
+func ScreenFromCocoa(primaryH float64, frame, visible, win Rect, scale float64) (ptypes.ScreenInfo, bool) {
+	if !(scale > 0 && scale <= 16) {
+		scale = 1
+	}
+	ok := func(r Rect) bool {
+		return r.W > 0 && r.H > 0 && r.W < 1<<20 && r.H < 1<<20 &&
+			math.Abs(r.X) < 1<<20 && math.Abs(r.Y) < 1<<20
+	}
+	if !ok(frame) || !(primaryH > 0 && primaryH < 1<<20) {
+		return ptypes.ScreenInfo{}, false
+	}
+	px := func(r Rect) image.Rectangle {
+		top := primaryH - (r.Y + r.H)
+		return image.Rect(int(math.Round(r.X*scale)), int(math.Round(top*scale)),
+			int(math.Round((r.X+r.W)*scale)), int(math.Round((top+r.H)*scale)))
+	}
+	si := ptypes.ScreenInfo{Monitor: px(frame), Work: px(frame)}
+	if ok(visible) {
+		if wk := px(visible).Intersect(si.Monitor); !wk.Empty() {
+			si.Work = wk
+		}
+	}
+	if ok(win) {
+		si.Frame = px(win)
+	}
+	return si, true
 }

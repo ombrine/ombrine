@@ -28,8 +28,8 @@ Landed in rtc/sdp and rtc/pc:
   FuzzSDPParse/FuzzSDPRoundTrip.
 - rtc/pc JSEP: createOffer/createAnswer, SLD/SRD (implicit SLD, pranswer, rollback, glare), m-line
   slots with stable mids, transceiver reuse (addTrack and JSEP 5.10), renegotiation, ICE restart,
-  negotiation-needed, setCodecPreferences, sendEncodings/rid simulcast in offers, recv simulcast in
-  answers, addIceCandidate (bounded; recorded in the remote description). Codecs: only what the
+  negotiation-needed, setCodecPreferences, sendEncodings/rid simulcast in offers (answers decline
+  it, as Chromium's), addIceCandidate (bounded; recorded in the remote description). Codecs: only what the
   probe reports (send = encoder registries, receive = decoder registries; no encoder means
   recvonly codecs, or a rejected sendonly section).
 - Transport: secure.go (one ICE agent per PC, BUNDLE, DTLS on the selected pair, SRTP from DTLS,
@@ -60,8 +60,60 @@ Landed in rtc/sdp and rtc/pc:
 Left for M1 (LEAD-PC):
 - getStats gaps: qualityLimitation*, totalEncodeTime, frames per second, audio-playout,
   certificate objects, sctp transport, RTX/FEC counters on outbound.
-- cc integration (transport-cc feedback -> rtc/cc estimator -> encoder rates, pacer); senders use
-  the encoder's default rate today. REMB is M2.
+- DONE (cc.go): transport-cc both ways. Send: every packet with a transport-wide seq goes to
+  cc.Controller; TransportCC/REMB/RR feed it; every 25 ms the target is split by cc.Allocator
+  (audio 16-32 kb/s via Opus SetBitrate + SetExpectedLoss; video min 30 kb/s, max by size or
+  encodings maxBitrate, via encoder SetRates; below the minimum the stream pauses and resumes
+  with a key frame). Receive: cc.FeedbackGenerator on the negotiated extension (Chromium's
+  availableOutgoingBitrate towards us reaches ~3.9 Mb/s in 30 s). NACK for a packet no longer in
+  the history -> RequestRecovery (VP8 golden frame; key frame for other encoders).
+  getStats candidate-pair availableOutgoingBitrate. Test: TestMediaCongestionControl (400 kb/s
+  bottleneck: target 329k, no queue drops; open link: 300k -> 1.05M in 30 s).
+  Open: no pacer and no probes yet (ramp-up by AIMD only; app-limited senders stay near the
+  start rate); RTX packets reuse the original transport seq. -> both DONE, see pace.go below.
+- DONE (pace.go): pacer with probe clusters. With transport-cc, packets leave via cc.Pacer at
+  Target.PacingBps (audio at once, then retransmissions, then video). The start probes and later
+  probes come from Controller.Poll and go to Pacer.AddProbe. When the queue is empty, probe padding
+  is sent on the RTX SSRC: the newest packet again (payload padding), else padding-only packets of
+  up to 255 bytes (also before the first media packet). Every packet that leaves (media, RTX,
+  padding) gets its own transport-wide sequence number and abs-send-time when sent, and goes to
+  OnPacketSent with its probe id. Streams without transport-cc send at once, unpaced.
+  Tests: TestPacerProbesAndTransportSeq (no reused transport seqs, with and without loss; padding
+  on an application-limited stream; target ~1 Mb/s after 2 s) and TestMediaCongestionControl/open
+  (1.25 Mb/s, the allocation cap, after 2 s; it was ~350k with AIMD only).
+  Open: RetransmitLimiter/PacketHistory from rtc/cc are not used (our own history ring); no
+  padding to keep the estimate up for paused simulcast layers (padding rate 0).
+- DONE: SSRC simulcast (legacy SIM), both directions.
+  - Send: a=ssrc-group:SIM (2..MaxSimulcastLayers SSRCs, low to high) in the applied local
+    description, from munging as lib-jitsi-meet does, gives one stream per SSRC. RTX goes on each
+    layer's FID partner. Frames are scaled by encodings 4/2/1, and the encodings grow to one per
+    layer, as Chromium does (setParameters per layer; getStats encodingIndex). Later offers and
+    answers keep emitting the SIM and FID groups. Removing SIM returns to one encoding. rid
+    simulcast takes precedence.
+  - Receive: a remote SIM group binds every layer's SSRC and RTX SSRC to the one receiver. We
+    decode the highest layer seen in the last 500 ms, switching at most once a second (at once when
+    the current layer stops). A switch restarts the jitter buffer, which asks the new layer for a
+    key frame; packet counters continue across switches (rxStats.rebase). RTX packets with an
+    unknown SSRC are dropped while SIM is in use.
+  - Test: TestSSRCSimulcast (munged offer -> three SSRCs at 80/160/320; the next offer keeps the
+    groups; the receiver decodes 320, and after the link narrows to 200 kb/s it moves to 160 and
+    keeps going).
+  - Not tested against a real JVB/Jicofo (no server yet). A Jitsi-like SFU in internal/rtctest
+    would need Jingle/colibri signaling, which is not cheap; the vnet loopback with a munged
+    description covers the same rtc/pc paths.
+- DONE (media.go): simulcast send. When we offered rids and the answer's a=simulcast recv accepts
+  them (not "~"), each accepted rid becomes its own send stream: own SSRC/RTX SSRC (stable per
+  sender and rid), rid header extension (repaired-rid on RTX), frames box-scaled by
+  scaleResolutionDownBy (default 4/2/1). cc.Allocator gets one stream with the layers bottom-up and
+  pauses the top layers first; setParameters active/maxBitrate/scaleResolutionDownBy apply live
+  (active also without transport-cc). Without simulcast in the answer only encodings[0] is sent,
+  unscaled (Chromium's answers never accept it, so a P2P call with Chromium sends one stream).
+  getStats: one outbound-rtp per layer with rid, frameWidth/Height, targetBitrate.
+  Test: TestSimulcastSend (open link: 80/160/320 wide, all flowing; 250 kb/s: top paused; active
+  false stops a layer), TestSimulcastNotAccepted. Our answers no longer accept simulcast (as
+  Chromium 156's; testdata/rtc/sdp README): they used to answer the rids as recv, which brought
+  every layer onto one receiver and reset it on each SSRC switch. Open: SSRC-group SIM munging (older Jitsi) is not done; one encoder per layer (no shared
+  analysis); temporal layers / scalabilityMode L1T2/L1T3 not wired to the encoders.
 - PlayoutDelayExtID; lip sync (vjb.Sync, see RX notes below);
   jitterBufferTarget -> neteq.SetMinimumDelay.
 - DTLS: ErrVerifyLater/ConfirmPeer path for DTLS arriving before the remote description (today
@@ -72,6 +124,122 @@ Left for M1 (LEAD-PC):
 - Per-packet allocations in the RTP send/receive paths (pooled rtc.Buffer, SealTo/ProtectRTP dst).
 - The M1 gate through our own browser needs the JS binding (API-INTEROP) and engine.SetRTCNet
   (see engine/TODO.md); the Go-side equivalents pass.
+
+## M2 boot surveys (LEAD-PC, 2026-12-23)
+These runs used our binary (-webrtc, fake devices, headless, and -mcp to click). No accounts; a few
+joins, each left at once. Page-facing gaps are in webapi/TODO.md ("M2 boot surveys").
+- Jitsi:
+  - meet.jit.si: the prejoin page works. Its rooms are members-only (lobby) until a host logs in,
+    so a join without an account stops at "conference.connectionError.membersOnly".
+  - Public instance without auth: two of our browsers joined one room. Jicofo's session-initiate
+    (JSON sources translated to Jingle) went through SRD, createAnswer and SLD, then
+    session-accept. ICE connected over TURN/TCP: the lab has no outbound UDP, so no srflx
+    candidates. The SCTP bridge channel opened, with ReceiverVideoConstraints and endpoint
+    messages flowing. That instance then answered 403 "access restricted" (its abuse filter),
+    so we stopped using it.
+  - Not verified yet: sending media through the JVB. The URL override that skips prejoin also
+    forces "start without media", and the prejoin click via -mcp ran only on that instance after
+    the 403. Next: a host-provided or self-run Jitsi.
+  - Quirks to expect:
+    - Jitsi is the answerer in the JVB session.
+    - Simulcast to the JVB is SSRC-based: a=ssrc-group:SIM with three SSRCs in the answer, from
+      lib-jitsi-meet's SDP munging. Now supported (see "SSRC simulcast" above); check the exact
+      SDP once we can capture it.
+    - It adds and removes sources by re-applying the remote offer (source-add/source-remove).
+    - Jitsi asks for p2p codec order vp9, av1, vp8 through setCodecPreferences. We offer only what
+      the probe reports, so it falls back to VP8.
+- Whereby: a room needs a host account; without one the page is "room not found". The bundle also
+  throws at boot on the missing AudioWorkletNode (webapi/TODO.md), so nothing deeper can run until
+  AudioWorklet exists.
+- BigBlueButton: no public demo is reachable. demo.bigbluebutton.org (where test.bigbluebutton.org
+  redirects) is NXDOMAIN, and the other bigbluebutton.org hosts refuse connections. The M2 gate
+  needs a server: a provider trial or a self-run BBB, a coordinator/user decision.
+  - Expected from BBB's public docs (not checked in our browser):
+    - webcams, screen share and listen-only go through bbb-webrtc-sfu (mediasoup); the server
+      offers the subscribe sessions;
+    - full audio is SIP.js to FreeSWITCH over WSS (or the SFU audio bridge on 2.6+), Opus;
+    - it uses getStats for its connection meter, setSinkId for the speaker choice, and Wasm
+      (TFLite) only for virtual backgrounds;
+    - its browser check is a user-agent allow list (bowser).
+  - First things to check once a server exists: the SIP.js offer/answer to FreeSWITCH (no BUNDLE,
+    or a=group:BUNDLE with one m-line; rtcp-mux), and mediasoup's sendonly/recvonly sections with
+    ssrc lines and no msid.
+
+## Dogfood round 4 and rtc review fixes (LEAD-PC, 2026-12-23)
+- DONE: RTCDataChannel.send vs getStats deadlock (lock order p.mu before d.mu; Send reads the max
+  message size first). TestDataChannelSendWhileGetStats (real sockets, -race).
+- DONE: createAnswer honours the answerer's setCodecPreferences (TestAnswererCodecPreferences).
+- DONE (rtc/ice, no ICE seat active): Stats reads the inbox drop counter under its lock (race);
+  an answerer whose remote candidates arrived in the offer, before gathering, pairs them with its
+  new host bases (TestRemoteCandidatesBeforeGather). This blocked every JVB session: the JVB
+  puts its candidates in the offer.
+- DONE: SSRCs signalled in the remote description (a=ssrc, SIM groups; the JVB sends msid lines
+  without cname) bind to their m-section and override a binding learned from the payload type
+  (TestSignalledSSRCOverridesLearned).
+- DONE: track events fire after signalingstatechange (webrtc-pc 4.4.1.6; lib-jitsi-meet looks the
+  m-line up in remoteDescription from ontrack). TestTrackEventsAfterSignalingChange.
+- DONE (review): video OnFrame/stop wake race; replaceTrack restarts the send stream (it was a
+  no-op) and keeps the SSRC's sequence numbers and timestamps; loop.close runs the final close
+  after the queued work even when the queue is full; the remote-mute SetMuted runs as an event
+  (a callback calling back into the PC deadlocked); the feedback generator skips loss runs longer
+  than one feedback (it crawled one status per packet); one transport-cc status budget per
+  compound RTCP packet; bufferedAmount counts bytes still queued for the loop (no early
+  bufferedamountlow; a refused queue fails send() with OperationError); an answer pausing every
+  rid sends nothing (no padding either) and a single accepted rid keeps its scale and stats;
+  receiver reports only about our own SSRCs reach the controller; trendline dt clamped at 0;
+  DataChannel.id and p.tc races. rtc/audiodevice: the last Stop closes a stalled input from the
+  stopping goroutine; OnEnded after a device loss fires at once.
+- DONE (engine/rtcaudio.go, VPIO): a switch carries the audio written but not yet played over to
+  the new output (300 ms kept, darwin only), else counts it as played, so the media clock no
+  longer drifts per switch; streams track the capture they render through (two captures: stay,
+  then move to the other one); only a closed or lost output triggers a switch (not
+  ErrAudioFormat); captures unregister before closing.
+- DONE (2026-12-24, engine/rtcaudio.go + platform/darwin): while a VPIO capture is open, all of
+  the process's playback goes through its voice outputs, which platform/darwin mixes in the render
+  callback (up to 64): opening the capture moves every page stream there at once (paused and idle
+  ones too, closing their normal outputs), new streams open there, and a Write blocked on a moved
+  output continues on the new one; before the capture closes, playing streams move back to normal
+  outputs with their unplayed audio, paused ones when they resume (no output opened for a stream
+  that plays nothing; no probe opens anywhere in the page audio path). Reason: on the macOS VM any
+  other AudioQueue output in the process stopped VPIO's cancellation. VM results and the pending
+  real-hardware rerun: platform/darwin/TODO.md "VoiceProcessingIO". Tests:
+  TestCallStreamsMoveAtOnce, TestCallStreamBlockedWriteFollows, TestVPIOMixVoices.
+- Not reproduced: Chromium's estimate toward us at 84 kb/s (now 3-4 Mb/s on loopback and across
+  hosts with the feedback generator); Jitsi load event at 20 s (about 1.1 s on meet.jit.si and a
+  self-run Jitsi).
+- DONE: M2 gate, Jitsi via JVB (self-run, our binary <-> Chromium 156): Chromium receives our
+  640x360 layer at a steady 30 fps (JVB estimate toward it ~19 Mb/s, no loss); we decode its
+  1280x720 VP8 at ~20 fps (CPU-bound pure-Go decode on the lab host). Fixes: the simulcast ladder
+  (libwebrtc's table, ~150/500/1700 kb/s at 180p/360p/720p, each layer's minimum at least the
+  target below: TestSimulcastLadder); layers share one RTP timestamp clock
+  (TestSimulcastLayersShareTimestamps); simulcast VP8 carries TL0PICIDX/TID 0
+  (vp8LayerPayloader, TestVP8LayerPayloader), without which the JVB used its generic projection,
+  so Chromium saw picture-ID jumps at each layer switch and stalled. Open: our estimate toward the
+  JVB stayed ~600 kb/s because the fake camera pattern underfills the 360p layer (~120 kb/s of
+  430), so the 720p layer never started. Fixed by periodic ALR probing (rtc/cc periodicALR, as
+  libwebrtc): while the allocation is Limited (an active layer left off) and the sender is
+  application-limited, Poll probes at twice the estimate every 5 s (TestPeriodicALRProbe). On
+  the JVB our estimate went 480 kb/s -> 2.7 Mb/s and Chromium receives our 1280x720 at ~25 fps.
+  Receive side: Chromium's own 720p layer arrives at 20 fps (JVB stats), which is the rate we
+  render; the VP8 decoder (up to 8 threads) is not the limit there.
+- Chromium data channel interop (`go test -tags interop -run Chromium ./rtc/datachannel`):
+  passes on an idle lab host (all three DTLS/I-DATA variants, ~1 Gb/s each way); fails on a
+  host at load ~27 with leftover Chromium processes, also with HEAD code (rtc/sctp, dtls and
+  datachannel unchanged): Chromium stops answering the association mid-test (our side: 10 T3
+  expiries without a SACK, RTO 60 s; another run: Chromium stops mid-message with no loss and
+  our window above 300 KB). Test bug for the datachannel owner: the bulk loop calls t.Fatalf
+  inside g.do, that is on the goPeer loop goroutine, which exits it and turns the real error
+  into "goPeer loop stuck" (report with t.Errorf and stop the loop instead).
+- cmd/rtcinterop call: the rows with our browser run with `-browser BIN` (one process per page,
+  MCP on stdio; cmd/rtcinterop/ours.go). VP8 with a data channel: ours->Chromium and
+  Chromium->ours both pass (tone, frames, screenshot markers, data channel RTT).
+- DONE: M2 gate, BigBlueButton 3.0 (our binary <-> Chromium): microphone audio both ways,
+  webcam video both ways (Chromium shows ours at 640x480, 30 fps; we decode its 480x360).
+  BBB checks navigator.permissions.query("microphone") before getUserMedia: the HEAD tree
+  answered "denied" (fixed in the live webapi by its seat).
+- DONE (owner decision 2026-12-24): WebRTC on by default. rtc.Prefs stores the switch only once it
+  is used (EnabledChosen); legacy "enabled":false counts as a choice only when nothing else was
+  changed. -no-webrtc and -webrtc override Enabled only (engine.SetRTCEnabledOverride).
 
 ## ICE seat (seat 2: rtc/stun, rtc/ice, rtc/turn, rtc/mdns), 2026-12-23
 rtc/stun, rtc/turn, rtc/ice and rtc/mdns are implemented; internal/rtctest/turnd (STUN/TURN test
@@ -176,7 +344,9 @@ assertion in webapi/rtc_backend.go, so adding a method is enough:
   hardware-first H.264 encoder with failover; Configure takes the negotiated fmtp (profile-level-id,
   packetization-mode: mode 0 sets MaxNALSize 1200 and needs a backend with slice size control). Output is
   Annex B with SPS/PPS before every IDR, validated (Constrained Baseline when negotiated). Decoders:
-  `hw.NewDecoder("h264", hw.DecoderOptions{LowLatency: true})`.
+  `hw.NewDecoder("h264", hw.DecoderOptions{LowLatency: true})`. DONE (2026-12-23): rtc/pc decodeWorker uses
+  `video.NewWithOptions(name, video.Options{LowLatency: true})` (MF_LOW_LATENCY, VideoToolbox real-time, V4L2
+  display delay 0, no reorder hold for Baseline/Constrained Baseline/POC type 2/max_num_reorder_frames 0).
 - SDP: `hw.Capabilities()` lists decode/encode profiles per codec for the offer (only add H.264 when an
   encoder or decoder exists). Temporal layers (L1T2/L1T3) are not available from the OS encoders yet
   (MaxTemporalLayers 1 on Windows and macOS).
@@ -298,3 +468,84 @@ Integration notes for the transport controller (no b.6 signature changed; additi
   `engine.AutoAcceptPermissions` (like Chromium's --use-fake-device/--use-fake-ui flags) and the
   webapi hooks above have landed; WEB-MEDIA then regenerates testdata/wpt/expectations/
   mediacapture-streams.json.
+
+## Encoded transforms (callsx, 2026-12-24)
+- DONE: rtc/pc/transform.go. `Sender.SetTransform(sink)` / `Receiver.SetTransform(sink)` return a
+  `*TransformPort`; the sink gets `*EncodedFrame` (copy of the data plus RTCEncoded*FrameMetadata) on
+  media goroutines, `Write` sends it on: sender between encoder and packetizer (video: the original
+  rtp.Unit with new Data; audio: one RTP packet, at most rtpPayloadMax), receiver video between vjb
+  and the decoder (decode worker queue, 64 frames, overflow -> wait for a key frame), receiver audio
+  between depacketizer and neteq. The port lives on the Sender/Receiver, so it survives replaceTrack,
+  direction changes and renegotiation (Discord sets it on recvonly transceivers before sending).
+  Installing a port asks for a key frame; frames of another sender/receiver are dropped.
+  Tests: TestEncodedTransformRoundTrip/ReceiverLate/Removed. JS side: webapi/rtc_transform.go.
+- Open: the SR NTP/RTP mapping uses the time a transformed frame is written (lip sync off by the
+  transform delay); receive-side transforms see frames only while the track has video sinks (no
+  sinks: dropped before the transform, as before); RTCEncodedVideoFrame metadata has no
+  decodeTargetIndications/dependency descriptor fields. DAVE keeps what the receive path reads
+  before the transform in the clear (VP8 key frame header, H.264/H.265 NAL headers, SPS/PPS whole,
+  start codes rewritten, no start codes in ciphertext; Opus fully encrypted), so packetizer, vjb and
+  key frame detection work on encrypted frames. Metadata matches Chromium 156's member for member
+  (loopback page with the same worker in both browsers).
+
+## Zoom and Discord surveys (callsx, 2026-12-24)
+- Zoom: wrapped up without a real meeting (the owner does not use Zoom). Its WebRTC mode needs
+  video/H264 packetization-mode=1 in RTCRtpReceiver.getCapabilities and video/H264 in the sender's;
+  webapi now answers getCapabilities from the page's `pc.Env.Codecs` (`Env.Capabilities`), which the
+  engine's per-site hardware video policy narrows (engine/hwvpolicy.go; zoom.us allowed by default).
+  `Env.NoPlatformVideo` keeps a page's codecs off hardware backends (use sites in media.go land with
+  video.Options.NoPlatform). Test: webapi TestRTCZoomH264Capability (Zoom's own check). Open: we list
+  one H.264 profile (42e01f, mode 1); Chromium lists 42001f/42e01f/4d001f/640c1f in modes 0 and 1.
+  Zoom's Wasm mode is not real time (wasm/TODO.md).
+- Discord: DAVE and encoded transforms work in offline tests (production Wasm and libdave, MLS on the
+  page, frames in a worker through RTCRtpScriptTransform, loopback audio+video; without the receiver
+  transform nothing decodes). The real voice test is pending (the owner will do it later). Expected
+  costs in our interpreter: MLS setup ~2 s per join or roster change (0.2 s in Chromium); video frame
+  crypto ~10 % of a core per 720p30 stream and direction (~3.5 ms per 10 KB frame, 25-30x Chromium);
+  audio ~0.2 ms per frame. Speed-up work belongs to the wasm owner (wasm/TODO.md).
+  Client facts: one shared classic "encryption-worker", transforms set right after addTransceiver
+  (recvonly first, replaceTrack + sendrecv later), only getMetadata().synchronizationSource and
+  frame.data are used; codecs offered opus, H264, VP8; voice gateway v9 with binary MLS opcodes.
+
+## From MEDIAHELPER (2026-12-24): retry encoder set-up instead of failing for the call
+Linux hardware/OS codecs now run in the sandboxed media helper process (platform/mediahelper). The video sender
+in rtc/pc/media.go sets `v.failed = true` for the rest of the call when `video.NewEncoder` or `Configure`
+fails once. With an out-of-process codec, transient failures are more likely than in-process: the helper is
+restarting (backoff up to 10 s after a crash), or, under heavy load, the H.264 encoder registers a little late
+after start-up. Request: retry the encoder set-up with a backoff (e.g. after 1 s, then 2 s, ...) instead of a
+permanent failure, as decodeWorker already does for decoders (it returns `time.Second` and tries again). In
+rtcinterop H.264 calls on a loaded lab host, 3 of 16 helper-mode rounds had row 3 (Chromium offers, ours answers)
+miss its 30-frame readiness, against 0 of 6 rounds in-process; quiet rounds pass 6/6.
+- DONE (2026-12-24, rtc/pc/media.go encRetry): a failed video.NewEncoder or Configure no longer ends
+  the stream. The set-up is retried after 1 s, 2 s, 4 s, then every 8 s (capped), 6 retries (about
+  31 s); then once with hardware/OS encoders excluded (EncoderConfig.NoPlatform: the Go VP8 encoder,
+  as libwebrtc falls back to software; H.264 has none); after that the stream sends no video for the
+  call. Frames before the next attempt are dropped; time comes from Env.Clock (virtual in tests).
+  Under the per-site policy (NoPlatform already) a failure stays final. Tests: TestEncRetry*,
+  TestVideoEncoderSetupRetry, TestVideoEncoderSoftwareFallback, TestVideoEncoderGivesUp.
+  The row 3 failures themselves were on the receive side: ours rendered 0 frames while Chromium got
+  ours. Cause: a reused receive buffer in the media helper's server (fixed, media/codec/video/hw/TODO.md),
+  which failed decoder opens with a silent ErrUnsupported.
+- DONE (vcgate, 2026-12-24, rtc/pc/media.go decodeWorker): decoder set-up uses the same encRetry
+  backoff (1 s, 2 s, 4 s, 8 s x3, then once with NoPlatform, then no video for the stream) instead
+  of trying again at every frame. A decoder that rejects 4 key frames in a row as ErrUnsupported (no
+  backend opened; more than hw's own 3 retries of ErrTransient opens) is closed and set up afresh on
+  the same schedule. A decoded key frame resets the backoff. Tests: TestVideoDecoder*.
+- DONE (vcgate, 2026-12-24): self-run Jitsi (JVB), our browser on a VA-API host, Chromium 156 peer.
+  - H.264: Chromium stopped decoding ours after ~5.5 s. The earlier lead was backwards: Chromium
+    sends the AV1 dependency descriptor on H.264 (libwebrtc's L1T1/L1T3 structure; the JVB indexes
+    its layers "E2DT2") and we sent none ("E2S0T2"). The JVB has no H.264 parser, so without it
+    our stream went through its generic projection, which cannot tell key frames; most likely a
+    layer switch when its estimate ramped up landed mid-GOP. Fix: the DD extension is accepted when offered (answer-only, as Chromium:
+    not offered, not in getCapabilities; kept in re-offers) and H.264 streams send libwebrtc's L1T1
+    structure (with the resolution) on the first packet of each key frame, frame numbers and
+    start/end flags on every packet (media.go ddCodec/payload). VP8 is unchanged. The JVB now uses
+    its DD projection for ours; Chromium decodes ours at 30 fps for the whole call (1441 frames,
+    helper and in-process). Tests: TestDependencyDescriptor*.
+  - Inbound audio: it was routed to the right receiver and played (the audio element pulls ~48 kHz
+    from it; the fix only touches the stale receiver). getStats hid it: the JVB sends a new source before its source-add, so its first packets bound by payload
+    type to the sendrecv audio m-line; the source-add moved the SSRC, but that receiver kept the
+    SSRC and stats, and its inbound-rtp had the same id as the live one (webapi keeps the first).
+    Fix: bindSignalled resets a receiver that loses its SSRC to another (rxState.lose: stats, SR,
+    neteq/decoder; it can take a new SSRC by payload type again). Our inbound audio now reads
+    23-32 kb/s. Test: TestSignalledSSRCOverridesLearned (stats part).

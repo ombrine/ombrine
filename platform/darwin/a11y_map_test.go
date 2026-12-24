@@ -202,3 +202,88 @@ func TestAXNotes(t *testing.T) {
 		t.Errorf("first note %v", names)
 	}
 }
+
+// TestAXExpandedOnlyWhenExpandable: VoiceOver says "collapsed" for every
+// element that answers isAccessibilityExpanded (dogfood F-6), so the
+// attribute exists only on nodes with an expanded/collapsed state.
+func TestAXExpandedOnlyWhenExpandable(t *testing.T) {
+	for _, n := range []a11y.Node{
+		{Role: a11y.RoleHeading},
+		{Role: a11y.RoleLink, Actions: a11y.ActDefault},
+		{Role: a11y.RoleButton, Actions: a11y.ActDefault},
+		{Role: a11y.RoleTextField, States: a11y.StateEditable | a11y.StateFocusable},
+		{Role: a11y.RoleRootWebArea},
+	} {
+		if axSelectorAllowed(&n, "isAccessibilityExpanded") {
+			t.Errorf("%v: isAccessibilityExpanded must not be offered", n.Role)
+		}
+		if axSelectorAllowed(&n, "isAccessibilitySelected") || axSelectorAllowed(&n, "isAccessibilityRequired") {
+			t.Errorf("%v: selected/required offered without the state", n.Role)
+		}
+	}
+	for _, st := range []a11y.State{a11y.StateExpanded, a11y.StateCollapsed} {
+		n := a11y.Node{Role: a11y.RoleButton, States: st | a11y.StateHasPopup}
+		if !axSelectorAllowed(&n, "isAccessibilityExpanded") {
+			t.Errorf("state %v: isAccessibilityExpanded must be offered", st)
+		}
+	}
+	opt := a11y.Node{Role: a11y.RoleOption, States: a11y.StateSelectable}
+	if !axSelectorAllowed(&opt, "isAccessibilitySelected") {
+		t.Error("selectable option must offer isAccessibilitySelected")
+	}
+	req := a11y.Node{Role: a11y.RoleTextField, States: a11y.StateRequired}
+	if !axSelectorAllowed(&req, "isAccessibilityRequired") {
+		t.Error("required field must offer isAccessibilityRequired")
+	}
+}
+
+// TestAXLeafControls: buttons, tabs and collapsed pop-ups are exposed
+// without their text content (VoiceOver said "button, group"), keep
+// interactive children (a tab's Close button), and an expanded pop-up
+// shows its options. Focus or a hit inside a control lands on it.
+func TestAXLeafControls(t *testing.T) {
+	h := a11y.NewHub()
+	page := h.NewTree()
+	h.SetRoot(page)
+	page.Apply(&a11y.Update{Reset: true, Root: 1, Focus: 3, Scale: 1, Nodes: []a11y.Node{
+		{ID: 1, Role: a11y.RoleRootWebArea, Children: []a11y.NodeID{2, 4, 7, 10}, Bounds: geom.RectXYWH(0, 0, 400, 300)},
+		{ID: 2, Parent: 1, Role: a11y.RoleButton, Name: "Save", Actions: a11y.ActDefault, Children: []a11y.NodeID{3}, Bounds: geom.RectXYWH(0, 0, 100, 20)},
+		{ID: 3, Parent: 2, Role: a11y.RoleStaticText, Name: "Save", Bounds: geom.RectXYWH(5, 2, 40, 16)},
+		{ID: 4, Parent: 1, Role: a11y.RoleTab, Name: "Tab", Actions: a11y.ActDefault, Children: []a11y.NodeID{5, 6}, Bounds: geom.RectXYWH(0, 30, 100, 20)},
+		{ID: 5, Parent: 4, Role: a11y.RoleStaticText, Name: "Tab", Bounds: geom.RectXYWH(0, 30, 50, 20)},
+		{ID: 6, Parent: 4, Role: a11y.RoleButton, Name: "Close", Actions: a11y.ActDefault, Bounds: geom.RectXYWH(80, 30, 20, 20)},
+		{ID: 7, Parent: 1, Role: a11y.RoleComboBox, Name: "Color", States: a11y.StateCollapsed | a11y.StateFocusable, Children: []a11y.NodeID{8}, Bounds: geom.RectXYWH(0, 60, 100, 20)},
+		{ID: 8, Parent: 7, Role: a11y.RoleListBox, Children: []a11y.NodeID{9}, Bounds: geom.RectXYWH(0, 80, 100, 40)},
+		{ID: 9, Parent: 8, Role: a11y.RoleOption, Name: "Red", Actions: a11y.ActSelect, Bounds: geom.RectXYWH(0, 80, 100, 20)},
+		{ID: 10, Parent: 1, Role: a11y.RoleHeading, Level: 2, Children: []a11y.NodeID{11}, Bounds: geom.RectXYWH(0, 200, 100, 20)},
+		{ID: 11, Parent: 10, Role: a11y.RoleStaticText, Name: "Hi", Bounds: geom.RectXYWH(0, 200, 20, 20)},
+	}})
+	ref := func(id a11y.NodeID) a11y.NodeRef { return a11y.NodeRef{Tree: page.ID(), Node: id} }
+	if k := axChildren(h, ref(2)); len(k) != 0 {
+		t.Errorf("button children %v, want none", k)
+	}
+	if k := axChildren(h, ref(4)); len(k) != 1 || k[0] != ref(6) {
+		t.Errorf("tab children %v, want the Close button", k)
+	}
+	if k := axChildren(h, ref(7)); len(k) != 0 {
+		t.Errorf("collapsed select children %v, want none", k)
+	}
+	if k := axChildren(h, ref(10)); len(k) != 1 || k[0] != ref(11) {
+		t.Errorf("heading children %v, want its text", k)
+	}
+	if f, ok := axFocus(h); !ok || f != ref(2) {
+		t.Errorf("focus inside the button = %v, want the button", f)
+	}
+	if r, ok := axHitTest(h, 10, 10); !ok || r != ref(2) {
+		t.Errorf("hit on the button's text = %v, want the button", r)
+	}
+	if r, ok := axHitTest(h, 90, 40); !ok || r != ref(6) {
+		t.Errorf("hit on the Close button = %v", r)
+	}
+	n, _ := page.Node(7)
+	n.States = a11y.StateExpanded | a11y.StateFocusable
+	page.Apply(&a11y.Update{Nodes: []a11y.Node{n}})
+	if k := axChildren(h, ref(7)); len(k) != 1 || k[0] != ref(8) {
+		t.Errorf("expanded select children %v, want the list box", k)
+	}
+}

@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 // Package itx implements the VP9 inverse transforms and reconstruction
 // (dequantised coefficients -> residual added to the prediction), bit-exact
 // with libvpx's C code (vpx_dsp/inv_txfm.c, high-bitdepth variants

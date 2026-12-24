@@ -30,6 +30,7 @@ type Backend struct {
 	FailEncodeAfter int
 
 	mu       sync.Mutex
+	lastCfg  hw.DecoderConfig
 	Decoders atomic.Int32 // opened
 	Encoders atomic.Int32
 	Frames   atomic.Int32 // decoded
@@ -56,7 +57,17 @@ func (b *Backend) NewDecoder(c hw.Capability, cfg hw.DecoderConfig) (hw.Decoder,
 		return nil, video.ErrUnsupported
 	}
 	b.Decoders.Add(1)
+	b.mu.Lock()
+	b.lastCfg = cfg
+	b.mu.Unlock()
 	return &decoder{b: b}, nil
+}
+
+// LastDecoderConfig is the configuration of the last decoder opened.
+func (b *Backend) LastDecoderConfig() hw.DecoderConfig {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lastCfg
 }
 
 func (b *Backend) NewEncoder(c hw.Capability) (video.Encoder, error) {

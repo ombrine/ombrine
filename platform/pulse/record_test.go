@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/brand"
 	"browser/platform/internal/ptypes"
 )
 
@@ -95,7 +96,7 @@ func TestRecordBasic(t *testing.T) {
 		if want := uint32(48000 * 8 / 100); st.fragsize != want || !st.adjust || st.channels != 2 || st.rate != 48000 {
 			t.Errorf("v%d: fragsize %d (want %d) adjust %v ch %d rate %d", ver, st.fragsize, want, st.adjust, st.channels, st.rate)
 		}
-		if st.props["media.role"] != "" || st.props["application.name"] != "browser-go" {
+		if st.props["media.role"] != "" || st.props["application.name"] != brand.Name {
 			t.Errorf("v%d: props %v", ver, st.props)
 		}
 		// 480 frames in misaligned pieces.

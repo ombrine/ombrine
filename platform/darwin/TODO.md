@@ -194,11 +194,15 @@ processing and offers no voice output.
   stream implements `ptypes.VoiceOutputter`: `OpenVoiceOutput` returns a
   full `AudioStream` (blocking Write with backpressure, Writable,
   Position, Latency, Pause/Resume/Flush/Drain, Close, Done/Err, Config)
-  that queues into the render callback's ring; silence on underrun or
-  without a voice output. Any rate/channel count is accepted: channels are
-  averaged to mono (LFE left out), the rate converted linearly to the
-  capture rate. One voice output per capture (a second gets ErrNoAudio);
-  it ends with ErrAudioLost when the capture closes or is lost. The queue
+  that queues into its own ring; the render callback sums the rings of
+  all open voice outputs (up to `maxVoiceOutputs` = 64 per capture,
+  clipped to [-1, 1]; the first renders in place, the others through a
+  preallocated scratch), silence on underrun or without any. Any
+  rate/channel count is accepted: channels are averaged to mono (LFE left
+  out), the rate converted linearly to the capture rate (stereo page
+  media plays mono during a call). Past the limit OpenVoiceOutput gets
+  ErrNoAudio. Each ends with ErrAudioLost when the capture closes or is
+  lost. The queue
   grows to two of the unit's slices when those exceed TargetLatency.
   Playback through the normal AudioQueue output (`audio_darwin.go`) is not
   part of the reference.
@@ -219,7 +223,8 @@ over SSH with the TCC bypass, so the input is silence), 2026-12-23: the
 unit opens on the default input at 48 kHz mono and 16 kHz stereo and on a
 named "coreaudio:<UID>" at 44.1 kHz; Processing() all true (bypass 0, AGC
 1); 0.5 s read in ~0.51 s; a voice output (48 kHz stereo, 20 ms) plays
-0.5 s in ~0.51 s and Drain returns; a second voice output is refused;
+0.5 s in ~0.51 s and Drain returns; a second voice output plays mixed
+with it (2026-12-24; was refused before);
 Close ends the voice output with ErrAudioLost, Read with ErrCaptureClosed,
 Done closes; the forced fallback gives an AudioQueue stream with no flags.
 The VM's device runs 4096-frame slices (85 ms: 117 input + 117 render
@@ -233,8 +238,52 @@ That is small garbage, but an allocation on CoreAudio's I/O thread can be
 asked for GC assist work while a collection runs. A fix needs an
 allocation-free purego callback path (upstream) or our own trampoline.
 
-Not verified: real echo-cancellation quality (needs real speakers and a
-mic in a room: the VM's input is silent), device removal while running
+Echo on the VM (2026-12-24, WebRTC dogfood). On the VM host the guest's output
+goes to PipeWire's null sink and its microphone records the sink's
+monitor, so what the guest plays comes back on its microphone: a digital
+echo path (0.3-0.5 dB loss, 180-430 ms delay, jittery). The TCC bypass
+over SSH gives exact zeros, so it was run from Terminal.app with
+microphone access granted (that grant stays in the VM).
+- One voice output, fresh process: after a 0.5 s leak the echo falls to
+  -105..-110 dBFS within about 2 s (about 85 dB below the -21.6 dBFS
+  signal); 2 of 3 runs re-diverged for about 2 s mid-run.
+- Bypass set at runtime: the raw echo comes back (works). Audio on a
+  normal AudioQueue output is not cancelled (as designed).
+- An AudioQueue output in the same process, open (even idle) or opened
+  and closed earlier, stopped the cancellation completely (4/4), with the
+  loopback delay jumping to about 340-430 ms. engine/rtcaudio.go
+  therefore moves all of the process's playback onto voice outputs while
+  a capture is open (mixed here).
+- With that routing and voice-output mixing (engine scratch test: call
+  speech mono 48 kHz plus page music stereo 44.1 kHz, no normal output
+  ever opened in the process): 0 normal outputs during the call, the
+  echo falls to -105..-115 dBFS after 1.5-4.5 s convergence (3 runs).
+  A page stream that had played on a normal output before the call was
+  moved (0 normal outputs open during the call) but the cancellation
+  still did not engage (3/3): the earlier AudioQueue effect above.
+- Double talk with the near end from another process (afplay, -14 dBFS
+  through VPIO alone): near-end passes during the far end (about -8..-18
+  dBFS, no half-duplex suppression seen), but after it the echo stayed
+  uncancelled for the rest of the run (another process's output seems to
+  have the same effect).
+- Reading: VPIO's cancellation and our mixing work; whatever adds an
+  output client (in or out of the process) breaks it on the VM, likely
+  through the virtual device's latency growing past VPIO's delay window.
+  Possibly a VM artefact.
+
+PENDING (real hardware, owner asked 2026-12-24): rerun the echo checks on
+a real Mac (Apple silicon and Intel if possible) with speakers and a
+built-in or USB microphone: (1) a call through the engine (voice-output
+mixing) with page media playing; (2) the same after page audio played on
+a normal output before the call, and with another app playing sound
+during the call; (3) double talk (a person talking while the far end
+plays). The VM scratch tests are in the dogfood4-webrtc scratch
+directory (zz_vpio_echo_test.go, zz_engine_echo_test.go); they measure
+dBFS per 0.5 s block and keep no audio. If (2) fails on hardware, the
+next step is a process-wide output on the VPIO unit at all times
+(macOS only), not just during calls.
+
+Not verified: real echo-cancellation quality in a room, device removal while running
 (the watchdog and listeners: no device can be unplugged in the VM),
 Bluetooth route changes and interruptions, Apple Silicon at runtime, the
 TCC-granted path through VPIO (same code as the AudioQueue: TCC is checked
@@ -245,3 +294,20 @@ before either).
   loader; no dependency on the GUI files). Adapter: media/codec/video/hw/vt. Verified on the macOS VM
   (macOS 26.7, Intel): decode/encode tests pass, JVT results in media/codec/video/hw/TODO.md. Apple
   Silicon untested.
+
+## Logo (2026-12-23, logo agent; for the platform/darwin and cmd/mkapp owners)
+- dockicon_darwin.go: `setDefaultDockIcon` (called once from
+  becomeForegroundApp) sets the logo's macOS tile (brand.MacIcon(512)) as
+  the Dock icon when the binary is not inside an .app bundle
+  (dockicon.go `isBundledExecutable`); bundles keep their AppIcon.icns.
+- cmd/browser/darwin: `PlaceholderIcon` (globe) became `AppIcon`, the
+  icns built by internal/iconfile from brand.MacIconPNG (icp4/icp5,
+  ic07–ic14); mkapp's -icon still overrides it.
+- ui no longer calls SetIcon at all (window/Dock icon is always the
+  logo; favicons stay in the tabs). Not verified on a Mac yet: check the Dock icon of a
+  bare `go run ./cmd/browser` and of a mkapp bundle.
+
+## Seatbelt (platform/darwin/seatbelt, media helper, 2026-12-24)
+- New sub-package `platform/darwin/seatbelt`: purego binding of sandbox_init and
+  sandbox_free_error (plus sandbox_check and a bootstrap_look_up probe) from libSystem, used
+  only by platform/helper inside helper processes. No dependency on the GUI files.

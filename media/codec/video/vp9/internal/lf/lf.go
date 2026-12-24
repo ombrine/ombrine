@@ -1,3 +1,5 @@
+// Derived from libvpx, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 // Package lf holds the VP9 loop filter edge kernels, bit-exact with
 // libvpx vpx_dsp/loopfilter.c (filter4 / filter8 / filter16 with the
 // hev, mask, flat and flat2 decisions, and the highbd_ variants) and with

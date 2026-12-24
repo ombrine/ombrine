@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Ombrine Android shell. The browser itself is lib/<abi>/libombrine.so,
+     a Go executable started by Shell.java from nativeLibraryDir, which is why
+     extractNativeLibs must stay true. versionCode/versionName come from
+     android/build.sh (aapt2 link). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.ombrine.browser">
+
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="37"/>
+
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
+  <!-- package visibility: whether some app views a download's type, so that
+       "Open" can say "no app can open this file" (Shell.canView) -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.VIEW"/>
+      <data android:scheme="content" android:mimeType="*/*"/>
+    </intent>
+  </queries>
+
+  <application
+      android:label="Ombrine"
+      android:icon="@mipmap/ic_launcher"
+      android:extractNativeLibs="true"
+      android:hasCode="true"
+      android:allowBackup="false"
+      android:supportsRtl="true">
+
+    <activity
+        android:name=".MainActivity"
+        android:exported="true"
+        android:launchMode="singleTask"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+        android:windowSoftInputMode="adjustResize|stateHidden"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+        <category android:name="android.intent.category.APP_BROWSER"/>
+      </intent-filter>
+      <!-- links: makes Ombrine eligible for the default browser role -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="http"/>
+        <data android:scheme="https"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.WEB_SEARCH"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+      </intent-filter>
+    </activity>
+
+    <provider
+        android:name=".FilesProvider"
+        android:authorities="org.ombrine.browser.files"
+        android:exported="false"
+        android:grantUriPermissions="true"/>
+
+    <receiver android:name=".NotifyReceiver" android:exported="false"/>
+  </application>
+</manifest>

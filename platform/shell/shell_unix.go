@@ -10,7 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"browser/platform/internal/hostsvc"
 	"time"
+
+	"browser/internal/brand"
 )
 
 const (
@@ -78,6 +82,9 @@ func ShowInFolder(path string) error {
 func OpenFile(path string) error {
 	if err := checkPath(path); err != nil {
 		return err
+	}
+	if h := hostsvc.Get(); h != nil && h.Opener != nil {
+		return h.Opener.OpenFile(path) // the Android app's shell (ACTION_VIEW)
 	}
 	b, err := dialSessionBus(time.Now().Add(callTimeout))
 	if err != nil {
@@ -205,9 +212,9 @@ func openForPortal(path string) (int, error) {
 func newToken() string {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "browsergo"
+		return brand.ID
 	}
-	return "browsergo" + hex.EncodeToString(b[:])
+	return brand.ID + hex.EncodeToString(b[:])
 }
 
 // requestPath predicts the portal Request object path for a handle

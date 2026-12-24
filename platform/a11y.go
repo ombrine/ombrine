@@ -1,11 +1,15 @@
 package platform
 
-import "browser/a11y"
+import (
+	"browser/a11y"
+
+	"browser/internal/brand"
+)
 
 // AccessibilityOptions describe the application to the platform's
 // accessibility API.
 type AccessibilityOptions struct {
-	AppName string // application name shown by screen readers ("browser-go")
+	AppName string // application name shown by screen readers (default brand.Name)
 	Version string
 }
 
@@ -30,7 +34,7 @@ type ScreenPositioner interface {
 // returned stop function unregisters (safe to call once).
 func StartAccessibility(win Window, hub *a11y.Hub, opts AccessibilityOptions) (stop func(), err error) {
 	if opts.AppName == "" {
-		opts.AppName = "browser-go"
+		opts.AppName = brand.Name
 	}
 	return startAccessibility(win, hub, opts)
 }

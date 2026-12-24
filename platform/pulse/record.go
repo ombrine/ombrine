@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"browser/internal/brand"
 	"browser/platform/internal/ptypes"
 )
 
@@ -238,7 +239,7 @@ func newRecord(c *conn, cfg ptypes.AudioCaptureConfig) (*RecordStream, error) {
 	frag := align(int64(bps * recordFragment.Seconds()))
 	maxlength := align(int64(bps * ptypes.MaxAudioCaptureBuffer.Seconds()))
 	pos := channelMap(ptypes.AudioConfig{SampleRate: cfg.SampleRate, Channels: cfg.Channels})
-	props := []string{"media.name", "Capture", "application.name", "browser-go"}
+	props := []string{"media.name", "Capture", "application.name", brand.Name}
 	switch {
 	case cfg.Loopback:
 		props[1] = "System audio capture"

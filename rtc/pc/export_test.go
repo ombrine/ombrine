@@ -27,3 +27,28 @@ func AddTestCodecs() {
 		)
 	})
 }
+
+// CCTargetBps is the congestion controller's last applied send target
+// (0 before the first feedback). Inline environments only.
+func (p *PeerConnection) CCTargetBps() int64 {
+	if p.tc == nil {
+		return 0
+	}
+	return p.tc.ccEstimate()
+}
+
+// ProbeCapabilities is getCapabilities with the PeerConnection's probe.
+func (p *PeerConnection) ProbeCapabilities(kind mstream.Kind, send bool) RTPCapabilities {
+	return capabilities(p.probeFunc(), kind, send)
+}
+
+// OnLoopForTest runs fn on the transport loop.
+func (p *PeerConnection) OnLoopForTest(fn func()) { p.loop.do(fn) }
+
+// UpdateBufferedForTest runs the bufferedAmount bookkeeping of a poll
+// (call it on the loop).
+func (p *PeerConnection) UpdateBufferedForTest() {
+	if p.tc != nil {
+		p.tc.updateBuffered()
+	}
+}

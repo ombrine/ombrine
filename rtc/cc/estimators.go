@@ -434,6 +434,8 @@ type probeController struct {
 	maxAllocated  float64
 	nextID        int
 	pending       []Probe
+	limited       bool      // the allocator could not start an active layer
+	lastALRProbe  time.Time // periodic probe toward a starved layer
 }
 
 func (p *probeController) initiate(now time.Time, rates []float64, further bool) {
@@ -528,6 +530,30 @@ func (p *probeController) onMaxAllocated(now time.Time, bps float64, inALR bool)
 		return
 	}
 	p.maxAllocated = bps
+}
+
+// alrProbeInterval spaces the probes toward a layer the estimate cannot
+// start while the encoders send less than it (libwebrtc's ALR probing
+// interval).
+const alrProbeInterval = 5 * time.Second
+
+// periodicALR probes at twice the estimate while the allocation is
+// limited and the sender is application-limited: the acknowledged rate
+// caps the estimate's growth, so content that underfills its layers (a
+// static camera) would never raise it far enough to start the next layer.
+func (p *probeController) periodicALR(now time.Time, inALR bool) {
+	if !p.limited || !inALR || p.state != probeComplete || p.estimate <= 0 ||
+		(p.maxAllocated > 0 && p.estimate >= p.maxAllocated) || p.estimate >= p.max {
+		return
+	}
+	if !p.lastALRProbe.IsZero() && now.Sub(p.lastALRProbe) < alrProbeInterval {
+		return
+	}
+	if now.Sub(p.lastInitiated) < alrProbeInterval {
+		return // another probe ran recently
+	}
+	p.lastALRProbe = now
+	p.initiate(now, []float64{2 * p.estimate}, false)
 }
 
 func (p *probeController) take() []Probe {

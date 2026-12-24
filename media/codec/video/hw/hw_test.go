@@ -10,6 +10,7 @@ import (
 	"browser/media"
 	"browser/media/codec/video"
 	"browser/media/codec/video/h264"
+	"browser/media/codec/video/h264syntax"
 	"browser/media/codec/video/hw"
 	"browser/media/codec/video/hw/hwtest"
 )
@@ -366,4 +367,115 @@ func TestBackendPanicIsContained(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	}
+}
+
+// TestLowLatencyOutput: a real-time decoder (video.Options.LowLatency,
+// the registry path WebRTC uses) opens the backend in low-latency mode
+// and does not hold Baseline frames for reordering on backends that
+// return decode order; the default holds them for the DPB.
+func TestLowLatencyOutput(t *testing.T) {
+	caps := hwtest.H264Caps(hw.AccelHardware, hw.FramingAVCC)
+	caps[0].DecodeOrder = true
+	b := &hwtest.Backend{ID: "vt", Caps: caps}
+	setup(t, b)
+	hw.RegisterReady()
+	aus := baselinePOC0(t, 8)
+	for _, low := range []bool{false, true} {
+		d := video.NewWithOptions(media.CodecH264, video.Options{LowLatency: low})
+		if d == nil {
+			t.Fatal("no registered H.264 decoder")
+		}
+		if err := d.Configure(nil, 32, 32); err != nil {
+			t.Fatal(err)
+		}
+		held := 0
+		for i, au := range aus {
+			fr, err := d.Decode(media.Sample{Data: au, PTS: time.Duration(i), Key: i == 0})
+			if err != nil {
+				t.Fatalf("low=%v AU %d: %v", low, i, err)
+			}
+			held += 1 - len(fr)
+			for _, f := range fr {
+				f.Release()
+			}
+			if low && held != 0 {
+				t.Fatalf("low latency: %d frames held after AU %d", held, i)
+			}
+		}
+		if got := b.LastDecoderConfig().LowLatency; got != low {
+			t.Fatalf("backend opened with LowLatency %v, want %v", got, low)
+		}
+		if !low && held == 0 {
+			t.Fatal("default mode held no frames: the test no longer distinguishes the modes")
+		}
+		if r, ok := d.(video.ImplementationReporter); !ok {
+			t.Fatal("hw decoder does not report its implementation")
+		} else if name, hard := r.Implementation(); name != "vt" || !hard {
+			t.Fatalf("Implementation() = %q, %v", name, hard)
+		}
+		for _, f := range d.Flush() {
+			f.Release()
+		}
+		d.Close()
+	}
+}
+
+// baselinePOC0 is a 32x32 Constrained Baseline stream without VUI and
+// with POC type 0 (so the default reorder depth is the DPB size): an
+// I_PCM IDR then all-skip P pictures, one access unit per element.
+func baselinePOC0(t *testing.T, n int) [][]byte {
+	t.Helper()
+	sps := &h264syntax.SPS{
+		ProfileIdc: 66, ConstraintFlags: 0xe0, LevelIdc: 10,
+		ChromaFormatIdc: 1, BitDepthLuma: 8, BitDepthChroma: 8,
+		Log2MaxFrameNum: 4, PicOrderCntType: 0, Log2MaxPOCLsb: 6,
+		MaxNumRefFrames: 1, PicWidthInMbs: 2, PicHeightInMapUnits: 2,
+		FrameMbsOnly: true, Direct8x8Inference: true,
+	}
+	for i := range sps.ScalingList4x4 {
+		for j := range sps.ScalingList4x4[i] {
+			sps.ScalingList4x4[i][j] = 16
+		}
+	}
+	for i := range sps.ScalingList8x8 {
+		for j := range sps.ScalingList8x8[i] {
+			sps.ScalingList8x8[i][j] = 16
+		}
+	}
+	pps := &h264syntax.PPS{NumSliceGroups: 1, NumRefIdxL0DefaultActive: 1, NumRefIdxL1DefaultActive: 1, PicInitQP: 26, PicInitQS: 26}
+	spsNAL, err := h264syntax.WriteSPS(sps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ppsNAL, err := h264syntax.WritePPS(pps, sps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slice := func(h *h264syntax.SliceHeader, data func(w *h264syntax.BitWriter)) []byte {
+		var w h264syntax.BitWriter
+		if err := h264syntax.WriteSliceHeader(&w, h, sps, pps); err != nil {
+			t.Fatal(err)
+		}
+		data(&w)
+		w.TrailingBits()
+		return h264syntax.Escape(nil, w.Bytes())
+	}
+	pcm := func(w *h264syntax.BitWriter) {
+		for mb := 0; mb < 4; mb++ {
+			w.UE(25) // I_PCM
+			w.AlignZero()
+			for i := 0; i < 384; i++ {
+				w.U(8, uint32(16+(mb*50+i)%200))
+			}
+		}
+	}
+	skipAll := func(w *h264syntax.BitWriter) { w.UE(4) }
+	aus := [][]byte{h264syntax.AppendAnnexB(nil, spsNAL, ppsNAL, slice(&h264syntax.SliceHeader{
+		NALRefIdc: 3, NALType: h264syntax.NALSliceIDR, IDR: true, SliceTypeRaw: 7, SliceType: h264syntax.SliceI}, pcm))}
+	for k := 1; k < n; k++ {
+		aus = append(aus, h264syntax.AppendAnnexB(nil, slice(&h264syntax.SliceHeader{
+			NALRefIdc: 2, NALType: h264syntax.NALSlice, SliceTypeRaw: 5, SliceType: h264syntax.SliceP, FrameNum: k % 16,
+			PicOrderCntLsb: (2 * k) % 64, NumRefIdxL0Active: 1}, skipAll)))
+	}
+	return aus
 }

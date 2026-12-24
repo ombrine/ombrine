@@ -41,8 +41,22 @@ Owner: seat 9 (LINUX-HWCODEC).
   - Decode needs the VP8 frame header (segmentation, loop filter, quantizer, probability
     updates, bool-coder state at the first partition) in the VA buffers.
   - It can't be tested here without Intel hardware. Until then the Go VP8 decoder serves.
-- Later (outside M1-M4): VP9 / AV1 VA decode. The Go decoders are bit-exact and real time at
-  1080p30, so this waits. It would need exported frame-header parsers from the vp9/av1 owners.
+- DONE (vaapivp9, 2026-12-24): VP9 profile 0/2 and AV1 main (8/10-bit 4:2:0) decode
+  (vp9dec_linux.go, av1dec_linux.go; buffers filled in vp9params.go / av1params.go from
+  vp9.HeaderParser / av1video.HeaderParser headers that hw validated). On radeonsi (Mesa 25.0.7,
+  Navi32): libvpx vectors 233 pass, 0 fail, 71 refused (under 64x64, profiles 1/3, 12-bit,
+  a stream starting with an intra-only frame); libaom vectors 206 pass, 0 fail, 36 refused (under
+  64x64, monochrome, 2 spatial layers). Film grain is applied by the driver
+  (current_display_picture), or in Go (av1DriverGrain = false, show_existing_frame); both match
+  libaom. Open:
+  - AV1 inter frames with references of another size (dynamic resize, no key frame) decode
+    wrongly on radeonsi and are refused before submission (av1RefScaling); the stream then
+    continues in Go from the next key frame. No VA attribute says whether a driver does this, so
+    it is off for every driver; turn it on per driver once one is known to work (Intel iHD).
+  - AV1 monochrome (VA has mono_chrome; untested) and VP9 streams starting with an intra-only
+    frame (the context is created only at a key frame) go to Go.
+  - Only the first render node is used; frames are read back synchronously (one surface
+    sync per shown frame, no pipelining).
 - HEVC and AV1 encode (radeonsi offers both): only if WebRTC needs them.
 - Max slice size (packetization-mode 0): VAEncMiscParameterTypeMaxSliceSize, then advertise
   SliceSizeLimit.
@@ -52,3 +66,28 @@ Owner: seat 9 (LINUX-HWCODEC).
 - Linking: importing this package makes the Linux binary dynamically linked (purego fakecgo).
   `-tags novaapi` builds the stub. The coordinator should decide whether release builds want
   that.
+
+## MJPEG camera decode (capfix-perf, 2026-12-23)
+- UVC webcams deliver 720p/1080p only as MJPEG at full rate. The pure-Go
+  fast path (platform/internal/mjpeg/fast.go, decodes straight to I420,
+  restart intervals in parallel) costs ~18 ms of CPU per 1080p frame on a
+  Zen3 core under load (image/jpeg: ~33 ms), i.e. ~45 % of a core at
+  24 fps. VA-API's VAEntrypointVLD for VAProfileJPEGBaseline (AMD VCN,
+  Intel) would decode it on the GPU: worth wiring for platform/v4l2
+  (decode into an NV12 surface, read back or map to I420).
+- (ytperf 2026-12-24) YouTube serves AV1 (and VP9) first; VP9/AV1 VA
+  decode is now wired and media/support stops hiding them per profile and
+  bit depth where the device decodes them. The NV12 readback (vaDeriveImage /
+  vaGetImage + FrameFromNV12 copy) is ~15% of a 1080p60 profile: handing
+  NV12 to the converter without the I420 copy would halve it.
+
+## Media helper (2026-12-24)
+Since the owner decision of 2026-12-24 this backend runs only inside the sandboxed media helper
+(platform/mediahelper; the browser registers a proxy under the same name). Consequences for changes here:
+- Every file, device or sysfs path the backend opens must be granted by the helper policy
+  (platform/mediahelper devices_linux.go: render nodes, non-USB /dev/video* codec nodes, their sysfs
+  directories, /usr, /etc/libva.conf). New paths need a policy change there, or they fail with EACCES/ENOENT.
+- System calls after initialisation must be in the seccomp base set (platform/helper); probing runs
+  before lock-down, decoding after.
+- Frames should come from hw.NewFrame/NewFrame16 (they land in the shared frame arena, zero-copy).
+- `BROWSER_MEDIA_HELPER=0` runs the backend in the browser process for debugging (unsafe).

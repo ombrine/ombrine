@@ -89,3 +89,18 @@ Follow-ups done 2026-12-23 (coordinator's authorisation): media/all blank-import
 `video.EncoderCodecs()` lists VP8; hw gained `AccelGo` (never filtered by the policy), per-backend encoder size
 limits and the forwarded `RecoveryRequester`/`SpeedSetter` interfaces (see hw/TODO.md). rtc/pc can use
 `enc.(interface{ RequestRecovery() })` on PLI when it knows the receiver holds the golden frame.
+
+## Experimental SIMD build (GOEXPERIMENT=simd, amd64 AVX2; vp9simd, 2026-12-24)
+
+See docs/building.md ("Experimental SIMD build") and vp9/TODO.md. In this package `yuv_simd_amd64.go`
+(tag `goexperiment.simd && amd64`; `yuv_simd_stub.go` compiles to nothing otherwise) vectorises ToRGBA (YCbCr
+matrices, all subsamplings, 8/10/12-bit) and ToRGBAScaled (bilinear conversion, 2-tap and box vertical passes,
+greyscale), bit-identical to the scalar path (`yuv_simd_amd64_test.go`, `FuzzYUVSIMD`; the int32 lanes wrap
+like the scalar sums and only bits 20..29 reach the clamp table). ToRGBA 1080p 4:2:0 8-bit: ~7.5 -> ~1.6 ms
+single-threaded; scaled 1080p->720p ~10.7 -> ~5.4 ms. Tests/benchmarks:
+`GOEXPERIMENT=simd GOAMD64=v3 go test -run SIMD -bench SIMD ./media/codec/video/`.
+- Still scalar in that build: identity/YCgCo matrices (`rowGen`), the box-filter horizontal pass (`hpass` with
+  more than two taps: values up to 65520 break a signed 16-bit dot product), `rowFull` in the box-scaled path,
+  and the gathers of `hconvBilinear` (no AVX2 gather in archsimd).
+- Any change to the scalar kernels or to `coefs`/`clampTab` must be mirrored in `yuv_simd_amd64.go`; the SIMD
+  tests only catch a mismatch when run with `GOEXPERIMENT=simd`.

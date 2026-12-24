@@ -60,6 +60,14 @@ type Config struct {
 	DecoderThreads int
 	// MaxPixels lowers the frame size limit (memory budget), 0 = default.
 	MaxPixels int
+	// NoPlatformVideo: hardware and OS video decoders are not allowed for
+	// the element's site (video.Options.NoPlatform, the per-site hardware
+	// video policy); VP8/VP9/AV1 use the Go decoders.
+	NoPlatformVideo bool
+	// OnPlatformNeeded, if set, is called (decode goroutine) when the
+	// video needs a hardware/OS decoder NoPlatformVideo forbids (H.264,
+	// HEVC); playback then fails with ErrSrcUnsupported.
+	OnPlatformNeeded func(codec string)
 }
 
 // Readiness mirrors HTMLMediaElement readyState values.
@@ -111,10 +119,12 @@ type State struct {
 	Dropped, Decoded int
 }
 
-// Frame is a video frame converted for painting.
+// Frame is a video frame for painting. CurrentFrame returns it with Img
+// set (converted from the decoded YUV on first use).
 type Frame struct {
 	Img      *image.RGBA
 	PTS, Dur time.Duration
+	yuv      *video.Frame // decoded frame, owned while shown
 }
 
 type vframe struct {
@@ -201,7 +211,12 @@ type Player struct {
 	ended       bool
 
 	shown     *Frame
-	shownSeek uint64 // seek generation of shown
+	sc        *image.RGBA // shown at the painted size (CurrentFrameScaled)
+	scOf      *Frame
+	scImgs    [liveFrameBuffers]*image.RGBA
+	scNext    int
+	red       reducer // page loop (CurrentFrameScaled)
+	shownSeek uint64  // seek generation of shown
 	frameGen  uint64
 	dropped   int
 	decoded   int
@@ -474,7 +489,19 @@ func (p *Player) Close() {
 	p.closed = true
 	close(p.done)
 	p.cond.Broadcast()
+	var out AudioStream
+	if p.a != nil {
+		out = p.a.out
+	}
 	p.mu.Unlock()
+	if out != nil {
+		// A Write on a paused output blocks once its buffer is full and
+		// returns only when the output closes (the element was paused, or
+		// its page hidden, while audioOut was writing): close it before
+		// waiting for the workers, or the wait never ends and keeps the
+		// player, the output and the page that owns them.
+		out.Close()
+	}
 	go func() {
 		p.wg.Wait()
 		p.mu.Lock()
@@ -625,10 +652,81 @@ func (p *Player) SetFrozen(f bool) {
 }
 
 // CurrentFrame returns the frame to paint (nil before the first).
+//
+// Frames are converted to RGBA when first asked for here or by
+// CurrentFrameScaled (page loop, like Update, which releases the decoded
+// planes of a frame it replaces), not by the decode worker: frames that
+// are dropped or only painted small are never converted at full size.
 func (p *Player) CurrentFrame() *Frame {
 	p.mu.Lock()
+	s := p.shown
+	if s == nil || s.Img != nil || s.yuv == nil {
+		p.mu.Unlock()
+		return s
+	}
+	y := s.yuv
+	p.mu.Unlock()
+	img := convert(y)
+	p.mu.Lock()
+	if s.Img == nil {
+		s.Img = img
+	}
+	p.mu.Unlock()
+	return s
+}
+
+// HasCurrentFrame reports whether CurrentFrame would return a frame,
+// without converting one.
+func (p *Player) HasCurrentFrame() bool {
+	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.shown
+	return p.shown != nil && (p.shown.Img != nil || p.shown.yuv != nil)
+}
+
+// CurrentFrameScaled returns the shown frame converted straight to w x h
+// pixels (the size it is painted at), or CurrentFrame's image when w x h
+// is not smaller than the display size (enlarging is left to the
+// painter). The image stays valid until two later scaled frames were
+// converted.
+func (p *Player) CurrentFrameScaled(w, h int) *image.RGBA {
+	p.mu.Lock()
+	s := p.shown
+	if s == nil {
+		p.mu.Unlock()
+		return nil
+	}
+	if s.yuv == nil {
+		img := s.Img
+		p.mu.Unlock()
+		return img
+	}
+	dw, dh := displaySize(s.yuv)
+	if w <= 0 || h <= 0 || w > dw || h > dh || w == dw && h == dh {
+		p.mu.Unlock()
+		if f := p.CurrentFrame(); f != nil {
+			return f.Img
+		}
+		return nil
+	}
+	if p.scOf == s && p.sc != nil && p.sc.Rect.Dx() == w && p.sc.Rect.Dy() == h {
+		img := p.sc
+		p.mu.Unlock()
+		return img
+	}
+	img, y := p.scImgs[p.scNext], s.yuv
+	p.mu.Unlock()
+	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
+		img = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	video.ToRGBAScaled(img, img.Rect, p.red.reduce(y, w, h))
+	p.mu.Lock()
+	if p.shown == s {
+		p.scImgs[p.scNext] = img
+		p.scNext = (p.scNext + 1) % liveFrameBuffers
+		p.sc, p.scOf = img, s
+	}
+	p.mu.Unlock()
+	return img
 }
 
 // Position returns the current playback position (as of now).
@@ -758,20 +856,29 @@ func (p *Player) Update() State {
 				p.cond.Broadcast()
 				continue
 			}
-			if f.img == nil && f.yuv != nil {
-				f.img = convert(f.yuv)
-			}
-			releaseV(f)
 			v.queue = v.queue[1:]
 			p.cond.Broadcast()
-			if f.img == nil {
+			if f.img == nil && f.yuv == nil {
 				continue
 			}
-			p.shown = &Frame{Img: f.img, PTS: f.pts, Dur: f.dur}
+			// the frame keeps its planes while shown (converted on
+			// demand, CurrentFrame); the one it replaces gives them back
+			if old := p.shown; old != nil && old.yuv != nil {
+				old.yuv.Release()
+				old.yuv = nil
+			}
+			p.shown = &Frame{Img: f.img, PTS: f.pts, Dur: f.dur, yuv: f.yuv}
+			f.yuv = nil
 			p.shownSeek = p.seekGen
 			p.frameGen++
 			fresh = false
-			if w, h := f.img.Rect.Dx(), f.img.Rect.Dy(); w > 0 && h > 0 && (p.width == 0 || p.height == 0) {
+			w, h := 0, 0
+			if f.img != nil {
+				w, h = f.img.Rect.Dx(), f.img.Rect.Dy()
+			} else {
+				w, h = displaySize(p.shown.yuv)
+			}
+			if w > 0 && h > 0 && (p.width == 0 || p.height == 0) {
 				p.width, p.height = w, h
 			}
 		}
@@ -844,7 +951,10 @@ func (p *Player) Update() State {
 	// ended: every track drained and the clock past the last data
 	ended := false
 	if p.metadata && !seekPending && p.err == nil {
-		vDone := p.v == nil || p.v.eos && len(p.v.queue) == 0 && (p.shown == nil || t >= p.shown.PTS+p.shown.Dur || !p.clockRun && p.ended)
+		// (the clock stops at the duration: a last frame reaching past it,
+		// as B-frame streams whose PTS start one frame late have, ends
+		// there)
+		vDone := p.v == nil || p.v.eos && len(p.v.queue) == 0 && (p.shown == nil || t >= p.shown.PTS+p.shown.Dur || atEnd || !p.clockRun && p.ended)
 		aDone := p.a == nil || p.a.eos && len(p.a.queue) == 0 && (p.a.out == nil || p.a.outEnded || p.a.outFail) && (t >= p.a.end-time.Millisecond || atEnd)
 		if p.a != nil && p.a.eos && len(p.a.queue) == 0 && p.a.out == nil && (t >= p.a.end || atEnd) {
 			aDone = true
@@ -977,10 +1087,7 @@ func releaseV(f *vframe) {
 
 // convert turns a decoded frame into RGBA at its display size.
 func convert(f *video.Frame) *image.RGBA {
-	w, h := f.Width, f.Height
-	if f.DisplayWidth > 0 && f.DisplayHeight > 0 && f.DisplayWidth <= media.MaxVideoWidth && f.DisplayHeight <= media.MaxVideoHeight {
-		w, h = f.DisplayWidth, f.DisplayHeight
-	}
+	w, h := displaySize(f)
 	if w <= 0 || h <= 0 {
 		return image.NewRGBA(image.Rect(0, 0, 1, 1))
 	}

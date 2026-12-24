@@ -20,3 +20,14 @@
   h264/hevc parsed headers as controls.
 - Fast path on resolution change (reuse buffers when big enough).
 - ARCHITECTURE.md has no row for this package yet (lead to add).
+
+## Media helper (2026-12-24)
+Since the owner decision of 2026-12-24 this backend runs only inside the sandboxed media helper
+(platform/mediahelper; the browser registers a proxy under the same name). Consequences for changes here:
+- Every file, device or sysfs path the backend opens must be granted by the helper policy
+  (platform/mediahelper devices_linux.go: render nodes, non-USB /dev/video* codec nodes, their sysfs
+  directories, /usr, /etc/libva.conf). New paths need a policy change there, or they fail with EACCES/ENOENT.
+- System calls after initialisation must be in the seccomp base set (platform/helper); probing runs
+  before lock-down, decoding after.
+- Frames should come from hw.NewFrame/NewFrame16 (they land in the shared frame arena, zero-copy).
+- `BROWSER_MEDIA_HELPER=0` runs the backend in the browser process for debugging (unsafe).

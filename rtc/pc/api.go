@@ -31,6 +31,11 @@ type Env struct {
 	// registries; video encoders exist only where the hardware/OS codec
 	// probe found one).
 	Codecs CodecProbe
+	// NoPlatformVideo, when set and true, keeps this page's video
+	// encoders and decoders off hardware/OS backends (pure-Go codecs only:
+	// the per-site hardware video policy, engine/hwvpolicy.go). Nil: the
+	// platform codecs are allowed. Read when a codec is created.
+	NoPlatformVideo func() bool
 	// NewTransport replaces ICE+DTLS+SRTP by a test transport (pctest);
 	// nil in production. dtlsClient tells the transport which DTLS role
 	// was negotiated (it decides SCTP stream id parity).

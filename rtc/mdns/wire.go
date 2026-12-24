@@ -289,9 +289,11 @@ func parseMessage(p *dnsmessage.Parser, b []byte, m *message) bool {
 		return true
 	}
 	budget := maxRecords
-	// walk examines one section; it returns true when the section ended
-	// cleanly (so the next section may be read).
-	walk := func(next func() (dnsmessage.ResourceHeader, error)) bool {
+	// walk examines one section (next reads its record headers, skip
+	// skips a record of the same section: the parser refuses another
+	// section's skip); it returns true when the section ended cleanly
+	// (so the next section may be read).
+	walk := func(next func() (dnsmessage.ResourceHeader, error), skip func() error) bool {
 		for {
 			if budget <= 0 {
 				return false
@@ -306,7 +308,7 @@ func parseMessage(p *dnsmessage.Parser, b []byte, m *message) bool {
 			budget--
 			name, okName := wireName(&h.Name)
 			if !okName || h.Class&^classTopBit != classIN {
-				if p.SkipAnswer() != nil {
+				if skip() != nil {
 					return false
 				}
 				continue
@@ -336,7 +338,7 @@ func parseMessage(p *dnsmessage.Parser, b []byte, m *message) bool {
 					continue
 				}
 			default:
-				if p.SkipAnswer() != nil {
+				if skip() != nil {
 					return false
 				}
 				continue
@@ -344,7 +346,7 @@ func parseMessage(p *dnsmessage.Parser, b []byte, m *message) bool {
 			m.answers = append(m.answers, a)
 		}
 	}
-	if !walk(p.AnswerHeader) {
+	if !walk(p.AnswerHeader, p.SkipAnswer) {
 		return true
 	}
 	// Skip the authority section (record by record, bounded by budget).
@@ -364,7 +366,7 @@ func parseMessage(p *dnsmessage.Parser, b []byte, m *message) bool {
 			return true
 		}
 	}
-	walk(p.AdditionalHeader)
+	walk(p.AdditionalHeader, p.SkipAdditional)
 	return true
 }
 

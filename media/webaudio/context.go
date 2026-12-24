@@ -11,6 +11,7 @@ import (
 	"errors"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -92,6 +93,10 @@ type Context struct {
 	out     Output
 	running bool // render goroutine started
 	opened  bool
+	// openDone is closed once the device open attempt finished (nil
+	// without an opener): outputLatency read right after resume waits
+	// for it briefly instead of answering 0.
+	openDone chan struct{}
 
 	// Offline.
 	offline   bool
@@ -100,6 +105,25 @@ type Context struct {
 	result    *Buffer
 
 	onState func(State)
+
+	// frameNow mirrors frame for lock-free readers (the AudioWorklet
+	// realm's currentFrame, read while the renderer holds mu).
+	frameNow atomic.Int64
+	// qend are the end-of-quantum hooks registered by worklet renderers
+	// during the current quantum (WorkletIO.AtQuantumEnd).
+	qend     []func()
+	qendKeys map[any]struct{}
+	// Offline suspensions (OfflineAudioContext.suspend), sorted by frame;
+	// suspendedAt is the frame of the suspension in effect (-1: none).
+	suspends    []offlineSuspend
+	suspendedAt int64
+	// muted renders without device output (setSinkId({type: "none"})).
+	muted bool
+}
+
+type offlineSuspend struct {
+	frame int64
+	done  func()
 }
 
 // ErrClosed is returned by operations on a closed context.
@@ -121,6 +145,9 @@ func NewContext(o Options) (*Context, error) {
 	ch = min(ch, MaxChannels)
 	ctx := newContext(rate, ch, o.Post)
 	ctx.open = o.Open
+	if o.Open != nil {
+		ctx.openDone = make(chan struct{})
+	}
 	return ctx, nil
 }
 
@@ -150,7 +177,7 @@ func newContext(rate float64, channels int, post func(func())) *Context {
 	if post == nil {
 		post = func(fn func()) { fn() }
 	}
-	ctx := &Context{rate: rate, channels: channels, nodes: map[*Node]struct{}{}, post: post}
+	ctx := &Context{rate: rate, channels: channels, nodes: map[*Node]struct{}{}, post: post, suspendedAt: -1}
 	ctx.cond = sync.NewCond(&ctx.mu)
 	d, _ := ctx.newNode("AudioDestinationNode", 1, 0, channels, ModeExplicit, InterpSpeakers, destProc{})
 	d.maxCount = channels
@@ -187,6 +214,19 @@ func (ctx *Context) CurrentTime() float64 {
 
 func (ctx *Context) currentTimeLocked() float64 { return float64(ctx.frame) / ctx.rate }
 
+// CurrentFrame returns the number of frames rendered so far without
+// taking the context lock (safe while a render quantum is in progress:
+// it then reports the frame of that quantum's start).
+func (ctx *Context) CurrentFrame() int64 { return ctx.frameNow.Load() }
+
+// SetOutputMuted makes a real-time context render silence to its device
+// (true) or its graph's output again (false).
+func (ctx *Context) SetOutputMuted(m bool) {
+	ctx.mu.Lock()
+	ctx.muted = m
+	ctx.mu.Unlock()
+}
+
 // State returns the context state.
 func (ctx *Context) State() State {
 	ctx.mu.Lock()
@@ -216,11 +256,31 @@ func (ctx *Context) setStateLocked(s State) {
 // BaseLatency is the render chunk duration in seconds.
 func (ctx *Context) BaseLatency() float64 { return float64(realtimeChunk*Quantum) / ctx.rate }
 
-// OutputLatency estimates the device latency in seconds.
+// outputOpenWait bounds how long OutputLatency waits for a device that
+// is being opened (Chromium opens the sink while constructing the
+// context, so its first read already has the device latency).
+var outputOpenWait = 200 * time.Millisecond
+
+// OutputLatency estimates the device latency in seconds: the output
+// stream's queued audio plus the OS stream latency (WASAPI, PulseAudio,
+// AudioQueue). While the device is being opened for a running context
+// it waits up to outputOpenWait for it.
 func (ctx *Context) OutputLatency() float64 {
 	ctx.mu.Lock()
-	out := ctx.out
+	out, done := ctx.out, ctx.openDone
+	wait := out == nil && done != nil && ctx.state == StateRunning
 	ctx.mu.Unlock()
+	if wait {
+		t := time.NewTimer(outputOpenWait)
+		select {
+		case <-done:
+		case <-t.C:
+		}
+		t.Stop()
+		ctx.mu.Lock()
+		out = ctx.out
+		ctx.mu.Unlock()
+	}
 	if l, ok := out.(interface{ Latency() time.Duration }); ok {
 		return l.Latency().Seconds()
 	}
@@ -314,6 +374,9 @@ func (ctx *Context) run() {
 				ctx.mu.Unlock()
 				out, err := open(int(ctx.rate), ctx.channels)
 				ctx.mu.Lock()
+				if ctx.openDone != nil {
+					close(ctx.openDone)
+				}
 				if err == nil && out != nil {
 					if ctx.state == StateClosed {
 						out.Close()
@@ -341,6 +404,12 @@ func (ctx *Context) run() {
 				if c >= b.Channels() {
 					src = ctx.scratch[:]
 					ctx.scratch = [Quantum]float32{}
+				}
+				if ctx.muted {
+					for i := range src {
+						buf[(q*Quantum+i)*ch+c] = 0
+					}
+					continue
 				}
 				for i, v := range src {
 					buf[(q*Quantum+i)*ch+c] = clampSample(v)
@@ -407,6 +476,7 @@ func (ctx *Context) StartRendering(done func(*Buffer, error)) error {
 		res, _ := NewBuffer(ctx.channels, ctx.length, ctx.rate)
 		for f := 0; f < ctx.length; f += Quantum {
 			ctx.mu.Lock()
+			ctx.offlineSuspendLocked()
 			if ctx.state == StateClosed {
 				ctx.mu.Unlock()
 				ctx.post(func() { done(nil, ErrClosed) })
@@ -433,6 +503,86 @@ func (ctx *Context) StartRendering(done func(*Buffer, error)) error {
 		ctx.mu.Unlock()
 		ctx.post(func() { done(res, nil) })
 	}()
+	return nil
+}
+
+// offlineSuspendLocked implements a suspension scheduled at the current
+// frame: the state becomes suspended, the suspend promise is resolved
+// (done, on the script thread) and rendering waits for ResumeOffline or
+// Close. mu held.
+func (ctx *Context) offlineSuspendLocked() {
+	for len(ctx.suspends) > 0 && ctx.suspends[0].frame <= ctx.frame {
+		s := ctx.suspends[0]
+		ctx.suspends = ctx.suspends[1:]
+		if s.frame != ctx.frame || ctx.state == StateClosed {
+			continue
+		}
+		ctx.suspendedAt = ctx.frame
+		ctx.setStateLocked(StateSuspended)
+		if s.done != nil {
+			// post without the lock: a synchronous post (tests) may call
+			// back into the context
+			ctx.mu.Unlock()
+			ctx.post(s.done)
+			ctx.mu.Lock()
+		}
+		for ctx.state == StateSuspended {
+			ctx.cond.Wait()
+		}
+	}
+	ctx.suspendedAt = -1
+}
+
+// SuspendAt schedules OfflineAudioContext.suspend(t): rendering stops
+// before the quantum containing t (rounded up to a quantum boundary) and
+// done runs on the script thread. ErrInvalidState for a real-time or
+// finished context, a time at or past the end, a frame already rendered
+// or one already scheduled; ErrRange for a negative or non-finite t.
+func (ctx *Context) SuspendAt(t float64, done func()) error {
+	if !(t >= 0) || math.IsInf(t, 0) {
+		return ErrRange
+	}
+	ctx.mu.Lock()
+	defer ctx.mu.Unlock()
+	if !ctx.offline || ctx.state == StateClosed {
+		return ErrInvalidState
+	}
+	f := math.Round(t * ctx.rate)
+	f = math.Ceil(f/Quantum) * Quantum
+	if f >= float64(ctx.length) {
+		return ErrInvalidState
+	}
+	frame := int64(f)
+	if frame < ctx.frame || frame == ctx.suspendedAt {
+		return ErrInvalidState
+	}
+	i := 0
+	for i < len(ctx.suspends) && ctx.suspends[i].frame < frame {
+		i++
+	}
+	if i < len(ctx.suspends) && ctx.suspends[i].frame == frame {
+		return ErrInvalidState
+	}
+	if len(ctx.suspends) >= 1<<16 {
+		return ErrTooMany
+	}
+	ctx.suspends = append(ctx.suspends, offlineSuspend{})
+	copy(ctx.suspends[i+1:], ctx.suspends[i:])
+	ctx.suspends[i] = offlineSuspend{frame: frame, done: done}
+	return nil
+}
+
+// ResumeOffline resumes an OfflineAudioContext suspended by SuspendAt
+// (ErrInvalidState before startRendering or after the end).
+func (ctx *Context) ResumeOffline() error {
+	ctx.mu.Lock()
+	defer ctx.mu.Unlock()
+	if !ctx.offline || !ctx.rendering || ctx.state == StateClosed {
+		return ErrInvalidState
+	}
+	if ctx.state == StateSuspended {
+		ctx.setStateLocked(StateRunning)
+	}
 	return nil
 }
 
@@ -649,7 +799,16 @@ func (ctx *Context) renderQuantumLocked() {
 			ended = append(ended, n)
 		}
 	}
+	if len(ctx.qend) > 0 {
+		hooks := ctx.qend
+		ctx.qend = nil
+		clear(ctx.qendKeys)
+		for _, fn := range hooks {
+			fn()
+		}
+	}
 	ctx.frame += Quantum
+	ctx.frameNow.Store(ctx.frame)
 	for _, n := range ended {
 		ctx.maybeDeactivate(n)
 	}

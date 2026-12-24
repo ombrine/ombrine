@@ -2,6 +2,7 @@ package pc
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -302,11 +303,16 @@ func (p *PeerConnection) setRemote(typ, text string) ([]event, *Error) {
 		}
 		p.mlines = slots
 		p.pendRemote = d
-		evs = append(evs, p.processRemoteTracks(d.s)...)
+		// Track events fire after signalingstatechange (webrtc-pc
+		// 4.4.1.6), and the binding refreshes its descriptions on that
+		// event: track handlers see the new remoteDescription
+		// (lib-jitsi-meet's _remoteTrackAdded looks its m-line up there).
+		trackEvs := p.processRemoteTracks(d.s)
 		if p.signaling != "have-remote-offer" {
 			p.signaling = "have-remote-offer"
 			evs = append(evs, sigEvent("have-remote-offer"))
 		}
+		evs = append(evs, trackEvs...)
 		p.ensureTransport()
 		return evs, nil
 	}
@@ -322,20 +328,21 @@ func (p *PeerConnection) setRemote(typ, text string) ([]event, *Error) {
 	if err := p.checkBundleSupport(d.s); err != nil {
 		return nil, err
 	}
-	evs = append(evs, p.processRemoteTracks(d.s)...)
+	trackEvs := p.processRemoteTracks(d.s) // fired after the state change, as above
 	if typ == "pranswer" {
 		p.pendRemote = d
 		if p.signaling != "have-remote-pranswer" {
 			p.signaling = "have-remote-pranswer"
 			evs = append(evs, sigEvent("have-remote-pranswer"))
 		}
-		return evs, nil
+		return append(evs, trackEvs...), nil
 	}
 	p.curLocal, p.curRemote = local, d
 	p.pendLocal, p.pendRemote = nil, nil
 	p.signaling = "stable"
 	p.negotiationNeeded = false
 	evs = append(evs, sigEvent("stable"))
+	evs = append(evs, trackEvs...)
 	evs = append(evs, p.completeNegotiation(local, d, true)...)
 	return evs, nil
 }
@@ -455,7 +462,9 @@ func (p *PeerConnection) processRemoteTracks(s *sdp.Session) []event {
 			evs = append(evs, func(o Observer) { o.OnTrack(r, tr, streams) })
 		} else if !sending && t.remoteSending {
 			t.remoteSending = false
-			t.receiver.track.SetMuted(true)
+			// After p.mu is released: mute handlers may call back in.
+			tr := t.receiver.track
+			evs = append(evs, func(Observer) { tr.SetMuted(true) })
 		}
 	}
 	return evs
@@ -566,8 +575,10 @@ func (p *PeerConnection) completeNegotiation(local, remote *desc, weOffered bool
 		}
 		p.negotiateTransceiver(t, am)
 		t.remoteSSRCs = t.remoteSSRCs[:0]
+		// Every signalled SSRC counts, with or without a cname line
+		// (Jitsi's JVB signals "a=ssrc:N msid:..." only).
 		for _, s := range rm.SSRCs() {
-			if s.Attr == "cname" && len(t.remoteSSRCs) < 16 {
+			if s.ID != 0 && !slices.Contains(t.remoteSSRCs, s.ID) && len(t.remoteSSRCs) < 16 {
 				t.remoteSSRCs = append(t.remoteSSRCs, s.ID)
 			}
 		}
@@ -577,6 +588,12 @@ func (p *PeerConnection) completeNegotiation(local, remote *desc, weOffered bool
 				t.remoteRIDs = append(t.remoteRIDs, r.ID)
 			}
 		}
+		t.sendRIDs, t.pausedRIDs = acceptedSendRIDs(t, rm, weOffered)
+		t.remoteSim, t.remoteSimRTX = nil, nil
+		if t.kind == mstream.Video {
+			t.remoteSim, t.remoteSimRTX = simGroups(rm, p.limits.MaxSimulcastLayers)
+		}
+		p.applyLocalSim(t, lm)
 	}
 	p.offerSlots = nil
 	p.pendingDataMid = ""
@@ -695,4 +712,118 @@ func (p *PeerConnection) appendRemoteCandidate(m *sdp.Media, cand string) {
 	if d := p.remoteDesc(); d != nil {
 		d.text = d.s.Marshal()
 	}
+}
+
+// acceptedSendRIDs returns the simulcast layers to send: our offered rids
+// (sendEncodings) that the answer lists in a=simulcast recv, not paused
+// ("~"), in encoding order. Without simulcast in the answer only the first
+// encoding is sent, as a plain stream (JSEP 5.3.1).
+func acceptedSendRIDs(t *Transceiver, answer *sdp.Media, weOffered bool) (rids, paused []string) {
+	if !weOffered || t.kind != mstream.Video {
+		return nil, nil
+	}
+	offered := ridsOf(t.sender.encodings)
+	if len(offered) < 2 {
+		return nil, nil
+	}
+	sc, ok := answer.Simulcast()
+	if !ok {
+		return nil, nil
+	}
+	// A paused layer ("~rid", RFC 8853 5.3) is accepted but not sent: an
+	// answer pausing every layer sends nothing, rather than falling back
+	// to one unscaled stream.
+	acc := map[string]bool{} // rid -> paused
+	for _, alt := range sc.Recv {
+		for _, r := range alt {
+			if id, p := strings.CutPrefix(r, "~"); p {
+				if _, seen := acc[id]; !seen {
+					acc[id] = true
+				}
+			} else {
+				acc[r] = false
+			}
+		}
+	}
+	for _, r := range offered {
+		if p, ok := acc[r]; ok {
+			rids = append(rids, r)
+			if p {
+				paused = append(paused, r)
+			}
+		}
+	}
+	return rids, paused
+}
+
+// applyLocalSim adopts SSRC simulcast from the local description: a video
+// sender whose m-section carries a=ssrc-group:SIM (2 to
+// MaxSimulcastLayers distinct SSRCs, low to high) sends one stream per
+// SSRC, with the RTX SSRC of its a=ssrc-group:FID. Chromium does the same
+// for munged descriptions ("legacy simulcast"); the encodings grow to one
+// per layer (scaleResolutionDownBy 4, 2, 1 by default). rid simulcast
+// takes precedence.
+func (p *PeerConnection) applyLocalSim(t *Transceiver, lm *sdp.Media) {
+	s := t.sender
+	var sim, rtx []uint32
+	if t.kind == mstream.Video && len(t.sendRIDs) == 0 {
+		sim, rtx = simGroups(lm, p.limits.MaxSimulcastLayers)
+	}
+	s.sim, s.simRTX = sim, rtx
+	switch {
+	case len(sim) > 1 && len(s.encodings) != len(sim):
+		encs := make([]Encoding, len(sim))
+		for i := range encs {
+			encs[i] = Encoding{Active: true, ScaleResolutionDownBy: simulcastScale(nil, i, len(sim))}
+			if i < len(s.encodings) && s.encodings[i].RID == "" {
+				encs[i].Active = s.encodings[i].Active
+				encs[i].MaxBitrate = s.encodings[i].MaxBitrate
+			}
+		}
+		s.encodings, s.legacyEncs = encs, true
+	case len(sim) <= 1 && s.legacyEncs:
+		s.encodings, s.legacyEncs = s.encodings[:1:1], false
+		s.encodings[0].ScaleResolutionDownBy = 0
+	}
+}
+
+// simGroups returns the SIM group of an m-section (nil unless 2..max
+// distinct non-zero SSRCs) and each layer's FID partner.
+func simGroups(m *sdp.Media, maxLayers int) (sim, rtx []uint32) {
+	if m == nil {
+		return nil, nil
+	}
+	groups := m.SSRCGroups()
+	fid := map[uint32]uint32{}
+	for _, g := range groups {
+		if g.Semantics == "FID" && len(g.IDs) == 2 && g.IDs[0] != 0 && g.IDs[1] != 0 {
+			fid[g.IDs[0]] = g.IDs[1]
+		}
+	}
+	for _, g := range groups {
+		if g.Semantics != "SIM" || len(g.IDs) < 2 || len(g.IDs) > maxLayers {
+			continue
+		}
+		seen := map[uint32]bool{}
+		ok := true
+		for _, id := range g.IDs {
+			if id == 0 || seen[id] {
+				ok = false
+				break
+			}
+			seen[id] = true
+		}
+		if !ok {
+			continue
+		}
+		sim = append([]uint32(nil), g.IDs...)
+		rtx = make([]uint32, len(sim))
+		for i, id := range sim {
+			if r := fid[id]; r != 0 && !seen[r] {
+				rtx[i] = r
+			}
+		}
+		return sim, rtx
+	}
+	return nil, nil
 }

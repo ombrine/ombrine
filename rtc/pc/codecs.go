@@ -213,6 +213,7 @@ const (
 	extPlayoutDelay = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay"
 	extRID          = "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id"
 	extRepairedRID  = "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id"
+	extDD           = "https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension"
 )
 
 var extTable = []extDesc{
@@ -225,11 +226,29 @@ var extTable = []extDesc{
 	{4, extMid, 0},
 	{10, extRID, mstream.Video},
 	{11, extRepairedRID, mstream.Video},
+	// Dependency descriptor: sent on H.264 (ddCodec, media.go). Jitsi's
+	// JVB offers it and routes H.264 simulcast only by it.
+	{12, extDD, mstream.Video},
 }
+
+// answerOnly lists the extensions accepted when the remote side offers
+// them, but neither offered nor listed by getCapabilities: Chromium's
+// "stopped by default" extensions, which it still accepts in an answer.
+var answerOnly = map[string]bool{extDD: true}
 
 // Capabilities returns what we can send or receive for a kind (from the
 // codec registries; RTCRtpSender/Receiver.getCapabilities).
 func Capabilities(kind mstream.Kind, send bool) RTPCapabilities {
+	return capabilities(defaultProbe, kind, send)
+}
+
+// Capabilities is Capabilities for a page whose Env may narrow the
+// codecs (Env.Codecs: a per-site hardware video policy, tests): what
+// getCapabilities reports must match what the page's offers contain.
+func (e *Env) Capabilities(kind mstream.Kind, send bool) RTPCapabilities {
+	if e != nil && e.Codecs != nil {
+		return capabilities(e.Codecs, kind, send)
+	}
 	return capabilities(defaultProbe, kind, send)
 }
 
@@ -252,7 +271,7 @@ func capabilities(probe CodecProbe, kind mstream.Kind, send bool) RTPCapabilitie
 		rc.Codecs = append(rc.Codecs, CodecCapability{MimeType: "video/rtx", ClockRate: 90000})
 	}
 	for _, e := range extTable {
-		if e.Kind == 0 || e.Kind == kind {
+		if (e.Kind == 0 || e.Kind == kind) && !answerOnly[e.URI] {
 			rc.HeaderExtensions = append(rc.HeaderExtensions, HeaderExtensionCapability{URI: e.URI, Direction: "sendrecv"})
 		}
 	}

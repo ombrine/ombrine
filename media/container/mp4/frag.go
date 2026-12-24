@@ -173,7 +173,9 @@ func parseMoof(b []byte, moofOff int64, mv *movie, strict bool) ([]fragSample, e
 				return nil, errTooLarge("moof with more than %d samples", uint64(len(out))+uint64(n))
 			}
 			if out == nil {
-				out = make([]fragSample, 0, min(int(n), 4096))
+				// (n is bounded above: sized exactly, appending from a
+				// small start allocated twice the table)
+				out = make([]fragSample, 0, n)
 			}
 			e := r.rest()
 			for i := 0; i < int(n); i++ {

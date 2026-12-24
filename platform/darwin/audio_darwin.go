@@ -31,6 +31,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"browser/internal/brand"
 	"browser/platform/internal/audiobuf"
 	"browser/platform/internal/ptypes"
 )
@@ -256,7 +257,7 @@ func OpenAudio(c ptypes.AudioConfig) (*AudioStream, error) {
 	c.ChannelMask = audiobuf.ChannelMask(c)
 	c.TargetLatency = audiobuf.ClampLatency(c.TargetLatency)
 	if c.Name == "" {
-		c.Name = "browser-go"
+		c.Name = brand.Name
 	}
 	bufDur := min(max(c.TargetLatency/5, 10*time.Millisecond), 50*time.Millisecond)
 	s := &AudioStream{

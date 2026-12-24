@@ -387,7 +387,7 @@ func awaitCompletion[T any](sig string, timeout time.Duration, start func(block 
 	if err != nil {
 		return zero, err
 	}
-	err = start(blk)
+	withPool(func() { err = start(blk) }) // start sends Objective-C messages
 	blockReleaseFn(blk)
 	if err != nil {
 		return zero, err
@@ -415,13 +415,7 @@ func awaitCompletion[T any](sig string, timeout time.Duration, start func(block 
 // capPool runs fn inside an autorelease pool on a locked OS thread
 // (pools are per thread; a goroutine must not migrate between push and
 // pop).
-func capPool(fn func()) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	p := objc_autoreleasePoolPush()
-	defer objc_autoreleasePoolPop(p)
-	fn()
-}
+func capPool(fn func()) { withPool(fn) }
 
 // newNSString returns a +1 retained NSString (release it).
 func newNSString(s string) uintptr {
@@ -620,28 +614,30 @@ var observerObj uintptr // the BrowserGoCaptureObserver instance
 // installObserver registers for AVFoundation device and session
 // notifications (once).
 func (b *CaptureBackend) installObserver() error {
-	b.obsOnce.Do(func() {
-		cls, err := defineClass("BrowserGoCaptureObserver", "NSObject", nil, []method{
-			{selNotification.sel, captureNotification, selNotification.types},
-		})
-		if err != nil {
-			b.obsErr = err
-			return
-		}
-		obj := msg(msg(cls, "alloc"), "init")
-		if obj == 0 {
-			b.obsErr = errors.New("darwin capture: observer allocation failed")
-			return
-		}
-		observerObj = obj
-		center := msg(class("NSNotificationCenter"), "defaultCenter")
-		for _, name := range []uintptr{avNoteDeviceConnected, avNoteDeviceDisconnected, avNoteSessionRuntimeError, avNoteSessionDidStopRunning} {
-			if name != 0 {
-				msg(center, "addObserver:selector:name:object:", obj, sel(selNotification.sel), name, uintptr(0))
-			}
-		}
-	})
+	b.obsOnce.Do(func() { withPool(b.doInstallObserver) })
 	return b.obsErr
+}
+
+func (b *CaptureBackend) doInstallObserver() {
+	cls, err := defineClass("BrowserGoCaptureObserver", "NSObject", nil, []method{
+		{selNotification.sel, captureNotification, selNotification.types},
+	})
+	if err != nil {
+		b.obsErr = err
+		return
+	}
+	obj := msg(msg(cls, "alloc"), "init")
+	if obj == 0 {
+		b.obsErr = errors.New("darwin capture: observer allocation failed")
+		return
+	}
+	observerObj = obj
+	center := msg(class("NSNotificationCenter"), "defaultCenter")
+	for _, name := range []uintptr{avNoteDeviceConnected, avNoteDeviceDisconnected, avNoteSessionRuntimeError, avNoteSessionDidStopRunning} {
+		if name != 0 {
+			msg(center, "addObserver:selector:name:object:", obj, sel(selNotification.sel), name, uintptr(0))
+		}
+	}
 }
 
 func sameNSString(a, b uintptr) bool {

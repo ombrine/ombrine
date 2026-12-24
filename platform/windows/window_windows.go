@@ -33,8 +33,9 @@ const maxPendingFns = 1 << 16
 
 // Window is a Win32 top-level window. It implements platform.Window,
 // platform.Clipboard, platform.Scaler, platform.Fullscreener,
-// platform.Iconer and platform.TextInput. All methods are
-// goroutine-safe.
+// platform.Iconer, platform.TextInput and platform.FileDialoger
+// (filedialog_windows.go), and reports file drops (drop_windows.go).
+// All methods are goroutine-safe.
 type Window struct {
 	hwnd uintptr
 	tid  uint32
@@ -94,11 +95,22 @@ type Window struct {
 	fsStyle      uintptr
 	fsPlace      windowPlacement
 	imeFake      *imeFake // test hook replacing ImmGetCompositionStringW
+	minimized    bool     // last WM_SIZE was SIZE_MINIMIZED (window thread)
+
+	plc placeState // saved placement (placement_windows.go)
 }
 
 // Open creates a window whose client area is w×h device pixels and
 // starts its message loop on a dedicated OS thread.
 func Open(title string, w, h int) (*Window, error) {
+	return OpenWith(title, w, h, ptypes.OpenOptions{})
+}
+
+// OpenWith is Open at a saved placement (platform.OpenWith): the client
+// area at o.X, o.Y (screen device px) when o.HasPos, fitted into the
+// work area of a current monitor, and maximized when o.Maximized (w×h
+// at that position stays the normal bounds).
+func OpenWith(title string, w, h int, o ptypes.OpenOptions) (*Window, error) {
 	if w <= 0 || h <= 0 || w > 32767 || h > 32767 {
 		return nil, fmt.Errorf("windows: bad window size %dx%d", w, h)
 	}
@@ -111,6 +123,7 @@ func Open(title string, w, h int) (*Window, error) {
 		fwdDone:    make(chan struct{}),
 		keyVals:    make(map[uint16]string),
 	}
+	win.plc.open = o
 	ready := make(chan error, 1)
 	go win.thread(title, w, h, ready)
 	if err := <-ready; err != nil {
@@ -262,12 +275,27 @@ func (w *Window) thread(title string, cw, ch int, ready chan<- error) {
 		return
 	}
 	w.memDC = dc
+	// A saved position: create the window there (fitted into a work
+	// area), so it gets that monitor's DPI from the start.
+	px, py := uintptr(cwUseDefault), uintptr(cwUseDefault)
+	placed, pdpi, hasPlace := openClientRect(cw, ch, w.plc.open) // placement_windows.go
+	if hasPlace {
+		cw, ch = placed.Dx(), placed.Dy()
+		w.mu.Lock()
+		w.w, w.h = cw, ch
+		w.mu.Unlock()
+	}
 	w.resizeDIB(cw, ch)
 
 	ow, oh := adjustRect(cw, ch, winStyle, winExStyle, 0)
+	if hasPlace {
+		f := clientToFrame(placed, insetsForDPI(pdpi))
+		px, py = intptr(int32(f.Min.X)), intptr(int32(f.Min.Y))
+		ow, oh = f.Dx(), f.Dy()
+	}
 	hwnd, _, err := procCreateWindowExW.Call(winExStyle, uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(utf16Ptr(title, 4096))), winStyle,
-		cwUseDefault, cwUseDefault, uintptr(ow), uintptr(oh), 0, 0, hInstance, 0)
+		px, py, uintptr(ow), uintptr(oh), 0, 0, hInstance, 0)
 	w.unpend()
 	if hwnd == 0 {
 		ready <- fmt.Errorf("windows: CreateWindowExW: %v", err)
@@ -283,11 +311,20 @@ func (w *Window) thread(title string, cw, ch int, ready chan<- error) {
 	w.mu.Lock()
 	w.scale = scaleFromDPI(dpi)
 	w.mu.Unlock()
-	ow, oh = adjustRect(cw, ch, winStyle, winExStyle, dpi)
-	sizeInWorkArea(hwnd, ow, oh)
+	if hasPlace {
+		// the frame at the DPI the window really got
+		f := clientToFrame(placed, insetsForDPI(dpi))
+		procSetWindowPos.Call(hwnd, 0, intptr(int32(f.Min.X)), intptr(int32(f.Min.Y)),
+			uintptr(f.Dx()), uintptr(f.Dy()), swpNoZOrder|swpNoActivate)
+	} else {
+		ow, oh = adjustRect(cw, ch, winStyle, winExStyle, dpi)
+		sizeInWorkArea(hwnd, ow, oh)
+	}
 	w.setDefaultIcon()
+	w.initDrop(hwnd) // drop_windows.go: OLE drop target
+	defer w.endDrop()
 
-	procShowWindow.Call(hwnd, swShowNormal)
+	w.showPlaced(hwnd) // placement_windows.go: normal or maximized
 	procUpdateWindow.Call(hwnd)
 	ready <- nil
 
@@ -439,6 +476,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) (ret uintptr) {
 }
 
 func (w *Window) handle(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+	w.noteScreenMessage(msg, wp) // screen_windows.go
 	switch msg {
 	case wmAppRun:
 		w.runFns()
@@ -450,8 +488,11 @@ func (w *Window) handle(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		return 0
 	case wmDestroy:
 		w.uiaDestroyed(hwnd) // uia_windows.go
+		w.dropDestroyed(hwnd)
 		procPostQuitMessage.Call(0)
 		return 0
+	case wmDropFiles: // fallback without OLE (drop_windows.go)
+		return w.onDropFiles(wp)
 	case wmGetObject:
 		if r, ok := w.uiaGetObject(hwnd, wp, lp); ok { // UI Automation (uia_windows.go)
 			return r
@@ -561,6 +602,10 @@ func (w *Window) resizeDIB(nw, nh int) {
 }
 
 func (w *Window) onSize(wp, lp uintptr) {
+	if min := wp == sizeMinimized; min != w.minimized { // minimized or restored: the ui hides the tab
+		w.minimized = min
+		w.emit(ptypes.WindowStateEvent{Hidden: min})
+	}
 	if wp == sizeMinimized {
 		return
 	}
@@ -751,6 +796,27 @@ var cursorIDs = [ptypes.NumCursors]uintptr{
 	ptypes.CursorNWSEResize: idcSizeNWSE,
 	ptypes.CursorGrab:       idcHand, // no stock open-hand cursor
 	ptypes.CursorNone:       0,
+	// No stock IDC_* cursor for these: the closest standard one.
+	ptypes.CursorContextMenu:  idcArrow,
+	ptypes.CursorCell:         idcCross,
+	ptypes.CursorVerticalText: idcIBeam,
+	ptypes.CursorAlias:        idcArrow,
+	ptypes.CursorCopy:         idcArrow,
+	ptypes.CursorNoDrop:       idcNo,
+	ptypes.CursorGrabbing:     idcSizeAll,
+	ptypes.CursorEResize:      idcSizeWE,
+	ptypes.CursorNResize:      idcSizeNS,
+	ptypes.CursorNEResize:     idcSizeNESW,
+	ptypes.CursorNWResize:     idcSizeNWSE,
+	ptypes.CursorSResize:      idcSizeNS,
+	ptypes.CursorSEResize:     idcSizeNWSE,
+	ptypes.CursorSWResize:     idcSizeNESW,
+	ptypes.CursorWResize:      idcSizeWE,
+	ptypes.CursorColResize:    idcSizeWE,
+	ptypes.CursorRowResize:    idcSizeNS,
+	ptypes.CursorAllScroll:    idcSizeAll,
+	ptypes.CursorZoomIn:       idcArrow,
+	ptypes.CursorZoomOut:      idcArrow,
 }
 
 // SetCursor sets the pointer shape shown over the client area.

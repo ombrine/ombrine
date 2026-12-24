@@ -13,11 +13,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"browser/internal/brand"
 	"browser/platform/internal/ptypes"
 )
 
 // AppID is the xdg_toplevel app_id (desktop file name) of browser windows.
-var AppID = "browser-go"
+var AppID = brand.AppID
 
 // Window is a Wayland xdg_toplevel implementing platform.Window,
 // platform.Clipboard, platform.PrimarySelection, platform.Scaler and
@@ -39,6 +40,7 @@ type Window struct {
 	cursorShapeMgr *object
 	ddm            *object
 	primaryMgr     *object
+	iconMgr        *object // xdg_toplevel_icon_manager_v1 (icon.go)
 
 	surface    *object
 	xdgSurface *object
@@ -66,13 +68,17 @@ type Window struct {
 	savedW     int // windowed size to restore after fullscreen/maximized
 	savedH     int
 	wantFull   bool
-	configured bool
-	configCh   chan struct{}
-	pendW      int
-	pendH      int
-	pendStates []uint32
-	closed     bool
-	decoration uint32 // decoration mode in effect (0 = none / client)
+	wantMax    bool // open maximized (placement.go)
+	suspended  bool // xdg_toplevel "suspended" state (placement.go)
+	// maxBeforeFull: maximized when the window last went fullscreen
+	maxBeforeFull bool
+	configured    bool
+	configCh      chan struct{}
+	pendW         int
+	pendH         int
+	pendStates    []uint32
+	closed        bool
+	decoration    uint32 // decoration mode in effect (0 = none / client)
 
 	// Presentation (guarded by mu; presentMu serializes Present).
 	presentMu    sync.Mutex
@@ -103,11 +109,20 @@ type output struct {
 	obj   *object
 	name  uint32
 	scale int
+	// current mode in hardware pixels, transform applied (screen.go)
+	modeW, modeH int
+	transform    int
 }
 
 // Open creates a window on $WAYLAND_DISPLAY.
 func Open(title string, w, h int) (*Window, error) {
-	return OpenDisplay("", title, w, h)
+	return OpenDisplayWith("", title, w, h, ptypes.OpenOptions{})
+}
+
+// OpenWith creates a window on $WAYLAND_DISPLAY at a saved placement
+// (placement.go: maximized; the position is the compositor's choice).
+func OpenWith(title string, w, h int, o ptypes.OpenOptions) (*Window, error) {
+	return OpenDisplayWith("", title, w, h, o)
 }
 
 // OpenDisplay creates a window on the named compositor socket (a
@@ -116,6 +131,11 @@ func Open(title string, w, h int) (*Window, error) {
 // (surface) pixels; with a scale factor S the back buffer is S times
 // larger, see Size and ScaleFactor.
 func OpenDisplay(display, title string, w, h int) (*Window, error) {
+	return OpenDisplayWith(display, title, w, h, ptypes.OpenOptions{})
+}
+
+// OpenDisplayWith is OpenDisplay at a saved placement (placement.go).
+func OpenDisplayWith(display, title string, w, h int, o ptypes.OpenOptions) (*Window, error) {
 	if w <= 0 || h <= 0 || w > maxBufferDim || h > maxBufferDim {
 		return nil, fmt.Errorf("wayland: bad window size %dx%d", w, h)
 	}
@@ -123,7 +143,7 @@ func OpenDisplay(display, title string, w, h int) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	win, err := newWindow(c, title, w, h)
+	win, err := newWindow(c, title, w, h, o)
 	if err != nil {
 		c.close()
 		return nil, err
@@ -131,7 +151,7 @@ func OpenDisplay(display, title string, w, h int) (*Window, error) {
 	return win, nil
 }
 
-func newWindow(c *conn, title string, w, h int) (_ *Window, err error) {
+func newWindow(c *conn, title string, w, h int, o ptypes.OpenOptions) (_ *Window, err error) {
 	win := &Window{c: c, globals: map[uint32]global{}, lw: w, lh: h, title: title,
 		outputs: map[uint32]*output{}, entered: map[uint32]bool{}, scale: 1, intScale: 1, sentScale: 1,
 		configCh: make(chan struct{}), events: make(chan ptypes.Event, 256),
@@ -171,6 +191,7 @@ func newWindow(c *conn, title string, w, h int) (_ *Window, err error) {
 	if err := c.roundtrip(); err != nil {
 		return nil, err
 	}
+	win.applyOpenOptions(o) // placement.go
 	if err := win.createSurface(); err != nil {
 		return nil, err
 	}
@@ -346,6 +367,10 @@ func (w *Window) bindGlobals() error {
 			if w.ddm == nil {
 				w.ddm, err = w.bind(name, ifDataDeviceManager, minVer(ver, 3), nil)
 			}
+		case "xdg_toplevel_icon_manager_v1":
+			if w.iconMgr == nil {
+				w.iconMgr, err = w.bind(name, ifToplevelIconMgr, 1, nil)
+			}
 		case "zwp_primary_selection_device_manager_v1":
 			if w.primaryMgr == nil {
 				w.primaryMgr, err = w.bind(name, ifPrimaryManager, 1, nil)
@@ -374,6 +399,8 @@ func (w *Window) bindGlobals() error {
 func (w *Window) bindOutput(name, ver uint32) {
 	out := &output{name: name, scale: 1}
 	w.bindWith(name, ifOutput, minVer(ver, 4), func(op uint16, args []arg) {
+		// screen.go: geometry, mode, done
+		w.outputEvent(out, op, args)
 		if op == 3 { // scale
 			s := int(args[0].i())
 			if s < 1 {
@@ -444,6 +471,7 @@ func (w *Window) createSurface() error {
 	c.request(w.xdgSurface, opXdgSurfaceGetToplevel, func(m *msg) { m.u32(w.toplevel.id) })
 	c.request(w.toplevel, opToplevelSetTitle, func(m *msg) { m.str(clampTitle(w.title)) })
 	c.request(w.toplevel, opToplevelSetAppID, func(m *msg) { m.str(AppID) })
+	w.setDefaultIcon() // icon.go: the logo, with the next commit
 	c.request(w.toplevel, opToplevelSetMinSize, func(m *msg) { m.i32(32).i32(32) })
 	if w.decoMgr != nil {
 		if w.deco, err = c.newObject(ifToplevelDecoration, 1, w.handleDecoration); err != nil {
@@ -452,6 +480,7 @@ func (w *Window) createSurface() error {
 		c.request(w.decoMgr, opDecoMgrGetToplevelDecoration, func(m *msg) { m.u32(w.deco.id).u32(w.toplevel.id) })
 		c.request(w.deco, opDecoSetMode, func(m *msg) { m.u32(decorationModeServerSide) })
 	}
+	w.requestOpenState() // placement.go: set_maximized before the first commit
 	return c.request(w.surface, opSurfaceCommit, nil)
 }
 
@@ -477,6 +506,7 @@ func (w *Window) handleSurface(op uint16, args []arg) {
 		}
 		w.mu.Unlock()
 		w.updateScale()
+		w.evq.push(ptypes.ScreenEvent{}) // screen.go: another output
 	case 2: // preferred_buffer_scale
 		s := int(args[0].i())
 		if s < 1 || s > 8 {
@@ -591,17 +621,24 @@ func (w *Window) handleXdgSurface(op uint16, args []arg) {
 	if w.pendW > 0 && w.pendH > 0 {
 		w.lw, w.lh = min(w.pendW, maxBufferDim), min(w.pendH, maxBufferDim)
 	}
-	full, maxed := false, false
+	full, maxed, susp := false, false, false
 	for _, s := range w.pendStates {
 		switch s {
 		case toplevelStateFullscreen:
 			full = true
 		case toplevelStateMaximized:
 			maxed = true
+		case toplevelStateSuspended:
+			susp = true
 		}
 	}
+	suspChanged := susp != w.suspended && w.configured
+	w.suspended = susp
 	if (full || maxed) && !w.fullscreen && !w.maximized && w.configured {
 		w.savedW, w.savedH = w.prevLW, w.prevLH
+	}
+	if full && !w.fullscreen {
+		w.maxBeforeFull = w.maximized || (maxed && !w.configured)
 	}
 	if !full && !maxed && (w.fullscreen || w.maximized) && w.pendW <= 0 && w.savedW > 0 {
 		// Leaving fullscreen/maximized with "client's choice": restore
@@ -623,6 +660,9 @@ func (w *Window) handleXdgSurface(op uint16, args []arg) {
 	if first {
 		close(w.configCh)
 		return
+	}
+	if suspChanged { // placement.go: minimized or fully hidden (xdg_toplevel v6 "suspended")
+		w.evq.push(ptypes.WindowStateEvent{Hidden: susp})
 	}
 	if scale != oldScale {
 		w.evq.push(ptypes.ScaleEvent{Scale: scale})
@@ -986,6 +1026,12 @@ func (q *evQueue) push(e ptypes.Event) {
 	if n := len(q.q); n > 0 {
 		if m, ok := e.(ptypes.MouseEvent); ok && m.Kind == ptypes.MouseMove {
 			if p, ok := q.q[n-1].(ptypes.MouseEvent); ok && p.Kind == ptypes.MouseMove && p.Buttons == m.Buttons && p.Mods == m.Mods {
+				q.q[n-1] = e
+				return
+			}
+		}
+		if d, ok := e.(ptypes.DragEvent); ok && d.Kind == ptypes.DragOver {
+			if p, ok := q.q[n-1].(ptypes.DragEvent); ok && p.Kind == ptypes.DragOver {
 				q.q[n-1] = e
 				return
 			}

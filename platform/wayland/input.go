@@ -5,6 +5,7 @@ package wayland
 import (
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"sync"
 	"syscall"
@@ -62,6 +63,7 @@ type input struct {
 	cursor      ptypes.Cursor
 	cursorSurf  *object
 	cursorBufs  map[cursorKey]*shmBuffer
+	cursorHot   map[cursorKey]image.Point // hotspot of each cursorBufs entry (surface coordinates)
 	axis        axisFrame
 
 	// Keyboard state.

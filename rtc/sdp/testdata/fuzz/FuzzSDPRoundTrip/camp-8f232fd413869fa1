@@ -1,0 +1,2 @@
+go test fuzz v1
+string("v=0\no=0 0 0 0 0 0\ns=\nt=\nm=0 0 0\ni=0\nm=0 0 0\ni=0")

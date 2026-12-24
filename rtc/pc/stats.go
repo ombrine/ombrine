@@ -66,8 +66,11 @@ func (p *PeerConnection) collectStats(selector any) Report {
 		return id
 	}
 	for _, t := range p.transceivers {
-		ss := tc.sends[t.sender]
-		if ss != nil && sel(t, true) {
+		var layers []*sendStream
+		if ss := tc.sends[t.sender]; ss != nil && sel(t, true) {
+			layers = ss.all()
+		}
+		for _, ss := range layers {
 			f := map[string]any{
 				"ssrc": ss.ssrc, "kind": ss.kind.String(), "transportId": "T01", "mid": ss.mid,
 				"codecId":     codecID("O", ss.codec, t),
@@ -80,6 +83,24 @@ func (p *PeerConnection) collectStats(selector any) Report {
 			}
 			if t.sender.track != nil {
 				f["mediaSourceId"] = "S" + t.sender.track.ID()
+			}
+			if ss.layered || ss.rid != "" {
+				f["encodingIndex"] = ss.encIdx
+				f["active"] = t.sender.layerActive(ss.encIdx, ss.rid)
+			}
+			if ss.rid != "" {
+				f["rid"] = ss.rid
+			}
+			if v, ok := ss.pipe.(*videoPipeline); ok {
+				if w, h := v.frameSize(); w > 0 {
+					f["frameWidth"], f["frameHeight"] = w, h
+				}
+				if b := v.targetBps(); b > 0 {
+					f["targetBitrate"] = float64(b)
+				}
+				if im := v.impl.Load(); im != nil {
+					f["encoderImplementation"], f["powerEfficientEncoder"] = im.name, im.hardware
+				}
 			}
 			if ss.kind == mstream.Video {
 				f["framesEncoded"], f["keyFramesEncoded"] = ss.framesEncoded, ss.keyFramesEncoded
@@ -145,6 +166,9 @@ func (p *PeerConnection) collectStats(selector any) Report {
 		}
 		if d := rx.dec; d != nil {
 			f["framesDecoded"], f["keyFramesDecoded"] = d.framesDecoded.Load(), d.keyFramesDecoded.Load()
+			if im := d.impl.Load(); im != nil {
+				f["decoderImplementation"], f["powerEfficientDecoder"] = im.name, im.hardware
+			}
 			if w, h := d.lastSize.Load(), uint64(0); w != 0 {
 				w, h = w>>32, w&0xffffffff
 				f["frameWidth"], f["frameHeight"] = w, h
@@ -294,8 +318,11 @@ func (st *secureTransport) stats(b *statsBuilder) {
 			"requestsSent": ps.RequestsSent, "responsesReceived": ps.ResponsesRecv,
 			"requestsReceived": ps.RequestsReceived, "responsesSent": ps.ResponsesSent,
 			"consentRequestsSent": ps.ConsentRequestsSent}
-		if ps.CurrentRTT > 0 {
+		if ps.RTTMeasured {
+			// present from the first timed response on, 0 included
+			// (loopback on coarse clocks)
 			pf["currentRoundTripTime"] = ps.CurrentRTT.Seconds()
+			pf["totalRoundTripTime"] = ps.TotalRTT.Seconds()
 		}
 		if !ps.LastPacketSent.IsZero() {
 			pf["lastPacketSentTimestamp"] = float64(ps.LastPacketSent.UnixNano()) / 1e6
@@ -305,6 +332,9 @@ func (st *secureTransport) stats(b *statsBuilder) {
 		}
 		if i == ist.Selected {
 			pf["selected"] = true
+			if bps := st.tc.ccEstimate(); bps > 0 {
+				pf["availableOutgoingBitrate"] = float64(bps)
+			}
 		}
 		b.add(pairID(ps), "candidate-pair", pf)
 	}

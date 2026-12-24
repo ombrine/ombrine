@@ -31,6 +31,10 @@ type Window struct {
 	closed      bool
 	textRect    image.Rectangle // caret rect for the IME (device px)
 	inline      bool            // SetPreeditInline
+	scr         ptypes.ScreenInfo
+	scrOK       bool       // scr is known (screen_darwin.go)
+	place       placeState // placement (placement.go, placement_darwin.go)
+	hidden      bool       // miniaturized or occluded (hidden_darwin.go)
 
 	// Main-thread-only input state.
 	ime          textState
@@ -41,6 +45,8 @@ type Window struct {
 	fsTransition bool // a full-screen animation is running
 	fsWant       int  // -1: none; 0/1: state requested during a transition
 	deadKeys     map[uint16]bool
+
+	dialogs dialogSet // open file dialogs (filedialog_darwin.go)
 }
 
 var (
@@ -50,6 +56,7 @@ var (
 	_ ptypes.Fullscreener = (*Window)(nil)
 	_ ptypes.Iconer       = (*Window)(nil)
 	_ ptypes.TextInput    = (*Window)(nil)
+	_ ptypes.Placer       = (*Window)(nil)
 )
 
 // NSWindow style masks and constants.
@@ -76,6 +83,14 @@ const (
 // pixels; the backing store is ScaleFactor times larger on Retina
 // displays). RunMain must be running the event loop.
 func Open(title string, w, h int) (*Window, error) {
+	return OpenWith(title, w, h, ptypes.OpenOptions{})
+}
+
+// OpenWith is Open at a saved placement (platform.OpenWith): o.X, o.Y
+// are the content's top left in points from the primary screen's top
+// left, fitted to a current screen's visible frame; o.Maximized zooms
+// the window, w×h staying its normal size (placement_darwin.go).
+func OpenWith(title string, w, h int, o ptypes.OpenOptions) (*Window, error) {
 	if err := load(); err != nil {
 		return nil, ErrNoGUI
 	}
@@ -89,7 +104,7 @@ func Open(title string, w, h int) (*Window, error) {
 	h = max(1, min(h, maxDim))
 	win := &Window{q: newEventQueue(256), scale: 1, fsWant: -1, deadKeys: map[uint16]bool{}}
 	var err error
-	if e := mainSync(func() { err = win.create(title, w, h) }); e != nil {
+	if e := mainSync(func() { err = win.create(title, w, h, o) }); e != nil {
 		err = e
 	}
 	if err != nil {
@@ -100,7 +115,7 @@ func Open(title string, w, h int) (*Window, error) {
 }
 
 // create builds the NSWindow and view (main thread).
-func (w *Window) create(title string, cw, ch int) error {
+func (w *Window) create(title string, cw, ch int, o ptypes.OpenOptions) error {
 	rect := nsRect{0, 0, float64(cw), float64(ch)}
 	style := uint64(styleTitled | styleClosable | styleMiniaturizable | styleResizable)
 	nswin := msg(class("NSWindow"), "alloc")
@@ -137,12 +152,28 @@ func (w *Window) create(title string, cw, ch int) error {
 	msg(nswin, "setContentView:", view)
 	msg(nswin, "setDelegate:", delegate)
 	msg(nswin, "setCollectionBehavior:", uint64(collectionFullScreenPrimary))
+	if msgBool(nswin, "respondsToSelector:", sel("setTabbingMode:")) {
+		const nsWindowTabbingModeDisallowed = 2
+		msg(nswin, "setTabbingMode:", int64(nsWindowTabbingModeDisallowed))
+	}
+	registerDragTypes(view) // drop_darwin.go
 	msg(nswin, "setTitle:", nsString(sanitizeTitle(title)))
-	msg(nswin, "center")
+	if fr, ok := w.openFrame(cw, ch, o); ok { // placement_darwin.go
+		msg(nswin, "setFrame:display:", fr, false)
+	} else {
+		msg(nswin, "center")
+	}
 	msg(nswin, "makeFirstResponder:", view)
 	w.updateGeometry(false)
+	w.placedNormal() // placement_darwin.go
+	if o.Maximized {
+		w.zoomOpen()
+	}
 	becomeForegroundApp()
 	msg(nswin, "makeKeyAndOrderFront:", uintptr(0))
+	if o.Maximized && !msgBool(nswin, "isZoomed") {
+		w.zoomOpen()
+	}
 	activateApp()
 	return nil
 }
@@ -181,6 +212,7 @@ func (w *Window) updateGeometry(notify bool) {
 		w.store, w.pxW, w.pxH = ns, pw, ph
 	}
 	w.mu.Unlock()
+	w.readScreen(notify) // screen_darwin.go
 	if !notify {
 		return
 	}
@@ -317,6 +349,7 @@ func (w *Window) Close() error {
 	}
 	w.closed = true
 	w.mu.Unlock()
+	w.dialogs.closeAll() // their replies: cancelled
 	_ = mainSync(func() {
 		app.mu.Lock()
 		delete(app.windows, w.view)
@@ -425,6 +458,7 @@ func (w *Window) isFullscreenNow() bool {
 // window delegate). phase: "will" (a transition starts), "did" (ended),
 // "fail" (AppKit could not switch).
 func (w *Window) fullscreenEvent(phase string, entering bool) {
+	w.placementFullscreen(phase, entering) // placement_darwin.go
 	switch phase {
 	case "will":
 		w.fsTransition = true

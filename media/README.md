@@ -15,6 +15,8 @@ Shared types live in package `media` (media.go, container.go, ranges.go); see me
 | `media/codec/video/av1` | video agent | Adapter over imagecodec/av1video (the AVIF AV1 decoder extended with inter frames) |
 | `media/codec/audio/...` | audio agent | Audio Decoder interface and opus/aac/vorbis/mp3/flac/pcm decoders |
 | `media/mse`, `media/pipeline`, ... | pipeline agent | MediaSource, playback pipeline, A/V sync |
+| `media/recorder` | recording | MediaRecorder's Go side: track sinks, encoding off the producer goroutines, Chromium's mimeType rules |
+| `media/container/webmmux`, `media/container/mp4mux` | recording | WebM/Matroska (live, finalized when delivered whole) and fragmented MP4 writers |
 
 ## Containers (contract)
 

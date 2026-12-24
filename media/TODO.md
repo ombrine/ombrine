@@ -113,3 +113,75 @@ frame processor already trimmed with DiscardFront).
   to nil when the result is empty, or copy into a fresh slice (`slices.Delete` + `clear` of the tail
   keeps the copy-on-write snapshots held by delivering goroutines intact only if a new array is
   allocated, so prefer allocating).
+- Media controls (media/controls + engine/media_ui.go): Picture-in-Picture
+  does not exist, so the video context menu has no PiP entry; Chromium also
+  offers "Save video frame as…" / "Copy video frame" (needs the current
+  frame from the player as an image) and Cast.
+- YouTube playback (ytperf, 2026-12-24). Done: media/support/prefer.go
+  steers MSE to the hardware codec (the static MediaSource.isTypeSupported
+  hides software-only VP9/AV1 while H.264 decodes on the GPU/OS, as Safari
+  does; addSourceBuffer/changeType still accept them; off with
+  BROWSER_PREFER_HW_CODECS=0 or SetPreferHardwareCodecs(false), which the
+  oracle uses); decodingInfo powerEfficient = HardwareDecodes and software
+  `smooth` scales with the CPU count; mse.Reader no longer takes B-frame
+  PTS jumps in decode order for gaps (YouTube avc1 stalled at readyState
+  1); the pipeline ends when the clock reaches the duration even if the
+  last frame extends past it. Open:
+  - DONE (vaapivp9): VA-API VP9 profile 0/2 and AV1 main decode; prefer.go
+    hides a vp09/av01 entry only when no hardware decoder takes its profile
+    and bit depth (mseHiddenEntry). hw validates VP9/AV1 with the Go
+    decoders' header parsers (hw.AccessUnit.VP9 / .AV1) and moves a stream
+    to the Go decoder at the next key frame when the backend fails.
+  - The VA-API readback copies NV12 into I420 (hw.FrameFromNV12, ~8% of
+    a 1080p60 profile); converting NV12 straight to RGBA at the painted
+    size (media/codec/video) would drop a full-frame copy per frame.
+  - Frames are picked on page-loop timer tasks and painted at the next
+    16 ms render step, so 60 fps video beats against the render clock
+    (a few % dropped at 1080p60); picking the frame due at the render
+    step's presentation time (engine asks the player) would pace it.
+  - A Settings toggle for the codec preference (engine settings owner).
+
+## From WebCodecs (media/webcodecs, 2026-12-24)
+
+- pipeline: a YUV accessor for the current `<video>` frame (the decoder's
+  `*video.Frame`, with a reference held while a VideoFrame uses it) so
+  `new VideoFrame(video)` can wrap it zero-copy as I420/NV12 like
+  Chromium; today it copies the RGBA `CurrentFrame().Img` (format RGBX).
+- Not done (deliberately, not cheap): MediaStreamTrackProcessor and
+  VideoTrackGenerator (breakout box). They would bridge `mstream` video
+  sinks/sources to VideoFrame streams; WebCodecs' `Frame` wraps
+  `video.Frame`, so the plumbing is mostly in webapi + mstream.
+- ImageDecoder decodes all frames of an animation at once through
+  imagecodec.DecodeAllBytes (re-run as stream data arrives); an
+  incremental frame decoder in imagecodec would cut memory and the
+  re-decode cost for long animated GIF/WebP streams. Multi-track AVIF
+  (still + animation) shows one track; `desiredWidth/Height` and
+  `colorSpaceConversion: "none"` are accepted and ignored.
+- Encoders: VP9/AV1 software encode and AAC encode are not available, so
+  isConfigSupported answers false for them (H.264 encode only with a
+  hw/OS encoder). Quantizer bitrate mode, alpha "keep" and per-frame QP
+  options are unsupported.
+- webapi (canvas): `transferControlToOffscreen()` canvases are not
+  transferable through `postMessage` (DataCloneError), so the w3c
+  video-decode-display sample cannot hand its canvas to the worker. Our
+  demo harness falls back to transferring VideoFrames to the main thread.
+- ImageDecoder outputs RGBA frames only; Chromium returns the decoder's
+  YUV planes (I420/I422/I444 and the 10/12-bit variants) for JPEG, WebP
+  and AVIF. That needs a YUV-out path in imagecodec (WPT
+  image-decoder.https: 12 subtests).
+
+## From imgorient (WebGL CTS video, 2026-12-24)
+
+- VP8/VP9 alpha in WebM (the BlockAdditions alpha plane) is not decoded:
+  transparent-2frames.webm plays opaque black where it should be
+  transparent (WebGL CTS conformance/textures/misc/texture-video-
+  transparent, 2/242). The HEVC-with-alpha mp4 variant is not supported
+  either.
+- Container rotation metadata is not applied to frames or to
+  videoWidth/videoHeight: mp4 `tkhd` matrix (90/180/270) and the WebM
+  projection/rotation (CTS conformance/textures/misc/video-rotation,
+  video-rotation-{0,90,180,270}{,.vp9}.mp4).
+- The frame path itself is fine for canvas/WebGL: drawImage(video),
+  createImageBitmap(video), new VideoFrame(video) and texImage2D(video)
+  get the current frame with the BT.601/709 and range conversion of
+  CurrentFrame (engine TestVideoFrameToCanvas).

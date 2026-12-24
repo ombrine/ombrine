@@ -260,6 +260,9 @@ func vpass[T uint8 | uint16](dst []uint16, p []T, stride, x0, start int, w []int
 		}
 		return
 	case 2:
+		if vpassSIMD(dst, p, stride, x0, start, w, maxv) { // yuv_simd_amd64.go
+			return
+		}
 		r0 := p[start*stride+x0:][:n]
 		r1 := p[(start+1)*stride+x0:][:n]
 		w0, w1 := int(w[0]), int(w[1])
@@ -272,6 +275,9 @@ func vpass[T uint8 | uint16](dst []uint16, p []T, stride, x0, start int, w []int
 		for i := range dst {
 			dst[i] = uint16((w0*ld(r0[i], maxv) + w1*ld(r1[i], maxv) + 1<<(wBits-baseFrac-1)) >> (wBits - baseFrac))
 		}
+		return
+	}
+	if vpassMultiSIMD(dst, p, stride, x0, start, w, maxv) { // yuv_simd_amd64.go
 		return
 	}
 	acc = acc[:n]
@@ -296,6 +302,9 @@ func vpass[T uint8 | uint16](dst []uint16, p []T, stride, x0, start int, w []int
 func vpassUV[T uint8 | uint16](dst, tu, tv []uint16, pu, pv []T, stride, x0, start int, w []int16, acc []int32, maxv int) {
 	n := len(dst) / 2
 	if len(w) == 2 && w[1] != 0 {
+		if vpassUVSIMD(dst, pu, pv, stride, x0, start, w, maxv) { // yuv_simd_amd64.go
+			return
+		}
 		u0 := pu[start*stride+x0:][:n]
 		u1 := pu[(start+1)*stride+x0:][:n]
 		v0 := pv[start*stride+x0:][:n]
@@ -360,6 +369,9 @@ type hent struct{ li, lw, ci, cw int32 }
 func hconvBilinear(d []byte, vY, vUV []uint16, ents []hent, c *coefs) {
 	cy, crv, cgu, cgv, cbu := c.cy, c.crv, c.cgu, c.cgv, c.cbu
 	kr, kg, kb, a := c.kr, c.kg, c.kb, c.alpha
+	if hconvBilinearSIMD(d, vY, vUV, ents, c) { // yuv_simd_amd64.go
+		return
+	}
 	const half = 1 << (wBits - 1)
 	d = d[:4*len(ents)]
 	for o, e := range ents {

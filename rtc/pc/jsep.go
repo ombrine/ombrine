@@ -1,6 +1,7 @@
 package pc
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -345,8 +346,11 @@ func extensionsFor(kind mstream.Kind, negotiated []sdp.Extmap) []sdp.Extmap {
 			continue
 		}
 		id := e.ID
-		if v, ok := ids[e.URI]; ok {
+		v, ok := ids[e.URI]
+		if ok {
 			id = v
+		} else if answerOnly[e.URI] {
+			continue
 		}
 		out = append(out, sdp.Extmap{ID: id, URI: e.URI})
 	}
@@ -414,6 +418,28 @@ func (p *PeerConnection) rtpSection(t *Transceiver, mid string, codecs []negCode
 				a("rid", r+" send")
 			}
 			a("simulcast", "send "+strings.Join(rids, ";"))
+		} else if len(s.sim) > 1 {
+			// SSRC simulcast adopted from a munged local description:
+			// keep signaling it, as Chromium does
+			ids := make([]string, len(s.sim))
+			for i, id := range s.sim {
+				ids[i] = u32(id)
+			}
+			a("ssrc-group", "SIM "+strings.Join(ids, " "))
+			var all []uint32
+			for i, id := range s.sim {
+				all = append(all, id)
+				if rtx && s.simRTX[i] != 0 {
+					a("ssrc-group", "FID "+u32(id)+" "+u32(s.simRTX[i]))
+					all = append(all, s.simRTX[i])
+				}
+			}
+			for _, id := range all {
+				a("ssrc", u32(id)+" cname:"+p.cname)
+				for _, v := range msids {
+					a("ssrc", u32(id)+" msid:"+v)
+				}
+			}
 		} else {
 			if rtx {
 				a("ssrc-group", "FID "+u32(s.ssrc)+" "+u32(s.rtxSSRC))
@@ -615,6 +641,22 @@ func (p *PeerConnection) negotiateCodecs(kind mstream.Kind, remote []sdp.Codec, 
 	return out
 }
 
+// orderByLocal sorts negotiated codecs by their position in local (stable
+// for several matches of one local codec, e.g. H.264 profiles).
+func orderByLocal(codecs []negCodec, local []codecDesc) []negCodec {
+	rank := func(c negCodec) int {
+		for i, l := range local {
+			if l.Name == c.desc.Name && l.Fmtp == c.desc.Fmtp {
+				return i
+			}
+		}
+		return len(local)
+	}
+	out := append([]negCodec(nil), codecs...)
+	slices.SortStableFunc(out, func(a, b negCodec) int { return rank(a) - rank(b) })
+	return out
+}
+
 func intersectFB(local, remote []string) []string {
 	var out []string
 	for _, l := range local {
@@ -657,6 +699,11 @@ func (p *PeerConnection) answerMediaSection(t *Transceiver, rm *sdp.Media, ufrag
 	dir := intersectDirection(t.direction, reverseDirection(rm.Direction()))
 	local := orderByPrefs(t.kind, p.localCodecs(t.kind, dir), t.codecPrefs)
 	codecs := p.negotiateCodecs(t.kind, rm.Codecs(), local)
+	if len(t.codecPrefs) > 0 {
+		// the answerer's setCodecPreferences order wins over the offer's
+		// (Chromium; webrtc samples change-codecs)
+		codecs = orderByLocal(codecs, local)
+	}
 	if len(codecs) == 0 {
 		return rejectedLike(rm)
 	}
@@ -680,19 +727,11 @@ func (p *PeerConnection) answerMediaSection(t *Transceiver, rm *sdp.Media, ufrag
 		}
 		m.Attributes = keep
 	}
-	// Receiving simulcast (the offer sends rids): answer the rids as recv.
-	if sc, ok := rm.Simulcast(); ok && len(sc.Send) > 0 && hasRecv(dir) {
-		var ids []string
-		for _, r := range rm.RIDs() {
-			if r.Direction == "send" && len(ids) < p.limits.MaxSimulcastLayers {
-				ids = append(ids, r.ID)
-				m.Attributes = append(m.Attributes, sdp.NewAttr("rid", r.ID+" recv"))
-			}
-		}
-		if len(ids) > 0 {
-			m.Attributes = append(m.Attributes, sdp.NewAttr("simulcast", "recv "+strings.Join(ids, ";")))
-		}
-	}
+	// An offer that sends simulcast (rids) is answered without a=rid and
+	// a=simulcast, as Chromium does: the offerer then sends only its first
+	// encoding as a plain stream (JSEP 5.3.1), which one receiver can
+	// decode. Answering the rids as recv would bring every layer, each on
+	// its own SSRC, into one receiver.
 	p.transportAttrsBefore(m, ufrag, pwd, setup)
 	return m
 }

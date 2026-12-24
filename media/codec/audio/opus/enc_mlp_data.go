@@ -1,5 +1,5 @@
 // Copyright (c) 2017 Jean-Marc Valin
-// Copyright (c) 2026 The browser-go Authors
+// Go port co-authored by Claude Opus 5.5 (Anthropic) for Ombrine
 //
 // Ported from libopus src/mlp_data.c (generated from a Keras model);
 // BSD-3-Clause, see doc.go.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"browser/internal/brand"
 	"browser/platform/internal/compose"
 	"browser/platform/internal/ptypes"
 )
@@ -80,41 +81,53 @@ func envScale() (float64, bool) {
 	return clampScale(v), true
 }
 
-// readScale computes the scale factor from $BROWSER_SCALE or Xft.dpi.
-func (w *Window) readScale() float64 {
-	if s, ok := envScale(); ok {
-		return s
-	}
+// readResources returns the RESOURCE_MANAGER string of the root window
+// (nil if unset or unreadable).
+func (w *Window) readResources() []byte {
 	if w.atoms.resourceManager == 0 {
-		return 1
+		return nil
 	}
 	typ, format, val, _, err := w.c.getProperty(w.c.screen.Root, w.atoms.resourceManager, false, atomString, 0, maxResourceBytes/4)
 	if err != nil || typ != atomString || format != 8 {
-		return 1
+		return nil
 	}
-	dpi, ok := parseXftDPI(val)
+	return val
+}
+
+// readScale computes the scale factor from $BROWSER_SCALE or Xft.dpi in
+// the RESOURCE_MANAGER string res.
+func readScale(res []byte) float64 {
+	if s, ok := envScale(); ok {
+		return s
+	}
+	dpi, ok := parseXftDPI(res)
 	if !ok {
 		return 1
 	}
 	return clampScale(dpi / 96)
 }
 
-// initScale reads the initial scale and watches the root window's
-// properties for RESOURCE_MANAGER changes.
+// initScale reads the initial scale and cursor settings and watches the
+// root window's properties for RESOURCE_MANAGER changes.
 func (w *Window) initScale() {
 	root := w.c.screen.Root
 	// The event mask is per client; this does not affect other clients.
 	w.c.sendVoid(newReq(opChangeWindowAttributes, 0, 12).u32(root).u32(cwEventMask).u32(maskPropertyChange))
-	s := w.readScale()
+	res := w.readResources()
+	s := readScale(res)
 	w.mu.Lock()
 	w.scale = s
 	w.mu.Unlock()
+	cs := cursorSettings(res)
+	w.curMu.Lock()
+	w.xc.settings = cs
+	w.curMu.Unlock()
 }
 
 // updateScale re-reads the scale after a RESOURCE_MANAGER change and
 // emits a ScaleEvent if it changed (event goroutine).
-func (w *Window) updateScale() {
-	s := w.readScale()
+func (w *Window) updateScale(res []byte) {
+	s := readScale(res)
 	w.mu.Lock()
 	changed := s != w.scale
 	w.scale = s
@@ -143,52 +156,25 @@ var iconSizes = []int{16, 32, 48}
 // maxIconSource bounds the source image accepted by SetIcon.
 const maxIconSource = 4096
 
-// defaultIcon draws the built-in icon (a blue globe) at size n.
-func defaultIcon(n int) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, n, n))
-	c := float64(n) / 2
-	r := c - 0.5
-	for y := 0; y < n; y++ {
-		for x := 0; x < n; x++ {
-			// 4x4 supersampling for antialiased edges.
-			var cov, line float64
-			for sy := 0; sy < 4; sy++ {
-				for sx := 0; sx < 4; sx++ {
-					px := float64(x) + (float64(sx)+0.5)/4 - c
-					py := float64(y) + (float64(sy)+0.5)/4 - c
-					d := math.Hypot(px, py)
-					if d > r {
-						continue
-					}
-					cov++
-					lw := math.Max(0.6, float64(n)/24)
-					// Equator, two parallels, central meridian and an ellipse meridian.
-					ex := px / (r * 0.5)
-					ey := py / r
-					switch {
-					case math.Abs(py) < lw/2,
-						math.Abs(math.Abs(py)-r*0.5) < lw/2,
-						math.Abs(px) < lw/2,
-						math.Abs(math.Hypot(ex, ey)-1)*r*0.5 < lw/2,
-						d > r-lw:
-						line++
-					}
-				}
-			}
-			if cov == 0 {
-				continue
-			}
-			t := line / cov
-			bg := color.RGBA{0x1e, 0x6f, 0xd9, 0xff}
-			fg := color.RGBA{0xe8, 0xf4, 0xff, 0xff}
-			mix := func(a, b uint8) uint8 { return uint8(float64(a)*(1-t) + float64(b)*t + 0.5) }
-			a := cov / 16
-			img.SetRGBA(x, y, color.RGBA{
-				uint8(float64(mix(bg.R, fg.R)) * a), uint8(float64(mix(bg.G, fg.G)) * a),
-				uint8(float64(mix(bg.B, fg.B)) * a), uint8(255 * a)})
+// defaultIconSizes are the sizes of the built-in icon, the product logo
+// (brand.Icon; 16 px is its dedicated small drawing), put in
+// _NET_WM_ICON: about 96 KiB of property data, under the core
+// protocol's request limit.
+var defaultIconSizes = []int{16, 24, 32, 48, 64, 128}
+
+// defaultIcons returns the logo at defaultIconSizes up to maxSize
+// pixels, as premultiplied RGBA.
+func defaultIcons(maxSize int) []*image.RGBA {
+	var icons []*image.RGBA
+	for _, n := range defaultIconSizes {
+		if n > maxSize {
+			break
+		}
+		if img := brand.Icon(n); img != nil {
+			icons = append(icons, scaleIcon(img, n)) // same size: a copy
 		}
 	}
-	return img
+	return icons
 }
 
 // scaleIcon resamples src to n×n (box filter when shrinking, nearest
@@ -247,11 +233,9 @@ func encodeNetWMIcon(icons []*image.RGBA) []byte {
 }
 
 func (w *Window) setDefaultIcon() {
-	icons := make([]*image.RGBA, len(iconSizes))
-	for i, n := range iconSizes {
-		icons[i] = defaultIcon(n)
+	if err := w.putIcon(defaultIcons(1 << 30)); errors.Is(err, errRequestTooLarge) {
+		w.putIcon(defaultIcons(48)) // a server with a small request limit
 	}
-	w.putIcon(icons)
 }
 
 func (w *Window) putIcon(icons []*image.RGBA) error {
@@ -385,7 +369,14 @@ func (w *Window) fallbackFullscreen(on bool) error {
 // goroutine).
 func (w *Window) updateFullscreenState() {
 	// Hold fsMu across the read so that a concurrent SetFullscreen is
-	// ordered entirely before or after it.
+	// ordered entirely before or after it; a minimized change is emitted
+	// after fsMu is released (placement.go).
+	var stateEv ptypes.Event
+	defer func() {
+		if stateEv != nil {
+			w.emit(stateEv)
+		}
+	}()
 	w.fsMu.Lock()
 	defer w.fsMu.Unlock()
 	typ, format, val, _, err := w.c.getProperty(w.id, w.atoms.netWMState, false, atomAtom, 0, 64)
@@ -393,13 +384,16 @@ func (w *Window) updateFullscreenState() {
 		return
 	}
 	fs := false
+	var states []uint32
 	if typ == atomAtom && format == 32 {
 		for i := 0; i+4 <= len(val); i += 4 {
 			if le.Uint32(val[i:]) == w.atoms.netWMStateFullscreen {
 				fs = true
 			}
+			states = append(states, le.Uint32(val[i:]))
 		}
 	}
+	stateEv = w.noteStates(states) // placement.go
 	if !w.fsFallback {
 		w.fullscreen = fs
 	}

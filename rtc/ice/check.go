@@ -538,9 +538,14 @@ func (a *Agent) handleCheckResponse(now time.Time, p *pair, base *localCand, m *
 			p.shown = a.reflexiveLocal(p.local, mapped)
 		}
 	}
-	p.rtt = now.Sub(tx.sent)
-	if tx.tries > 1 {
-		p.rtt = 0 // ambiguous (Karn)
+	if tx.tries <= 1 {
+		// Retransmitted requests give ambiguous samples (Karn): the
+		// last unambiguous one stays current. A loopback answer can
+		// measure 0 on coarse clocks (Windows ticks): still a sample.
+		p.rtt = max(now.Sub(tx.sent), 0)
+		p.st.RTTMeasured = true
+		p.st.TotalRTT += p.rtt
+		p.st.RTTMeasurements++
 	}
 	p.lastConsent = now
 	p.consentLost = false

@@ -261,6 +261,29 @@ func checkStats(t *testing.T, a, b *pc.PeerConnection, audio *pc.Receiver) {
 		if num(s, "packetsSent") < 50 || num(s, "bytesSent") < 1000 {
 			t.Errorf("outbound-rtp %v", s.Fields)
 		}
+		if s.Fields["kind"] == "video" {
+			if num(s, "frameWidth") <= 0 || num(s, "frameHeight") <= 0 {
+				t.Errorf("outbound video frame size %v", s.Fields)
+			}
+			if name, _ := s.Fields["encoderImplementation"].(string); name == "" {
+				t.Errorf("outbound video encoderImplementation %v", s.Fields["encoderImplementation"])
+			}
+			if _, ok := s.Fields["powerEfficientEncoder"].(bool); !ok {
+				t.Errorf("outbound video powerEfficientEncoder %v", s.Fields["powerEfficientEncoder"])
+			}
+		}
+	}
+	for _, r := range [][]pc.Stats{ra["candidate-pair"], rb["candidate-pair"]} {
+		timed := false
+		for _, s := range r {
+			if _, ok := s.Fields["currentRoundTripTime"]; ok {
+				timed = true
+				num(s, "totalRoundTripTime")
+			}
+		}
+		if !timed {
+			t.Errorf("no candidate pair has currentRoundTripTime")
+		}
 	}
 	if len(ra["remote-inbound-rtp"]) == 0 {
 		t.Errorf("no remote-inbound-rtp (no receiver reports)")
@@ -279,6 +302,11 @@ func checkStats(t *testing.T, a, b *pc.PeerConnection, audio *pc.Receiver) {
 		}
 		if s.Fields["kind"] == "video" && num(s, "framesDecoded") < 70 {
 			t.Errorf("inbound video framesDecoded %v", s.Fields["framesDecoded"])
+		}
+		if s.Fields["kind"] == "video" {
+			if name, _ := s.Fields["decoderImplementation"].(string); name == "" {
+				t.Errorf("inbound video decoderImplementation %v", s.Fields["decoderImplementation"])
+			}
 		}
 		if s.Fields["kind"] == "audio" && num(s, "totalSamplesReceived") < 48000 {
 			t.Errorf("inbound audio totalSamplesReceived %v", s.Fields["totalSamplesReceived"])
@@ -365,5 +393,35 @@ func TestRemoteAudioSinkPlayout(t *testing.T) {
 	}
 	if sink.chunks != n {
 		t.Fatalf("pulled %d chunks after the sink was removed", sink.chunks-n)
+	}
+}
+
+// TestDataChannelBufferedInFlight: bytes accepted by send() but still
+// queued for the transport loop count in bufferedAmount; a poll that runs
+// first must not zero it (nor fire bufferedamountlow), which would let a
+// script overrun the send buffer cap.
+func TestDataChannelBufferedInFlight(t *testing.T) {
+	a, b, clk := newSecurePair(t, probeAll, vnet.LinkConfig{Delay: 10 * time.Millisecond})
+	dc, err := a.CreateDataChannel(datachannel.Init{Label: "chat", Ordered: true})
+	must(t, err)
+	ao := &dcObs{}
+	dc.SetObserver(ao)
+	secureNegotiate(t, a, b)
+	if !runUntil(clk, 10*time.Second, func() bool { return ao.open }) {
+		t.Fatal("not open")
+	}
+	got := -1
+	a.OnLoopForTest(func() {
+		// On the loop: send's hand-off to SCTP queues behind this.
+		must(t, dc.Send(true, make([]byte, 16384)))
+		a.UpdateBufferedForTest()
+		got = dc.BufferedAmount()
+	})
+	if got != 16384 {
+		t.Fatalf("bufferedAmount %d after a poll ran before the hand-off, want 16384", got)
+	}
+	runUntil(clk, 2*time.Second, func() bool { return dc.BufferedAmount() == 0 })
+	if n := dc.BufferedAmount(); n != 0 {
+		t.Fatalf("bufferedAmount %d once sent", n)
 	}
 }

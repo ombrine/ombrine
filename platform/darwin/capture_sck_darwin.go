@@ -8,7 +8,7 @@ package darwin
 // at the normal window layer, plus the displays) and are shown in the
 // browser's own picker (SystemPicker is false: SCContentSharingPicker is
 // not used). A capture is an SCStream with an SCContentFilter (a display
-// minus our own windows, or one desktop-independent window), an
+// with every window on it, ours included, or one desktop-independent window), an
 // SCStreamConfiguration asking for BGRA at the source's pixel size, the
 // requested minimum frame interval and cursor visibility, and a
 // runtime-built output/delegate object (BrowserGoSCKOutput) whose
@@ -22,7 +22,6 @@ package darwin
 
 import (
 	"errors"
-	"fmt"
 	"image"
 	"math"
 	"sync"
@@ -32,6 +31,8 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"browser/internal/brand"
+	"browser/internal/i18n"
 	"browser/platform/internal/ptypes"
 )
 
@@ -53,7 +54,7 @@ func msgF32(obj uintptr, name string) float32 {
 }
 
 // ScreenCapture returns the ScreenCaptureKit capturer (ErrNoCapture before
-// macOS 12.3). w is not needed: our own windows are excluded by process.
+// macOS 12.3). w is not needed: our own windows are told apart by process.
 func (b *CaptureBackend) ScreenCapture(w ptypes.Window) (ptypes.ScreenCapturer, error) {
 	if err := loadCapture(); err != nil {
 		return nil, errors.Join(ptypes.ErrNoCapture, err)
@@ -111,8 +112,10 @@ func withContent(fn func(content uintptr) error) error {
 	if err != nil {
 		return err
 	}
-	defer release(content)
-	capPool(func() { err = fn(content) })
+	capPool(func() {
+		defer release(content)
+		err = fn(content)
+	})
 	return err
 }
 
@@ -145,7 +148,7 @@ func (sckCapturer) Sources() ([]ptypes.DisplaySource, error) {
 			out = append(out, ptypes.DisplaySource{
 				ID:     sourceID(ptypes.DisplayMonitor, uint32(msg(d, "displayID"))),
 				Kind:   ptypes.DisplayMonitor,
-				Title:  fmt.Sprintf("Screen %d", i+1),
+				Title:  i18n.T("platform_capture.screen_n", "Screen {n}", "n", i+1),
 				Bounds: cgRect(fr.X, fr.Y, fr.W, fr.H),
 			})
 		}
@@ -233,8 +236,8 @@ func findSource(content uintptr, id string) (sckSource, error) {
 	return sckSource{}, ptypes.ErrDeviceNotFound
 }
 
-// newFilter builds a +1 SCContentFilter for a source (displays exclude
-// our own windows) and refines the pixel scale where macOS says it.
+// newFilter builds a +1 SCContentFilter for a source (displays include
+// every window, ours too) and refines the pixel scale where macOS says it.
 func newFilter(content uintptr, s *sckSource) uintptr {
 	cls := class("SCContentFilter")
 	if cls == 0 {
@@ -242,14 +245,12 @@ func newFilter(content uintptr, s *sckSource) uintptr {
 	}
 	var f uintptr
 	if s.kind == ptypes.DisplayMonitor {
-		excl := msg(class("NSMutableArray"), "array")
-		pid := int32(syscall.Getpid())
-		for _, w := range nsArray(msg(content, "windows"), 4096) {
-			if app := msg(w, "owningApplication"); app != 0 && int32(msg(app, "processID")) == pid {
-				msg(excl, "addObject:", w)
-			}
-		}
-		f = msg(msg(cls, "alloc"), "initWithDisplay:excludingWindows:", s.obj, excl)
+		// Our own windows stay in a whole-screen share, as in Chromium
+		// and on the other platforms: the usual case is presenting
+		// something in the browser, and leaving it out shows a hole.
+		// (They are still left out of the window list; the picker
+		// offers the tab instead.)
+		f = msg(msg(cls, "alloc"), "initWithDisplay:excludingWindows:", s.obj, msg(class("NSArray"), "array"))
 	} else {
 		f = msg(msg(cls, "alloc"), "initWithDesktopIndependentWindow:", s.obj)
 	}
@@ -503,7 +504,7 @@ func (sckCapturer) Open(id string, fps float64, cursor bool) (ptypes.VideoCaptur
 			return ptypes.ErrNoCapture
 		}
 		sckOutputs.put(c.output, c)
-		label := []byte("org.browser-go.screen\x00")
+		label := []byte(brand.AppID + ".screen\x00")
 		if c.queue = dispatchQueueCreate(&label[0], 0); c.queue == 0 {
 			return ptypes.ErrNoCapture
 		}
@@ -563,9 +564,11 @@ func (c *sckCapture) release() {
 	}
 	drainQueue(c.queue, sckStopTimeout)
 	sckOutputs.del(c.output)
-	for _, o := range []uintptr{c.stream, c.output, c.filter, c.config} {
-		release(o)
-	}
+	withPool(func() { // -dealloc may autorelease
+		for _, o := range []uintptr{c.stream, c.output, c.filter, c.config} {
+			release(o)
+		}
+	})
 	if c.queue != 0 {
 		dispatchRelease(c.queue)
 	}

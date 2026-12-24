@@ -68,7 +68,9 @@ func viewMethods() []method {
 	for _, a := range editActions {
 		ms = append(ms, method{a.Selector, editHandler(a.Selector), ev})
 	}
-	ms = append(ms, axViewMethods()...) // a11y_darwin.go
+	ms = append(ms, menuViewMethods()...) // menu_darwin.go
+	ms = append(ms, dropViewMethods()...) // drop_darwin.go
+	ms = append(ms, axViewMethods()...)   // a11y_darwin.go
 	return ms
 }
 
@@ -79,6 +81,11 @@ func windowDelegateMethods() []method {
 		{"windowDidResize:", delegateGeometry("windowDidResize:"), ev},
 		{"windowDidChangeBackingProperties:", delegateGeometry("windowDidChangeBackingProperties:"), ev},
 		{"windowDidChangeScreen:", delegateGeometry("windowDidChangeScreen:"), ev},
+		{"windowDidMove:", delegateMove, ev},                                // screen_darwin.go
+		{"windowShouldZoom:toFrame:", delegateShouldZoom, "B@:@" + encRect}, // placement_darwin.go
+		{"windowDidMiniaturize:", delegatePlacement, ev},
+		{"windowDidDeminiaturize:", delegatePlacement, ev},
+		{"windowDidChangeOcclusionState:", delegateOcclusion, ev}, // hidden_darwin.go
 		{"windowWillEnterFullScreen:", delegateFullscreen("will", true), ev},
 		{"windowDidEnterFullScreen:", delegateFullscreen("did", true), ev},
 		{"windowDidFailToEnterFullScreen:", delegateFullscreen("fail", true), ev},

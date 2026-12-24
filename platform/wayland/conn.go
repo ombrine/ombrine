@@ -433,7 +433,13 @@ func (c *conn) dispatch(h header, body []byte) (err error) {
 		_, exists := c.objs[id]
 		tooMany := len(c.objs) >= maxObjects
 		if !exists && !tooMany {
-			c.objs[id] = &object{id: id, iface: ev.newIface, version: 1}
+			// A server-created object has the version of the object
+			// that announced it (wl_data_offer: its wl_data_device's).
+			ver := o.version
+			if ver == 0 {
+				ver = 1
+			}
+			c.objs[id] = &object{id: id, iface: ev.newIface, version: ver}
 		}
 		c.mu.Unlock()
 		if exists {

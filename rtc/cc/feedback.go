@@ -138,6 +138,12 @@ func (g *FeedbackGenerator) build() *rtcp.TransportCC {
 	for s := g.next; s <= g.maxSeq; s++ {
 		if at, ok := g.arrival(s); ok {
 			first, found = at, true
+			if s-g.next >= fbMaxPerPacket {
+				// A loss run longer than one packet's statuses: skip
+				// it rather than reporting it one status per packet
+				// (the received packets would never be reported).
+				g.next = s
+			}
 			break
 		}
 	}

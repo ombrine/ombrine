@@ -540,8 +540,10 @@ func (w *Watchers) Notify() {
 // renders itself (macOS VoiceProcessingIO: its output bus is the echo
 // reference). Call playback must then be opened through the capture, so
 // that the far-end audio is part of the reference; the returned stream
-// ends (ErrAudioLost) when the capture closes. Callers type-assert and
-// fall back to OpenAudio when it is absent or fails.
+// ends (ErrAudioLost) when the capture closes. Several voice outputs may
+// be open at once (the backend mixes them; it may refuse past a limit).
+// Callers type-assert and fall back to OpenAudio when it is absent or
+// fails.
 type VoiceOutputter interface {
 	OpenVoiceOutput(c AudioConfig) (AudioStream, error)
 }

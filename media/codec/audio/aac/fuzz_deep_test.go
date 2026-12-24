@@ -152,8 +152,8 @@ func buildStructuredASC(c0, c1, c2 byte) []byte {
 
 // buildAACSBRPSFrame constructs a valid minimal AAC-LC core frame (SCE or CPE
 // with max_sfb=0) followed by an idFIL element carrying extSBR/extSBRCRC +
-// fuzzed SBR/PS payload + idEND, so the fuzzer directly exercises sbr.go,
-// sbrproc.go, and ps.go (over 2,700 lines of DSP code).
+// fuzzed SBR/PS payload + idEND, so the fuzzer directly exercises the
+// extension payload handling (and the SBR/PS tool, when one is plugged in).
 func buildAACSBRPSFrame(stereo bool, withCRC bool, sbrBytes []byte) []byte {
 	var w bitWriter
 	if !stereo {
@@ -241,6 +241,7 @@ func FuzzAACDeep(f *testing.F) {
 	f.Add(uint8(3), []byte{0xeb, 0x8a, 0x08, 0x00}, []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xe0}, int64(0), int64(0))
 	// Structured SBR/PS seeds (mode bit 3 = wrap payload in valid SCE/CPE + FIL(extSBR))
 	f.Add(uint8(0x0a), []byte{2, 7, 0}, []byte{0x05, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33}, int64(0), int64(0))
+	f.Add(uint8(0x4a), []byte{2, 7, 0}, []byte{0x05, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33}, int64(0), int64(0))
 	f.Add(uint8(0x1a), []byte{1, 6, 0}, []byte{0x03, 0x24, 0x48, 0x6c, 0x90, 0xb4, 0xd8, 0xfc, 0x00, 0xff, 0xaa, 0x55}, int64(0), int64(0))
 
 	f.Fuzz(func(t *testing.T, mode uint8, asc, data []byte, delayNS, discardNS int64) {
@@ -255,6 +256,15 @@ func FuzzAACDeep(f *testing.F) {
 
 		d := NewDecoder()
 		d.noGuard = true
+		// Mode bits 6-7 pick the SBR tool: the real one (clear), the
+		// stand-in that exercises the plumbing (0x40) or none (0xc0:
+		// HE-AAC decodes its core only).
+		switch mode & 0xc0 {
+		case 0x40:
+			d.newSBR = func(p sbrParams) sbrTool { return &fakeSBR{p: p} }
+		case 0xc0:
+			d.newSBR = nil
+		}
 
 		switch mode & 3 {
 		case 0: // Raw fuzzed ASC
