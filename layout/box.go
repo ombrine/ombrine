@@ -202,6 +202,10 @@ type boxRare struct {
 	escMark uint64             // escSeq of the last escaping-abspos scan that saw it
 }
 
+// zero2 reports whether a and b are both +0. (A negative zero counts as
+// a value: what a setter stores must read back as it was.)
+func zero2(a, b float64) bool { return math.Float64bits(a)|math.Float64bits(b) == 0 }
+
 func (b *Box) rareData() *boxRare {
 	if b.rare == nil {
 		b.rare = &boxRare{}
@@ -288,7 +292,7 @@ func (b *Box) sbH() float64 {
 }
 
 func (b *Box) setGutters(w, h float64) {
-	if b.rare == nil && w == 0 && h == 0 {
+	if b.rare == nil && zero2(w, h) {
 		return
 	}
 	r := b.rareData()
@@ -311,7 +315,7 @@ func (b *Box) scrollY() float64 {
 }
 
 func (b *Box) setScrollPos(x, y float64) {
-	if b.rare == nil && x == 0 && y == 0 {
+	if b.rare == nil && zero2(x, y) {
 		return
 	}
 	r := b.rareData()
@@ -335,7 +339,7 @@ func (b *Box) scrollH() float64 {
 }
 
 func (b *Box) setScrollSize(w, h float64) {
-	if b.rare == nil && w == 0 && h == 0 {
+	if b.rare == nil && zero2(w, h) {
 		return
 	}
 	r := b.rareData()
@@ -624,24 +628,29 @@ const (
 )
 
 // frag is a piece of inline content on a line, in IFC-root coordinates.
+// (The small fields are grouped to pack the struct: a page keeps a
+// fragment per word, TestInlineSizes.)
 type frag struct {
-	kind     fragKind
-	box      *Box
-	x, y     float64 // top-left (for text: content area top)
-	w, h     float64
-	baseline float64 // baseline y (IFC coords)
-	glyphs   text.Glyphs
-	font     *fontInfo
-	style    *css.ComputedStyle
-	// inline box edges present on this fragment
-	startEdge, endEdge bool
-	// text decoration lines propagated from ancestors
-	decos []decoration
+	kind  fragKind
 	level uint8
-	// ellipsis / generated text
-	gen string
 	// list marker symbol painted in place of the glyphs
 	symbol markerSym
+	// inline box edges present on this fragment
+	startEdge, endEdge bool
+	box                *Box
+	x, y               float64 // top-left (for text: content area top)
+	w, h               float64
+	baseline           float64 // baseline y (IFC coords)
+	// text: the glyphs, rebased to x=0. They may be part of the glyphs
+	// of the inline item (lineBreaker.sliceGlyphs): never write them
+	// in place, nor append to them; make a copy.
+	glyphs text.Glyphs
+	font   *fontInfo
+	style  *css.ComputedStyle
+	// text decoration lines propagated from ancestors
+	decos []decoration
+	// ellipsis / generated text
+	gen string
 	// text: byte range in the IFC paragraph (ifcData.para) and item index
 	start, end int
 	item       int

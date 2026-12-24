@@ -445,6 +445,7 @@ func (t *Tree) SetScroll(n *dom.Node, x, y float64) {
 		t.clampViewportScroll()
 		return
 	}
+	t.dropBandMemo()              // items under the scroller moved (bandmemo.go)
 	if t.setListBoxScroll(n, y) { // listbox.go
 		return
 	}

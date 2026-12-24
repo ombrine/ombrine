@@ -943,6 +943,53 @@ page wheel/hover, product page), second round:
     item's glyphs before rebasing them differently (ifcData.aliased,
     lineBreaker.fresh/cow), and nothing may write or append to
     frag.glyphs in place. glyphshare_test.go. 25 MB to 0.
+  - The items of an inline formatting context are kept in an array of
+    their number: collectInline gathers them in a buffer of the layout
+    pass (lctx.itemBuf, at most maxItemBuf items) and keepItems copies
+    them out (grown by append, a third of the arrays was spare
+    capacity; splitBidi presizes its output). inlineItem is 192 bytes
+    (was 216) and frag 176 (was 192): small fields grouped.
+    TestInlineSizes, TestInlineItemsExact. 41 MB to 34 MB (items, bidi
+    split and fragments together).
+  Looked at and left (each under about 5 MB on the mix, or not a
+  mechanical change):
+  - Box, 568 bytes. Under 512 bytes it would lose the allocation header
+    and take the 512-byte class (6 MB on the mix), but that needs 56
+    bytes: margin/border/padding behind one pointer would give 88 (most
+    boxes have none; written but neither tested nor landed: the three
+    hottest fields of a box, used in 30 files). Without them:
+    lines could move into ifcData (24 bytes; every write of Box.ifc must
+    then carry the lines over, and the paginator gives lines to boxes
+    without one), and the rest would have to come from the reuse
+    snapshot (attrs, kids, src, pse, oldPar, reuse), which a relayout
+    reads for every box, or from packing the twenty one-byte flags into
+    bits. boxRare cannot take pse, oldPar, lastOff or memo: 5 to 40% of
+    the boxes of a page have one of them, and a boxRare is 240 bytes.
+  - lineBreaker.finish (18 MB): fragments, one per break segment (a
+    word) of a text item, 5 glyphs each on an article. Offsets as int32
+    and gen behind a pointer would give 144 bytes (3 MB). One fragment
+    for all the parts of an item on a line would cut the fragments and
+    the display items of text by 2.5, but moves glyphs by up to 1/64 px
+    (each part's width is snapped to layout units): a rendering change,
+    to be checked against the Chromium oracle, not a memory patch.
+  - layoutDone (12 MB): layoutEntry, 320 bytes per box whose layout is
+    kept for the next relayout; 96 of them are the margin, border and
+    padding it was laid out with (compared on reuse).
+  - The display list (22 to 26 MB; two lists are alive while a frame is
+    painted): ditem is 128 bytes (TestDitemSize) and buildDisplayList
+    presizes with 6% to spare. filters, opacity and inkP1 are used by
+    few items (side tables indexed by item would give 96 bytes, 5 MB),
+    but every paint and compositor path reads these items.
+  - painter.isoImage (17 to 19 MB): not waste inside layout but the
+    paint cache (paintCacheT: filtered and isolated group images, 32 MiB
+    per document, 96 MiB per process), kept between paints so that a
+    scroll does not filter again. What a hidden tab keeps of it is the
+    engine's call: layout has no exported way to drop a document's
+    paint cache yet (it would be a few lines in shadowcache.go).
+  - Inline item glyphs (27 MB, allocated in gfx/text): text.Glyph is 80
+    bytes (a Face interface, int Cluster, six float64), and the shape
+    cache keeps its own copy of each run besides the items' copies.
+
 
 
 ## From gfx (raster, perf round, 2026-12-23): paint-side costs
@@ -1856,3 +1903,21 @@ scrollbar-color on classic bars. Left:
   the overlay one (no min-height, no track margins).
 - webapi parsePseudo (getComputedStyle(el, '::-webkit-scrollbar')) does
   not know the scrollbar parts (css.PseudoScrollbar...).
+
+## Idle paint cost (2026-12-24): band scan memo
+
+bandmemo.go keeps, per display item, its band range and its hash between
+band scans (BandItemsFor), so that a display list patched in place every
+frame (amazon.fr's skeleton shimmer: about 1,700 boxes restyled at 60 Hz,
+none of them on screen) rescans only the patched items. What is left per
+animation frame on that page (lab Zen3, 60 steps/s):
+- layerSplit runs again after every patch (dl.gen changes): about 0.3 ms
+  a frame, mostly fixedBackground over every item (cache misses). A patch
+  that touches no group, filter, background-attachment or ink margin
+  could keep the split, but the layer plans it memoizes depend on item
+  inks: carrying them over needs care.
+- VolatileItems (volatileSig) runs on every content change: about
+  0.2 ms a frame.
+- The memo costs 56 bytes per display item of a painted tree. The engine
+  drops it when a page is hidden and when a tree is replaced
+  (DropPaintMemos).

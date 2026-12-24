@@ -357,15 +357,21 @@ func (p *painter) blurredFill(path *gfx.Path, rule gfx.FillRule, sigma float64, 
 	m := p.c.Transform()
 	s := p.deviceScale()
 	ds := sigma * s
-	pad := int(math.Ceil(ds*3)) + 2
+	// the blur radius and the transformed path come from CSS (blur under
+	// any transform): the mask bounds are computed in float64, clipped to
+	// the clip box grown by the blur reach, before any int conversion
+	padf := math.Ceil(ds*3) + 2
 	cb := p.c.ClipBounds()
-	clipI := image.Rect(int(math.Floor(cb.Min.X)), int(math.Floor(cb.Min.Y)), int(math.Ceil(cb.Max.X)), int(math.Ceil(cb.Max.Y)))
 	pb := m.TransformRect(path.Bounds())
-	pathI := image.Rect(int(math.Floor(pb.Min.X))-pad, int(math.Floor(pb.Min.Y))-pad, int(math.Ceil(pb.Max.X))+pad, int(math.Ceil(pb.Max.Y))+pad)
-	bounds := clipI.Inset(-pad).Intersect(pathI)
-	if bounds.Empty() || bounds.Dx()*bounds.Dy() > 16<<20 {
+	if !(padf < 1<<24) || !finiteRect(pb) {
+		return // a reach beyond any raster
+	}
+	fb := geom.Rect{Min: geom.Pt(math.Floor(cb.Min.X)-padf, math.Floor(cb.Min.Y)-padf), Max: geom.Pt(math.Ceil(cb.Max.X)+padf, math.Ceil(cb.Max.Y)+padf)}
+	fb = fb.Intersect(geom.Rect{Min: geom.Pt(math.Floor(pb.Min.X)-padf, math.Floor(pb.Min.Y)-padf), Max: geom.Pt(math.Ceil(pb.Max.X)+padf, math.Ceil(pb.Max.Y)+padf)})
+	if fb.Empty() || fb.W()*fb.H() > 16<<20 {
 		return
 	}
+	bounds := image.Rect(int(fb.Min.X), int(fb.Min.Y), int(fb.Max.X), int(fb.Max.Y))
 	mask := gfx.RasterizeMask(path, m, rule, bounds)
 	if mask == nil {
 		return

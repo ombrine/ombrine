@@ -173,7 +173,26 @@ type Context2D struct {
 	elemFont   fontSpec
 	tainted    bool
 	faceCache  map[faceKey]text.Face
-	intr       func() bool // SetInterrupt
+	intr       func() bool                                  // SetInterrupt
+	tempBudget func(pixels int64) (release func(), ok bool) // SetTempBudget
+}
+
+// SetTempBudget installs a hook that admits temporary pixel buffers
+// (filter layers, shadow layers, self-draw snapshots). reserve is called
+// with the peak temporary pixel count (RGBA equivalents, 4 bytes each)
+// before allocation; when it reports ok=false the drawing operation is
+// abandoned without allocating. The returned release function (if non-nil)
+// is called when the temporary buffers are no longer needed. nil removes
+// the hook.
+func (c *Context2D) SetTempBudget(reserve func(pixels int64) (release func(), ok bool)) {
+	c.tempBudget = reserve
+}
+
+func (c *Context2D) reserveTemp(pixels int64) (func(), bool) {
+	if pixels <= 0 || c.tempBudget == nil {
+		return nil, true
+	}
+	return c.tempBudget(pixels)
 }
 
 // SetInterrupt installs a hook that long operations poll (rasterizing,

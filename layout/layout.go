@@ -94,6 +94,7 @@ type Tree struct {
 	split       splitInfo
 	styleHashes map[*css.ComputedStyle]uint64
 	vmemo       [2]*viewMemo // ViewItems, ViewportItems (damage.go)
+	bmemo       *bandMemo    // band scans (bandmemo.go)
 	splitWhy    string       // SplitFailure (bands.go)
 	// oldStyleHashes are the hashes of earlier trees of the lineage, the
 	// newest first (read only: styles carry over between layouts, their
@@ -204,6 +205,10 @@ type lctx struct {
 	// annoDeps: boxes in layout whose result depends on the line box
 	// before them (prevLineAnno; consumed by layoutDone)
 	annoDeps map[*Box]annoDep
+
+	// itemBuf is collectInline's buffer (inline.go; empty between calls,
+	// dropped when the pass ends)
+	itemBuf []inlineItem
 }
 
 var lpassSeq atomic.Uint32
@@ -466,6 +471,7 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	l.layoutRoot(root)
 	l.settlePending(0)
 	l.clearUnlaid()
+	l.itemBuf = nil
 	if !t.fresh {
 		t.geo = l.pass // unchanged subtrees are skipped below (cleanRoot)
 	}

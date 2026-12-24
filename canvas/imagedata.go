@@ -298,6 +298,13 @@ func (c *Context2D) DrawImage(src image.Image, sx, sy, sw, sh, dx, dy, dw, dh fl
 	}
 	img := gfx.ToRGBA(src)
 	if img == c.img {
+		release, ok := c.reserveTemp(rectPixels(c.img.Rect))
+		if !ok {
+			return nil
+		}
+		if release != nil {
+			defer release()
+		}
 		img = snapshotRGBA(c.img) // drawing the canvas onto itself
 	} else if ib.Min != (image.Point{}) {
 		img = &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect.Sub(ib.Min)}

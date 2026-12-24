@@ -292,10 +292,18 @@ type svgRasterKey struct {
 
 const maxSVGCacheBytes = 64 << 20
 
-// svgRaster rasterizes an SVG image document at w×h device pixels, with a
-// per-tree cache (bounded by maxSVGCacheBytes).
-func (t *Tree) svgRaster(doc *dom.Document, w, h int) *image.RGBA {
-	if doc == nil || RenderSVGDocument == nil || w <= 0 || h <= 0 || w*h > maxMaskPixels {
+// svgRaster rasterizes an SVG image document for an area of fw×fh device
+// pixels, with a per-tree cache (bounded by maxSVGCacheBytes). CSS sizes
+// and transforms can ask for any size: a raster beyond gfx.MaxRasterSide
+// per side or maxMaskPixels in area is rendered scaled down (gfx.FitRaster,
+// as Chromium caps raster sizes), so the result may be smaller than asked
+// and the caller draws it into its destination rectangle.
+func (t *Tree) svgRaster(doc *dom.Document, fw, fh float64) *image.RGBA {
+	if doc == nil || RenderSVGDocument == nil {
+		return nil
+	}
+	w, h, ok := gfx.FitRaster(fw, fh, gfx.MaxRasterSide, maxMaskPixels)
+	if !ok {
 		return nil
 	}
 	k := svgRasterKey{doc, w, h}
@@ -306,12 +314,18 @@ func (t *Tree) svgRaster(doc *dom.Document, w, h int) *image.RGBA {
 	if img == nil {
 		return nil
 	}
-	if t.svgCache == nil || t.svgCacheBytes+4*w*h > maxSVGCacheBytes {
+	// charge what was allocated, not what was asked; the counter stays in
+	// [0, maxSVGCacheBytes] (compared by subtraction: it cannot wrap)
+	cost := len(img.Pix)
+	if cost > maxSVGCacheBytes || img.Rect.Dx() != w || img.Rect.Dy() != h {
+		return img // not cached (a smaller raster: the image budget was short)
+	}
+	if t.svgCache == nil || t.svgCacheBytes < 0 || cost > maxSVGCacheBytes-t.svgCacheBytes {
 		t.svgCache = map[svgRasterKey]*image.RGBA{}
 		t.svgCacheBytes = 0
 	}
 	t.svgCache[k] = img
-	t.svgCacheBytes += 4 * w * h
+	t.svgCacheBytes += cost
 	return img
 }
 

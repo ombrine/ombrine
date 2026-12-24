@@ -215,6 +215,9 @@ type Elem struct {
 	Rects       []Rect
 	Target      string // links: target attribute
 	Download    bool   // links: download attribute
+	// Current: a link marked aria-current="page" (the page itself, in
+	// a site's nav): text mode does not focus it first.
+	Current bool
 	// Empty: a link with no content of its own (an overlay over other
 	// text): Dump lists it without a marker in the text.
 	Empty bool

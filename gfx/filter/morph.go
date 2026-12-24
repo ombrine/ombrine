@@ -118,7 +118,9 @@ const MaxConvolveKernel = 1024
 // length, target) make the primitive a pass-through. Use EdgeDuplicate for
 // the spec default edgeMode.
 func ConvolveMatrix(src *image.RGBA, r image.Rectangle, orderX, orderY int, kernel []float64, divisor, bias float64, targetX, targetY int, edge EdgeMode, preserveAlpha bool) *image.RGBA {
-	if orderX < 1 || orderY < 1 || orderX*orderY > MaxConvolveKernel || len(kernel) != orderX*orderY ||
+	// orders are bounded one by one first: their product must not wrap
+	if orderX < 1 || orderY < 1 || orderX > MaxConvolveKernel || orderY > MaxConvolveKernel ||
+		orderX*orderY > MaxConvolveKernel || len(kernel) != orderX*orderY ||
 		targetX < 0 || targetX >= orderX || targetY < 0 || targetY >= orderY {
 		return Copy(src, r)
 	}
@@ -150,7 +152,7 @@ func ConvolveMatrix(src *image.RGBA, r image.Rectangle, orderX, orderY int, kern
 	// cache source as float (unpremultiplied if preserveAlpha) over the needed area
 	area := image.Rect(r.Min.X-targetX, r.Min.Y-targetY, r.Max.X+orderX-1-targetX, r.Max.Y+orderY-1-targetY)
 	aw, ah := area.Dx(), area.Dy()
-	if !sizeOK(aw*4, ah) {
+	if aw <= 0 || ah <= 0 || int64(aw)*int64(ah) > int64(MaxPixels)/4 { // 4 floats a pixel
 		return dst
 	}
 	fs := make([]float32, aw*ah*4)

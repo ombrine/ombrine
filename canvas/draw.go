@@ -94,13 +94,91 @@ func (c *Context2D) render(tr geom.Matrix, dev geom.Rect, devOK bool, draw func(
 		return // entirely outside the clip, including shadow and filter reach
 	}
 	if len(c.st.filters) > 0 {
-		c.renderFiltered(tr, dev, devOK, draw)
-		c.fixOpaque(geom.Rect{}, false)
+		if c.renderFiltered(tr, dev, devOK, draw) {
+			c.fixOpaque(geom.Rect{}, false)
+		}
 		return
+	}
+	if c.shadowActive() {
+		release, ok := c.reserveTemp(c.shadowTempPixels(dev, devOK))
+		if !ok {
+			return
+		}
+		if release != nil {
+			defer release()
+		}
 	}
 	c.syncGC(c.gc, tr, true)
 	draw(c.gc)
 	c.fixOpaque(dev, devOK)
+}
+
+// rectPixels returns the area of r in pixels, avoiding 32-bit int overflow.
+func rectPixels(r image.Rectangle) int64 {
+	if r.Min.X >= r.Max.X || r.Min.Y >= r.Max.Y {
+		return 0
+	}
+	return (int64(r.Max.X) - int64(r.Min.X)) * (int64(r.Max.Y) - int64(r.Min.Y))
+}
+
+// shadowTempPixels estimates the peak temporary RGBA-equivalent pixels
+// that gfx.Canvas.paintWithShadow and compositeShadow allocate for a draw
+// with conservative device bounds dev.
+func (c *Context2D) shadowTempPixels(dev geom.Rect, devOK bool) int64 {
+	cb := c.gc.ClipBounds()
+	cbox := image.Rect(int(math.Floor(cb.Min.X)), int(math.Floor(cb.Min.Y)),
+		int(math.Ceil(cb.Max.X)), int(math.Ceil(cb.Max.Y))).Intersect(c.img.Rect)
+	if cbox.Empty() {
+		return 0
+	}
+	sigma := math.Min(c.st.shadowBlur, maxShadowBlur) / 2
+	reach := int(math.Ceil(sigma*3)) + 4
+	ox, oy := int(math.Round(clampF(c.st.shadowX))), int(math.Round(clampF(c.st.shadowY)))
+	shadowSrc := cbox.Add(image.Pt(-ox, -oy)).Inset(-reach)
+	bounds := cbox.Union(shadowSrc)
+	if devOK && allFinite(dev.Min.X, dev.Min.Y, dev.Max.X, dev.Max.Y) {
+		bounds = image.Rect(int(math.Floor(clampF(dev.Min.X))), int(math.Floor(clampF(dev.Min.Y))),
+			int(math.Ceil(clampF(dev.Max.X))), int(math.Ceil(clampF(dev.Max.Y)))).Inset(-2)
+	}
+	direct := bounds.Intersect(cbox)
+	shadowArea := bounds.Intersect(shadowSrc)
+	area := bounds.Intersect(cbox.Union(shadowSrc))
+	if area.Empty() {
+		return 0
+	}
+	aPx := rectPixels(area)
+	dPx := rectPixels(direct)
+	sPx := rectPixels(shadowArea)
+	split := aPx > 2*(dPx+sPx)+4096
+	var o image.Rectangle
+	if !shadowArea.Empty() {
+		o = cbox.Sub(image.Pt(ox, oy)).Intersect(shadowArea.Inset(-reach))
+	}
+	bPx := rectPixels(o)
+	var blurPx int64
+	if bPx > 0 {
+		if sigma <= 32 {
+			const bandPixels = 4 << 20
+			pad := int(math.Ceil(sigma*3)) + 1
+			band := int64(o.Dx()) * int64(o.Dy()+2*pad)
+			if band > bandPixels {
+				band = bandPixels
+			}
+			if sigma > 0 {
+				blurPx = (band*5 + 3) / 4 // alpha (1B/px) + BlurAlpha buf+tmp (4B/px)
+			} else {
+				blurPx = (band + 3) / 4 // alpha (1B/px)
+			}
+		} else {
+			f := int64(math.Ceil(sigma / 16))
+			low := ((int64(o.Dx())+f-1)/f + 64) * ((int64(o.Dy())+f-1)/f + 64)
+			blurPx = (low*5 + 3) / 4
+		}
+	}
+	if split {
+		return max(sPx+bPx+blurPx, dPx)
+	}
+	return aPx + bPx + blurPx
 }
 
 // mayTouch reports whether drawing geometry with device bounds dev can

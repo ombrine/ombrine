@@ -494,7 +494,9 @@ func (p *painter) paintBgLayer(b *Box, l css.BackgroundLayer, clipR geom.Rect, c
 	if svgDoc != nil {
 		s := p.deviceScale()
 		img = nil
-		if r := p.t.svgRaster(svgDoc, int(math.Ceil(tw*s-0.01)), int(math.Ceil(th*s-0.01))); r != nil {
+		// device size as a float: the tile may be up to 1e6 CSS px a side
+		// under any transform; svgRaster caps the raster (mask.go)
+		if r := p.t.svgRaster(svgDoc, tw*s-0.01, th*s-0.01); r != nil {
 			img = r
 		}
 	}
@@ -577,10 +579,13 @@ func posOffset(l css.Length, free float64) float64 {
 }
 
 // rasterizeGradient renders a gradient tile into an image (device scale).
+// A tile (up to 1e6 CSS px a side, under any transform) beyond 4 Mpx is
+// rendered scaled down (gfx.FitRaster: sizes in float64, no int product
+// can wrap) and drawn scaled into the tile.
 func (p *painter) rasterizeGradient(g css.Image, w, h float64) image.Image {
 	s := p.deviceScale()
-	iw, ih := int(math.Ceil(w*s)), int(math.Ceil(h*s))
-	if iw <= 0 || ih <= 0 || iw*ih > 4<<20 {
+	iw, ih, ok := gfx.FitRaster(w*s, h*s, gfx.MaxRasterSide, 4<<20)
+	if !ok {
 		return nil
 	}
 	img := image.NewRGBA(image.Rect(0, 0, iw, ih))

@@ -3,6 +3,7 @@ package gfx
 import (
 	"image"
 	"math"
+	"slices"
 
 	"browser/internal/geom"
 )
@@ -262,23 +263,79 @@ func (c *Canvas) recClip() {
 }
 
 func (c *Canvas) clipRect(r geom.Rect) {
-	m := c.st.ctm
-	if m.B == 0 && m.C == 0 {
-		d := m.TransformRect(r)
-		if isInt(d.Min.X) && isInt(d.Min.Y) && isInt(d.Max.X) && isInt(d.Max.Y) {
-			ir := image.Rect(int(math.Round(clampCoord(d.Min.X))), int(math.Round(clampCoord(d.Min.Y))),
-				int(math.Round(clampCoord(d.Max.X))), int(math.Round(clampCoord(d.Max.Y))))
-			c.intersectClipRect(ir)
-			return
-		}
-		if c.clipRectAA(r) {
-			return
-		}
+	if c.clipRectFast(r, nil, NonZero) {
+		return
 	}
 	p := &c.rectPath
 	p.Reset()
 	p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
 	c.clipPath(p, NonZero)
+}
+
+// clipRectFast clips to r without a mask over its area when the transform
+// is axis-aligned: pixel-aligned edges intersect the clip rectangle,
+// others go through clipRectAA. src, when not nil, is the rectangle as a
+// path (ClipPath, filled with rule), rasterized as given. It reports
+// false when the caller must clip to the path.
+func (c *Canvas) clipRectFast(r geom.Rect, src *Path, rule FillRule) bool {
+	m := c.st.ctm
+	if m.B != 0 || m.C != 0 {
+		return false
+	}
+	d := m.TransformRect(r)
+	if isInt(d.Min.X) && isInt(d.Min.Y) && isInt(d.Max.X) && isInt(d.Max.Y) {
+		ir := image.Rect(int(math.Round(clampCoord(d.Min.X))), int(math.Round(clampCoord(d.Min.Y))),
+			int(math.Round(clampCoord(d.Max.X))), int(math.Round(clampCoord(d.Max.Y))))
+		c.intersectClipRect(ir)
+		return true
+	}
+	return c.clipRectAA(r, src, rule)
+}
+
+// maxClipRects bounds the rectangles of a clip path that clipRectAA
+// takes (a repaint's dirty regions, SVG viewports); more go the generic
+// way.
+const maxClipRects = 64
+
+// pathRects reports whether p is made of n (1..maxClipRects) axis-aligned
+// rectangles, each as Path.Rect builds it (four corners in either winding
+// order, optionally back to the first one, then closed; a trailing move is
+// ignored), and returns their bounds.
+func pathRects(p *Path) (bounds geom.Rect, n int) {
+	v, q := p.verbs, p.pts
+	if k := len(v); k > 0 && v[k-1] == VerbMoveTo {
+		v, q = v[:k-1], q[:len(q)-1]
+	}
+	for len(v) > 0 {
+		if n == maxClipRects || len(v) < 5 || len(q) < 4 || v[0] != VerbMoveTo || v[1] != VerbLineTo || v[2] != VerbLineTo || v[3] != VerbLineTo {
+			return geom.Rect{}, 0
+		}
+		nv, nq := 5, 4
+		if v[4] == VerbLineTo && len(v) >= 6 && len(q) >= 5 && q[4] == q[0] {
+			nv, nq = 6, 5
+		}
+		if v[nv-1] != VerbClose {
+			return geom.Rect{}, 0
+		}
+		a, b, c, d := q[0], q[1], q[2], q[3]
+		across := a.Y == b.Y && b.X == c.X && c.Y == d.Y && d.X == a.X
+		down := a.X == b.X && b.Y == c.Y && c.X == d.X && d.Y == a.Y
+		if !across && !down || a.X == c.X || a.Y == c.Y {
+			return geom.Rect{}, 0
+		}
+		r := geom.Rect{Min: geom.Pt(math.Min(a.X, c.X), math.Min(a.Y, c.Y)), Max: geom.Pt(math.Max(a.X, c.X), math.Max(a.Y, c.Y))}
+		if n == 0 {
+			bounds = r
+		} else {
+			bounds = bounds.Union(r)
+		}
+		n++
+		v, q = v[nv:], q[nq:]
+		if len(v) > 0 && v[0] != VerbMoveTo {
+			return geom.Rect{}, 0
+		}
+	}
+	return bounds, n
 }
 
 func isInt(v float64) bool { return math.Abs(v-math.Round(v)) < 1e-6 }
@@ -305,19 +362,22 @@ func (c *Canvas) intersectClipRect(ir image.Rectangle) {
 }
 
 // clipRectAA clips to a rectangle with fractional device edges under an
-// axis-aligned transform without rasterizing it over its whole area.
+// axis-aligned transform without rasterizing it over its whole area; src,
+// when not nil, is the clip as a path of up to maxClipRects such
+// rectangles (pathRects) filled with rule, and r their bounds.
 //
 // The rasterizer's coverage of a row depends only on the edges crossing
-// it; for a rectangle those are its two vertical edges, and the exact
+// it; for rectangles those are their vertical edges, and the exact
 // signed-area accumulation gives every row they fully span the same
 // coverage (their deposits depend on the row's vertical overlap, which is
-// 1, and on the edges' x positions). So the rectangle is rasterized for
-// one row of each kind (partial top row, full rows, partial bottom row),
-// each in a one-row box with the same horizontal extent as the full box
+// 1, and on the edges' x positions). So between two consecutive device y
+// of the horizontal edges, the path is rasterized for one row of each
+// kind (a partial row holding such a y, or the whole rows between), each
+// in a one-row box with the same horizontal extent as the full box
 // (pixel-identical to rasterizing the whole box), and the rows are
 // shared by bands. It reports false when the generic path must be used
 // (a dense mask clip, degenerate transforms).
-func (c *Canvas) clipRectAA(r geom.Rect) bool {
+func (c *Canvas) clipRectAA(r geom.Rect, src *Path, rule FillRule) bool {
 	m := c.st.ctm
 	old := c.st.clip
 	if old != nil && (old.mask != nil || old.lazy != nil) || m.A == 0 || m.D == 0 ||
@@ -325,14 +385,20 @@ func (c *Canvas) clipRectAA(r geom.Rect) bool {
 		return false
 	}
 	k := c.clipKey(clipKindRectAA)
-	k.m, k.r = m, r
-	if res := c.clips.get(k, nil); res != nil {
+	k.m, k.r, k.rule = m, r, rule
+	p := src
+	if p != nil {
+		k.h = hashPath(p) // its corners may differ from r's in the last bit
+	}
+	if res := c.clips.get(k, p); res != nil {
 		c.st.clip = res
 		return true
 	}
-	p := &c.rectPath
-	p.Reset()
-	p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
+	if p == nil {
+		p = &c.rectPath
+		p.Reset()
+		p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
+	}
 	if p.Empty() {
 		return false
 	}
@@ -346,55 +412,51 @@ func (c *Canvas) clipRectAA(r geom.Rect) bool {
 		c.st.clip = emptyClip
 		return true
 	}
-	ylo, yhi := math.Inf(1), math.Inf(-1)
+	// device y of the horizontal edges: the rows between two of them
+	// have the same coverage
+	ys := make([]float64, 0, len(p.pts))
 	for _, q := range p.pts {
-		y := m.Apply(q).Y
-		ylo, yhi = math.Min(ylo, y), math.Max(yhi, y)
+		ys = append(ys, m.Apply(q).Y)
 	}
+	slices.Sort(ys)
+	ys = slices.Compact(ys)
 	w := box.Dx()
 	type band struct {
 		y0, y1 int
 		cov    []uint8 // nil: no coverage
 	}
-	var bands [8]band
-	nbands := 0
+	bands := make([]band, 0, 2*len(ys)+1)
 	var zero []uint8
-	for y := box.Min.Y; y < box.Max.Y && nbands < len(bands); {
+	for y, i := box.Min.Y, 0; y < box.Max.Y; {
 		fy := float64(y)
-		next := y + 1
-		kind := 1 // 0: no coverage, 1: partial row, 2: full rows
-		switch {
-		case fy+1 <= ylo:
-			kind = 0
-			next = int(math.Min(float64(box.Max.Y), math.Floor(ylo)))
-		case fy >= yhi:
-			kind = 0
-			next = box.Max.Y
-		case fy >= ylo && fy+1 <= yhi:
-			kind = 2
-			next = int(math.Min(float64(box.Max.Y), math.Floor(yhi)))
+		for i < len(ys) && ys[i] <= fy {
+			i++
 		}
-		if next <= y {
-			next = y + 1
+		next := box.Max.Y
+		if i < len(ys) {
+			next = max(y+1, int(math.Min(float64(box.Max.Y), math.Floor(ys[i]))))
 		}
 		b := band{y0: y, y1: next}
-		if kind != 0 {
+		if fy+1 > ys[0] && fy < ys[len(ys)-1] {
 			cov := make([]uint8, w)
-			c.ras.rasterizePath(p, m, NonZero, image.Rect(box.Min.X, y, box.Max.X, y+1), func(_, x int, cv []uint8) {
+			hit := false
+			c.ras.rasterizePath(p, m, rule, image.Rect(box.Min.X, y, box.Max.X, y+1), func(_, x int, cv []uint8) {
 				copy(cov[x-box.Min.X:], cv)
+				hit = true
 			})
-			b.cov = cov
+			if hit && slices.ContainsFunc(cov, func(v uint8) bool { return v != 0 }) {
+				b.cov = cov
+			}
 		}
-		bands[nbands] = b
-		nbands++
+		if len(bands) == cap(bands) {
+			return false // cannot happen: at most two bands per edge
+		}
+		bands = append(bands, b)
 		y = next
 	}
-	if c.stopping || nbands == len(bands) {
-		if c.stopping {
-			c.st.clip = emptyClip
-			return true
-		}
-		return false // cannot happen for a rectangle
+	if c.stopping {
+		c.st.clip = emptyClip
+		return true
 	}
 	// intersect with the previous clip's bands
 	type piece struct {
@@ -402,7 +464,7 @@ func (c *Canvas) clipRectAA(r geom.Rect) bool {
 		cov    []uint8
 	}
 	var pieces []piece
-	for _, b := range bands[:nbands] {
+	for _, b := range bands {
 		if !old.masked() || b.cov == nil {
 			pieces = append(pieces, piece{b.y0, b.y1, b.cov})
 			continue
@@ -479,7 +541,7 @@ func (c *Canvas) clipRectAA(r geom.Rect) bool {
 			}
 		}
 	}
-	c.clips.put(k, nil, res)
+	c.clips.put(k, src, res)
 	c.st.clip = res
 	return true
 }
@@ -493,6 +555,14 @@ func (c *Canvas) ClipPath(p *Path, rule FillRule) {
 }
 
 func (c *Canvas) clipPath(p *Path, rule FillRule) {
+	if p != &c.rectPath {
+		// rectangles (SVG viewports, a repaint's dirty regions): no mask
+		// over their area when the transform keeps them axis-aligned
+		if r, n := pathRects(p); n == 1 && c.clipRectFast(r, p, rule) ||
+			n > 1 && c.st.ctm.B == 0 && c.st.ctm.C == 0 && c.clipRectAA(r, p, rule) {
+			return
+		}
+	}
 	k := c.clipKey(clipKindPath)
 	k.m, k.rule = c.st.ctm, rule
 	if !p.Empty() {

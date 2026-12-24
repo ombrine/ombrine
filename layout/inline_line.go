@@ -259,6 +259,9 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 			partNode[k] = len(nodes) - 1
 		default:
 			partNode[k] = stack[len(stack)-1]
+			if it.kind == itText && p.to > p.from {
+				lb.addUsedFonts(&nodes[partNode[k]], it, p.from, p.to)
+			}
 		}
 	}
 	// carried-open boxes for the next line
@@ -510,6 +513,56 @@ func (lb *lineBreaker) setBounds(n *vnode, cs *css.ComputedStyle) {
 	hl := math.Floor(lead / 2)
 	n.top = -(f.ascent + hl)
 	n.bot = f.descent + lead - hl
+}
+
+// addUsedFonts widens the layout bounds of n, the inline box holding
+// para[from:to] of text item it, by the fonts other than the primary one
+// that render those characters (font fallback, later font-family
+// entries), when the item's line-height is normal: each such font
+// counts with its rounded ascent and descent and the half-leading of its
+// own normal line height, as Blink does (NGInlineBoxState::
+// AccumulateUsedFonts). CJK text in a Latin primary font gets the CJK
+// font's taller line box, which centres it like Chromium.
+func (lb *lineBreaker) addUsedFonts(n *vnode, it *inlineItem, from, to int) {
+	f := it.font
+	if f == nil || f.face == nil || it.style == nil || it.style.LineHeight.Kind == css.LineHeightNumber ||
+		it.style.LineHeight.Kind == css.LineHeightLength {
+		return
+	}
+	gs := it.glyphs
+	// clusters are non-decreasing in logical order (sliceGlyphs)
+	a, b := from-it.start, to-it.start
+	lo, hi := 0, len(gs)
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if gs[m].Cluster < a {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	primary := text.BaseFace(f.face)
+	var last text.Face = f.face
+	for i := lo; i < len(gs) && gs[i].Cluster < b; i++ {
+		g := gs[i].Face
+		if g == last || g == nil {
+			continue
+		}
+		last = g
+		bf := text.BaseFace(g)
+		if bf == primary || bf == nil {
+			continue
+		}
+		m := text.MetricsAt(bf, f.size)
+		asc, desc, gap := roundFontMetrics(m.Ascent, m.Descent, m.LineGap)
+		if !finite(asc) || !finite(desc) || !finite(gap) || asc+desc <= 0 {
+			continue
+		}
+		asc, desc, gap = clampf(asc), clampf(desc), clampf(gap)
+		hl := math.Floor(gap / 2)
+		n.top = math.Min(n.top, -(asc + hl))
+		n.bot = math.Max(n.bot, desc+gap-hl)
+	}
 }
 
 // setShift computes the baseline shift of n relative to its parent.

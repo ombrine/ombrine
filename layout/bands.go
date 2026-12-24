@@ -921,8 +921,12 @@ func (t *Tree) bandScanSel(bandHeight float64, bands []int, bandItems [][]BandIt
 	if len(bands) == 0 {
 		return nil
 	}
-	var ih hasher
 	clipMemo := t.clipMemoMap()
+	ents := t.bandMemoFor(bandHeight) // (bandmemo.go; nil: none kept)
+	var tmp bandEnt                   // an item's entry when none is kept
+	// an item's hash in a band mixes the hash of the open groups with the
+	// hash of the item alone (kept in the memo)
+	comb := bandComb
 	// effect stack: hash of the open groups
 	stack := []uint64{0}
 	items := t.dl.items[:k]
@@ -945,64 +949,49 @@ func (t *Tree) bandScanSel(bandHeight float64, bands []int, bandItems [][]BandIt
 			continue
 		case dPush:
 			if spreads(it) {
-				if end, ok := t.bandScanIsolated(items, i, gen, stack[len(stack)-1], bandHeight, minB, maxB, slot, hs, bandItems, clipMemo); ok {
+				if end, ok := t.bandScanIsolated(items, i, gen, stack[len(stack)-1], bandHeight, minB, maxB, slot, hs, bandItems, clipMemo, ents); ok {
 					i = end
 					continue
 				}
 			}
-			ih.reset()
-			ih.wu(stack[len(stack)-1])
-			t.hashItem(&ih, it, gen)
-			stack = append(stack, ih.Sum64())
+			e := &tmp
+			if ents != nil {
+				e = &ents[i]
+			} else {
+				tmp = bandEnt{}
+			}
+			v, _ := t.memoItem(e, it, gen, clipMemo, bandHeight)
+			stack = append(stack, comb(stack[len(stack)-1], v))
+			continue
+		}
+		e := &tmp
+		if ents != nil {
+			e = &ents[i]
+		} else {
+			tmp = bandEnt{}
+		}
+		if e.flags&bmRange == 0 {
+			t.memoRange(e, it, gen, clipMemo, bandHeight)
+		}
+		if e.flags&bmSkip != 0 {
 			continue
 		}
 		lo, hi := minB, maxB
-		ink := everything
-		if it.kind != dCanvas {
-			r := it.rect
-			m := inkMargin(it) + BandMargin
-			wm := it.sp.worldMatrix(gen)
-			r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
-			d := xformRect(wm, r)
-			cb, clipped := clipDocBounds(it.clip, gen, clipMemo)
-			clipped = clipped && finiteRect(d)
-			if clipped {
-				// an item clipped out of a band paints nothing there (a
-				// running animation in a hidden carousel slide must not
-				// invalidate the bands its unclipped box spans)
-				if !rectsIntersect(d, cb) {
-					continue
-				}
-				d = d.Intersect(cb)
-			}
-			if finiteRect(d) {
-				lo = max(lo, int(math.Max(math.Floor(d.Min.Y/bandHeight), -1<<40)))
-				hi = min(hi, int(math.Min(math.Floor(d.Max.Y/bandHeight), 1<<40)))
-			}
-			if lo > hi {
-				continue // (before the ink: most items are in no listed band)
-			}
-			if bandItems != nil {
-				ink = docInk(it, wm)
-				if clipped {
-					if ink = ink.Intersect(cb); ink.Empty() {
-						ink = geom.Rect{Min: ink.Min, Max: ink.Min}
-					}
-				}
-			}
+		if e.flags&bmAll == 0 {
+			lo, hi = max(lo, int(e.lo)), min(hi, int(e.hi))
 		}
 		if lo > hi {
-			continue
+			continue // (before the hash: most items are in no listed band)
 		}
 		var v uint64
+		var ink geom.Rect
 		hashed := false
 		visit := func(b int) {
 			for _, si := range slot[b] {
 				if !hashed {
-					ih.reset()
-					ih.wu(stack[len(stack)-1])
-					t.hashItem(&ih, it, gen)
-					v, hashed = ih.Sum64(), true
+					var iv uint64
+					iv, ink = t.memoItem(e, it, gen, clipMemo, bandHeight)
+					v, hashed = comb(stack[len(stack)-1], iv), true
 				}
 				hs[si].wu(v)
 				if bandItems != nil {
@@ -1034,7 +1023,7 @@ func (t *Tree) bandScanSel(bandHeight float64, bands []int, bandItems [][]BandIt
 // changes the filtered pixels of all of it. It returns the index of the
 // group's dPop; ok false: the group is not isolated (scan its items).
 func (t *Tree) bandScanIsolated(items []ditem, i, gen int, parent uint64, bandHeight float64, minB, maxB int,
-	slot map[int][]int, hs []hasher, bandItems [][]BandItem, clipMemo map[*clipNode]clipBound) (int, bool) {
+	slot map[int][]int, hs []hasher, bandItems [][]BandItem, clipMemo map[*clipNode]clipBound, ents []bandEnt) (int, bool) {
 	info := t.isolated(i, gen)
 	if !info.iso || info.end <= i || info.end >= len(items) {
 		return 0, false
@@ -1058,16 +1047,20 @@ func (t *Tree) bandScanIsolated(items []ditem, i, gen int, parent uint64, bandHe
 	visit := func(b int) {
 		for _, si := range slot[b] {
 			if !hashed {
-				var h, ih hasher
+				var h hasher
 				h.reset()
 				h.wu(parent)
 				for j := i; j <= end; j++ {
 					if items[j].kind == dHit {
 						continue
 					}
-					ih.reset()
-					t.hashItem(&ih, &items[j], gen)
-					h.wu(ih.Sum64())
+					var e bandEnt
+					ep := &e
+					if ents != nil {
+						ep = &ents[j]
+					}
+					v, _ := t.memoItem(ep, &items[j], gen, clipMemo, bandHeight)
+					h.wu(v)
 				}
 				v, hashed = h.Sum64(), true
 			}

@@ -355,9 +355,20 @@ func (p *cellPainter) Stroke(path *gfx.Path, s gfx.StrokeStyle, paint gfx.Paint,
 		return
 	}
 	db := st.CTM.TransformRect(path.Bounds()).Intersect(clipBounds(st))
-	if finiteRect(db) && db.W() < CellW && db.H() < CellH*0.6 && db.W() >= 2 && db.H() >= 2 && squarish(db) && !turned(st.CTM) {
+	if finiteRect(db) && db.W() < CellW && db.H() < CellH*0.6 && db.W() >= 2 && db.H() >= 2 && squarish(db) && !turned(st.CTM) && isCurve(path) {
 		p.bullet(db, '◦', col)
 	}
+}
+
+// isCurve reports whether p contains a curved segment (a circle list
+// marker, not an open polyline such as a checkbox check mark).
+func isCurve(p *gfx.Path) bool {
+	for _, v := range p.Verbs() {
+		if v == gfx.VerbCubicTo || v == gfx.VerbQuadTo {
+			return true
+		}
+	}
+	return false
 }
 
 // squarish reports a rectangle about as wide as tall (a list marker's

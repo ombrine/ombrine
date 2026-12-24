@@ -878,11 +878,12 @@ func (m *gpuMirror) syncBlocks(g *gpuObj, lp *linkedProgram) {
 		var want gpuRange
 		if bp := lp.blockBind[i]; bp < maxUBOBindings {
 			if ib := &st.ubo[bp]; ib.buf != nil {
+				avail := int64(len(ib.buf.data)) - ib.offset
 				size := ib.size
-				if size == 0 {
-					size = int64(len(ib.buf.data)) - ib.offset
+				if size == 0 || size > avail {
+					size = avail
 				}
-				if size > 0 {
+				if ib.offset >= 0 && ib.offset <= math.MaxUint32 && size > 0 && size <= math.MaxUint32 {
 					want = gpuRange{name: m.bufObj(ib.buf).name, off: ib.offset, size: size}
 				}
 			}
@@ -983,7 +984,14 @@ func (m *gpuMirror) syncTFBuffers(t *TransformFeedback, g *gpuObj) {
 		b := &t.buffers[i]
 		var want gpuRange
 		if b.buf != nil {
-			want = gpuRange{name: m.bufObj(b.buf).name, off: b.offset, size: b.size}
+			avail := int64(len(b.buf.data)) - b.offset
+			size := b.size
+			if size > avail && avail > 0 {
+				size = avail
+			}
+			if b.offset >= 0 && b.offset <= math.MaxUint32 && size >= 0 && size <= math.MaxUint32 {
+				want = gpuRange{name: m.bufObj(b.buf).name, off: b.offset, size: size}
+			}
 		}
 		if g.tf.bufs[i] == want {
 			continue
@@ -1127,6 +1135,7 @@ func (m *gpuMirror) tfOp(op proto.Op) {
 	if !m.begin() {
 		return
 	}
+	m.bindTF(m.tfObj(m.c.st.tf))
 	if op == proto.OpResumeTransformFeedback {
 		if p := m.c.st.program; p != nil && p.linked != nil {
 			if g := m.progFor(p.linked, p.tfMode); g != nil {
@@ -1189,41 +1198,50 @@ func (m *gpuMirror) fenceWaiting(s *Sync) bool {
 
 // pollResults asks the helper for the results of pending queries and
 // fences (never blocking on the GPU) and keeps unresolved ones pending
-// for the next task boundary.
+// for the next task boundary. Queries and fences are batched so each
+// Sync requests at most proto.MaxResults result words.
 func (m *gpuMirror) pollResults() {
 	c := m.c
-	nq, ns := 0, 0
+	var liveQ []*Query
 	for _, q := range m.pendingQ {
 		if g := q.object.gpu; g != nil && g.m == m && !q.deleted {
-			m.op(proto.OpQueryResult, g.name)
-			nq++
+			liveQ = append(liveQ, q)
 		}
 	}
+	var liveS []*Sync
 	for _, s := range m.pendingS {
 		if g := s.object.gpu; g != nil && g.m == m && !s.deleted {
-			m.op(proto.OpFenceStatus, g.name)
-			ns++
+			liveS = append(liveS, s)
 		}
 	}
 	var res []uint32
-	if nq+ns > 0 {
+	qi, si := 0, 0
+	for qi < len(liveQ) || si < len(liveS) {
+		words := 0
+		for qi < len(liveQ) && words+2 <= proto.MaxResults {
+			m.op(proto.OpQueryResult, liveQ[qi].object.gpu.name)
+			qi++
+			words += 2
+		}
+		for si < len(liveS) && words+1 <= proto.MaxResults {
+			m.op(proto.OpFenceStatus, liveS[si].object.gpu.name)
+			si++
+			words++
+		}
 		r, ok := m.sync()
 		if !ok {
 			return
 		}
-		if len(r.Results) != 2*nq+ns {
+		if len(r.Results) != words {
 			m.fail("bad result count from the GPU process")
 			return
 		}
-		res = r.Results
+		res = append(res, r.Results...)
 	}
 	var readyQ []*Query
 	var readyS []*Sync
 	keepQ := m.pendingQ[:0]
-	for _, q := range m.pendingQ {
-		if g := q.object.gpu; g == nil || g.m != m || q.deleted {
-			continue
-		}
+	for _, q := range liveQ {
 		avail, val := res[0], res[1]
 		res = res[2:]
 		if avail != 0 {
@@ -1239,10 +1257,7 @@ func (m *gpuMirror) pollResults() {
 	clear(m.pendingQ[len(keepQ):])
 	m.pendingQ = keepQ
 	keepS := m.pendingS[:0]
-	for _, s := range m.pendingS {
-		if g := s.object.gpu; g == nil || g.m != m || s.deleted {
-			continue
-		}
+	for _, s := range liveS {
 		sig := res[0]
 		res = res[1:]
 		if sig != 0 {

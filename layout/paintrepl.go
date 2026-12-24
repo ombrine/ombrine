@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"browser/css"
+	"browser/dom"
 	"browser/gfx"
 	"browser/gfx/text"
 	"browser/internal/geom"
@@ -49,6 +50,20 @@ func imgRect(img image.Image) geom.Rect {
 	return geom.Rect{Min: geom.Pt(float64(b.Min.X), float64(b.Min.Y)), Max: geom.Pt(float64(b.Max.X), float64(b.Max.Y))}
 }
 
+// replSVGRaster renders SVG image document doc for destination rectangle
+// dst (user space) at the device scale. CSS sizes and transforms can ask
+// for any size: the raster is scaled down to gfx.MaxRasterSide per side and
+// maxMaskPixels in area (gfx.FitRaster, as Chromium caps raster sizes) and
+// drawn scaled into dst; the area is never computed in a type that wraps.
+func (p *painter) replSVGRaster(doc *dom.Document, dst geom.Rect) *image.RGBA {
+	s := p.deviceScale()
+	w, h, ok := gfx.FitRaster(dst.W()*s, dst.H()*s, gfx.MaxRasterSide, maxMaskPixels)
+	if !ok {
+		return nil
+	}
+	return RenderSVGDocument(doc, w, h, p.t.res)
+}
+
 // paintReplaced paints the content of a replaced box.
 func (p *painter) paintReplaced(b *Box) {
 	r := b.repl
@@ -72,12 +87,8 @@ func (p *painter) paintReplaced(b *Box) {
 		if r.svgDoc != nil && RenderSVGDocument != nil {
 			p.clipContent(g)
 			dst := objectRect(cs, content, r.natW, r.natH)
-			s := p.deviceScale()
-			w, h := int(math.Ceil(dst.W()*s)), int(math.Ceil(dst.H()*s))
-			if w > 0 && h > 0 && w*h <= 16<<20 {
-				if img := RenderSVGDocument(r.svgDoc, w, h, p.t.res); img != nil {
-					p.c.DrawImage(img, imgRect(img), dst, true)
-				}
+			if img := p.replSVGRaster(r.svgDoc, dst); img != nil {
+				p.c.DrawImage(img, imgRect(img), dst, true)
 			}
 			return
 		}
@@ -100,6 +111,31 @@ func (p *painter) paintReplaced(b *Box) {
 		// either the element is transparent, plus captions and controls
 		p.clipContent(g)
 		mp, hasMedia := p.t.res.(MediaProvider)
+		if hasMedia && b.Node != nil && p.c.VectorSink() == nil && r.vidW > 0 && r.vidH > 0 {
+			if hl, ok := p.t.res.(MediaHardwareLayerer); ok && hl.MediaHardwareLayer(b.Node) {
+				// Punch a transparent hole matching the snapped device rect
+				// of the hardware video SurfaceView behind GoView; overlays
+				// (controls, captions, later DOM items) paint over this hole.
+				m := p.c.Transform()
+				dst := objectRect(cs, content, r.vidW, r.vidH)
+				if axisAligned(m) {
+					sr := snapDeviceRect(m.TransformRect(dst))
+					if !sr.Empty() {
+						p.c.Save()
+						p.c.SetTransform(geom.Identity)
+						p.c.ClearRect(geom.Rect{
+							Min: geom.Pt(float64(sr.Min.X), float64(sr.Min.Y)),
+							Max: geom.Pt(float64(sr.Max.X), float64(sr.Max.Y)),
+						})
+						p.c.Restore()
+					}
+				} else {
+					p.c.ClearRect(dst)
+				}
+				mp.PaintMediaOverlay(p.c, b.Node, content)
+				return
+			}
+		}
 		var frame image.Image
 		painted := false
 		if hasMedia && b.Node != nil {
@@ -123,12 +159,8 @@ func (p *painter) paintReplaced(b *Box) {
 		} else if r.img != nil {
 			p.c.DrawImage(r.img, imgRect(r.img), dst, smooth)
 		} else if r.svgDoc != nil && RenderSVGDocument != nil {
-			s := p.deviceScale()
-			w, h := int(math.Ceil(dst.W()*s)), int(math.Ceil(dst.H()*s))
-			if w > 0 && h > 0 && w*h <= 16<<20 {
-				if img := RenderSVGDocument(r.svgDoc, w, h, p.t.res); img != nil {
-					p.c.DrawImage(img, imgRect(img), dst, true)
-				}
+			if img := p.replSVGRaster(r.svgDoc, dst); img != nil {
+				p.c.DrawImage(img, imgRect(img), dst, true)
 			}
 		}
 		if hasMedia && b.Node != nil && mp.PaintMediaOverlay(p.c, b.Node, content) {

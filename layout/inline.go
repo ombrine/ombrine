@@ -26,24 +26,26 @@ const (
 )
 
 // inlineItem is one piece of an inline formatting context's content.
+// (The small fields are grouped to pack the struct: an inline formatting
+// context keeps its items, TestInlineSizes.)
 type inlineItem struct {
 	kind       itemKind
+	level      uint8
+	ws         css.WhiteSpaceCollapse
+	nowrap     bool
+	shaped     bool
+	symbol     markerSym
 	box        *Box
 	style      *css.ComputedStyle
 	start, end int // byte range in ifcData.para
 	font       *fontInfo
 	glyphs     text.Glyphs
 	cum        []float64 // cum[i] = advance of para[start:start+i]
-	level      uint8
-	ws         css.WhiteSpaceCollapse
-	nowrap     bool
 	decos      []decoration
-	edge       float64 // open: start edge (margin+border+padding); close: end edge
-	w          float64 // atomic: margin-box width
-	ascent     float64 // atomic: distance from margin-box top to baseline
-	shaped     bool
-	lang       string // content language (inherited lang attribute)
-	symbol     markerSym
+	edge       float64   // open: start edge (margin+border+padding); close: end edge
+	w          float64   // atomic: margin-box width
+	ascent     float64   // atomic: distance from margin-box top to baseline
+	lang       string    // content language (inherited lang attribute)
 	slice      sliceHint // sliceGlyphs scan position (inline_line.go)
 }
 
@@ -70,6 +72,12 @@ type ifcData struct {
 
 func (l *lctx) collectInline(root *Box) *ifcData {
 	d := &ifcData{rtl: root.Style.Direction == css.DirectionRtl}
+	// The items are collected in a buffer of the layout pass and kept
+	// in an array of their exact number (keepItems): grown by append,
+	// a third of the items' arrays was spare capacity.
+	buf := l.itemBuf
+	l.itemBuf = nil
+	d.items = buf[:0]
 	var sb strings.Builder
 	prevSpace := true
 	base := l.inheritedDecos(root)
@@ -142,6 +150,7 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 		}
 	}
 	walk(root, base, rootLang, 0)
+	collected := d.items
 	d.para = sb.String()
 	opts := text.LineBreakOptions{}
 	switch root.Style.WordBreak {
@@ -172,7 +181,40 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 	if d.hasBidi {
 		l.splitBidi(d, root)
 	}
+	l.keepItems(d, buf, collected)
 	return d
+}
+
+// maxItemBuf bounds the item buffer a layout pass keeps for
+// collectInline (items; the items of larger inline formatting contexts
+// are collected in an array of their own).
+const maxItemBuf = 256
+
+// keepItems gives d's items an array of their exact number when they
+// are in the collection buffer or their array has much spare capacity,
+// and hands the buffer back to the layout pass: collected (the array
+// collectInline appended to) or, when that grew past maxItemBuf, buf
+// (the buffer it started with). No items: nil, which marks an inline
+// formatting context to collect (layoutInlineContent).
+func (l *lctx) keepItems(d *ifcData, buf, collected []inlineItem) {
+	keep := cap(collected) <= maxItemBuf
+	items := d.items
+	switch n := len(items); {
+	case n == 0:
+		d.items = nil
+	case keep && len(collected) > 0 && &items[0] == &collected[0], cap(items)-n > n/8:
+		d.items = make([]inlineItem, n)
+		copy(d.items, items)
+	}
+	if !keep {
+		// (append left the first items in buf when it moved to a
+		// larger array)
+		collected = buf[:cap(buf)]
+	}
+	if cap(collected) > 0 {
+		clear(collected) // the items hold boxes and styles
+		l.itemBuf = collected[:0]
+	}
 }
 
 // tailorBreaks applies Blink's (and WebKit's) ASCII line break table
@@ -930,7 +972,7 @@ func (l *lctx) splitBidi(d *ifcData, root *Box) {
 		}
 		return baseLevel
 	}
-	var out []inlineItem
+	out := make([]inlineItem, 0, len(d.items))
 	for _, it := range d.items {
 		if it.kind != itText {
 			if it.end > it.start {

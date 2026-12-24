@@ -98,7 +98,11 @@ func RenderDocument(doc *dom.Document, w, h int, res resource.Provider) *image.R
 // RenderDocumentWith is RenderDocument with options.
 func RenderDocumentWith(doc *dom.Document, w, h int, res resource.Provider, opt RenderOptions) *image.RGBA {
 	if doc == nil {
-		return image.NewRGBA(image.Rect(0, 0, max(w, 0), max(h, 0)))
+		pw, ph, ok := gfx.FitRaster(float64(w), float64(h), gfx.MaxRasterSide, gfx.MaxRasterPixels)
+		if !ok {
+			pw, ph = 0, 0
+		}
+		return image.NewRGBA(image.Rect(0, 0, pw, ph))
 	}
 	root := doc.DocumentElement()
 	rs := style.NewResolver(doc)
@@ -107,25 +111,25 @@ func RenderDocumentWith(doc *dom.Document, w, h int, res resource.Provider, opt 
 	if !(scale > 0) || !finite(scale) {
 		scale = 1
 	}
-	pw := int(math.Ceil(fw * scale))
-	ph := int(math.Ceil(fh * scale))
-	const maxSide = 1 << 14
-	if pw > maxSide {
-		pw = maxSide
+	// The raster is capped per side and in area (gfx.FitRaster): a larger
+	// request renders the whole picture scaled down, aspect ratio kept.
+	// The area is checked in float64 before any int conversion, so a page
+	// asking for billions of pixels can neither wrap a product nor reach a
+	// 16384×16384 (1 GiB) allocation.
+	dw, dh := fw*scale, fh*scale
+	pw, ph, ok := gfx.FitRaster(dw, dh, gfx.MaxRasterSide, gfx.MaxRasterPixels)
+	if !ok {
+		// an empty or non-finite side: an empty image, nothing to draw
+		return image.NewRGBA(image.Rect(0, 0, emptyRasterSide(dw), emptyRasterSide(dh)))
 	}
-	if ph > maxSide {
-		ph = maxSide
-	}
-	if pw < 0 {
-		pw = 0
-	}
-	if ph < 0 {
-		ph = 0
+	if float64(pw) < math.Ceil(dw) || float64(ph) < math.Ceil(dh) {
+		k := math.Min(float64(pw)/dw, float64(ph)/dh)
+		scale *= k
+		// the side that rounding did not limit shrinks to the picture
+		pw = min(pw, max(1, int(math.Ceil(dw*k-1e-6))))
+		ph = min(ph, max(1, int(math.Ceil(dh*k-1e-6))))
 	}
 	img := image.NewRGBA(image.Rect(0, 0, pw, ph))
-	if pw == 0 || ph == 0 {
-		return img
-	}
 	c := gfx.NewCanvas(img)
 	if opt.Background.A > 0 {
 		c.FillRect(geom.RectXYWH(0, 0, float64(pw), float64(ph)), solid(opt.Background, 1))
@@ -160,6 +164,16 @@ func RenderDocumentWith(doc *dom.Document, w, h int, res resource.Provider, opt 
 	}
 	rd.renderRoot(c, root, base, vp)
 	return img
+}
+
+// emptyRasterSide is the size of one side of the empty image returned for
+// a request with an empty or non-finite side: the other side's requested
+// size (capped), 0 if it is not positive and finite.
+func emptyRasterSide(d float64) int {
+	if !(d > 0) || !finite(d) {
+		return 0
+	}
+	return int(math.Min(math.Ceil(d), gfx.MaxRasterSide))
 }
 
 // imageScale returns the scale from an SVG image's layout size to its

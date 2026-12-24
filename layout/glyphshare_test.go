@@ -228,3 +228,59 @@ p::first-line{letter-spacing:3px}</style>
 		t.Fatal(d)
 	}
 }
+
+// TestInlineItemsExact: the items of an inline formatting context are
+// kept in an array of their number (collectInline gathers them in a
+// buffer of the layout pass), each context has its own, and the buffer
+// leaves nothing of one context in another.
+func TestInlineItemsExact(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString(`<!doctype html><style>body{font:14px sans-serif;width:300px}</style>`)
+	for i := 0; i < 40; i++ {
+		sb.WriteString(`<p>`)
+		for j := 0; j <= i%7; j++ {
+			sb.WriteString(`word <b>bold <i>both</i></b> <span>שלום</span> `)
+		}
+		sb.WriteString(`</p>`)
+	}
+	// more items than the buffer holds, then small ones again
+	sb.WriteString(`<p id="big">` + strings.Repeat(`<i>x</i> `, 2*maxItemBuf) + `</p><p>after <b>the</b> big one</p><p>and another</p>`)
+	doc, r := incrDoc(sb.String())
+	tr := Layout(doc, r, resource.Null{}, Viewport{W: 800, H: 600, DPR: 1})
+	seen := map[*inlineItem]*Box{}
+	n := 0
+	walkBoxes(tr.Root, func(b *Box) bool {
+		d := b.ifc
+		if d == nil || len(d.items) == 0 {
+			return true
+		}
+		n++
+		if c, l := cap(d.items), len(d.items); c-l > l/8 {
+			t.Errorf("an inline formatting context keeps %d items in an array of %d", l, c)
+		}
+		if o := seen[&d.items[0]]; o != nil {
+			t.Errorf("two inline formatting contexts share an array of items")
+		}
+		seen[&d.items[0]] = b
+		for i := range d.items {
+			it := &d.items[i]
+			in := false
+			for p := it.box; p != nil; p = p.Parent {
+				if p == b {
+					in = true
+					break
+				}
+			}
+			if !in {
+				t.Fatalf("item %d of an inline formatting context is of a box outside it", i)
+			}
+		}
+		return true
+	})
+	if n < 43 {
+		t.Fatalf("%d inline formatting contexts", n)
+	}
+	if big := tr.boxOf[doc.GetElementByID("big")]; big.ifc == nil || len(big.ifc.items) < 2*maxItemBuf {
+		t.Errorf("#big: items missing")
+	}
+}

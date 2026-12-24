@@ -42,6 +42,16 @@ type MediaFrameScaler interface {
 	MediaFrameScaled(n *dom.Node, w, h int) image.Image
 }
 
+// MediaHardwareLayerer is optionally implemented by a MediaProvider
+// whose <video> elements can render on a dedicated hardware Surface
+// behind the page (Android). When MediaHardwareLayer(n) returns true,
+// paintReplaced punches a transparent hole (RGBA(0,0,0,0)) instead of
+// drawing a software frame, while still painting controls and captions
+// on top.
+type MediaHardwareLayerer interface {
+	MediaHardwareLayer(n *dom.Node) bool
+}
+
 // paintVideoFrame paints the current frame of n into dst (user space,
 // smooth scaling). When the provider scales frames and the transform
 // only scales and translates, the frame is requested at dst's device

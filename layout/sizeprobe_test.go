@@ -1,9 +1,26 @@
 package layout
 
 import (
+	"math"
 	"testing"
 	"unsafe"
 )
+
+// The inline formatting contexts of a page keep an item per text run and
+// inline box edge, and its lines a fragment per word: keep both structs
+// from growing unnoticed (group small fields rather than raising the
+// bounds).
+func TestInlineSizes(t *testing.T) {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		t.Skip("64-bit layout")
+	}
+	if s := unsafe.Sizeof(inlineItem{}); s > 192 {
+		t.Errorf("inlineItem is %d bytes, want <= 192", s)
+	}
+	if s := unsafe.Sizeof(frag{}); s > 176 {
+		t.Errorf("frag is %d bytes, want <= 176 (a size class)", s)
+	}
+}
 
 // Boxes are the bulk of what a relayout allocates (the builder makes one
 // per element and text node it does not reuse), and of what the layout
@@ -23,6 +40,42 @@ func TestBoxSize(t *testing.T) {
 	// boxRare is allocated for one box in ten to twenty
 	if s := unsafe.Sizeof(boxRare{}); s > 240 {
 		t.Fatalf("boxRare is %d bytes, want <= 240", s)
+	}
+}
+
+// The data of a box kept in boxRare reads as zero while the struct is
+// not allocated, a zero value does not allocate it, and what is set
+// reads back bit for bit (a negative zero too).
+func TestBoxRareData(t *testing.T) {
+	b := &Box{}
+	b.setGutters(0, 0)
+	b.setScrollPos(0, 0)
+	b.setScrollSize(0, 0)
+	b.setMarker(nil)
+	b.setMC(nil)
+	b.setAnc(nil)
+	b.setDomOff(0)
+	b.setFLStyle(nil)
+	b.setEscMark(0)
+	if b.rare != nil {
+		t.Fatal("zero rare data was allocated")
+	}
+	if b.sbW() != 0 || b.sbH() != 0 || b.scrollX() != 0 || b.scrollY() != 0 || b.scrollW() != 0 || b.scrollH() != 0 ||
+		b.marker() != nil || b.mc() != nil || b.grid() != nil || b.anc() != nil || b.domOff() != 0 || b.flStyle() != nil || b.escMark() != 0 {
+		t.Fatal("rare data of a new box is not zero")
+	}
+	b.setScrollPos(math.Copysign(0, -1), 0)
+	if b.rare == nil || !math.Signbit(b.scrollX()) || math.Signbit(b.scrollY()) {
+		t.Fatal("a negative zero scroll offset was not kept")
+	}
+	b.setGutters(15, 0)
+	b.setScrollSize(300, 200)
+	b.setDomOff(7)
+	if b.sbW() != 15 || b.sbH() != 0 || b.scrollW() != 300 || b.scrollH() != 200 || b.domOff() != 7 {
+		t.Fatal("rare data read back")
+	}
+	if g := b.gridOrNew(); g == nil || b.grid() != g {
+		t.Fatal("gridOrNew")
 	}
 }
 

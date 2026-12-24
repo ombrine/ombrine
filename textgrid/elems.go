@@ -322,6 +322,7 @@ func (r *renderer) elems() {
 			}
 			e.Target = n.GetAttr("target")
 			e.Download = n.HasAttribute("download")
+			e.Current = strings.EqualFold(strings.TrimSpace(n.GetAttr("aria-current")), "page")
 		default:
 			x.control(&e, cs, !overlay)
 		}
@@ -1219,9 +1220,11 @@ func (x *elemCtx) control(e *Elem, cs *css.ComputedStyle, draw bool) {
 		if e.Kind == ElemRadio {
 			open, close = '(', ')'
 		}
-		for c := inner.C0; c < inner.C1; c++ {
-			r.put(c, row, ' ', attr)
-			r.g.Cells[row*r.g.Cols+c].BG = 0
+		for rr := b.R0; rr < b.R1; rr++ {
+			for c := inner.C0; c < inner.C1; c++ {
+				r.put(c, rr, ' ', attr)
+				r.g.Cells[rr*r.g.Cols+c].BG = 0
+			}
 		}
 		r.put(inner.C0+(inner.C1-inner.C0-1)/2, row, mark, attr|Bold)
 		if !brackets && b.C1-b.C0 < 3 {
@@ -1247,6 +1250,11 @@ func (x *elemCtx) control(e *Elem, cs *css.ComputedStyle, draw bool) {
 			e.Value = clipText(so.OptionText(), 200)
 		}
 		e.Field = inner
+		if e.Multiple && b.R1-b.R0 > 1 {
+			// A multi-row listbox keeps its box border rather than
+			// bracketing its middle option.
+			brackets = false
+		}
 		if !e.Multiple && b.R1-b.R0 <= 2 && draw {
 			c := inner.C0
 			for _, ch := range e.Value {

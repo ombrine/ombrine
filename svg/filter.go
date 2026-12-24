@@ -903,7 +903,10 @@ func (fc *fctx) primitive(c *dom.Node, pcs *css.ComputedStyle, sub image.Rectang
 		ox, oy := 3, 3
 		if s, ok := fc.r.getAttr(c, "order"); ok {
 			a, b, ok := parseNumberOptionalNumber(s)
-			if !ok || a != math.Trunc(a) || b != math.Trunc(b) || a < 1 || b < 1 {
+			// each order is bounded before int conversion and the product:
+			// order="4611686018427387904 4" wrapped ox*oy to 0
+			if !ok || a != math.Trunc(a) || b != math.Trunc(b) || a < 1 || b < 1 ||
+				a > filter.MaxConvolveKernel || b > filter.MaxConvolveKernel {
 				return out(image.NewRGBA(sub))
 			}
 			ox, oy = int(a), int(b)

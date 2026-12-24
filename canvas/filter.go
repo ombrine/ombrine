@@ -55,9 +55,65 @@ func filterMargin(fs []css.FilterFunc) int {
 	return m
 }
 
+// filterTempPixels estimates the peak temporary RGBA-equivalent pixels
+// needed by renderFiltered for area and fs (the drawn layer plus the
+// largest primitive's output and working buffers).
+func filterTempPixels(area image.Rectangle, fs []css.FilterFunc) int64 {
+	areaPx := rectPixels(area)
+	peak := areaPx
+	for _, f := range fs {
+		var need int64
+		switch f.Kind {
+		case css.FilterURL:
+			need = areaPx
+		case css.FilterBlur:
+			sd := math.Min(f.Amount, maxFilterSigma)
+			need = 2 * areaPx // input + output
+			if sd > 0 && sd < 32 {
+				my := int64(filter.BlurMargin(sd))
+				w := int64(area.Dx())
+				ph := int64(area.Dy()) + 2*my
+				if w*4*ph <= int64(filter.MaxPixels) {
+					// gaussianBlur allocates two uint16 buffers of (w*4)*ph
+					need += 4 * w * ph
+				}
+			} else if sd >= 32 {
+				// blurDown reduces by a power of two >= 2 per axis
+				fac := 2
+				for sd/float64(2*fac) >= 8 && fac < 64 {
+					fac *= 2
+				}
+				dw := (int64(area.Dx()) + int64(fac) - 1) / int64(fac)
+				dh := (int64(area.Dy()) + int64(fac) - 1) / int64(fac)
+				smallPx := dw * dh
+				my := int64(filter.BlurMargin(sd / float64(fac)))
+				need = max(2*areaPx+smallPx, areaPx+2*smallPx+4*dw*(dh+2*my))
+			}
+		case css.FilterDropShadow:
+			sd := math.Min(f.Shadow.Blur/2, maxFilterSigma)
+			m := int64(filter.BlurMargin(sd))
+			aw := int64(area.Dx()) + 2*m
+			ah := int64(area.Dy()) + 2*m
+			need = 2 * areaPx // input + output
+			if aw > 0 && ah > 0 && aw*ah <= int64(filter.MaxPixels) {
+				// alpha mask (1B/px) + BlurAlpha buf+tmp (4B/px)
+				need += (aw*ah*5 + 3) / 4
+			}
+		default:
+			// ColorMatrix: input + output
+			need = 2 * areaPx
+		}
+		if need > peak {
+			peak = need
+		}
+	}
+	return peak
+}
+
 // renderFiltered draws into an offscreen layer, applies the filter chain,
 // then composites the result with shadow, alpha, operator and clip.
-func (c *Context2D) renderFiltered(tr geom.Matrix, dev geom.Rect, devOK bool, draw func(g *gfx.Canvas)) {
+// Reports whether anything was composited onto the canvas.
+func (c *Context2D) renderFiltered(tr geom.Matrix, dev geom.Rect, devOK bool, draw func(g *gfx.Canvas)) bool {
 	m := filterMargin(c.st.filters)
 	cb := c.gc.ClipBounds()
 	clip := image.Rect(int(math.Floor(cb.Min.X)), int(math.Floor(cb.Min.Y)), int(math.Ceil(cb.Max.X)), int(math.Ceil(cb.Max.Y)))
@@ -71,11 +127,32 @@ func (c *Context2D) renderFiltered(tr geom.Matrix, dev geom.Rect, devOK bool, dr
 		if c.st.op.Unbounded() {
 			area = image.Rect(clip.Min.X, clip.Min.Y, clip.Min.X+1, clip.Min.Y+1)
 		} else {
-			return
+			return false
 		}
 	}
-	if int64(area.Dx())*int64(area.Dy()) > int64(filter.MaxPixels) {
+	if rectPixels(area) > int64(filter.MaxPixels) {
 		area = area.Intersect(clip)
+	}
+	areaPx := rectPixels(area)
+	if areaPx <= 0 || areaPx > int64(filter.MaxPixels) {
+		return false
+	}
+	need := filterTempPixels(area, c.st.filters)
+	if c.shadowActive() {
+		imgRect := geom.Rect{
+			Min: geom.Point{X: float64(area.Min.X), Y: float64(area.Min.Y)},
+			Max: geom.Point{X: float64(area.Max.X), Y: float64(area.Max.Y)},
+		}
+		if sn := c.shadowTempPixels(imgRect, true); areaPx+sn > need {
+			need = areaPx + sn
+		}
+	}
+	release, ok := c.reserveTemp(need)
+	if !ok {
+		return false
+	}
+	if release != nil {
+		defer release()
 	}
 	layer := image.NewRGBA(area)
 	lg := gfx.NewCanvas(layer)
@@ -83,16 +160,17 @@ func (c *Context2D) renderFiltered(tr geom.Matrix, dev geom.Rect, devOK bool, dr
 	c.syncGC(lg, tr, false)
 	draw(lg)
 	if lg.Interrupted() {
-		return
+		return false
 	}
 	img := applyFilters(layer, c.st.filters, c.interrupted)
 	if img == nil || img.Rect.Empty() {
-		return
+		return false
 	}
 	c.syncGC(c.gc, geom.Identity, true)
 	r := geom.Rect{Min: geom.Point{X: float64(img.Rect.Min.X), Y: float64(img.Rect.Min.Y)},
 		Max: geom.Point{X: float64(img.Rect.Max.X), Y: float64(img.Rect.Max.Y)}}
 	c.gc.DrawImageFilter(img, r, r, gfx.FilterNearest)
+	return true
 }
 
 // stop is polled between filter primitives; when it reports true the chain

@@ -69,6 +69,8 @@ func FuzzFilters(f *testing.F) {
 func FuzzContent(f *testing.F) {
 	f.Add([]byte("q 1 0 0 1 0 0 cm BT /F1 12 Tf (Hi) Tj [(a) 10 (b)] TJ ET Q BI /W 2 /H 2 /CS /G /BPC 8 ID \x00\x01\x02\x03 EI 0 0 m 1 1 l S"))
 	f.Add([]byte("BI /W 4 /H 4 /F /AHx ID 00ff00ff> EI << /A [1 2 (x)] >> BDC EMC"))
+	// an inline image size that wrapped in int (TestInlineImageSizeOverflow)
+	f.Add([]byte("BI /W 1 /H 65536 /BPC 1125899906842609 /CS /G ID x EI Q"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cp := NewContentParser(data)
 		for k := 0; k < 100000; k++ {

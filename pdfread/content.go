@@ -1,6 +1,9 @@
 package pdfread
 
-import "bytes"
+import (
+	"bytes"
+	"math"
+)
 
 // Operand is one operand of a content-stream operator. Numbers are kept
 // unboxed (IsNum, Num); everything else is in Obj.
@@ -142,7 +145,7 @@ func (c *ContentParser) inlineImage() *Stream {
 	end := -1
 	// unfiltered images have a computable size
 	if dict["Filter"] == nil {
-		if n := inlineImageSize(dict); n > 0 && start+n <= len(d) {
+		if n := inlineImageSize(dict); n > 0 && start <= len(d) && n <= len(d)-start {
 			q := start + n
 			for q < len(d) && isWhite(d[q]) && q < start+n+8 {
 				q++
@@ -230,7 +233,10 @@ func expandInlineValue(v Object) Object {
 }
 
 // inlineImageSize computes the byte size of unfiltered inline image
-// data, or -1 when unknown (named color spaces).
+// data, or -1 when unknown (named color spaces) or invalid (a bit depth
+// other than 1, 2, 4, 8 or 16). The size is computed in int64 (up to
+// 2^35 bytes for 65536×65536 CMYK at 16 bits) and refused above
+// math.MaxInt32, so it cannot wrap, even with a 32-bit int.
 func inlineImageSize(d Dict) int {
 	w, _ := Int(d["Width"])
 	h, _ := Int(d["Height"])
@@ -241,8 +247,11 @@ func inlineImageSize(d Dict) int {
 	comps := 1
 	if im, _ := d["ImageMask"].(bool); !im {
 		bpc, _ = Int(d["BitsPerComponent"])
-		if bpc <= 0 {
+		switch {
+		case bpc <= 0:
 			bpc = 8
+		case bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16:
+			return -1 // not a PDF bit depth: the data is found by its EI
 		}
 		switch cs := d["ColorSpace"].(type) {
 		case Name:
@@ -266,5 +275,9 @@ func inlineImageSize(d Dict) int {
 			return -1
 		}
 	}
-	return (w*comps*bpc + 7) / 8 * h
+	n := (int64(w)*int64(comps)*int64(bpc) + 7) / 8 * int64(h)
+	if n <= 0 || n > math.MaxInt32 {
+		return -1
+	}
+	return int(n)
 }
