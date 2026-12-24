@@ -1,5 +1,6 @@
 // Code generated from the Unicode Character Database (version 15.0, via
 // Perl's unicore tables). DO NOT EDIT.
+// Unicode data: Unicode-3.0 licence; see THIRD_PARTY_NOTICES.md.
 //
 // These cover properties that Go's unicode package does not expose.
 

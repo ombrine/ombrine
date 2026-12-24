@@ -103,6 +103,7 @@ func (o *Object) ArrayBufferBytes() ([]byte, bool) {
 	if ab == nil || ab.detached {
 		return nil, false
 	}
+	ab.sync()
 	return ab.data[:len(ab.data):len(ab.data)], true
 }
 
@@ -135,6 +136,7 @@ func (o *Object) BufferSourceBytes() ([]byte, bool) {
 		if dv == nil || dv.ab == nil || dv.ab.detached {
 			return nil, false
 		}
+		dv.ab.sync()
 		n := dv.fixedLen
 		if dv.tracking {
 			n = len(dv.ab.data) - dv.offset
@@ -153,7 +155,7 @@ func (o *Object) BufferSourceBytes() ([]byte, bool) {
 // on it become length 0; script sees buffer.detached === true.
 func (o *Object) DetachArrayBuffer() ([]byte, bool) {
 	ab := abOf(o)
-	if ab == nil || ab.detached || ab.shared {
+	if ab == nil || ab.detached || ab.shared || ab.hostOwned {
 		return nil, false
 	}
 	data := ab.data

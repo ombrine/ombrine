@@ -19,8 +19,8 @@ import (
 // PrecompiledScript is a classic script compiled by PrecompileScript.
 type PrecompiledScript struct {
 	name, src string
-	code      *FuncCode
-	err       error // *syntax.Error for early errors
+	body      *funcBody // shared by the runs (see shareCode)
+	err       error     // *syntax.Error for early errors
 }
 
 // PrecompileOptions configures PrecompileScript.
@@ -41,7 +41,7 @@ func PrecompileScript(name, src string, opts PrecompileOptions) (p *PrecompiledS
 		// runs on a worker goroutine, where a panic would take the
 		// process down: an internal error fails this script only
 		if r := recover(); r != nil {
-			p.code, p.err = nil, fmt.Errorf("js: internal error compiling %s: %v", name, r)
+			p.body, p.err = nil, fmt.Errorf("js: internal error compiling %s: %v", name, r)
 		}
 	}()
 	source := syntax.NewSource(name, src)
@@ -51,24 +51,27 @@ func PrecompileScript(name, src string, opts PrecompileOptions) (p *PrecompiledS
 	if opts.CodeCachePartition != "" && len(src) >= codeCacheMin {
 		key = ccKey{part: opts.CodeCachePartition, hash: hashSource(src), n: len(src)}
 		cache = true
-		if code := codeCacheGet(key, src, source); code != nil {
-			p.code = code
+		if body, text := codeCacheLookup(key, src); body != nil {
+			p.body, p.src = body, text
 			return p
 		}
 	}
 	prog, err := syntax.ParseScript(source, syntax.ParseOptions{})
+	var code *FuncCode
 	if err == nil {
-		p.code, err = compileProgram(prog, nil)
+		code, err = compileProgram(prog, nil)
 	}
 	if err != nil {
-		p.code, p.err = nil, err
+		p.err = err
 		return p
 	}
-	// every run clones p.code, and the clones share its lazy stubs
-	markShared(p.code, &lazyShare{})
+	// every run gets its own instance of the code, and the instances
+	// share its body and its lazy stubs. code itself never runs.
+	shareCode(code, &lazyShare{}, true)
 	if cache {
-		codeCachePut(key, src, p.code) // shares them with the cache entry instead
+		codeCacheStore(key, src, code, true) // shares them with the cache entry instead
 	}
+	p.body = code.funcBody
 	return p
 }
 
@@ -110,10 +113,10 @@ func (rt *Runtime) adoptPrecompiled(p *PrecompiledScript) (*FuncCode, error) {
 		return nil, rt.convertCompileError(p.err)
 	}
 	// compiled code (bytecode, constants, line tables) is charged as
-	// compileScript charges it. Every run gets its own copy: p stays
+	// compileScript charges it. Every run gets its own instance: p stays
 	// pristine, so it can be run again, in any runtime.
 	rt.alloc(len(p.src)*8 + 512)
 	source := syntax.NewSource(p.name, p.src)
 	source.Interrupt = rt.compilePoll // (lazy compilations of its functions)
-	return cloneCode(p.code, source, &codeUnit{}), nil
+	return newInstance(p.body, source, &codeUnit{}), nil
 }

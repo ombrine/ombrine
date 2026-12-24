@@ -1,4 +1,5 @@
 // Code copied from browser/gfx/text/segment/tables.go (Unicode 15.1); DO NOT EDIT.
+// Unicode data: Unicode-3.0 licence; see THIRD_PARTY_NOTICES.md.
 
 package segment
 

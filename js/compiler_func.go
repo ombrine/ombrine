@@ -38,22 +38,23 @@ func (fc *compiler) functionBody(f *syntax.Function, fs *funcScope, name string)
 	fc.allocScope(top)
 	if fs.isModule {
 		// the module environment is created when the module is linked
-		code.moduleDesc = top.desc
+		code.rare().moduleDesc = top.desc
 	} else if top.hasEnv {
 		fc.emit(opPushScope, fc.descIndex(top))
 	}
 	if fs.mappedArgs {
-		code.argMap = make([]int32, len(f.Params))
-		for i := range code.argMap {
-			code.argMap[i] = -1
+		argMap := make([]int32, len(f.Params))
+		for i := range argMap {
+			argMap[i] = -1
 		}
 		for i, p := range f.Params {
 			if id, ok := p.(*syntax.Identifier); ok {
-				if b := top.names[id.Name]; b != nil && b.kind == bParam && b.loc == locEnv && b.paramIdx == i {
-					code.argMap[i] = int32(b.index)
+				if b := top.lookup(id.Name); b != nil && b.kind == bParam && b.loc == locEnv && int(b.paramIdx) == i {
+					argMap[i] = int32(b.index)
 				}
 			}
 		}
+		code.rare().argMap = argMap
 	}
 	// top-level lexical bindings kept in registers start in the TDZ
 	for _, b := range top.order {
@@ -70,14 +71,18 @@ func (fc *compiler) functionBody(f *syntax.Function, fs *funcScope, name string)
 		code.paramsEnd = int32(len(fc.code))
 		if !f.SimpleParams {
 			// names a direct eval in parameter expressions may not redeclare
+			var paramNames []string
 			if f.Kind != syntax.FuncArrow {
-				code.paramNames = append(code.paramNames, "arguments")
+				paramNames = append(paramNames, "arguments")
 			}
 			for _, p := range f.Params {
-				syntax.BoundNames(p, func(id *syntax.Identifier) { code.paramNames = append(code.paramNames, id.Name) })
+				syntax.BoundNames(p, func(id *syntax.Identifier) { paramNames = append(paramNames, id.Name) })
 			}
 			if f.Rest != nil {
-				syntax.BoundNames(f.Rest, func(id *syntax.Identifier) { code.paramNames = append(code.paramNames, id.Name) })
+				syntax.BoundNames(f.Rest, func(id *syntax.Identifier) { paramNames = append(paramNames, id.Name) })
+			}
+			if paramNames != nil {
+				code.rare().paramNames = paramNames
 			}
 		}
 		if f.Generator {
@@ -88,8 +93,9 @@ func (fc *compiler) functionBody(f *syntax.Function, fs *funcScope, name string)
 			for _, hf := range top.funcDecls {
 				fcode := fc.compileFunction(hf, hf.Name.Name)
 				fc.fc.funcs = append(fc.fc.funcs, fcode)
-				b := top.names[hf.Name.Name]
-				code.moduleFuncs = append(code.moduleFuncs, moduleFunc{fn: int32(len(fc.fc.funcs) - 1), slot: int32(b.index)})
+				b := top.lookup(hf.Name.Name)
+				r := code.rare()
+				r.moduleFuncs = append(r.moduleFuncs, moduleFunc{fn: int32(len(fc.fc.funcs) - 1), slot: int32(b.index)})
 			}
 		} else {
 			fc.instantiateFunctions(top)
@@ -115,11 +121,11 @@ func (c *compiler) params(f *syntax.Function) {
 	if f.SimpleParams {
 		for i, p := range f.Params {
 			id := p.(*syntax.Identifier)
-			b := top.names[id.Name]
+			b := top.lookup(id.Name)
 			if b == nil || b.kind != bParam {
 				continue
 			}
-			if b.loc == locEnv && b.paramIdx == i {
+			if b.loc == locEnv && int(b.paramIdx) == i {
 				c.emit(opGetArg, int32(i))
 				c.storeBinding(b, true)
 			}
@@ -130,7 +136,7 @@ func (c *compiler) params(f *syntax.Function) {
 	for i, p := range f.Params {
 		c.paramTDZ = map[*binding]bool{}
 		mark := func(id *syntax.Identifier) {
-			if b := top.names[id.Name]; b != nil && b.kind == bParam {
+			if b := top.lookup(id.Name); b != nil && b.kind == bParam {
 				c.paramTDZ[b] = true
 			}
 		}
@@ -142,7 +148,7 @@ func (c *compiler) params(f *syntax.Function) {
 		}
 		switch t := p.(type) {
 		case *syntax.Identifier:
-			b := top.names[t.Name]
+			b := top.lookup(t.Name)
 			if b.loc == locArg && b.index == i {
 				continue
 			}
@@ -160,10 +166,10 @@ func (c *compiler) params(f *syntax.Function) {
 			c.bind(l)
 			// names bound by this parameter's pattern are initialized
 			// progressively while it is destructured
-			syntax.BoundNames(t.Target, func(id *syntax.Identifier) { delete(c.paramTDZ, top.names[id.Name]) })
+			syntax.BoundNames(t.Target, func(id *syntax.Identifier) { delete(c.paramTDZ, top.lookup(id.Name)) })
 			c.destructure(t.Target, "param")
 		default:
-			syntax.BoundNames(p, func(id *syntax.Identifier) { delete(c.paramTDZ, top.names[id.Name]) })
+			syntax.BoundNames(p, func(id *syntax.Identifier) { delete(c.paramTDZ, top.lookup(id.Name)) })
 			c.emit(opGetArg, int32(i))
 			c.destructure(p, "param")
 		}
@@ -475,7 +481,7 @@ func (c *compiler) classExpr(cl *syntax.Class, name string) {
 	c.emit(opPop) // proto
 	// inner class name binding
 	if cl.Name != nil {
-		if b := cs.names[cl.Name.Name]; b != nil {
+		if b := cs.lookup(cl.Name.Name); b != nil {
 			c.emit(opDup)
 			c.storeBinding(b, true)
 		}
@@ -493,8 +499,9 @@ func (c *compiler) classExpr(cl *syntax.Class, name string) {
 
 // defaultCtor synthesizes an implicit class constructor.
 func (c *compiler) defaultCtor(cl *syntax.Class, name string) *FuncCode {
-	fc := &FuncCode{name: name, strict: true, isClassCtor: true, isMethod: true, source: c.an.src,
-		kind: syntax.FuncClassConstructor, isDefaultCtor: true, simpleParams: true}
+	fc := newFuncCode(c.an.src, nil)
+	fc.name, fc.strict, fc.isClassCtor, fc.isMethod = name, true, true, true
+	fc.kind, fc.isDefaultCtor, fc.simpleParams = syntax.FuncClassConstructor, true, true
 	if cl.Super != nil {
 		fc.isDerived = true
 		fc.kind = syntax.FuncDerivedConstructor
@@ -505,6 +512,7 @@ func (c *compiler) defaultCtor(cl *syntax.Class, name string) *FuncCode {
 		fc.maxStack = 2
 	}
 	fc.lines = []pcPos{{0, int32(cl.Start)}}
+	fc.seal()
 	return fc
 }
 

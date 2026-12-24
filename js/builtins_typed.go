@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"math"
 	"math/big"
+
+	"browser/internal/sharedmem"
 )
 
 // ---------------------------------------------------------------------------
@@ -60,6 +62,14 @@ type arrayBuffer struct {
 	maxLen    int
 	resizable bool
 	shared    bool
+	hostOwned bool // NewHostArrayBuffer: not detachable by script, not charged (wasm_support.go)
+	// hostResize, for a resizable host-owned buffer, performs resize(n)
+	// (the host then updates data with SetHostArrayBufferData)
+	hostResize func(n int) error
+	// sm backs a SharedArrayBuffer (atomics.go); smOwner: this Runtime
+	// created it and accounts for its bytes
+	sm      *sharedmem.Buffer
+	smOwner bool
 }
 
 type typedArray struct {
@@ -87,6 +97,7 @@ func (ta *typedArray) outOfBounds() bool {
 	if ta.ab.detached {
 		return true
 	}
+	ta.ab.sync()
 	bl := len(ta.ab.data)
 	if ta.offset > bl {
 		return true
@@ -203,6 +214,7 @@ func (dv *dataView) outOfBounds() bool {
 	if dv.ab.detached {
 		return true
 	}
+	dv.ab.sync()
 	bl := len(dv.ab.data)
 	if dv.offset > bl {
 		return true
@@ -544,6 +556,9 @@ func (rt *Runtime) abCreate(proto *Object, byteLen int64, maxLen int64, resizabl
 		// an absurd maximum (over 1 TiB) is rejected up front, as browsers do
 		return nil, rt.rangeError("Invalid array buffer max length")
 	}
+	if shared {
+		return rt.sabCreate(proto, byteLen, maxLen, resizable)
+	}
 	data, err := rt.abAllocBytes(byteLen)
 	if err != nil {
 		return nil, err
@@ -756,6 +771,7 @@ func (rt *Runtime) taConstruct(kind taKind, args []Value, nt *Object) (Value, er
 		if ab.detached {
 			return Undefined, rt.typeError("Cannot perform Construct on a detached ArrayBuffer")
 		}
+		ab.sync()
 		bufLen := int64(len(ab.data))
 		ta := &typedArray{kind: kind, buf: src, ab: ab}
 		if lenArg.kind == KindUndefined && ab.resizable {
@@ -1046,6 +1062,7 @@ func (rt *Runtime) abSlice(this Value, args []Value, shared bool) (Value, error)
 	if ab.detached {
 		return Undefined, rt.typeError("Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer")
 	}
+	ab.sync()
 	n := len(ab.data)
 	first, err := rt.taRelArg(args, 0, n, 0)
 	if err != nil {
@@ -1081,15 +1098,17 @@ func (rt *Runtime) abSlice(this Value, args []Value, shared bool) (Value, error)
 	if nab.detached {
 		return Undefined, rt.typeError("Species constructor returned a detached ArrayBuffer")
 	}
-	if nv.obj() == o {
+	if nv.obj() == o || nab.sm != nil && nab.sm == ab.sm {
 		return Undefined, rt.typeError("ArrayBuffer subclass returned this from species constructor")
 	}
+	nab.sync()
 	if len(nab.data) < newLen {
 		return Undefined, rt.typeError("Species constructor returned a too small ArrayBuffer")
 	}
 	if ab.detached {
 		return Undefined, rt.typeError("Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer")
 	}
+	ab.sync()
 	cur := len(ab.data)
 	if first < cur {
 		end := first + newLen
@@ -1193,6 +1212,9 @@ func (rt *Runtime) initArrayBuffer() {
 			if ab.detached {
 				return Undefined, rt.typeError("Cannot perform ArrayBuffer.prototype.%s on a detached ArrayBuffer", name)
 			}
+			if ab.hostOwned { // [[ArrayBufferDetachKey]] set (wasm_support.go)
+				return Undefined, rt.typeError("Cannot perform ArrayBuffer.prototype.%s on a non-detachable ArrayBuffer", name)
+			}
 			resizable := preserve && ab.resizable
 			maxLen := int64(0)
 			if resizable {
@@ -1231,6 +1253,9 @@ func (rt *Runtime) initArrayBuffer() {
 }
 
 func (rt *Runtime) abResize(ab *arrayBuffer, n int) error {
+	if ab.hostResize != nil {
+		return ab.hostResize(n)
+	}
 	old := len(ab.data)
 	if n <= cap(ab.data) {
 		ab.data = ab.data[:n]
@@ -1259,6 +1284,7 @@ func (rt *Runtime) initSharedArrayBuffer() {
 		if err != nil {
 			return Undefined, err
 		}
+		ab.sync()
 		return Int(len(ab.data)), nil
 	})
 	rt.defineGetter(proto, "growable", func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
@@ -1290,10 +1316,10 @@ func (rt *Runtime) initSharedArrayBuffer() {
 		if err != nil {
 			return Undefined, err
 		}
-		if n > int64(ab.maxLen) || int(n) < len(ab.data) {
+		if n > int64(ab.maxLen) {
 			return Undefined, rt.rangeError("SharedArrayBuffer.prototype.grow: Invalid length parameter")
 		}
-		return Undefined, rt.abResize(ab, int(n))
+		return Undefined, rt.sabGrow(ab, int(n))
 	})
 	rt.defineMethod(proto, "slice", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		return rt.abSlice(this, args, true)
@@ -2260,6 +2286,7 @@ func (rt *Runtime) initDataView() {
 		if ab.detached {
 			return Undefined, rt.typeError("Cannot perform DataView constructor on a detached ArrayBuffer")
 		}
+		ab.sync()
 		bufLen := int64(len(ab.data))
 		if off > bufLen {
 			return Undefined, rt.rangeError("Start offset %d is outside the bounds of the buffer", off)
@@ -2287,6 +2314,7 @@ func (rt *Runtime) initDataView() {
 		if ab.detached {
 			return Undefined, rt.typeError("Cannot perform DataView constructor on a detached ArrayBuffer")
 		}
+		ab.sync()
 		bufLen = int64(len(ab.data))
 		if off > bufLen {
 			return Undefined, rt.rangeError("Start offset %d is outside the bounds of the buffer", off)

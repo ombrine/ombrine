@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"reflect"
 	"runtime"
+	"runtime/metrics"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -38,10 +39,15 @@ import (
 //     made while it runs stay pending for the next walk (objects linked
 //     into parts already walked are missed by this one), which comes
 //     after another trigger's worth of charges. Slices take at most a
-//     third of the thread. While a walk is pending the Runtime may run up
-//     to limit/4 past its limit (by its charges, or by the process heap
-//     if that is smaller); past that, or for a large reservation (a
-//     native about to allocate), the walk finishes at once. The walk reads the VM's own
+//     third of the thread. Past limit/4 over the limit (by the smallest
+//     upper bound: last measurement, last walk plus charges since, process
+//     heap), or when the process heap grows by limit/4 during the walk,
+//     slices come faster (a walk known to be short then finishes at
+//     once); past twice the limit, or for a reservation of at least
+//     limit/16 (a native about to allocate) that does not fit under the
+//     bound, the walk finishes at once. A Runtime whose last walk took
+//     under walkShort walks in one go if its usage bound is under
+//     walkSmall, else for up to walkShort before slicing. The walk reads the VM's own
 //     structures, so it stays on the Runtime's goroutine, between
 //     instructions.
 //   - A watcher request starts a walk only when this Runtime has charged
@@ -73,8 +79,11 @@ type memStats struct {
 
 	pw      *memWalker    // incremental walk in progress (nil: none)
 	pwBase  int64         // alloc when it started
+	pwHeap  int64         // process heap when it started
 	pwCPU   time.Duration // spent in its slices so far
 	pwNext  time.Time     // no slice before this (duty cycle), unless urgent
+	walked  int64         // result of the last complete walk
+	folded  int64         // charges folded into live without a walk since
 	pending atomic.Bool   // pw != nil (read by the watcher)
 
 	usage     atomic.Int64 // last measured usage (read by the watchers)
@@ -110,6 +119,7 @@ func (rt *Runtime) MeasureMemory() int64 {
 	rt.dropWalk()
 	n, _ := rt.measure()
 	rt.mem.live = n
+	rt.mem.walked, rt.mem.folded = n, 0
 	rt.mem.alloc = 0
 	rt.setTrigger(n)
 	return n
@@ -216,9 +226,11 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	// ~1 ms per MB of JS heap, and the watcher's heap figure includes
 	// garbage, so on big pages it used to fire after ordinary GC swings).
 	// The usage figure becomes an upper bound (last measurement plus what
-	// was charged since, at most the heap).
-	if h := heapObjectBytes(); h+extra <= rt.memLimit {
-		rt.dropWalk()
+	// was charged since, at most the heap). A walk already under way goes
+	// on (the heap of a big page swings around the limit: dropping it
+	// there would restart it from scratch again and again).
+	h := heapObjectBytes()
+	if h+extra <= rt.memLimit && m.pw == nil {
 		u := m.live + m.alloc + m.inflight
 		if u > h {
 			u = h
@@ -227,34 +239,61 @@ func (rt *Runtime) memCheck(extra int64) bool {
 		if m.live < 0 {
 			m.live = 0
 		}
+		m.folded += m.alloc
 		m.alloc = 0
 		m.usage.Store(u)
 		m.walkHeap.Store(h)
 		rt.setTrigger(u)
 		return true
 	}
-	// incremental walk (see the package comment): a slice now, the rest
-	// on later charges and watcher ticks, unless the charges already
-	// overshoot the limit by a quarter or a reservation needs an answer
+	// Incremental walk (see the package comment): a slice now, the rest
+	// on later charges and watcher ticks. Three upper bounds of the usage:
+	// the figure above, the last walk plus every charge since, and the
+	// process heap (on a busy page most of what is charged is garbage, and
+	// the heap is shared with everything else: take the smallest).
 	limit := rt.memLimit
-	bound := m.live + m.alloc + m.inflight
-	if h := heapObjectBytes(); h < bound {
-		bound = h // (most of what is charged on a busy page is garbage)
-	}
-	urgent := extra > 0 || bound > limit+limit/4
+	bound := min(m.live+m.alloc, m.walked+m.folded+m.alloc, h) + m.inflight
+	// The rest of the walk runs at once far past the limit, or for a
+	// large reservation that does not fit under the bound (a native about
+	// to allocate it needs an answer). Past limit/4 over, or when the
+	// process heap grows by limit/4 while the walk is under way (memory
+	// the charges undercount, or garbage: the heap of a big page swings
+	// by hundreds of MB between collections), slices get longer and come
+	// without the duty cycle gap, four times as often: a script
+	// allocating fast finishes the walk within a few MB of charges, while
+	// a page made of short tasks still pays only a slice per task. If
+	// the last walk took under walkShort, the walk is finished at once
+	// then.
+	grew := m.pw != nil && h-m.pwHeap > limit/4
+	urgent := bound > 2*limit || (extra >= limit/16 && bound+extra > limit) ||
+		(grew && m.lastDur < walkShort)
+	hurry := bound > limit+limit/4 || grew
 	start := time.Now()
-	if m.pw != nil && !urgent && start.Before(m.pwNext) {
+	if m.pw != nil && !urgent && !hurry && start.Before(m.pwNext) {
 		m.trigger = m.alloc + walkSliceCharge
 		return true
 	}
 	if m.pw == nil {
 		m.pw = newMemWalker(rt)
 		m.pwBase = m.alloc
+		m.pwHeap = h
 		m.pwCPU = 0
 		m.pending.Store(true)
 	}
 	var deadline time.Time
-	if !urgent {
+	switch {
+	case urgent:
+	case m.lastDur < walkShort && bound < walkSmall:
+		// small enough to walk in one go (~1.5 ms per MB), as when every
+		// check was a full walk: an entry that allocates past its limit
+		// in a short burst is still stopped within it
+	case m.lastDur < walkShort && m.pwCPU < walkShort:
+		// a small Runtime: finish the walk now (as when every check was
+		// a full walk), within walkShort
+		deadline = start.Add(walkShort - m.pwCPU)
+	case hurry:
+		deadline = start.Add(4 * walkSlice)
+	default:
 		deadline = start.Add(walkSlice)
 	}
 	m.walking = true
@@ -262,7 +301,11 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	m.walking = false
 	m.pwCPU += time.Since(start)
 	if !done {
-		m.trigger = m.alloc + walkSliceCharge
+		if hurry {
+			m.trigger = m.alloc + walkSliceCharge/4
+		} else {
+			m.trigger = m.alloc + walkSliceCharge
+		}
 		m.pwNext = time.Now().Add(2 * walkSlice) // at most a third of the thread
 		return true
 	}
@@ -282,6 +325,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	// on a busy page; what is still live is seen by the next walk, due
 	// after a trigger's worth of charges counted from the walk's start).
 	m.live = n
+	m.walked, m.folded = n, 0
 	m.alloc = max(m.alloc-m.pwBase, 0)
 	u := n + m.inflight
 	m.usage.Store(u)
@@ -295,6 +339,8 @@ func (rt *Runtime) memCheck(extra int64) bool {
 const (
 	walkSlice       = 3 * time.Millisecond
 	walkSliceCharge = 1 << 20
+	walkShort       = 100 * time.Millisecond
+	walkSmall       = 64 << 20 // usage bound under which a walk is done in one go
 )
 
 // dropWalk abandons the incremental walk in progress, if any.
@@ -313,6 +359,7 @@ func (rt *Runtime) dropWalk() {
 func (rt *Runtime) rearmAfterAbort() {
 	m := &rt.mem
 	m.live += m.alloc
+	m.folded += m.alloc
 	m.alloc = 0
 	rt.setTrigger(m.live + m.inflight)
 }
@@ -337,6 +384,7 @@ func (rt *Runtime) setTrigger(u int64) {
 // resetMemAccounting is called when the limit changes.
 func (rt *Runtime) resetMemAccounting() {
 	rt.dropWalk()
+	rt.mem.folded += rt.mem.alloc
 	rt.mem.alloc = 0
 	rt.setTrigger(rt.mem.live)
 }
@@ -437,12 +485,17 @@ var (
 	// host bookkeeping mutated off the script goroutine (the memory
 	// watcher's tick reassigns memWatch.t under memWatch.mu from the timer
 	// goroutine): never reflect into it, it is not JS-reachable memory
-	typMemWatch = reflect.TypeOf((*memWatch)(nil))
-	typTimer    = reflect.TypeOf((*time.Timer)(nil))
+	typMemWatch  = reflect.TypeOf((*memWatch)(nil))
+	typTimer     = reflect.TypeOf((*time.Timer)(nil))
+	typMemWalker = reflect.TypeOf((*memWalker)(nil))
 	// Runtime fields written by other goroutines (Interrupt, the time
 	// limit timer, the memory watcher) under interruptMu: skipped by the
 	// walk (reading them would race; none holds JS-reachable memory)
-	runtimeSkipField = runtimeFieldSet("interruptReason", "memWatch", "timer")
+	// (atom: the agent and waitAsync waiters, shared with other agents)
+	runtimeSkipField = runtimeFieldSet("interruptReason", "memWatch", "timer", "atom")
+	// buffers reached by reflection (a DataView's) go through any(): a
+	// SharedArrayBuffer's store is shared state, accounted by its creator
+	typArrayBuffer = reflect.TypeOf((*arrayBuffer)(nil))
 
 	// types the walk descends into, by package
 	memWalkPkgs = map[string]bool{"browser/js": true, "browser/js/regexp": true, "browser/js/syntax": true}
@@ -534,6 +587,11 @@ func (w *memWalker) val(v Value) {
 			w.obj(r.get)
 			w.obj(r.set)
 		}
+	case LazyProperty:
+		// a lazy property's placeholder: the host's record is not walked
+		w.total += lazySlotBytes
+	case *lazyProto:
+		// a function's prototype not created yet: one shared placeholder
 	default:
 		w.any(r)
 	}
@@ -585,7 +643,9 @@ func (w *memWalker) any(x any) {
 	case *arrayBuffer:
 		if w.mark(unsafe.Pointer(r)) {
 			w.total += int64(unsafe.Sizeof(arrayBuffer{}))
-			if cap(r.data) > 0 {
+			if r.sm != nil {
+				w.walkShared(r) // charged once, by its creator (atomics.go)
+			} else if cap(r.data) > 0 && !r.hostOwned { // host memory is the host's to account
 				w.region(unsafe.Pointer(unsafe.SliceData(r.data)), int64(cap(r.data)))
 			}
 		}
@@ -707,6 +767,11 @@ func (w *memWalker) rv(v reflect.Value) {
 			}
 		case typMemWatch, typTimer:
 			return // concurrently mutated host state (see typMemWatch)
+		case typArrayBuffer:
+			w.any((*arrayBuffer)(p))
+			return
+		case typMemWalker:
+			return // the pending incremental walk: bookkeeping, not JS memory
 		}
 		if !w.mark(p) {
 			return
@@ -941,8 +1006,8 @@ func (w *memWalker) walkShape(s *Shape) {
 			w.sym(k.sym)
 		}
 	}
-	if l := s.lin; l != nil && l.index != nil && (s.dict || l.n == len(s.props)) {
-		w.total += mapBytes(int64(len(l.index)), sizeKey+8)
+	if l := s.lin; l != nil && l.tab != nil && (s.dict || int(l.n) == len(s.props)) {
+		w.total += int64(unsafe.Sizeof(shapeLineage{})) + int64(cap(l.tab))*4
 	}
 	if s.trans1 != nil {
 		w.shape(s.trans1)
@@ -1048,6 +1113,11 @@ var (
 
 func init() { processLimit.Store(DefaultProcessMemoryLimit) }
 
+// SetBackground marks the Runtime as running for a page the user does not
+// look at (a background tab): when the process-wide ceiling is crossed,
+// the largest background Runtime is terminated before any other.
+func (rt *Runtime) SetBackground(on bool) { rt.background.Store(on) }
+
 // SetProcessMemoryLimit sets the process-wide safety net (0 disables).
 // When the live Go heap of the whole process exceeds it, the running
 // Runtime with the largest measured memory usage is terminated. Per-Runtime
@@ -1067,27 +1137,64 @@ func unregisterActive(rt *Runtime) {
 	activeMu.Unlock()
 }
 
-// ceilingCheck enforces the process-wide ceiling (from a watcher).
+// ceilingGCInterval is the least time between two collections the
+// ceiling forces. A full collection of a heap of several GB takes about
+// a second of every core: forced every 200 ms (as it once was), the
+// collector never stopped once the heap passed the ceiling.
+const ceilingGCInterval = 5 * time.Second
+
+// Readings and actions of ceilingCheck (replaced by tests).
+var (
+	ceilingReadHeap = heapObjectBytes // heap objects, garbage included
+	ceilingReadLive = liveHeapBytes   // live heap marked by the last completed cycle
+	ceilingReadGCs  = gcCycles        // completed collections
+	ceilingGC       = runtime.GC
+	ceilingNow      = time.Now
+)
+
+// lastCeilingKill is the collection count at the last interrupt: one
+// Runtime per completed collection, so that the memory the previous
+// victim frees is measured before another one is chosen.
+var lastCeilingKill atomic.Uint64
+
+func gcCycles() uint64 {
+	s := []metrics.Sample{{Name: "/gc/cycles/total:gc-cycles"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() == metrics.KindUint64 {
+		return s[0].Value.Uint64()
+	}
+	return 0
+}
+
+// ceilingCheck enforces the process-wide ceiling (from a watcher). The
+// heap objects include garbage: a Runtime is interrupted only when the
+// live heap of a completed collection is over the ceiling. A collection
+// is forced to refresh that figure at most every ceilingGCInterval.
 func ceilingCheck() {
 	limit := processLimit.Load()
-	if limit <= 0 || heapObjectBytes() <= limit {
+	if limit <= 0 || ceilingReadHeap() <= limit {
 		return
 	}
-	now := time.Now().UnixNano()
+	now := ceilingNow().UnixNano()
 	last := lastCeilingGC.Load()
-	if now-last < int64(200*time.Millisecond) || !lastCeilingGC.CompareAndSwap(last, now) {
-		return
+	if now-last >= int64(ceilingGCInterval) && lastCeilingGC.CompareAndSwap(last, now) {
+		ceilingGC()
 	}
-	runtime.GC()
-	if liveHeapBytes() <= limit {
-		return
+	if ceilingReadLive() <= limit {
+		return // garbage only: the collector reclaims it
+	}
+	gcs := ceilingReadGCs()
+	if k := lastCeilingKill.Load(); gcs <= k || !lastCeilingKill.CompareAndSwap(k, gcs) {
+		return // the last victim's memory is not measured yet
 	}
 	activeMu.Lock()
 	var victim *Runtime
 	var best int64 = -1
+	bg := false // a background Runtime (SetBackground) is chosen first
 	for rt := range activeRTs {
-		if u := rt.mem.usage.Load(); u > best {
-			best, victim = u, rt
+		b := rt.background.Load()
+		if u := rt.mem.usage.Load(); (b && !bg) || (b == bg && u > best) {
+			best, victim, bg = u, rt, b
 		}
 		// refresh the figures of the others for the next round
 		rt.interruptFlag.CompareAndSwap(0, flagMemCheck)

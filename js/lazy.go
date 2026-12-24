@@ -17,12 +17,13 @@ import (
 // when it is loaded and the analysis knows which outer bindings inner
 // functions capture. Code generation, which is about half of the load
 // cost of a large bundle, is deferred for nested functions: compileFunction
-// emits a stub FuncCode carrying the function's static shape (name,
-// length, kind: what closure creation needs) and a lazyFunc. The first
-// call (setupFrame) re-parses the function's text from the retained
-// source, analyzes it inside the retained scope chain of its enclosing
-// code (scope objects whose bindings already have their final locations)
-// and compiles it into the stub in place.
+// emits a stub: a FuncCode without body or state, whose lazyFunc carries
+// the function's static shape (name, length, kind: what closure creation
+// needs) and what compiling it later takes. The first call (setupFrame)
+// re-parses the function's text from the retained source, analyzes it
+// inside the retained scope chain of its enclosing code (scope objects
+// whose bindings already have their final locations), compiles it and
+// gives the stub the resulting body and state, in place.
 //
 // The retained scopes are pruned of syntax tree references after each
 // compilation (pruneLazy), so the tree of a script is garbage once it
@@ -30,25 +31,49 @@ import (
 // first analysis saw the same references (lazyVerify checks this, and
 // that the lazily generated code is identical to eager code).
 
-// lazyFunc is what a stub keeps to compile its function later.
+// lazyFunc is what a stub keeps to compile its function later. Stubs are
+// most of the functions of a page (the typical function is never called),
+// so it is kept small: see TestLazyStubSize.
 type lazyFunc struct {
-	spec    syntax.LazySpec
 	outer   *scope     // scope enclosing the function
 	outerFs *funcScope // enclosing function
+	// static is the stub's funcShape (not the first field: the memory
+	// walker tells objects apart by address)
+	static funcShape
+	// the function's syntax.LazySpec, less what static holds (see spec)
+	paramsPos              int
+	ctx                    syntax.ParseCtx
+	isExpr, isDecl, noName bool
 	// skip: the nested functions that will be stubs again, with what the
 	// analysis of this function needs to know about them; the re-parse
 	// skips their text, so a function is parsed again only once.
-	skip map[int]*syntax.SkipFunc
+	skip *skipList
 	ref  *FuncCode // lazyVerify: the eagerly compiled code
 	// shared: the stub belongs to code that several runtimes run clones
 	// of (code in the code cache, or a PrecompiledScript): the lazyFunc,
 	// and the retained scopes it points to, are shared by every clone.
-	// The first runtime that compiles the function publishes a pristine
-	// copy of the result in compiled; the others clone it instead of
+	// The first runtime that compiles the function publishes the body
+	// in compiled; the others make their own state for it instead of
 	// compiling again (like V8, whose code cache holds the functions
 	// compiled while the script ran).
 	shared   atomic.Pointer[lazyShare]
-	compiled atomic.Pointer[FuncCode]
+	compiled atomic.Pointer[funcBody]
+}
+
+// spec returns the LazySpec of the stub's function.
+func (lz *lazyFunc) spec() syntax.LazySpec {
+	st := &lz.static
+	return syntax.LazySpec{Start: st.srcStart, ParamsPos: lz.paramsPos, End: st.srcEnd, Kind: st.kind, Async: st.isAsync,
+		Generator: st.isGen, IsExpr: lz.isExpr, IsDecl: lz.isDecl, NoName: lz.noName, Ctx: lz.ctx}
+}
+
+// setSpec records sp; the stub's shape is set already.
+func (lz *lazyFunc) setSpec(sp syntax.LazySpec) {
+	lz.paramsPos, lz.ctx = sp.ParamsPos, sp.Ctx
+	lz.isExpr, lz.isDecl, lz.noName = sp.IsExpr, sp.IsDecl, sp.NoName
+	if lazyVerify && lz.spec() != sp {
+		panic(fmt.Sprintf("lazy stub of %q: shape and spec disagree", lz.static.name))
+	}
 }
 
 // lazyShare is what the shared stubs of one compilation (one script and
@@ -67,14 +92,66 @@ type lazyShare struct {
 	entry *ccEntry
 }
 
-// markShared flags the lazy stubs of code (and of its compiled nested
-// functions) as shared by clones of code.
-func markShared(code *FuncCode, sh *lazyShare) {
-	if code.lazy != nil {
-		code.lazy.shared.Store(sh)
+// shareCode prepares fresh code (nothing ran it yet) for being run by
+// several runtimes: its lazy stubs (and those of its compiled nested
+// functions) are flagged as shared, and its bodies get what newState
+// needs to make another runtime's state for them (pristine constants,
+// the nested functions). take says that code itself will never run (a
+// PrecompiledScript's): its constants are used as the pristine ones
+// instead of copies. Sharing again only changes the stubs' share.
+func shareCode(code *FuncCode, sh *lazyShare, take bool) {
+	if lz := code.lazy; lz != nil {
+		lz.shared.Store(sh)
+		return
 	}
-	for _, c := range code.funcs {
-		markShared(c, sh)
+	b, st := code.funcBody, code.funcState
+	if b == noBody {
+		return
+	}
+	if b.share.Load() == nil {
+		bs := &bodyShare{}
+		bs.plain = true
+		for _, v := range code.consts {
+			if v.kind == KindString {
+				bs.plain = false
+				break
+			}
+		}
+		if bs.plain || take {
+			bs.consts = code.consts
+		} else {
+			bs.consts = cloneStrings(code.consts)
+		}
+		if len(st.templates) > 0 {
+			bs.templates = make([]templateLit, len(st.templates))
+			for i, t := range st.templates {
+				if take {
+					bs.templates[i] = templateLit{cooked: t.cooked, raw: t.raw}
+				} else {
+					bs.templates[i] = templateLit{cooked: cloneStrings(t.cooked), raw: cloneStrings(t.raw)}
+				}
+			}
+		}
+		if len(st.regexps) > 0 {
+			bs.regexps = make([]regexpLit, len(st.regexps))
+			for i, r := range st.regexps {
+				bs.regexps[i] = regexpLit{pattern: r.pattern, flags: r.flags}
+			}
+		}
+		if len(st.funcs) > 0 {
+			bs.kids = make([]kidCode, len(st.funcs))
+			for i, ch := range st.funcs {
+				if ch.lazy != nil {
+					bs.kids[i].lazy = ch.lazy
+				} else {
+					bs.kids[i].body = ch.funcBody
+				}
+			}
+		}
+		b.share.Store(bs)
+	}
+	for _, ch := range st.funcs {
+		shareCode(ch, sh, take)
 	}
 }
 
@@ -84,10 +161,46 @@ func markShared(code *FuncCode, sh *lazyShare) {
 // super and direct eval. skippedFunction replays them.
 type skipData struct {
 	sf       syntax.SkipFunc
-	strict   bool
 	free     []freeRef
+	frontier *skipList // its own nested functions
+	strict   bool
 	out      outEffects
-	frontier map[int]*syntax.SkipFunc // its own nested functions
+}
+
+// skipList lists the nested functions that a re-parse of a function
+// skips (nil when there are none: most functions have none, and there is
+// one list per function of a script that is not compiled).
+type skipList struct{ fns []*syntax.SkipFunc }
+
+func newSkipList(fns []*syntax.SkipFunc) *skipList {
+	if len(fns) == 0 {
+		return nil
+	}
+	return &skipList{fns: clipSlice(fns)}
+}
+
+// byStart returns the list as ReparseFunction takes it: by start offset.
+func (l *skipList) byStart() map[int]*syntax.SkipFunc {
+	if l == nil {
+		return nil
+	}
+	m := make(map[int]*syntax.SkipFunc, len(l.fns))
+	for _, sk := range l.fns {
+		m[sk.Spec.Start] = sk
+	}
+	return m
+}
+
+// clipSlice returns s without spare capacity (compiled code is kept for
+// the life of the page: what append over-allocated is given back).
+func clipSlice[T any](s []T) []T {
+	if cap(s) == len(s) {
+		return s
+	}
+	if len(s) == 0 {
+		return nil
+	}
+	return append(make([]T, 0, len(s)), s...)
 }
 
 type freeRef struct {
@@ -194,7 +307,7 @@ func (an *analyzer) skippedFunction(f *syntax.Function) {
 		an.errorf(f.Start, "internal error: skipped function without summary")
 	}
 	saveScope, saveFs := an.scope, an.fs
-	fs := &funcScope{node: f, parent: an.fs, strict: sd.strict, arrow: f.Kind == syntax.FuncArrow, skip: sd}
+	fs := newFuncScope(funcScope{node: f, parent: an.fs, strict: sd.strict, arrow: f.Kind == syntax.FuncArrow, skip: sd})
 	an.a.funcs[f] = fs
 	if an.fs != nil && !an.fs.frozen {
 		an.fs.children = append(an.fs.children, fs)
@@ -264,44 +377,41 @@ func (c *compiler) lazyCandidate(fs *funcScope) bool {
 
 // frontier adds to m the nested functions of fs that will be stubs (and
 // whose text a re-parse of fs skips), looking through those that will not.
-func (c *compiler) frontier(fs *funcScope, m map[int]*syntax.SkipFunc) map[int]*syntax.SkipFunc {
+func (c *compiler) frontier(fs *funcScope, m []*syntax.SkipFunc) []*syntax.SkipFunc {
 	for _, ch := range fs.children {
 		var sk *syntax.SkipFunc
 		if ch.skip != nil {
 			sk = &ch.skip.sf
 		} else if c.lazyCandidate(ch) {
 			f := ch.node
-			sd := &skipData{strict: ch.strict, free: ch.free, out: ch.out}
+			sd := &skipData{strict: ch.strict, free: clipSlice(ch.free), out: ch.out}
 			sd.sf = syntax.SkipFunc{Spec: f.Spec(), NumParams: f.NumParams, NumFormals: len(f.Params), SimpleParams: f.SimpleParams, Data: sd}
-			sd.frontier = c.frontier(ch, nil)
+			sd.frontier = newSkipList(c.frontier(ch, nil))
 			sk = &sd.sf
 		}
 		if sk == nil {
 			m = c.frontier(ch, m)
 			continue
 		}
-		if m == nil {
-			m = map[int]*syntax.SkipFunc{}
-		}
-		m[sk.Spec.Start] = sk
+		m = append(m, sk)
 	}
 	return m
 }
 
 // lazyStub returns the stub of f: static properties only.
 func (c *compiler) lazyStub(f *syntax.Function, fs *funcScope, name string) *FuncCode {
-	code := &FuncCode{source: c.an.src, unit: c.fc.unit}
-	setFuncShape(code, f, fs, name)
 	lz := &lazyFunc{outer: fs.top.parent, outerFs: fs.parent}
+	code := &FuncCode{funcShape: &lz.static, funcBody: noBody, funcState: noState, source: c.an.src, unit: c.fc.unit, lazy: lz}
+	setFuncShape(code, f, fs, name)
 	if sk := f.Skip; sk != nil {
-		lz.spec = sk.Spec
 		code.length, code.nparams, code.simpleParams = sk.NumParams, sk.NumFormals, sk.SimpleParams
+		lz.static.nparams, lz.static.shapeFlags = code.nparams, code.shapeFlags
+		lz.setSpec(sk.Spec)
 		lz.skip = fs.skip.frontier
 	} else {
-		lz.spec = f.Spec()
-		lz.skip = c.frontier(fs, nil)
+		lz.setSpec(f.Spec())
+		lz.skip = newSkipList(c.frontier(fs, nil))
 	}
-	code.lazy = lz
 	c.an.lazy = append(c.an.lazy, code)
 	if lazyStats.on {
 		lazyStats.stubs++
@@ -334,6 +444,10 @@ func setFuncShape(code *FuncCode, f *syntax.Function, fs *funcScope, name string
 		syntax.FuncDerivedConstructor, syntax.FuncClassFieldInit, syntax.FuncStaticBlock:
 		code.isMethod = true
 	}
+	// nparams and the flags were written in the header (see FuncCode):
+	// the shape gets them too
+	sh := code.funcShape
+	sh.nparams, sh.shapeFlags = code.nparams, code.shapeFlags
 }
 
 // ensureCompiled compiles a lazy function's body (on its first call).
@@ -372,7 +486,7 @@ func (rt *Runtime) compileLazy(code *FuncCode) error {
 	}
 	if lazyStats.on {
 		lazyStats.compiles++
-		lazyStats.bytes += lz.spec.End - lz.spec.Start
+		lazyStats.bytes += lz.static.srcEnd - lz.static.srcStart
 	}
 	var digest uint64
 	if lazyVerify {
@@ -396,41 +510,40 @@ func (rt *Runtime) compileLazy(code *FuncCode) error {
 		setLazyRefs(res, lz.ref)
 	}
 	if sh != nil {
-		// modules are not cached, so res.module is nil here
-		markShared(res, sh)
-		// never run, only cloned (clones get their runtime's source)
-		pub := cloneCode(res, nil, nil)
-		if lz.compiled.CompareAndSwap(nil, pub) && sh.entry != nil {
+		// the body is published for the other runtimes that run the
+		// script (modules are not cached, so code.module is nil here)
+		shareCode(res, sh, false)
+		if lz.compiled.CompareAndSwap(nil, res.funcBody) && sh.entry != nil {
 			// the published code lives as long as the cache entry
-			codeCacheGrow(sh.entry, codeSize(pub, lz.outer))
+			codeCacheGrow(sh.entry, bodySize(res.funcBody, lz.outer))
 		}
 	}
-	res.nameVal, res.srcString, res.module = code.nameVal, code.srcString, code.module
-	if res.module != nil {
-		for _, c := range res.funcs {
-			setModule(c, res.module)
+	code.bind(&res.funcBody.static, res.funcBody, res.funcState, res.consts)
+	code.lazy = nil
+	if code.module != nil {
+		for _, c := range code.funcs {
+			setModule(c, code.module)
 		}
 	}
-	*code = *res
 	return nil
 }
 
-// adoptLazy makes the stub code a clone of p, the pristine copy of its
-// function that another runtime compiled.
-func adoptLazy(code, p *FuncCode) {
-	res := cloneCode(p, code.source, code.unit)
-	res.nameVal, res.srcString, res.module = code.nameVal, code.srcString, code.module
-	*code = *res
+// adoptLazy gives the stub code the body b of its function, which another
+// runtime compiled, and a state of its own.
+func adoptLazy(code *FuncCode, b *funcBody) {
+	instantiate(code, b, code.source, code.unit)
+	code.lazy = nil
 }
 
 // compileLazyFunc re-parses, analyzes and compiles a lazy function.
 func compileLazyFunc(src *syntax.Source, lz *lazyFunc, name string, unit *codeUnit) (fc *FuncCode, err error) {
-	f, err := syntax.ReparseFunction(src, &lz.spec, lz.skip)
+	sp := lz.spec()
+	f, err := syntax.ReparseFunction(src, &sp, lz.skip.byStart())
 	if err != nil {
 		return nil, err
 	}
 	a := newAnalysis(src)
-	a.freeLeft = freeBudget(lz.spec.End - lz.spec.Start)
+	a.freeLeft = freeBudget(sp.End - sp.Start)
 	an := &analyzer{a: a, scope: lz.outer, fs: lz.outerFs}
 	defer func() {
 		if r := recover(); r != nil {
@@ -462,9 +575,7 @@ func pruneLazy(a *analysis) {
 				fs.frozen = true
 				fs.node, fs.class = nil, nil
 				fs.children, fs.free, fs.freeIdx, fs.skip = nil, nil, nil, nil
-				fs.globalVars, fs.globalFuncs, fs.globalLets, fs.globalConsts, fs.globalClasses = nil, nil, nil, nil, nil
-				fs.evalVars, fs.evalFuncs = nil, nil
-				fs.globalVarSet, fs.globalLexKind, fs.evalVarSet = nil, nil, nil
+				fs.topDecls = noTopDecls
 			}
 		}
 	}
@@ -495,7 +606,7 @@ func scopeDigest(s *scope, fs *funcScope) uint64 {
 	h := fnv.New64a()
 	w := func(vals ...any) { fmt.Fprint(h, vals...) }
 	for ; s != nil; s = s.parent {
-		w(s.kind, s.dynamic, s.hasEnv, s.evalTarget, len(s.order), len(s.names), ";")
+		w(s.kind, s.dynamic, s.hasEnv, s.evalTarget, len(s.order), s.numNames(), ";")
 		for _, b := range s.order {
 			w(b.name, b.kind, b.captured, b.earlyRef, b.needsTDZ, b.loc, b.index, ",")
 		}
@@ -523,6 +634,12 @@ func scopeDigest(s *scope, fs *funcScope) uint64 {
 func compareCode(a, b *FuncCode) string {
 	if b == nil {
 		return "no reference"
+	}
+	if m := a.headerStale(); m != "" {
+		return "stale header: " + m
+	}
+	if m := b.headerStale(); m != "" {
+		return "stale header of eager code: " + m
 	}
 	switch {
 	case !slices.Equal(a.code, b.code):

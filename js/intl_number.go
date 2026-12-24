@@ -626,19 +626,21 @@ func (rt *Runtime) newNumberFormat(locales, options Value) (*numberFormat, error
 	if nf.style == "unit" {
 		nf.unit = unit
 	}
+	if nf.notation, err = rt.getStringOption(o, "notation", []string{"standard", "scientific", "engineering", "compact"}, "standard"); err != nil {
+		return nil, err
+	}
+	// ECMA-402 InitializeNumberFormat: currency digits are the default
+	// only in standard notation
 	mnfd, mxfd := 0, 3
-	switch nf.style {
-	case "currency":
+	switch {
+	case nf.style == "currency" && nf.notation == "standard":
 		cd := 2
 		if d, ok := intlCurrencyDigits[nf.currency]; ok {
 			cd = d
 		}
 		mnfd, mxfd = cd, cd
-	case "percent":
+	case nf.style == "percent":
 		mxfd = 0
-	}
-	if nf.notation, err = rt.getStringOption(o, "notation", []string{"standard", "scientific", "engineering", "compact"}, "standard"); err != nil {
-		return nil, err
 	}
 	if err := rt.setDigitOptions(nf, o, mnfd, mxfd, nf.notation); err != nil {
 		return nil, err
@@ -980,7 +982,7 @@ func (nf *numberFormat) partition(x intlNum) []nfPart {
 		case "symbol", "narrowSymbol":
 			curStr = currencySymbol(d, nf.currency, nf.currencyDisplay == "narrowSymbol")
 		case "name":
-			cat := nf.pluralOf(x, rounded, ip, fp)
+			cat := nf.pluralOf(x, ip, fp, exponent)
 			pat := ""
 			if t := unitTableFor(d.key); t != nil {
 				pat = t.currencyName(nf.currency, cat)
@@ -1051,7 +1053,7 @@ func (nf *numberFormat) partition(x intlNum) []nfPart {
 			}
 		}
 	case "unit":
-		cat := nf.pluralOf(x, rounded, ip, fp)
+		cat := nf.pluralOf(x, ip, fp, exponent)
 		pat := ""
 		if t := unitTableFor(d.key); t != nil {
 			pat = t.pattern(nf.unit, nf.unitDisplay, cat)
@@ -1260,11 +1262,37 @@ func unitPattern(unit, display, cat string) (string, string, string) {
 	return "", u[0], " "
 }
 
-func (nf *numberFormat) pluralOf(x, rounded intlNum, ip, fp string) string {
+func (nf *numberFormat) pluralOf(x intlNum, ip, fp string, exponent int) string {
 	if x.nan || x.inf {
 		return "other"
 	}
+	if exponent != 0 {
+		// scientific, engineering and compact notation: the plural
+		// operands are those of the whole value (1E4 is 10000: "bits")
+		ip, fp = shiftDecimal(ip, fp, exponent)
+	}
 	return pluralCategory(nf.base, ip, fp, false)
+}
+
+// shiftDecimal moves the decimal point of ip.fp by exp places (|exp| is
+// bounded by maxIntlExp; pluralCategory reads at most 9 digits of each
+// part, so longer runs of zeros are cut).
+func shiftDecimal(ip, fp string, exp int) (string, string) {
+	const keep = 18
+	if exp > 0 {
+		if exp <= len(fp) {
+			return ip + fp[:exp], fp[exp:]
+		}
+		z := min(exp-len(fp), keep)
+		return ip + fp + strings.Repeat("0", z), ""
+	}
+	n := -exp
+	ip = strings.TrimLeft(ip, "0")
+	if n <= len(ip) {
+		return ip[:len(ip)-n], ip[len(ip)-n:] + fp
+	}
+	z := min(n-len(ip), keep)
+	return "", strings.Repeat("0", z) + ip + fp
 }
 
 // pluralCategory returns the CLDR plural category of a formatted number.

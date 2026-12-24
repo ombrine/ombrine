@@ -772,7 +772,9 @@ func (h *hostExotic) keys(rt *Runtime, o *Object) (keys []PropertyKey, err error
 // ---- misc API ----
 
 // NewSymbol creates a new unique symbol.
-func NewSymbol(desc string) *Symbol { return &Symbol{desc: newStringFromGo(desc)} }
+func NewSymbol(desc string) *Symbol {
+	return &Symbol{desc: newStringFromGo(desc), id: nextSymbolID()}
+}
 
 // SymbolValue wraps a symbol as a Value.
 func SymbolValue(s *Symbol) Value {

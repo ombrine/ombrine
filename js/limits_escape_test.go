@@ -115,7 +115,9 @@ func TestStraightLineLiteralsStopAtLimit(t *testing.T) {
 	for _, body := range []string{
 		`"if (n) return; return [" + "{},".repeat(1e6) + "]"`,
 		`"if (n) return; return ({" + "get a(){return 1},".repeat(2e5) + "})"`,
-		`"if (n) return; " + "function f(){return 1+1}".repeat(1e5)`,
+		// 320 bytes each: a function's prototype object is not created
+		// until it is needed
+		`"if (n) return; " + "function f(){return 1+1}".repeat(2e5)`,
 	} {
 		// compiled (and lazily compiled, by a first call) without a limit,
 		// so that the limit is hit while the literals run

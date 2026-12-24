@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"browser/js/syntax"
 )
@@ -475,58 +476,205 @@ type pcPos struct {
 	pos int32
 }
 
-// FuncCode is compiled bytecode for a function or script.
+// FuncCode is one runtime's instance of the code of a function or script:
+// what its closures and frames refer to. It is a header over three parts,
+// so that a function that is never called costs little and code is not
+// copied for every runtime that runs it:
+//
+//   - funcShape: the static shape (name, kind, length: what creating a
+//     closure needs). Immutable.
+//   - funcBody: the compiled code (bytecode, names, scope layouts, line
+//     tables). Immutable once compiled, and shared by every runtime that
+//     runs the script (code cache, PrecompiledScript). It is noBody until
+//     a lazily compiled function is first called (lazy.go).
+//   - funcState: this runtime's nested functions and its regexp and
+//     template sites. noState until the function is compiled.
+//
+// The fields of the three parts are promoted, so code reads them as
+// fields of the FuncCode. What the interpreter reads on every call, on
+// every constant load and on every property access is in the header
+// itself: this runtime's inline caches and constants, and copies of the
+// body's code, nlocals and maxStack and of the shape's nparams and flags.
+// Reading those through the body, shape or state pointer made calls and
+// constant loads 4-9% slower (BenchmarkFib27, BenchmarkCalls,
+// BenchmarkSwitchScanConst, BenchmarkObjectCreate). The copies shadow the
+// promoted fields of the same names: the compiler writes them, and seal
+// stores them in the body and shape; bind loads them (TestHeaderCopies).
+// The header is 224 bytes (TestLazyStubSize); putting more of the body in
+// it (names, nested functions, inline cache counts: 256 bytes) measured
+// no faster.
 type FuncCode struct {
-	unit          *codeUnit // shared by every function of one compilation
-	name          string
-	nameVal       Value // name as a string value (cached by makeClosure)
+	*funcShape
+	*funcBody
+	*funcState
+	consts   []Value
+	code     []int32
+	nlocals  int
+	maxStack int
+	nparams  int
+	shapeFlags
+	ics    []propIC
+	gics   []globalIC
+	unit   *codeUnit // shared by every function of one compilation
+	source *syntax.Source
+	module *moduleRecord // owning module (all functions of a module)
+	// lazy is set while the body is not compiled yet (see lazy.go): the
+	// body and state are empty until Runtime.ensureCompiled runs, which
+	// every frame setup does first.
+	lazy      *lazyFunc
+	srcString *jsString // cached Function.prototype.toString result
+	nameVal   Value     // name as a string value (cached by makeClosure)
+}
+
+// funcShape is what is known of a function before its body is compiled
+// (see setFuncShape). A stub's shape lives in its lazyFunc, the shape of
+// compiled code in its funcBody.
+type funcShape struct {
+	name     string
+	srcStart int
+	srcEnd   int
+	length   int // function .length
+	nparams  int // formal parameter slots (args area size)
+	kind     syntax.FuncKind
+	shapeFlags
+}
+
+// shapeFlags are the flags of a funcShape (a FuncCode header has a copy).
+type shapeFlags struct {
+	strict       bool
+	isArrow      bool
+	isGen        bool
+	isAsync      bool
+	isClassCtor  bool
+	isDerived    bool
+	isMethod     bool // has home object (methods/getters/setters/ctors)
+	simpleParams bool
+}
+
+// funcBody is the compiled code of a function or script. Nothing writes
+// it after compilation: runtimes on different goroutines read the same
+// body.
+type funcBody struct {
+	nlocals  int
+	maxStack int
+	nics     int32
+	ngics    int32
+	// static is not the first field: a FuncCode points to it and to the
+	// body, and the memory walker (memacct.go) tells objects apart by
+	// address.
+	static        funcShape
 	code          []int32
-	consts        []Value
 	names         []PropertyKey
-	funcs         []*FuncCode
 	descs         []*scopeDesc
-	templates     []*templateSite
-	regexps       []*regexpSite
-	switches      []*switchTable // opSwitchScan tables (immutable, shared by clones)
-	globals       []*globalDecls
-	nparams       int // formal parameter slots (args area size)
-	length        int // function .length
-	nlocals       int
-	maxStack      int
-	nics          int
-	ngics         int
-	strict        bool
-	isArrow       bool
-	isGen         bool
-	isAsync       bool
-	isTopLevel    bool
-	isEval        bool
-	isClassCtor   bool
-	isDerived     bool
-	isMethod      bool // has home object (methods/getters/setters/ctors)
-	needsArgs     bool
-	simpleParams  bool
-	paramsEnd     int32    // pc where parameter initialization ends
-	paramNames    []string // bindings of the parameter scope (non-simple parameters only)
-	isDefaultCtor bool
-	kind          syntax.FuncKind
-	source        *syntax.Source
-	srcStart      int
-	srcEnd        int
-	srcString     *jsString // cached Function.prototype.toString result
+	switches      []*switchTable // opSwitchScan tables
 	lines         []pcPos
 	callNames     []callName // by increasing pc
-	argMap        []int32    // mapped arguments: param index -> env slot (-1 unmapped)
+	paramsEnd     int32      // pc where parameter initialization ends
+	isTopLevel    bool
+	isEval        bool
+	needsArgs     bool
+	isDefaultCtor bool
+	// what few functions have (noRare for the others; set with rare)
+	*bodyRare
+	// share is set when the body is shared between runtimes (shareCode):
+	// what newState needs to make a runtime's state for it. (An atomic
+	// pointer also keeps it out of the memory walk of the runtimes: it
+	// belongs to the code cache, like the bodies published for lazy
+	// functions.)
+	share atomic.Pointer[bodyShare]
+}
+
+// bodyRare holds the parts of a funcBody that few functions have.
+type bodyRare struct {
+	globals    []*globalDecls
+	argMap     []int32  // mapped arguments: param index -> env slot (-1 unmapped)
+	paramNames []string // bindings of the parameter scope (non-simple parameters only)
 	// modules
-	module      *moduleRecord // owning module (all functions of a module)
-	moduleDesc  *scopeDesc    // module body: environment layout
-	moduleFuncs []moduleFunc  // module body: hoisted function declarations
-	ics         []propIC
-	gics        []globalIC
-	// lazy is set while the body is not compiled yet (see lazy.go): the
-	// fields above beyond the function's static shape are empty until
-	// Runtime.ensureCompiled runs, which every frame setup does first.
-	lazy *lazyFunc
+	moduleDesc  *scopeDesc   // module body: environment layout
+	moduleFuncs []moduleFunc // module body: hoisted function declarations
+}
+
+// funcState is one runtime's mutable state of compiled code (with the
+// constants, which are in the header).
+type funcState struct {
+	funcs []*FuncCode
+	// what few functions have (noSites for the others; set with sites)
+	*stateSites
+}
+
+// stateSites holds the literal sites of a funcState.
+type stateSites struct {
+	templates []*templateSite
+	regexps   []*regexpSite
+}
+
+// noBody and noState are the body and state of every function that is
+// not compiled yet; noRare and noSites are the rare parts of every body
+// and state without any. They stay empty: nothing may write through
+// them (TestSharedEmptyCode).
+var (
+	noRare  = &bodyRare{}
+	noSites = &stateSites{}
+	noBody  = &funcBody{bodyRare: noRare}
+	noState = &funcState{stateSites: noSites}
+)
+
+// newFuncCode returns the FuncCode of code about to be compiled, with a
+// fresh body and state.
+func newFuncCode(src *syntax.Source, unit *codeUnit) *FuncCode {
+	b := &funcBody{bodyRare: noRare}
+	return &FuncCode{funcShape: &b.static, funcBody: b, funcState: &funcState{stateSites: noSites}, source: src, unit: unit}
+}
+
+// bind makes fc the header of the body b with the shape sh, the state st
+// and the constants consts, and loads its copies of their fields.
+func (fc *FuncCode) bind(sh *funcShape, b *funcBody, st *funcState, consts []Value) {
+	fc.funcShape, fc.funcBody, fc.funcState, fc.consts = sh, b, st, consts
+	fc.code, fc.nlocals, fc.maxStack = b.code, b.nlocals, b.maxStack
+	fc.nparams, fc.shapeFlags = sh.nparams, sh.shapeFlags
+}
+
+// seal stores what the compiler wrote in the header of the code it
+// compiled (see FuncCode) in its body and shape.
+func (fc *FuncCode) seal() {
+	b, sh := fc.funcBody, fc.funcShape
+	b.code, b.nlocals, b.maxStack = fc.code, fc.nlocals, fc.maxStack
+	sh.nparams, sh.shapeFlags = fc.nparams, fc.shapeFlags
+}
+
+// headerStale reports which copy in fc's header differs from the body or
+// shape ("" if none): tests and lazyVerify.
+func (fc *FuncCode) headerStale() string {
+	b, sh := fc.funcBody, fc.funcShape
+	switch {
+	case len(fc.code) != len(b.code) || len(fc.code) > 0 && &fc.code[0] != &b.code[0]:
+		return "code"
+	case fc.nlocals != b.nlocals:
+		return "nlocals"
+	case fc.maxStack != b.maxStack:
+		return "maxStack"
+	case fc.nparams != sh.nparams:
+		return "nparams"
+	case fc.shapeFlags != sh.shapeFlags:
+		return "flags"
+	}
+	return ""
+}
+
+// rare returns the bodyRare of code being compiled, for writing.
+func (fc *FuncCode) rare() *bodyRare {
+	if fc.bodyRare == noRare {
+		fc.funcBody.bodyRare = &bodyRare{}
+	}
+	return fc.bodyRare
+}
+
+// sites returns the stateSites of code being compiled, for writing.
+func (fc *FuncCode) sites() *stateSites {
+	if fc.stateSites == noSites {
+		fc.funcState.stateSites = &stateSites{}
+	}
+	return fc.stateSites
 }
 
 // codeUnit is what all functions compiled from one source share.
@@ -625,8 +773,8 @@ func (fc *FuncCode) disassemble() string {
 // allocICs allocates the code's inline caches (on first execution, so
 // functions that never run do not pay for them).
 func (fc *FuncCode) allocICs() {
-	fc.ics = make([]propIC, fc.nics)
-	fc.gics = make([]globalIC, fc.ngics)
+	fc.ics = make([]propIC, int(fc.nics))
+	fc.gics = make([]globalIC, int(fc.ngics))
 	if fc.ics == nil {
 		fc.ics = []propIC{}
 	}

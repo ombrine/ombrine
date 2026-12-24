@@ -669,12 +669,10 @@ func (rt *Runtime) defaultTimeZone() string {
 	return "UTC"
 }
 
-var sysTZ string
-
-func systemTimeZoneName() string {
-	if sysTZ != "" {
-		return sysTZ
-	}
+// systemTimeZoneName is the host's IANA zone name, computed once: runtimes
+// on different goroutines (pages, workers) ask concurrently, and a racy
+// string cache could tear (race sweep 2026-12-24).
+var systemTimeZoneName = sync.OnceValue(func() string {
 	name := "UTC"
 	if tz := os.Getenv("TZ"); tz != "" {
 		name = strings.TrimPrefix(tz, ":")
@@ -683,9 +681,8 @@ func systemTimeZoneName() string {
 			name = p[i+len("zoneinfo/"):]
 		}
 	}
-	sysTZ = name
 	return name
-}
+})
 
 var tzAliases = map[string]string{
 	"etc/utc": "UTC", "etc/gmt": "UTC", "gmt": "UTC", "utc": "UTC", "etc/universal": "UTC", "universal": "UTC",

@@ -46,6 +46,7 @@ func arg(args []Value, i int) Value {
 // newNativeFunc creates a builtin function object.
 func (rt *Runtime) newNativeFunc(name string, length int, fn nativeFn) *Object {
 	rt.alloc(allocObject)
+	rt.nNative++
 	o := &Object{shape: rt.emptyShape, proto: rt.functionProto, class: classFunction, flags: ofCallable}
 	o.fn = &funcData{kind: fkNative, native: fn}
 	o.addSlot(wkey("length"), pConfigurable, Int(length))
@@ -106,7 +107,9 @@ func (rt *Runtime) defineAccessorPair(o *Object, name string, get, set nativeFn)
 type closureShapeSet struct {
 	lenName   *Shape // length, name
 	withProto *Shape // length, name, prototype
+	protoLazy *Shape // length, name, prototype not created yet (lazyProto)
 	protoObj  *Shape // a constructor's prototype object: constructor
+	lazy      Value  // the protoLazy placeholder of this Runtime
 }
 
 func (rt *Runtime) closureShapes() *closureShapeSet {
@@ -115,7 +118,9 @@ func (rt *Runtime) closureShapes() *closureShapeSet {
 		rt.clShapes = &closureShapeSet{
 			lenName:   ln,
 			withProto: ln.withProp(wkey("prototype"), pWritable),
+			protoLazy: ln.withProp(wkey("prototype"), pWritable|pAccessor|pLazy),
 			protoObj:  rt.emptyShape.withProp(wkey("constructor"), pWritable|pConfigurable),
+			lazy:      Value{kind: kindAccessor, ref: &lazyProto{rt: rt}},
 		}
 	}
 	return rt.clShapes
@@ -132,6 +137,12 @@ func (rt *Runtime) ctorPrototype(fo *Object) (Value, bool) {
 		if c.shape[i] == sh && c.ver[i] == sh.version {
 			return fo.slots[c.slot[i]], true
 		}
+	}
+	if cs := rt.clShapes; cs != nil && sh == cs.protoLazy {
+		// first new of a function whose prototype was not needed so far
+		v := rt.funcPrototype(fo)
+		fo.slots[2], fo.shape = v, cs.withProto
+		return v, true
 	}
 	k := wkey("prototype")
 	s := sh.lookup(k)
@@ -213,30 +224,70 @@ func (rt *Runtime) makeClosure(code *FuncCode, env *Env, creator *Object) *Objec
 	if code.isClassCtor {
 		o.flags |= ofClassCtor
 	}
-	var p *Object
 	if isCtor {
 		o.flags |= ofConstructor
-		if !code.isClassCtor {
-			rt.alloc(allocObject)
-			p = newObjectSlots(sh.protoObj, rt.objectProto, 1)
-			p.slots = append(p.slots, o.Value())
-		}
-	} else if code.isGen {
-		gp := rt.generatorProto
-		if code.isAsync {
-			gp = rt.asyncGeneratorProto
-		}
-		p = rt.newObjectProto(gp)
 	}
-	if p != nil {
-		o.shape = sh.withProto
-		o.slots[0], o.slots[1], o.slots[2] = Int(code.length), code.nameVal, p.Value()
+	if isCtor && !code.isClassCtor || code.isGen {
+		// the prototype object is created when first needed (lazyProto):
+		// most functions are never constructed nor asked for it
+		o.shape = sh.protoLazy
+		o.slots[0], o.slots[1], o.slots[2] = Int(code.length), code.nameVal, sh.lazy
 	} else {
 		o.shape = sh.lenName
 		o.slots = o.slots[:2]
 		o.slots[0], o.slots[1] = Int(code.length), code.nameVal
 	}
 	return o
+}
+
+// lazyProto stands in a function's "prototype" slot (shape protoLazy or
+// one grown from it) until the property is read, described, or needed by
+// new or instanceof: see lazyprop.go. One per Runtime.
+type lazyProto struct{ rt *Runtime }
+
+// funcPrototype creates the prototype object of the ordinary or
+// generator function o: what makeClosure used to create eagerly.
+func (rt *Runtime) funcPrototype(o *Object) Value {
+	fd := o.fn
+	if fd == nil || fd.code == nil {
+		return Undefined
+	}
+	if fd.code.isGen {
+		gp := rt.generatorProto
+		if fd.code.isAsync {
+			gp = rt.asyncGeneratorProto
+		}
+		return rt.newObjectProto(gp).Value()
+	}
+	rt.alloc(allocObject)
+	p := newObjectSlots(rt.closureShapes().protoObj, rt.objectProto, 1)
+	p.slots = append(p.slots, o.Value())
+	return p.Value()
+}
+
+// protoResolved gives o, whose lazy "prototype" in slot s got its value,
+// the shape with an ordinary data property there. Closures share
+// protoLazy and switch to withProto; one that got more properties since
+// is moved to the same chain grown from withProto. It reports false when
+// the caller has to use a dictionary instead.
+func (rt *Runtime) protoResolved(o *Object, s int) bool {
+	sh := rt.closureShapes()
+	cur := o.shape
+	if cur == sh.protoLazy {
+		o.shape = sh.withProto
+		return true
+	}
+	const lazyAt = 2 // slot of prototype in protoLazy
+	if cur.dict || s != lazyAt || len(cur.props) <= lazyAt || len(cur.props) > 24 || cur.props[lazyAt] != sh.protoLazy.props[lazyAt] ||
+		cur.props[0] != sh.protoLazy.props[0] || cur.props[1] != sh.protoLazy.props[1] {
+		return false
+	}
+	ns := sh.withProto
+	for _, p := range cur.props[lazyAt+1:] {
+		ns = ns.withProp(p.key, p.flags)
+	}
+	o.shape = ns
+	return true
 }
 
 // setFunctionName implements SetFunctionName on a fresh function.

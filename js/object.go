@@ -1,6 +1,7 @@
 package js
 
 import (
+	"hash/maphash"
 	"math"
 	"sort"
 	"strconv"
@@ -127,6 +128,10 @@ const (
 	pConfigurable
 	pAccessor
 	pDeleted
+	// pLazy (always with pAccessor): a data property whose value is created
+	// on first use (lazyprop.go); the other bits are those of the data
+	// property it becomes.
+	pLazy
 )
 
 const pDefault = pWritable | pEnumerable | pConfigurable
@@ -173,26 +178,139 @@ type transKey struct {
 // at i is valid for a shape exactly when i < len(props). Dictionary shapes
 // always own their array and index.
 type Shape struct {
-	props   []shapeProp
-	lin     *shapeLineage
-	trans1k transKey // first transition (most shapes have one)
+	props []shapeProp
+	lin   *shapeLineage
+	// trans1 is the first transition (most shapes have one): its key and
+	// flags are those of the property it added, trans1.props[len(props)].
 	trans1  *Shape
 	trans   map[transKey]*Shape // further transitions
-	dict    bool
-	tail    bool  // props[len:len+1] of the backing array belongs to a child
-	own     int32 // props entries this shape added to the backing array
-	version uint32
-	deleted int
-	idxKeys int // number of array-index keys stored in the shape
 	enum    *enumCache
+	version uint32
 	enumVer uint32 // dictionary shapes: the version enum was built at
+	own     int32  // props entries this shape added to the backing array
+	deleted int32
+	idxKeys int32 // number of array-index keys stored in the shape
+	dict    bool
+	tail    bool // props[len:len+1] of the backing array belongs to a child
 }
 
 // shapeLineage is the lookup index of a props backing array, covering its
-// first n entries (built on demand for shapes with more than 8 props).
+// first n entries (built on demand for shapes with more than
+// shapeLinearMax props): an open-addressing hash table of entry numbers.
+// A Go map[PropertyKey]int costs about 70 bytes per property; this table
+// costs 4 to 11.
+//
+// A table entry is 0 (free) or tag<<shift | (i+1): i is the number of the
+// props entry and tag the top 32-shift bits of the key's hash, so that most
+// probes are settled without reading the entry. The table has 1<<shift
+// entries, more than the props array has (deleted ones included), hence
+// i+1 < 1<<shift, and is at most 3/4 full. Entries are never removed: a
+// deleted property (dictionary shapes) keeps its table entry, which no key
+// matches any more (its props entry is flagged pDeleted), until the table
+// is rebuilt.
 type shapeLineage struct {
-	index map[PropertyKey]int
-	n     int
+	tab   []uint32
+	n     int32 // props entries indexed
+	used  int32 // occupied table entries
+	shift uint8
+}
+
+// shapeLinearMax is the number of props up to which lookup scans them.
+const shapeLinearMax = 8
+
+// shapeSeed seeds the hash of string keys (per process).
+var shapeSeed = maphash.MakeSeed()
+
+func keyHash(k PropertyKey) uint64 {
+	if k.sym != nil {
+		return (uint64(k.sym.id) + 1) * 0x9E3779B97F4A7C15
+	}
+	return maphash.String(shapeSeed, k.name)
+}
+
+// find returns the number of the live entry of props with key k among
+// the first n, or -1. props is the indexed backing array (or a prefix of
+// it: entries n..l.n are read through its capacity).
+func (l *shapeLineage) find(props []shapeProp, n int, k PropertyKey) int {
+	tab := l.tab
+	if len(tab) == 0 {
+		return -1
+	}
+	if int(l.n) > cap(props) {
+		return -1 // cannot happen: the table indexes this array
+	}
+	props = props[:l.n]
+	h := keyHash(k)
+	shift := l.shift
+	mask := uint32(len(tab) - 1)
+	tag := uint32(h>>32) >> shift
+	for i, probes := uint32(h)&mask, 0; probes < len(tab); i, probes = (i+1)&mask, probes+1 {
+		e := tab[i]
+		if e == 0 {
+			return -1
+		}
+		if e>>shift != tag {
+			continue
+		}
+		j := int(e&(1<<shift-1)) - 1
+		if uint(j) >= uint(len(props)) {
+			continue
+		}
+		if p := &props[j]; p.key.name == k.name && p.key.sym == k.sym && p.flags&pDeleted == 0 {
+			if j < n {
+				return j
+			}
+			return -1 // a property of a longer shape sharing the array
+		}
+	}
+	return -1
+}
+
+// add indexes props[l.n:] (the entries of the backing array not indexed
+// yet).
+func (l *shapeLineage) add(props []shapeProp) {
+	if (int(l.used)+len(props)-int(l.n)+1)*4 > len(l.tab)*3 || len(props) >= len(l.tab) {
+		l.rebuild(props)
+		return
+	}
+	for j := int(l.n); j < len(props); j++ {
+		if p := &props[j]; p.flags&pDeleted == 0 {
+			l.insert(p.key, j)
+		}
+	}
+	l.n = int32(len(props))
+}
+
+// rebuild makes a table for all of props, sized for a few more. (The
+// deleted entries of a dictionary count: entry numbers must fit, and
+// removeSlot compacts a dictionary that is mostly deleted entries.)
+func (l *shapeLineage) rebuild(props []shapeProp) {
+	shift := uint8(4)
+	for (len(props)+1)*3 > (1<<shift)*2 && shift < 31 {
+		shift++ // at most 2/3 full after a rebuild
+	}
+	l.tab = make([]uint32, 1<<shift)
+	l.shift, l.used = shift, 0
+	for j := range props {
+		if p := &props[j]; p.flags&pDeleted == 0 {
+			l.insert(p.key, j)
+		}
+	}
+	l.n = int32(len(props))
+}
+
+// insert adds entry j with key k (the table has a free entry).
+func (l *shapeLineage) insert(k PropertyKey, j int) {
+	h := keyHash(k)
+	mask := uint32(len(l.tab) - 1)
+	e := uint32(h>>32)>>l.shift<<l.shift | uint32(j+1)
+	for i := uint32(h) & mask; ; i = (i + 1) & mask {
+		if l.tab[i] == 0 {
+			l.tab[i] = e
+			l.used++
+			return
+		}
+	}
 }
 
 // enumCache lists a (non-dictionary) shape's enumerable string keys, for
@@ -291,12 +409,8 @@ func newRootShape() *Shape { return &Shape{} }
 
 func (s *Shape) lookup(k PropertyKey) int {
 	n := len(s.props)
-	if n > 8 || (s.lin != nil && s.lin.index != nil) {
-		l := s.indexed()
-		if i, ok := l.index[k]; ok && i < n {
-			return i
-		}
-		return -1
+	if n > shapeLinearMax {
+		return s.indexed().find(s.props, n, k)
 	}
 	for i := n - 1; i >= 0; i-- {
 		p := &s.props[i]
@@ -314,35 +428,25 @@ func (s *Shape) indexed() *shapeLineage {
 		l = &shapeLineage{}
 		s.lin = l
 	}
-	if l.index == nil {
-		l.index = make(map[PropertyKey]int, len(s.props))
-		l.n = 0
-	}
-	if l.n < len(s.props) {
-		for i := l.n; i < len(s.props); i++ {
-			if p := &s.props[i]; p.flags&pDeleted == 0 {
-				l.index[p.key] = i
-			}
-		}
-		l.n = len(s.props)
+	if int(l.n) < len(s.props) {
+		l.add(s.props)
 	}
 	return l
 }
 
 // withProp returns the shape after adding key (non-dict shapes).
 func (s *Shape) withProp(k PropertyKey, f propFlags) *Shape {
-	tk := transKey{k, f}
-	if s.trans1 != nil {
-		if s.trans1k == tk {
-			return s.trans1
+	n := len(s.props)
+	if c := s.trans1; c != nil {
+		if p := &c.props[n]; p.flags == f && p.key.name == k.name && p.key.sym == k.sym {
+			return c
 		}
 		if s.trans != nil {
-			if ns, ok := s.trans[tk]; ok {
+			if ns, ok := s.trans[transKey{k, f}]; ok {
 				return ns
 			}
 		}
 	}
-	n := len(s.props)
 	ns := &Shape{idxKeys: s.idxKeys}
 	if !s.tail && n < cap(s.props) {
 		// extend the shared backing array in place
@@ -368,16 +472,29 @@ func (s *Shape) withProp(k PropertyKey, f propFlags) *Shape {
 		}
 	}
 	if s.trans1 == nil {
-		s.trans1k, s.trans1 = tk, ns
+		s.trans1 = ns
 	} else {
 		if s.trans == nil {
 			s.trans = make(map[transKey]*Shape)
 		}
 		if len(s.trans) < 255 {
-			s.trans[tk] = ns
+			s.trans[transKey{k, f}] = ns
 		}
 	}
 	return ns
+}
+
+// hasTransition reports whether adding k with flags f to s leads to a
+// shape that exists already.
+func (s *Shape) hasTransition(k PropertyKey, f propFlags) bool {
+	c := s.trans1
+	if c == nil {
+		return false
+	}
+	if p := &c.props[len(s.props)]; p.flags == f && p.key.name == k.name && p.key.sym == k.sym {
+		return true
+	}
+	return s.trans[transKey{k, f}] != nil
 }
 
 func (s *Shape) toDict() *Shape {
@@ -388,7 +505,6 @@ func (s *Shape) toDict() *Shape {
 		}
 	}
 	ns.own = int32(cap(ns.props))
-	ns.indexed()
 	return ns
 }
 
@@ -640,8 +756,10 @@ func (o *Object) getOwnDataNoSide(k PropertyKey) (Value, bool) {
 		return o.elems[i], true
 	}
 	if s := o.shape.lookup(k); s >= 0 {
-		if o.shape.props[s].flags&pAccessor != 0 {
-			return Undefined, false
+		if f := o.shape.props[s].flags; f&pAccessor != 0 {
+			if f&pLazy == 0 || o.forceLazy(s) != nil {
+				return Undefined, false
+			}
 		}
 		return o.slots[s], true
 	}
@@ -661,16 +779,18 @@ func (o *Object) ordinaryGetOwn(k PropertyKey) (PropertyDescriptor, bool) {
 	}
 	p := o.shape.props[s]
 	if p.flags&pAccessor != 0 {
-		a := o.slots[s].ref.(*accessor)
-		d := PropertyDescriptor{HasGet: true, HasSet: true, HasEnumerable: true, HasConfigurable: true,
-			Enumerable: p.flags&pEnumerable != 0, Configurable: p.flags&pConfigurable != 0}
-		if a.get != nil {
-			d.Get = a.get.Value()
+		if a := o.accessorAt(s); a != nil {
+			d := PropertyDescriptor{HasGet: true, HasSet: true, HasEnumerable: true, HasConfigurable: true,
+				Enumerable: p.flags&pEnumerable != 0, Configurable: p.flags&pConfigurable != 0}
+			if a.get != nil {
+				d.Get = a.get.Value()
+			}
+			if a.set != nil {
+				d.Set = a.set.Value()
+			}
+			return d, true
 		}
-		if a.set != nil {
-			d.Set = a.set.Value()
-		}
-		return d, true
+		p = o.shape.props[s] // was a lazy data property
 	}
 	return dataDesc(o.slots[s], p.flags&pWritable != 0, p.flags&pEnumerable != 0, p.flags&pConfigurable != 0), true
 }
@@ -679,11 +799,9 @@ func (o *Object) ordinaryGetOwn(k PropertyKey) (PropertyDescriptor, bool) {
 func (o *Object) addSlot(k PropertyKey, f propFlags, v Value) {
 	sh := o.shape
 	if sh.dict {
-		l := sh.indexed()
+		// (the lookup index, if there is one, catches up at the next lookup)
 		sh.props = append(sh.props, shapeProp{k, f})
 		sh.own = int32(cap(sh.props))
-		l.index[k] = len(sh.props) - 1
-		l.n = len(sh.props)
 		sh.version++
 		if k.sym == nil && maybeIndex(k.name) {
 			if _, ok := arrayIndex(k.name); ok {
@@ -724,8 +842,7 @@ func (o *Object) noteKeyedAdd(k PropertyKey) {
 			return
 		}
 	}
-	tk := transKey{k, pDefault}
-	if sh.trans1 != nil && (sh.trans1k == tk || sh.trans[tk] != nil) {
+	if sh.hasTransition(k, pDefault) {
 		return
 	}
 	if sh.lookup(k) >= 0 {
@@ -760,16 +877,16 @@ func (o *Object) removeSlot(s int) {
 			sh.idxKeys--
 		}
 	}
+	// (the lookup index keeps its entry, which matches no key any more)
 	sh.props[s].flags = pDeleted
 	sh.props[s].key = PropertyKey{}
-	delete(sh.indexed().index, k)
 	o.slots[s] = Undefined
 	sh.deleted++
 	sh.version++
-	if sh.deleted > 16 && sh.deleted > len(sh.props)/2 {
+	if sh.deleted > 16 && int(sh.deleted) > len(sh.props)/2 {
 		// compact
-		np := make([]shapeProp, 0, len(sh.props)-sh.deleted)
-		ns := make([]Value, 0, len(sh.props)-sh.deleted)
+		np := make([]shapeProp, 0, len(sh.props)-int(sh.deleted))
+		ns := make([]Value, 0, len(sh.props)-int(sh.deleted))
 		for i, p := range sh.props {
 			if p.flags&pDeleted == 0 {
 				np = append(np, p)
@@ -777,7 +894,6 @@ func (o *Object) removeSlot(s int) {
 			}
 		}
 		nsh := &Shape{dict: true, props: np, idxKeys: sh.idxKeys, version: sh.version + 1, own: int32(cap(np))}
-		nsh.indexed()
 		o.shape = nsh
 		o.slots = ns
 	}
@@ -889,8 +1005,19 @@ func (o *Object) hasOwnProperty(rt *Runtime, k PropertyKey) (bool, error) {
 		_, ok, err := o.ex.getOwn(rt, o, k)
 		return ok, err
 	}
-	_, ok := o.ordinaryGetOwn(k)
-	return ok, nil
+	return o.ordinaryHasOwn(k), nil
+}
+
+// ordinaryHasOwn reports whether ordinaryGetOwn would find k, without
+// building the descriptor (nor a lazy property's functions).
+func (o *Object) ordinaryHasOwn(k PropertyKey) bool {
+	if _, ok := o.findElem(k); ok {
+		return true
+	}
+	if o.class == classArray && k.sym == nil && k.name == "length" {
+		return true
+	}
+	return o.shape.lookup(k) >= 0
 }
 
 func (o *Object) get(rt *Runtime, k PropertyKey, recv Value) (Value, error) {
@@ -903,11 +1030,12 @@ func (o *Object) get(rt *Runtime, k PropertyKey, recv Value) (Value, error) {
 		}
 		if s := obj.shape.lookup(k); s >= 0 {
 			if obj.shape.props[s].flags&pAccessor != 0 {
-				a := obj.slots[s].ref.(*accessor)
-				if a.get == nil {
-					return Undefined, nil
+				if a := obj.accessorAt(s); a != nil {
+					if a.get == nil {
+						return Undefined, nil
+					}
+					return rt.call(a.get, recv, nil)
 				}
-				return rt.call(a.get, recv, nil)
 			}
 			return obj.slots[s], nil
 		}
@@ -1095,6 +1223,14 @@ func (rt *Runtime) ordinarySet(o *Object, k PropertyKey, v Value, recv Value) (b
 					return false, nil
 				}
 				o.slots[s] = v
+				return true, nil
+			}
+			if f&pLazy != 0 && o.slots[s].kind == kindAccessor {
+				// a lazy data property: its value is not needed
+				if f&pWritable == 0 {
+					return false, nil
+				}
+				o.setLazyData(s, v)
 				return true, nil
 			}
 		}

@@ -19,6 +19,8 @@ func TestTimeLimitStopsThrowCatchLoops(t *testing.T) {
 		"recursive":      `function f() { try { f() } catch (e) { f() } } f()`,
 		"catch-rethrow":  `for (;;) { try { try { throw 1 } catch (e) { throw e } } catch (e) {} }`,
 		"promise-reject": `for (;;) { try { Promise.reject(1).catch(function () {}) ; throw 1 } catch (e) {} }`,
+		"microtask-loop": `(function f() { Promise.reject(1).catch(function () { try { throw 2 } catch (e) {} f() }) })()`,
+		"async-loop":     `(async function f() { for (;;) { try { await Promise.reject(1) } catch (e) {} } })()`,
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -27,6 +29,9 @@ func TestTimeLimitStopsThrowCatchLoops(t *testing.T) {
 			rt.SetMemoryLimit(256 << 20)
 			start := time.Now()
 			_, err := rt.RunScript(name+".js", src)
+			if err == nil {
+				err = rt.RunJobsErr() // (microtask loops)
+			}
 			if d := time.Since(start); d > 10*time.Second {
 				t.Fatalf("stopped only after %v", d)
 			}
@@ -147,5 +152,24 @@ func TestMemWalkIncremental(t *testing.T) {
 			t.Fatal("walk never finished")
 		}
 		time.Sleep(walkSlice) // (slices are spaced: see pwNext)
+	}
+}
+
+// Large buffers are charged up front (reservations): a script keeping
+// them must still be stopped near its limit, and one that drops them must
+// not be.
+func TestMemReservationBomb(t *testing.T) {
+	rt := New()
+	rt.SetMemoryLimit(128 << 20)
+	rt.SetTimeLimit(60 * time.Second)
+	if _, err := rt.RunScript("churn.js", `for (var i = 0; i < 200; i++) { var b = new ArrayBuffer(16 << 20); new Uint8Array(b)[0] = 1 }`); err != nil {
+		t.Fatalf("dropped buffers: %v", err)
+	}
+	_, err := rt.RunScript("bomb.js", `var keep = []; for (;;) keep.push(new ArrayBuffer(16 << 20))`)
+	if !isInterrupted(err) || !strings.Contains(err.Error(), "memory") {
+		t.Fatalf("buffer bomb: want termination for memory, got %v", err)
+	}
+	if u := rt.MeasureMemory(); u > 128<<20+32<<20 {
+		t.Errorf("buffer bomb stopped at %d MB, limit 128 MB", u>>20)
 	}
 }

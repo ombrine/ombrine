@@ -47,6 +47,7 @@ type Runtime struct {
 	arrayShape *Shape
 	aiCache    arrayIterCache
 	clShapes   *closureShapeSet
+	nNative    int            // native function objects created (NativeFunctionCount)
 	ctorProto  ctorProtoCache // ctorPrototype (function.go)
 	global     *Object
 	globalLex  map[string]*globalBinding
@@ -95,6 +96,7 @@ type Runtime struct {
 
 	// limits / interrupts
 	interruptFlag   atomic.Int32
+	background      atomic.Bool // SetBackground (memacct.go)
 	interruptMu     sync.Mutex
 	interruptReason any
 	entryEpoch      uint64 // guarded by interruptMu; bumped at every outermost entry and exit
@@ -139,7 +141,11 @@ type Runtime struct {
 	weakNotify *weakNotify
 	kept       []Value // WeakRef targets kept alive until the end of the job
 
-	compileStringsCheck func() error // HostEnsureCanCompileStrings (hostcompile.go)
+	compileStringsCheck func() error                 // HostEnsureCanCompileStrings (hostcompile.go)
+	compileStringsHook  func(*CompileRequest) error  // the same with its arguments (hostcompile.go)
+	codeLike            func(*Object) (string, bool) // HostGetCodeForEval (hostcompile.go)
+
+	atom *atomicsState // agent, task poster, waitAsync (atomics.go)
 }
 
 // New creates a runtime with a fresh global environment.
@@ -232,11 +238,19 @@ func (rt *Runtime) Interrupt(reason any) {
 	rt.interruptReason = reason
 	rt.interruptMu.Unlock()
 	rt.interruptFlag.Store(flagInterrupt)
+	if st := rt.atom; st != nil {
+		st.agent.Interrupt() // wakes a blocked Atomics.wait
+		st.intr.Store(true)
+	}
 }
 
 // ClearInterrupt resets a pending interrupt.
 func (rt *Runtime) ClearInterrupt() {
 	rt.interruptFlag.Store(0)
+	if st := rt.atom; st != nil && st.intr.Load() {
+		st.intr.Store(false)
+		st.agent.ClearInterrupt()
+	}
 }
 
 func (rt *Runtime) checkInterrupt() error {
@@ -405,6 +419,7 @@ type memWatch struct {
 	t     *time.Timer
 	armed bool
 	entry uint64
+	limit int64 // the Runtime's memLimit, copied at each entry
 }
 
 const memWatchInterval = 25 * time.Millisecond
@@ -419,6 +434,7 @@ func (rt *Runtime) startMemWatch(epoch uint64, now time.Time) {
 	}
 	w.mu.Lock()
 	w.entry = epoch
+	w.limit = rt.memLimit // (SetMemoryLimit runs between entries)
 	if !w.armed {
 		w.armed = true
 		if w.t == nil {
@@ -447,7 +463,7 @@ func (rt *Runtime) memWatchTick() {
 		w.armed = false // no entry is running
 		return
 	}
-	limit := rt.memLimit
+	limit := w.limit
 	ceilingCheck()
 	// Ask the Runtime to measure itself when the process heap has grown
 	// a lot since its last measurement: some allocation was not
@@ -497,6 +513,10 @@ func (rt *Runtime) exitAPI() {
 		rt.entryEpoch++ // limit timers of this entry are now void
 		rt.interruptFlag.Store(0)
 		rt.interruptMu.Unlock()
+		if st := rt.atom; st != nil && st.intr.Load() {
+			st.intr.Store(false)
+			st.agent.ClearInterrupt()
+		}
 		rt.vm.resetIfIdle()
 	}
 }
@@ -791,11 +811,12 @@ func ordinaryGetFrom(rt *Runtime, o *Object, k PropertyKey, recv Value) (Value, 
 	}
 	if s := o.shape.lookup(k); s >= 0 {
 		if o.shape.props[s].flags&pAccessor != 0 {
-			a := o.slots[s].ref.(*accessor)
-			if a.get == nil {
-				return Undefined, nil
+			if a := o.accessorAt(s); a != nil {
+				if a.get == nil {
+					return Undefined, nil
+				}
+				return rt.call(a.get, recv, nil)
 			}
-			return rt.call(a.get, recv, nil)
 		}
 		return o.slots[s], nil
 	}

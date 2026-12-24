@@ -1,0 +1,4 @@
+go test fuzz v1
+string("[\\q{\U00044ff2\U00044ff2}]*")
+byte('+')
+[]byte("0")

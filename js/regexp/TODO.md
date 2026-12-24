@@ -55,6 +55,17 @@
   the XID_* adjustments and the Script_Extensions deltas come from UCD 15.0
   (generated from Perl's unicore into `unicode_tables.go`). Characters added in
   Unicode 16/17 may be missing from those properties.
+- `unicode_tables.go` has no generator in the tree (it was produced once from
+  Perl's compiled copy of the UCD 15.0 files). To regenerate (and move to a
+  newer Unicode version), write a `//go:build ignore` gen_unicode.go that
+  reads the UCD files directly (Unicode-3.0 licence, see
+  THIRD_PARTY_NOTICES.md): emoji/emoji-data.txt (Emoji*,
+  Extended_Pictographic), DerivedCoreProperties.txt (Case_Ignorable,
+  Default_Ignorable_Code_Point, Changes_When_*, ID_/XID_Start/Continue for
+  xidStartRemove/xidContinueRemove), extracted/DerivedBinaryProperties.txt
+  (Bidi_Mirrored), ScriptExtensions.txt (scxDelta, against Go's `unicode`
+  scripts) and PropertyValueAliases.txt (scriptAliases), and writes the same
+  range-pair format.
 - Properties of strings (v-mode) are reconstructed because emoji-sequences.txt
   and emoji-zwj-sequences.txt are not available offline:
   - Emoji_Keycap_Sequence and RGI_Emoji_Tag_Sequence are exact.

@@ -676,7 +676,11 @@ func (vm *vm) getPropSlow(o *Object, k PropertyKey, ic *propIC) (Value, error) {
 			if i == d.n {
 				v := p.slots[d.slot]
 				if v.kind == kindAccessor {
-					return vm.callGetter(o, v.ref.(*accessor).get)
+					g, isData := p.lazyGetter(int(d.slot), v)
+					if isData {
+						return p.slots[d.slot], nil
+					}
+					return vm.callGetter(o, g)
 				}
 				return v, nil
 			}
@@ -815,7 +819,11 @@ func (vm *vm) polyValue(o, h *Object, slot int32) (Value, error) {
 	}
 	v := h.slots[slot]
 	if v.kind == kindAccessor {
-		return vm.callGetter(o, v.ref.(*accessor).get)
+		g, isData := h.lazyGetter(int(slot), v)
+		if isData {
+			return h.slots[slot], nil
+		}
+		return vm.callGetter(o, g)
 	}
 	return v, nil
 }
@@ -1650,9 +1658,14 @@ func (vm *vm) directEval(f *frame, args []Value, inParams bool) (Value, error) {
 	if len(args) == 0 {
 		return Undefined, nil
 	}
-	src := args[0]
-	if src.kind != KindString {
-		return src, nil
+	arg0 := args[0]
+	var src string
+	if arg0.kind == KindString {
+		src = arg0.str().flat()
+	} else if s, ok := rt.codeForEval(arg0); ok {
+		src = s // HostGetCodeForEval: a code-like object (TrustedScript)
+	} else {
+		return arg0, nil
 	}
 	ctx := &evalContext{strict: f.code.strict, direct: true}
 	if inParams {
@@ -1679,7 +1692,7 @@ func (vm *vm) directEval(f *frame, args []Value, inParams bool) (Value, error) {
 			}
 		}
 	}
-	code, err := rt.compileEval(src.str().flat(), ctx)
+	code, err := rt.compileEval(src, arg0, ctx)
 	if err != nil {
 		return Undefined, err
 	}

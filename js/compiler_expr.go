@@ -52,9 +52,10 @@ func (c *compiler) expr(e syntax.Expr) {
 			}
 		}
 		site.compiled = re
-		c.fc.regexps = append(c.fc.regexps, site)
+		ss := c.fc.sites()
+		ss.regexps = append(ss.regexps, site)
 		c.markPos(x.Start)
-		c.emit(opRegExp, int32(len(c.fc.regexps)-1))
+		c.emit(opRegExp, int32(len(ss.regexps)-1))
 	case *syntax.TemplateLiteral:
 		c.templateLiteral(x)
 	case *syntax.TaggedTemplate:
@@ -295,8 +296,9 @@ func (c *compiler) taggedTemplate(x *syntax.TaggedTemplate) {
 		}
 		site.raw = append(site.raw, wstr(q.Raw))
 	}
-	c.fc.templates = append(c.fc.templates, site)
-	c.emit(opTemplateObj, int32(len(c.fc.templates)-1))
+	ss := c.fc.sites()
+	ss.templates = append(ss.templates, site)
+	c.emit(opTemplateObj, int32(len(ss.templates)-1))
 	for _, e := range x.Quasi.Exprs {
 		c.expr(e)
 	}

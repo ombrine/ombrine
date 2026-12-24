@@ -322,8 +322,8 @@ func TestCodeCacheAccounting(t *testing.T) {
 	after := codeCache.bytes
 	var base int64 // what the entry was charged when it was added
 	for _, e := range codeCache.m {
-		// the master is never run: its stubs are still stubs
-		base = codeSize(e.master, nil) + int64(len(e.text)) + 512
+		// (the bodies published since for its stubs are not counted)
+		base = bodySize(e.master, nil) + int64(len(e.text)) + 512
 	}
 	codeCache.mu.Unlock()
 	if after <= base {

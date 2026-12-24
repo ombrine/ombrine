@@ -35,15 +35,18 @@ const (
 	locImport // module import cell (index into the module's import table)
 )
 
+// binding is a declared name. The scopes that enclose lazily compiled
+// functions are kept with their bindings as long as the code, so it is
+// packed (48 bytes; see TestLazyStubSize).
 type binding struct {
 	name     string
-	kind     bindKind
 	scope    *scope
-	captured bool
-	loc      locKind
 	index    int
-	declEnd  int // source offset after which the binding is initialized
-	paramIdx int
+	declEnd  int32 // source offset after which the binding is initialized
+	paramIdx int32
+	kind     bindKind
+	loc      locKind
+	captured bool
 	needsTDZ bool
 	earlyRef bool // referenced at a source position before declEnd
 }
@@ -82,43 +85,116 @@ const (
 )
 
 type scope struct {
-	kind       scopeKind
-	parent     *scope
-	fs         *funcScope
-	names      map[string]*binding
+	parent *scope
+	fs     *funcScope
+	// order lists the bindings as declared (and the pseudo-bindings of
+	// `this` and new.target, which have no name to look up); byName
+	// indexes the names of scopes with at least scopeMapMin bindings
+	// (see lookup: most scopes declare a few names, and the scopes that
+	// enclose lazily compiled functions are kept as long as the code)
 	order      []*binding
-	dynamic    bool
-	hasEnv     bool
+	byName     map[string]*binding
 	desc       *scopeDesc
 	descIdx    int
 	envSize    int
 	funcDecls  []*syntax.Function // hoisted function declarations to instantiate on entry
 	annexB     []*syntax.Function // block functions also assigned to var scope
-	evalTarget bool               // sloppy eval may add vars here
-	catchPat   bool               // catch scope whose parameter is a pattern
-	pruned     bool               // syntax tree references dropped (kept by lazy functions)
+	kind       scopeKind
+	dynamic    bool
+	hasEnv     bool
+	evalTarget bool // sloppy eval may add vars here
+	catchPat   bool // catch scope whose parameter is a pattern
+	pruned     bool // syntax tree references dropped (kept by lazy functions)
+}
+
+// scopeMapMin is the number of bindings from which a scope indexes its
+// names with a map; smaller scopes are searched in declaration order (a
+// map costs more memory than the bindings of such a scope, and is no
+// faster to search).
+const scopeMapMin = 16
+
+// lookup returns the binding of name declared in s itself, or nil.
+func (s *scope) lookup(name string) *binding {
+	if s.byName != nil {
+		return s.byName[name]
+	}
+	for _, b := range s.order {
+		if b.name == name && b.kind != bThis && b.kind != bNewTarget {
+			return b
+		}
+	}
+	return nil
+}
+
+// add declares b (a name that s does not declare yet) in s.
+func (s *scope) add(b *binding) {
+	if s.byName == nil && len(s.order) >= scopeMapMin {
+		s.byName = make(map[string]*binding, len(s.order)+1)
+		for _, x := range s.order {
+			if x.kind != bThis && x.kind != bNewTarget {
+				s.byName[x.name] = x
+			}
+		}
+	}
+	if s.byName != nil {
+		s.byName[b.name] = b
+	}
+	s.order = append(s.order, b)
+}
+
+// numNames returns the number of names s declares.
+func (s *scope) numNames() int {
+	n := 0
+	for _, b := range s.order {
+		if b.kind != bThis && b.kind != bNewTarget {
+			n++
+		}
+	}
+	return n
 }
 
 type funcScope struct {
-	node       *syntax.Function
-	parent     *funcScope
-	top        *scope
+	node    *syntax.Function
+	parent  *funcScope
+	top     *scope
+	thisB   *binding
+	ntB     *binding
+	argsB   *binding
+	calleeB *binding
+	class   *syntax.Class
+	// the declarations of a script or eval program (noTopDecls for
+	// functions: read through the promoted fields, written through decls)
+	*topDecls
+	// what nested functions need to be skipped when this function is
+	// compiled lazily (see skipData in lazy.go)
+	children []*funcScope
+	free     []freeRef      // references to bindings of enclosing functions
+	freeIdx  map[string]int // index into free (large lists)
+	skip     *skipData      // the function was skipped by a re-parse
+	// (the flags are together: funcScopes are kept for the functions that
+	// enclose lazy stubs, see TestLazyStubSize)
 	strict     bool
 	arrow      bool
 	isScript   bool
 	isEval     bool
 	isModule   bool // module body (synthetic function)
 	hasEval    bool // contains a direct eval call (own body)
-	thisB      *binding
-	ntB        *binding
-	argsB      *binding
 	mappedArgs bool
-	calleeB    *binding
 	derived    bool
 	classCtor  bool
 	usesThis   bool
 	usesArgs   bool
 	usesSuper  bool
+	fieldInit  bool // synthetic class field initializer / static block
+	out        outEffects
+	iife       bool // called where it is defined: compiled eagerly
+	frozen     bool // kept by lazy stubs (compiled; must not change)
+}
+
+// topDecls holds the top-level declarations of a script or eval program.
+// Only their funcScope has one: a funcScope is made for every function
+// analyzed, and kept for the functions that enclose lazy stubs.
+type topDecls struct {
 	// script-level declarations (global)
 	globalVars    []string
 	globalFuncs   []*syntax.Function
@@ -134,17 +210,24 @@ type funcScope struct {
 	evalVarSet    map[string]struct{}
 	evalAnnexB    []string         // sloppy eval: Annex B block function names (not also var/function names)
 	evalAnnexReg  map[string]int32 // compiler: register holding whether evalAnnexB[i] was declared
-	fieldInit     bool             // synthetic class field initializer / static block
-	class         *syntax.Class
-	// what nested functions need to be skipped when this function is
-	// compiled lazily (see skipData in lazy.go)
-	children []*funcScope
-	free     []freeRef      // references to bindings of enclosing functions
-	freeIdx  map[string]int // index into free (large lists)
-	out      outEffects
-	iife     bool      // called where it is defined: compiled eagerly
-	skip     *skipData // the function was skipped by a re-parse
-	frozen   bool      // kept by lazy stubs (compiled; must not change)
+}
+
+// noTopDecls is the topDecls of every funcScope without declarations of
+// its own. It stays empty: nothing may write through it (see decls).
+var noTopDecls = &topDecls{}
+
+// newFuncScope returns a funcScope without top-level declarations.
+func newFuncScope(fs funcScope) *funcScope {
+	fs.topDecls = noTopDecls
+	return &fs
+}
+
+// decls returns fs's own topDecls, for writing.
+func (fs *funcScope) decls() *topDecls {
+	if fs.topDecls == noTopDecls {
+		fs.topDecls = &topDecls{}
+	}
+	return fs.topDecls
 }
 
 // analysis holds the results of scope analysis.
@@ -257,7 +340,7 @@ func (an *analyzer) pushScope(kind scopeKind, node syntax.Node) *scope {
 func (an *analyzer) popScope() { an.scope = an.scope.parent }
 
 func (an *analyzer) declare(s *scope, name string, kind bindKind, pos int) *binding {
-	if b, ok := s.names[name]; ok {
+	if b := s.lookup(name); b != nil {
 		// redeclaration rules
 		lex := func(k bindKind) bool {
 			return k == bLet || k == bConst || k == bClass || k == bImport
@@ -281,12 +364,8 @@ func (an *analyzer) declare(s *scope, name string, kind bindKind, pos int) *bind
 		}
 		return b
 	}
-	b := &binding{name: name, kind: kind, scope: s, declEnd: pos}
-	if s.names == nil {
-		s.names = make(map[string]*binding, 4)
-	}
-	s.names[name] = b
-	s.order = append(s.order, b)
+	b := &binding{name: name, kind: kind, scope: s, declEnd: int32(pos)}
+	s.add(b)
 	return b
 }
 
@@ -316,7 +395,7 @@ func analyzeProgram(prog *syntax.Program, ec *evalContext) (a *analysis, err err
 			panic(r)
 		}
 	}()
-	fs := &funcScope{isScript: ec == nil, isEval: ec != nil, strict: prog.Strict}
+	fs := newFuncScope(funcScope{isScript: ec == nil, isEval: ec != nil, strict: prog.Strict})
 	an.fs = fs
 	kind := scScript
 	if ec != nil {
@@ -379,17 +458,19 @@ func (an *analyzer) hoistDeclarations(body []syntax.Stmt, s *scope, isTop bool) 
 					if isConst, ok := fs.globalLexKind[name]; ok && !isConst {
 						an.errorf(d.Func.Name.Start, "Identifier '"+name+"' has already been declared")
 					}
-					fs.globalFuncs = append(fs.globalFuncs, d.Func)
+					td := fs.decls()
+					td.globalFuncs = append(td.globalFuncs, d.Func)
 					fs.addGlobalVar(name)
 				} else {
-					fs.evalFuncs = append(fs.evalFuncs, d.Func)
+					td := fs.decls()
+					td.evalFuncs = append(td.evalFuncs, d.Func)
 					fs.addEvalVar(name)
 				}
 				continue
 			}
 			if fs.isModule && s == fs.top {
 				// module-level functions are lexical declarations
-				if _, dup := s.names[name]; dup {
+				if s.lookup(name) != nil {
 					an.errorf(d.Func.Name.Start, "Identifier '"+name+"' has already been declared")
 				}
 			}
@@ -410,18 +491,19 @@ func (an *analyzer) hoistDeclarations(body []syntax.Stmt, s *scope, isTop bool) 
 						return
 					}
 					b := an.declare(s, id.Name, k, id.Start)
-					b.declEnd = dd.End
+					b.declEnd = int32(dd.End)
 				})
 			}
 		case *syntax.ClassDecl:
 			id := d.Class.Name
 			if s.kind == scScript {
 				an.declareGlobalLex(id, false)
-				fs.globalClasses = append(fs.globalClasses, id.Name)
+				td := fs.decls()
+				td.globalClasses = append(td.globalClasses, id.Name)
 				continue
 			}
 			b := an.declare(s, id.Name, bClass, id.Start)
-			b.declEnd = d.End
+			b.declEnd = int32(d.End)
 		}
 	}
 	if s.kind == scScript {
@@ -441,14 +523,15 @@ func (an *analyzer) declareGlobalLex(id *syntax.Identifier, isConst bool) {
 	if _, ok := fs.globalLexKind[id.Name]; ok {
 		an.errorf(id.Start, "Identifier '"+id.Name+"' has already been declared")
 	}
-	if fs.globalLexKind == nil {
-		fs.globalLexKind = map[string]bool{}
+	td := fs.decls()
+	if td.globalLexKind == nil {
+		td.globalLexKind = map[string]bool{}
 	}
-	fs.globalLexKind[id.Name] = isConst
+	td.globalLexKind[id.Name] = isConst
 	if isConst {
-		fs.globalConsts = append(fs.globalConsts, id.Name)
+		td.globalConsts = append(td.globalConsts, id.Name)
 	} else {
-		fs.globalLets = append(fs.globalLets, id.Name)
+		td.globalLets = append(td.globalLets, id.Name)
 	}
 }
 
@@ -457,11 +540,12 @@ func (fs *funcScope) addGlobalVar(name string) {
 	if _, ok := fs.globalVarSet[name]; ok {
 		return
 	}
-	if fs.globalVarSet == nil {
-		fs.globalVarSet = map[string]struct{}{}
+	td := fs.decls()
+	if td.globalVarSet == nil {
+		td.globalVarSet = map[string]struct{}{}
 	}
-	fs.globalVarSet[name] = struct{}{}
-	fs.globalVars = append(fs.globalVars, name)
+	td.globalVarSet[name] = struct{}{}
+	td.globalVars = append(td.globalVars, name)
 }
 
 // addEvalVar records a sloppy-eval var/function name once.
@@ -469,11 +553,12 @@ func (fs *funcScope) addEvalVar(name string) {
 	if _, ok := fs.evalVarSet[name]; ok {
 		return
 	}
-	if fs.evalVarSet == nil {
-		fs.evalVarSet = map[string]struct{}{}
+	td := fs.decls()
+	if td.evalVarSet == nil {
+		td.evalVarSet = map[string]struct{}{}
 	}
-	fs.evalVarSet[name] = struct{}{}
-	fs.evalVars = append(fs.evalVars, name)
+	td.evalVarSet[name] = struct{}{}
+	td.evalVars = append(td.evalVars, name)
 }
 
 // collectVars collects var-declared names (not entering functions).
@@ -550,8 +635,8 @@ func (an *analyzer) checkVarConflict(id *syntax.Identifier, forOf bool) {
 		if sc.kind == scFunction || sc.kind == scScript || sc.kind == scEval {
 			return
 		}
-		b, ok := sc.names[id.Name]
-		if !ok {
+		b := sc.lookup(id.Name)
+		if b == nil {
 			continue
 		}
 		if sc.kind == scCatch && b.kind == bCatch {
@@ -577,7 +662,7 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 	switch d := st.(type) {
 	case *syntax.FunctionDecl:
 		name := d.Func.Name.Name
-		if existing, ok := s.names[name]; ok && existing.kind == bFunc {
+		if existing := s.lookup(name); existing != nil && existing.kind == bFunc {
 			plain := !an.fs.strict && !d.Func.Async && !d.Func.Generator
 			for _, f := range s.funcDecls {
 				if f.Name.Name == name && (f.Async || f.Generator) {
@@ -605,13 +690,14 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 					an.fs.addGlobalVar(name)
 				} else if vs.kind == scEval && !an.fs.strict {
 					if _, ok := an.fs.evalVarSet[name]; !ok {
-						if an.fs.evalVarSet == nil {
-							an.fs.evalVarSet = map[string]struct{}{}
+						td := an.fs.decls()
+						if td.evalVarSet == nil {
+							td.evalVarSet = map[string]struct{}{}
 						}
-						an.fs.evalVarSet[name] = struct{}{}
-						an.fs.evalAnnexB = append(an.fs.evalAnnexB, name)
+						td.evalVarSet[name] = struct{}{}
+						td.evalAnnexB = append(td.evalAnnexB, name)
 					}
-				} else if _, ok := vs.names[name]; !ok {
+				} else if vs.lookup(name) == nil {
 					b := an.declare(vs, name, bVar, d.Func.Name.Start)
 					// The var binding appears only now, when its block is
 					// analyzed: functions analyzed earlier that refer to
@@ -635,12 +721,12 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 		for _, dd := range d.Decls {
 			syntax.BoundNames(dd.Target, func(id *syntax.Identifier) {
 				b := an.declare(s, id.Name, k, id.Start)
-				b.declEnd = dd.End
+				b.declEnd = int32(dd.End)
 			})
 		}
 	case *syntax.ClassDecl:
 		b := an.declare(s, d.Class.Name.Name, bClass, d.Class.Name.Start)
-		b.declEnd = d.End
+		b.declEnd = int32(d.End)
 	case *syntax.LabeledStmt:
 		// labelled function declarations in blocks
 		if fd, ok := d.Body.(*syntax.FunctionDecl); ok {
@@ -653,7 +739,7 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 // and the var scope (exclusive of the block itself).
 func (an *analyzer) annexBAllowed(name string, block *scope) bool {
 	for s := block.parent; s != nil; s = s.parent {
-		if b, ok := s.names[name]; ok {
+		if b := s.lookup(name); b != nil {
 			if b.isLexical() || b.kind == bFunc && s.kind != scFunction && s.kind != scScript && s.kind != scEval ||
 				b.kind == bCatch && s.catchPat {
 				// an enclosing block's own function counts as lexical,
@@ -689,7 +775,7 @@ func resolveIn(s *scope, name string) resolution {
 			r.dynamic = true
 			return r
 		}
-		if b, ok := s.names[name]; ok {
+		if b := s.lookup(name); b != nil {
 			r.b = b
 			r.crossFn = b.scope.fs != startFs
 			return r
@@ -699,11 +785,7 @@ func resolveIn(s *scope, name string) resolution {
 			fs := s.fs
 			if fs.argsB == nil {
 				fs.argsB = &binding{name: "arguments", kind: bArguments, scope: s}
-				if s.names == nil {
-					s.names = map[string]*binding{}
-				}
-				s.names["arguments"] = fs.argsB
-				s.order = append(s.order, fs.argsB)
+				s.add(fs.argsB)
 			}
 			r.b = fs.argsB
 			r.crossFn = fs != startFs
@@ -727,7 +809,7 @@ func (an *analyzer) ref(name string, pos int) resolution {
 		if (r.crossFn || r.b.scope.dynamic) && !r.b.captured {
 			r.b.captured = true
 		}
-		if pos >= 0 && pos < r.b.declEnd && !r.b.earlyRef {
+		if pos >= 0 && pos < int(r.b.declEnd) && !r.b.earlyRef {
 			r.b.earlyRef = true
 		}
 		if r.crossFn && pos >= 0 && !an.a.lazyOff() {
@@ -978,7 +1060,7 @@ func (an *analyzer) forInOf(node syntax.Node, left syntax.Node, right syntax.Exp
 				b := an.declare(ls, id.Name, k, id.Start)
 				// uses in the head's expression (which precedes the
 				// binding's initialization) need a TDZ check
-				b.declEnd = max(d.End, body.Pos())
+				b.declEnd = int32(max(d.End, body.Pos()))
 			})
 		}
 	}
@@ -1240,7 +1322,7 @@ func (an *analyzer) function(f *syntax.Function) {
 		return
 	}
 	saveScope, saveFs := an.scope, an.fs
-	fs := &funcScope{node: f, parent: an.fs, strict: f.Strict, arrow: f.Kind == syntax.FuncArrow}
+	fs := newFuncScope(funcScope{node: f, parent: an.fs, strict: f.Strict, arrow: f.Kind == syntax.FuncArrow})
 	fs.iife = f == an.iife
 	if an.fs != nil && !an.fs.frozen {
 		an.fs.children = append(an.fs.children, fs)
@@ -1264,7 +1346,7 @@ func (an *analyzer) function(f *syntax.Function) {
 	for i, p := range f.Params {
 		syntax.BoundNames(p, func(id *syntax.Identifier) {
 			b := an.declare(top, id.Name, bParam, id.Start)
-			b.paramIdx = i
+			b.paramIdx = int32(i)
 			b.kind = bParam
 			if _, simple := p.(*syntax.Identifier); !simple {
 				b.paramIdx = -1
@@ -1280,7 +1362,7 @@ func (an *analyzer) function(f *syntax.Function) {
 	an.hoistDeclarations(f.Body, top, true)
 	// callee binding for named function expressions
 	if f.IsExpr && f.Name != nil && f.Kind == syntax.FuncNormal {
-		if _, ok := top.names[f.Name.Name]; !ok {
+		if top.lookup(f.Name.Name) == nil {
 			fs.calleeB = an.declare(top, f.Name.Name, bCallee, f.Name.Start)
 		}
 	}
@@ -1303,7 +1385,7 @@ func (an *analyzer) function(f *syntax.Function) {
 		// mapped arguments object: parameters live in the environment
 		for _, p := range f.Params {
 			if id, ok := p.(*syntax.Identifier); ok {
-				if b := top.names[id.Name]; b != nil && b.kind == bParam {
+				if b := top.lookup(id.Name); b != nil && b.kind == bParam {
 					b.captured = true
 				}
 			}
@@ -1323,7 +1405,7 @@ func (an *analyzer) class(c *syntax.Class) {
 	ci.scope = cs
 	if c.Name != nil {
 		b := an.declare(cs, c.Name.Name, bClassInner, c.Name.Start)
-		b.declEnd = c.End
+		b.declEnd = int32(c.End)
 		b.needsTDZ = true
 	}
 	// private names
@@ -1398,7 +1480,7 @@ func (an *analyzer) class(c *syntax.Class) {
 // fieldFunction analyzes field initializers as the body of a synthetic method.
 func (an *analyzer) fieldFunction(f *syntax.Function, members []*syntax.ClassMember) {
 	saveScope, saveFs := an.scope, an.fs
-	fs := &funcScope{node: f, parent: an.fs, strict: true, fieldInit: true}
+	fs := newFuncScope(funcScope{node: f, parent: an.fs, strict: true, fieldInit: true})
 	if an.fs != nil && !an.fs.frozen {
 		an.fs.children = append(an.fs.children, fs)
 	}
@@ -1453,7 +1535,7 @@ func analyzeModule(prog *syntax.Program, f *syntax.Function) (a *analysis, err e
 		}
 	}()
 	// an outer script scope provides global name resolution
-	fs := &funcScope{isScript: true, strict: true}
+	fs := newFuncScope(funcScope{isScript: true, strict: true})
 	an.fs = fs
 	top := an.pushScope(scScript, prog)
 	fs.top = top
@@ -1465,7 +1547,7 @@ func analyzeModule(prog *syntax.Program, f *syntax.Function) (a *analysis, err e
 func (an *analyzer) declareModuleBindings(top *scope, f *syntax.Function) {
 	for i, ie := range an.moduleInfo.Imports {
 		b := an.declare(top, ie.LocalName, bImport, ie.Pos)
-		b.paramIdx = i
+		b.paramIdx = int32(i)
 	}
 	for _, st := range f.Body {
 		if ed, ok := st.(*syntax.ExportDefaultExpr); ok {
@@ -1476,7 +1558,7 @@ func (an *analyzer) declareModuleBindings(top *scope, f *syntax.Function) {
 
 func (an *analyzer) finishModule(top *scope) {
 	for _, e := range an.moduleInfo.LocalExports {
-		if top.names[e.LocalName] == nil {
+		if top.lookup(e.LocalName) == nil {
 			an.errorf(e.Pos, "Export '"+e.LocalName+"' is not defined in module")
 		}
 	}

@@ -54,8 +54,12 @@ test/built-ins pass) and the remaining failure groups are documented in
   `rt.SetDefaultLocale(tag)` sets the default locale (default `en-US`).
   Dates use `\u0020` rather than ICU 72's `\u202f` before AM/PM, like
   browsers do for compatibility.
-- **Atomics** are missing. A `SharedArrayBuffer` constructor exists, but there
-  is no cross-thread sharing, since a Runtime is single-threaded.
+- **Atomics / SharedArrayBuffer** (done 2026-12-24, atomics.go): backed by
+  `internal/sharedmem`, shared between Runtimes (`NewSharedArrayBuffer`,
+  `SharedBuffer`, `Agent`, `SetCanBlock`, `SetTaskPoster`; see
+  ARCHITECTURE.md). Left: the ECMAScript memory model's tearing rules are
+  only as good as Go's (plain typed-array accesses to shared memory are
+  unsynchronised byte/word accesses); `Atomics.pause` does not spin.
 - **Explicit resource management** is not supported: no `using`,
   `await using`, `DisposableStack` or `Symbol.dispose`.
 - **Other recent proposals** that are not done: `Math.sumPrecise`,
@@ -128,8 +132,23 @@ test/built-ins pass) and the remaining failure groups are documented in
     measures what it really retains by walking its reachable graph, and is
     terminated only if that exceeds its limit. Garbage therefore never
     counts against a Runtime.
-  - A watcher also requests a walk when the process heap grows a lot with
-    little charged (an allocation path that is not charged).
+  - The walk is incremental (slices of 3 ms, at most a third of the
+    thread, driven by charges and the watcher): tumblr/twitch Back used to
+    stall 0.8-1.3 s in one walk of 350-450 MB of JS heap. It still runs on
+    the Runtime's goroutine (it reads VM structures the script mutates);
+    moving it off-thread would need a snapshot or a stop-the-VM handshake.
+    Small Runtimes (usage bound under 64 MB) still walk in one go, so a
+    burst past the limit is stopped within its entry. Past limit/4 over,
+    or when the process heap grows by limit/4 during a walk, slices get
+    faster (and a short walk finishes at once); past twice the limit, or
+    for a large reservation that does not fit, the walk finishes at once.
+    Measured: live tumblr/twitch, the longest walk step went from 0.3-0.9 s
+    to 4-24 ms, except one step of up to 100 ms for a page's first big
+    walk; TestReviewMemoryBounds peaks are as before.
+  - A watcher also requests a walk when the process heap grows a lot,
+    but the Runtime only starts one if it charged at least 256 KB since
+    its last measurement (growth by layout, images or other tabs no
+    longer makes every Runtime walk).
   - `SetProcessMemoryLimit` (default 4 GiB) is a last-resort ceiling on the
     process heap: the Runtime with the largest measured usage is
     terminated.
@@ -359,7 +378,7 @@ time limit, and a top-level string argument is passed through whole.
 
 ## For webapi
 
-- **Request (SECURITY_STATUS top 9): an interrupt accessor for host work.**
+- **Request (docs/security-status.md top 9): an interrupt accessor for host work.**
   Long native work (style, layout, Range, canvas) polls whether the
   script that called it was interrupted, so Stop / the time limit / close
   take effect inside it. Please add a cheap, side-effect-free
@@ -444,14 +463,12 @@ Found by the differential harness against headless Chromium
 
 ## Requests from webapi (oracle findings)
 
-- **Atomics** (low priority). webapi removes the `SharedArrayBuffer` global
-  because documents are never cross-origin isolated (no COOP/COEP;
-  `crossOriginIsolated` is false, as in a non-isolated Chromium page), so
-  sites do not take Atomics code paths today. Once isolation (and workers
-  sharing memory) exist, webapi needs `Atomics` (load/store/add/.../wait/
-  notify/waitAsync) on SharedArrayBuffer- and ArrayBuffer-backed integer
-  typed arrays, plus a way to share one SAB backing store between two
-  Runtimes (e.g. `rt.NewSharedArrayBuffer(store)` / `SharedBufferStore(o)`).
+- (done 2026-12-24, atomics.go) **Atomics** and SharedArrayBuffer sharing
+  between Runtimes: `rt.NewSharedArrayBuffer(*sharedmem.Buffer)`,
+  `(*Object).SharedBuffer()`, `rt.Agent()`, `rt.SetCanBlock(false)` on
+  windows, `rt.SetTaskPoster(...)` for Atomics.waitAsync,
+  `rt.CancelAsyncWaits()` on worker termination. webapi wiring (structured
+  clone of SABs, posters, Wasm `Config.Agent`) is coi's integration.
 
 - (done 2026-12-23, `js/brand.go`: `(*Object).Brand()` returns BrandProxy;
   also `EnumerableOwnKeys`, `OwnDataValue`, `DefineDataPropertyKey`,
@@ -658,17 +675,19 @@ after the fixes.
 - Code cache (codecache.go), in memory, process-wide, LRU (128 MiB
   default, `SetCodeCacheLimit`, `ClearCodeCache`). Off unless the
   embedder calls `rt.SetCodeCachePartition(key)` (top-level site +
-  private marker: requested in webapi/engine TODO). A hit clones the
-  pristine master FuncCode tree (fresh inline caches, template objects,
-  regexp sites, strings, lazy stubs share only frozen scopes): 0.3-0.7 ms
-  instead of 30-60 ms for a 600-900 KB amazon bundle. Keyed by partition
-  + text hash, verified by comparing the whole text. Lazy stubs of cached
-  code are shared: the first runtime that compiles one publishes a
-  pristine copy (`lazyFunc.compiled`), later runtimes clone it.
+  private marker: requested in webapi/engine TODO). A hit gives the
+  runtime its own FuncCode headers over the cached bodies (fresh inline
+  caches, template objects, regexp sites, strings; bytecode, tables and
+  the lazy stubs' frozen scopes are shared, see "Memory of compiled
+  code" below): 0.3-0.7 ms instead of 30-60 ms for a 600-900 KB amazon
+  bundle. Keyed by partition + text hash, verified by comparing the whole
+  text. Lazy stubs of cached code are shared: the first runtime that
+  compiles one publishes its body (`lazyFunc.compiled`), later runtimes
+  run that body with their own header.
 - Off-thread compilation (precompile.go): `PrecompileScript` on any
-  goroutine, `rt.RunPrecompiled(p)` adopts a copy (memory charged,
-  interrupts wired to the runtime). Integration requested in
-  engine/TODO.md.
+  goroutine, `rt.RunPrecompiled(p)` runs the compiled body with headers
+  of its own (memory charged, interrupts wired to the runtime).
+  Integration requested in engine/TODO.md.
 - Numbers (lab host, GOMAXPROCS=4 pinned, medians of 5; 113 real bundles,
   25 MB; amazon = 14 scripts, 3.1 MB, from the amazon.fr recordings):
   - all bundles: compile 2004-2256 -> 1327-1338 ms (-33..-41%), compile
@@ -1027,3 +1046,140 @@ and writes an HTML page to run in Chromium by hand.
 Open (low): Proxy `ownKeys` (`proxyHandler.keys`), `Map.groupBy` and
 `AggregateError` copy script-built lists into Go slices without charging;
 the source lists were charged, so this is a constant factor, not a bypass.
+
+## WebAssembly support hooks (js/wasm_support.go, 2026-12-23)
+Small exported additions for the WebAssembly JS API (webapi/wasm*.go):
+`Runtime.CheckInterrupt` (the wasm Store's Poll hook, so time limits and
+Stop interrupt Wasm loops), `BigInt`/`Value.BigInt`/`Runtime.ToBigInt`
+(i64 <-> BigInt), and host-owned ArrayBuffers for WebAssembly.Memory:
+`NewHostArrayBuffer`, `NewHostResizableArrayBuffer` (resize calls the
+host), `SetHostArrayBufferData`, `ForceDetachArrayBuffer`,
+`IsHostArrayBuffer`. A host-owned buffer (`arrayBuffer.hostOwned`) is not
+charged to the heap budget nor counted by the memory walker (the Wasm Store
+accounts for it), and script cannot detach it: transfer() and
+transferToFixedLength() throw a TypeError, DetachArrayBuffer reports false.
+JS->Wasm calls go through native functions, so they count against the
+call depth like any native; no other VM change. Follow-up (low): an
+exported Wasm function call allocates its argument/result slices; a
+dedicated fast path could avoid that if Wasm-heavy pages show it.
+
+## Object model memory (memjs-obj, 2026-12-24)
+Landed (measured with cmd/membench; guards in `shape_test.go`,
+`lazyprop_test.go`, `webapi/realm_mem_test.go`):
+- Lazy host members (`lazyprop.go`): `DefineLazyMethod` /
+  `DefineLazyAccessor` store a placeholder in the slot and create the
+  native function objects on first use. webapi's `Class.Method`, `Getter`,
+  `Prop`, `PromiseMethod`, `MethodOptArgs` use them: a fresh window makes
+  about 1300 native functions instead of about 14000; with the two
+  changes below it costs 2.4 MB of heap instead of 6.4 MB.
+- Shapes: `Shape` is 80 bytes (was 128); the per-lineage lookup index is
+  an open-addressing `[]uint32` table (was a Go map), built only for
+  shapes with more than 8 properties and filled lazily.
+- A function's `prototype` object is created on first need (`lazyProto`
+  in `function.go`): a function closure costs 320 bytes instead of 512.
+Not done:
+- Object header 120 -> 88 bytes (`internal` and `ex` moved to `objExtra`
+  behind accessors, `ofExotic` flag for the hot `ex == nil` tests).
+  Prototyped by script and measured: JS heap -14 MB of 228 (bsky), -36 MB
+  of 683 (10 tabs); tests and test262 unchanged. Not landed: property
+  access +3%, global loop +3%, a typed array loop +14% in CPU time, while
+  the same code with the header padded back to 120 bytes loses nothing,
+  so the cost comes with the block sizes (96/160/224 bytes are not
+  cache-line multiples as 128/256 are), not with the accessors. Needs a
+  wider benchmark set, or a layout that keeps blocks aligned, before it
+  is tried again.
+- Slot arrays grown by `append` (objects built by assignment): exact-fit
+  growth along the shape chain was tried and gave nothing (objects leave
+  the first chain; the slack is about 1% of the JS heap).
+- Still eager per window: `Class.Static`, `PromiseGetter`, `LenientProp`,
+  `Unforgeable*`, `Const` (WebGL constants, about 0.36 MB per window),
+  constructor and prototype objects of every interface (about 0.5 MB), the
+  JS built-ins (about 0.6 MB), the VM's first stack (128 KB). Dictionary
+  objects built during realm setup keep `append` slack in slots and props
+  (about 0.2 MB per window): a trim after setup would return it.
+- `enumCache.keys` duplicates what `vals` holds (about 40% of
+  `buildEnumCache`'s memory); `jsString` could drop to 64 bytes (lengths
+  as int32); `funcData` holds closure-only and native-only fields in one
+  72-byte record.
+
+## Memory of compiled code (memjs-code, 2026-12-24)
+
+Done (numbers: a 10-tab session keeps 195 MB of compiled code instead
+of 286, an amazon search page 31 instead of 61, bsky 48 instead of 57;
+same tree without and with the change, heap after a GC):
+- `FuncCode` is one runtime's header (224 bytes, was over 300 and the
+  whole function) over three parts (`bytecode.go`): `funcShape` (name,
+  kind, length: immutable), `funcBody` (bytecode, names, scope layouts,
+  line tables: immutable once compiled, shared by every runtime that
+  runs the script) and `funcState` (this runtime's nested functions,
+  regexp and template sites). Their fields are promoted, so code reads
+  `code.x` as before. A code cache hit, `RunPrecompiled` and a lazy stub
+  of cached code (`lazyFunc.compiled`) give the runtime its own headers,
+  inline caches, constants and sites over the shared bodies (`instantiate`
+  in `codecache.go`): nothing immutable is copied per runtime any more
+  (`cloneCode` held 56 MB with 10 tabs). A hit also keeps the cache's
+  copy of the source text instead of the caller's.
+- A function that is not called costs its header, its `lazyFunc` (128
+  bytes) and its share of the tables: 450 bytes, was 700; one of a cached
+  script that another runtime holds already costs 233 bytes
+  (`TestUncalledFunctionMemory`, `TestCachedCodeMemory`; sizes in
+  `TestLazyStubSize`).
+- Rule for the header: what the interpreter reads per call, per constant
+  load and per property access is in the header (`ics`, `gics`, `consts`,
+  and copies of `code`, `nlocals`, `maxStack`, `nparams` and the shape
+  flags). With all of it behind the three pointers (a 144-byte header)
+  calls were 3-5% slower, closure and object creation 7-9%; with the
+  copies the same tree measures within 1% on calls, Fib27 and the
+  geomean of the 18 benchmarks. The copies shadow the promoted fields of
+  the same name: the compiler writes the header, `seal` stores it in the
+  body and shape (`finish`, `defaultCtor`), `bind` loads it. Code that
+  sets one of these fields after `finish` must write both (as
+  `setFuncShape` and `lazyStub` do); `headerStale` checks it
+  (`TestHeaderCopies`, and the lazy cross-check).
+- The shared empty parts (`noBody`, `noState`, `noRare`, `noSites`,
+  `noTopDecls`) must never be written (`TestSharedEmptyCode` runs after
+  the whole package). The memory walk marks by address: a struct that is
+  the first field of another shares its address, which is why
+  `lazyFunc.static` is not first.
+- What a lazy stub keeps of the analyzer's scopes is packed
+  (`scope.go`): a `binding` is 48 bytes, a `funcScope` 160 (the
+  declaration lists of scripts and evals are in `topDecls`), a `scope`
+  128, with a name map only from 16 bindings up (a linear search
+  below that). A compiled function with a closure that is not called keeps
+  1601 bytes, was 2722 (`TestRetainedScopeMemory`).
+- Tables built with `append` are clipped when a function is finished
+  (`TestCodeTablesClipped`), and so is a compiled regexp program.
+
+Not done:
+- `names`, the nested function table, the scope layouts and `argMap` are
+  behind the body or state pointer: `arguments.length` and property
+  accesses that miss the inline cache pay one more load
+  (BenchmarkArgumentsObject +2 to +6%, the other benchmarks within the
+  noise of the hosts). A 256-byte header that also holds `names` and the
+  inline cache counts was measured: it brings that benchmark back and
+  costs BenchmarkFib27 2%, and an order with the call path in the first
+  cache line was slower still (run1's code moves with every offset), so
+  the 224-byte one stayed.
+- Inline caches are the largest remaining item (`allocICs`: 32 MB of the
+  195 with 10 tabs): a `propIC` is 64 bytes for every property site of
+  every compiled function. `holder`/`hshape`/`hver`, `trans`, `deep` and
+  `poly` are each used by few sites: one pointer to a side record would
+  make it 24 bytes. It is the VM's structure (vm.go, vm_ops.go).
+- Bytecode is `[]int32` (`finish`: 39 MB with 10 tabs, with the line
+  tables): most operands fit 16 bits.
+- Lazy stubs still hold 36 MB with 10 tabs (was 62): the `lazyFunc`
+  with its skip data and scope chain. Functions of a module or of a
+  script that is not cached never share them.
+- Module code is not in the code cache: every document that imports the
+  same module compiles it again and keeps its own bodies. The compiled
+  bodies could be cached by partition and text as for classic scripts
+  and given to each runtime with `instantiate` + `setModule`, if the
+  module record's static part (requests, import and export entries,
+  `import.meta` use) is kept beside the body. engine's
+  TestModuleScriptFanoutBounded measures both halves.
+- The source text of a script is one string per document even when the
+  compiled code is shared (the embedder decodes the response body to a
+  new string before `RunScript` or `PrecompileScript`; on a code cache
+  hit js drops it and keeps the cache's). Handing js the bytes, or
+  looking the cache up by hash before decoding, would avoid the
+  transient copy: an engine/netload change.

@@ -338,7 +338,7 @@ func (rt *Runtime) initSymbol() {
 		if nt != nil {
 			return Undefined, rt.typeError("Symbol is not a constructor")
 		}
-		s := &Symbol{}
+		s := &Symbol{id: nextSymbolID()}
 		if d := arg(args, 0); d.kind != KindUndefined {
 			ds, err := rt.toString(d)
 			if err != nil {
@@ -362,7 +362,7 @@ func (rt *Runtime) initSymbol() {
 		if sym, ok := rt.symbolRegistry[key]; ok {
 			return symVal(sym), nil
 		}
-		sym := &Symbol{desc: s, registered: true}
+		sym := &Symbol{desc: s, registered: true, id: nextSymbolID()}
 		rt.symbolRegistry[key] = sym
 		return symVal(sym), nil
 	})

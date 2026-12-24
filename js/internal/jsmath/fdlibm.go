@@ -1,6 +1,11 @@
 // expm1, log1p, sinh, cosh, tanh, asinh, acosh, atanh and log10: ports of
-// the fdlibm algorithms as glibc ships them (sysdeps/ieee754/dbl-64), on
-// top of this package's Exp and Log, so the results match Chromium on Linux.
+// Sun's fdlibm 5.3 (netlib.org/fdlibm; FreeBSD msun carries the same
+// code), on top of this package's Exp and Log, so the results match
+// Chromium on Linux. Expm1 and Log1p evaluate their polynomials in the
+// split order of Naohiko Shimizu's 1997 modification of s_expm1.c and
+// s_log1p.c (distributed with fdlibm's notice, e.g. in glibc's dbl-64
+// files), which the Chromium results depend on; nothing else is taken
+// from glibc.
 //
 // Products that feed an addition are written float64(a*b): Go fuses a*b+c
 // into one FMA on arm64 (and GOAMD64=v3), even when the product has other
@@ -15,6 +20,9 @@
 // Permission to use, copy, modify, and distribute this
 // software is freely granted, provided that this notice
 // is preserved.
+//
+// Modified by Naohiko Shimizu/Tokai University, Japan 1997/08/25,
+// for performance improvement on pipelined processors.
 
 package jsmath
 
@@ -268,25 +276,25 @@ func Sinh(x float64) float64 {
 // Cosh is the hyperbolic cosine.
 func Cosh(x float64) float64 {
 	ix := hiWord(x) & 0x7fffffff
-	if ix >= 0x7ff00000 {
+	if ix >= 0x7ff00000 { // Inf or NaN
 		return x * x
 	}
-	if ix < 0x40360000 { // |x| < 22
-		if ix < 0x3fd62e43 { // |x| < 0.5*ln2
-			if ix < 0x3c800000 {
-				return 1
-			}
-			t := Expm1(math.Abs(x))
-			w := 1.0 + t
-			return 1.0 + float64(t*t)/(w+w)
+	if ix < 0x3fd62e43 { // |x| < 0.5*ln2: 1 + expm1(|x|)^2/(2*exp(|x|))
+		t := Expm1(math.Abs(x))
+		w := 1.0 + t
+		if ix < 0x3c800000 {
+			return w // cosh(tiny) = 1
 		}
+		return 1.0 + float64(t*t)/(w+w)
+	}
+	if ix < 0x40360000 { // |x| < 22: (exp(|x|) + 1/exp(|x|))/2
 		t := Exp(math.Abs(x))
 		return float64(0.5*t) + 0.5/t
 	}
-	if ix < 0x40862E42 {
+	if ix < 0x40862E42 { // |x| < log(maxdouble)
 		return 0.5 * Exp(math.Abs(x))
 	}
-	if math.Abs(x) <= 0x1.633ce8fb9f87dp+9 {
+	if math.Abs(x) <= 0x1.633ce8fb9f87dp+9 { // overflow threshold
 		w := Exp(0.5 * math.Abs(x))
 		t := 0.5 * w
 		return t * w
@@ -376,28 +384,34 @@ func Acosh(x float64) float64 {
 
 // Atanh is the inverse hyperbolic tangent.
 func Atanh(x float64) float64 {
-	ax := math.Abs(x)
-	if math.IsNaN(x) {
+	hx := hiWord(x)
+	lx := loWord(x)
+	ix := hx & 0x7fffffff
+	if uint32(ix)|(lx|-lx)>>31 > 0x3ff00000 { // |x| > 1 or NaN
+		return (x - x) / (x - x)
+	}
+	if ix == 0x3ff00000 { // |x| = 1
+		return x / zero
+	}
+	if ix < 0x3e300000 { // |x| < 2**-28
 		return x
 	}
-	if ax > 1 {
-		return math.NaN()
-	}
-	if ax == 1 {
-		return x / 0.0
-	}
-	if ax < 0x1p-28 {
-		return x
-	}
+	ax := withHi(x, uint32(ix)) // |x|
 	var t float64
-	if ax < 0.5 {
+	if ix < 0x3fe00000 { // |x| < 0.5
 		t = ax + ax
 		t = 0.5 * Log1p(t+float64(t*ax)/(1.0-ax))
 	} else {
 		t = 0.5 * Log1p((ax+ax)/(1.0-ax))
 	}
-	return math.Copysign(t, x)
+	if hx >= 0 {
+		return t
+	}
+	return -t
 }
+
+// zero is a variable so that x/zero is not a constant division.
+var zero = 0.0
 
 // Log10 is the base-10 logarithm.
 func Log10(x float64) float64 {

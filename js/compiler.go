@@ -363,12 +363,12 @@ func (c *compiler) name(s string) int32 {
 
 func (c *compiler) ic() int32 {
 	c.fc.nics++
-	return int32(c.fc.nics - 1)
+	return c.fc.nics - 1
 }
 
 func (c *compiler) gic() int32 {
 	c.fc.ngics++
-	return int32(c.fc.ngics - 1)
+	return c.fc.ngics - 1
 }
 
 func (c *compiler) pushNumber(f float64) {
@@ -387,7 +387,7 @@ func (c *compiler) pushString(s string) {
 
 func newCompiler(an *analysis, parent *compiler, fs *funcScope) *compiler {
 	c := &compiler{an: an, parent: parent, fs: fs, lastPos: -1, complReg: -1}
-	c.fc = &FuncCode{source: an.src}
+	c.fc = newFuncCode(an.src, nil)
 	if n := len(an.codeBufs); n > 0 {
 		c.code = an.codeBufs[n-1][:0]
 		an.codeBufs = an.codeBufs[:n-1]
@@ -473,6 +473,11 @@ func (c *compiler) finish() {
 	}
 	c.fc.nlocals = c.maxReg
 	c.fc.maxStack = c.maxSp + 8
+	// the tables were grown by append: give the spare capacity back
+	fc := c.fc
+	fc.names, fc.consts, fc.funcs = clipSlice(fc.names), clipSlice(fc.consts), clipSlice(fc.funcs)
+	fc.descs, fc.callNames = clipSlice(fc.descs), clipSlice(fc.callNames)
+	fc.seal()
 	// inline caches are allocated when the code first runs (setupFrame)
 }
 
@@ -485,8 +490,9 @@ func (c *compiler) declareGlobals() {
 	for _, f := range fs.globalFuncs {
 		gd.funcs = append(gd.funcs, f.Name.Name)
 	}
-	c.fc.globals = append(c.fc.globals, gd)
-	c.emit(opDeclareGlobals, int32(len(c.fc.globals)-1))
+	r := c.fc.rare()
+	r.globals = append(r.globals, gd)
+	c.emit(opDeclareGlobals, int32(len(r.globals)-1))
 	// function declarations
 	for _, f := range fs.globalFuncs {
 		c.closure(f, f.Name.Name)
@@ -503,11 +509,12 @@ func (c *compiler) declareEvalVars() {
 	// name is in the way (B.3.3.3); a register remembers the outcome for
 	// the assignment when the declaration is evaluated
 	for _, v := range fs.evalAnnexB {
-		if fs.evalAnnexReg == nil {
-			fs.evalAnnexReg = map[string]int32{}
+		td := fs.decls()
+		if td.evalAnnexReg == nil {
+			td.evalAnnexReg = map[string]int32{}
 		}
 		r := int32(c.allocReg())
-		fs.evalAnnexReg[v] = r
+		td.evalAnnexReg[v] = r
 		c.emit(opDeclareEvalFuncB, c.name(v))
 		c.emit(opPutLocal, r)
 	}
@@ -565,12 +572,12 @@ func (c *compiler) allocBinding(s *scope, desc *scopeDesc, b *binding) {
 	inEnv := s.dynamic || b.captured || s.kind == scWith
 	if b.kind == bImport {
 		b.loc = locImport
-		b.index = b.paramIdx
+		b.index = int(b.paramIdx)
 		return
 	}
 	if b.kind == bParam && b.paramIdx >= 0 && !inEnv && !c.paramsNeedRegs() {
 		b.loc = locArg
-		b.index = b.paramIdx
+		b.index = int(b.paramIdx)
 		return
 	}
 	if inEnv {
@@ -631,7 +638,7 @@ func (c *compiler) exitScope(s *scope) {
 func (c *compiler) instantiateFunctions(s *scope) {
 	for _, f := range s.funcDecls {
 		c.closure(f, f.Name.Name)
-		b := s.names[f.Name.Name]
+		b := s.lookup(f.Name.Name)
 		c.storeBinding(b, true)
 	}
 }
@@ -696,7 +703,7 @@ func (c *compiler) needsTDZCheck(b *binding, r resolution, pos int) bool {
 	if !b.isLexical() {
 		return false
 	}
-	return b.needsTDZ || r.crossFn || pos < b.declEnd || b.scope.dynamic
+	return b.needsTDZ || r.crossFn || pos < int(b.declEnd) || b.scope.dynamic
 }
 
 func (c *compiler) loadName(name string, pos int) {
@@ -945,7 +952,7 @@ func (c *compiler) annexBAssign(f *syntax.Function) {
 	for _, af := range s.annexB {
 		if af == f {
 			name := f.Name.Name
-			c.loadBinding(s.names[name], false)
+			c.loadBinding(s.lookup(name), false)
 			// B.3.3: the value goes straight to the var scope's binding,
 			// never through an intervening with object or eval-added name.
 			// Environment depths are counted from the block itself, whose
@@ -971,7 +978,7 @@ func (c *compiler) annexBAssign(f *syntax.Function) {
 					c.emit(opPutEvalAnnexB, c.name(name))
 				}
 			default:
-				if b := vs.names[name]; b != nil && b.loc != locNone {
+				if b := vs.lookup(name); b != nil && b.loc != locNone {
 					c.storeBinding(b, false)
 				} else {
 					c.emit(opPutName, c.name(name), 0)

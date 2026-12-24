@@ -116,6 +116,12 @@ func Compile(pattern []uint16, flags Flags) (*Regexp, error) {
 	c := &compiler{unicode: uni, nslots: 2 * (res.ncap + 1)}
 	c.comp(res.root, false)
 	c.emit(inst{op: opMatch})
+	if n := len(c.prog); cap(c.prog)-n > n/8 {
+		// the program is kept as long as the script's code: give back
+		// what append over-allocated (before linkFollow, which makes
+		// instructions point to each other)
+		c.prog = append(make([]inst, 0, n), c.prog...)
+	}
 	c.linkFollow()
 	if c.tooBig {
 		return nil, &SyntaxError{Message: "Regular expression too large", Pattern: ToString(pattern), Flags: flags.String()}

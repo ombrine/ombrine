@@ -32,13 +32,23 @@ Treat the checkout as untrusted data. The module loader is confined to the
   `parse` phase requires a `*js.SyntaxError` from compilation.
 - **`$262`.** It provides `global`, `gc`, `detachArrayBuffer`,
   `evalScript` and `IsHTMLDDA` (an `[[IsHTMLDDA]]` object, like
-  `document.all`). There is no `createRealm` and no `agent`.
+  `document.all`), and `agent` (cmd/test262/agent.go): `start` runs the
+  source in a fresh Runtime on its own goroutine; `broadcast` hands a
+  SharedArrayBuffer (wrapped with `NewSharedArrayBuffer`) and a number to
+  every agent's `receiveBroadcast` callback and returns once all took it;
+  `report`/`getReport`, `sleep`, `leaving`, `monotonicNow`. Agents are
+  interrupted when the test ends. There is no `createRealm`.
+- **Event loop.** Each Runtime has a task queue (Atomics.waitAsync
+  settlements through `SetTaskPoster`; `setTimeout` for tests including
+  `atomicsHelper.js`); async tests run tasks until they report completion
+  or the time limit.
+- **CanBlock.** The main agent can block unless the test is flagged
+  `CanBlockIsFalse` (`SetCanBlock(false)`); agents always can.
 - **Skipped tests.** Tests whose `features` include an entry below are
-  skipped, and so are tests flagged `CanBlockIsTrue`.
+  skipped.
 
 | feature | reason |
 |---|---|
-| Atomics, Atomics.waitAsync, Atomics.pause, SharedArrayBuffer | no shared memory / agents |
 | Temporal, ShadowRealm, decorators, explicit-resource-management | not implemented |
 | json-modules, import-defer, source-phase-imports(-module-source) | not implemented |
 | iterator-chunking, iterator-includes, Iterator.prototype.join, iterator-sequencing, joint-iteration, await-dictionary, upsert | proposals, not implemented |
@@ -65,6 +75,26 @@ in. The rate is pass / (pass + fail).
 Iterator.prototype.join and caller joined the skip list. With today's skip
 list, the baseline would be about 17445 / 263 for built-ins (98.5%) and
 38516 / 2388 for the total (94.2%).
+
+### Shared memory and Atomics (2026-12-24)
+
+SharedArrayBuffer on `internal/sharedmem`, `Atomics`, `$262.agent` and
+the CanBlock flags (same checkout; before = the Atomics / SharedArrayBuffer
+skips in place):
+
+| directory | before | after |
+|---|---|---|
+| built-ins/Atomics | 0 / 0, 389 skipped | 380 / 0, 9 skipped (immutable-arraybuffer) |
+| built-ins/SharedArrayBuffer | 0 / 0, 104 skipped | 103 / 0, 1 skipped (cross-realm) |
+| built-ins/ArrayBuffer | 182 / 0, 39 skipped | 191 / 0, 30 skipped |
+| built-ins/TypedArray | 1437 / 1, 15 skipped | 1444 / 1, 8 skipped |
+| built-ins/TypedArrayConstructors | 657 / 3, 84 skipped | 711 / 3, 30 skipped |
+| built-ins/DataView | 503 / 6, 51 skipped | 541 / 6, 13 skipped |
+| test/built-ins (all) | 17495 / 124, 6290 skipped | 18087 / 124, 5698 skipped |
+| test/language (all) | 23081 / 112, 786 skipped | 23083 / 112, 784 skipped |
+
+The failing tests are the same set before and after. The Atomics and
+SharedArrayBuffer tests also pass under the race detector.
 
 ### Fixed while working through the suite
 

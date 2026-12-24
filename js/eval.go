@@ -172,8 +172,8 @@ func (s *Script) Run() (Value, error) {
 }
 
 // compileEval compiles eval code. Errors are thrown as SyntaxError.
-func (rt *Runtime) compileEval(src string, ctx *evalContext) (*FuncCode, error) {
-	if err := rt.ensureCanCompileStrings(); err != nil {
+func (rt *Runtime) compileEval(src string, arg Value, ctx *evalContext) (*FuncCode, error) {
+	if err := rt.ensureCanCompileStrings(evalRequest(ctx.direct, src, arg)); err != nil {
 		return nil, err
 	}
 	defer rt.beginCompile()()
@@ -202,10 +202,15 @@ func (rt *Runtime) compileEval(src string, ctx *evalContext) (*FuncCode, error) 
 
 // indirectEval implements PerformEval for indirect calls.
 func (rt *Runtime) indirectEval(x Value) (Value, error) {
-	if x.kind != KindString {
+	var src string
+	if x.kind == KindString {
+		src = x.str().flat()
+	} else if s, ok := rt.codeForEval(x); ok {
+		src = s // HostGetCodeForEval: a code-like object (TrustedScript)
+	} else {
 		return x, nil
 	}
-	code, err := rt.compileEval(x.str().flat(), &evalContext{})
+	code, err := rt.compileEval(src, x, &evalContext{})
 	if err != nil {
 		return Undefined, err
 	}
@@ -228,7 +233,7 @@ func (rt *Runtime) createDynamicFunction(args []Value, nt *Object, async, gen bo
 			params = append(params, s.GoString())
 		}
 	}
-	if err := rt.ensureCanCompileStrings(); err != nil {
+	if err := rt.ensureCanCompileStrings(functionRequest(args, params, body, async, gen)); err != nil {
 		return Undefined, err
 	}
 	endCompile := rt.beginCompile()

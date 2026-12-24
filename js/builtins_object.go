@@ -32,8 +32,8 @@ func (rt *Runtime) setIntegrity(o *Object, frozen bool) (bool, error) {
 				continue
 			}
 			p.flags &^= pConfigurable
-			if frozen && p.flags&pAccessor == 0 {
-				p.flags &^= pWritable
+			if frozen && p.flags&(pAccessor|pLazy) != pAccessor {
+				p.flags &^= pWritable // data property (a lazy one included)
 			}
 		}
 		o.shape.version++

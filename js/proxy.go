@@ -13,12 +13,22 @@ func (p *proxyHandler) check(rt *Runtime, op string) error {
 	return nil
 }
 
-// trap returns the trap function (nil if undefined) after a depth check.
-func (p *proxyHandler) trap(rt *Runtime, name string) (*Object, error) {
+// trap validates that the proxy is live, snapshots its target and
+// handler, then looks up the trap (nil if undefined) on the snapshot
+// handler. The lookup can run script (an accessor on the handler) that
+// revokes the proxy; as the spec requires, the operation in progress
+// keeps using the snapshots for the fallback, the trap call and the
+// invariant checks, so callers must never re-read p.target/p.handler.
+func (p *proxyHandler) trap(rt *Runtime, name string) (trap, target, handler *Object, err error) {
 	if err := p.check(rt, name); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	return rt.getMethod(p.handler.Value(), wkey(name))
+	target, handler = p.target, p.handler
+	trap, err = rt.getMethod(handler.Value(), wkey(name))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return trap, target, handler, nil
 }
 
 func (rt *Runtime) proxyEnter() error {
@@ -30,15 +40,14 @@ func (p *proxyHandler) getOwn(rt *Runtime, o *Object, k PropertyKey) (PropertyDe
 		return PropertyDescriptor{}, false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "getOwnPropertyDescriptor")
+	t, target, handler, err := p.trap(rt, "getOwnPropertyDescriptor")
 	if err != nil {
 		return PropertyDescriptor{}, false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.getOwnProperty(rt, k)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value(), k.toValue()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), k.toValue()})
 	if err != nil {
 		return PropertyDescriptor{}, false, err
 	}
@@ -151,16 +160,15 @@ func (p *proxyHandler) defineOwn(rt *Runtime, o *Object, k PropertyKey, d Proper
 		return false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "defineProperty")
+	t, target, handler, err := p.trap(rt, "defineProperty")
 	if err != nil {
 		return false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.defineOwnProperty(rt, k, d)
 	}
 	descObj := rt.fromPropertyDescriptor(d).Value()
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value(), k.toValue(), descObj})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), k.toValue(), descObj})
 	if err != nil {
 		return false, err
 	}
@@ -202,15 +210,14 @@ func (p *proxyHandler) has(rt *Runtime, o *Object, k PropertyKey) (bool, error) 
 		return false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "has")
+	t, target, handler, err := p.trap(rt, "has")
 	if err != nil {
 		return false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.hasProperty(rt, k)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value(), k.toValue()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), k.toValue()})
 	if err != nil {
 		return false, err
 	}
@@ -241,15 +248,14 @@ func (p *proxyHandler) get(rt *Runtime, o *Object, k PropertyKey, recv Value) (V
 		return Undefined, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "get")
+	t, target, handler, err := p.trap(rt, "get")
 	if err != nil {
 		return Undefined, err
 	}
-	target := p.target
 	if t == nil {
 		return target.get(rt, k, recv)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value(), k.toValue(), recv})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), k.toValue(), recv})
 	if err != nil {
 		return Undefined, err
 	}
@@ -273,15 +279,14 @@ func (p *proxyHandler) set(rt *Runtime, o *Object, k PropertyKey, v Value, recv 
 		return false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "set")
+	t, target, handler, err := p.trap(rt, "set")
 	if err != nil {
 		return false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.set(rt, k, v, recv)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value(), k.toValue(), v, recv})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), k.toValue(), v, recv})
 	if err != nil {
 		return false, err
 	}
@@ -308,15 +313,14 @@ func (p *proxyHandler) del(rt *Runtime, o *Object, k PropertyKey) (bool, error) 
 		return false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "deleteProperty")
+	t, target, handler, err := p.trap(rt, "deleteProperty")
 	if err != nil {
 		return false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.deleteProp(rt, k)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value(), k.toValue()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), k.toValue()})
 	if err != nil {
 		return false, err
 	}
@@ -347,15 +351,14 @@ func (p *proxyHandler) keys(rt *Runtime, o *Object) ([]PropertyKey, error) {
 		return nil, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "ownKeys")
+	t, target, handler, err := p.trap(rt, "ownKeys")
 	if err != nil {
 		return nil, err
 	}
-	target := p.target
 	if t == nil {
 		return target.ownKeys(rt)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value()})
 	if err != nil {
 		return nil, err
 	}
@@ -439,15 +442,14 @@ func (p *proxyHandler) getPrototypeOf(rt *Runtime, o *Object) (*Object, error) {
 		return nil, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "getPrototypeOf")
+	t, target, handler, err := p.trap(rt, "getPrototypeOf")
 	if err != nil {
 		return nil, err
 	}
-	target := p.target
 	if t == nil {
 		return target.getPrototypeOf(rt)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value()})
 	if err != nil {
 		return nil, err
 	}
@@ -480,11 +482,10 @@ func (p *proxyHandler) setPrototypeOf(rt *Runtime, o *Object, proto *Object) (bo
 		return false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "setPrototypeOf")
+	t, target, handler, err := p.trap(rt, "setPrototypeOf")
 	if err != nil {
 		return false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.setPrototypeOf(rt, proto)
 	}
@@ -492,7 +493,7 @@ func (p *proxyHandler) setPrototypeOf(rt *Runtime, o *Object, proto *Object) (bo
 	if proto != nil {
 		pv = proto.Value()
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value(), pv})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), pv})
 	if err != nil {
 		return false, err
 	}
@@ -521,15 +522,14 @@ func (p *proxyHandler) isExtensible(rt *Runtime, o *Object) (bool, error) {
 		return false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "isExtensible")
+	t, target, handler, err := p.trap(rt, "isExtensible")
 	if err != nil {
 		return false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.isExtensibleM(rt)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value()})
 	if err != nil {
 		return false, err
 	}
@@ -548,15 +548,14 @@ func (p *proxyHandler) preventExtensions(rt *Runtime, o *Object) (bool, error) {
 		return false, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "preventExtensions")
+	t, target, handler, err := p.trap(rt, "preventExtensions")
 	if err != nil {
 		return false, err
 	}
-	target := p.target
 	if t == nil {
 		return target.preventExtensions(rt)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{target.Value()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value()})
 	if err != nil {
 		return false, err
 	}
@@ -578,14 +577,14 @@ func (rt *Runtime) proxyCall(fn *Object, this Value, args []Value) (Value, error
 		return Undefined, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "apply")
+	t, target, handler, err := p.trap(rt, "apply")
 	if err != nil {
 		return Undefined, err
 	}
 	if t == nil {
-		return rt.call(p.target, this, args)
+		return rt.call(target, this, args)
 	}
-	return rt.call(t, p.handler.Value(), []Value{p.target.Value(), this, rt.NewArray(args...).Value()})
+	return rt.call(t, handler.Value(), []Value{target.Value(), this, rt.NewArray(args...).Value()})
 }
 
 func (rt *Runtime) proxyConstruct(fn *Object, args []Value, nt *Object) (Value, error) {
@@ -594,14 +593,14 @@ func (rt *Runtime) proxyConstruct(fn *Object, args []Value, nt *Object) (Value, 
 		return Undefined, err
 	}
 	defer func() { rt.callDepth-- }()
-	t, err := p.trap(rt, "construct")
+	t, target, handler, err := p.trap(rt, "construct")
 	if err != nil {
 		return Undefined, err
 	}
 	if t == nil {
-		return rt.construct(p.target, args, nt)
+		return rt.construct(target, args, nt)
 	}
-	res, err := rt.call(t, p.handler.Value(), []Value{p.target.Value(), rt.NewArray(args...).Value(), nt.Value()})
+	res, err := rt.call(t, handler.Value(), []Value{target.Value(), rt.NewArray(args...).Value(), nt.Value()})
 	if err != nil {
 		return Undefined, err
 	}

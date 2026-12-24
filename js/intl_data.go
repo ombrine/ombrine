@@ -1,3 +1,5 @@
+// CLDR data: Unicode-3.0 licence; see THIRD_PARTY_NOTICES.md.
+
 package js
 
 // Locale data for Intl (CLDR-derived, abridged). Languages with data:

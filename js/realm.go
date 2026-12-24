@@ -81,6 +81,7 @@ func (rt *Runtime) initRealm() {
 	rt.initAsyncFromSync()
 	rt.initDate()
 	rt.initTypedArrays()
+	rt.initAtomics()
 	rt.initIntl()
 	rt.initGlobals()
 	rt.markFastNatives()

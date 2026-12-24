@@ -135,8 +135,11 @@ func numberToStringRadix(x float64, radix int) string {
 		if frac >= delta {
 			var fd []byte
 			for {
-				frac *= float64(radix)
-				delta *= float64(radix)
+				// The float64 conversions round each product, so the
+				// compiler cannot fuse it with the subtraction and
+				// addition below (arm64, ppc64 and s390x have FMA).
+				frac = float64(frac * float64(radix))
+				delta = float64(delta * float64(radix))
 				d := int(math.Floor(frac))
 				fd = append(fd, chars[d])
 				frac -= float64(d)
