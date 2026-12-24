@@ -165,6 +165,7 @@ func (p *warmPool) size() int {
 // connections still in use finish their requests and are not reused.
 func (l *Loader) CloseIdleConnections() {
 	l.pools.clear()
+	l.acceptCH.clear()
 }
 
 // ErrPreconnectSkipped reports a preconnect or DNS prefetch that was not
@@ -174,13 +175,13 @@ var ErrPreconnectSkipped = errors.New("netload: preconnect skipped")
 // preconnectTarget applies the request's policies to its URL as a fetch
 // would (Mixed Content upgrade, HSTS, bad ports) and returns the URL, the
 // dialer that will serve the document's requests and the partition.
-func (l *Loader) preconnectTarget(req *Request) (*url.URL, *guardDialer, string, error) {
+func (l *Loader) preconnectTarget(ctx context.Context, req *Request) (*url.URL, *guardDialer, string, error) {
 	l.init()
 	u := req.URL
 	if l.client != nil || u == nil || u.Host == "" || u.User != nil {
 		return nil, nil, "", ErrPreconnectSkipped
 	}
-	if l.blocked(context.Background(), req, u, BlockPreconnect) {
+	if l.blocked(ctx, req, u, BlockPreconnect) {
 		return nil, nil, "", ErrBlockedByClient
 	}
 	switch u.Scheme {
@@ -189,6 +190,7 @@ func (l *Loader) preconnectTarget(req *Request) (*url.URL, *guardDialer, string,
 		return nil, nil, "", ErrPreconnectSkipped
 	}
 	u = &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/"}
+	beforeUpgrade := u
 	if !l.AllowMixedContent {
 		switch MixedContentPolicy(req, u) {
 		case MixedContentBlock:
@@ -201,6 +203,12 @@ func (l *Loader) preconnectTarget(req *Request) (*url.URL, *guardDialer, string,
 		if up, ok := l.HSTS.Upgrade(u); ok {
 			u = up
 		}
+	}
+	if up := httpsOnlyUpgrade(req, u); up != nil {
+		u = up
+	}
+	if u != beforeUpgrade && l.blocked(ctx, req, u, BlockPreconnect) {
+		return nil, nil, "", ErrBlockedByClient
 	}
 	if !netHostOK(u.Host) {
 		return nil, nil, "", ErrInvalidURL
@@ -217,7 +225,9 @@ func (l *Loader) preconnectTarget(req *Request) (*url.URL, *guardDialer, string,
 	}
 	class := l.netClassFor(req, u, "GET", false)
 	classes := l.transportClasses(class, u.Hostname())
-	return u, l.pool(part, classes[0], !l.credentialsAllowed(req, u)).dialer, part, nil
+	uap := UAProfileOf(l.userAgentFor(ctx, req, u))
+	h2 := h2ProfileFor(uap) // the pool the fetch will use
+	return u, l.poolFor(part, classes[0], !l.credentialsAllowed(req, u), h2, poolIdentity(uap)).dialer, part, nil
 }
 
 // Preconnect opens a connection for the requests req stands for (URL:
@@ -226,7 +236,7 @@ func (l *Loader) preconnectTarget(req *Request) (*url.URL, *guardDialer, string,
 // is up or failed. A connection already parked or being opened for the
 // same server and partition is not duplicated.
 func (l *Loader) Preconnect(ctx context.Context, req Request) error {
-	u, g, part, err := l.preconnectTarget(&req)
+	u, g, part, err := l.preconnectTarget(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -261,7 +271,7 @@ func (l *Loader) Preconnect(ctx context.Context, req Request) error {
 // PrefetchDNS resolves req.URL's host into the DNS cache, in the
 // partition of the requests req stands for.
 func (l *Loader) PrefetchDNS(ctx context.Context, req Request) error {
-	u, g, part, err := l.preconnectTarget(&req)
+	u, g, part, err := l.preconnectTarget(ctx, &req)
 	if err != nil {
 		return err
 	}

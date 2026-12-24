@@ -1,10 +1,15 @@
 package netload
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,8 +126,8 @@ func TestHSTSStore(t *testing.T) {
 }
 
 func TestHSTSPreload(t *testing.T) {
-	if len(hstsPreload) < 200 {
-		t.Fatalf("preload list has %d entries", len(hstsPreload))
+	if n := HSTSPreloadBuiltinLen(); n < 90000 {
+		t.Fatalf("preload list has %d entries", n)
 	}
 	for host, want := range map[string]bool{
 		"github.com": true, "api.github.com": true, "foo.github.com": true,
@@ -131,6 +136,14 @@ func TestHSTSPreload(t *testing.T) {
 		"anything.dev": true, "a.b.app": true, "dev": true,
 		"example.com": false, "localhost": false, "127.0.0.1": false,
 		"en.wikipedia.org": true, "WWW.PAYPAL.COM.": true,
+		// Chromium entries without include_subdomains
+		"gmail.com": true, "x.gmail.com": false, "paypal.com": true, "x.paypal.com": false,
+		"at.search.yahoo.com": true, "x.at.search.yahoo.com": false,
+		// with include_subdomains
+		"stripe.com": true, "dashboard.stripe.com": true, "accounts.google.com": true,
+		"a.b.accounts.google.com": true,
+		// Ombrine's own additions (hsts_preload.txt): google.com above
+		"": false, ".": false, "com": false, "[::1]": false, "github.com..": false,
 	} {
 		if got := IsHSTSPreloaded(host); got != want {
 			t.Errorf("IsHSTSPreloaded(%q) = %v", host, got)
@@ -147,6 +160,106 @@ func TestHSTSPreload(t *testing.T) {
 	}
 	if (&HSTS{DisablePreload: true}).ShouldUpgrade("github.com") {
 		t.Error("DisablePreload ignored")
+	}
+}
+
+// TestHSTSPreloadTable checks the embedded list: every curated entry is
+// in it, its first and last lines are found, lookups allocate nothing,
+// and corrupt or unsorted data yields an empty table, never a panic.
+func TestHSTSPreloadTable(t *testing.T) {
+	tab := hstsPreload()
+	sc := bufio.NewScanner(strings.NewReader(hstsCuratedForTest(t)))
+	curated := 0
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		f := strings.Fields(line)
+		if ok, _ := tab.lookup(f[0]); !ok {
+			t.Errorf("curated entry %q missing", f[0])
+		}
+		curated++
+	}
+	if curated < 200 {
+		t.Fatalf("%d curated entries", curated)
+	}
+	first := tab.data[:strings.IndexByte(tab.data, '\n')]
+	last := tab.data[strings.LastIndexByte(tab.data[:len(tab.data)-1], '\n')+1 : len(tab.data)-1]
+	for _, l := range []string{first, last} {
+		name, sub := splitHSTSLine(l)
+		if ok, s := tab.lookup(name); !ok || s != sub {
+			t.Errorf("lookup(%q) = %v %v", name, ok, s)
+		}
+	}
+	for _, h := range []string{"", "0", "zzzzzzzz", "\xff", "-"} {
+		if ok, _ := tab.lookup(h); ok {
+			t.Errorf("lookup(%q) found", h)
+		}
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		IsHSTSPreloaded("a.b.c.github.com")
+		IsHSTSPreloaded("www.example.org")
+	}); n != 0 {
+		t.Errorf("IsHSTSPreloaded allocates %v times", n)
+	}
+	gz := func(s string) []byte {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		w.Write([]byte(s))
+		w.Close()
+		return b.Bytes()
+	}
+	for _, bad := range [][]byte{nil, []byte("not gzip"), gz("b\na\n"), gz("a\na\n"), gz("a\nb"), gz("\n"), gz("a exact\n\n")} {
+		if tb := inflateHSTSPreload(bad); tb.n != 0 || tb.data != "" {
+			t.Errorf("inflate(%q) = %d entries", bad, tb.n)
+		}
+	}
+	tb := inflateHSTSPreload(gz("a exact\nb\nc.d exact\n"))
+	for h, want := range map[string][2]bool{"a": {true, false}, "b": {true, true}, "c.d": {true, false}, "c": {}, "d": {}, "a exact": {}} {
+		if ok, sub := tb.lookup(h); ok != want[0] || sub != want[1] {
+			t.Errorf("small table lookup(%q) = %v %v", h, ok, sub)
+		}
+	}
+}
+
+func hstsCuratedForTest(t *testing.T) string {
+	b, err := os.ReadFile("hsts_preload.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestHSTSPreloadDynamic: header-learned entries add to the preload list
+// and never weaken it.
+func TestHSTSPreloadDynamic(t *testing.T) {
+	h := NewHSTS()
+	// gmail.com is preloaded without include_subdomains: a dynamic
+	// includeSubDomains entry extends it to subdomains.
+	if h.ShouldUpgrade("x.gmail.com") {
+		t.Fatal("x.gmail.com preloaded")
+	}
+	h.ProcessHeader(mustURL(t, "https://gmail.com/"), []string{"max-age=3600; includeSubDomains"})
+	if !h.ShouldUpgrade("x.gmail.com") || !h.ShouldUpgrade("gmail.com") {
+		t.Error("dynamic includeSubDomains on a preloaded exact host ignored")
+	}
+	// max-age=0 removes the dynamic entry only.
+	h.ProcessHeader(mustURL(t, "https://gmail.com/"), []string{"max-age=0"})
+	if h.ShouldUpgrade("x.gmail.com") || !h.ShouldUpgrade("gmail.com") {
+		t.Error("max-age=0 on a preloaded host: wrong state")
+	}
+	// A subdomain of an include_subdomains entry stays upgraded whatever
+	// it sends.
+	h.ProcessHeader(mustURL(t, "https://api.github.com/"), []string{"max-age=0"})
+	if !h.ShouldUpgrade("api.github.com") || !h.ShouldUpgrade("x.api.github.com") {
+		t.Error("max-age=0 weakened include_subdomains preload")
+	}
+	// With the preload list disabled only dynamic entries count.
+	d := &HSTS{DisablePreload: true}
+	d.ProcessHeader(mustURL(t, "https://paypal.com/"), []string{"max-age=3600"})
+	if !d.ShouldUpgrade("paypal.com") || d.ShouldUpgrade("github.com") || d.ShouldUpgrade("x.paypal.com") {
+		t.Error("DisablePreload with dynamic entries")
 	}
 }
 
@@ -260,5 +373,14 @@ func TestHSTSEvictionIsPerSite(t *testing.T) {
 	}
 	if !h2.ShouldUpgrade("bank.example") {
 		t.Error("the soonest expiring entry of a small site went before those of big sites")
+	}
+}
+
+func BenchmarkIsHSTSPreloaded(b *testing.B) {
+	hstsPreload()
+	b.ReportAllocs()
+	for b.Loop() {
+		IsHSTSPreloaded("static.cdn.example.com")
+		IsHSTSPreloaded("www.github.com")
 	}
 }

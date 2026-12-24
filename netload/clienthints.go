@@ -38,6 +38,12 @@ import (
 // compatibility with.
 const ChromeMajor = "156"
 
+// ChromeFullVersion is the full Chrome 156 build version the Chrome and
+// Edge identities report in Sec-CH-UA-Full-Version(-List) and
+// navigator.userAgentData (Chromium's own value for that release); their
+// User-Agent strings keep the reduced "156.0.0.0".
+const ChromeFullVersion = "156.0.8078.73"
+
 // ProductVersion is the product version in the UA token and the
 // high-entropy client hints: major.minor of the build's release version
 // (internal/buildinfo), or "0.1" for a build without one.
@@ -60,15 +66,25 @@ func productVersion(v string) string {
 	return strconv.FormatUint(pv.Major, 10) + "." + strconv.FormatUint(pv.Minor, 10)
 }
 
-// UABrands is the brand list of the User-Agent client hints (Sec-CH-UA,
-// navigator.userAgentData.brands), in order. "Not_A Brand" is the GREASE
-// entry Chromium inserts so that servers do not depend on a fixed list.
-// The "Chromium" entry's version follows the UA string's major version
-// (ChromeMajorOf); the product's entry carries ProductMajor.
-var UABrands = []UABrand{
-	{Brand: "Chromium", Version: ChromeMajor},
-	{Brand: "Not_A Brand", Version: "24"},
-	{Brand: brand.Name, Version: ProductMajor},
+// UABrands is the default brand list of the User-Agent client hints
+// (Sec-CH-UA, navigator.userAgentData.brands), in order: Chromium's
+// GREASE brand, "Chromium" and the product, permuted and greased as
+// Chromium does for ChromeMajor (chromiumBrands, uaidentity.go), so that
+// the list matches the major version the UA string claims. The
+// product's entry carries ProductMajor. A custom Chrome-format UA with
+// another major gets that major's list (legacyUAProfile).
+var UABrands = defaultBrands(ChromeMajor)
+
+// defaultBrands is the product's brand list for a Chromium major.
+func defaultBrands(major string) []UABrand {
+	mi, _ := strconv.Atoi(major)
+	bs := chromiumBrands(mi, brand.Name, major)
+	for i := range bs {
+		if bs[i].Brand == brand.Name {
+			bs[i].Version = ProductMajor
+		}
+	}
+	return bs
 }
 
 // UABrand is one entry of the client-hints brand list.
@@ -156,23 +172,6 @@ func ChromeMajorOf(ua string) string {
 	return ChromeMajor
 }
 
-// secCHUA serializes the brand list as a structured-header list.
-func secCHUA(ua string) string {
-	major := ChromeMajorOf(ua)
-	var b strings.Builder
-	for i, br := range UABrands {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		v := br.Version
-		if br.Brand == "Chromium" {
-			v = major
-		}
-		b.WriteString(`"` + br.Brand + `";v="` + v + `"`)
-	}
-	return b.String()
-}
-
 // fetchMetadataMode is the Sec-Fetch-Mode default for a destination (the
 // caller may pass the real request mode in its headers instead).
 func fetchMetadataMode(d Destination) string {
@@ -193,13 +192,17 @@ func fetchMetadataDest(d Destination) string {
 	return d.String()
 }
 
-// fetchMetadataSite computes Sec-Fetch-Site for a request from initiator
-// to u ("none" for browser-initiated navigations).
+// fetchMetadataSite computes Sec-Fetch-Site for a single pair of URLs.
 func fetchMetadataSite(initiator, u *url.URL) string {
 	if initiator == nil {
 		return "none"
 	}
+	initiator = siteURL(initiator)
+	u = siteURL(u)
 	is, us := strings.ToLower(initiator.Scheme), strings.ToLower(u.Scheme)
+	if is != "http" && is != "https" && is != "ws" && is != "wss" {
+		return "cross-site"
+	}
 	if is == us && strings.EqualFold(initiator.Hostname(), u.Hostname()) && effectivePort(initiator) == effectivePort(u) {
 		return "same-origin"
 	}
@@ -207,6 +210,40 @@ func fetchMetadataSite(initiator, u *url.URL) string {
 		return "same-site"
 	}
 	return "cross-site"
+}
+
+func fetchSiteRank(s string) int {
+	switch s {
+	case "none":
+		return 0
+	case "same-origin":
+		return 1
+	case "same-site":
+		return 2
+	default:
+		return 3 // cross-site
+	}
+}
+
+// fetchMetadataSiteChain computes Sec-Fetch-Site per W3C Fetch Metadata
+// §2.1 across the initiator, any prior redirect hops, and CrossSiteAncestor.
+func fetchMetadataSiteChain(req *Request, earlier []*url.URL, u *url.URL) string {
+	if req.Initiator == nil && len(earlier) == 0 {
+		return "none"
+	}
+	site := "same-origin"
+	if req.Initiator != nil {
+		site = fetchMetadataSite(req.Initiator, u)
+	}
+	if req.Dest != DestDocument && req.CrossSiteAncestor {
+		return "cross-site"
+	}
+	for _, prev := range earlier {
+		if s := fetchMetadataSite(prev, u); fetchSiteRank(s) > fetchSiteRank(site) {
+			site = s
+		}
+	}
+	return site
 }
 
 func effectivePort(u *url.URL) string {
@@ -223,14 +260,18 @@ func effectivePort(u *url.URL) string {
 }
 
 // setClientHintHeaders adds the User-Agent client hints and Fetch Metadata
-// headers Chromium sends. Both are only sent to potentially trustworthy
-// URLs (Upgrade-Insecure-Requests goes with every navigation), and only
-// when the UA is Chromium-like (a custom UA string that
-// does not claim Chromium gets neither). Headers the caller already set
-// (for example the real Sec-Fetch-Mode of a fetch()) are kept.
-func (l *Loader) setClientHintHeaders(h http.Header, req *Request, u *url.URL) {
+// headers. Both are only sent to potentially trustworthy URLs
+// (Upgrade-Insecure-Requests goes with every navigation). What is sent
+// follows the UA string's profile (uaidentity.go): Chromium strings get
+// all of them, Firefox and Safari identities the Fetch Metadata headers
+// and Upgrade-Insecure-Requests but no client hints, the command-line
+// tools and custom strings that do not claim Chromium neither. Headers
+// the caller already set (for example the real Sec-Fetch-Mode of a
+// fetch()) are kept.
+func (l *Loader) setClientHintHeaders(h http.Header, req *Request, earlier []*url.URL, u *url.URL) {
 	ua := h.Get("User-Agent") // the loader's, or the fetch's (WithUserAgent)
-	if !strings.Contains(ua, "Chrome/") {
+	p := UAProfileOf(ua)
+	if !p.FetchMetadata {
 		return
 	}
 	set := func(k, v string) {
@@ -244,18 +285,34 @@ func (l *Loader) setClientHintHeaders(h http.Header, req *Request, u *url.URL) {
 	if !IsPotentiallyTrustworthy(u) {
 		return
 	}
-	set("Sec-CH-UA", secCHUA(ua))
-	mobile := "?0"
-	if UAMobile(ua) {
-		mobile = "?1"
+	if p.ClientHints {
+		set("Sec-CH-UA", brandHeader(p.Brands))
+		mobile := "?0"
+		if p.Mobile {
+			mobile = "?1"
+		}
+		set("Sec-CH-UA-Mobile", mobile)
+		set("Sec-CH-UA-Platform", `"`+p.CHPlatform+`"`)
+		setHighEntropyHints(h, l.acceptCH.hintsFor(req, u), p) // acceptch.go: what the origin asked for
 	}
-	set("Sec-CH-UA-Mobile", mobile)
-	set("Sec-CH-UA-Platform", `"`+UAPlatformOf(ua)+`"`)
-	setHighEntropyHints(h, l.acceptCH.hintsFor(req, u), ua) // acceptch.go: what the origin asked for
-	set("Sec-Fetch-Site", fetchMetadataSite(req.Initiator, u))
+	site := fetchMetadataSiteChain(req, earlier, u)
+	set("Sec-Fetch-Site", site)
 	set("Sec-Fetch-Mode", fetchMetadataMode(req.Dest))
 	set("Sec-Fetch-Dest", fetchMetadataDest(req.Dest))
-	if req.Dest.isNavigation() && req.Initiator == nil {
+	if req.Dest.isNavigation() && req.Initiator == nil && (len(earlier) == 0 || site == "same-origin") {
 		set("Sec-Fetch-User", "?1")
 	}
+}
+
+// brandHeader serializes a brand list as a structured-header list
+// (Sec-CH-UA, Sec-CH-UA-Full-Version-List).
+func brandHeader(bs []UABrand) string {
+	var b strings.Builder
+	for i, br := range bs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(`"` + br.Brand + `";v="` + br.Version + `"`)
+	}
+	return b.String()
 }

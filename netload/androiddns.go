@@ -94,12 +94,12 @@ func (a *androidDNSDialer) net() androidenv.Network {
 	return androidenv.CurrentNetwork()
 }
 
-// reset forgets the DoT connections and provider addresses (network
-// change).
+// reset forgets the DoT connections, TLS sessions and provider addresses
+// (network change).
 func (a *androidDNSDialer) reset() {
 	a.mu.Lock()
 	idle := a.idle
-	a.idle, a.addrs, a.dotHost = nil, nil, ""
+	a.idle, a.addrs, a.dotHost, a.tlsSess = nil, nil, "", nil
 	a.mu.Unlock()
 	for _, c := range idle {
 		c.c.Close()
@@ -111,7 +111,7 @@ func (a *androidDNSDialer) reset() {
 // network's first server and to the others in turn.
 func (a *androidDNSDialer) dial(ctx context.Context, network, address string) (net.Conn, error) {
 	n := a.net()
-	if n.PrivateDNS == androidenv.PrivateDNSStrict && n.PrivateDNSHost != "" {
+	if n.PrivateDNS == androidenv.PrivateDNSStrict {
 		return a.dialDoT(ctx, n)
 	}
 	srv, ok := a.pick(n.DNS, address)
@@ -133,7 +133,7 @@ func (a *androidDNSDialer) pick(servers []netip.Addr, address string) (netip.Add
 	if slot == 0 || len(servers) == 1 {
 		return servers[0], true
 	}
-	return servers[1+int(a.next.Add(1)-1)%(len(servers)-1)], true
+	return servers[1+int((a.next.Add(1)-1)%uint32(len(servers)-1))], true
 }
 
 func (a *androidDNSDialer) dialPlain(ctx context.Context, network string, srv netip.Addr) (net.Conn, error) {
@@ -178,6 +178,7 @@ func (a *androidDNSDialer) providerAddrs(ctx context.Context, host string) ([]ne
 	a.mu.Lock()
 	if a.dotHost != host {
 		a.dropIdleLocked()
+		a.tlsSess = nil
 		a.dotHost = host
 	}
 	a.addrs, a.addrsAt = addrs, time.Now()
@@ -197,6 +198,9 @@ func (a *androidDNSDialer) dropIdleLocked() {
 // length prefix, which is DoT's framing.
 func (a *androidDNSDialer) dialDoT(ctx context.Context, n androidenv.Network) (net.Conn, error) {
 	host := n.PrivateDNSHost
+	if host == "" {
+		return nil, &net.DNSError{Err: "strict private DNS has no provider hostname"}
+	}
 	a.mu.Lock()
 	if a.dotHost == host {
 		for len(a.idle) > 0 {
@@ -213,6 +217,9 @@ func (a *androidDNSDialer) dialDoT(ctx context.Context, n androidenv.Network) (n
 	addrs, err := a.providerAddrs(ctx, host)
 	if err != nil {
 		return nil, &net.DNSError{Err: "private DNS provider " + host + " not found: " + err.Error(), Name: host}
+	}
+	if len(addrs) == 0 {
+		return nil, &net.DNSError{Err: "private DNS provider " + host + " has no addresses", Name: host}
 	}
 	var first error
 	for _, ip := range addrs {
@@ -248,8 +255,9 @@ func (a *androidDNSDialer) handshakeDoT(ctx context.Context, host, addr string) 
 	if a.tlsSess == nil {
 		a.tlsSess = tls.NewLRUClientSessionCache(4)
 	}
-	cfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, ClientSessionCache: a.tlsSess,
-		RootCAs: androidRootPool()} // nil off Android: the system roots
+	cfg := NewTLSConfig() // tlsconfig.go
+	cfg.ServerName, cfg.ClientSessionCache = host, a.tlsSess
+	cfg.RootCAs = androidRootPool() // nil off Android: the system roots
 	if a.rootCAs != nil {
 		cfg.RootCAs = a.rootCAs
 	}

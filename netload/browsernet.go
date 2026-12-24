@@ -66,6 +66,9 @@ func (s *NetworkState) LookupNetIP(ctx context.Context, host string) ([]netip.Ad
 	if host == "" {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
+	if isLocalhostName(normHost(host)) {
+		return append([]netip.Addr(nil), loopbackAddrs...), nil
+	}
 	if r := resolverOf(s); r != nil {
 		res, err := r.Resolve(ctx, host)
 		if err != nil {

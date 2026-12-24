@@ -2,6 +2,9 @@ package netload
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"net"
 	"net/http"
 	"strings"
@@ -58,7 +61,22 @@ const (
 type poolKey struct {
 	part  string // network partition (netPartition); "": opaque, no reuse
 	class netClass
-	anon  bool // uncredentialed requests (Chromium's privacy mode)
+	anon  bool      // uncredentialed requests (Chromium's privacy mode)
+	h2    h2Profile // HTTP/2 connection shape (h2shape.go)
+	ua    string    // UA identity partition ("" for default UA)
+}
+
+// poolIdentity returns a compact key separating connection pools and TLS
+// sessions across distinct UA identities ("" for the default UA).
+func poolIdentity(p *UAProfile) string {
+	if p == nil || p.UA == "" || p.UA == DefaultUserAgent {
+		return ""
+	}
+	if p.Exact {
+		return p.Identity.String()
+	}
+	sum := sha256.Sum256([]byte(p.UA))
+	return hex.EncodeToString(sum[:8])
 }
 
 type connPool struct {
@@ -294,9 +312,16 @@ func (c *countedConn) Close() error {
 }
 
 // pool returns the connection pool of a request in partition part and
-// network class class, credentialed or not.
+// network class class, credentialed or not, with the default identity's
+// HTTP/2 profile.
 func (l *Loader) pool(part string, class netClass, anon bool) *connPool {
-	return l.pools.get(poolKey{part: part, class: class, anon: anon})
+	return l.poolFor(part, class, anon, h2ProfileChromium, "")
+}
+
+// poolFor is pool for the HTTP/2 profile h2 (h2shape.go) and UA identity ua:
+// identities with different connection shapes or User-Agents never share connections.
+func (l *Loader) poolFor(part string, class netClass, anon bool, h2 h2Profile, ua string) *connPool {
+	return l.pools.get(poolKey{part: part, class: class, anon: anon, h2: h2, ua: ua})
 }
 
 // newPool builds the transport and dialer of a pool.
@@ -317,8 +342,23 @@ func (l *Loader) newPool(k poolKey) *connPool {
 		return l.pools.gen.Load() != pgen || l.Net != nil && l.Net.connGen.Load() != sgen
 	}
 	tr := newClassTransport(g)
+	if k.h2 == h2ProfileChromium {
+		configureChromiumHTTP2(tr)
+	}
 	if ta := l.Net.anchors(); ta != nil {
 		l.Net.useAnchors(tr.TLSClientConfig, ta) // system + added roots (trust.go)
+	}
+	// Reject in-flight proxied TLS handshakes (where http.Transport runs TLS
+	// directly rather than DialTLSContext) if roots or network state changed.
+	prevVerify := tr.TLSClientConfig.VerifyConnection
+	tr.TLSClientConfig.VerifyConnection = func(cs tls.ConnectionState) error {
+		if g.stale != nil && g.stale() {
+			return ErrNetworkChanged
+		}
+		if prevVerify != nil {
+			return prevVerify(cs)
+		}
+		return nil
 	}
 	tr.MaxConnsPerHost = maxConnsPerGroup
 	if k.part == "" {

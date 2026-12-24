@@ -148,7 +148,7 @@ func TestNoResolverBypass(t *testing.T) {
 		"doh/":                  "the DoH client's bootstrap dial; the system resolver for local names by policy",
 		"internal/ipp/":         "printers on the local network (addresses from mDNS/the user)",
 		"platform/":             "Unix sockets, D-Bus, display and sound servers",
-		"rtc/pc/netreal.go":     "literal addresses; Resolve replaced by cmd/browser/securenet.go",
+		"rtc/pc/netroute.go":    "a UDP connect for the default route (sends nothing); rtc dials go through netload (MR-1)",
 		"mcp/client.go":         "http.DefaultClient default; the assistant sets its own (assistant/mcptools.go)",
 		"internal/oracle/":      "developer tool",
 		"internal/perfbench/":   "developer tool",
@@ -161,7 +161,7 @@ func TestNoResolverBypass(t *testing.T) {
 		// the profile directory: never the network, no names to resolve
 		"cmd/browser/instance.go": "single-instance hand-off over a local Unix socket",
 	}
-	bad := regexp.MustCompile(`\bnet\.DefaultResolver\b|\bnet\.Resolver\{|\bnet\.Lookup[A-Z]\w*\(|\bhttp\.DefaultClient\b|\bhttp\.DefaultTransport\b|\bhttp\.(Get|Post|Head|PostForm)\(|\bnet\.Dial(Timeout)?\(|\bnet\.Dialer\{|\btls\.Dial(WithDialer)?\(|\btls\.Dialer\{`)
+	bad := regexp.MustCompile(`\bnet\.DefaultResolver\b|\bnet\.Resolver\{|\bnet\.Lookup[A-Z]\w*\(|\bhttp\.DefaultClient\b|\bhttp\.DefaultTransport\b|\bhttp\.(Get|Post|Head|PostForm)\(|\bnet\.Dial(Timeout|TCP|UDP|IP|Unix)?\(|\bnet\.Dialer\{|\btls\.Dial(WithDialer)?\(|\btls\.Dialer\{`)
 	transport := regexp.MustCompile(`\bhttp\.Transport\{`)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

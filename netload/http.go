@@ -116,10 +116,18 @@ func (l *Loader) cookieContext(req *Request, target *url.URL, method string) Coo
 	// section 5.2.1).
 	site := siteURL(req.Initiator)
 	var top *url.URL // the partition key's site (cookiepartition.go)
-	if req.Dest != DestDocument && req.TopLevel != nil {
-		site = siteURL(req.TopLevel)
-		top = site
-		if !initiatorInTopLevelSite(req) || req.crossSiteChain {
+	if req.Dest != DestDocument {
+		topURL := req.TopLevel
+		if topURL == nil {
+			topURL = req.Initiator
+		}
+		if topURL != nil {
+			site = siteURL(topURL)
+			top = site
+			if !initiatorInTopLevelSite(req) || req.crossSiteChain {
+				site = nullSite
+			}
+		} else if req.CrossSiteAncestor || req.crossSiteChain {
 			site = nullSite
 		}
 	}
@@ -166,8 +174,8 @@ func cachePartition(req *Request, target *url.URL) string {
 		frameSite = self // the response becomes a document of the target's site
 	}
 	topSite := partitionSite(top)
-	if req.CrossSiteAncestor && frameSite == topSite {
-		frameSite = crossSiteFrame + frameSite // A>B>A: not the top-level site's own partition (isolation.go)
+	if (!initiatorInTopLevelSite(req) || req.crossSiteChain) && frameSite == topSite {
+		frameSite = crossSiteFrame + frameSite // A>B>A or cross-site redirect chain: not the top-level site's own partition (isolation.go)
 	}
 	return topSite + " " + frameSite
 }
@@ -226,7 +234,8 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		urlList, start, fragment, rawFragment = r.urlList, r.redirects, r.fragment, r.rawFragment
 		req.ReferrerPolicy, req.crossSiteChain = r.policy, r.crossSite
 	}
-	chRetried := false // the Critical-CH retry was made
+	chRetried := false  // the Critical-CH retry was made
+	chRetryHop := false // this hop is that retry
 	for redirects := start; ; redirects++ {
 		// content blocking (blocker.go): every hop, before anything is
 		// looked up or dialled; a blocked hop may get a local stand-in,
@@ -239,6 +248,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			return localResponse(req, method, header, next, urlList, fragment, rawFragment, local), nil
 		}
 		cur = next
+		beforeUpgrade := cur
 		// Mixed Content is checked on every hop (a redirect may lead an
 		// https page's script to http), then HSTS upgrades known hosts
 		// (Fetch "main fetch" order). Neither counts as a redirect.
@@ -261,19 +271,33 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			upgradedFrom, cur = cur, up
 			upgraded = append(upgraded, upgradedFrom)
 		}
+		// If an upgrade changed the scheme, re-check the blocker so
+		// scheme-specific rules still apply to the upgraded URL.
+		if cur != beforeUpgrade && l.Blocker != nil {
+			next, local, err := l.decide(ctx, req, cur)
+			if err != nil {
+				return nil, err
+			}
+			if local != nil {
+				return localResponse(req, method, header, next, urlList, fragment, rawFragment, local), nil
+			}
+			cur = next
+		}
 		// Fetch "bad port" check, on every hop (localnet.go).
 		if err := checkPort(cur); err != nil {
 			return nil, err
 		}
+		earlier := urlList
 		urlList = append(urlList, cur)
-		req.crossSiteChain = redirectChainCrossSite(req, urlList[:len(urlList)-1]) // isolation.go
+		req.crossSiteChain = redirectChainCrossSite(req, earlier) // isolation.go
 		// the Referer this hop sends (referrer.go)
 		ref := ""
 		if referrer != nil {
 			ref = ReferrerFor(req.ReferrerPolicy, referrer, cur)
 		}
 		sentCH := l.acceptCH.hintsFor(req, cur) // acceptch.go
-		h, err := l.httpHop(ctx, req, cur, method, header, body, ref, limit, redirects > 0)
+		h, err := l.httpHop(ctx, req, cur, earlier, method, header, body, ref, limit, redirects > 0, chRetryHop)
+		chRetryHop = false
 		if err != nil {
 			if upgradedFrom != nil && httpsOnlyFailure(ctx, err) {
 				return nil, &HTTPSOnlyError{URL: upgradedFrom, Err: err}
@@ -291,10 +315,17 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		// Accept-CH / Critical-CH (acceptch.go): a top-level navigation
 		// whose response marks a hint it did not carry as critical is
 		// sent again, once, with it (GET and HEAD only)
-		if missing := l.acceptCH.noteResponse(req, cur, h.header, sentCH); missing != 0 && !chRetried &&
+		// (not under an identity without client hints: Firefox, Safari
+		// and the command-line tools ignore both headers, uaidentity.go)
+		var missing chHint
+		if UAProfileOf(l.userAgentFor(ctx, req, cur)).ClientHints {
+			missing = l.acceptCH.noteResponse(req, cur, h.header, sentCH)
+		}
+		if missing != 0 && !chRetried &&
 			(method == "" || method == "GET" || method == "HEAD") && !isRedirectStatus(h.status) &&
-			strings.Contains(l.userAgentFor(ctx), "Chrome/") {
-			chRetried = true
+			h.status != http.StatusUnauthorized && h.status != http.StatusProxyAuthRequired &&
+			(req.auth == nil || req.auth.pending == nil) {
+			chRetried, chRetryHop = true, true
 			if h.stream != nil {
 				h.stream.Close()
 			}
@@ -356,6 +387,9 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			}
 			if !SameOrigin(cur, next) {
 				header.Del("Authorization")
+				if header.Get("Origin") != "" {
+					header.Set("Origin", "null")
+				}
 			}
 			// Fetch "main fetch" set the request's referrer to the value
 			// this hop sent: the (possibly updated) policy is applied to it
@@ -385,8 +419,8 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 }
 
 // httpHop performs one request/response exchange, consulting the cache.
-func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method string, extra http.Header,
-	body []byte, referer string, limit int64, redirected bool) (*hop, error) {
+func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, earlier []*url.URL, method string, extra http.Header,
+	body []byte, referer string, limit int64, redirected bool, chRetry bool) (*hop, error) {
 
 	// The network class picks the transport (address rules and
 	// connection pool, localnet.go); the dial info tells its dialer
@@ -410,9 +444,13 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		hreq.ContentLength = int64(len(body))
 		hreq.Body = readCloser{bytes.NewReader(body)}
 	}
-	hreq.Header.Set("User-Agent", l.userAgentFor(ctx)) // (mobileua.go: WithUserAgent)
-	hreq.Header.Set("Accept", acceptFor(req.Dest))
-	hreq.Header.Set("Accept-Language", l.acceptLanguage())
+	ua := l.userAgentFor(ctx, req, u) // (uaidentity.go: WithUserAgent, WithUserAgentFunc)
+	uap := UAProfileOf(ua)            // the identity's header formats (the default's: acceptFor, ...)
+	hreq.Header.Set("User-Agent", ua)
+	hreq.Header.Set("Accept", uap.Accept(req.Dest))
+	if al := l.acceptLanguageFor(uap); al != "" {
+		hreq.Header.Set("Accept-Language", al)
+	}
 	for k, vs := range extra {
 		if loaderControlledHeader(k) {
 			continue
@@ -421,10 +459,10 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 	if req.Download {
 		hreq.Header.Set("Accept-Encoding", "identity") // byte ranges of the file itself (download.go)
-	} else {
-		hreq.Header.Set("Accept-Encoding", acceptEncodingFor(req.Dest))
+	} else if ae := uap.AcceptEncoding(req.Dest); ae != "" {
+		hreq.Header.Set("Accept-Encoding", ae)
 	}
-	l.setClientHintHeaders(hreq.Header, req, u) // clienthints.go
+	l.setClientHintHeaders(hreq.Header, req, earlier, u) // clienthints.go
 	if l.GPC != nil && l.GPC() {
 		hreq.Header.Set("Sec-GPC", "1")
 	}
@@ -457,6 +495,12 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	if req.Download {
 		cache = nil // downloads never touch the HTTP cache (download.go)
 	}
+	if chRetry && mode == CacheDefault {
+		// the Critical-CH retry goes to the server with the hints it
+		// asked for, even when the first response was stored without
+		// Vary
+		mode = CacheReload
+	}
 	if mode == CacheDefault {
 		cc := cacheControl(hreq.Header)
 		_, nc := cc["no-cache"]
@@ -481,6 +525,9 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	// fetch), which could not have fetched it itself.
 	basePartition := cachePartition(req, u)
 	partition := basePartition + class.cacheTag()
+	if !useCookiesAllowed {
+		partition += " #anon"
+	}
 	if opaquePartition(basePartition) {
 		cache = nil // opaque top-level documents share no cache (isolation.go)
 	}
@@ -519,7 +566,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	// (hopctx.go)
 	hctx, release := newHopContext(ctx, di)
 	hreq = hreq.WithContext(hctx)
-	hresp, err := l.doShared(hreq, class, di.partition, !useCookiesAllowed, u, body)
+	hresp, err := l.doShared(hreq, class, di.partition, !useCookiesAllowed, h2ProfileFor(uap), poolIdentity(uap), u, body)
 	if err != nil {
 		release()
 		if h := l.proxyChallengeHop(req); h != nil {
@@ -561,7 +608,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 
 	if hresp.StatusCode == http.StatusNotModified && cached != nil {
-		if e := cache.freshenWith(partition, u, hresp.Header, reqTime, respTime, cached); e != nil {
+		if e := cache.freshenWithReq(partition, u, hreq.Header, hresp.Header, reqTime, respTime, cached); e != nil {
 			return e.toHopLimited(limit)
 		}
 		return cached.toHopLimited(limit)
@@ -640,7 +687,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 // partition part (credentialed or not: anon), trying the connection pools
 // of stricter classes first (transportClasses); every pool is the
 // partition's own (pools.go).
-func (l *Loader) doShared(hreq *http.Request, class netClass, part string, anon bool, u *url.URL, body []byte) (*http.Response, error) {
+func (l *Loader) doShared(hreq *http.Request, class netClass, part string, anon bool, h2 h2Profile, ua string, u *url.URL, body []byte) (*http.Response, error) {
 	if l.client != nil {
 		return l.client.Do(hreq)
 	}
@@ -653,7 +700,7 @@ func (l *Loader) doShared(hreq *http.Request, class netClass, part string, anon 
 				r.Body = readCloser{bytes.NewReader(body)}
 			}
 		}
-		resp, err := l.pool(part, c, anon).client.Do(r)
+		resp, err := l.poolFor(part, c, anon, h2, ua).client.Do(r)
 		resend := body != nil || hreq.Body == nil || hreq.Body == http.NoBody
 		for n := 0; resend && n < 2 && err != nil && errors.Is(err, ErrNetworkChanged) && hreq.Context().Err() == nil; n++ {
 			// the connection was set up on a network state that changed
@@ -665,7 +712,7 @@ func (l *Loader) doShared(hreq *http.Request, class netClass, part string, anon 
 			if body != nil {
 				r.Body = readCloser{bytes.NewReader(body)}
 			}
-			resp, err = l.pool(part, c, anon).client.Do(r)
+			resp, err = l.poolFor(part, c, anon, h2, ua).client.Do(r)
 		}
 		if err != nil && i < len(classes)-1 && refusedByClass(err) && hreq.Context().Err() == nil {
 			continue

@@ -150,7 +150,31 @@ func cutDot(d string) (base, dot string) {
 	return d, ""
 }
 
-func isIPHost(h string) bool { return net.ParseIP(h) != nil }
+func isIPHost(h string) bool {
+	if strings.IndexByte(h, ':') >= 0 {
+		return net.ParseIP(h) != nil
+	}
+	// only digits and dots can parse as IPv4: other hosts skip net.ParseIP,
+	// whose error allocates
+	for i := 0; i < len(h); i++ {
+		if c := h[i]; (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	return net.ParseIP(h) != nil
+}
+
+// validCookieField reports whether s contains no C0 control characters
+// (other than HTAB), DEL, or any byte in forbid.
+func validCookieField(s, forbid string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 0x20 && c != '\t') || c == 0x7f || strings.IndexByte(forbid, c) >= 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // registrableDomain returns eTLD+1 of host, or host itself for IPs,
 // public suffixes and single-label hosts.
@@ -287,6 +311,9 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	if len(c.Name)+len(c.Value) > maxSize || (c.Name == "" && c.Value == "") {
 		return false, false
 	}
+	if !validCookieField(c.Name, ";=") || !validCookieField(c.Value, ";") {
+		return false, false
+	}
 	// A nameless cookie may not pose as a prefixed one (RFC 6265bis 5.7
 	// step 20): "Cookie: __Host-x=evil" would be indistinguishable.
 	if c.Name == "" {
@@ -326,7 +353,7 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	if path == "" || path[0] != '/' {
 		path = defaultCookiePath(u.EscapedPath())
 	}
-	if len(path) > maxCookiePathLen {
+	if len(path) > maxCookiePathLen || !validCookieField(path, ";") {
 		return false, false
 	}
 	if c.Secure && !secureURL {
@@ -373,9 +400,10 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	case c.MaxAge < 0:
 		expires, persistent = time.Unix(0, 0), true
 	case c.MaxAge > 0:
-		age := time.Duration(c.MaxAge) * time.Second
-		if age > maxCookieAge || age < 0 {
-			age = maxCookieAge
+		const maxAgeSec = int(maxCookieAge / time.Second)
+		age := maxCookieAge
+		if c.MaxAge < maxAgeSec {
+			age = time.Duration(c.MaxAge) * time.Second
 		}
 		expires, persistent = now.Add(age), true
 	case !c.Expires.IsZero():
@@ -393,10 +421,15 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	}
 	bucket := j.byDomain[reg]
 	// Leave Secure Cookies Alone: insecure origins may not shadow Secure
-	// cookies.
+	// cookies on overlapping paths (RFC 6265bis §5.7).
 	if !c.Secure && !secureURL {
 		for _, old := range bucket {
-			if old.Secure && old.Name == c.Name && (domainMatch(domain, old.Domain) || domainMatch(old.Domain, domain)) && pathMatch(path, old.Path) {
+			if old.Persistent && !old.Expires.After(now) {
+				continue
+			}
+			if old.Secure && old.Name == c.Name &&
+				(domainMatch(domain, old.Domain) || domainMatch(old.Domain, domain)) &&
+				(pathMatch(path, old.Path) || pathMatch(old.Path, path)) {
 				return false, false
 			}
 		}
@@ -875,8 +908,9 @@ func (j *CookieJar) Import(cookies []Cookie) {
 		if domain == "" || domain == "." || strings.HasSuffix(domain, "..") || len(domain) > 254 ||
 			strings.ContainsAny(domain, "/ \t\r\n@;") ||
 			len(c.Name)+len(c.Value) > maxSize || (c.Name == "" && c.Value == "") ||
-			strings.ContainsAny(c.Name, ";=\r\n\x00") || strings.ContainsAny(c.Value, ";\r\n\x00") ||
-			c.Path == "" || c.Path[0] != '/' || len(c.Path) > maxCookiePathLen ||
+			!validCookieField(c.Name, ";=") || !validCookieField(c.Value, ";") ||
+			c.Path == "" || c.Path[0] != '/' || len(c.Path) > maxCookiePathLen || !validCookieField(c.Path, ";") ||
+			(c.SameSite == http.SameSiteNoneMode && !c.Secure) ||
 			(c.Persistent && !c.Expires.After(now)) {
 			continue
 		}

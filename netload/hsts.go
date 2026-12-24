@@ -1,8 +1,10 @@
 package netload
 
 import (
-	"bufio"
+	"bytes"
+	"compress/gzip"
 	_ "embed"
+	"io"
 	"net/url"
 	"sort"
 	"strconv"
@@ -23,25 +25,95 @@ const (
 	maxSTSHeaderLen = 1024
 )
 
-//go:embed hsts_preload.txt
-var hstsPreloadData string
+// The built-in preload list: Chromium's HSTS preload list (the
+// force-https entries of net/http/transport_security_state_static.json,
+// BSD-3-Clause, the Chromium Authors; see THIRD_PARTY_NOTICES.md) plus
+// Ombrine's own additions (hsts_preload.txt). hstsgen merges them into
+// hsts_preload.gz: one host per line, sorted by byte order, followed by
+// " exact" when the entry does not cover subdomains. It is inflated on
+// first use (about 1.5 MB, no pointers for the garbage collector to scan)
+// and binary-searched in place, so a lookup allocates nothing.
+//
+// To refresh it, update the revision below and run `go generate ./netload`.
+//
+//go:generate go run ./internal/hstsgen -in https://chromium.googlesource.com/chromium/src/+/1fad90b6937e4cdab096e8bb9fc93f425771a590/net/http/transport_security_state_static.json?format=TEXT -curated hsts_preload.txt -out hsts_preload.gz -comment "Chromium HSTS preload list 1fad90b6937e (2026-12-14) and Ombrine additions"
 
-// hstsPreload maps a preloaded host to its include_subdomains flag.
-var hstsPreload = parseHSTSPreload(hstsPreloadData)
+//go:embed hsts_preload.gz
+var hstsPreloadGz []byte
 
-func parseHSTSPreload(data string) map[string]bool {
-	m := map[string]bool{}
-	sc := bufio.NewScanner(strings.NewReader(data))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || line[0] == '#' {
-			continue
-		}
-		f := strings.Fields(line)
-		host := strings.TrimSuffix(strings.ToLower(f[0]), ".")
-		m[host] = len(f) > 1 && f[1] == "include_subdomains"
+// maxHSTSPreloadText bounds the inflated list.
+const maxHSTSPreloadText = 16 << 20
+
+// hstsTable is the inflated preload list.
+type hstsTable struct {
+	data string // sorted lines, each ending in '\n'
+	n    int    // lines
+}
+
+var hstsPreload = sync.OnceValue(func() *hstsTable { return inflateHSTSPreload(hstsPreloadGz) })
+
+// inflateHSTSPreload inflates and checks a list in hstsgen's format. A
+// list that is corrupt, unsorted or too large yields an empty table (the
+// tests keep the embedded one valid).
+func inflateHSTSPreload(gz []byte) *hstsTable {
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		return &hstsTable{}
 	}
-	return m
+	b, err := io.ReadAll(io.LimitReader(zr, maxHSTSPreloadText+1))
+	if err != nil || len(b) > maxHSTSPreloadText || len(b) > 0 && b[len(b)-1] != '\n' {
+		return &hstsTable{}
+	}
+	t := &hstsTable{data: string(b)}
+	prev := ""
+	for rest := t.data; rest != ""; {
+		i := strings.IndexByte(rest, '\n')
+		name, _ := splitHSTSLine(rest[:i])
+		if name == "" || name <= prev {
+			return &hstsTable{}
+		}
+		prev = name
+		rest = rest[i+1:]
+		t.n++
+	}
+	return t
+}
+
+// splitHSTSLine splits a list line into its host and include_subdomains
+// flag.
+func splitHSTSLine(line string) (name string, sub bool) {
+	if n, ok := strings.CutSuffix(line, " exact"); ok {
+		return n, false
+	}
+	return line, true
+}
+
+// lookup finds host's entry by binary search over the sorted lines
+// (byte offsets; no index is kept).
+func (t *hstsTable) lookup(host string) (found, sub bool) {
+	d := t.data
+	lo, hi := 0, len(d) // line starts
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		start := lo
+		if i := strings.LastIndexByte(d[lo:mid], '\n'); i >= 0 {
+			start = lo + i + 1
+		}
+		end := len(d)
+		if i := strings.IndexByte(d[start:], '\n'); i >= 0 {
+			end = start + i
+		}
+		name, s := splitHSTSLine(d[start:end])
+		switch c := strings.Compare(name, host); {
+		case c == 0:
+			return true, s
+		case c < 0:
+			lo = end + 1
+		default:
+			hi = start
+		}
+	}
+	return false, false
 }
 
 // IsHSTSPreloaded reports whether host is covered by the built-in preload
@@ -53,9 +125,10 @@ func IsHSTSPreloaded(host string) bool {
 	if host == "" || isIPHost(host) {
 		return false
 	}
+	t := hstsPreload()
 	first := true
 	for h := host; h != ""; h = parentDomain(h) {
-		if sub, ok := hstsPreload[h]; ok && (first || sub) {
+		if ok, sub := t.lookup(h); ok && (first || sub) {
 			return true
 		}
 		first = false
@@ -64,7 +137,7 @@ func IsHSTSPreloaded(host string) bool {
 }
 
 // HSTSPreloadBuiltinLen is the number of hosts of the built-in list.
-func HSTSPreloadBuiltinLen() int { return len(hstsPreload) }
+func HSTSPreloadBuiltinLen() int { return hstsPreload().n }
 
 // HSTSEntry is a dynamic (header-learned) HSTS policy (RFC 6797).
 type HSTSEntry struct {
@@ -162,7 +235,7 @@ func (h *HSTS) clock() time.Time {
 
 func normalizeHSTSHost(host string) string {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if strings.HasPrefix(host, "[") {
+	if strings.HasPrefix(host, "[") || strings.IndexByte(host, ':') >= 0 {
 		return "" // IPv6 literal
 	}
 	return host

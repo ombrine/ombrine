@@ -481,35 +481,40 @@ func TestHSTSRedirectBackIsNotHTTPSOnlyError(t *testing.T) {
 // for that IP (crypto/tls leaves ConnectionState.ServerName empty).
 func TestVerifiedByAddedRootIPLiteral(t *testing.T) {
 	for _, ip := range []string{"127.0.0.1", "::1"} {
-		ca, cert := regressCA(t, ip)
-		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "OK") }))
-		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
-		srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
-		if ip == "::1" {
-			ln, err := net.Listen("tcp", "[::1]:0")
-			if err != nil {
-				continue // no IPv6 loopback here
+		t.Run(ip, func(t *testing.T) {
+			ca, cert := regressCA(t, ip)
+			var ln net.Listener
+			if ip == "::1" {
+				var err error
+				if ln, err = net.Listen("tcp", "[::1]:0"); err != nil {
+					t.Skipf("no IPv6 loopback: %v", err)
+				}
 			}
-			srv.Listener.Close()
-			srv.Listener = ln
-		}
-		srv.StartTLS()
-		st := NewNetworkState(false)
-		st.SetExtraRoots([]*x509.Certificate{ca})
-		l := NewLoader()
-		l.Net = st
-		l.AllowPrivateNetwork = true
-		u, _ := url.Parse(srv.URL)
-		if _, err := l.Fetch(context.Background(), Request{URL: u, Dest: DestDocument}); err != nil {
-			t.Fatalf("%s: %v", ip, err)
-		}
-		if !st.VerifiedByAddedRoot(ip) {
-			t.Errorf("%s: VerifiedByAddedRoot false for an IP literal verified by an added root", ip)
-		}
-		if st.VerifiedByAddedRoot("") {
-			t.Errorf("%s: a note recorded under the empty host", ip)
-		}
-		l.CloseIdleConnections()
-		srv.Close()
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "OK") }))
+			srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+			srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+			if ln != nil {
+				srv.Listener.Close()
+				srv.Listener = ln
+			}
+			srv.StartTLS()
+			defer srv.Close()
+			st := NewNetworkState(false)
+			st.SetExtraRoots([]*x509.Certificate{ca})
+			l := NewLoader()
+			l.Net = st
+			l.AllowPrivateNetwork = true
+			defer l.CloseIdleConnections()
+			u, _ := url.Parse(srv.URL)
+			if _, err := l.Fetch(context.Background(), Request{URL: u, Dest: DestDocument}); err != nil {
+				t.Fatalf("%s: %v", ip, err)
+			}
+			if !st.VerifiedByAddedRoot(ip) {
+				t.Errorf("%s: VerifiedByAddedRoot false for an IP literal verified by an added root", ip)
+			}
+			if st.VerifiedByAddedRoot("") {
+				t.Errorf("%s: a note recorded under the empty host", ip)
+			}
+		})
 	}
 }

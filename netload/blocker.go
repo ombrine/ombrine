@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // Content blocking hook (package contentblock implements it).
@@ -101,8 +102,9 @@ func (l *Loader) decide(ctx context.Context, req *Request, cur *url.URL) (*url.U
 		return cur, nil, nil
 	}
 	r := d.Decide(ctx, req, cur)
-	if r.Rewrite != nil && !r.Block && r.Rewrite.Host != "" && (r.Rewrite.Scheme == "http" || r.Rewrite.Scheme == "https") {
-		cur = r.Rewrite
+	if r.Rewrite != nil && !r.Block && r.Rewrite.Host != "" &&
+		SameOrigin(cur, r.Rewrite) && strings.EqualFold(r.Rewrite.Scheme, cur.Scheme) && r.Rewrite.User == nil {
+		cur = StripFragment(r.Rewrite)
 		r = d.Decide(ctx, req, cur)
 	}
 	if r.Block {
@@ -125,8 +127,8 @@ func (l *Loader) decide(ctx context.Context, req *Request, cur *url.URL) (*url.U
 func localResponse(req *Request, method string, header http.Header, u *url.URL, urlList []*url.URL, fragment, rawFragment string, lr *LocalResponse) *Response {
 	h := http.Header{}
 	h.Set("Cache-Control", "no-store")
-	if req.Initiator != nil && (req.Initiator.Scheme == "http" || req.Initiator.Scheme == "https") {
-		h.Set("Access-Control-Allow-Origin", req.Initiator.Scheme+"://"+req.Initiator.Host)
+	if orig := Origin(req.Initiator); orig != "null" {
+		h.Set("Access-Control-Allow-Origin", orig)
 		h.Set("Access-Control-Allow-Credentials", "true")
 	} else {
 		h.Set("Access-Control-Allow-Origin", "*")

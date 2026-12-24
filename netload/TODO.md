@@ -57,8 +57,9 @@
   an oversized h2 header block is a connection error (HPACK can't be
   resynchronized), which only affects that server's own connection.
   `Response.Proto` reports the protocol. Alt-Svc is ignored (no HTTP/3).
-- HSTS (hsts.go): built-in preload list (hsts_preload.txt, ~450 curated
-  hosts/TLDs) plus Strict-Transport-Security learned only from https
+- HSTS (hsts.go): built-in preload list (Chromium's list plus the
+  curated hsts_preload.txt, generated into hsts_preload.gz; see "TLS
+  trust" below) plus Strict-Transport-Security learned only from https
   responses with a verified chain, never for IP hosts; max-age capped at
   1 year, max-age=0 deletes, includeSubDomains, invalid/duplicate
   directives void the header, 10000 entries max. http(ws) URLs of known
@@ -359,7 +360,7 @@ neon_review_test.go (and engine/addrspace_test.go, internal/origin).
   codings are read whole. This also gives webapi a body reader for the
   request above.
 - Ideas not done (measure first): RFC 9218 `Priority` request headers
-  (Chrome sends them; servers like Cloudflare honor urgency), HTTP/2
+  (done since for Chromium identities: "HTTP/2 connection shape"), HTTP/2
   connection coalescing across hosts sharing an IP and certificate
   (x/net/http2 does not). Done since: see "Network latency" below.
 
@@ -764,7 +765,9 @@ build is GOOS=linux, so never test runtime.GOOS):
   Full-Version-List, Model, Platform-Version, WoW64, Form-Factors.
 - Critical-CH: when the response names a critical hint that it accepts
   and the request lacked, a GET/HEAD navigation is retried once with
-  the hints (fetchHTTP in http.go), only with a Chromium UA.
+  the hints (fetchHTTP in http.go), only with a Chromium UA. The retry
+  bypasses the HTTP cache (CacheReload for that hop only), so a first
+  response stored without Vary does not answer it.
 - The values must match navigator.userAgentData.getHighEntropyValues
   (webapi/uadata.go). Keep both in step when either changes.
 - Not done: delegating hints to third-party subresources (the
@@ -774,13 +777,41 @@ build is GOOS=linux, so never test runtime.GOOS):
 - Sec-CH-UA-Arch/-Bitness (2026-12-24): UAArchBitness reports "" for
   Android and iOS UA strings and under the Android shell, as Chrome on
   phones does; webapi/uadata.go uses the same function.
-- HTTP/2 header order (2026-12-24, echo-server comparison): the h2
-  transport in net/http encodes regular headers in map order, so each
-  request lists them in a different random order (HTTP/1.1 sorts them).
-  Every real browser uses one fixed order per request type; a random
-  order is a trait no browser has. Fixing it needs our own header
-  encoding (an ordered header list in front of the h2 framer), not
-  imitating any browser's order. Not done.
+- HTTP/2 connection shape (2026-12-24, h2shape.go). Done: with a
+  Chromium identity (the default, Chrome, Edge, custom "Chrome/"
+  strings) HTTP/2 connections look like Chromium 156's. Akamai
+  fingerprint `1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p` (was
+  `2:0;4:4194304;5:65536;6:262464|1073741824|0|a,m,p,s`), Chromium's
+  regular header order per request type (navigations, subresources;
+  it replaces net/http's random map order), the RFC 9218 `Priority`
+  header (HTTP/2 only, as in Chromium; from Sec-Fetch-Dest), RFC 7540
+  priorities in HEADERS frames (Chromium's weights and dependency
+  chain: a new stream depends on the newest open stream of the same or
+  a higher priority), `:path` as an HPACK literal without indexing.
+  The windows and table sizes are the transport's own
+  (configureChromiumHTTP2: 6 MiB stream, 15 MiB connection, 64 KiB
+  decoder table); h2ShapeConn wraps negotiated h2 connections in
+  DialTLSContext, reorders the first SETTINGS frame (keeping its
+  values, less MAX_FRAME_SIZE) and re-encodes header blocks with its
+  own HPACK encoder; every other frame passes through byte for byte.
+  Firefox, Safari, curl and wget identities get pools of their own
+  (poolKey.h2) with net/http's shape. Left:
+  - Connections through an HTTPS proxy are not shaped: net/http runs
+    TLS inside the CONNECT tunnel without our dialer. They keep
+    net/http's frame layout, with Chromium's window sizes and no
+    Priority header.
+  - No Firefox or Safari HTTP/2 shape (settings, pseudo-header and
+    header order); those identities keep net/http's.
+  - Urgency is per destination; Chromium's is per request (a
+    render-blocking script is MEDIUM, a late image LOWEST, and it
+    reprioritizes).
+  - Chromium sends `Origin` on same-origin font fetches, with the
+    stylesheet as Referer (the engine's font fetches do neither).
+  - Chromium 156 lists `image/jxl` in its Accept headers; ours do not,
+    since we do not decode JPEG XL and servers that negotiate formats
+    would send it.
+  - A request header block over 256 KiB fails the connection, with
+    every stream on it, not just that request.
 - Critical-CH restart (2026-12-24): Chromium restarts the navigation
   from the first URL of the redirect chain; fetchHTTP retries only the
   hop whose response had Critical-CH. Harmless; noted.
@@ -817,3 +848,54 @@ build is GOOS=linux, so never test runtime.GOOS):
   and WebSocket dial without the transport; the DoH client's transport
   has no MaxConnsPerHost and is reached from a page request only
   through the hop context.
+
+## Request contexts held by stopped fetch timers (netload.go Fetch)
+- The default path of `Fetch` bounds a fetch with `context.WithTimeout(ctx,
+  Loader.Timeout)`. Go keeps a stopped timer, with its function, in the
+  runtime's timer heap until its deadline (unless the heap is tidied
+  earlier, which depends on scheduling), so a finished subresource fetch
+  can keep its request context, and the document behind it, reachable
+  for up to `Loader.Timeout` (60 s by default). Bounded, but a closed page
+  can outlive its close by that long. `fetchTimer` (download.go) already
+  avoids it for streamed navigations by reaching the cancel function only
+  through an atomic pointer that `stop` clears; the default path could do
+  the same, keeping `context.DeadlineExceeded` as the error a timeout
+  gives (data:, file: and scheme handlers see the context's error).
+  The tests that check reachability (`waitCollected`) set a short
+  `Loader.Timeout` for this reason.
+
+## TLS trust: HSTS preload list and revocation (2026-12-24)
+- Built-in HSTS list: Chromium's transport_security_state_static.json
+  (force-https entries, include_subdomains kept; pinning, expect-CT and
+  test policy dropped) merged with hsts_preload.txt by
+  internal/hstsgen into hsts_preload.gz (98,363 hosts, 567 KB gzip,
+  1.5 MB inflated lazily on first lookup; the lookup binary-searches the
+  text and allocates nothing). Refresh: bump the revision in the
+  go:generate line of hsts.go, `go generate ./netload`, update the
+  revision in THIRD_PARTY_NOTICES.md and `go generate ./engine`.
+- Revocation (ocsp.go): stapled OCSP checked in VerifyConnection
+  (`VerifyStapledOCSP`): revoked fails (`CertRevokedError`), anything
+  unusable is ignored, except Must-Staple leaves (`MustStapleError`).
+  Both are certificate errors for `IsTLSError`. Installed by
+  NewTLSConfig (tlsconfig.go), which every browser TLS path starts from:
+  the pools (and http.Transport's own CONNECT-proxy handshakes),
+  WebSocket, https proxies, Android DoT, package doh's client and
+  rtc/pc's TURN over TLS; useAnchors chains it. A loader with a
+  supplied Client uses that client's TLS config as is.
+  Must-Staple is not re-enforced on resumed sessions (the handshake that
+  made the session enforced it). No network OCSP/CRL fetches, by design.
+- Open (design in docs/security-status.md, "Open gaps" item 10): a
+  pushed revocation list shipped with releases, and CT (SCT) enforcement.
+- Request for engine: the certificate error page could name the cause
+  for `*netload.CertRevokedError` and `*netload.MustStapleError` (as
+  Chrome's ERR_CERT_REVOKED); it shows the error text today.
+
+- WebSocket handshake request parity (found by the Cloudflare lead on
+  quora's Turnstile, 2026-12-24): netload/websocket.go sends only Host,
+  Upgrade, Connection, Sec-WebSocket-Key, Sec-WebSocket-Version, Origin
+  and User-Agent (plus Cookie and Sec-WebSocket-Protocol). Chrome also
+  sends Pragma: no-cache, Cache-Control: no-cache, Accept-Encoding,
+  Accept-Language and Sec-WebSocket-Extensions (permessage-deflate;
+  client_max_window_bits), in its own order. Add the first four in
+  Chrome's order for the Chrome identities; advertise permessage-deflate
+  only once it is implemented (RFC 7692, with bounded inflate).

@@ -194,6 +194,9 @@ func (l *Loader) authUseAllowed(req *Request, u *url.URL) bool {
 	if req.Dest == DestDocument {
 		return true
 	}
+	if req.crossSiteChain {
+		return false
+	}
 	top := req.TopLevel
 	if top == nil {
 		top = req.Initiator
@@ -208,6 +211,9 @@ func (l *Loader) authUseAllowed(req *Request, u *url.URL) bool {
 // prompt the user.
 func authPromptAllowed(req *Request, u *url.URL, proxy bool) bool {
 	if req.Download || req.Credentials == CredentialsOmit {
+		return false
+	}
+	if req.Dest != DestDocument && (req.crossSiteChain || req.CrossSiteAncestor) {
 		return false
 	}
 	switch {
@@ -266,6 +272,7 @@ func (l *Loader) authAfterHop(req *Request, u *url.URL, h *hop) bool {
 	if st == nil {
 		return false
 	}
+	st.pending = nil
 	sent := st.sent
 	st.sent = nil
 	var pa *proxyAuth
@@ -279,7 +286,9 @@ func (l *Loader) authAfterHop(req *Request, u *url.URL, h *hop) bool {
 		pa.mu.Unlock()
 	}
 	c := l.authCache()
-	proxy := h.status == 407 && proxyURL != nil
+	// On https URLs, a 407 is only a proxy challenge when it came from the
+	// CONNECT handshake (st.synth407), never from the origin inside the tunnel.
+	proxy := h.status == 407 && proxyURL != nil && (!strings.EqualFold(u.Scheme, "https") || st.synth407)
 	if sentProxy != nil && h.status != 407 {
 		c.accepted(sentProxy, "")
 		st.acceptedAnswer(sentProxy)

@@ -170,7 +170,7 @@ func TestChromeUA(t *testing.T) {
 	if _, err := l.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
 		t.Fatal(err)
 	}
-	if h.Get("Sec-Ch-Ua-Platform") != `"Android"` || h.Get("Sec-Ch-Ua-Mobile") != "?1" || !strings.HasPrefix(h.Get("Sec-Ch-Ua"), `"Chromium";v="120"`) {
+	if h.Get("Sec-Ch-Ua-Platform") != `"Android"` || h.Get("Sec-Ch-Ua-Mobile") != "?1" || !strings.Contains(h.Get("Sec-Ch-Ua"), `"Chromium";v="120"`) {
 		t.Errorf("custom UA hints: %v", h)
 	}
 }

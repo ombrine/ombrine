@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -149,9 +150,11 @@ type dnsEntry struct {
 }
 
 type dnsCall struct {
-	done chan struct{}
-	ans  dnsAnswer
-	err  error
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	ans     dnsAnswer
+	err     error
 }
 
 // NewDNSCache returns an empty cache.
@@ -211,24 +214,33 @@ func (c *DNSCache) lookupAnswer(ctx context.Context, partition, host string, res
 	}
 	call := c.inflight[k]
 	if call == nil {
-		call = &dnsCall{done: make(chan struct{})}
+		if len(c.inflight) >= dnsMaxInflight*2 {
+			// Bound inflight goroutines and map growth under flood/cancel.
+			c.mu.Unlock()
+			return c.resolve(ctx, host, resolve)
+		}
+		// Detached from the first caller so its cancellation does not fail
+		// other waiters, but cancelled once the last waiter exits.
+		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dnsLookupLimit)
+		call = &dnsCall{done: make(chan struct{}), cancel: cancel, waiters: 1}
 		c.inflight[k] = call
 		gen := c.gen
 		go func() {
-			// detached from the first caller: its cancellation must not
-			// fail the others waiting on the same query
-			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dnsLookupLimit)
 			defer cancel()
 			ans, err := c.resolve(lctx, host, resolve)
 			c.mu.Lock()
-			delete(c.inflight, k)
-			if gen == c.gen {
+			if c.inflight[k] == call {
+				delete(c.inflight, k)
+			}
+			if gen == c.gen && lctx.Err() == nil {
 				c.store(k, ans, err)
 			}
 			c.mu.Unlock()
 			call.ans, call.err = ans, err
 			close(call.done)
 		}()
+	} else {
+		call.waiters++
 	}
 	c.mu.Unlock()
 	select {
@@ -238,6 +250,19 @@ func (c *DNSCache) lookupAnswer(ctx context.Context, partition, host string, res
 		}
 		return call.ans.clone(), nil
 	case <-ctx.Done():
+		c.mu.Lock()
+		call.waiters--
+		var cancel context.CancelFunc
+		if call.waiters == 0 {
+			if c.inflight[k] == call {
+				delete(c.inflight, k)
+			}
+			cancel = call.cancel
+		}
+		c.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		return dnsAnswer{}, ctx.Err()
 	}
 }
@@ -267,8 +292,8 @@ func (c *DNSCache) resolve(ctx context.Context, host string, resolve func(contex
 		if len(out) == dnsMaxAddrs {
 			break
 		}
-		if a.IsValid() {
-			out = append(out, a.Unmap())
+		if a = a.Unmap(); a.IsValid() && !slices.Contains(out, a) {
+			out = append(out, a)
 		}
 	}
 	if len(out) == 0 {
@@ -370,9 +395,14 @@ type partSessions struct {
 }
 
 func (p partSessions) Get(key string) (*tls.ClientSessionState, bool) {
-	return (*p.c.cur.Load()).Get(p.prefix + key)
+	if cur := p.c.cur.Load(); cur != nil {
+		return (*cur).Get(p.prefix + key)
+	}
+	return nil, false
 }
 
 func (p partSessions) Put(key string, cs *tls.ClientSessionState) {
-	(*p.c.cur.Load()).Put(p.prefix+key, cs)
+	if cur := p.c.cur.Load(); cur != nil {
+		(*cur).Put(p.prefix+key, cs)
+	}
 }

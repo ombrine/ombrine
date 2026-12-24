@@ -219,7 +219,7 @@ func TestInvalidateInStore(t *testing.T) {
 	if len(st.urls) != 0 {
 		t.Fatal("DeleteURL (every partition) called")
 	}
-	if len(st.deleted) != 4 {
+	if len(st.deleted) != 8 {
 		t.Fatalf("deleted %v", st.deleted)
 	}
 	for _, k := range st.deleted {

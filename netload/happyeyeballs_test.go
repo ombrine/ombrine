@@ -591,6 +591,7 @@ func TestFetchFallsBackToOtherFamily(t *testing.T) {
 func TestFetchRaceKeepsNoRequestContext(t *testing.T) {
 	ts := newNetTestServer(t, false)
 	l := ts.loader(t, nil)
+	l.Timeout = ctxTestFetchTimeout
 	l.LookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
 		return raceAddrs("2001:db8::1", "127.0.0.1"), nil
 	}

@@ -3,6 +3,7 @@ package doh
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -123,12 +124,16 @@ func extract(raw []byte, qname string, qtype uint16) (answer, error) {
 			if len(rr.Data) != 4 {
 				return answer{}, errBadRData
 			}
-			a.addrs = append(a.addrs, netip.AddrFrom4([4]byte(rr.Data)))
+			if ip := netip.AddrFrom4([4]byte(rr.Data)); !slices.Contains(a.addrs, ip) {
+				a.addrs = append(a.addrs, ip)
+			}
 		case TypeAAAA:
 			if len(rr.Data) != 16 {
 				return answer{}, errBadRData
 			}
-			a.addrs = append(a.addrs, netip.AddrFrom16([16]byte(rr.Data)))
+			if ip := netip.AddrFrom16([16]byte(rr.Data)); !slices.Contains(a.addrs, ip) {
+				a.addrs = append(a.addrs, ip)
+			}
 		case TypeHTTPS, TypeSVCB:
 			s, err := ParseSVCB(rr.Data)
 			if errors.Is(err, ErrUnsupportedMandatory) {

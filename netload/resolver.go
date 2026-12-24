@@ -158,6 +158,12 @@ func (ans dnsAnswer) nextProtos(def []string) []string {
 // state without one: the default state's, browsernet.go), else the
 // system resolver, through the state's DNS cache.
 func (g *guardDialer) resolveHost(ctx context.Context, part, host string) (dnsAnswer, error) {
+	if g.lookup == nil && isLocalhostName(normHost(host)) {
+		// RFC 6761 §6.3: localhost and *.localhost always resolve to loopback
+		// locally, never through external DNS (which could return a public IP
+		// for a name that gets Secure Context and AddressLoopback privileges).
+		return dnsAnswer{addrs: append([]netip.Addr(nil), loopbackAddrs...)}, nil
+	}
 	var resolve func(context.Context, string) (dnsAnswer, error)
 	viaDefault := false // the default state's resolver: not cached here, it may change
 	if lk := g.lookup; lk != nil {

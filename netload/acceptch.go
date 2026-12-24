@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"browser/internal/androidenv"
-	"browser/internal/brand"
 )
 
 // High-entropy User-Agent client hints on request (Accept-CH and
@@ -102,6 +101,13 @@ type acceptCHStore struct {
 	order []string // insertion order, for eviction
 }
 
+func (s *acceptCHStore) clear() {
+	s.mu.Lock()
+	s.m = nil
+	s.order = nil
+	s.mu.Unlock()
+}
+
 func (s *acceptCHStore) get(origin string) chHint {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -173,6 +179,14 @@ func (s *acceptCHStore) hintsFor(req *Request, u *url.URL) chHint {
 	if o == "" || chOrigin(chTopLevel(req, u)) != o {
 		return 0
 	}
+	if req.Dest != DestDocument {
+		if req.CrossSiteAncestor || req.crossSiteChain {
+			return 0
+		}
+		if req.Initiator != nil && chOrigin(siteURL(req.Initiator)) != o {
+			return 0
+		}
+	}
 	return s.get(o)
 }
 
@@ -194,17 +208,16 @@ func (s *acceptCHStore) noteResponse(req *Request, u *url.URL, h http.Header, se
 	return parseCHList(h.Values("Critical-Ch")) & accepted &^ sent
 }
 
-// setHighEntropyHints adds the headers of set for the UA string ua
+// setHighEntropyHints adds the headers of set for the UA profile p
 // (headers already present are kept). The values match
 // navigator.userAgentData.getHighEntropyValues() (webapi/uadata.go).
-func setHighEntropyHints(h http.Header, set chHint, ua string) {
+func setHighEntropyHints(h http.Header, set chHint, p *UAProfile) {
 	if set == 0 {
 		return
 	}
-	major := ChromeMajorOf(ua)
-	arch, bitness := UAArchBitness(ua, runtime.GOARCH)
+	arch, bitness := UAArchBitness(p.UA, runtime.GOARCH)
 	formFactor := "Desktop"
-	if UAMobile(ua) {
+	if p.Mobile {
 		formFactor = "Mobile"
 	}
 	for _, e := range chHeaderOrder {
@@ -218,9 +231,9 @@ func setHighEntropyHints(h http.Header, set chHint, ua string) {
 		case chBitness:
 			v = `"` + bitness + `"`
 		case chFullVersion:
-			v = `"` + major + `.0.0.0"`
+			v = `"` + p.FullVersion + `"`
 		case chFullVersionList:
-			v = fullVersionList(major)
+			v = brandHeader(p.FullBrands)
 		case chModel, chPlatformVersion:
 			v = `""`
 		case chWoW64:
@@ -256,24 +269,4 @@ func UAArchBitness(ua, goarch string) (arch, bitness string) {
 		bitness = "32"
 	}
 	return arch, bitness
-}
-
-// fullVersionList is Sec-CH-UA-Full-Version-List: the brand list with
-// full versions (the product's stays coarse, major.minor.0.0).
-func fullVersionList(major string) string {
-	var b strings.Builder
-	for i, br := range UABrands {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		v := br.Version + ".0.0.0"
-		switch br.Brand {
-		case "Chromium":
-			v = major + ".0.0.0"
-		case brand.Name:
-			v = ProductVersion + ".0.0"
-		}
-		b.WriteString(`"` + br.Brand + `";v="` + v + `"`)
-	}
-	return b.String()
 }

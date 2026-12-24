@@ -95,6 +95,7 @@ func (c *Cache) invalidateIn(base string, u *url.URL) {
 	}
 	for _, class := range []netClass{classBrowser, classPage, classPrivate, classPublic} {
 		keys = append(keys, partitionedKey(base+class.cacheTag(), u))
+		keys = append(keys, partitionedKey(base+class.cacheTag()+" #anon", u))
 	}
 	for _, k := range keys {
 		c.Store.Delete(k)

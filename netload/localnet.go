@@ -77,12 +77,16 @@ var (
 		netip.MustParsePrefix("fe80::/10"),      // link-local
 		netip.MustParsePrefix("fec0::/10"),      // deprecated site-local
 	}
-	// Special-purpose IPv4 ranges that are never public: limited
-	// broadcast and the RFC 2544 benchmarking range (used internally by
-	// some VPN and container setups).
+	// Special-purpose IPv4/IPv6 ranges that are never public: limited
+	// broadcast, RFC 2544 benchmarking, IETF protocol assignments,
+	// reserved 240/4 and multicast.
 	prefPrivate4Extra = []netip.Prefix{
 		netip.MustParsePrefix("255.255.255.255/32"),
 		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("224.0.0.0/4"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("ff00::/8"),
 	}
 	nat64 = netip.MustParsePrefix("64:ff9b::/96")
 	// RFC 8215 local-use NAT64: the operator picks the embedding, so the
@@ -91,8 +95,17 @@ var (
 	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
 	// RFC 2765 IPv4-translated addresses (::ffff:0:a.b.c.d).
 	v4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+	// Deprecated IPv4-compatible IPv6 (::a.b.c.d, excluding :: and ::1).
+	v4Compat = netip.MustParsePrefix("::/96")
 	// 6to4 (RFC 3056): 2002:AABB:CCDD::/48 embeds a.b.c.d.
 	sixToFour = netip.MustParsePrefix("2002::/16")
+	// Teredo (RFC 4380): 2001:0000::/32 embeds the inverted client IPv4 in bytes 12..15.
+	teredo = netip.MustParsePrefix("2001::/32")
+	// Loopback addresses synthesized locally for localhost and *.localhost (RFC 6761 §6.3).
+	loopbackAddrs = []netip.Addr{
+		netip.MustParseAddr("127.0.0.1"),
+		netip.MustParseAddr("::1"),
+	}
 	// Cloud instance metadata services: AWS/GCP/Azure/OpenStack
 	// (169.254.169.254, AWS IPv6 fd00:ec2::254), AWS ECS task metadata,
 	// Alibaba Cloud and the Azure WireServer.
@@ -117,8 +130,12 @@ func unmapAddr(ip netip.Addr) netip.Addr {
 	switch {
 	case nat64.Contains(ip), nat64Local.Contains(ip), v4Translated.Contains(ip):
 		ip = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+	case v4Compat.Contains(ip) && !ip.IsUnspecified() && !ip.IsLoopback():
+		ip = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 	case sixToFour.Contains(ip):
 		ip = netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})
+	case teredo.Contains(ip):
+		ip = netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]})
 	}
 	return ip
 }
@@ -668,12 +685,21 @@ func (g *guardDialer) dialRecordAns(ctx context.Context, network, addr string) (
 // and pool is used first. Proxied requests never get here (the
 // transport does TLS itself through the tunnel, without resumption).
 func (g *guardDialer) DialTLSContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	var c net.Conn
+	var err error
 	if g.warm != nil {
-		if c := g.warm.takeWait(ctx, warmKey{addr: addr, pool: g.key, tls: true}, true); c != nil {
-			return c, nil
+		c = g.warm.takeWait(ctx, warmKey{addr: addr, pool: g.key, tls: true}, true)
+	}
+	if c == nil {
+		c, err = g.dialTLS(ctx, network, addr)
+		if err != nil {
+			return nil, err
 		}
 	}
-	return g.dialTLS(ctx, network, addr)
+	if g.key.h2 == h2ProfileChromium {
+		c = wrapH2ShapeConn(c)
+	}
+	return c, nil
 }
 
 func (g *guardDialer) dialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -697,7 +723,7 @@ func (g *guardDialer) dialTLSProtos(ctx context.Context, network, addr string, p
 	if g.tr != nil && g.tr.TLSClientConfig != nil {
 		cfg = g.tr.TLSClientConfig.Clone()
 	} else {
-		cfg = &tls.Config{}
+		cfg = NewTLSConfig()
 	}
 	if cfg.MinVersion < tls.VersionTLS12 {
 		cfg.MinVersion = tls.VersionTLS12
@@ -712,17 +738,24 @@ func (g *guardDialer) dialTLSProtos(ctx context.Context, network, addr string, p
 		cfg.NextProtos = []string{"h2", "http/1.1"}
 	}
 	cfg.NextProtos = ans.nextProtos(cfg.NextProtos)
-	cfg.ClientSessionCache = nil
+	// no resumption unless the partition has a session cache, but the
+	// same ClientHello either way (tlsconfig.go)
+	cfg.ClientSessionCache = noopSessionCache{}
 	if g.state != nil && g.key.part != "" {
-		sp := g.key.part
+		sp := g.key.part + "\x00" + port
 		if g.key.anon {
 			sp += " anon" // Chromium keys sessions by privacy mode too
 		}
-		cfg.ClientSessionCache = g.state.TLS.forPartition(sp)
-		if g.stale != nil && cfg.ClientSessionCache != nil {
-			// no session from a handshake that finishes after a trust
-			// or clearing change (tlserror.go)
-			cfg.ClientSessionCache = genSessionCache{c: cfg.ClientSessionCache, stale: g.stale}
+		if g.key.ua != "" {
+			sp += "\x00ua:" + g.key.ua
+		}
+		if sc := g.state.TLS.forPartition(sp); sc != nil {
+			if g.stale != nil {
+				// no session from a handshake that finishes after a trust
+				// or clearing change (tlserror.go)
+				sc = genSessionCache{c: sc, stale: g.stale}
+			}
+			cfg.ClientSessionCache = sc
 		}
 	}
 	if cfg.RootCAs == nil {
@@ -759,6 +792,10 @@ func (g *guardDialer) dial(ctx context.Context, network, addr string) (net.Conn,
 		return c, dnsAnswer{}, err
 	}
 	if g.lookup == nil && g.state == nil && resolverOf(nil) == nil {
+		if h, p, err := net.SplitHostPort(addr); err == nil && isLocalhostName(normHost(h)) {
+			c, err := g.dialAddrs(ctx, network, loopbackAddrs, p)
+			return c, dnsAnswer{}, err
+		}
 		c, err := g.d.DialContext(ctx, network, addr) // the system resolver
 		return c, dnsAnswer{}, err
 	}

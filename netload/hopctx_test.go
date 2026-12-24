@@ -37,11 +37,24 @@ func fetchWithPayload(t *testing.T, ts *netTestServer, l *Loader, host string, c
 		GotConn:      func(httptrace.GotConnInfo) { tr.n.Add(1) },
 		ConnectStart: func(string, string) { tr.n.Add(1) },
 	})
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// No context.WithTimeout or time.AfterFunc here: their timer would
+	// hold the context (see ctxTestFetchTimeout). A goroutine that ends
+	// with the fetch bounds it instead.
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if cancelAfter > 0 {
-		time.AfterFunc(cancelAfter, cancel)
-	}
+	go func() {
+		limit := 20 * time.Second
+		if cancelAfter > 0 {
+			limit = cancelAfter
+		}
+		tm := time.NewTimer(limit)
+		defer tm.Stop()
+		select {
+		case <-tm.C:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	doc := mustURL(t, ts.url(host, "/doc"))
 	_, err := l.Fetch(ctx, Request{URL: mustURL(t, ts.url(host, "/r")), Dest: DestEmpty, Initiator: doc, TopLevel: doc,
 		InitiatorAddressSpace: AddressLoopback})
@@ -54,8 +67,23 @@ func fetchWithPayload(t *testing.T, ts *netTestServer, l *Loader, host string, c
 	return weak.Make(v), weak.Make(tr)
 }
 
+// ctxTestFetchTimeout is the fetch timeout (Loader.Timeout) of the tests
+// that check what stays reachable of a request's context. Go keeps a
+// stopped timer, with the function it would have run, in the runtime's
+// timer heap until the timer's deadline, unless the heap is tidied
+// before (which depends on scheduling): the context.WithTimeout of a
+// fetch can keep the request's context reachable for up to the fetch
+// timeout after the fetch, a bounded delay that is not what these tests
+// look for. A short timeout bounds it well within waitCollected's wait,
+// and well below the idle connection timeout, so a context that the
+// pool keeps for as long as its connections live still fails.
+const ctxTestFetchTimeout = 10 * time.Second
+
+// waitCollected collects garbage until no value of vals is reachable, or
+// 30 s have passed (more than ctxTestFetchTimeout), and returns how many
+// are still reachable.
 func waitCollected(vals []weak.Pointer[ctxPayload]) (alive int) {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		alive = 0
 		for _, w := range vals {
@@ -93,6 +121,7 @@ func TestPooledConnectionKeepsNoRequestContext(t *testing.T) {
 					ts.delay.Store(int64(30 * time.Millisecond))
 				}
 				l := ts.loader(t, nil)
+				l.Timeout = ctxTestFetchTimeout
 				// the dial path still sees the request's values
 				var dialSaw atomic.Int64
 				lookup := l.LookupIP

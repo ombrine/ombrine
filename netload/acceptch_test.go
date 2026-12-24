@@ -52,7 +52,7 @@ func TestAcceptCHAndCriticalCH(t *testing.T) {
 	mu.Lock()
 	got := append([]string(nil), log...)
 	mu.Unlock()
-	fvl := `"Chromium";v="` + ChromeMajor + `.0.0.0", "Not_A Brand";v="24.0.0.0", "Ombrine";v="` + ProductVersion + `.0.0"`
+	fvl := brandHeader(UAProfileOf(DefaultUserAgent).FullBrands)
 	want := []string{
 		"/  arch=",                    // first visit: low-entropy hints only
 		"/ " + fvl + ` arch="x86"`,    // Critical-CH retry
@@ -129,7 +129,7 @@ func TestUAArchBitness(t *testing.T) {
 		}
 	}
 	h := http.Header{}
-	setHighEntropyHints(h, chArch|chBitness|chFormFactors, AndroidUA())
+	setHighEntropyHints(h, chArch|chBitness|chFormFactors, UAProfileOf(AndroidUA()))
 	if h.Get("Sec-CH-UA-Arch") != `""` || h.Get("Sec-CH-UA-Bitness") != `""` || h.Get("Sec-CH-UA-Form-Factors") != `"Mobile"` {
 		t.Errorf("Android hints: %v", h)
 	}

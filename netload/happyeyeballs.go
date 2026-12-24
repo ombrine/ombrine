@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -47,6 +48,9 @@ func raceOrder(network string, ips []netip.Addr) []netip.Addr {
 	for _, ip := range ips {
 		ip = ip.Unmap()
 		if !ip.IsValid() || network == "tcp4" && !ip.Is4() || network == "tcp6" && ip.Is4() {
+			continue
+		}
+		if slices.Contains(first, ip) || slices.Contains(other, ip) {
 			continue
 		}
 		if len(first)+len(other) == dnsMaxAddrs {

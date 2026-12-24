@@ -347,7 +347,16 @@ func netHostOK(host string) bool {
 			return false
 		}
 	}
-	return true
+	// Reject empty DNS labels (e.g. "github.com..", ".example.com"): they are
+	// invalid DNS names and must not bypass HSTS via downstream dot-stripping.
+	if strings.HasPrefix(host, "[") {
+		return true
+	}
+	h := host
+	if i := strings.LastIndexByte(h, ':'); i >= 0 {
+		h = h[:i]
+	}
+	return h != "" && !strings.HasPrefix(h, ".") && !strings.Contains(h, "..")
 }
 
 // httpRequest builds the net/http request for u without serializing and

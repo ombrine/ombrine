@@ -1,8 +1,12 @@
-# Built-in HSTS preload list for Ombrine (curated; not the Chromium list).
+# Ombrine's own HSTS preload entries, merged with Chromium's preload list
+# into the built-in list (hsts_preload.gz) by `go generate ./netload`
+# (netload/internal/hstsgen). This file is not embedded itself.
 #
 # Format: one host per line, optionally followed by "include_subdomains".
 # An entry forces https for the exact host; with include_subdomains it
 # also covers every subdomain. Lines starting with '#' are comments.
+# A host that Chromium's list also has keeps Chromium's flag, so this
+# file only matters for hosts Chromium's list lacks.
 #
 # Entries are major sites that serve HTTPS everywhere and send HSTS
 # themselves. include_subdomains is only used for TLDs and registrable

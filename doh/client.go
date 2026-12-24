@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"browser/netload"
 )
 
 // The DNS over HTTPS client (RFC 8484): queries go over HTTP/2 (HTTP/1.1
@@ -119,7 +121,7 @@ func NewClient(srv Server) (*Client, error) {
 		Proxy:                  http.ProxyFromEnvironment,
 		DialContext:            c.dialer.DialContext, // an http proxy
 		DialTLSContext:         c.dialTLS,
-		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, ClientSessionCache: tls.NewLRUClientSessionCache(4)},
+		TLSClientConfig:        tlsConfig(),
 		TLSHandshakeTimeout:    handshakeTimeout,
 		ResponseHeaderTimeout:  headerTimeout,
 		IdleConnTimeout:        90 * time.Second,
@@ -133,6 +135,15 @@ func NewClient(srv Server) (*Client, error) {
 		return http.ErrUseLastResponse
 	}}
 	return c, nil
+}
+
+// tlsConfig is the browser's TLS client configuration (the same
+// ClientHello as page loads: netload.NewTLSConfig) with a small session
+// cache of its own.
+func tlsConfig() *tls.Config {
+	c := netload.NewTLSConfig()
+	c.ClientSessionCache = tls.NewLRUClientSessionCache(4)
+	return c
 }
 
 // Close closes idle connections.
@@ -437,7 +448,10 @@ func (c *Client) Exchange(ctx context.Context, query []byte) ([]byte, error) {
 		if closed != nil && conn == closed {
 			continue // the pool handed out the connection being closed: again
 		}
-		if try > 0 || !addr.IsValid() || !c.alternative(addr) {
+		// (a second failure at a failing address is possible: concurrent
+		// queries, or a connection the transport dialed to it before it
+		// was noted, can still hand it out once; tries stay bounded)
+		if !addr.IsValid() || !c.alternative(addr) {
 			return nil, err
 		}
 		c.noteBad(addr)

@@ -3,6 +3,7 @@ package netload
 import (
 	"container/list"
 	"hash/crc32"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -229,6 +230,10 @@ func cacheControl(h http.Header) map[string]string {
 	cc := map[string]string{}
 	for _, v := range h.Values("Cache-Control") {
 		if len(v) > 4096 {
+			// Fail closed on oversized Cache-Control headers so a hidden
+			// no-store/no-cache directive cannot be bypassed.
+			cc["no-store"] = ""
+			cc["no-cache"] = ""
 			continue
 		}
 		for _, part := range splitHeaderValues(v) {
@@ -676,10 +681,22 @@ func (c *Cache) freshen(partition string, u *url.URL, h304 http.Header, reqTime,
 // lookup returned it: if the body was offloaded since, have's bytes are
 // used (when they are the same ones) instead of reading the Store again.
 func (c *Cache) freshenWith(partition string, u *url.URL, h304 http.Header, reqTime, respTime time.Time, have *cacheEntry) *cacheEntry {
+	return c.freshenWithReq(partition, u, nil, h304, reqTime, respTime, have)
+}
+
+func (c *Cache) freshenWithReq(partition string, u *url.URL, reqHeader, h304 http.Header, reqTime, respTime time.Time, have *cacheEntry) *cacheEntry {
 	key := partitionedKey(partition, u)
 	c.mu.Lock()
 	e := c.entries[key]
 	if e == nil {
+		c.mu.Unlock()
+		return nil
+	}
+	// Do not merge a 304 onto an entry that another request replaced with
+	// different credentials, Vary values, or ETag.
+	if have != nil && (e.authed != have.authed || e.authCred != have.authCred ||
+		!maps.Equal(e.vary, have.vary) ||
+		(have.header != nil && e.header.Get("ETag") != "" && have.header.Get("ETag") != "" && e.header.Get("ETag") != have.header.Get("ETag"))) {
 		c.mu.Unlock()
 		return nil
 	}
@@ -707,10 +724,26 @@ func (c *Cache) freshenWith(partition string, u *url.URL, h304 http.Header, reqT
 	old := entrySize(e)
 	for k, v := range h304 {
 		switch k {
-		case "Content-Length", "Content-Encoding", "Transfer-Encoding", "Content-Range", "Set-Cookie":
+		case "Content-Length", "Content-Encoding", "Transfer-Encoding", "Content-Range", "Set-Cookie", "Set-Cookie2":
 			continue
 		}
 		e.header[k] = append([]string(nil), v...)
+	}
+	// Re-evaluate Cache-Control: no-store and Vary after merging 304 headers.
+	_, noStore := cacheControl(e.header)["no-store"]
+	vf, varyOK := varyFields(e.header)
+	if len(h304.Values("Vary")) > 0 && varyOK {
+		nv := make(map[string]string, len(vf))
+		for _, f := range vf {
+			if reqHeader != nil {
+				nv[f] = strings.Join(reqHeader.Values(f), ",")
+			} else if prev, had := e.vary[f]; had {
+				nv[f] = prev
+			} else {
+				nv[f] = ""
+			}
+		}
+		e.vary = nv
 	}
 	e.reqTime, e.respTime = reqTime, respTime
 	c.size += entrySize(e) - old
@@ -725,8 +758,8 @@ func (c *Cache) freshenWith(partition string, u *url.URL, h304 http.Header, reqT
 	cp.header = e.header.Clone()
 	cp.elem, cp.selem = nil, nil
 	cp.body, cp.offloaded = body, false
-	if entrySize(&cp)-int64(len(e.key)) > c.maxEntry() {
-		// The 304s grew the stored headers past the entry cap: serve this
+	if noStore || !varyOK || entrySize(&cp)-int64(len(e.key)) > c.maxEntry() {
+		// Evict on no-store, Vary: *, or oversized merged headers: serve this
 		// response, but stop caching the resource.
 		c.removeLocked(e.key)
 		c.mu.Unlock()
@@ -735,13 +768,31 @@ func (c *Cache) freshenWith(partition string, u *url.URL, h304 http.Header, reqT
 		}
 		return &cp
 	}
+	deleteStored := false
+	if !e.persistable() {
+		if e.inStore {
+			if e.offloaded {
+				c.cold.Remove(e.selem)
+				c.coldSize -= entrySize(e)
+				e.body, e.offloaded = body, false
+				c.size += int64(len(body))
+			} else {
+				c.hot.Remove(e.selem)
+				c.hotSize -= entrySize(e)
+			}
+			e.selem, e.inStore = nil, false
+		}
+		deleteStored = c.Store != nil
+	}
 	c.evictLocked()
 	var stored *CachedResponse
 	if c.Store != nil && e.persistable() && c.entries[e.key] == e {
 		stored = cp.toStored()
 	}
 	c.mu.Unlock()
-	if stored != nil {
+	if deleteStored {
+		c.Store.Delete(e.key)
+	} else if stored != nil {
 		c.Store.Save(stored)
 	}
 	return &cp

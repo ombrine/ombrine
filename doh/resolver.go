@@ -75,9 +75,19 @@ const (
 // localSuffixes are never sent to a DoH server: multicast DNS, names
 // reserved for private networks (RFC 6762, RFC 8375, ICANN's .internal)
 // and the common unofficial home and company zones, reverse zones.
+// "localhost" is handled locally before UsesSystem (RFC 6761 §6.3).
 var localSuffixes = []string{
-	"local", "localhost", "internal", "home.arpa", "lan", "localdomain",
+	"local", "internal", "home.arpa", "lan", "localdomain",
 	"home", "corp", "intranet", "private", "in-addr.arpa", "ip6.arpa",
+}
+
+var loopbackAddrs = []netip.Addr{
+	netip.MustParseAddr("127.0.0.1"),
+	netip.MustParseAddr("::1"),
+}
+
+func isLocalhostName(host string) bool {
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
 // New returns a resolver for cfg.
@@ -184,7 +194,13 @@ func (r *Resolver) Status() Status {
 // UsesSystem reports whether host is left to the system resolver: single
 // labels, local suffixes, search domains and the configured domains.
 func (r *Resolver) UsesSystem(host string) bool {
+	if strings.HasSuffix(host, "..") {
+		return false
+	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" || isLocalhostName(host) {
+		return false
+	}
 	if !strings.Contains(host, ".") {
 		return true
 	}
@@ -212,9 +228,12 @@ func (r *Resolver) MayProbe(host string) bool {
 	if r.cfg.Mode != ModeStrict {
 		return true
 	}
+	if strings.HasSuffix(host, "..") {
+		return false
+	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if strings.Contains(host, ".") {
-		return true
+		return validQueryName(host)
 	}
 	r.mu.Lock()
 	bypass := time.Now().Before(r.bypassUntil)
@@ -236,7 +255,15 @@ func hasDomainSuffix(host, d string) bool {
 
 // Resolve implements netload.Resolver.
 func (r *Resolver) Resolve(ctx context.Context, host string) (netload.Resolution, error) {
+	if strings.HasSuffix(host, "..") {
+		return netload.Resolution{}, notFound(host)
+	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if isLocalhostName(host) {
+		// RFC 6761 §6.3: synthesize loopback locally without asking either
+		// the system resolver or DoH.
+		return netload.Resolution{Addrs: append([]netip.Addr(nil), loopbackAddrs...), TTL: time.Hour}, nil
+	}
 	if r.UsesSystem(host) {
 		return r.system(ctx, host)
 	}

@@ -107,6 +107,7 @@ func readLimited(r io.Reader, limit int64, sizeHint int64) ([]byte, error) {
 	// buffer of twice the size whenever the allocation's rounding left
 	// less (half of the bodies under 32 KB): encoded images, which their
 	// documents keep, held up to twice their size.
+	limit = min(limit, maxLiveStream)
 	if sizeHint > 0 && sizeHint <= limit {
 		buf.Grow(int(min(sizeHint, maxPrealloc)) + bytes.MinRead)
 	}
@@ -135,7 +136,7 @@ func (g *bombGuard) Read(p []byte) (int, error) {
 	if g.n > g.limit {
 		return k, ErrTooLarge
 	}
-	if g.n > bombMinBytes && g.n > bombRatio*max(g.in, 1) {
+	if g.n > bombMinBytes && g.in <= math.MaxInt64/bombRatio && g.n > bombRatio*max(g.in, 1) {
 		return k, ErrDecompressionBomb
 	}
 	return k, err
@@ -159,7 +160,10 @@ func parseContentEncoding(values []string) []string {
 }
 
 // decodeContent undoes Content-Encoding codings on raw (applied in order
-// listed, so decoded in reverse).
+// listed, so decoded in reverse). Every layer's decompression ratio is
+// checked against the original wire input size so nested layers cannot
+// multiply the ratio allowance, and every layer is charged to the
+// browser-wide buffer ceiling (readLimited).
 func decodeContent(raw []byte, codings []string, limit int64) ([]byte, error) {
 	if len(codings) == 0 {
 		return raw, nil
@@ -167,9 +171,12 @@ func decodeContent(raw []byte, codings []string, limit int64) ([]byte, error) {
 	if len(codings) > maxContentEncodings {
 		return nil, ErrTooManyEncodings
 	}
+	wireIn := int64(len(raw))
 	data := raw
 	for i := len(codings) - 1; i >= 0; i-- {
 		var r io.Reader
+		var errCap error
+		limitBinds := true
 		switch codings[i] {
 		case "gzip", "x-gzip":
 			zr, err := gzip.NewReader(bytes.NewReader(data))
@@ -189,28 +196,24 @@ func decodeContent(raw []byte, codings []string, limit int64) ([]byte, error) {
 				r = flate.NewReader(bytes.NewReader(data))
 			}
 		case "br":
-			out, err := decodeWhole(data, limit, brotli.ErrTooLarge, func(src []byte, max int) ([]byte, error) {
-				return brotli.Decode(src, max)
-			})
-			if err != nil {
-				return nil, err
-			}
-			data = out
-			continue
+			var capLim int64
+			capLim, limitBinds = decodeCap(wireIn, limit)
+			r, errCap = brotli.NewReader(bytes.NewReader(data), capLim), brotli.ErrTooLarge
 		case "zstd":
-			out, err := decodeWhole(data, limit, zstd.ErrTooLarge, func(src []byte, max int) ([]byte, error) {
-				return zstd.DecodeOptions(src, zstd.Options{MaxOutput: max, MaxWindow: zstdMaxWindow})
-			})
-			if err != nil {
-				return nil, err
-			}
-			data = out
-			continue
+			var capLim int64
+			capLim, limitBinds = decodeCap(wireIn, limit)
+			r, errCap = zstd.NewReader(bytes.NewReader(data), zstd.Options{MaxOutput: int(min(capLim, math.MaxInt)), MaxWindow: zstdMaxWindow}), zstd.ErrTooLarge
 		default:
 			return nil, ErrUnsupportedEncoding
 		}
-		out, err := readLimited(&bombGuard{r: r, in: int64(len(data)), limit: limit}, limit, 0)
+		out, err := readLimited(&bombGuard{r: r, in: wireIn, limit: limit}, limit, 0)
 		if err != nil {
+			if errCap != nil && errors.Is(err, errCap) {
+				if limitBinds {
+					return nil, ErrTooLarge
+				}
+				return nil, ErrDecompressionBomb
+			}
 			if errors.Is(err, io.ErrUnexpectedEOF) && len(out) > 0 {
 				// Truncated stream: browsers render what arrived.
 			} else {
@@ -222,18 +225,24 @@ func decodeContent(raw []byte, codings []string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// decodeCap computes the tighter of the body limit and the decompression
+// ratio cap for wireIn compressed bytes.
+func decodeCap(wireIn, limit int64) (capLim int64, limitBinds bool) {
+	ratioCap := int64(math.MaxInt64)
+	if n := max(wireIn, 1); n <= math.MaxInt64/bombRatio {
+		ratioCap = max(bombMinBytes, bombRatio*n)
+	}
+	return min(limit, ratioCap), limit <= ratioCap
+}
+
 // decodeWhole runs a whole-buffer decoder under the same limits that
 // bombGuard enforces for streaming decoders: the output may not exceed
 // limit, nor exceed both bombMinBytes and bombRatio times the input. The
 // decoder is given the smaller of the two caps, so it stops (without
 // allocating further) as soon as either is crossed.
 func decodeWhole(in []byte, limit int64, errTooLarge error, decode func([]byte, int) ([]byte, error)) ([]byte, error) {
-	ratioCap := int64(math.MaxInt64)
-	if n := max(int64(len(in)), 1); n <= math.MaxInt64/bombRatio {
-		ratioCap = max(bombMinBytes, bombRatio*n)
-	}
-	limitBinds := limit <= ratioCap
-	c := min(limit, ratioCap, int64(math.MaxInt))
+	capLim, limitBinds := decodeCap(int64(len(in)), limit)
+	c := min(capLim, int64(math.MaxInt))
 	out, err := decode(in, int(c))
 	if err != nil {
 		if errors.Is(err, errTooLarge) {
@@ -243,6 +252,13 @@ func decodeWhole(in []byte, limit int64, errTooLarge error, decode func([]byte, 
 			return nil, ErrDecompressionBomb
 		}
 		return nil, err
+	}
+	if maxBuf := MaxBufferedBodies.Load(); maxBuf > 0 {
+		if bufferedBodies.Add(int64(len(out))) > maxBuf {
+			bufferedBodies.Add(-int64(len(out)))
+			return nil, ErrInsufficientResources
+		}
+		bufferedBodies.Add(-int64(len(out)))
 	}
 	return out, nil
 }

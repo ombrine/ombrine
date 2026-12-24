@@ -67,7 +67,10 @@ func (f *fakeDNS) answer(t *testing.T, q []byte, via string) []byte {
 	b.StartQuestions()
 	b.Question(qs[0])
 	b.StartAnswers()
-	if ip, ok := f.answers[name]; ok && qs[0].Type == dnsmessage.TypeA {
+	f.mu.Lock()
+	ip, ok := f.answers[name]
+	f.mu.Unlock()
+	if ok && qs[0].Type == dnsmessage.TypeA {
 		a := netip.MustParseAddr(ip).As4()
 		b.AResource(dnsmessage.ResourceHeader{Name: qs[0].Name, Class: dnsmessage.ClassINET, TTL: 60}, dnsmessage.AResource{A: a})
 	}
@@ -175,10 +178,12 @@ func testAndroidDNS(f *fakeDNS, pool *x509.CertPool, n *androidenv.Network, mu *
 
 func TestAndroidDNSPlainAndDoT(t *testing.T) {
 	f, pool := startFakeDNS(t, "dot.example")
+	f.mu.Lock() // (the servers already run)
 	f.answers["www.example"] = "192.0.2.1"
 	f.answers["dot.example"] = "127.0.0.1"
 	f.answers["dot-only.example"] = "192.0.2.7"
 	f.answers["leak.example"] = "192.0.2.9"
+	f.mu.Unlock()
 	var mu sync.Mutex
 	n := androidenv.Network{DNS: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}
 	a, r := testAndroidDNS(f, pool, &n, &mu)

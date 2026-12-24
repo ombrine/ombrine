@@ -54,10 +54,4 @@ func WithUserAgent(ctx context.Context, ua string) context.Context {
 	return context.WithValue(ctx, uaCtxKey{}, ua)
 }
 
-// userAgentFor is the User-Agent of a fetch with context ctx.
-func (l *Loader) userAgentFor(ctx context.Context) string {
-	if ua, _ := ctx.Value(uaCtxKey{}).(string); ua != "" {
-		return ua
-	}
-	return l.userAgent()
-}
+// (userAgentFor, the User-Agent of a fetch, is in uaidentity.go.)
