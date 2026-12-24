@@ -282,13 +282,18 @@ func dedupTokens(toks []uint32) int {
 	return n
 }
 
+// maxAllTokens bounds the distinct tokens extracted from a long URL so
+// a multi-megabyte URL cannot allocate unbounded maps or slices.
+const maxAllTokens = 4096
+
 // urlTokensAll returns the distinct token hashes of a long URL: rules
 // indexed by a token deep in it must still be found (padding a URL with
-// hundreds of tokens must not hide it from the blocker).
+// hundreds of tokens must not hide it from the blocker), up to
+// maxAllTokens distinct tokens.
 func urlTokensAll(u string) []uint32 {
 	seen := make(map[uint32]bool, 512)
 	out := make([]uint32, 0, 512)
-	for i := 0; i < len(u); {
+	for i := 0; i < len(u) && len(out) < maxAllTokens; {
 		if !isTokenChar(u[i]) {
 			i++
 			continue

@@ -1,7 +1,6 @@
 package contentblock
 
 import (
-	"regexp"
 	"regexp/syntax"
 	"sort"
 	"strconv"
@@ -67,6 +66,7 @@ type cosRule struct {
 	selector         string
 	exception        bool
 	include, exclude []string
+	reCost           int // procedural rules: total regex program size
 }
 
 // lineKind is what parseLine found.
@@ -76,41 +76,51 @@ const (
 	lineSkip lineKind = iota // comment, empty or unsupported
 	lineNet
 	lineCos
+	lineScriptlet
 )
 
 // parseLine parses one trimmed filter line.
 func parseLine(line string) (lineKind, netRule, cosRule) {
-	if line == "" || len(line) > MaxLineLen {
-		return lineSkip, netRule{}, cosRule{}
+	k, nr, cr, _ := parseLineFull(line)
+	return k, nr, cr
+}
+
+// parseLineFull parses one trimmed filter line, including scriptlets.
+func parseLineFull(line string) (lineKind, netRule, cosRule, scriptletRule) {
+	if line == "" || len(line) > MaxScriptletRuleLen {
+		return lineSkip, netRule{}, cosRule{}, scriptletRule{}
 	}
 	switch line[0] {
 	case '!', '[':
-		return lineSkip, netRule{}, cosRule{}
+		return lineSkip, netRule{}, cosRule{}, scriptletRule{}
 	case '#':
 		// "# comment" (hosts files, uBO), but "##sel" / "#@#sel" are
-		// generic cosmetic rules
+		// generic cosmetic or scriptlet rules
 		if !strings.HasPrefix(line, "##") && !strings.HasPrefix(line, "#@#") && !strings.HasPrefix(line, "#?#") &&
 			!strings.HasPrefix(line, "#$#") && !strings.HasPrefix(line, "#%#") && !strings.HasPrefix(line, "#@") {
-			return lineSkip, netRule{}, cosRule{}
+			return lineSkip, netRule{}, cosRule{}, scriptletRule{}
 		}
 	}
-	if k, c, ok := parseCosmetic(line); ok {
-		return k, netRule{}, c
+	if k, c, sr, ok := parseCosmetic(line); ok {
+		return k, netRule{}, c, sr
+	}
+	if len(line) > MaxLineLen {
+		return lineSkip, netRule{}, cosRule{}, scriptletRule{}
 	}
 	if r, ok := parseHostsLine(line); ok {
 		if r.pattern == "" {
-			return lineSkip, netRule{}, cosRule{} // localhost and friends
+			return lineSkip, netRule{}, cosRule{}, scriptletRule{} // localhost and friends
 		}
-		return lineNet, r, cosRule{}
+		return lineNet, r, cosRule{}, scriptletRule{}
 	}
 	if strings.Contains(line, "$$") || strings.Contains(line, "$@$") {
-		return lineSkip, netRule{}, cosRule{} // AdGuard HTML filtering
+		return lineSkip, netRule{}, cosRule{}, scriptletRule{} // AdGuard HTML filtering
 	}
 	r, ok := parseNetwork(line)
 	if !ok {
-		return lineSkip, netRule{}, cosRule{}
+		return lineSkip, netRule{}, cosRule{}, scriptletRule{}
 	}
-	return lineNet, r, cosRule{}
+	return lineNet, r, cosRule{}, scriptletRule{}
 }
 
 // parseHostsLine accepts hosts-file lines ("0.0.0.0 ads.example") as
@@ -139,9 +149,9 @@ func parseHostsLine(line string) (netRule, bool) {
 // ---------------------------------------------------------------------------
 // Cosmetic rules
 
-// parseCosmetic recognizes cosmetic syntax. ok reports a cosmetic line
-// (possibly unsupported: kind lineSkip).
-func parseCosmetic(line string) (lineKind, cosRule, bool) {
+// parseCosmetic recognizes cosmetic and scriptlet syntax. ok reports a
+// cosmetic or scriptlet line (possibly unsupported: kind lineSkip).
+func parseCosmetic(line string) (lineKind, cosRule, scriptletRule, bool) {
 	i := strings.IndexByte(line, '#')
 	for i >= 0 {
 		rest := line[i:]
@@ -158,34 +168,48 @@ func parseCosmetic(line string) (lineKind, cosRule, bool) {
 		case strings.HasPrefix(rest, "#$#"), strings.HasPrefix(rest, "#@$#"), strings.HasPrefix(rest, "#%#"),
 			strings.HasPrefix(rest, "#@%#"), strings.HasPrefix(rest, "#$?#"), strings.HasPrefix(rest, "#@$?#"):
 			if cosmeticDomainsOK(line[:i]) {
-				return lineSkip, cosRule{}, true // snippet, CSS injection, script
+				return lineSkip, cosRule{}, scriptletRule{}, true // snippet, CSS injection, script
 			}
+		}
+		if sep != "" && cosmeticDomainsAncestor(line[:i]) {
+			// uBO ancestor-domain syntax ("example.com>>##..."):
+			// unsupported, skip rather than falling through to network parsing
+			return lineSkip, cosRule{}, scriptletRule{}, true
 		}
 		if sep != "" && cosmeticDomainsOK(line[:i]) {
 			sel := strings.TrimSpace(rest[len(sep):])
 			c := cosRule{exception: sep == "#@#" || sep == "#@?#"}
 			if !parseDomainList(cosmeticDomains(line[:i]), ',', &c.include, &c.exclude) {
-				return lineSkip, cosRule{}, true
+				return lineSkip, cosRule{}, scriptletRule{}, true
 			}
-			if sel == "" || sel[0] == '+' || sel[0] == '^' {
-				return lineSkip, cosRule{}, true // ##+js(...) scriptlets, ##^ HTML filters
+			if sel != "" && sel[0] == '+' {
+				if (sep == "##" || sep == "#@#") && strings.HasPrefix(sel, "+js(") {
+					if sr, ok := parseScriptlet(sep == "#@#", c.include, c.exclude, sel); ok {
+						return lineScriptlet, cosRule{}, sr, true
+					}
+				}
+				return lineSkip, cosRule{}, scriptletRule{}, true
+			}
+			if len(line) > MaxLineLen || sel == "" || sel[0] == '^' {
+				return lineSkip, cosRule{}, scriptletRule{}, true // overlong cosmetic line or ##^ HTML filter
 			}
 			if !hasProcMarker(sel) && validCosmeticSelector(sel) {
 				c.selector = sel
-				return lineCos, c, true
+				return lineCos, c, scriptletRule{}, true
 			}
 			plain, p, ok := parseProceduralRule(sel)
 			switch {
 			case !ok:
-				return lineSkip, cosRule{}, true
+				return lineSkip, cosRule{}, scriptletRule{}, true
 			case plain != "":
 				c.selector = plain
 			case len(c.include) == 0:
-				return lineSkip, cosRule{}, true // procedural rules must name their sites
+				return lineSkip, cosRule{}, scriptletRule{}, true // procedural rules must name their sites
 			default:
 				c.selector = procMarker + p.Text()
+				c.reCost = p.reCost
 			}
-			return lineCos, c, true
+			return lineCos, c, scriptletRule{}, true
 		}
 		j := strings.IndexByte(line[i+1:], '#')
 		if j < 0 {
@@ -193,7 +217,25 @@ func parseCosmetic(line string) (lineKind, cosRule, bool) {
 		}
 		i += 1 + j
 	}
-	return lineSkip, cosRule{}, false
+	return lineSkip, cosRule{}, scriptletRule{}, false
+}
+
+// cosmeticDomainsAncestor reports an ancestor-scoped cosmetic domain
+// prefix ("example.com>>", unsupported by this engine).
+func cosmeticDomainsAncestor(s string) bool {
+	if !strings.Contains(s, ">>") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.' || c == '-' || c == '_' || c == ',' || c == '~' || c == '*' || c == '>' || c >= 0x80:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // cosmeticDomains drops "*" entries from a cosmetic rule's domain list
@@ -248,7 +290,7 @@ func validCosmeticSelector(sel string) bool {
 	case '+', '^', '@': // +js(...) scriptlets, ^ HTML filters
 		return false
 	}
-	if strings.ContainsAny(sel, "{};\n\r\x00") || strings.Contains(sel, "/*") || strings.HasSuffix(sel, "\\") {
+	if strings.ContainsAny(sel, "{};\n\r\f\x00") || strings.Contains(sel, "/*") || strings.HasSuffix(sel, "\\") {
 		return false
 	}
 	low := strings.ToLower(sel)
@@ -577,29 +619,90 @@ func parseRemoveParam(value string, hasValue bool, r *netRule) bool {
 		if flags == "i" {
 			expr = "(?i)" + body
 		}
-		if _, err := regexp.Compile(expr); err != nil {
+		c := regexCost(expr)
+		if c <= 0 || c > maxRegexInsts {
 			return false
 		}
-		if c := regexCost(expr); c <= 0 || c > maxRegexInsts {
-			return false
-		}
+		r.reCost += c
 	}
 	r.param = value
 	return true
 }
 
 // regexCost returns the size of expr's compiled program (instructions),
-// 0 if it does not compile.
+// 0 if it does not compile or exceeds maxRegexInsts. Repeat expansion
+// is bounded before Simplify so huge repeat chains (a{1000}a{1000}...)
+// are rejected cheaply instead of allocating tens of megabytes first.
 func regexCost(expr string) int {
 	re, err := syntax.Parse(expr, syntax.Perl)
 	if err != nil {
 		return 0
 	}
+	if regexExpandEst(re, maxRegexInsts*2, 0) > maxRegexInsts*2 {
+		return 0
+	}
 	prog, err := syntax.Compile(re.Simplify())
-	if err != nil {
+	if err != nil || len(prog.Inst) > maxRegexInsts {
 		return 0
 	}
 	return len(prog.Inst)
+}
+
+// regexExpandEst estimates the expanded AST size of re before
+// syntax.Regexp.Simplify, stopping as soon as it exceeds limit.
+func regexExpandEst(re *syntax.Regexp, limit, depth int) int {
+	if re == nil || depth > 256 {
+		return limit + 1
+	}
+	switch re.Op {
+	case syntax.OpLiteral:
+		return max(1, len(re.Rune))
+	case syntax.OpCapture:
+		if len(re.Sub) == 0 {
+			return 1
+		}
+		return 1 + regexExpandEst(re.Sub[0], limit, depth+1)
+	case syntax.OpStar, syntax.OpPlus, syntax.OpQuest:
+		if len(re.Sub) == 0 {
+			return 2
+		}
+		return 2 + regexExpandEst(re.Sub[0], limit, depth+1)
+	case syntax.OpRepeat:
+		if len(re.Sub) == 0 {
+			return 1
+		}
+		mult := re.Max
+		if mult < 0 {
+			mult = re.Min + 1
+		} else if mult == 0 {
+			mult = 1
+		}
+		if mult > limit {
+			return limit + 1
+		}
+		sub := regexExpandEst(re.Sub[0], limit, depth+1)
+		if sub > limit || sub > limit/mult {
+			return limit + 1
+		}
+		return mult * sub
+	case syntax.OpConcat, syntax.OpAlternate:
+		total := 0
+		if re.Op == syntax.OpAlternate {
+			total = len(re.Sub)
+			if total > limit {
+				return limit + 1
+			}
+		}
+		for _, s := range re.Sub {
+			total += regexExpandEst(s, limit-total, depth+1)
+			if total > limit {
+				return limit + 1
+			}
+		}
+		return max(1, total)
+	default:
+		return 1
+	}
 }
 
 // fPageOnly marks an exception that only carries page flags (stored in
@@ -693,12 +796,11 @@ func normalizePattern(p string, r *netRule) bool {
 			if r.flags&fMatchCase == 0 {
 				expr = "(?i)" + body
 			}
-			if _, err := regexp.Compile(expr); err != nil {
-				return false // JS-only syntax (lookaround, \uXXXX, backrefs)
+			c := regexCost(expr)
+			if c <= 0 || c > maxRegexInsts {
+				return false // JS-only syntax or `.{1000}.{1000}…`: huge once compiled
 			}
-			if r.reCost = regexCost(expr); r.reCost <= 0 || r.reCost > maxRegexInsts {
-				return false // `.{1000}.{1000}…`: huge once compiled
-			}
+			r.reCost += c
 			r.flags |= fRegex
 			r.pattern = body
 			return true

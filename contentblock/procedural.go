@@ -63,6 +63,14 @@ const (
 	maxProcText = 64 << 10
 	// maxDocProcs bounds the procedural rules one document evaluates
 	maxDocProcs = 256
+	// maxProcRulesPerList / maxProcRulesTotal bound procedural rules
+	// kept from hostile lists (matching scriptlet caps).
+	maxProcRulesPerList = 8192
+	maxProcRulesTotal   = 32768
+	// maxProcRegexRules / maxProcRegexCost bound regexes inside
+	// procedural rules.
+	maxProcRegexRules = 2000
+	maxProcRegexCost  = 300_000
 )
 
 // ProcBudget bounds one evaluation pass over a document (every rule of
@@ -164,6 +172,7 @@ type Procedural struct {
 	action procAction
 	plain  string // actStyle: the selector
 	decls  string // actStyle: the declarations
+	reCost int    // sum of compiled regex program sizes in steps
 }
 
 // Text returns the rule's selector as written.
@@ -353,7 +362,7 @@ func splitOps(s string) (prefix string, ops []rawOp, ok bool) {
 // hiding rule) or the procedural rule.
 func parseProceduralRule(sel string) (plain string, p *Procedural, ok bool) {
 	sel = strings.TrimSpace(sel)
-	if sel == "" || len(sel) > MaxSelectorLen || strings.ContainsAny(sel, "{}\n\r\x00") || strings.Contains(sel, "/*") {
+	if sel == "" || len(sel) > MaxSelectorLen || strings.ContainsAny(sel, "{}\n\r\f\x00") || strings.Contains(sel, "/*") {
 		return "", nil, false
 	}
 	prefix, ops, ok := splitOps(sel)
@@ -415,7 +424,7 @@ func allPlainHas(ops []rawOp) bool {
 // after "##"). ok is false if it is not a supported procedural rule.
 func ParseProcedural(text string) (*Procedural, bool) {
 	text = strings.TrimSpace(text)
-	if text == "" || len(text) > MaxSelectorLen || strings.ContainsAny(text, "{}\n\r\x00") || strings.Contains(text, "/*") {
+	if text == "" || len(text) > MaxSelectorLen || strings.ContainsAny(text, "{}\n\r\f\x00") || strings.Contains(text, "/*") {
 		return nil, false
 	}
 	prefix, ops, ok := splitOps(text)
@@ -449,11 +458,13 @@ func ParseProcedural(text string) (*Procedural, bool) {
 	}
 	p.query = q
 	budget := maxProcSteps
-	steps, ok := compileOps(ops, 0, &budget)
+	reCost := 0
+	steps, ok := compileOps(ops, 0, &budget, &reCost)
 	if !ok {
 		return nil, false
 	}
 	p.steps = steps
+	p.reCost = reCost
 	return p, true
 }
 
@@ -463,13 +474,13 @@ func validPlainPart(s string) bool {
 }
 
 // compileOps compiles operators and the CSS after each.
-func compileOps(ops []rawOp, depth int, budget *int) ([]procStep, bool) {
+func compileOps(ops []rawOp, depth int, budget, reCost *int) ([]procStep, bool) {
 	var steps []procStep
 	for _, o := range ops {
 		if *budget--; *budget < 0 {
 			return nil, false
 		}
-		st, ok := compileOp(o, depth, budget)
+		st, ok := compileOp(o, depth, budget, reCost)
 		if !ok {
 			return nil, false
 		}
@@ -486,14 +497,16 @@ func compileOps(ops []rawOp, depth int, budget *int) ([]procStep, bool) {
 	return steps, *budget >= 0
 }
 
-func compileOp(o rawOp, depth int, budget *int) (*procStep, bool) {
+func compileOp(o rawOp, depth int, budget, reCost *int) (*procStep, bool) {
 	arg := strings.TrimSpace(o.arg)
 	switch o.name {
 	case "has-text":
 		st := &procStep{kind: opHasText}
-		if !textMatcher(arg, &st.text, &st.re) {
+		c, ok := textMatcher(arg, &st.text, &st.re)
+		if !ok {
 			return nil, false
 		}
+		*reCost += c
 		return st, true
 	case "min-text-length":
 		n, err := strconv.Atoi(arg)
@@ -509,9 +522,11 @@ func compileOp(o rawOp, depth int, budget *int) (*procStep, bool) {
 			return nil, false
 		}
 		st := &procStep{kind: opMatchesCSS, prop: prop}
-		if !textMatcher(val, &st.text, &st.re) {
+		c, ok := textMatcher(val, &st.text, &st.re)
+		if !ok {
 			return nil, false
 		}
+		*reCost += c
 		return st, true
 	case "upward":
 		if n, err := strconv.Atoi(arg); err == nil {
@@ -563,7 +578,7 @@ func compileOp(o rawOp, depth int, budget *int) (*procStep, bool) {
 			}
 			sub = []procStep{{kind: opFilter, sel: sl}}
 		}
-		more, ok := compileOps(ops, depth+1, budget)
+		more, ok := compileOps(ops, depth+1, budget, reCost)
 		if !ok {
 			return nil, false
 		}
@@ -582,10 +597,11 @@ func compileOp(o rawOp, depth int, budget *int) (*procStep, bool) {
 	return nil, false // remove/style anywhere but at the end
 }
 
-// textMatcher parses a literal or a /regex/flags argument.
-func textMatcher(arg string, text *string, re **regexp.Regexp) bool {
+// textMatcher parses a literal or a /regex/flags argument and returns
+// its regex program size (0 for literals).
+func textMatcher(arg string, text *string, re **regexp.Regexp) (int, bool) {
 	if arg == "" || len(arg) > maxProcArg {
-		return false
+		return 0, false
 	}
 	if len(arg) >= 2 && arg[0] == '/' {
 		i := strings.LastIndexByte(arg, '/')
@@ -599,20 +615,21 @@ func textMatcher(arg string, text *string, re **regexp.Regexp) bool {
 			case "s", "is", "si", "m", "im", "mi":
 				expr = "(?" + flags + ")" + body
 			default:
-				return false
+				return 0, false
 			}
 			if body == "" {
-				return false
+				return 0, false
+			}
+			c := regexCost(expr)
+			if c <= 0 || c > maxRegexInsts {
+				return 0, false
 			}
 			r, err := regexp.Compile(expr)
 			if err != nil {
-				return false // JS-only syntax (lookaround, backrefs)
-			}
-			if c := regexCost(expr); c <= 0 || c > maxRegexInsts {
-				return false
+				return 0, false // JS-only syntax (lookaround, backrefs)
 			}
 			*re = r
-			return true
+			return c, true
 		}
 	}
 	// a quoted literal: the quotes go
@@ -620,7 +637,7 @@ func textMatcher(arg string, text *string, re **regexp.Regexp) bool {
 		arg = arg[1 : len(arg)-1]
 	}
 	*text = arg
-	return arg != ""
+	return 0, arg != ""
 }
 
 // parseChain parses plain CSS in a procedural selector into steps: the
@@ -718,7 +735,7 @@ var styleForbidden = []string{"url(", "image(", "image-set(", "cross-fade(", "el
 // property with a value our parser accepts, nothing that loads.
 func validStyleDecls(d string) (string, bool) {
 	d = strings.TrimSpace(d)
-	if d == "" || len(d) > 512 || strings.ContainsAny(d, "\\{}") {
+	if d == "" || len(d) > 512 || strings.ContainsAny(d, "\\{}\n\r\f\x00") || !balanced(d) {
 		return "", false // escapes could spell url( past the checks below
 	}
 	low := strings.ToLower(d)

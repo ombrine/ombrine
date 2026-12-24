@@ -37,9 +37,10 @@ func (e *Engine) RemoveParams(r *Request) (newURL string, d Decision, ok bool) {
 		return "", Decision{}, false
 	}
 	type spec struct {
-		id    uint32
-		param string
-		re    *regexp.Regexp
+		id     uint32
+		param  string
+		re     *regexp.Regexp
+		reCost int
 	}
 	var specs []spec
 	var buf [16]uint32
@@ -53,7 +54,7 @@ func (e *Engine) RemoveParams(r *Request) (newURL string, d Decision, ok bool) {
 		}
 		s := spec{id: id, param: p}
 		if strings.HasPrefix(p, "/") {
-			if s.re = e.paramRegex(id, p); s.re == nil {
+			if s.re, s.reCost = e.paramRegexWithCost(id, p); s.re == nil {
 				continue
 			}
 		}
@@ -98,6 +99,7 @@ func (e *Engine) RemoveParams(r *Request) (newURL string, d Decision, ok bool) {
 	var kept []string
 	removed := false
 	var first uint32
+	reBudget := maxRegexWork
 	parts := strings.SplitN(query, "&", maxParams+1)
 	for i, kv := range parts {
 		if i == maxParams {
@@ -121,7 +123,11 @@ func (e *Engine) RemoveParams(r *Request) (newURL string, d Decision, ok bool) {
 			case s.param == "":
 				drop = true
 			case s.re != nil:
-				drop = s.re.MatchString(kv)
+				work := int64(len(kv)+1) * int64(s.reCost)
+				if work <= int64(reBudget) {
+					reBudget -= int(work)
+					drop = s.re.MatchString(kv)
+				}
 			default:
 				drop = name == s.param
 			}
@@ -212,29 +218,39 @@ func protectedParam(name string) bool {
 		strings.HasPrefix(n, "x-amz-") || strings.HasPrefix(n, "x-goog-")
 }
 
-// paramRegex compiles the regex of removeparam filter id ("/body/" or
-// "/body/i") on first use.
-func (e *Engine) paramRegex(id uint32, p string) *regexp.Regexp {
+// paramRegexWithCost compiles the regex of removeparam filter id
+// ("/body/" or "/body/i") on first use and returns it with its program
+// instruction cost.
+func (e *Engine) paramRegexWithCost(id uint32, p string) (*regexp.Regexp, int) {
 	i := e.auxIndex(id)
 	if i < 0 || i >= len(e.auxRes) {
-		return nil
+		return nil, 0
 	}
 	slot := &e.auxRes[i]
 	if re := slot.Load(); re != nil {
-		return re
+		return re, max(1, int(e.auxReCost[i].Load()))
 	}
 	body, flags := p, ""
 	if j := strings.LastIndexByte(p, '/'); j > 0 {
 		body, flags = p[1:j], p[j+1:]
 	}
-	expr := body
-	if flags == "i" {
-		expr = "(?i)" + body
+	var re *regexp.Regexp
+	cost := 1
+	if body != "" && len(body) <= 256 && (flags == "" || flags == "i") {
+		expr := body
+		if flags == "i" {
+			expr = "(?i)" + body
+		}
+		if c := regexCost(expr); c > 0 && c <= maxRegexInsts {
+			if compiled, err := regexp.Compile(expr); err == nil {
+				re, cost = compiled, c
+			}
+		}
 	}
-	re, err := regexp.Compile(expr)
-	if err != nil || len(body) > 256 {
+	if re == nil {
 		re = regexp.MustCompile(`a\A`) // never matches (a cache edited by hand)
 	}
+	e.auxReCost[i].Store(int32(cost))
 	slot.Store(re)
-	return re
+	return re, cost
 }

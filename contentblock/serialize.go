@@ -22,7 +22,7 @@ import (
 
 const (
 	engineMagic   = "CBLKENG"
-	formatVersion = 8 // 8: regex options, prose lines, redirect priorities parse differently
+	formatVersion = 9 // 9: scriptlet rules
 	maxCacheBytes = 256 << 20
 )
 
@@ -104,9 +104,30 @@ func (e *Engine) Encode(meta string) []byte {
 	w.u32s(cs.ruleSel)
 	w.u32s(cs.ruleExc)
 	w.u64s(cs.excl)
+	ss := &e.scr
+	if ss.disableAll {
+		w.u32(1)
+	} else {
+		w.u32(0)
+	}
+	if ss.hasEntities {
+		w.u32(1)
+	} else {
+		w.u32(0)
+	}
+	w.u32s(ss.callNameOff)
+	w.u16s(ss.callNameLen)
+	w.u32s(ss.callArgStart)
+	w.u32s(ss.argOff)
+	w.u16s(ss.argLen)
+	w.u64s(ss.specKeys)
+	w.u32s(ss.specVals)
+	w.u32s(ss.ruleCall)
+	w.u32s(ss.ruleExc)
+	w.u64s(ss.excl)
 	st := e.stats
 	for _, v := range []int{st.Network, st.Exceptions, st.HostOnly, st.NoToken, st.Cosmetic, st.GenericKeyed,
-		st.GenericOther, st.Specific, st.Ignored, st.GenericAttrKeyed, st.Redirects, st.RemoveParams} {
+		st.GenericOther, st.Specific, st.Ignored, st.GenericAttrKeyed, st.Redirects, st.RemoveParams, st.Scriptlets} {
 		w.u32(uint32(v))
 	}
 	w.u32(crc32.ChecksumIEEE(w.b))
@@ -232,6 +253,7 @@ func Decode(data []byte) (*Engine, string, error) {
 		}
 	}
 	e.res = make([]atomic.Pointer[regexp.Regexp], nRegex)
+	e.reCost = make([]atomic.Int32, nRegex)
 	e.domains = r.u64s()
 	for k := range e.idx {
 		ix := &e.idx[k]
@@ -254,6 +276,7 @@ func Decode(data []byte) (*Engine, string, error) {
 	}
 	e.hasEntities = r.u32() != 0
 	e.auxRes = make([]atomic.Pointer[regexp.Regexp], len(e.auxIDs))
+	e.auxReCost = make([]atomic.Int32, len(e.auxIDs))
 	cs := &e.cos
 	cs.selOff = r.u32s()
 	cs.selLen = r.u16s()
@@ -266,7 +289,20 @@ func Decode(data []byte) (*Engine, string, error) {
 	cs.ruleSel = r.u32s()
 	cs.ruleExc = r.u32s()
 	cs.excl = r.u64s()
-	var st [12]int
+	ss := &e.scr
+	ss.disableAll = r.u32() != 0
+	ss.hasEntities = r.u32() != 0
+	ss.callNameOff = r.u32s()
+	ss.callNameLen = r.u16s()
+	ss.callArgStart = r.u32s()
+	ss.argOff = r.u32s()
+	ss.argLen = r.u16s()
+	ss.specKeys = r.u64s()
+	ss.specVals = r.u32s()
+	ss.ruleCall = r.u32s()
+	ss.ruleExc = r.u32s()
+	ss.excl = r.u64s()
+	var st [13]int
 	for i := range st {
 		st[i] = int(r.u32())
 	}
@@ -275,7 +311,7 @@ func Decode(data []byte) (*Engine, string, error) {
 	}
 	e.stats = EngineStats{Network: st[0], Exceptions: st[1], HostOnly: st[2], NoToken: st[3], Cosmetic: st[4],
 		GenericKeyed: st[5], GenericOther: st[6], Specific: st[7], Ignored: st[8], GenericAttrKeyed: st[9],
-		Redirects: st[10], RemoveParams: st[11]}
+		Redirects: st[10], RemoveParams: st[11], Scriptlets: st[12]}
 	if !e.valid() {
 		return nil, "", ErrBadCache
 	}
@@ -289,6 +325,9 @@ func (e *Engine) valid() bool {
 	for i := range e.filters {
 		f := &e.filters[i]
 		if uint64(f.patOff)+uint64(f.patLen) > uint64(len(e.arena)) {
+			return false
+		}
+		if f.flags&fRegex != 0 && int(f.patLen) > MaxPatternLen {
 			return false
 		}
 		if f.dom != 0 {
@@ -387,6 +426,7 @@ func (e *Engine) valid() bool {
 	if len(cs.selLen) != len(cs.selOff) || len(cs.specKeys) != len(cs.specVals) {
 		return false
 	}
+	nProc := 0
 	for i := range cs.selOff {
 		if uint64(cs.selOff[i])+uint64(cs.selLen[i]) > uint64(len(e.arena)) {
 			return false
@@ -395,11 +435,15 @@ func (e *Engine) valid() bool {
 		// validCosmeticSelector (or for procedural rules, their parser)
 		// guaranteed when the cache was written
 		if s := e.selector(uint32(i)); isProcedural(s) {
+			nProc++
+			if nProc > maxProcRulesTotal {
+				return false
+			}
 			if _, ok := ParseProcedural(s[1:]); !ok {
 				return false
 			}
 		} else if s == "" || s[0] == '@' || strings.HasSuffix(s, "\\") ||
-			strings.ContainsAny(s, "{};\n\r\x00") || strings.Contains(s, "/*") || !balanced(s) {
+			strings.ContainsAny(s, "{};\n\r\f\x00") || strings.Contains(s, "/*") || !balanced(s) {
 			return false
 		}
 	}
@@ -428,5 +472,5 @@ func (e *Engine) valid() bool {
 			return false
 		}
 	}
-	return true
+	return e.validScriptlets()
 }

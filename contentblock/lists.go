@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,11 @@ type ListInfo struct {
 	// Cookies marks a cookie-banner list (opt-in; the "Hide cookie
 	// banners" switch turns all of them on or off: CookieLists)
 	Cookies bool
+	// Trusted marks lists allowed to use trusted-* scriptlets (the
+	// uBlock filters family). The user's own "My filters" is always
+	// trusted; trusted-* scriptlets from other lists are dropped at
+	// parse time.
+	Trusted bool
 }
 
 // Catalog is the set of lists the browser offers. The lists are never
@@ -41,14 +47,69 @@ var Catalog = []ListInfo{
 	{ID: "peterlowe", Name: "Peter Lowe's ad and tracking server list",
 		URL:      "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
 		Homepage: "https://pgl.yoyo.org/adservers/"},
-	{ID: "ublock-filters", Name: "uBlock filters", URL: "https://ublockorigin.github.io/uAssets/filters/filters.txt",
-		Homepage: "https://github.com/uBlockOrigin/uAssets"},
+	{ID: UBlockFiltersID, Name: "uBlock filters", URL: "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+		Homepage: "https://github.com/uBlockOrigin/uAssets", Trusted: true},
+	// Quick fixes carries the uBlock filters fixes that cannot wait for
+	// the next list release (sites that fight blockers, YouTube among
+	// them); it asks to be refreshed every few hours.
+	{ID: QuickFixesID, Name: "uBlock filters – Quick fixes", URL: "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+		Homepage: "https://github.com/uBlockOrigin/uAssets", Trusted: true},
 	{ID: "ublock-privacy", Name: "uBlock filters – Privacy", URL: "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
-		Homepage: "https://github.com/uBlockOrigin/uAssets"},
+		Homepage: "https://github.com/uBlockOrigin/uAssets", Trusted: true},
 	{ID: "easylist-cookie", Name: "EasyList Cookie (hides cookie banners)", URL: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
 		Homepage: "https://easylist.to/", License: "CC BY 3.0", Cookies: true},
 	{ID: "ublock-cookies", Name: "uBlock filters – Annoyances: cookie notices", URL: "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt",
-		Homepage: "https://github.com/uBlockOrigin/uAssets", License: "GPLv3", Cookies: true},
+		Homepage: "https://github.com/uBlockOrigin/uAssets", License: "GPLv3", Cookies: true, Trusted: true},
+}
+
+// IDs of the uBlock filters lists the Strict and Balanced starting
+// points turn on (StartingPointLists).
+const (
+	UBlockFiltersID = "ublock-filters"
+	QuickFixesID    = "ublock-quick-fixes"
+)
+
+// StartingPointLists returns the ad lists the Strict and Balanced
+// starting points turn on besides the default ones: uBlock filters and
+// its Quick fixes hold most of the rules for sites that fight content
+// blockers, YouTube's in-player ads among them (owner decision
+// 2026-12-24).
+func StartingPointLists() []string { return []string{UBlockFiltersID, QuickFixesID} }
+
+// WithStartingPointLists returns the list choice ids (a Prefs.BlockLists
+// value) with the StartingPointLists turned on: the other ad lists of
+// the choice are kept (an empty choice, the defaults, is made explicit
+// first; the built-in starter list alone gives way to them), and so are
+// its threat lists.
+func WithStartingPointLists(ids []string) []string {
+	var out []string
+	for _, id := range effectiveLists(ids) {
+		if !IsThreatList(id) {
+			out = append(out, id)
+		}
+	}
+	for _, id := range StartingPointLists() {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	for _, id := range ids {
+		if IsThreatList(id) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// isTrustedList reports whether filter list id is allowed to use
+// trusted-* scriptlets.
+func isTrustedList(id string) bool {
+	switch id {
+	case UserListID, BuiltinID, ownListID:
+		return true
+	}
+	l, ok := LookupList(id)
+	return ok && l.Trusted
 }
 
 // BuiltinID is the built-in starter list, always on while blocking is.
@@ -192,15 +253,20 @@ func HTTPFetcher(l *netload.Loader) FetchFunc {
 		if err != nil {
 			return nil, err
 		}
-		if u.Scheme != "https" {
+		if u.Scheme != "https" || u.Host == "" || u.User != nil {
 			return nil, errors.New("contentblock: filter lists are only downloaded over https")
 		}
+		orig := u
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
 		// redirects are followed here, not by the loader: a hop to a
-		// cleartext URL is refused before anything is sent to it
+		// cleartext URL is refused before anything is sent to it.
+		// Initiator + AddressPublic enforce public-network egress rules
+		// (blocking loopback, private networks and cloud metadata on
+		// every hop unless the loader allows private networks for tests).
 		for hop := 0; ; hop++ {
-			resp, err := l.Fetch(ctx, netload.Request{URL: u, Credentials: netload.CredentialsOmit,
+			resp, err := l.Fetch(ctx, netload.Request{URL: u, Initiator: orig,
+				InitiatorAddressSpace: netload.AddressPublic, Credentials: netload.CredentialsOmit,
 				Cache: netload.CacheNoStore, MaxBodySize: int64(listMaxBytesURL(rawURL)), NoReferrer: true,
 				Redirect: netload.RedirectManual})
 			if err != nil {
@@ -211,7 +277,7 @@ func HTTPFetcher(l *netload.Loader) FetchFunc {
 				switch {
 				case err != nil:
 					return nil, err
-				case next.Scheme != "https":
+				case next.Scheme != "https" || next.Host == "" || next.User != nil:
 					return nil, errors.New("contentblock: list redirected away from https")
 				case hop >= maxListRedirects:
 					return nil, errors.New("contentblock: too many redirects")

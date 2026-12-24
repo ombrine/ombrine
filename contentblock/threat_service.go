@@ -313,9 +313,13 @@ func (s *Service) shareThreats(reg *Service) {
 }
 
 // startThreats builds the threat index in the background when an
-// enabled threat list has data (New).
+// enabled threat list has data (New), tracked for Close.
 func (s *Service) startThreats() {
 	if s.threat.idx.Load() == nil && s.haveThreatData() {
-		go s.rebuildThreats()
+		s.bg.Add(1)
+		go func() {
+			defer s.bg.Done()
+			s.rebuildThreats()
+		}()
 	}
 }

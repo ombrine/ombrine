@@ -1,8 +1,10 @@
 package contentblock
 
 import (
+	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"slices"
 
 	"browser/netload"
 	"browser/profile"
@@ -45,6 +47,9 @@ func NewForProfile(prof *profile.Profile, fetch FetchFunc) (*Service, func()) {
 		opts.ReadOnlyDir = filepath.Join(d, DirName)
 	}
 	ps := prof.Prefs()
+	if opts.Dir != "" {
+		addQuickFixes(ps)
+	}
 	pol := PolicyFromPrefs(ps)
 	opts.Policy = &pol
 	s := New(opts)
@@ -55,6 +60,33 @@ func NewForProfile(prof *profile.Profile, fetch FetchFunc) (*Service, func()) {
 		s.SetPolicy(PolicyFromPrefs(ps))
 	})
 	return s, cancel
+}
+
+// quickFixesKey marks a profile whose list choice was given Quick fixes
+// (addQuickFixes).
+const quickFixesKey = "contentblock.quickFixes"
+
+// addQuickFixes turns Quick fixes on, once, in a profile whose list
+// choice has uBlock filters but not Quick fixes (the list came later
+// and carries that list's urgent fixes). Choices without uBlock filters
+// are left alone, and so is a profile where it was done already: a
+// person who then turns Quick fixes off keeps it off.
+func addQuickFixes(ps *profile.PrefStore) {
+	p := ps.Get()
+	if !slices.Contains(p.BlockLists, UBlockFiltersID) || len(ps.Extra(quickFixesKey)) != 0 {
+		return
+	}
+	if !slices.Contains(p.BlockLists, QuickFixesID) {
+		err := ps.Update(func(p *profile.Prefs) {
+			if slices.Contains(p.BlockLists, UBlockFiltersID) && !slices.Contains(p.BlockLists, QuickFixesID) {
+				p.BlockLists = append(slices.Clip(p.BlockLists), QuickFixesID)
+			}
+		})
+		if err != nil {
+			return
+		}
+	}
+	_ = ps.SetExtra(quickFixesKey, json.RawMessage("1"))
 }
 
 // NewPrivate returns the content blocker of a private profile opened

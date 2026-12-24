@@ -3,7 +3,6 @@ package contentblock
 import (
 	"errors"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -87,7 +86,11 @@ func (s *Service) SetUserRules(text string) error {
 // AddUserRule appends one rule to the user's rules (unless present).
 func (s *Service) AddUserRule(rule string) error {
 	rule = strings.TrimSpace(rule)
-	if rule == "" || strings.ContainsAny(rule, "\r\n") || len(rule) > MaxLineLen {
+	maxLen := MaxLineLen
+	if isScriptletLine(rule) {
+		maxLen = MaxScriptletRuleLen
+	}
+	if rule == "" || strings.ContainsAny(rule, "\r\n") || len(rule) > maxLen {
 		return errors.New("contentblock: invalid filter")
 	}
 	cur := s.UserRules()
@@ -150,7 +153,7 @@ func CheckRule(line string) (RuleStatus, string) {
 	case s == "", s[0] == '!', s[0] == '[', s[0] == '#' && !strings.HasPrefix(s, "##") && !strings.HasPrefix(s, "#@") &&
 		!strings.HasPrefix(s, "#?#") && !strings.HasPrefix(s, "#$") && !strings.HasPrefix(s, "#%#"): // as parseLine
 		return RuleComment, ""
-	case len(line) > MaxLineLen:
+	case len(line) > MaxScriptletRuleLen, len(line) > MaxLineLen && !isScriptletLine(s):
 		return RuleError, "line too long"
 	}
 	if kind, _, _ := parseLine(s); kind != lineSkip {
@@ -159,7 +162,7 @@ func CheckRule(line string) (RuleStatus, string) {
 	if _, ok := parseHostsLine(s); ok {
 		return RuleUnsupported, "this hosts-file line names no blockable host"
 	}
-	if _, _, ok := parseCosmetic(s); ok {
+	if _, _, _, ok := parseCosmetic(s); ok {
 		return explainCosmetic(s)
 	}
 	if strings.Contains(s, "$$") || strings.Contains(s, "$@$") {
@@ -216,9 +219,9 @@ func unimplementedProcOp(sel string) string {
 	return ""
 }
 
-// explainCosmetic tells why a cosmetic line is skipped.
+// explainCosmetic tells why a cosmetic or scriptlet line is skipped.
 func explainCosmetic(s string) (RuleStatus, string) {
-	for _, m := range []string{"#$#", "#@$#", "#%#", "#@%#", "#$?#", "#@$?#", "##+js", "#@#+js"} {
+	for _, m := range []string{"#$#", "#@$#", "#%#", "#@%#", "#$?#", "#@$?#"} {
 		if strings.Contains(s, m) {
 			return RuleUnsupported, "scriptlets and style injection are not supported"
 		}
@@ -232,12 +235,18 @@ func explainCosmetic(s string) (RuleStatus, string) {
 	if i < 0 {
 		return RuleError, "invalid cosmetic filter"
 	}
+	if cosmeticDomainsAncestor(s[:i]) {
+		return RuleUnsupported, "ancestor-scoped domain filters (>>) are not supported"
+	}
 	var inc, exc []string
 	if !parseDomainList(cosmeticDomains(s[:i]), ',', &inc, &exc) {
 		return RuleError, "invalid domain list before " + s[i:i+sep]
 	}
 	sel := strings.TrimSpace(s[i+sep:])
-	if sel != "" && sel[0] != '^' && sel[0] != '+' && len(sel) <= MaxSelectorLen &&
+	if sel != "" && sel[0] == '+' {
+		return explainScriptlet(s[i:i+sep], sel, inc, exc)
+	}
+	if sel != "" && sel[0] != '^' && len(sel) <= MaxSelectorLen &&
 		(strings.Contains(s[i:i+sep], "?") || hasProcMarker(sel)) {
 		return explainProcedural(sel, len(inc) > 0)
 	}
@@ -246,8 +255,6 @@ func explainCosmetic(s string) (RuleStatus, string) {
 		return RuleError, "missing selector"
 	case sel[0] == '^':
 		return RuleUnsupported, "HTML filters are not supported"
-	case sel[0] == '+':
-		return RuleUnsupported, "scriptlets are not supported"
 	case len(sel) > MaxSelectorLen:
 		return RuleError, "selector too long"
 	}
@@ -261,6 +268,49 @@ func explainCosmetic(s string) (RuleStatus, string) {
 		return RuleError, "a selector cannot contain { } ; or comments: only hiding is supported"
 	}
 	return RuleError, "invalid CSS selector"
+}
+
+// explainScriptlet tells why a +js(...) scriptlet line is skipped.
+func explainScriptlet(sep, sel string, inc, exc []string) (RuleStatus, string) {
+	if sep != "##" && sep != "#@#" {
+		return RuleUnsupported, "scriptlets use ##+js(...) or #@#+js(...)"
+	}
+	if !strings.HasPrefix(sel, "+js(") || !strings.HasSuffix(sel, ")") {
+		return RuleError, "invalid scriptlet syntax: expected +js(...)"
+	}
+	exception := sep == "#@#"
+	if !exception && len(inc) == 0 {
+		shown := sel
+		if len(shown) > 80 {
+			shown = truncUTF8(shown, 80) + "…"
+		}
+		return RuleUnsupported, "scriptlet rules must name a site: example.com##" + shown
+	}
+	if exception && len(inc) == 0 && len(exc) > 0 {
+		return RuleError, "scriptlet exception cannot have only negated domains"
+	}
+	inner := sel[4 : len(sel)-1]
+	if strings.TrimSpace(inner) == "" {
+		return RuleError, "missing scriptlet name"
+	}
+	rawName, nextIdx := nextScriptletArg(inner, 0)
+	if !validScriptletName(rawName) || !validScriptletName(canonicalScriptletName(rawName)) {
+		return RuleError, "invalid scriptlet name"
+	}
+	rest := inner[nextIdx:]
+	nArgs := 0
+	for i := 0; i < len(rest); {
+		nArgs++
+		if nArgs > maxScriptletArgs {
+			return RuleError, "too many scriptlet arguments"
+		}
+		arg, next := nextScriptletArg(rest, i)
+		if len(arg) > maxScriptletArgLen {
+			return RuleError, "scriptlet argument too long"
+		}
+		i = next
+	}
+	return RuleError, "invalid scriptlet filter"
 }
 
 // knownOptions are the network options parseOptions implements.
@@ -305,8 +355,8 @@ func explainNetwork(s string) (RuleStatus, string) {
 		if len(pattern) > MaxPatternLen+2 {
 			return RuleError, "regular expression too long"
 		}
-		if _, err := regexp.Compile(pattern[1 : len(pattern)-1]); err != nil {
-			return RuleUnsupported, "regular expression syntax not supported (lookaround, backreferences, \\u escapes)"
+		if regexCost(pattern[1:len(pattern)-1]) == 0 {
+			return RuleUnsupported, "regular expression syntax not supported or too complex (lookaround, backreferences, \\u escapes)"
 		}
 	}
 	if strings.Trim(pattern, "|*") == "" {

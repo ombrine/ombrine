@@ -61,17 +61,18 @@ type Policy struct {
 
 // listMeta is the stored state of one list.
 type listMeta struct {
-	Updated  time.Time `json:"updated,omitzero"`
-	Attempt  time.Time `json:"attempt,omitzero"`
-	Failures int       `json:"failures,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Expires  int       `json:"expiresHours,omitempty"`
-	SHA      string    `json:"sha256,omitempty"`
-	Size     int       `json:"size,omitempty"`
-	Title    string    `json:"title,omitempty"`
-	Network  int       `json:"network,omitempty"`
-	Cosmetic int       `json:"cosmetic,omitempty"`
-	Ignored  int       `json:"ignored,omitempty"`
+	Updated    time.Time `json:"updated,omitzero"`
+	Attempt    time.Time `json:"attempt,omitzero"`
+	Failures   int       `json:"failures,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	Expires    int       `json:"expiresHours,omitempty"`
+	SHA        string    `json:"sha256,omitempty"`
+	Size       int       `json:"size,omitempty"`
+	Title      string    `json:"title,omitempty"`
+	Network    int       `json:"network,omitempty"`
+	Cosmetic   int       `json:"cosmetic,omitempty"`
+	Scriptlets int       `json:"scriptlets,omitempty"`
+	Ignored    int       `json:"ignored,omitempty"`
 }
 
 const (
@@ -763,6 +764,47 @@ func (p *Page) CosmeticFor(doc, parent *url.URL, inherited PageFlags) (*Cosmetic
 	return e.Cosmetic(host, flags), flags
 }
 
+// Scriptlets returns the scriptlets for a document of the page (the
+// top-level document or a frame), nil when blocking is off, paused or
+// exempted by a $document rule. parent is the embedding document's URL
+// (nil for the top level).
+func (p *Page) Scriptlets(doc, parent *url.URL) []Scriptlet {
+	return p.ScriptletsFor(doc, parent, PageFlags{})
+}
+
+// ScriptletsFor is Scriptlets for a document whose embedding frames
+// carry page flags of their own (inherited: the parent document's
+// flags, as CosmeticFor returns them). $elemhide/$generichide/
+// $specifichide do not suppress scriptlets (following uBO semantics);
+// $document, per-site allow-listing and Pause do.
+func (p *Page) ScriptletsFor(doc, parent *url.URL, inherited PageFlags) []Scriptlet {
+	if p == nil || !p.enabled || p.flags.Document || doc == nil || p.svc.paused() {
+		return nil
+	}
+	switch strings.ToLower(doc.Scheme) {
+	case "http", "https":
+	default:
+		return nil
+	}
+	e := p.svc.eng.Load()
+	if e == nil {
+		return nil
+	}
+	host := strings.ToLower(strings.TrimSuffix(doc.Hostname(), "."))
+	if parent != nil {
+		if inherited.Document {
+			return nil
+		}
+		ph := strings.ToLower(strings.TrimSuffix(parent.Hostname(), "."))
+		ps := p.siteOf(ph)
+		third := ps == "" || !(host == ps || strings.HasSuffix(host, "."+ps))
+		if e.CheckPage(doc.String(), ph, third).Document {
+			return nil
+		}
+	}
+	return e.ScriptletsFor(host)
+}
+
 type pageKey struct{}
 
 // WithPage returns a context carrying pg: requests made with it are
@@ -1032,7 +1074,7 @@ func (s *Service) buildOnce() {
 			ls := b.AddList(id, text)
 			s.mu.Lock()
 			if m := s.meta[id]; m != nil {
-				m.Network, m.Cosmetic, m.Ignored = ls.Network, ls.Cosmetic, ls.Ignored
+				m.Network, m.Cosmetic, m.Scriptlets, m.Ignored = ls.Network, ls.Cosmetic, ls.Scriptlets, ls.Ignored
 				if ls.Title != "" {
 					m.Title = ls.Title
 				}
@@ -1206,15 +1248,14 @@ func (s *Service) download(ctx context.Context, info ListInfo) bool {
 		if info.Threat != ThreatNone {
 			n = NewThreatBuilder().AddList(info.ID, info.Threat, body).Entries()
 		} else {
-			var lb Builder
-			lb.bad, lb.seen, lb.cosSet = map[string]bool{}, map[string]bool{}, map[string]bool{}
+			lb := NewBuilder()
 			ls := lb.AddList(info.ID, body)
-			n = ls.Network + ls.Cosmetic
+			n = ls.Network + ls.Cosmetic + ls.Scriptlets
 		}
 		s.mu.Lock()
 		prev := 0
 		if m.SHA != "" {
-			prev = m.Network + m.Cosmetic
+			prev = m.Network + m.Cosmetic + m.Scriptlets
 		}
 		s.mu.Unlock()
 		switch {
@@ -1324,6 +1365,7 @@ type ListStatus struct {
 	Enabled     bool
 	Network     int // network rules in use
 	Cosmetic    int // cosmetic rules in use
+	Scriptlets  int // scriptlet rules in use
 	Updated     time.Time
 	NextUpdate  time.Time
 	Error       string
@@ -1363,7 +1405,7 @@ func (s *Service) Status() Status {
 	for _, info := range Catalog {
 		ls := ListStatus{ListInfo: info, Enabled: on[info.ID], Downloading: s.loading[info.ID]}
 		if m := s.meta[info.ID]; m != nil {
-			ls.Network, ls.Cosmetic, ls.Updated, ls.Error = m.Network, m.Cosmetic, m.Updated, m.Error
+			ls.Network, ls.Cosmetic, ls.Scriptlets, ls.Updated, ls.Error = m.Network, m.Cosmetic, m.Scriptlets, m.Updated, m.Error
 			ls.Stored = m.SHA != ""
 			if ls.Enabled {
 				ls.NextUpdate = s.dueAtLocked(info.ID)

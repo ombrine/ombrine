@@ -10,14 +10,19 @@ Owner: contentblock agent. See doc.go for the design and limits.
   deadline (ProcBudget.Deadline): if that proves too tight on slow
   machines, raise maxProcTime rather than the visit budget.
 - `$csp`, `$header=`, `$permissions`, `$replace` and `$urlskip` rules are
-  ignored (never applied wrongly). Scriptlets (`##+js`, `#$#`) are skipped
-  by decision: they inject script (JS is off by default), set-constant /
-  abort-on-property-read / json-prune need a page-world JS hook in webapi
-  and a scriptlet library of our own (uBO's is GPL), and a wrong scriptlet
-  breaks sites silently. Revisit only if JS-on browsing shows anti-adblock
-  walls the network and cosmetic rules cannot handle. uBO's dynamic
-  filtering is not implemented. `$redirect` covers only the resources in
-  resources.go; rules naming others are dropped.
+  ignored (never applied wrongly). uBO scriptlet rules (`##+js(...)` and
+  `#@#+js(...)` / `#@#+js()`) are now parsed, indexed, serialized and
+  selected (`Engine.ScriptletsFor`, `Page.ScriptletsFor`) following uBO's
+  documented semantics, for native Go execution in `webapi` when
+  JavaScript is enabled (which scriptlet names the runtime implements is
+  owned by `webapi`). Trusted scriptlets (`trusted-*` after alias
+  resolution and `prevent-clipboard-write`) are accepted only from the
+  uBlock filters catalog lists (`ListInfo.Trusted`), "My filters" and
+  built-in/config rules, and dropped at parse time from other lists. ABP
+  snippets (`#$#`), AdGuard script/CSS injection (`#%#`), and
+  ancestor-scoped (`>>`) scriptlets remain unsupported (skipped). uBO's
+  dynamic filtering is not implemented. `$redirect` covers only the
+  resources in resources.go; rules naming others are dropped.
 - Procedural cosmetic filters: :xpath(), :matches-css-before/after,
   :matches-attr, :matches-prop, :matches-path, :watch-attr, :others,
   :shadow, :remove-attr/:remove-class are unsupported (rule dropped);

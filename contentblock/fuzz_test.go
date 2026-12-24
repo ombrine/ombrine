@@ -25,6 +25,7 @@ var fuzzSeeds = []string{
 	"google.*,~google.fr##.ad\n||x.com^$domain=google.*|~mail.google.*,important\n||y.com^$empty\n",
 	"a.com##div:has-text(/ad/i):upward(2)\na.com#?#p:-abp-contains(x)\na.com##.b:style(color:red)\na.com#@#div:has-text(/ad/i):upward(2)\na.com##.ov:remove()\n",
 	"a.com,~b.a.com##.x\n~c.com##.y\na.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s##.deep\n*$ping\n||t.com^$ping,beacon\n",
+	"www.youtube.com##+js(set, ytInitialPlayerResponse.adPlacements, undefined)\nwww.youtube.com##+js(trusted-rpfr, '\"adPlacements\"', '\"no_ads\"', player?)\nexample.com,~sub.example.com##+js(nostif, /a\\,b/, 100)\ngoogle.*##+js(aopr, x)\nexample.com#@#+js()\n",
 }
 
 var fuzzURLs = []string{
@@ -97,6 +98,12 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("decoded engine differs on %s", u)
 			}
 		}
+		for _, h := range []string{"www.youtube.com", "www.example.com", "sub.example.com", "www.google.co.uk"} {
+			s1, s2 := e.ScriptletsFor(h), d.ScriptletsFor(h)
+			if len(s1) != len(s2) {
+				t.Fatalf("decoded scriptlets differ on %s: %d vs %d", h, len(s1), len(s2))
+			}
+		}
 		// every injected selector is safe to splice into a sheet
 		for _, sel := range c.Selectors() {
 			if strings.ContainsAny(sel, "{};") || !balanced(sel) {
@@ -151,6 +158,8 @@ func FuzzDecode(f *testing.F) {
 			c := e.Cosmetic("www.example.com", PageFlags{})
 			c.NoteElement("a b ad x q", "d")
 			c.Sheets()
+			_ = e.ScriptletsFor("www.youtube.com")
+			_ = e.ScriptletsFor("www.google.co.uk")
 		}
 	})
 }

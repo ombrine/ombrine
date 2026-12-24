@@ -14,10 +14,12 @@
 //     public suffix list), match-case, important, badfilter, and `@@`
 //     exceptions including $document, $elemhide, $generichide and
 //     $specifichide;
+//
 //   - $redirect= / $redirect-rule= to the built-in neutered resources
 //     (resources.go: noop.js/css/html/txt/json, 1x1.gif and small PNGs,
 //     Google Analytics / Tag Manager / AdSense stubs written for this
 //     package), with priorities and `@@...$redirect-rule` exceptions;
+//
 //   - $removeparam= (a name or a /regex/) on subresources and, for named
 //     parameters or with an explicit $doc, navigations (params.go). A
 //     rule stripping every parameter needs an explicit type option.
@@ -25,12 +27,14 @@
 //     SAML, signed-URL fields, CSRF tokens: protectedParams) are never
 //     removed, and a URL carrying a signature over its query or an
 //     OAuth response (code + state) is left alone entirely (signedQuery);
+//
 //   - cosmetic rules: `##selector` (generic and domain-specific), `#@#`
 //     exceptions and `~domain` negations (per rule: `~a.example` exempts
 //     that host and its subdomains from that rule only, unless a more
 //     specific included host names one of them again). Every plain
 //     cosmetic rule only hides (`selector{display:none!important}`): a
 //     rule carrying CSS of its own is refused;
+//
 //   - procedural cosmetic rules (procedural.go; `##` or `#?#`, scoped to
 //     named domains: generic ones are dropped, by design, since each
 //     would cost a budgeted pass on every page of every site; My filters
@@ -50,13 +54,41 @@
 //     properties are not supported (the rule is dropped). ABP's plain
 //     :-abp-has(.x) becomes the CSS rule it spells.
 //
+//   - scriptlet rules (scriptlet.go; `example.com##+js(name, arg1, ...)`
+//     and `#@#+js(...)` / `#@#+js()` exceptions), following uBlock
+//     Origin's documented scriptlet syntax and selection semantics:
+//     arguments are split, unquoted (`'`, `"`, “ ` “) and unescaped
+//     (`\,` and escaped quotes), optional `.js` suffixes are stripped and
+//     documented uBO aliases are resolved to canonical names. Generic
+//     non-exception `+js` rules (no positive domain or entity) are
+//     ignored, as in uBO. Domain scoping supports subdomains, `~domain`
+//     negations and entity domains (`google.*`). Exceptions cancel a
+//     matching canonical call (`#@#+js(...)`) or all scriptlets on the
+//     matching host or globally (`#@#+js()`). Following uBO, `$document`,
+//     per-site allow-listing and Pause disable scriptlets while
+//     `$elemhide`/`$generichide`/`$specifichide` affect cosmetic
+//     filtering only. Scriptlets are applied natively in Go by webapi
+//     only when JavaScript is enabled for the document (no script text is
+//     injected into pages, no eval); this package keeps any valid name
+//     and webapi decides which names the runtime implements.
+//     Trust policy: `trusted-*` scriptlets (after alias resolution, e.g.
+//     `rpnt` -> `trusted-replace-node-text`, `trusted-rpfr` ->
+//     `trusted-replace-fetch-response`, plus `prevent-clipboard-write`)
+//     are accepted only from lists marked Trusted in Catalog (the uBlock
+//     filters family), the user's own "My filters" and the built-in
+//     starter/configuration lists; from any other list they are dropped
+//     at parse time. `Scriptlet.Trusted` records whether the rule came
+//     from a trusted list. Rules are bounded (MaxScriptletRuleLen 8 KiB,
+//     name <= 64 bytes, <= 16 args, each arg <= 4 KiB, <= 8,192 rules per
+//     list, <= 32,768 per engine, <= 256 per document), and
+//     Engine.ScriptletsFor performs no allocation for hosts with no
+//     scriptlets.
+//
 // A rule with an option the engine does not implement (csp, header=,
 // popup-only, method=, ...) is dropped, never applied in a weaker form;
-// so are scriptlet rules (`##+js(...)`, `#$#`), HTML filters,
-// unsupported procedural operators and selectors our CSS parser
-// rejects. Scriptlets are deliberately out of scope: they inject script
-// into the page (which must not depend on the user's JavaScript
-// setting), and the cosmetic and network rules cover most of their uses.
+// so are ABP snippets (`#$#`), AdGuard script/CSS injection (`#%#`),
+// ancestor-scoped (`>>`) rules, HTML filters (`##^`, `$$`), unsupported
+// procedural operators and selectors our CSS parser rejects.
 //
 // Matching follows uBlock Origin and adblock-rust: every network rule is
 // indexed by its rarest token (a run of [a-z0-9] the URL must contain as a

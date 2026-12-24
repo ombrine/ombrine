@@ -46,9 +46,10 @@ type Engine struct {
 	// aux: per-filter values of redirect and removeparam filters, sorted
 	// by filter id: arena offset<<32 | length<<16 | (priority+auxPrioBias)
 	// of the resource name or parameter
-	auxIDs  []uint32
-	auxVals []uint64
-	auxRes  []atomic.Pointer[regexp.Regexp] // removeparam regexes, by aux index
+	auxIDs    []uint32
+	auxVals   []uint64
+	auxRes    []atomic.Pointer[regexp.Regexp] // removeparam regexes, by aux index
+	auxReCost []atomic.Int32                  // compiled program size of each auxRes entry
 	// listStart[i] is the first filter of list listName[i] (filters are
 	// numbered in list order)
 	listStart []uint32
@@ -56,10 +57,12 @@ type Engine struct {
 	// hasEntities: some domain list names an entity ("google.*")
 	hasEntities bool
 	// res holds the lazily compiled regex of each fRegex filter
-	// (netFilter.re)
-	res []atomic.Pointer[regexp.Regexp]
+	// (netFilter.re); reCost holds its compiled program size.
+	res    []atomic.Pointer[regexp.Regexp]
+	reCost []atomic.Int32
 
 	cos cosmeticSet
+	scr scriptletSet
 
 	stats EngineStats
 }
@@ -93,6 +96,7 @@ type EngineStats struct {
 	Ignored          int // unsupported or invalid rules skipped
 	Redirects        int // $redirect / $redirect-rule rules (and exceptions)
 	RemoveParams     int // $removeparam rules (and exceptions)
+	Scriptlets       int // scriptlet rules and exceptions
 	ArenaBytes       int
 	ApproxMemBytes   int
 }
@@ -150,7 +154,12 @@ type reqCtx struct {
 	hostHashes [16]uint64
 	nHost      int
 	budget     int // pattern verification work left (matchBudget)
+	reBudget   int // regex matching work left (maxRegexWork)
 }
+
+// maxRegexWork bounds regex execution work (bytes * program instructions)
+// spent on a single request across all matching regex rules.
+const maxRegexWork = 32_000_000
 
 // prepare fills c for r; false if the URL has no host.
 // tokens returns the hashes of the URL's tokens. (Not a slice field of
@@ -165,6 +174,7 @@ func (c *reqCtx) tokens() []uint32 {
 func (c *reqCtx) prepare(r *Request) bool {
 	c.r = r
 	c.budget = matchBudget
+	c.reBudget = maxRegexWork
 	c.orig = r.URL
 	c.url = toLowerASCII(r.URL)
 	hs, he, ok := hostSpan(c.url)
@@ -534,31 +544,55 @@ func (e *Engine) patternMatch(id uint32, f *netFilter, c *reqCtx) bool {
 		u = c.orig
 	}
 	if f.flags&fRegex != 0 {
-		re := e.regex(id, f)
-		return re != nil && re.MatchString(u)
+		re, cost := e.regexWithCost(id, f)
+		if re == nil {
+			return false
+		}
+		work := int64(len(u)+1) * int64(cost)
+		if work > int64(c.reBudget) {
+			c.budget -= 64
+			return false
+		}
+		c.reBudget -= int(work)
+		return re.MatchString(u)
 	}
 	return matchPatternB(e.pattern(f), f.flags, u, c.hostStart, c.hostEnd, &c.budget)
 }
 
-// regex compiles filter id's regex on first use.
-func (e *Engine) regex(id uint32, f *netFilter) *regexp.Regexp {
+// regexWithCost compiles filter id's regex on first use and returns it
+// along with its compiled instruction count.
+func (e *Engine) regexWithCost(id uint32, f *netFilter) (*regexp.Regexp, int) {
 	if int(f.re) >= len(e.res) {
-		return nil
+		return nil, 0
 	}
 	slot := &e.res[f.re]
 	if re := slot.Load(); re != nil {
-		return re
+		return re, max(1, int(e.reCost[f.re].Load()))
 	}
 	expr := e.pattern(f)
+	if len(expr) > MaxPatternLen {
+		re := regexp.MustCompile(`a\A`)
+		e.reCost[f.re].Store(1)
+		slot.Store(re)
+		return re, 1
+	}
 	if f.flags&fMatchCase == 0 {
 		expr = "(?i)" + expr
 	}
-	re, err := regexp.Compile(expr)
-	if err != nil {
-		re = regexp.MustCompile(`a\A`) // never matches (a cache edited by hand)
+	cost := regexCost(expr)
+	var re *regexp.Regexp
+	if cost > 0 && cost <= maxRegexInsts {
+		if compiled, err := regexp.Compile(expr); err == nil {
+			re = compiled
+		}
 	}
+	if re == nil {
+		re = regexp.MustCompile(`a\A`) // never matches (a cache edited by hand)
+		cost = 1
+	}
+	e.reCost[f.re].Store(int32(cost))
 	slot.Store(re)
-	return re
+	return re, cost
 }
 
 // PageFlags are the exception options that apply to a page.
@@ -650,16 +684,20 @@ func (e *Engine) each(c *reqCtx, k int, fn func(uint32, *netFilter) bool) {
 type Builder struct {
 	net    []netRule
 	cos    []cosRule
+	scr    []scriptletRule
 	bad    map[string]bool
 	seen   map[string]bool
 	cosSet map[string]bool
+	scrSet map[string]int
 	rules  int
 	stats  EngineStats
 	lists  []ListStats
 	// listNames are the IDs of the lists added, in order (netRule.list)
 	listNames []string
 	// regex rules accepted so far and their compiled size
-	regexRules, regexCost int
+	regexRules, regexCost         int
+	procs                         int
+	procRegexRules, procRegexCost int
 }
 
 // Bounds on what one engine accepts from hostile lists (see Build).
@@ -674,10 +712,11 @@ const (
 
 // ListStats counts what one list contributed.
 type ListStats struct {
-	ID       string
-	Network  int
-	Cosmetic int
-	Ignored  int
+	ID         string
+	Network    int
+	Cosmetic   int
+	Scriptlets int
+	Ignored    int
 	// Expires is the list's "! Expires:" header in hours (0: none).
 	ExpiresHours int
 	Title        string
@@ -686,7 +725,7 @@ type ListStats struct {
 
 // NewBuilder returns an empty Builder.
 func NewBuilder() *Builder {
-	return &Builder{bad: map[string]bool{}, seen: map[string]bool{}, cosSet: map[string]bool{}}
+	return &Builder{bad: map[string]bool{}, seen: map[string]bool{}, cosSet: map[string]bool{}, scrSet: map[string]int{}}
 }
 
 // AddList parses a filter list. It never fails: unsupported and invalid
@@ -695,6 +734,9 @@ func (b *Builder) AddList(id string, text []byte) ListStats {
 	ls := ListStats{ID: id}
 	list := len(b.listNames)
 	b.listNames = append(b.listNames, id)
+	trusted := isTrustedList(id)
+	listScriptlets := 0
+	listProcs := 0
 	if len(text) > MaxListBytes {
 		text = text[:MaxListBytes]
 		ls.Truncated = true
@@ -710,7 +752,7 @@ func (b *Builder) AddList(id string, text []byte) ListStats {
 		} else {
 			line, text = text, nil
 		}
-		if len(line) > MaxLineLen {
+		if len(line) > MaxScriptletRuleLen {
 			ls.Ignored++
 			continue
 		}
@@ -746,7 +788,7 @@ func (b *Builder) AddList(id string, text []byte) ListStats {
 			ls.Truncated = true
 			break
 		}
-		kind, nr, cr := parseLine(s)
+		kind, nr, cr, sr := parseLineFull(s)
 		if kind == lineNet && nr.reCost > 0 {
 			// regular expressions: bounded in number and compiled size
 			// (each is compiled on first use and kept)
@@ -779,14 +821,56 @@ func (b *Builder) AddList(id string, text []byte) ListStats {
 				ls.Network++
 			}
 		case lineCos:
+			if isProcedural(cr.selector) {
+				if listProcs >= maxProcRulesPerList || b.procs >= maxProcRulesTotal {
+					ls.Ignored++
+					continue
+				}
+				if cr.reCost > 0 && (b.procRegexRules >= maxProcRegexRules || b.procRegexCost+cr.reCost > maxProcRegexCost) {
+					ls.Ignored++
+					continue
+				}
+			}
 			k := cosKey(&cr)
 			if b.cosSet[k] {
 				continue
+			}
+			if isProcedural(cr.selector) {
+				listProcs++
+				b.procs++
+				if cr.reCost > 0 {
+					b.procRegexRules++
+					b.procRegexCost += cr.reCost
+				}
 			}
 			b.cosSet[k] = true
 			b.cos = append(b.cos, cr)
 			b.rules++
 			ls.Cosmetic++
+		case lineScriptlet:
+			if !sr.exception && scriptletRequiresTrust(sr.name) && !trusted {
+				ls.Ignored++
+				continue
+			}
+			if !sr.exception {
+				sr.trusted = trusted
+			}
+			k := scriptletRuleKey(&sr)
+			if idx, ok := b.scrSet[k]; ok {
+				if sr.trusted && !b.scr[idx].trusted {
+					b.scr[idx].trusted = true
+				}
+				continue
+			}
+			if listScriptlets >= maxScriptletsPerList || len(b.scr) >= maxScriptletsTotal {
+				ls.Ignored++
+				continue
+			}
+			b.scrSet[k] = len(b.scr)
+			b.scr = append(b.scr, sr)
+			b.rules++
+			listScriptlets++
+			ls.Scriptlets++
 		default:
 			if s != "" && s[0] != '[' && s[0] != '#' || strings.HasPrefix(s, "##") || strings.HasPrefix(s, "#@#") {
 				ls.Ignored++
@@ -1139,8 +1223,11 @@ func (b *Builder) Build() *Engine {
 		}
 	}
 	e.res = make([]atomic.Pointer[regexp.Regexp], nRegex)
+	e.reCost = make([]atomic.Int32, nRegex)
 	e.auxRes = make([]atomic.Pointer[regexp.Regexp], len(e.auxIDs))
+	e.auxReCost = make([]atomic.Int32, len(e.auxIDs))
 	b.buildCosmetic(e, intern)
+	b.buildScriptlets(e, intern)
 	e.arena = arena.String()
 	e.stats.Ignored += b.stats.Ignored
 	e.finishStats()
@@ -1154,7 +1241,7 @@ func (e *Engine) finishStats() {
 		ix := &e.idx[k]
 		m += len(ix.hostKeys)*12 + len(ix.tokKeys)*8 + len(ix.tokIDs)*4 + len(ix.noTok)*4
 	}
-	m += e.cos.memBytes()
+	m += e.cos.memBytes() + e.scr.memBytes()
 	e.stats.ApproxMemBytes = m
 }
 

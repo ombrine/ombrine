@@ -396,3 +396,52 @@ func TestRealListsGoogleConsent(t *testing.T) {
 		}
 	}
 }
+
+// TestRealListsScriptlets exercises all downloaded catalog lists when
+// CONTENTBLOCK_LISTS points to a directory holding them.
+func TestRealListsScriptlets(t *testing.T) {
+	dir := os.Getenv("CONTENTBLOCK_LISTS")
+	if dir == "" {
+		t.Skip("CONTENTBLOCK_LISTS not set")
+	}
+	b := NewBuilder()
+	loaded := 0
+	for _, info := range Catalog {
+		if info.Threat != ThreatNone {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, info.ID+".txt"))
+		if err != nil {
+			continue
+		}
+		ls := b.AddList(info.ID, data)
+		t.Logf("%-16s: net=%6d cos=%6d scr=%5d ign=%5d", info.ID, ls.Network, ls.Cosmetic, ls.Scriptlets, ls.Ignored)
+		loaded++
+	}
+	if loaded == 0 {
+		t.Skip("no catalog list files in CONTENTBLOCK_LISTS")
+	}
+	e := b.Build()
+	st := e.Stats()
+	t.Logf("engine: net=%d cos=%d scr=%d ign=%d mem=%.2f MiB", st.Network, st.Cosmetic, st.Scriptlets, st.Ignored, float64(st.ApproxMemBytes)/(1<<20))
+	for _, h := range []string{"www.youtube.com", "m.youtube.com", "youtube-nocookie.com", "youtube.com"} {
+		sc := e.ScriptletsFor(h)
+		t.Logf("%-22s -> %d scriptlets", h, len(sc))
+	}
+	allocs := testing.AllocsPerRun(200, func() {
+		if s := e.ScriptletsFor("no-scriptlets-here.example.org"); s != nil {
+			t.Fatal("unexpected scriptlets")
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("zero-alloc check failed on full real lists: %.1f allocs/run", allocs)
+	}
+	enc := e.Encode("real")
+	e2, _, err := Decode(enc)
+	if err != nil {
+		t.Fatalf("Decode full real lists: %v", err)
+	}
+	if len(e.ScriptletsFor("www.youtube.com")) != len(e2.ScriptletsFor("www.youtube.com")) {
+		t.Errorf("round-trip mismatch on www.youtube.com")
+	}
+}

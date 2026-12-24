@@ -554,6 +554,9 @@ func (e *Engine) Cosmetic(host string, pf PageFlags) *Cosmetic {
 				c.addProcedural(sel)
 				continue
 			}
+			if len(c.specific) >= maxDocSelectors {
+				continue
+			}
 			c.specific = append(c.specific, id)
 		}
 	}
