@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script id="probe" type="text/worker">
+async function probe() {
+  var r = {};
+  var mc = navigator.mediaCapabilities;
+  r.exposed = ['mediaCapabilities' in navigator, typeof MediaCapabilities, mc instanceof MediaCapabilities,
+    Object.getOwnPropertyNames(MediaCapabilities.prototype).sort().join()];
+  r.answers = [];
+  // legacy "vp9", codec-less and multi-codec types: supported false
+  var cts = ['video/webm; codecs="vp9"', 'video/webm; codecs="vp8"', 'video/x-nope; codecs="nope"',
+    'video/webm; codecs="vp09.00.10.08"', 'video/webm', 'video/webm; codecs="vp8,opus"'];
+  for (var i = 0; i < cts.length; i++) {
+    var res = await mc.decodingInfo({type: 'media-source', video: {contentType: cts[i], width: 640, height: 360, bitrate: 1000000, framerate: 30}});
+    r.answers.push(res.supported, typeof res.smooth, typeof res.powerEfficient);
+    if (i === 0) r.keys = Object.keys(res).sort().join() + ' ' + ('configuration' in res) + ' ' + res.keySystemAccess;
+  }
+  var a = await mc.decodingInfo({type: 'file', audio: {contentType: 'audio/webm; codecs="opus"'}});
+  r.answers.push(a.supported, Object.keys(a).sort().join());
+  var amb = ['audio/mp4; codecs="mp4a.40"', 'audio/wav', 'audio/mpeg', 'audio/mp4; codecs="mp4a.40.2,mp4a.40.5"'];
+  for (var j = 0; j < amb.length; j++) r.answers.push((await mc.decodingInfo({type: 'media-source', audio: {contentType: amb[j]}})).supported);
+  async function err(cfg) { try { await mc.decodingInfo(cfg); return 'resolved'; } catch (e) { return e.name; } }
+  r.errors = [await err({video: {contentType: 'video/webm; codecs="vp9"'}}),
+    await err({type: 'bogus', video: {contentType: 'video/webm; codecs="vp9"'}}),
+    await err({type: 'file'}),
+    await err({type: 'file', video: {contentType: 'not a mime', width: 1, height: 1, bitrate: 1, framerate: 1}})];
+  return JSON.stringify(r);
+}
+</script>
+<script>
+// navigator.mediaCapabilities is [Exposed=(Window,Worker)]: video players
+// probe codecs from workers too
+var src = document.getElementById('probe').textContent;
+eval(src);
+var R = {win: '', wk: ''};
+window.done = false;
+function check() { if (R.win && R.wk) window.done = true; }
+probe().then(function (s) { R.win = s; check(); }, function (e) { R.win = 'ERR ' + e; check(); });
+var w = new Worker(URL.createObjectURL(new Blob([src + '\nprobe().then(function (s) { postMessage(s); }, function (e) { postMessage("ERR " + e); });'], {type: 'text/javascript'})));
+w.onmessage = function (e) { R.wk = e.data; check(); };
+w.onerror = function () { R.wk = 'worker error'; check(); };
+</script>
+</body></html>

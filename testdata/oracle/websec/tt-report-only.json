@@ -1,0 +1,12 @@
+{
+  "title": "Trusted Types report-only (Content-Security-Policy-Report-Only header): sinks accept plain strings and disallowed policy names are created, violations are reported with disposition report",
+  "source": "original",
+  "wait": "window.done===true",
+  "headers": {
+    "Content-Security-Policy-Report-Only": "require-trusted-types-for 'script'; trusted-types p"
+  },
+  "probes": [
+    {"js": "[R.inner,R.policy,R.attr]"},
+    {"js": "V.slice().sort()"}
+  ]
+}

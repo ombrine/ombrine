@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -25,12 +24,6 @@ const (
 	peerB    = "chromium-B"
 	peerOurs = "ours"
 )
-
-// oursPeer is the hook for our engine as a matrix peer: a headless engine
-// page on call.html with the fake devices of design d.2. It reports
-// "not available" until rtc/pc implements RTCPeerConnection (today a
-// stub that fails every call); rows with our engine are listed, not run.
-func oursPeer() error { return errors.New("not available: rtc/pc stub") }
 
 type rowSpec struct {
 	Offerer  string `json:"offerer"`
@@ -85,7 +78,8 @@ func callMain(args []string) (int, error) {
 	jsonOut := fs.String("json", "", "also write the results as JSON to this file")
 	pixels := fs.Bool("pixels", true, "decode the frame marker from screenshots of the remote video (Go check)")
 	pcm := fs.Bool("pcm", true, "capture remote audio PCM and analyse it in Go (check.AnalyzeTone)")
-	ours := fs.Bool("ours", true, "list the rows with our engine as a peer (reported as not available)")
+	ours := fs.Bool("ours", true, "add the rows with our browser as a peer (run with -browser, else listed as n/a)")
+	oursExe := fs.String("browser", "", "our browser binary (go build ./cmd/browser) for the rows with our engine")
 	if err := fs.Parse(args); err != nil {
 		return 2, nil
 	}
@@ -151,14 +145,17 @@ func callMain(args []string) (int, error) {
 	}
 	defer bb.Close()
 	fmt.Printf("Chromium A and B: %s; signal server %s\n", ba.Version(), base)
-	browsers := map[string]*chromium.Browser{peerA: ba, peerB: bb}
+	browsers := map[string]pageHost{peerA: chromiumHost{ba}, peerB: chromiumHost{bb}}
+	if *oursExe != "" {
+		browsers[peerOurs] = oursHost{exe: *oursExe}
+	}
 
 	var results []rowResult
 	fails := 0
 	for i, s := range specs {
 		var r rowResult
-		if s.Offerer == peerOurs || s.Answerer == peerOurs {
-			r = rowResult{rowSpec: s, Status: "n/a", Reasons: []string{oursPeer().Error()}}
+		if (s.Offerer == peerOurs || s.Answerer == peerOurs) && *oursExe == "" {
+			r = rowResult{rowSpec: s, Status: "n/a", Reasons: []string{"give -browser (our browser binary) to run this row"}}
 		} else {
 			r = runRow(browsers[s.Offerer], browsers[s.Answerer], base, s, i, *timeout, *dur, *pixels, *pcm)
 		}
@@ -184,10 +181,10 @@ func callMain(args []string) (int, error) {
 	return 0, nil
 }
 
-// runRow runs one Chromium-to-Chromium call. The offerer's peer id sorts
+// runRow runs one call between two pages. The offerer's peer id sorts
 // first, so call.html's perfect negotiation makes it the impolite side
 // whose offer wins a collision; the answerer's page is opened first.
-func runRow(off, ans *chromium.Browser, base string, s rowSpec, idx int, timeout, dur time.Duration, pixels, pcm bool) rowResult {
+func runRow(off, ans pageHost, base string, s rowSpec, idx int, timeout, dur time.Duration, pixels, pcm bool) rowResult {
 	r := rowResult{rowSpec: s, Status: "pass"}
 	fail := func(format string, args ...any) {
 		r.Status = "FAIL"
@@ -227,7 +224,7 @@ func runRow(off, ans *chromium.Browser, base string, s rowSpec, idx int, timeout
 		return r
 	}
 	defer po.Close()
-	peers := [2]*chromium.Peer{po, pa}
+	peers := [2]pagePeer{po, pa}
 	start := time.Now()
 	for i, p := range peers {
 		remote := ids[1-i]
@@ -349,7 +346,7 @@ func fillSide(sd *sideResult, rep chromium.Report, self, remote string) {
 
 // pixelCheck screenshots the remote <video> of call.html six times and
 // decodes the frame marker with check.Decode.
-func pixelCheck(ctx context.Context, p *chromium.Peer, remote string) (ok, tried int) {
+func pixelCheck(ctx context.Context, p pagePeer, remote string) (ok, tried int) {
 	raw, err := p.Eval(ctx, fmt.Sprintf(`(() => { const v = document.querySelector('#r-%s video'); if (!v) return null;
   const r = v.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; })()`, remote))
 	if err != nil {
@@ -399,7 +396,7 @@ const pcmJS = `(async () => {
   return {rate, pcm};
 })()`
 
-func toneCheck(ctx context.Context, p *chromium.Peer, remote string, sd *sideResult) {
+func toneCheck(ctx context.Context, p pagePeer, remote string, sd *sideResult) {
 	raw, err := p.EvalJSON(ctx, fmt.Sprintf(pcmJS, remote))
 	if err != nil {
 		sd.GoErr = err.Error()

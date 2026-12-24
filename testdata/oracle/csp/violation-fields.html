@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>securitypolicyviolation event fields for an inline script, an eval call and an image (blockedURI, directives, originalPolicy, sample with 'report-sample', statusCode, sourceFile, line/column, target, flags)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.EV=[];window.done=false;var O=location.origin;
+function N(u){return String(u).split(O).join("SELF")}
+document.addEventListener("securitypolicyviolation",function(e){EV.push({type:e.type,isTrusted:e.isTrusted,bubbles:e.bubbles,composed:e.composed,cancelable:e.cancelable,proto:e instanceof SecurityPolicyViolationEvent,target:e.target===document?"#document":e.target.nodeName+"#"+e.target.id,documentURI:N(e.documentURI),referrer:e.referrer,blockedURI:N(e.blockedURI),violatedDirective:e.violatedDirective,effectiveDirective:e.effectiveDirective,originalPolicy:e.originalPolicy,sourceFile:N(e.sourceFile),sample:e.sample,disposition:e.disposition,statusCode:e.statusCode,lineNumber:e.lineNumber,columnNumber:e.columnNumber})});
+addEventListener("load",function(){setTimeout(function(){window.done=true},300)});</script>
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-t' 'report-sample'; img-src 'self'">
+</head>
+<body>
+<script id="inl">var blocked = "this inline script is blocked and longer than forty characters";</script>
+<script nonce="t">
+try{eval("1 + 2 /* an eval sample that is longer than forty characters */")}catch(e){R.evalErr=e.name}
+var i=new Image();i.id="img";document.body.appendChild(i);i.src=O.replace("127.0.0.1","localhost")+"/case/paint/res-quad.png";
+</script>
+</body></html>

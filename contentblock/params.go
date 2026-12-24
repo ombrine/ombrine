@@ -92,6 +92,9 @@ func (e *Engine) RemoveParams(r *Request) (newURL string, d Decision, ok bool) {
 		return "", Decision{}, false
 	}
 	base, query, frag := r.URL[:q], r.URL[q+1:end], r.URL[end:]
+	if signedQuery(query) {
+		return "", Decision{}, false
+	}
 	var kept []string
 	removed := false
 	var first uint32
@@ -155,6 +158,45 @@ var protectedParams = map[string]bool{
 	"session_state": true, "oauth_token": true, "oauth_verifier": true, "samlrequest": true,
 	"samlresponse": true, "relaystate": true, "sigalg": true, "signature": true, "ticket": true,
 	"authenticity_token": true, "csrfmiddlewaretoken": true,
+	// OAuth 1.0a
+	"oauth_consumer_key": true, "oauth_signature": true, "oauth_signature_method": true, "oauth_nonce": true,
+	"oauth_timestamp": true, "oauth_callback": true, "oauth_version": true,
+	// OpenID Connect / OAuth 2.0: RFC 9207 iss, RFC 9101 JAR, logout, errors
+	"iss": true, "request": true, "request_uri": true, "id_token_hint": true, "post_logout_redirect_uri": true,
+	"login_hint": true, "prompt": true, "acr_values": true, "error": true, "error_description": true, "error_uri": true,
+	// SAML artifact binding
+	"samlart": true,
+	// signed URLs (CloudFront, Azure SAS)
+	"expires": true, "key-pair-id": true, "policy": true, "sig": true, "se": true, "sp": true, "sv": true, "sr": true,
+}
+
+// signedQuery reports a query that carries a signature over itself or
+// an OAuth authorization response: such URLs are left alone entirely
+// (removing any parameter, even utm_source, breaks the signature or the
+// exact redirect_uri match).
+func signedQuery(query string) bool {
+	code, state := false, false
+	for i, kv := range strings.SplitN(query, "&", maxParams+1) {
+		if i == maxParams {
+			break
+		}
+		name, _, _ := strings.Cut(kv, "=")
+		n := strings.ToLower(name)
+		if strings.IndexByte(n, '%') >= 0 {
+			if u, err := url.QueryUnescape(n); err == nil {
+				n = u
+			}
+		}
+		switch n {
+		case "signature", "sig", "x-amz-signature", "x-goog-signature", "oauth_signature", "samlrequest", "samlresponse", "samlart":
+			return true
+		case "code":
+			code = true
+		case "state":
+			state = true
+		}
+	}
+	return code && state
 }
 
 // protectedParam reports a parameter name (raw, possibly
@@ -166,7 +208,8 @@ func protectedParam(name string) bool {
 			n = u
 		}
 	}
-	return protectedParams[n] || strings.Contains(n, "csrf") || strings.Contains(n, "xsrf")
+	return protectedParams[n] || strings.Contains(n, "csrf") || strings.Contains(n, "xsrf") ||
+		strings.HasPrefix(n, "x-amz-") || strings.HasPrefix(n, "x-goog-")
 }
 
 // paramRegex compiles the regex of removeparam filter id ("/body/" or

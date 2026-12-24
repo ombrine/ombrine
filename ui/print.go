@@ -17,7 +17,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"image"
 	"math"
 	"os"
@@ -26,6 +25,7 @@ import (
 	"time"
 
 	"browser/engine"
+	"browser/internal/i18n"
 )
 
 // PrintDestination is a print target listed in the preview's
@@ -39,6 +39,23 @@ type PrintDestination struct {
 	MaxCopies int  // 0: unknown (99 allowed)
 	Duplex    bool // two-sided printing
 	Color     bool // color printing (else no Color setting)
+	// Optional capabilities (zero: the setting is not offered).
+	Papers       []PrinterPaper // paper sizes the printer takes (nil: the built-in list)
+	DefaultPaper string         // Name of the printer's default entry of Papers
+	Collate      bool           // collated copies can be turned off
+	NumberUp     []int          // pages per sheet the printer can impose (besides 1)
+	Qualities    []string       // print quality keywords: "draft", "normal", "high"
+	Sources      []string       // paper sources (trays), shown as given; "" entries are skipped
+	// UUID identifies the device across sources (a CUPS queue and its
+	// DNS-SD advertisement): later sources' duplicates are dropped.
+	UUID string
+}
+
+// PrinterPaper is a paper size offered by a printer.
+type PrinterPaper struct {
+	Name string  // shown in the menu ("A4", "Letter", "100 x 150 mm")
+	ID   string  // the printer's identifier (PWG media name, Windows DMPAPER_ number)
+	W, H float64 // portrait size, CSS px
 }
 
 // PrintJob are the job options of a printer destination (the page
@@ -47,8 +64,18 @@ type PrintJob struct {
 	Title    string
 	Copies   int
 	TwoSided bool
-	Color    bool
-	Settings engine.PrintSettings
+	// ShortEdge binds two-sided sheets on the paper's short edge
+	// (IPP two-sided-short-edge) instead of its long edge.
+	ShortEdge bool
+	Color     bool
+	Settings  engine.PrintSettings
+	// Options of the destination's optional capabilities ("" / 0 / the
+	// zero value: the printer's default).
+	PaperID   string // PrinterPaper.ID of the chosen paper
+	Uncollate bool   // copies not collated (Collate destinations)
+	NumberUp  int    // pages per sheet (one of NumberUp)
+	Quality   string // one of Qualities
+	Source    string // one of Sources
 }
 
 // Printers, if set (printer integration, e.g. IPP/CUPS), lists the
@@ -79,6 +106,7 @@ const (
 	printDebounce       = 300 * time.Millisecond
 	printRenderTimeout  = 60 * time.Second
 	printSaveTimeout    = 120 * time.Second
+	printSendTimeout    = 15 * time.Minute
 	printPrinterTimeout = 5 * time.Second
 	printRangeMax       = 256 // runes in the custom page range field
 	printToastTime      = 4 * time.Second
@@ -113,14 +141,15 @@ func (pp *printPreview) printActivationAllowed(now time.Time) bool {
 type paperSize struct {
 	name string
 	w, h float64
+	id   string // the printer's identifier (PrinterPaper.ID), "" for the built-in sizes
 }
 
 var paperSizes = []paperSize{
-	{"Letter", engine.PaperLetterW, engine.PaperLetterH},
-	{"Legal", engine.PaperLegalW, engine.PaperLegalH},
-	{"A4", engine.PaperA4W, engine.PaperA4H},
-	{"A3", engine.PaperA3W, engine.PaperA3H},
-	{"A5", engine.PaperA5W, engine.PaperA5H},
+	{name: "Letter", w: engine.PaperLetterW, h: engine.PaperLetterH},
+	{name: "Legal", w: engine.PaperLegalW, h: engine.PaperLegalH},
+	{name: "A4", w: engine.PaperA4W, h: engine.PaperA4H},
+	{name: "A3", w: engine.PaperA3W, h: engine.PaperA3H},
+	{name: "A5", w: engine.PaperA5W, h: engine.PaperA5H},
 }
 
 // letterRegions use US paper sizes (and inches for custom margins).
@@ -176,7 +205,7 @@ type printOptions struct {
 func defaultPrintOptions() printOptions {
 	o := printOptions{Dest: printDestPDF, Paper: "A4", HeaderFooter: true}
 	if usesLetter() {
-		o.Paper = "Letter"
+		o.Paper = "Letter" // i18n:ignore (paper ID, stored in prefs)
 	}
 	d := 0.4 * 96
 	o.Custom = [4]float64{d, d, d, d}
@@ -198,7 +227,9 @@ func (b *Browser) loadPrintOptions() printOptions {
 	if json.Unmarshal(raw, &v) != nil {
 		return o
 	}
-	if paperIndex(v.Paper) < 0 {
+	if v.Paper == "" || len(v.Paper) > 128 {
+		// a printer's paper name is kept (printdests.go: curPaper falls
+		// back to the locale's paper when the destination lacks it)
 		v.Paper = o.Paper
 	}
 	if v.Margins < 0 || v.Margins > int(engine.MarginsCustom) {
@@ -219,11 +250,12 @@ func (b *Browser) loadPrintOptions() printOptions {
 }
 
 func (b *Browser) savePrintOptions(o printOptions) {
-	if b.prof == nil || b.prof.Prefs() == nil {
+	ps := b.mainPrefs() // jsbutton.go: the regular profile's, from a private window too
+	if ps == nil {
 		return
 	}
 	if raw, err := json.Marshal(o); err == nil {
-		_ = b.prof.Prefs().SetExtra(prefsPrintKey, raw)
+		_ = ps.SetExtra(prefsPrintKey, raw)
 	}
 }
 
@@ -294,7 +326,15 @@ type printPreview struct {
 	copies    printField
 	twoSided  bool
 	mono      bool
-	scripted  bool // opened by window.print()
+	// printer options of the destination's optional capabilities
+	// (printdests.go)
+	shortEdge bool   // two-sided: flip on the short edge
+	uncollate bool   // copies not collated
+	numberUp  int    // pages per sheet (0, 1: one)
+	quality   string // "" printer default
+	source    string // paper source, "" printer default
+	more      bool   // "More settings" expanded
+	scripted  bool   // opened by window.print()
 
 	// protectUntil: Save is not activated by input before this time
 	// (printActivationAllowed)
@@ -374,7 +414,7 @@ func (b *Browser) openPrint(t *tab, scripted bool) {
 		b.blurAddress()
 	}
 	pp := &printPreview{opts: b.loadPrintOptions(), scripted: scripted, want: printFirstPages, inches: usesLetter()}
-	pp.dests = []PrintDestination{{ID: printDestPDF, Name: "Save as PDF"}}
+	pp.dests = []PrintDestination{{ID: printDestPDF, Name: i18n.T("print.save_as_pdf", "Save as PDF")}}
 	pp.ranges = printField{max: printRangeMax, allow: rangeRune}
 	pp.copies = printField{max: 3, allow: func(c rune) bool { return c >= '0' && c <= '9' }}
 	pp.copies.set("1")
@@ -394,33 +434,27 @@ func (b *Browser) openPrint(t *tab, scripted bool) {
 	printBackendFor(t).BeginPrint()
 	if Printers != nil {
 		list := Printers
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), printPrinterTimeout)
-			defer cancel()
-			ds, err := list(ctx)
-			if err != nil || len(ds) == 0 {
+		add := func(ds []PrintDestination) {
+			if len(ds) == 0 {
 				return
 			}
 			b.postUser(func() {
 				if t.print != pp {
 					return
 				}
-				for _, d := range ds {
-					if len(pp.dests) >= printMaxDests {
-						break
-					}
-					if d.Send == nil || d.ID == "" || d.ID == printDestPDF {
-						continue
-					}
-					d.Name = clipRunes(cleanDialogText(d.Name, true), 80)
-					pp.dests = append(pp.dests, d)
-					if d.ID == pp.opts.Dest {
-						pp.destIdx = len(pp.dests) - 1
-						pp.protectPrint(time.Now()) // the destination just changed
-					}
-				}
-				b.printDirty(t)
+				b.addPrintDests(t, pp, ds)
 			})
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), printPrinterTimeout)
+			defer cancel()
+			// sources that answer early show up before the slow ones
+			// (printipp.go: allPrinters)
+			ds, err := list(withPrinterPartial(ctx, add))
+			if err != nil {
+				return
+			}
+			add(ds)
 		}()
 	}
 	b.schedulePrintRender(t, 0)
@@ -456,11 +490,8 @@ func (b *Browser) printDirty(t *tab) {
 
 // paper returns the selected paper size, oriented (CSS px).
 func (pp *printPreview) paper() (w, h float64) {
-	i := paperIndex(pp.opts.Paper)
-	if i < 0 {
-		i = 0
-	}
-	w, h = paperSizes[i].w, paperSizes[i].h
+	ps := pp.curPaper()
+	w, h = ps.w, ps.h
 	if pp.opts.Landscape {
 		w, h = h, w
 	}
@@ -495,7 +526,15 @@ func (pp *printPreview) parseMargin(s string) (float64, bool) {
 	return v, true
 }
 
-var errPageRange = errors.New("Invalid page range, use e.g. 1-5, 8, 11-13")
+// errPageRange is the invalid page range error; its text is translated
+// when shown (Error is called when the message is set).
+var errPageRange error = pageRangeError{}
+
+type pageRangeError struct{}
+
+func (pageRangeError) Error() string {
+	return i18n.T("print.bad_range", "Invalid page range, use e.g. 1-5, 8, 11-13")
+}
 
 // parsePageRanges validates a custom page range ("1-5, 8, 11-") against
 // n pages (0: unknown) and returns it normalized for engine.PrintSettings.
@@ -569,11 +608,8 @@ func parityRanges(n, first int) string {
 // the invalid field.
 func (pp *printPreview) settings() (engine.PrintSettings, error) {
 	var s engine.PrintSettings
-	i := paperIndex(pp.opts.Paper)
-	if i < 0 {
-		i = 0
-	}
-	s.PaperWidth, s.PaperHeight = paperSizes[i].w, paperSizes[i].h
+	ps := pp.curPaper()
+	s.PaperWidth, s.PaperHeight = ps.w, ps.h
 	s.Landscape = pp.opts.Landscape
 	s.Margins = engine.MarginsType(pp.opts.Margins)
 	if s.Margins == engine.MarginsCustom {
@@ -581,13 +617,13 @@ func (pp *printPreview) settings() (engine.PrintSettings, error) {
 		for k := range pp.marg {
 			v, ok := pp.parseMargin(pp.marg[k].String())
 			if !ok {
-				return s, errors.New("Invalid margin")
+				return s, errors.New(i18n.T("print.bad_margin", "Invalid margin"))
 			}
 			m[k] = v
 		}
 		pw, ph := pp.paper()
 		if m[1]+m[3] >= pw-48 || m[0]+m[2] >= ph-48 {
-			return s, errors.New("Margins are too large for the paper")
+			return s, errors.New(i18n.T("print.margins_too_large", "Margins are too large for the paper"))
 		}
 		pp.opts.Custom = m
 		s.MarginTop, s.MarginRight, s.MarginBottom, s.MarginLeft = m[0], m[1], m[2], m[3]
@@ -596,7 +632,7 @@ func (pp *printPreview) settings() (engine.PrintSettings, error) {
 	if pp.opts.ScalePct != 0 {
 		v, err := strconv.Atoi(pp.scaleF.String())
 		if err != nil || v < 10 || v > 200 {
-			return s, errors.New("Scale must be a number between 10 and 200")
+			return s, errors.New(i18n.T("print.bad_scale", "Scale must be a number between {min} and {max}", "min", 10, "max", 200))
 		}
 		pp.opts.ScalePct = v
 		s.Scale = float64(v) / 100
@@ -609,7 +645,7 @@ func (pp *printPreview) settings() (engine.PrintSettings, error) {
 			maxc = 99
 		}
 		if err != nil || v < 1 || v > maxc {
-			return s, fmt.Errorf("Copies must be a number between 1 and %d", maxc)
+			return s, errors.New(i18n.T("print.bad_copies", "Copies must be a number between {min} and {max}", "min", 1, "max", maxc))
 		}
 	}
 	// Chromium's dialog honors an @page size
@@ -795,26 +831,39 @@ func (b *Browser) printSave(t *tab) {
 	name := pdfFileName(title, rawURL)
 	dir := b.downloadDir()
 	page := printBackendFor(t)
-	copies, twoSided, mono := pp.copies.String(), pp.twoSided, pp.mono
+	job := PrintJob{Title: title, Copies: 1, TwoSided: pp.twoSided && dest.Duplex, Color: dest.Color && !pp.mono, Settings: s}
+	if v, e := strconv.Atoi(pp.copies.String()); e == nil && v > 0 {
+		job.Copies = v
+	}
+	pp.printJobOptions(&job)
 	b.printDirty(t)
+	timeout := printSaveTimeout
+	if dest.Send != nil {
+		// printers that take raster (printnet.go, Windows) render every
+		// page at the printer's resolution
+		timeout = printSendTimeout
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), printSaveTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var path string
 		data, _, err := page.PrintToPDF(ctx, s)
 		if err == nil {
 			if dest.Send != nil {
-				job := PrintJob{Title: title, Copies: 1, TwoSided: twoSided && dest.Duplex, Color: dest.Color && !mono, Settings: s}
-				if v, e := strconv.Atoi(copies); e == nil && v > 0 {
-					job.Copies = v
-				}
 				err = dest.Send(ctx, data, job)
-			} else {
+			} else if !printAskWhere {
 				path, err = writeUniqueFile(dir, name, data)
 			}
 		}
 		b.postUser(func() {
 			if t.print != pp {
+				return
+			}
+			if err == nil && dest.Send == nil && printAskWhere {
+				// Save as PDF asks where to save, as Chromium and
+				// Firefox do (printsave.go); the preview stays open
+				// until the file is written
+				b.askPrintPath(t, pp, dir, name, data)
 				return
 			}
 			pp.saving = false
@@ -824,25 +873,25 @@ func (b *Browser) printSave(t *tab) {
 				return
 			case errors.Is(err, engine.ErrPrintPreviewStale):
 				// the preview is out of date: show the current one first
-				pp.msg = "The preview changed. Check it and try again."
+				pp.msg = i18n.T("print.preview_changed", "The preview changed. Check it and try again.")
 				b.settingsChanged(t, false)
-				pp.msg = "The preview changed. Check it and try again."
+				pp.msg = i18n.T("print.preview_changed", "The preview changed. Check it and try again.")
 				return
 			case err != nil:
-				pp.msg = "Could not print: " + clipRunes(cleanDialogText(err.Error(), true), 160)
+				pp.msg = i18n.T("print.failed", "Could not print: {error}", "error", clipRunes(cleanDialogText(err.Error(), true), 160))
 				b.printDirty(t)
 				return
 			}
 			b.savePrintOptions(pp.opts)
 			b.closePrint(t)
 			if dest.Send != nil {
-				b.showPrintToast(fmt.Sprintf("Sent to %s", dest.Name))
+				b.showPrintToast(i18n.T("print.sent_to", "Sent to {printer}", "printer", dest.Name))
 				return
 			}
 			if printSaved != nil {
 				printSaved(b, path, int64(len(data)))
 			}
-			b.showPrintToast(fmt.Sprintf("Saved %s", path))
+			b.showPrintToast(i18n.T("print.saved_path", "Saved {path}", "path", path))
 		})
 	}()
 }

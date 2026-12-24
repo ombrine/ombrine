@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP form-action 'self': a same-origin form submission into an iframe proceeds</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="form-action 'self'">
+</head>
+<body>
+<iframe name="fr" id="fr" src="about:blank"></iframe>
+<form id="fm" action="res-child.html" target="fr" method="get"><input name="q" value="1"></form>
+<script>addEventListener("load",function(){document.getElementById("fm").requestSubmit();setTimeout(function(){
+var f=document.getElementById("fr");try{R.frameURL=N(f.contentWindow.location.href)}catch(e){R.frameURL="threw:"+e.name}window.fin=true},700)});</script>
+</body></html>

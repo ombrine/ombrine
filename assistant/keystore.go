@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -96,7 +97,7 @@ func OpenKeyStore(dir string, prot Protector) *KeyStore {
 	if prot != nil {
 		ks.mode = KeyModeKeyring
 	}
-	data, err := os.ReadFile(ks.path())
+	data, err := readFileMax(ks.path(), maxKeyFile)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return ks
@@ -232,6 +233,22 @@ func (ks *KeyStore) Backend() string {
 	return ks.prot.Name()
 }
 
+// BackendLabel is the user-facing name of a keyring backend (Backend;
+// the internal names are stored in the key file and must not change).
+func BackendLabel(name string) string {
+	switch name {
+	case "secret-service":
+		return "your system keyring (Secret Service)"
+	case "keychain":
+		return "the macOS Keychain"
+	case "dpapi":
+		return "Windows (DPAPI)"
+	case "":
+		return "the system keyring"
+	}
+	return "the system keyring (" + name + ")"
+}
+
 // Get returns the key stored under id.
 func (ks *KeyStore) Get(id string) (string, bool) {
 	ks.mu.Lock()
@@ -330,7 +347,26 @@ func (ks *KeyStore) Reset() error {
 	} else if ks.mode != KeyModePlain {
 		ks.mode = KeyModeSession
 	}
+	if ks.mode == KeyModeSession && ks.dir != "" {
+		// keys in memory only: the old (broken) file must not come
+		// back at the next start
+		if err := os.Remove(ks.path()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
 	return ks.saveLocked()
+}
+
+// readFileMax reads at most max+1 bytes of path (a longer file is
+// reported by its length exceeding max).
+func readFileMax(path string, max int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, int64(max)+1))
 }
 
 // saveLocked writes the file (keyring and plain modes).

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // "My filters": the user's own rules, in the same syntax as the lists,
@@ -79,7 +80,7 @@ func (s *Service) SetUserRules(text string) error {
 	if dir != "" {
 		err = writeFileAtomic(filepath.Join(dir, userFile), []byte(text+"\n"))
 	}
-	go s.rebuild()
+	s.goRebuild()
 	return err
 }
 
@@ -146,7 +147,8 @@ func CheckRules(text string) []RuleIssue {
 func CheckRule(line string) (RuleStatus, string) {
 	s := strings.TrimSpace(line)
 	switch {
-	case s == "", s[0] == '!', s[0] == '[', s[0] == '#' && !strings.HasPrefix(s, "##") && !strings.HasPrefix(s, "#@"):
+	case s == "", s[0] == '!', s[0] == '[', s[0] == '#' && !strings.HasPrefix(s, "##") && !strings.HasPrefix(s, "#@") &&
+		!strings.HasPrefix(s, "#?#") && !strings.HasPrefix(s, "#$") && !strings.HasPrefix(s, "#%#"): // as parseLine
 		return RuleComment, ""
 	case len(line) > MaxLineLen:
 		return RuleError, "line too long"
@@ -166,31 +168,79 @@ func CheckRule(line string) (RuleStatus, string) {
 	return explainNetwork(s)
 }
 
-// explainCosmetic tells why a cosmetic line is skipped.
-func explainCosmetic(s string) (RuleStatus, string) {
-	for _, m := range []string{"#?#", "#@?#", "#$?#", "#@$?#"} {
-		if strings.Contains(s, m) {
-			return RuleUnsupported, "procedural cosmetic filters are not supported"
+// explainProcedural tells why a procedural cosmetic rule is skipped.
+// Procedural rules are evaluated per document (budgeted, procedural.go),
+// so they must name their sites: a generic one would run on every page.
+func explainProcedural(sel string, named bool) (RuleStatus, string) {
+	if plain, _, ok := parseProceduralRule(sel); ok {
+		if plain == "" && !named {
+			if len(sel) > 80 {
+				sel = truncUTF8(sel, 80) + "…"
+			}
+			return RuleUnsupported, "procedural rules must name a site: example.com##" + sel
+		}
+		return RuleError, "invalid procedural filter"
+	}
+	if op := unimplementedProcOp(sel); op != "" {
+		return RuleUnsupported, "procedural operator :" + op + "() is not supported"
+	}
+	return RuleError, "invalid procedural filter (supported: :has, :has-text, :upward, :matches-css, :min-text-length, :not, :remove, :style)"
+}
+
+// truncUTF8 cuts s to at most n bytes on a rune boundary.
+func truncUTF8(s string, n int) string {
+	for n > 0 && n < len(s) && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// unimplementedProcOp returns the first extended operator in sel that
+// we do not implement ("xpath"), "" if none.
+func unimplementedProcOp(sel string) string {
+	low := strings.ToLower(sel)
+	for i := 0; i < len(low); i++ {
+		if low[i] != ':' {
+			continue
+		}
+		j := i + 1
+		for j < len(low) && (low[j] >= 'a' && low[j] <= 'z' || low[j] == '-') {
+			j++
+		}
+		if j < len(low) && low[j] == '(' {
+			if canon, ok := procNames[low[i+1:j]]; ok && canon == "" {
+				return low[i+1 : j]
+			}
 		}
 	}
-	for _, m := range []string{"#$#", "#@$#", "#%#", "#@%#", "##+js", "#@#+js"} {
+	return ""
+}
+
+// explainCosmetic tells why a cosmetic line is skipped.
+func explainCosmetic(s string) (RuleStatus, string) {
+	for _, m := range []string{"#$#", "#@$#", "#%#", "#@%#", "#$?#", "#@$?#", "##+js", "#@#+js"} {
 		if strings.Contains(s, m) {
 			return RuleUnsupported, "scriptlets and style injection are not supported"
 		}
 	}
-	i := strings.Index(s, "#@#")
-	sep := 3
-	if j := strings.Index(s, "##"); j >= 0 && (i < 0 || j < i) {
-		i, sep = j, 2
+	i, sep := -1, 0
+	for _, m := range []string{"##", "#@#", "#?#", "#@?#"} {
+		if j := strings.Index(s, m); j >= 0 && (i < 0 || j < i) {
+			i, sep = j, len(m)
+		}
 	}
 	if i < 0 {
 		return RuleError, "invalid cosmetic filter"
 	}
 	var inc, exc []string
-	if !parseDomainList(s[:i], ',', &inc, &exc) {
-		return RuleError, "invalid domain list before ##"
+	if !parseDomainList(cosmeticDomains(s[:i]), ',', &inc, &exc) {
+		return RuleError, "invalid domain list before " + s[i:i+sep]
 	}
 	sel := strings.TrimSpace(s[i+sep:])
+	if sel != "" && sel[0] != '^' && sel[0] != '+' && len(sel) <= MaxSelectorLen &&
+		(strings.Contains(s[i:i+sep], "?") || hasProcMarker(sel)) {
+		return explainProcedural(sel, len(inc) > 0)
+	}
 	switch {
 	case sel == "":
 		return RuleError, "missing selector"
@@ -272,11 +322,15 @@ func explainNetwork(s string) (RuleStatus, string) {
 // cosmetic hiding rule ("example.com##.ad"), ok false for anything else
 // (exceptions, procedural or unsafe selectors).
 func CosmeticSelector(rule string) (domains, selector string, ok bool) {
-	kind, _, c := parseLine(strings.TrimSpace(rule))
-	if kind != lineCos || c.exception {
-		return "", "", false
+	rule = strings.TrimSpace(rule)
+	kind, _, c := parseLine(rule)
+	if kind != lineCos || c.exception || isProcedural(c.selector) {
+		return "", "", false // procedural rules (#?#, ##...:has-text) are evaluated, not injected
 	}
 	i := strings.Index(rule, "##")
+	if i < 0 {
+		return "", "", false
+	}
 	return strings.TrimSpace(rule[:i]), c.selector, true
 }
 

@@ -1,0 +1,85 @@
+{
+  "title": "Clicking, Ctrl+clicking, Shift+clicking and dragging in a select multiple list box changes the selection and fires input and change",
+  "source": "original (web-app blockers: select multiple by mouse)",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#s",
+      "at": [
+        30,
+        30
+      ]
+    },
+    {
+      "do": "click",
+      "sel": "#s",
+      "at": [
+        30,
+        70
+      ],
+      "mods": [
+        "Control"
+      ]
+    },
+    {
+      "do": "click",
+      "sel": "#s",
+      "at": [
+        30,
+        110
+      ],
+      "mods": [
+        "Shift"
+      ]
+    },
+    {
+      "do": "click",
+      "sel": "#s",
+      "at": [
+        30,
+        10
+      ]
+    },
+    {
+      "do": "down",
+      "sel": "#s",
+      "at": [
+        30,
+        50
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#s",
+      "at": [
+        30,
+        70
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#s",
+      "at": [
+        30,
+        110
+      ]
+    },
+    {
+      "do": "up",
+      "sel": "#s",
+      "at": [
+        30,
+        110
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

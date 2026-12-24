@@ -1,0 +1,11 @@
+{
+  "title": "Referrer policy: after a redirect whose Referrer-Policy widens the policy, a frame document.referrer equals the Referer of its final request",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ],
+  "known_failure": "Chromium computes document.referrer of a redirected navigation with the navigation's original policy (origin here) although the request carried the full URL under the redirect's Referrer-Policy: unsafe-url; the Fetch/HTML specs make document.referrer the request's referrer, which is what we report (engine/referrer.go refCommit)."
+}

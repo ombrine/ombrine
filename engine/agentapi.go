@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+	"weak"
 
 	"browser/a11y"
 	"browser/a11y/axtree"
@@ -17,7 +18,6 @@ import (
 	"browser/dom"
 	htmlp "browser/html"
 	"browser/internal/geom"
-	"browser/js"
 	"browser/webapi"
 )
 
@@ -61,6 +61,9 @@ type agentPage struct {
 	refs    agentRefs
 	lastURL string // URL last reported to AgentNavigated
 	tree    agentTreeCache
+
+	guards agentGuards // side-effect guards (agentapi_guard.go)
+	gen    atomic.Uint64
 }
 
 type agentObsBox struct{ o AgentObserver }
@@ -116,6 +119,7 @@ func (p *Page) agentDialogsWanted() bool { return p.agentObserver() != nil }
 // agentCommitted is the install hook (nav.go): a new top-level document.
 // Refs of the previous document stop resolving.
 func (p *Page) agentCommitted(ds *docState) {
+	p.agent.gen.Add(1)
 	p.agent.refs.reset()
 	p.agent.tree = agentTreeCache{}
 	u := ds.urlString()
@@ -127,6 +131,11 @@ func (p *Page) agentCommitted(ds *docState) {
 		o.AgentNavigated(u, false)
 	}
 }
+
+// AgentGeneration counts the top-level documents the page committed:
+// a ref read under one generation names nothing in the next (a
+// confirmation binds to it). Goroutine-safe.
+func (p *Page) AgentGeneration() uint64 { return p.agent.gen.Load() }
 
 // agentURLChanged is the Page.setURL hook (nav.go): the current
 // top-level document's URL changed without a new document.
@@ -148,7 +157,10 @@ type agentCtxKey struct{}
 // and navigations (doc.go newDocIn, nav.go navigate): fetches derive
 // from it, so PageFromContext can attribute them.
 func agentContext(p *Page) context.Context {
-	return context.WithValue(context.Background(), agentCtxKey{}, p)
+	// (the page is a weak reference: see withCSPDoc)
+	ctx := context.WithValue(context.Background(), agentCtxKey{}, weak.Make(p))
+	ctx = p.authContext(ctx) // httpauth.go
+	return p.uaContext(ctx)  // viewport.go: desktop site
 }
 
 // PageFromContext returns the page whose document (or navigation)
@@ -158,8 +170,8 @@ func PageFromContext(ctx context.Context) *Page {
 	if ctx == nil {
 		return nil
 	}
-	p, _ := ctx.Value(agentCtxKey{}).(*Page)
-	return p
+	wp, _ := ctx.Value(agentCtxKey{}).(weak.Pointer[Page])
+	return wp.Value()
 }
 
 // ---------------------------------------------------------------------------
@@ -322,12 +334,23 @@ func (d *Doc) AgentResolve(ref string) (n *dom.Node, err error) {
 	if d.ds == nil {
 		return nil, errors.New("no document")
 	}
-	n = d.ds.p.agent.refs.node(id)
+	refs := &d.ds.p.agent.refs
+	n = refs.node(id)
 	if n == nil {
+		switch {
+		case id >= refs.next || refs.next == 0:
+			return nil, fmt.Errorf("unknown ref %s: no snapshot or query of this tab returned it (refs are per tab); take a snapshot to get refs", shown)
+		case id < refs.base:
+			return nil, fmt.Errorf("ref %s is stale: it belongs to an earlier page (the tab navigated since); take a new snapshot", shown)
+		}
 		return nil, fmt.Errorf("unknown ref %s: take a new snapshot", shown)
 	}
-	if !n.IsConnected() || d.agentDocOf(n) == nil {
+	ds := d.agentDocOf(n)
+	if !n.IsConnected() || ds == nil {
 		return nil, fmt.Errorf("element %s was removed from the page: take a new snapshot", shown)
+	}
+	if agentInternal(ds) {
+		return nil, errAgentInternal
 	}
 	return n, nil
 }
@@ -345,6 +368,14 @@ type AgentInfo struct {
 	DocW, DocH       float64
 	Internal         bool // internal page (about:* except blank/srcdoc), view-source:
 	Scripting        bool
+	// PendingURL is the URL of a navigation in flight (its response has
+	// not arrived yet, so URL and Title are still the previous page's).
+	PendingURL string
+	// Status is the HTTP status of the document's response (0: none,
+	// e.g. about:blank, data:, or an error page); ErrorPage marks a
+	// browser error page (network, TLS, DNS failure).
+	Status    int
+	ErrorPage bool
 }
 
 // AgentInfo returns the state of the top-level document.
@@ -370,6 +401,12 @@ func (d *Doc) AgentInfo() (info AgentInfo) {
 	}
 	info.Internal = agentInternal(ds)
 	info.Scripting = ds.scripting
+	p.mu.Lock()
+	if nav := p.nav; nav != nil && nav.u != nil {
+		info.PendingURL = nav.u.String()
+	}
+	p.mu.Unlock()
+	info.Status, info.ErrorPage = ds.bf.status, ds.bf.errorPage
 	return info
 }
 
@@ -423,7 +460,7 @@ func (d *Doc) AgentElement(n *dom.Node) (e AgentElement) {
 	}
 	e.Ref = d.AgentRef(n)
 	ds := d.agentDocOf(n)
-	if ds == nil || !n.IsConnected() {
+	if ds == nil || !n.IsConnected() || agentInternal(ds) {
 		return e
 	}
 	e.Tag = n.LocalName
@@ -565,7 +602,7 @@ func (d *Doc) AgentScrollIntoView(n *dom.Node) AgentElement {
 	func() {
 		defer agentQuiet()
 		ds := d.agentDocOf(n)
-		if ds == nil || !n.IsConnected() {
+		if ds == nil || !n.IsConnected() || agentInternal(ds) {
 			return
 		}
 		o := webapi.ScrollIntoViewOptions{Block: webapi.ScrollAlignCenterIfNeeded, Inline: webapi.ScrollAlignCenterIfNeeded}
@@ -598,7 +635,7 @@ func (d *Doc) AgentScrollIntoView(n *dom.Node) AgentElement {
 func (d *Doc) AgentHitTest(x, y float64) (n *dom.Node) {
 	defer agentQuiet()
 	ds := d.ds
-	if ds == nil || math.IsNaN(x) || math.IsNaN(y) {
+	if ds == nil || math.IsNaN(x) || math.IsNaN(y) || agentInternal(ds) {
 		return nil
 	}
 	vp := ds.viewport()
@@ -612,6 +649,9 @@ func (d *Doc) AgentHitTest(x, y float64) (n *dom.Node) {
 		}
 		x, y = x-r.Min.X, y-r.Min.Y
 		ds = child
+	}
+	if agentInternal(ds) {
+		return nil
 	}
 	t := ds.layoutTree()
 	if t == nil {
@@ -636,6 +676,9 @@ func (d *Doc) AgentQuery(selector string, max int) (out []*dom.Node, err error) 
 	if d.ds == nil || d.ds.doc == nil {
 		return nil, errors.New("no document")
 	}
+	if agentInternal(d.ds) {
+		return nil, errAgentInternal
+	}
 	if max <= 0 {
 		max = 100
 	}
@@ -646,6 +689,12 @@ func (d *Doc) AgentQuery(selector string, max int) (out []*dom.Node, err error) 
 	if _, err := d.ds.doc.Node.QuerySelector(selector); err != nil {
 		return nil, fmt.Errorf("invalid selector: %v", err)
 	}
+	if agentSelectorTestsValue(selector) && agentPasswordValueDoc(d.ds, 0) {
+		// the outputs mask password values, but match counts would not
+		// (input[type=password][value^="a"]): selectors testing value
+		// attributes are refused while a password field carries one
+		return nil, errors.New("selectors that test the value attribute are not allowed on a page whose password field has a value attribute (they would reveal the password)")
+	}
 	out = agentQueryDoc(d.ds, selector, max, 0)
 	if len(out) > max {
 		out = out[:max]
@@ -653,8 +702,67 @@ func (d *Doc) AgentQuery(selector string, max int) (out []*dom.Node, err error) 
 	return out, nil
 }
 
+// agentSelectorTestsValue reports a selector that tests a value
+// attribute anywhere ([value], [*|value=...], inside :has(), :not(),
+// :is(), escaped names included: the parsed form is checked). An
+// unparsable selector counts if it mentions value or an escape.
+func agentSelectorTestsValue(sel string) bool {
+	l, err := css.ParseSelector(sel)
+	if err != nil {
+		low := strings.ToLower(sel)
+		return strings.Contains(low, "value") || strings.Contains(low, `\`)
+	}
+	s := l.String() // attribute names decoded, values quoted
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '[':
+			r := s[i+1:]
+			if len(r) >= 5 && strings.EqualFold(r[:5], "value") && (len(r) == 5 || strings.IndexByte("=~|^$*] ", r[5]) >= 0) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// agentPasswordValueDoc reports a password field with a non-empty value
+// content attribute in ds or its frames (as agentQueryDoc sees them).
+func agentPasswordValueDoc(ds *docState, depth int) bool {
+	if ds == nil || ds.unloaded || ds.doc == nil || depth > 16 || agentInternal(ds) {
+		return false
+	}
+	found := false
+	ds.doc.Node.QuerySelectorAllFunc(func(n *dom.Node) bool {
+		if !found && n.IsHTMLElement("input") && n.InputType() == "password" {
+			if v, ok := n.GetAttribute("value"); ok && v != "" {
+				found = true
+			}
+		}
+		return false
+	})
+	if found {
+		return true
+	}
+	for _, c := range ds.childFrames() {
+		if agentPasswordValueDoc(c, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
 func agentQueryDoc(ds *docState, sel string, max, depth int) []*dom.Node {
-	if ds == nil || ds.unloaded || ds.doc == nil || depth > 16 {
+	if ds == nil || ds.unloaded || ds.doc == nil || depth > 16 || agentInternal(ds) {
 		return nil
 	}
 	base, err := ds.doc.Node.QuerySelectorAll(sel)
@@ -705,14 +813,73 @@ func agentQueryDoc(ds *docState, sel string, max, depth int) []*dom.Node {
 // "…" marking the cut).
 func (d *Doc) AgentOuterHTML(n *dom.Node, maxBytes int) (s string) {
 	defer agentQuiet()
-	if n == nil || d.agentDocOf(n) == nil {
+	if n == nil {
+		return ""
+	}
+	if ds := d.agentDocOf(n); ds == nil || agentInternal(ds) {
 		return ""
 	}
 	if maxBytes <= 0 {
 		maxBytes = 256 << 10
 	}
+	found, complete := agentWalk(n, agentIsPassword)
+	if !complete {
+		return "" // too large to check for password fields: fail closed
+	}
+	if found {
+		// password values are masked in a copy before serializing (and
+		// so before the cut): never a prefix, wherever the cut falls. The
+		// copy lives in a scratch document: no custom element reactions
+		// or observers of the page see it.
+		scratch := dom.NewDocument()
+		if od := n.OwnerDocument; od != nil {
+			scratch.IsHTML = od.IsHTML
+		}
+		c, err := scratch.ImportNode(n, true)
+		if err != nil {
+			return ""
+		}
+		_, _ = agentWalk(c, func(x *dom.Node) bool {
+			if agentIsPassword(x) {
+				for i := range x.Attrs {
+					if x.Attrs[i].Namespace == "" && x.Attrs[i].Name == "value" && x.Attrs[i].Value != "" {
+						x.Attrs[i].Value = "••••••"
+					}
+				}
+			}
+			return false
+		})
+		n = c
+	}
 	s = htmlp.Serialize(n)
 	return agentCutBytes(s, maxBytes)
+}
+
+func agentIsPassword(x *dom.Node) bool {
+	return x.Type == dom.ElementNode && x.IsHTMLElement("input") && x.InputType() == "password"
+}
+
+// agentWalk visits n's subtree (template contents included) until fn
+// returns true (found) or 1<<20 nodes were seen (complete false).
+func agentWalk(n *dom.Node, fn func(*dom.Node) bool) (found, complete bool) {
+	stack := []*dom.Node{n}
+	for seen := 0; len(stack) > 0; seen++ {
+		if seen >= 1<<20 {
+			return false, false
+		}
+		x := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if fn(x) {
+			return true, true
+		}
+		if x.TemplateContent != nil {
+			stack = append(stack, x.TemplateContent)
+		}
+		for c := x.LastChild; c != nil; c = c.PrevSibling {
+			stack = append(stack, c)
+		}
+	}
+	return false, true
 }
 
 // agentCutBytes cuts s to at most max bytes (UTF-8 safe), ending with
@@ -756,7 +923,7 @@ func (d *Doc) AgentStyle(n *dom.Node, props []string) (vals map[string]string, b
 	defer agentQuiet()
 	vals = map[string]string{}
 	ds := d.agentDocOf(n)
-	if ds == nil || n == nil || n.Type != dom.ElementNode || !n.IsConnected() {
+	if ds == nil || n == nil || n.Type != dom.ElementNode || !n.IsConnected() || agentInternal(ds) {
 		return vals, box
 	}
 	t := ds.layoutTree()
@@ -1092,12 +1259,11 @@ const agentMaxFileBytes = 64 << 20
 // AgentSetFiles sets the files of an <input type=file> and fires trusted
 // input and change events.
 //
-// Best effort until webapi has a Go API for it (engine/TODO.md): File
-// objects are created in the page realm and exposed through an own
-// "files" property of the element's wrapper (and "value" as
-// C:\fakepath\name), so page script sees them in input.files; form
-// submission and new FormData(form) do not include them. It needs the
-// document's script realm.
+// The selection is stored with webapi.SetInputFiles: page script sees a
+// FileList of File objects in input.files and C:\fakepath\name in value,
+// and new FormData(form) and form submission (multipart/form-data: file
+// name, type and bytes) include the files. It does not need scripting:
+// the engine's own form submission (JavaScript off) sends them too.
 func (d *Doc) AgentSetFiles(n *dom.Node, files []AgentFile) (err error) {
 	defer agentRecover(&err)
 	ds, err := d.agentElementDoc(n)
@@ -1120,59 +1286,20 @@ func (d *Doc) AgentSetFiles(n *dom.Node, files []AgentFile) (err error) {
 	if total > agentMaxFileBytes || len(files) > 1000 {
 		return errors.New("files too large")
 	}
-	w, ok := ds.win.(*webWindow)
-	if !ok || w.Closed() {
-		return errors.New("file inputs can only be set on pages with JavaScript enabled")
-	}
-	rt := w.Runtime()
-	fnv, ferr := w.Eval(agentSetFilesJS)
-	if ferr != nil || !fnv.IsCallable() {
-		return fmt.Errorf("could not set files: %v", ferr)
-	}
-	var parts []js.Value
-	var names, types []string
+	sel := make([]webapi.FormFile, 0, len(files))
 	for _, f := range files {
-		u8, uerr := w.NewUint8Array(f.Data)
-		if uerr != nil {
-			return fmt.Errorf("could not set files: %v", uerr)
-		}
-		parts = append(parts, u8)
 		name := f.Name
 		if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 			name = name[i+1:]
 		}
-		names = append(names, agentClean(name, 255))
-		types = append(types, agentClean(f.Type, 255))
-	}
-	if _, cerr := rt.Call(fnv, js.Undefined, w.Wrap(n), w.NewArray(parts...), w.StrArray(names), w.StrArray(types)); cerr != nil {
-		return fmt.Errorf("could not set files: %v", cerr)
-	}
-	if !ds.current() || !n.IsConnected() {
-		return errors.New("the element was removed from the page")
+		sel = append(sel, webapi.FormFile{Name: agentClean(name, 255), Type: agentClean(f.Type, 255), Data: f.Data})
 	}
 	ds.notifyActivation()
-	in := dom.NewEvent("input", true, false)
-	in.Composed = true
-	ds.dispatch(n, in)
-	ds.dispatch(n, dom.NewEvent("change", true, false))
-	ds.p.dirty = true
+	if serr := ds.setFiles(n, sel); serr != nil { // filechooser.go
+		return fmt.Errorf("could not set files: %v", serr)
+	}
 	return nil
 }
-
-// agentSetFilesJS installs the files on the input's wrapper (see
-// AgentSetFiles).
-const agentSetFilesJS = `(function(el, parts, names, types) {
-  var files = [];
-  for (var i = 0; i < parts.length; i++) {
-    files.push(new File([parts[i]], names[i], {type: types[i], lastModified: Date.now()}));
-  }
-  files.item = function(i) { return files[i] || null; };
-  Object.defineProperty(el, "files", {configurable: true, enumerable: true,
-    get: function() { return files; }, set: function(v) {}});
-  var value = files.length ? "C:\\fakepath\\" + names[0] : "";
-  Object.defineProperty(el, "value", {configurable: true, enumerable: true,
-    get: function() { return value; }, set: function(v) { if (v === "") { files.length = 0; value = ""; } }});
-})`
 
 // ---------------------------------------------------------------------------
 // Storage, timing
@@ -1356,6 +1483,31 @@ func agentBidiControl(r rune) bool {
 		return true
 	case r == 0xFEFF:
 		return true
+	}
+	return false
+}
+
+// AgentPDFText starts extracting the text layers of the built-in PDF
+// viewer (normally started by painting, which a headless agent tab may
+// never do) and reports whether some pages' text is still pending. It
+// returns false at once for documents that are not PDF viewers.
+func (d *Doc) AgentPDFText() (pending bool) {
+	defer agentQuiet()
+	if d.ds == nil {
+		return false
+	}
+	v := d.ds.pdf
+	if v == nil || v.doc == nil || v.closed.Load() || !v.bind() {
+		return v != nil && v.doc != nil && !v.closed.Load() && !d.ds.parseDone
+	}
+	if v.textQ == nil {
+		return false // not opened (password prompt)
+	}
+	v.queueText(v.currentPage())
+	for _, built := range v.textBuilt {
+		if !built {
+			return true
+		}
 	}
 	return false
 }

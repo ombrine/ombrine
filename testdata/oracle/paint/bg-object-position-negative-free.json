@@ -1,0 +1,15 @@
+{
+  "title": "background-position and object-position percentages with negative free space (cover)",
+  "source": "dogfood reduction (theatlantic gift bar, news thumbnails)",
+  "probes": [
+    {
+      "paint": "#00ff00",
+      "note": "both 100x100 boxes should show the centered green stripe (y=0..100 and y=120..220)"
+    },
+    {
+      "paint": "#ff0000",
+      "note": "red left stripe must be clipped off-screen (0 pixels)"
+    }
+  ],
+  "allow_errors": true
+}

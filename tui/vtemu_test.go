@@ -24,6 +24,20 @@ type emu struct {
 	pending   []byte
 	raw       []byte // everything written
 	altScreen bool
+	// gfx: the emulator understands DCS/APC strings and iTerm2 images
+	// (recorded in images); without it, like a terminal that does not
+	// know them, it drops the introducer and prints the rest.
+	gfx    bool
+	images []emuImage
+	kitty  map[string]bool // stored kitty image ids
+}
+
+// emuImage is an image drawn by the TUI: the protocol ("sixel",
+// "kitty", "iterm2"), the cell where it starts and the escape body.
+type emuImage struct {
+	proto string
+	x, y  int
+	body  string
 }
 
 func newEmu(cols, rows int) *emu {
@@ -108,6 +122,17 @@ func (e *emu) escape(b []byte) (int, bool) {
 		}
 		e.csi(string(b[2:j]), b[j])
 		return j + 1, true
+	case 'P', '_':
+		if !e.gfx {
+			return 2, true
+		}
+		for j := 2; j+1 < len(b); j++ {
+			if b[j] == 0x1b && b[j+1] == '\\' {
+				e.str(b[1], string(b[2:j]))
+				return j + 2, true
+			}
+		}
+		return 0, false
 	case ']':
 		for j := 2; j < len(b); j++ {
 			if b[j] == 7 {
@@ -124,7 +149,44 @@ func (e *emu) escape(b []byte) (int, bool) {
 	return 2, true
 }
 
+// str interprets a DCS or APC string (gfx mode).
+func (e *emu) str(intro byte, s string) {
+	switch {
+	case intro == 'P' && strings.Contains(s[:min(len(s), 12)], "q"):
+		e.images = append(e.images, emuImage{proto: "sixel", x: e.x, y: e.y, body: s})
+	case intro == '_' && strings.HasPrefix(s, "G"):
+		ctl, _, _ := strings.Cut(s[1:], ";")
+		kv := map[string]string{}
+		for _, f := range strings.Split(ctl, ",") {
+			k, v, _ := strings.Cut(f, "=")
+			kv[k] = v
+		}
+		if e.kitty == nil {
+			e.kitty = map[string]bool{}
+		}
+		switch kv["a"] {
+		case "t":
+			e.kitty[kv["i"]] = true
+		case "p":
+			if e.kitty[kv["i"]] {
+				e.images = append(e.images, emuImage{proto: "kitty", x: e.x, y: e.y, body: s})
+			}
+		case "d":
+			if kv["d"] == "a" || kv["d"] == "A" {
+				e.images = nil
+			}
+			if kv["d"] == "A" {
+				e.kitty = nil
+			}
+		}
+	}
+}
+
 func (e *emu) osc(s string) {
+	if strings.HasPrefix(s, "1337;File=") && e.gfx {
+		e.images = append(e.images, emuImage{proto: "iterm2", x: e.x, y: e.y, body: s})
+		return
+	}
 	if strings.HasPrefix(s, "0;") || strings.HasPrefix(s, "2;") {
 		e.title = s[2:]
 	}
@@ -153,6 +215,14 @@ func (e *emu) csi(params string, final byte) {
 	case 'J':
 		if params == "2" || params == "" {
 			e.clear()
+			// cell images (sixel, iTerm2) go with the text; kitty's float
+			kept := e.images[:0]
+			for _, im := range e.images {
+				if im.proto == "kitty" {
+					kept = append(kept, im)
+				}
+			}
+			e.images = kept
 		}
 	case 'K':
 		if e.y >= 0 && e.y < e.rows {
@@ -225,4 +295,11 @@ func (e *emu) rawBytes() []byte {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]byte{}, e.raw...)
+}
+
+// shownImages returns the images on the screen.
+func (e *emu) shownImages() []emuImage {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]emuImage(nil), e.images...)
 }

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><style>
+body { font: 16px sans-serif; }
+.teaser-c { display: block; color: inherit; text-decoration: none; }
+.teaser-h h2 { margin: 0 0 16px; font-size: 16px; }
+.teaser-h .title { display: block; font-size: 24px; }
+.teaser-c img { width: 40px; height: 30px; }
+.button { border: 1px solid; padding: 2px 6px; }
+</style></head><body>
+<section class="teaser" aria-labelledby="course-title">
+  <a class="teaser-c" href="#course">
+    <header class="teaser-h">
+      <h2 id="course-title">
+        <span class="subtitle">Training Course:</span>
+        <span class="title">Accessibility Basics</span>
+      </h2>
+    </header>
+    <img src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" alt="">
+    <p>A free online course about the basics.</p>
+    <ul>
+      <li>for learners</li>
+      <li>for developers</li>
+    </ul>
+    <div><span class="button">About the Course</span></div>
+  </a>
+</section>
+<a href="#h2"><h2>Heading in link</h2><p>Paragraph in link.</p></a>
+<a href="#nav"><nav>Nav text</nav><p>After nav.</p></a>
+<a href="#footer"><footer>Footer text</footer><p>After footer.</p></a>
+<a href="#aside"><section><aside>Aside text</aside></section><p>After aside.</p></a>
+<a href="#region"><section aria-label="Named region">Region text</section><p>After region.</p></a>
+<a href="#article"><article>Article text</article><p>After article.</p></a>
+<a href="#table"><table><caption>Caption</caption><tr><th>H</th></tr><tr><td>d</td></tr></table><p>After table.</p></a>
+<a href="#figure"><figure>Figure text<figcaption>Fig caption</figcaption></figure><p>After figure.</p></a>
+<a href="#fieldset"><fieldset><legend>Legend</legend>Fieldset text</fieldset><p>After fieldset.</p></a>
+<a href="#group"><div role="group" aria-label="Group label">Group text</div><p>After group.</p></a>
+<button><header>Button header</header> Button text</button>
+<h3><nav>Heading nav</nav> Heading text</h3>
+<label for="in1"><nav>Label nav</nav> Label text</label><input id="in1">
+<div role="link" tabindex="0" aria-labelledby="lb"><span>x</span></div>
+<div id="lb"><div><nav>Ref nav</nav> ref text</div></div>
+</body></html>

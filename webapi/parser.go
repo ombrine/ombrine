@@ -470,9 +470,12 @@ func (w *Window) installParsers() {
 	dp.Method("parseFromString", 2, func(c *Call) js.Value {
 		c.Need(2)
 		src, typ := c.Str(0), c.Str(1)
+		if _, ok := trustedOf(c.Arg(0), ttHTML); !ok {
+			src = w.ttCompliant(c, ttHTML, src, "DOMParser parseFromString", ttExecErr("DOMParser", "parseFromString")) // trustedtypes.go
+		}
 		switch typ {
 		case "text/html":
-			d := html.ParseString(src, html.ParseOptions{URL: w.doc.URL})
+			d, _ := html.ParseChecked(src, w.scriptParseOptions(w.doc.URL)) // interruptible, budgeted
 			d.ScriptingEnabled = false
 			d.ReadyState = "complete"
 			return w.Wrap(&d.Node)

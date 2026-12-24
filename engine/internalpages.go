@@ -3,10 +3,10 @@ package engine
 import (
 	"bytes"
 	"crypto/rand"
-	"hash/fnv"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	htmltemplate "html/template"
 	"io"
 	"io/fs"
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"browser/download"
+	"browser/internal/i18n"
 	"browser/netload"
 	"browser/profile"
 )
@@ -135,7 +136,9 @@ const internalCSS = `
 body{font-family:sans-serif;margin:0;background:#fff;color:#222}
 header{padding:16px 24px;border-bottom:1px solid #ddd;background:#fafafa;display:flex;align-items:center;gap:24px}
 header h1{font-size:20px;margin:0}
-header nav a{margin-right:14px;color:#1a0dab}
+header nav a{margin-right:14px;color:#1a73e8;text-decoration:none}
+header nav a:hover{text-decoration:underline}
+header nav a[aria-current=page]{color:inherit;font-weight:bold;text-decoration:none}
 header form{display:flex;gap:8px;flex:1;max-width:420px}
 header input[type=text]{flex:1;font-size:15px;padding:5px 8px}
 main{max-width:860px;padding:8px 24px 32px}
@@ -153,65 +156,68 @@ main{max-width:860px;padding:8px 24px 32px}
 fieldset{border:1px solid #ccc;padding:10px 16px;margin:12px 0}
 label{display:block;margin:6px 0}
 dt{font-weight:bold;margin-top:8px}
-` + channelCSS + internalDarkCSS // internaldark.go
+` + channelCSS + internalDarkCSS + internalMobileCSS // internaldark.go, internalmobile.go
 
-var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Parse(`{{define "head"}}<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>{{.Title}}</title><style>` + internalCSS + `</style></head><body>
-<header><h1>{{.Title}}</h1><nav><a href="about:history">History</a><a href="about:bookmarks">Bookmarks</a><a href="about:downloads">Downloads</a><a href="about:settings">Settings</a></nav>{{end}}
+var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Funcs(i18n.Funcs()).Funcs(htmltemplate.FuncMap{"pageKey": internalPageKey}).Parse(`{{define "head"}}<!DOCTYPE html>
+<html lang="{{Lang}}"><head><meta charset="utf-8">` + internalViewportMeta + `<title>{{.Title}}</title><style>` + internalCSS + `</style></head><body>
+<header><h1>{{.Title}}</h1><nav>{{$k := pageKey .}}<a href="about:history"{{if eq $k "history"}} aria-current="page"{{end}}>{{T "internalpages.nav_history" "History"}}</a><a href="about:bookmarks"{{if eq $k "bookmarks"}} aria-current="page"{{end}}>{{T "internalpages.nav_bookmarks" "Bookmarks"}}</a><a href="about:downloads">{{T "internalpages.nav_downloads" "Downloads"}}</a><a href="about:settings"{{if eq $k "settings"}} aria-current="page"{{end}}>{{T "common.settings" "Settings"}}</a></nav>{{end}}
 
-{{define "history"}}{{template "head" .}}<form action="about:history" method="get">{{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}<input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="Search history"><input type="submit" value="Search"></form></header>
+{{define "history"}}{{template "head" .}}<form action="about:history" method="get">{{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}<input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="{{T "internalpages.history_search_ph" "Search history"}}"><input type="submit" value="{{T "common.search" "Search"}}"></form></header>
 <style>` + browseCSS + `</style>
 <main>
-{{if .NoProfile}}<p class="note">History is not recorded in this window.</p>{{else}}
-{{if .Host}}<div class="filter"><span>Showing history from <b>{{.Host}}</b> and its subdomains{{if .Q}} matching <b>{{.Q}}</b>{{end}}</span><form class="inl" action="about:history" method="post"><button type="submit" class="link danger" name="op" value="confirmhost">Remove all from {{.Host}}…</button></form><a href="about:history">Show all history</a></div>{{end}}
-{{if not .Days}}<p class="note">{{if or .Q .Host}}No history entries match.{{else if .Paged}}No older history.{{else}}No history yet.{{end}}</p>{{else}}
+{{if .NoProfile}}<p class="note">{{T "internalpages.history_off" "History is not recorded in this window."}}</p>{{else}}
+{{if .Host}}<div class="filter"><span>{{.FilterText}}</span><form class="inl" action="about:history" method="post"><button type="submit" class="link danger" name="op" value="confirmhost">{{T "internalpages.history_remove_host" "Remove all from {host}…" "host" .Host}}</button></form><a href="about:history">{{T "internalpages.history_show_all" "Show all history"}}</a></div>{{end}}
+{{if not .Days}}<p class="note">{{if or .Q .Host}}{{T "internalpages.history_no_match" "No history entries match."}}{{else if .Paged}}{{T "internalpages.history_no_older" "No older history."}}{{else}}{{T "internalpages.history_empty" "No history yet."}}{{end}}</p>{{else}}
 <form id="hf" action="about:history" method="post">
-<div class="tools"><button type="submit" name="op" value="delsel">Delete selected</button><span class="note">Select entries with the checkboxes.</span></div>
-{{range .Days}}<section class="card" id="{{.ID}}"><h2><span>{{.Label}}</span><button type="submit" class="link danger" name="delday" value="{{.Day}}">{{$.DayAction}}</button></h2>
-{{range .Rows}}<div class="hrow" id="{{.ID}}"><input type="checkbox" name="sel" value="{{.Key}}" aria-label="Select {{.Title}}"><span class="time">{{.Time}}</span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}<div class="u">{{.URL}}</div></div><span class="acts">{{if .HostLink}}<a href="{{.HostLink}}">More from this site</a>{{end}}<button type="submit" class="link danger" name="rm" value="{{.Key}}">Remove</button></span></div>
+<div class="tools"><button type="submit" name="op" value="delsel">{{T "internalpages.history_del_selected" "Delete selected"}}</button><span class="note">{{T "internalpages.history_select_hint" "Select entries with the checkboxes."}}</span></div>
+{{range .Days}}<section class="card" id="{{.ID}}"><h2><span>{{.Label}}</span><button type="submit" class="link danger" name="confirmday" value="{{.Day}}">{{$.DayAction}}…</button></h2>
+{{range .Rows}}<div class="hrow" id="{{.ID}}"><input type="checkbox" name="sel" value="{{.Key}}" aria-label="{{T "internalpages.history_select_row" "Select {title}" "title" .Title}}"><span class="time">{{.Time}}</span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}<div class="u">{{.URL}}</div></div><span class="acts">{{if .HostLink}}<a href="{{.HostLink}}">{{T "internalpages.history_more_site" "More from this site"}}</a>{{end}}<button type="submit" class="link danger" name="rm" value="{{.Key}}">{{T "common.remove" "Remove"}}</button></span></div>
 {{end}}</section>
 {{end}}</form>
-<div class="pager">{{if .Newer}}<a href="{{.Newer}}">‹ Newest</a>{{end}}{{if .Older}}<a href="{{.Older}}">Older ›</a>{{end}}</div>{{end}}
-<p><a href="about:settings#clear-data">Clear browsing data…</a></p>{{end}}
+<div class="pager">{{if .Newer}}<a href="{{.Newer}}">‹ {{T "internalpages.history_newest" "Newest"}}</a>{{end}}{{if .Older}}<a href="{{.Older}}">{{T "internalpages.history_older" "Older"}} ›</a>{{end}}</div>{{end}}
+<p><a href="about:settings#clear-data">{{T "internalpages.history_clear_data" "Clear browsing data…"}}</a></p>{{end}}
 </main>
-{{if .ConfirmHost}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">Remove all history from {{.ConfirmHost}}?</h2>
-<p>Every visit to pages on {{.ConfirmHost}} and its subdomains is deleted. This cannot be undone.</p>
-<form action="about:history" method="post"><input type="hidden" name="host" value="{{.ConfirmHost}}"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>Cancel</button><button type="submit" class="primary" name="op" value="delhost" data-guard>Remove all</button></div></form></div></div>{{end}}
+{{with .ConfirmDay}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{.Title}}</h2>
+<p>{{.Text}} {{T "internalpages.cannot_undo" "This cannot be undone."}}</p>
+<form action="about:history" method="post"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>{{T "common.cancel" "Cancel"}}</button><button type="submit" class="primary" name="delday" value="{{.Day}}" data-guard>{{T "common.delete" "Delete"}}</button></div></form></div></div>{{end}}
+{{if .ConfirmHost}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{T "internalpages.history_confirm_host_title" "Remove all history from {host}?" "host" .ConfirmHost}}</h2>
+<p>{{T "internalpages.history_confirm_host_text" "Every visit to pages on {host} and its subdomains is deleted." "host" .ConfirmHost}} {{T "internalpages.cannot_undo" "This cannot be undone."}}</p>
+<form action="about:history" method="post"><input type="hidden" name="host" value="{{.ConfirmHost}}"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>{{T "common.cancel" "Cancel"}}</button><button type="submit" class="primary" name="op" value="delhost" data-guard>{{T "internalpages.history_remove_all" "Remove all"}}</button></div></form></div></div>{{end}}
 {{if .Msg}}<div id="toast" class="toast" role="status">{{.Msg}}</div>{{end}}
 </body></html>{{end}}
 
-{{define "bookmarks"}}{{template "head" .}}<form action="about:bookmarks" method="get"><input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="Search bookmarks"><input type="submit" value="Search"></form></header>
+{{define "bookmarks"}}{{template "head" .}}<form action="about:bookmarks" method="get"><input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="{{T "internalpages.bm_search_ph" "Search bookmarks"}}"><input type="submit" value="{{T "common.search" "Search"}}"></form></header>
 <style>` + browseCSS + `</style>
-{{if .NoProfile}}<main><p class="note">Bookmarks are not available in this window.</p></main>{{else}}
-<div class="bmwrap"><nav class="tree">{{range .Tree}}<a href="{{.Link}}" style="padding-left:{{.Indent}}px"{{if .Cur}} class="cur"{{end}}><span class="ico fold"></span>{{.Title}}</a>{{end}}{{if .TreeTruncated}}<p class="note">More folders are not listed.</p>{{end}}</nav>
+{{if .NoProfile}}<main><p class="note">{{T "internalpages.bm_off" "Bookmarks are not available in this window."}}</p></main>{{else}}
+<div class="bmwrap"><nav class="tree">{{range .Tree}}<a href="{{.Link}}" style="padding-left:{{.Indent}}px"{{if .Cur}} class="cur"{{end}}><span class="ico fold"></span>{{.Title}}</a>{{end}}{{if .TreeTruncated}}<p class="note">{{T "internalpages.bm_tree_truncated" "More folders are not listed."}}</p>{{end}}</nav>
 <div class="bmmain">
-{{if .Searching}}<div class="crumbs"><span>Search results for <b>{{.Q}}</b></span><a class="clear" href="about:bookmarks">Clear search</a></div>
+{{if .Searching}}<div class="crumbs"><span>{{.SearchText}}</span><a class="clear" href="about:bookmarks">{{T "internalpages.bm_clear_search" "Clear search"}}</a></div>
 {{else}}<div class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}}<span class="sep">›</span>{{end}}<a href="{{$c.Link}}">{{$c.Title}}</a>{{end}}</div>
-<div class="tools"><form action="about:bookmarks" method="post"><input type="hidden" name="op" value="newfolder"><input type="text" name="title" value="{{.NewFolder}}" maxlength="1024" placeholder="New folder name" required><input type="submit" value="New folder"></form>
-<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="add"><input type="text" name="url" value="{{.AddURL}}" maxlength="8192" placeholder="https://…" required><input type="text" name="title" value="{{.AddTitle}}" maxlength="1024" placeholder="Name"><input type="submit" value="Add page"></form></div>{{end}}
+<div class="tools"><form action="about:bookmarks" method="post"><input type="hidden" name="op" value="newfolder"><input type="text" name="title" value="{{.NewFolder}}" maxlength="1024" placeholder="{{T "internalpages.bm_new_folder_ph" "New folder name"}}" required><input type="submit" value="{{T "internalpages.bm_new_folder" "New folder"}}"></form>
+<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="add"><input type="text" name="url" value="{{.AddURL}}" maxlength="8192" placeholder="https://…" required><input type="text" name="title" value="{{.AddTitle}}" maxlength="1024" placeholder="{{T "internalpages.bm_name" "Name"}}"><input type="submit" value="{{T "internalpages.bm_add_page" "Add page"}}"></form></div>{{end}}
 <section class="card">
-{{if not .Rows}}<p class="note pad">{{if .Searching}}No bookmarks match.{{else}}This folder is empty.{{end}}</p>{{end}}
+{{if not .Rows}}<p class="note pad">{{if .Searching}}{{T "internalpages.bm_no_match" "No bookmarks match."}}{{else}}{{T "internalpages.bm_folder_empty" "This folder is empty."}}{{end}}</p>{{end}}
 {{range .Rows}}<div class="brow" id="b{{.ID}}"><span class="ico {{if .Folder}}fold{{else}}page{{end}}"></span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}
-{{if .URL}}<div class="u">{{.URL}}</div>{{end}}{{if .Path}}<div class="path">in <a href="{{.PathLink}}">{{.Path}}</a></div>{{end}}</div>
-<form class="acts" action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}">{{if .Up}}<button type="submit" class="link" name="op" value="up" title="Move up">Up</button>{{end}}{{if .Down}}<button type="submit" class="link" name="op" value="down" title="Move down">Down</button>{{end}}<button type="submit" class="link" name="op" value="edit">Edit</button><button type="submit" class="link danger" name="op" value="delete">Delete</button></form></div>
+{{if .URL}}<div class="u">{{.URL}}</div>{{end}}{{if .Path}}<div class="path">{{T "internalpages.bm_in_folder" "in"}} <a href="{{.PathLink}}">{{.Path}}</a></div>{{end}}</div>
+<form class="acts" action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}">{{if .Up}}<button type="submit" class="link" name="op" value="up" title="{{T "internalpages.bm_move_up" "Move up"}}">{{T "internalpages.bm_up" "Up"}}</button>{{end}}{{if .Down}}<button type="submit" class="link" name="op" value="down" title="{{T "internalpages.bm_move_down" "Move down"}}">{{T "internalpages.bm_down" "Down"}}</button>{{end}}<button type="submit" class="link" name="op" value="edit">{{T "common.edit" "Edit"}}</button><button type="submit" class="link danger" name="op" value="delete">{{T "common.delete" "Delete"}}</button></form></div>
 {{end}}
 </section>
-{{if or .Prev .Next}}<div class="pager">{{if .Prev}}<a href="{{.Prev}}">‹ Previous</a>{{end}}<span class="note">{{.Range}}</span>{{if .Next}}<a href="{{.Next}}">Next ›</a>{{end}}</div>{{end}}
-<section class="card io"><h2><span>Import and export</span></h2>
-<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="import"><label>Import bookmarks from an HTML file (exported by Chrome, Firefox, Safari or Edge)<span class="line"><input type="text" name="path" value="{{.ImportPath}}" maxlength="4096" placeholder="Full path, e.g. ~/bookmarks.html"><input type="submit" value="Import"></span></label></form>
-<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="export"><label>Export all bookmarks to an HTML file in {{if .ExportDir}}<b>{{.ExportDir}}</b>{{else}}your Downloads folder{{end}}<span class="line"><input type="submit" value="Export"></span></label></form>
-{{if .Private}}<p class="note">This is a private profile: bookmarks are kept in memory only. Export writes a file only when you click Export.</p>{{end}}
+{{if or .Prev .Next}}<div class="pager">{{if .Prev}}<a href="{{.Prev}}">‹ {{T "internalpages.bm_previous" "Previous"}}</a>{{end}}<span class="note">{{.Range}}</span>{{if .Next}}<a href="{{.Next}}">{{T "common.next" "Next"}} ›</a>{{end}}</div>{{end}}
+<section class="card io"><h2><span>{{T "internalpages.bm_import_export" "Import and export"}}</span></h2>
+<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="import"><label>{{T "internalpages.bm_import_label" "Import bookmarks from an HTML file (exported by Chrome, Firefox, Safari or Edge)"}}<span class="line"><input type="text" name="path" value="{{.ImportPath}}" maxlength="4096" placeholder="{{T "internalpages.bm_import_ph" "Full path, e.g. ~/bookmarks.html"}}"><input type="submit" value="{{T "internalpages.bm_import" "Import"}}"></span></label></form>
+<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="export"><label>{{.ExportText}}<span class="line"><input type="submit" value="{{T "internalpages.bm_export" "Export"}}"></span></label></form>
+{{if .Private}}<p class="note">{{T "internalpages.bm_private_note" "This is a private profile: bookmarks are kept in memory only. Export writes a file only when you click Export."}}</p>{{end}}
 </section>
 </div></div>
-{{with .ConfirmDel}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">Delete the folder “{{.Title}}”?</h2>
-<p>The folder and everything in it ({{$.ConfirmCount}} items) are deleted. This cannot be undone.</p>
-<form action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="confirm" value="1"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>Cancel</button><button type="submit" class="primary" name="op" value="delete" data-guard>Delete folder</button></div></form></div></div>{{end}}
-{{with .Edit}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{if .Folder}}Edit folder name{{else}}Edit bookmark{{end}}</h2>
+{{with .ConfirmDel}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{T "internalpages.bm_confirm_del_title" "Delete the folder “{name}”?" "name" .Title}}</h2>
+<p>{{T "internalpages.bm_confirm_del_text" "The folder and everything in it ({n, plural, one {# item} other {# items}}) are deleted." "n" $.ConfirmCount}} {{T "internalpages.cannot_undo" "This cannot be undone."}}</p>
+<form action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="confirm" value="1"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>{{T "common.cancel" "Cancel"}}</button><button type="submit" class="primary" name="op" value="delete" data-guard>{{T "internalpages.bm_delete_folder" "Delete folder"}}</button></div></form></div></div>{{end}}
+{{with .Edit}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{if .Folder}}{{T "internalpages.bm_edit_folder" "Edit folder name"}}{{else}}{{T "internalpages.bm_edit_bookmark" "Edit bookmark"}}{{end}}</h2>
 <form action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}">
-<label class="f">Name<input type="text" name="title" value="{{.Title}}" maxlength="1024" autofocus></label>
+<label class="f">{{T "internalpages.bm_name" "Name"}}<input type="text" name="title" value="{{.Title}}" maxlength="1024" autofocus></label>
 {{if not .Folder}}<label class="f">URL<input type="text" name="url" value="{{.URL}}" maxlength="8192"></label>{{end}}
-<label class="f">Folder<select name="parent">{{range .Options}}<option value="{{.ID}}"{{if .Sel}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-<div class="acts2 rev"><button type="submit" class="primary" name="op" value="save">Save</button><button type="submit" name="op" value="cancel" data-cancel>Cancel</button></div></form></div></div>{{end}}
+<label class="f">{{T "internalpages.bm_folder" "Folder"}}<select name="parent">{{range .Options}}<option value="{{.ID}}"{{if .Sel}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<div class="acts2 rev"><button type="submit" class="primary" name="op" value="save">{{T "common.save" "Save"}}</button><button type="submit" name="op" value="cancel" data-cancel>{{T "common.cancel" "Cancel"}}</button></div></form></div></div>{{end}}
 {{if .Msg}}<div id="toast" class="toast" role="status">{{.Msg}}</div>{{end}}
 {{end}}
 </body></html>{{end}}
@@ -290,6 +296,52 @@ func renderInternal(name string, d any) string {
 		return errorPageHTML("about:"+name, err)
 	}
 	return buf.String()
+}
+
+// internalPageKey names the page a template's data belongs to, for the
+// nav's aria-current (the displayed title is translated).
+func internalPageKey(d any) string {
+	switch d.(type) {
+	case historyData, *historyData:
+		return "history"
+	case bookmarksData, *bookmarksData:
+		return "bookmarks"
+	case settingsPageData, *settingsPageData:
+		return "settings"
+	}
+	return ""
+}
+
+// Markers around message arguments shown in bold or as links (see
+// markupHTML).
+const (
+	emB, emE = "\uE000", "\uE001"
+	lkB, lkE = "\uE002", "\uE003"
+)
+
+var stripMarkers = strings.NewReplacer(emB, "", emE, "", lkB, "", lkE, "")
+
+// emph marks s to be shown in bold by markupHTML.
+func emph(s string) string { return emB + stripMarkers.Replace(s) + emE }
+
+// linkArg marks s to be shown as a link by markupHTML.
+func linkArg(s string) string { return lkB + stripMarkers.Replace(s) + lkE }
+
+// markupHTML escapes a translated message and turns the emph markers
+// of its arguments into <b> elements and the linkArg ones into links to
+// hrefs, in order (browser-chosen URLs, never page input).
+func markupHTML(s string, hrefs ...string) htmltemplate.HTML {
+	s = htmltemplate.HTMLEscapeString(s)
+	s = strings.NewReplacer(emB, "<b>", emE, "</b>").Replace(s)
+	for _, h := range hrefs {
+		i := strings.Index(s, lkB)
+		j := strings.Index(s, lkE)
+		if i < 0 || j < i {
+			break
+		}
+		s = s[:i] + `<a href="` + htmltemplate.HTMLEscapeString(h) + `">` + s[i+len(lkB):j] + `</a>` + s[j+len(lkE):]
+	}
+	return htmltemplate.HTML(stripMarkers.Replace(s))
 }
 
 // clipUTF8 cuts s to at most n bytes at a UTF-8 boundary.
@@ -379,12 +431,12 @@ func sameDay(a, b time.Time) bool {
 // historyDayLabel is a day header: "Today – Wednesday, December 23,
 // 2026", "Yesterday – …", else the date.
 func historyDayLabel(t, now time.Time) string {
-	full := t.Format("Monday, January 2, 2006")
+	full := i18n.Format(i18n.DateLong(t))
 	switch {
 	case sameDay(t, now):
-		return "Today – " + full
+		return i18n.T("internalpages.day_today", "Today – {date}", "date", full)
 	case sameDay(t, now.AddDate(0, 0, -1)):
-		return "Yesterday – " + full
+		return i18n.T("internalpages.day_yesterday", "Yesterday – {date}", "date", full)
 	}
 	return full
 }
@@ -470,12 +522,17 @@ type histDay struct {
 
 type historyData struct {
 	Title, Q, Host, Msg string
+	FilterText          htmltemplate.HTML // "Showing history from <b>host</b>…"
 	NoProfile, Paged    bool
 	Days                []histDay
 	DayAction           string
 	Older, Newer        htmltemplate.URL
 	ConfirmHost         string
+	ConfirmDay          *histConfirmDay // "Delete this day" asks first
 }
+
+// histConfirmDay is the confirmation dialog of "Delete this day".
+type histConfirmDay struct{ Day, Title, Text string }
 
 // rowKey is the action value of a history row: its local day and URL.
 func rowKey(day, u string) string { return day + " " + u }
@@ -497,12 +554,13 @@ func rowID(key string) string {
 // Actions (ic.Action, from the page's own forms through the channel):
 //
 //	rm=DAY URL       visits of URL on local day DAY (2006-01-02)
+//	confirmday=DAY   asks to confirm delday (dialog)
 //	delday=DAY       day DAY (only the matching rows in a q/host view)
 //	op=delsel&sel=DAY URL…  the selected rows
 //	op=confirmhost   asks to confirm delhost (dialog)
 //	op=delhost&host=H  every visit to H and its subdomains
 func (p *Page) historyPage(q url.Values, ic *ipCtx) string {
-	d := historyData{Title: "History", Q: clipUTF8(strings.TrimSpace(q.Get("q")), maxQueryLen), Host: normHost(q.Get("host"))}
+	d := historyData{Title: i18n.T("internalpages.history_title", "History"), Q: clipUTF8(strings.TrimSpace(q.Get("q")), maxQueryLen), Host: normHost(q.Get("host"))}
 	var before time.Time
 	beforeStr := ""
 	if ms, err := strconv.ParseInt(q.Get("before"), 10, 64); err == nil && ms > 0 && ms < 1<<50 {
@@ -514,9 +572,20 @@ func (p *Page) historyPage(q url.Values, ic *ipCtx) string {
 		d.NoProfile = true
 		return renderInternal("history", d)
 	}
+	if d.Host != "" {
+		if d.Q != "" {
+			d.FilterText = markupHTML(i18n.T("internalpages.history_filter_host_q", "Showing history from {host} and its subdomains matching {q}", "host", emph(d.Host), "q", emph(d.Q)))
+		} else {
+			d.FilterText = markupHTML(i18n.T("internalpages.history_filter_host", "Showing history from {host} and its subdomains", "host", emph(d.Host)))
+		}
+	}
 	h := prof.History()
 	if ic.Action {
-		d.Msg, d.ConfirmHost = historyAction(h, q, d.Q, d.Host)
+		if day := q.Get("confirmday"); day != "" {
+			d.ConfirmDay = historyConfirmDay(h, day, d.Q, d.Host)
+		} else {
+			d.Msg, d.ConfirmHost = historyAction(h, q, d.Q, d.Host)
+		}
 	}
 
 	visits := collectHistory(h, d.Q, d.Host, before, time.Time{}, historyPageRows+1, shownBefore(h, d.Q, d.Host, before))
@@ -539,9 +608,9 @@ func (p *Page) historyPage(q url.Values, ic *ipCtx) string {
 		v.Set("before", strconv.FormatInt(visits[len(visits)-1].Time.UnixMilli(), 10))
 		d.Older = aboutLink("history", v)
 	}
-	d.DayAction = "Delete this day"
+	d.DayAction = i18n.T("internalpages.history_del_day", "Delete this day")
 	if d.Q != "" || d.Host != "" {
-		d.DayAction = "Delete these entries of this day"
+		d.DayAction = i18n.T("internalpages.history_del_day_matching", "Delete these entries of this day")
 	}
 	now := time.Now()
 	for _, v := range visits {
@@ -562,6 +631,27 @@ func (p *Page) historyPage(q url.Values, ic *ipCtx) string {
 	return renderInternal("history", d)
 }
 
+// historyConfirmDay builds the confirmation of deleting day (the rows
+// matching query/host in a filtered view); nil if day is invalid.
+func historyConfirmDay(h *profile.History, day, query, host string) *histConfirmDay {
+	from, to, ok := dayBounds(day)
+	if !ok {
+		return nil
+	}
+	n := len(collectHistory(h, query, host, to, from, profile.MaxVisitRanges, nil))
+	label := i18n.DateLong(from)
+	c := &histConfirmDay{Day: day, Title: i18n.T("internalpages.history_confirm_day_title", "Delete the history of {date}?", "date", label)}
+	if query != "" || host != "" {
+		c.Title = i18n.T("internalpages.history_confirm_day_title_matching", "Delete the matching entries of {date}?", "date", label)
+	}
+	if n >= profile.MaxVisitRanges {
+		c.Text = i18n.T("internalpages.history_confirm_day_more", "More than {n} entries are deleted.", "n", profile.MaxVisitRanges)
+	} else {
+		c.Text = i18n.T("internalpages.history_confirm_day_n", "{n, plural, one {# entry is deleted.} other {# entries are deleted.}}", "n", n)
+	}
+	return c
+}
+
 // historyAction runs a verified about:history action; it returns the
 // toast text and the host whose removal needs confirming.
 func historyAction(h *profile.History, q url.Values, query, host string) (msg, confirmHost string) {
@@ -571,21 +661,21 @@ func historyAction(h *profile.History, q url.Values, query, host string) (msg, c
 		from, to, ok := dayBounds(day)
 		switch {
 		case !ok || u == "":
-			return "Nothing was removed.", ""
+			return i18n.T("internalpages.history_nothing_removed", "Nothing was removed."), ""
 		case h.DeleteVisits(u, from, to):
-			return "Removed " + displayURL(u) + " (" + from.Format("January 2, 2006") + ") from history.", ""
+			return i18n.T("internalpages.history_removed_url", "Removed {url} ({date}) from history.", "url", displayURL(u), "date", i18n.Date(from)), ""
 		}
-		return "That entry was already removed.", ""
+		return i18n.T("internalpages.history_already_removed", "That entry was already removed."), ""
 	case q.Get("delday") != "":
 		from, to, ok := dayBounds(q.Get("delday"))
 		switch {
 		case !ok:
-			return "Nothing was removed.", ""
+			return i18n.T("internalpages.history_nothing_removed", "Nothing was removed."), ""
 		case query == "" && host == "":
 			if h.DeleteVisits("", from, to) {
-				return "Removed the history of " + from.Format("Monday, January 2, 2006") + ".", ""
+				return i18n.T("internalpages.history_removed_day", "Removed the history of {date}.", "date", i18n.DateLong(from)), ""
 			}
-			return "Nothing was removed.", ""
+			return i18n.T("internalpages.history_nothing_removed", "Nothing was removed."), ""
 		}
 		rows := collectHistory(h, query, host, to, from, profile.MaxVisitRanges, nil)
 		rs := make([]profile.VisitRange, 0, len(rows))
@@ -593,9 +683,9 @@ func historyAction(h *profile.History, q url.Values, query, host string) (msg, c
 			rs = append(rs, profile.VisitRange{URL: v.URL, From: from, To: to})
 		}
 		if h.DeleteVisitRanges(rs) == 0 {
-			return "Nothing was removed.", ""
+			return i18n.T("internalpages.history_nothing_removed", "Nothing was removed."), ""
 		}
-		return fmt.Sprintf("Removed %d matching entries of %s.", len(rows), from.Format("Monday, January 2, 2006")), ""
+		return i18n.T("internalpages.history_removed_matching", "{n, plural, one {Removed # matching entry of {date}.} other {Removed # matching entries of {date}.}}", "n", len(rows), "date", i18n.DateLong(from)), ""
 	}
 	switch q.Get("op") {
 	case "delsel":
@@ -607,13 +697,10 @@ func historyAction(h *profile.History, q url.Values, query, host string) (msg, c
 			}
 		}
 		if len(rs) == 0 {
-			return "Nothing was selected.", ""
+			return i18n.T("internalpages.history_nothing_selected", "Nothing was selected."), ""
 		}
 		h.DeleteVisitRanges(rs)
-		if len(rs) == 1 {
-			return "Removed 1 entry from history.", ""
-		}
-		return fmt.Sprintf("Removed %d selected entries from history.", len(rs)), ""
+		return i18n.T("internalpages.history_removed_selected", "{n, plural, one {Removed # entry from history.} other {Removed # selected entries from history.}}", "n", len(rs)), ""
 	case "confirmhost":
 		if host != "" {
 			return "", host
@@ -621,7 +708,7 @@ func historyAction(h *profile.History, q url.Values, query, host string) (msg, c
 	case "delhost":
 		if hh := normHost(q.Get("host")); hh != "" {
 			n := h.DeleteHost(hh)
-			return fmt.Sprintf("Removed %d visits to %s from history.", n, hh), ""
+			return i18n.T("internalpages.history_removed_host", "{n, plural, one {Removed # visit to {host} from history.} other {Removed # visits to {host} from history.}}", "n", n, "host", hh), ""
 		}
 	}
 	return "", ""
@@ -656,11 +743,11 @@ type bmOption struct {
 }
 
 type bmRow struct {
-	ID              int64
-	Folder          bool
+	ID               int64
+	Folder           bool
 	Title, URL, Path string
-	Link, PathLink  htmltemplate.URL
-	Up, Down        bool
+	Link, PathLink   htmltemplate.URL
+	Up, Down         bool
 }
 
 // bmEdit is the edit dialog of a bookmark or folder.
@@ -672,24 +759,26 @@ type bmEdit struct {
 }
 
 type bookmarksData struct {
-	Title, Q, Msg       string
-	NoProfile, Private  bool
-	Searching           bool
-	Tree                []bmTreeItem
-	TreeTruncated       bool
-	Crumbs              []bmCrumb
-	Folder              int64
-	Start               int
-	Rows                []bmRow
-	Prev, Next          htmltemplate.URL
-	Range               string
-	ConfirmDel          *bmRow
-	ConfirmCount        int
-	Edit                *bmEdit
-	ImportPath          string
-	NewFolder           string
-	AddURL, AddTitle    string
-	ExportDir           string
+	Title, Q, Msg      string
+	NoProfile, Private bool
+	Searching          bool
+	Tree               []bmTreeItem
+	TreeTruncated      bool
+	Crumbs             []bmCrumb
+	Folder             int64
+	Start              int
+	Rows               []bmRow
+	Prev, Next         htmltemplate.URL
+	Range              string
+	ConfirmDel         *bmRow
+	ConfirmCount       int
+	Edit               *bmEdit
+	ImportPath         string
+	NewFolder          string
+	AddURL, AddTitle   string
+	ExportDir          string
+	SearchText         htmltemplate.HTML // "Search results for <b>q</b>"
+	ExportText         htmltemplate.HTML // the export label
 }
 
 // bookmarksPage builds about:bookmarks. View parameters (the URL):
@@ -711,7 +800,7 @@ type bookmarksData struct {
 //	                               the download folder
 //	op=cancel                      closes a dialog
 func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
-	d := bookmarksData{Title: "Bookmarks", Q: clipUTF8(strings.TrimSpace(q.Get("q")), maxQueryLen)}
+	d := bookmarksData{Title: i18n.T("internalpages.bm_title", "Bookmarks"), Q: clipUTF8(strings.TrimSpace(q.Get("q")), maxQueryLen)}
 	prof := p.cfg.Profile
 	if prof == nil {
 		d.NoProfile = true
@@ -745,7 +834,7 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 	case "edit":
 		b, ok := formID()
 		if !ok || b.Parent == 0 {
-			d.Msg = "That bookmark no longer exists."
+			d.Msg = i18n.T("internalpages.bm_gone", "That bookmark no longer exists.")
 			break
 		}
 		e := &bmEdit{ID: b.ID, Folder: b.Folder, Title: clipUTF8(b.Title, maxBookmarkInput), Options: folderOptions(folders, b)}
@@ -756,33 +845,33 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 	case "save":
 		b, ok := formID()
 		if !ok || b.Parent == 0 {
-			d.Msg = "That bookmark no longer exists."
+			d.Msg = i18n.T("internalpages.bm_gone", "That bookmark no longer exists.")
 			break
 		}
 		title := clipUTF8(strings.TrimSpace(q.Get("title")), maxBookmarkInput)
 		u := strings.TrimSpace(q.Get("url"))
 		if !b.Folder && u != b.URL && (len(u) > maxBookmarkInput || safeLink(u) == "") {
-			d.Msg = "Enter an http, https or file URL."
+			d.Msg = i18n.T("internalpages.bm_bad_url", "Enter an http, https or file URL.")
 			d.Edit = &bmEdit{ID: b.ID, Title: title, URL: clipUTF8(u, maxBookmarkInput), Options: folderOptions(folders, b)}
 			break
 		}
 		if err := bm.Update(b.ID, u, title); err != nil {
-			d.Msg = "Could not save: " + bookmarkErr(err)
+			d.Msg = i18n.T("internalpages.bm_save_failed", "Could not save: {err}", "err", bookmarkErr(err))
 			break
 		}
 		if par, err := strconv.ParseInt(q.Get("parent"), 10, 64); err == nil && par != b.Parent {
 			if err := bm.Move(b.ID, par, -1); err != nil {
-				d.Msg = "Saved, but could not move: " + bookmarkErr(err)
+				d.Msg = i18n.T("internalpages.bm_move_failed", "Saved, but could not move: {err}", "err", bookmarkErr(err))
 				break
 			}
-			d.Msg = "Saved and moved to " + bm.Path(par) + "."
+			d.Msg = i18n.T("internalpages.bm_saved_moved", "Saved and moved to {folder}.", "folder", bm.Path(par))
 			break
 		}
-		d.Msg = "Saved."
+		d.Msg = i18n.T("common.saved", "Saved.")
 	case "delete":
 		b, ok := formID()
 		if !ok || b.Parent == 0 {
-			d.Msg = "That bookmark no longer exists."
+			d.Msg = i18n.T("internalpages.bm_gone", "That bookmark no longer exists.")
 			break
 		}
 		if b.Folder && q.Get("confirm") != "1" {
@@ -794,9 +883,9 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 		}
 		if bm.Remove(b.ID) {
 			if b.Folder {
-				d.Msg = "Deleted the folder “" + displayTitle(b.Title, "") + "”."
+				d.Msg = i18n.T("internalpages.bm_deleted_folder", "Deleted the folder “{name}”.", "name", displayTitle(b.Title, ""))
 			} else {
-				d.Msg = "Deleted “" + displayTitle(b.Title, displayURL(b.URL)) + "”."
+				d.Msg = i18n.T("internalpages.bm_deleted", "Deleted “{name}”.", "name", displayTitle(b.Title, displayURL(b.URL)))
 			}
 			if _, ok := bm.Get(d.Folder); !ok {
 				d.Folder = b.Parent
@@ -820,50 +909,57 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 	case "newfolder":
 		title := clipUTF8(strings.TrimSpace(q.Get("title")), maxBookmarkInput)
 		if title == "" {
-			d.Msg = "Enter a folder name."
+			d.Msg = i18n.T("internalpages.bm_need_folder_name", "Enter a folder name.")
 		} else if _, err := bm.AddFolder(d.Folder, -1, title); err != nil {
-			d.Msg = "Could not create the folder: " + bookmarkErr(err)
+			d.Msg = i18n.T("internalpages.bm_folder_failed", "Could not create the folder: {err}", "err", bookmarkErr(err))
 			d.NewFolder = title
 		} else {
-			d.Msg = "Created the folder “" + displayTitle(title, "") + "”."
+			d.Msg = i18n.T("internalpages.bm_created_folder", "Created the folder “{name}”.", "name", displayTitle(title, ""))
 		}
 	case "add":
 		u := strings.TrimSpace(q.Get("url"))
 		title := clipUTF8(strings.TrimSpace(q.Get("title")), maxBookmarkInput)
 		if len(u) > maxBookmarkInput || safeLink(u) == "" {
-			d.Msg = "Enter an http, https or file URL."
+			d.Msg = i18n.T("internalpages.bm_bad_url", "Enter an http, https or file URL.")
 			d.AddURL, d.AddTitle = clipUTF8(u, maxBookmarkInput), title
 		} else if _, err := bm.AddIn(d.Folder, -1, u, title); err != nil {
-			d.Msg = "Could not add the bookmark: " + bookmarkErr(err)
+			d.Msg = i18n.T("internalpages.bm_add_failed", "Could not add the bookmark: {err}", "err", bookmarkErr(err))
 			d.AddURL, d.AddTitle = u, title
 		} else {
-			d.Msg = "Bookmarked " + displayTitle(title, displayURL(u)) + "."
+			d.Msg = i18n.T("internalpages.bm_added", "Bookmarked {name}.", "name", displayTitle(title, displayURL(u)))
 		}
 	case "import":
 		path := strings.TrimSpace(q.Get("path"))
 		st, err := importBookmarksFile(bm, path)
 		if err != nil {
-			d.Msg = "Could not import: " + err.Error()
+			d.Msg = i18n.T("internalpages.bm_import_failed", "Could not import: {err}", "err", err.Error())
 			d.ImportPath = clipUTF8(path, 4096)
 			break
 		}
-		d.Msg = fmt.Sprintf("Imported %d bookmarks and %d folders", st.Bookmarks, st.Folders)
+		d.Msg = i18n.T("internalpages.bm_imported", "Imported {b, plural, one {# bookmark} other {# bookmarks}} and {f, plural, one {# folder} other {# folders}}.", "b", st.Bookmarks, "f", st.Folders)
 		if st.Skipped > 0 {
-			d.Msg += fmt.Sprintf(" (%d entries skipped)", st.Skipped)
+			d.Msg = i18n.T("internalpages.bm_imported_skipped", "Imported {b, plural, one {# bookmark} other {# bookmarks}} and {f, plural, one {# folder} other {# folders}} ({s} entries skipped).", "b", st.Bookmarks, "f", st.Folders, "s", st.Skipped)
 		}
-		d.Msg += "."
 		if st.Folder != 0 {
 			d.Folder, d.Start, d.Q, d.Searching = st.Folder, 0, "", false
 		}
 	case "export":
 		path, err := exportBookmarksFile(prof, time.Now())
 		if err != nil {
-			d.Msg = "Could not export: " + err.Error()
+			d.Msg = i18n.T("internalpages.bm_export_failed", "Could not export: {err}", "err", err.Error())
 		} else {
-			d.Msg = "Exported all bookmarks to " + path + "."
+			d.Msg = i18n.T("internalpages.bm_exported", "Exported all bookmarks to {path}.", "path", path)
 		}
 	}
 	d.ExportDir, _ = bookmarkExportDir(prof, false)
+	if d.ExportDir != "" {
+		d.ExportText = markupHTML(i18n.T("internalpages.bm_export_label", "Export all bookmarks to an HTML file in {folder}", "folder", emph(d.ExportDir)))
+	} else {
+		d.ExportText = markupHTML(i18n.T("internalpages.bm_export_label_default", "Export all bookmarks to an HTML file in your Downloads folder"))
+	}
+	if d.Searching {
+		d.SearchText = markupHTML(i18n.T("internalpages.bm_search_results", "Search results for {q}", "q", emph(d.Q)))
+	}
 
 	view := url.Values{}
 	if d.Searching {
@@ -888,7 +984,7 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 			d.TreeTruncated = true
 			break
 		}
-		d.Tree = append(d.Tree, bmTreeItem{Title: displayTitle(f.Title, "Folder"), Indent: 8 + 14*min(f.Depth, profile.MaxBookmarkDepth),
+		d.Tree = append(d.Tree, bmTreeItem{Title: folderTitle(f.ID, f.Title), Indent: 8 + 14*min(f.Depth, profile.MaxBookmarkDepth),
 			Link: folderLink(f.ID), Cur: !d.Searching && f.ID == d.Folder})
 	}
 
@@ -898,7 +994,7 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 		items = bm.Search(d.Q, maxBookmarkResults+1)
 		if len(items) > maxBookmarkResults {
 			items = items[:maxBookmarkResults]
-			d.Range = fmt.Sprintf("Showing the first %d results.", maxBookmarkResults)
+			d.Range = i18n.T("internalpages.bm_first_results", "Showing the first {n} results.", "n", maxBookmarkResults)
 		}
 	} else {
 		for id, n := d.Folder, 0; id != 0 && n <= profile.MaxBookmarkDepth+1; n++ {
@@ -906,7 +1002,7 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 			if !ok {
 				break
 			}
-			d.Crumbs = append([]bmCrumb{{Title: displayTitle(f.Title, "Folder"), Link: folderLink(f.ID)}}, d.Crumbs...)
+			d.Crumbs = append([]bmCrumb{{Title: folderTitle(f.ID, f.Title), Link: folderLink(f.ID)}}, d.Crumbs...)
 			id = f.Parent
 		}
 		all := bm.Children(d.Folder)
@@ -916,7 +1012,7 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 		end := min(len(all), d.Start+bookmarkPageRows)
 		items = all[d.Start:end]
 		if d.Start > 0 || end < len(all) {
-			d.Range = fmt.Sprintf("%d–%d of %d", d.Start+1, end, len(all))
+			d.Range = i18n.T("internalpages.bm_range", "{from}–{to} of {total}", "from", d.Start+1, "to", end, "total", len(all))
 			fl := strconv.FormatInt(d.Folder, 10)
 			if d.Start > 0 {
 				d.Prev = aboutLink("bookmarks", url.Values{"folder": {fl}, "start": {strconv.Itoa(max(0, d.Start-bookmarkPageRows))}})
@@ -930,7 +1026,7 @@ func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 	for i, b := range items {
 		r := bmRow{ID: b.ID, Folder: b.Folder}
 		if b.Folder {
-			r.Title = displayTitle(b.Title, "Folder")
+			r.Title = folderTitle(b.ID, b.Title)
 			r.Link = folderLink(b.ID)
 		} else {
 			r.Title = displayTitle(b.Title, displayURL(b.URL))
@@ -969,10 +1065,22 @@ func folderOptions(folders []profile.FolderInfo, b profile.Bookmark) []bmOption 
 		if len(out) >= maxFolderList && f.ID != b.Parent {
 			continue
 		}
-		label := strings.Repeat("\u00a0\u00a0\u00a0", min(f.Depth, profile.MaxBookmarkDepth)) + displayTitle(f.Title, "Folder")
+		label := strings.Repeat("\u00a0\u00a0\u00a0", min(f.Depth, profile.MaxBookmarkDepth)) + folderTitle(f.ID, f.Title)
 		out = append(out, bmOption{ID: f.ID, Label: label, Sel: f.ID == b.Parent})
 	}
 	return out
+}
+
+// folderTitle is the displayed title of folder id: the built-in folders
+// keep their English stored titles and are shown translated.
+func folderTitle(id int64, title string) string {
+	switch {
+	case id == profile.BarFolderID && title == "Bookmarks bar":
+		return i18n.T("internalpages.bm_bar", "Bookmarks bar")
+	case id == profile.OtherFolderID && title == "Other bookmarks":
+		return i18n.T("internalpages.bm_other", "Other bookmarks")
+	}
+	return displayTitle(title, i18n.T("internalpages.bm_folder", "Folder"))
 }
 
 // countBookmarkTree counts the bookmarks and folders inside folder id.
@@ -1014,7 +1122,7 @@ func expandUserPath(p string) string {
 func importBookmarksFile(bm *profile.Bookmarks, path string) (profile.ImportStats, error) {
 	path = expandUserPath(path)
 	if path == "" || len(path) > 4096 || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) {
-		return profile.ImportStats{}, errors.New("enter the full path of the bookmarks file, e.g. ~/bookmarks.html")
+		return profile.ImportStats{}, errors.New(i18n.T("internalpages.bm_import_need_path", "enter the full path of the bookmarks file, e.g. ~/bookmarks.html"))
 	}
 	// check before opening: opening a FIFO or device could block or have
 	// side effects
@@ -1023,10 +1131,10 @@ func importBookmarksFile(bm *profile.Bookmarks, path string) (profile.ImportStat
 		return profile.ImportStats{}, err
 	}
 	if !st.Mode().IsRegular() {
-		return profile.ImportStats{}, errors.New(path + " is not a regular file")
+		return profile.ImportStats{}, errors.New(i18n.T("internalpages.bm_import_not_file", "{path} is not a regular file", "path", path))
 	}
 	if st.Size() > profile.MaxImportBytes {
-		return profile.ImportStats{}, errors.New("the file is too large")
+		return profile.ImportStats{}, errors.New(i18n.T("internalpages.bm_import_too_large", "the file is too large"))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -1034,11 +1142,11 @@ func importBookmarksFile(bm *profile.Bookmarks, path string) (profile.ImportStat
 	}
 	defer f.Close()
 	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
-		return profile.ImportStats{}, errors.New(path + " is not a regular file")
+		return profile.ImportStats{}, errors.New(i18n.T("internalpages.bm_import_not_file", "{path} is not a regular file", "path", path))
 	}
 	stats, err := bm.ImportHTML(io.LimitReader(f, profile.MaxImportBytes+1))
 	if errors.Is(err, profile.ErrImportTooLarge) {
-		return stats, errors.New("the file is too large")
+		return stats, errors.New(i18n.T("internalpages.bm_import_too_large", "the file is too large"))
 	}
 	if err != nil {
 		return stats, errors.New(bookmarkErr(err))
@@ -1057,7 +1165,7 @@ func bookmarkExportDir(prof *profile.Profile, create bool) (string, error) {
 		dir = download.DefaultDir()
 	}
 	if dir == "" || !filepath.IsAbs(dir) || strings.ContainsRune(dir, 0) {
-		return "", errors.New("no download folder is set (Settings › Downloads)")
+		return "", errors.New(i18n.T("internalpages.bm_no_download_dir", "no download folder is set (Settings › Downloads)"))
 	}
 	dir = filepath.Clean(dir)
 	if create {
@@ -1065,7 +1173,7 @@ func bookmarkExportDir(prof *profile.Profile, create bool) (string, error) {
 			return "", err
 		}
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-			return "", errors.New(dir + " is not a folder")
+			return "", errors.New(i18n.T("internalpages.bm_not_folder", "{path} is not a folder", "path", dir))
 		}
 	}
 	return dir, nil
@@ -1103,7 +1211,7 @@ func exportBookmarksFile(prof *profile.Profile, now time.Time) (string, error) {
 		}
 		return path, nil
 	}
-	return "", errors.New("too many exported files in " + dir)
+	return "", errors.New(i18n.T("internalpages.bm_too_many_exports", "too many exported files in {path}", "path", dir))
 }
 
 // settingsPage, the about:settings sections and clearKinds are in

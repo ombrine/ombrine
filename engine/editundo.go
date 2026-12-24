@@ -151,7 +151,8 @@ func (ds *docState) tcRecord(n *dom.Node, old []rune, nvs string, anchor, caret 
 	}
 }
 
-// tcHistory undoes (or redoes) the last step of control n.
+// tcHistory undoes (or redoes) the last step of control n. Called from
+// document.execCommand (ds.in.execCmd > 0) it fires no beforeinput.
 func (ds *docState) tcHistory(n *dom.Node, redo bool) {
 	st := &ds.in.undo
 	if st.node != n {
@@ -183,7 +184,7 @@ func (ds *docState) tcHistory(n *dom.Node, redo bool) {
 	bi.Interface = "InputEvent"
 	bi.Composed = true
 	bi.Detail = &InputDetail{InputType: typ, IsComposing: ds.composing()}
-	if !ds.dispatch(n, bi) || !ds.current() || ds.in.editNode != n {
+	if ds.in.execCmd == 0 && !ds.dispatch(n, bi) || !ds.current() || ds.in.editNode != n {
 		return
 	}
 	if n.Value() != v || st.node != n || len(*from) == 0 {
@@ -410,4 +411,73 @@ func (ds *docState) ceHistory(host *dom.Node, redo bool) {
 		st.sealed = true
 		return true
 	})
+}
+
+// historyTarget returns the control or editing host whose history
+// document.execCommand('undo'/'redo') acts on: the history's owner when
+// it is the focused text control being edited, or an editing host
+// containing the selection, with a step to undo (redo).
+func (ds *docState) historyTarget(redo bool) *dom.Node {
+	st := &ds.in.undo
+	n := st.node
+	if n == nil || !n.IsConnected() {
+		return nil
+	}
+	if isTextControl(n) {
+		l := st.tc
+		if redo {
+			l = st.tcRe
+		}
+		if len(l) == 0 || ds.doc.Focused() != n || ds.in.editNode != n || n.Value() != st.tcAfter ||
+			n.IsReadOnly() || n.IsDisabled() {
+			return nil
+		}
+		return n
+	}
+	l := st.ce
+	if redo {
+		l = st.ceRe
+	}
+	if len(l) == 0 || st.ceDirty || !ds.ceValid(n) {
+		return nil
+	}
+	fn, _ := ds.doc.Selection().Focus()
+	if fn == nil || editingHost(fn) != n {
+		return nil
+	}
+	return n
+}
+
+// execHistory runs execCommand('undo'/'redo'): the step is undone like
+// the user's Ctrl+Z, firing input (historyUndo/historyRedo) but no
+// beforeinput. It reports whether a step was applied.
+func (ds *docState) execHistory(redo bool) bool {
+	n := ds.historyTarget(redo)
+	if n == nil {
+		return false
+	}
+	st := &ds.in.undo
+	if isTextControl(n) {
+		k := len(st.tcRe) + len(st.tc)
+		before := len(st.tcRe)
+		if redo {
+			before = len(st.tc)
+		}
+		ds.tcHistory(n, redo)
+		after := len(st.tcRe)
+		if redo {
+			after = len(st.tc)
+		}
+		return st.node == n && after > before && len(st.tcRe)+len(st.tc) == k
+	}
+	before := len(st.ceRe)
+	if redo {
+		before = len(st.ce)
+	}
+	ds.ceHistory(n, redo)
+	after := len(st.ceRe)
+	if redo {
+		after = len(st.ce)
+	}
+	return st.node == n && after > before
 }

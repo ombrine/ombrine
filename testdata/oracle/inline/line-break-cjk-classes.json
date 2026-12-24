@@ -1,0 +1,9 @@
+{
+  "title": "line-break auto/normal/strict/loose × lang ja/zh/ko/en/none: which of CJ small kana, prolonged sound mark, iteration marks, CJK hyphens and NS punctuation may start a line",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

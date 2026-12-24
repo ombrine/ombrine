@@ -1,0 +1,10 @@
+{
+  "title": "navigator.mediaCapabilities in a dedicated worker (exposed, same answers as the window); decodingInfo: no configuration member, supported false for ambiguous (legacy vp9, mp4a.40), codec-less and multi-codec types, TypeErrors",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.win"},
+    {"js": "R.wk"},
+    {"js": "R.win === R.wk"}
+  ]
+}

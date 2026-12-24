@@ -1,0 +1,16 @@
+{
+  "title": "With a header-delivered CSP, script nonces are hidden from the content attribute (getAttribute returns \"\") but kept in the nonce IDL attribute",
+  "source": "original",
+  "wait": "window.done===true",
+  "headers": {
+    "Content-Security-Policy": "script-src 'nonce-oracle-monitor' 'nonce-p' 'nonce-t'"
+  },
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "[R.attr,R.prop,R.has,R.sel,R.detachedAttr,R.detachedProp]"
+    }
+  ]
+}

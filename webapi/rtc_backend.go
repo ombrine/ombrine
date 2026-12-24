@@ -214,6 +214,21 @@ var rtcNewPeer = func(env *pc.Env, c pc.Configuration) (rtcPeer, error) {
 // replace it).
 var rtcCapabilities = pc.Capabilities
 
+// rtcCapsOverridden is set while a test replaced rtcCapabilities.
+var rtcCapsOverridden bool
+
+// rtcCaps is getCapabilities for this window: the page's RTC environment
+// may narrow the codecs (pc.Env.Codecs, e.g. a per-site hardware video
+// policy), so the answer matches what its offers contain.
+func (w *Window) rtcCaps(k mstream.Kind, send bool) pc.RTPCapabilities {
+	if !rtcCapsOverridden {
+		if st := w.rtcState(); st != nil && st.env != nil && st.env.Codecs != nil {
+			return st.env.Capabilities(k, send)
+		}
+	}
+	return rtcCapabilities(k, send)
+}
+
 // ---------------------------------------------------------------------------
 // Production adapters over rtc/pc.
 
@@ -382,7 +397,13 @@ func (a pcSender) InsertDTMF(tone byte, duration, gap time.Duration) error {
 	return rtc.ErrUnsupported
 }
 
+// SetTransform installs an encoded transform (rtc_transform.go).
+func (a pcSender) SetTransform(sink pc.FrameSink) *pc.TransformPort { return a.s.SetTransform(sink) }
+
 type pcReceiver struct{ r *pc.Receiver }
+
+// SetTransform installs an encoded transform (rtc_transform.go).
+func (a pcReceiver) SetTransform(sink pc.FrameSink) *pc.TransformPort { return a.r.SetTransform(sink) }
 
 func (a pcReceiver) Track() *mstream.Track                 { return a.r.Track() }
 func (a pcReceiver) SetJitterBufferTarget(d time.Duration) { a.r.SetJitterBufferTarget(d) }

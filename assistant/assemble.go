@@ -17,13 +17,21 @@ type assembler struct {
 	calls int
 	// open text part being appended to (index into parts, -1: none)
 	cur int
+	// buf holds the text of part bufIdx: deltas are appended in O(1)
+	// amortized (Part.Text is the builder's string, which later writes
+	// never change), not by re-concatenating the whole text.
+	buf    strings.Builder
+	bufIdx int
+	// opaque counts the bytes of provider state and signatures kept for
+	// replay (bounded by maxOpaque).
+	opaque int
 	// emitted reports whether any output reached the caller (a failed
 	// call can be retried transparently only if not).
 	emitted bool
 }
 
 func newAssembler(lim Limits, emit func(Event)) *assembler {
-	return &assembler{lim: lim, emit: emit, cur: -1}
+	return &assembler{lim: lim, emit: emit, cur: -1, bufIdx: -1}
 }
 
 // addText appends a text delta.
@@ -39,7 +47,13 @@ func (a *assembler) addText(s string) error {
 		a.parts = append(a.parts, Part{Kind: PartText})
 		a.cur = len(a.parts) - 1
 	}
-	a.parts[a.cur].Text += s
+	if a.bufIdx != a.cur {
+		a.buf = strings.Builder{}
+		a.buf.WriteString(a.parts[a.cur].Text)
+		a.bufIdx = a.cur
+	}
+	a.buf.WriteString(s)
+	a.parts[a.cur].Text = a.buf.String()
 	if a.emit != nil {
 		a.emitted = true
 		a.emit(Event{Kind: EvText, Text: s})
@@ -108,8 +122,32 @@ func (a *assembler) addCall(id, name string, args json.RawMessage, sig string) e
 	return nil
 }
 
+// maxOpaque bounds the provider state (reasoning items, thinking blocks,
+// signatures) one response may leave for replay: it is sent back on
+// every later turn.
+func (a *assembler) maxOpaque() int { return 4 * a.lim.MaxText }
+
+// chargeOpaque counts n bytes of replayed state.
+func (a *assembler) chargeOpaque(n int) error {
+	if a.opaque+n > a.maxOpaque() {
+		return ErrTooLarge
+	}
+	a.opaque += n
+	return nil
+}
+
 // addOpaque appends provider state to replay.
-func (a *assembler) addOpaque(api API, raw []byte) {
+func (a *assembler) addOpaque(api API, raw []byte) error {
+	if err := a.chargeOpaque(len(raw)); err != nil {
+		return err
+	}
+	a.addReplay(api, raw)
+	return nil
+}
+
+// addReplay appends provider state that only repeats content already
+// counted against MaxText and MaxArgs (a Responses message or call item).
+func (a *assembler) addReplay(api API, raw []byte) {
 	a.cur = -1
 	a.parts = append(a.parts, Part{Kind: PartOpaque, API: api, Raw: append(json.RawMessage(nil), raw...)})
 }

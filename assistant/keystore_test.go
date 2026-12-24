@@ -128,3 +128,17 @@ func TestKeyStoreMemory(t *testing.T) {
 		t.Fatal("memory store accepted plaintext")
 	}
 }
+
+func TestBackendLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"secret-service": "your system keyring (Secret Service)",
+		"keychain":       "the macOS Keychain",
+		"dpapi":          "Windows (DPAPI)",
+		"":               "the system keyring",
+		"fake":           "the system keyring (fake)",
+	} {
+		if got := BackendLabel(in); got != want {
+			t.Errorf("BackendLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

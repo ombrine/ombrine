@@ -170,6 +170,9 @@ var faviconsMu sync.Mutex
 
 // Favicons returns the profile's favicon store (opened on first use).
 func (p *Profile) Favicons() *Favicons {
+	if p.parent != nil {
+		return p.parent.Favicons() // a container's are its root's (containers.go)
+	}
 	faviconsMu.Lock()
 	defer faviconsMu.Unlock()
 	if p.favicons == nil {

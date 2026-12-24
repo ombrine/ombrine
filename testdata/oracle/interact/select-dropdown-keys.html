@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Home, End, PageUp, PageDown and type-ahead change the selection of a focused closed select dropdown</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+select{position:absolute;left:10px;top:10px;width:150px;font:16px/20px "DejaVu Sans",sans-serif;margin:0}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head>
+<body>
+<select id=s>
+<option>apple</option><option>Banana</option><option>blueberry</option><option disabled>cherry</option><option>coconut</option>
+<option>date</option><option>dragonfruit</option><option>elderberry</option><option>fig</option><option>grape</option>
+<option>guava</option><option>honeydew</option><option>kiwi</option><option>lemon</option><option>lime</option>
+<option>mango</option><option>nectarine</option><option>orange</option><option>papaya</option><option>peach</option>
+<option>pear</option><option>plum</option><option>quince</option><option>raspberry</option><option disabled>zucchini</option>
+</select>
+<script>
+var s=document.getElementById("s");
+["input","change"].forEach(function(t){s.addEventListener(t,function(){log(t[0]+s.selectedIndex)})});
+</script>
+</body></html>

@@ -300,6 +300,23 @@ func (h *History) compactLocked() {
 		buf.WriteByte('\n')
 		typed++
 	})
+	if renameNeedsClose {
+		// Windows will not replace a file that is open: close the
+		// journal for the rename (atomic: a crash leaves the old or the
+		// new journal), then reopen whichever is there
+		h.f.Close()
+		werr := writeFileAtomic(h.path, buf.Bytes())
+		f, err := os.OpenFile(h.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, filePerm)
+		if err != nil {
+			h.f = nil // no journal for the rest of the run
+			return
+		}
+		h.f = f
+		if werr == nil {
+			h.lines = len(h.visits) + typed
+		}
+		return
+	}
 	if err := writeFileAtomic(h.path, buf.Bytes()); err != nil {
 		return
 	}

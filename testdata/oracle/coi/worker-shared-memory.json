@@ -1,0 +1,12 @@
+{
+  "title": "A dedicated worker of an isolated page receives a SharedArrayBuffer and a shared WebAssembly.Memory, is woken from Atomics.wait by the page, and its memory.grow is seen by the page",
+  "source": "original",
+  "headers": {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.error || null"},
+    {"js": "[R.wait.r === 'ok' || R.wait.r === 'not-equal', R.wait.v, R.wait.sab, R.wait.iso, R.wait.len]"},
+    {"js": "R.mem"},
+    {"js": "R.seen"}
+  ]
+}

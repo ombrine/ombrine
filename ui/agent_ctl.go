@@ -14,6 +14,7 @@ import (
 
 	"browser/agent"
 	"browser/engine"
+	"browser/internal/i18n"
 	"browser/mcp"
 	"browser/netload"
 	"browser/profile"
@@ -225,7 +226,16 @@ func (b *Browser) closeAgent() {
 // agentRunDone stops the agent control when the run ends (after every
 // window closed).
 func (b *Browser) agentRunDone() {
-	if aa := b.ag.aa; aa != nil && b.cfg.app == nil {
+	aa := b.ag.aa
+	if aa == nil {
+		return
+	}
+	// the window is gone (windowDone): its closing mark would keep it,
+	// its tabs and their pages alive for the rest of the run
+	aa.mu.Lock()
+	delete(aa.closing, b)
+	aa.mu.Unlock()
+	if b.cfg.app == nil {
 		aa.shutdown()
 	}
 }
@@ -322,9 +332,9 @@ func (aa *agentApp) applyPrefs(p agentPrefs) {
 func (aa *agentApp) startHTTP(p agentPrefs) {
 	ln, err := mcp.ListenLoopback(p.port())
 	if err != nil {
-		msg := "Could not start the MCP server on port " + strconv.Itoa(p.port()) + ": " + err.Error()
+		msg := i18n.T("agent_ctl.start_failed", "Could not start the MCP server on port {port}: {error}", "port", strconv.Itoa(p.port()), "error", err.Error())
 		if isAddrInUse(err) {
-			msg = "Port " + strconv.Itoa(p.port()) + " is already in use. Choose another port."
+			msg = i18n.T("agent_ctl.port_in_use", "Port {port} is already in use. Choose another port.", "port", strconv.Itoa(p.port()))
 		}
 		aa.mu.Lock()
 		aa.err, aa.running = msg, false
@@ -412,13 +422,13 @@ func (aa *agentApp) startStdio(opts *AgentStdioOptions) {
 	if scopes == nil {
 		scopes = agent.DefaultIsolatedScopes()
 	}
-	sess := ctl.NewSession("stdio", "stdio client", scopes)
+	sess := ctl.NewSession("stdio", "stdio client", scopes) // i18n:ignore: session label (audit log)
 	ctx, cancel := context.WithCancel(context.Background())
 	aa.mu.Lock()
 	aa.stdio = opts
 	aa.ctl = ctl
 	aa.stdioOn, aa.stdioCancel, aa.stdioSess = true, cancel, sess
-	aa.stdioLabel = "stdio client"
+	aa.stdioLabel = "stdio client" // i18n:ignore
 	aa.mu.Unlock()
 	aa.liveChanged()
 	go func() {
@@ -439,10 +449,17 @@ func (aa *agentApp) startStdio(opts *AgentStdioOptions) {
 func (aa *agentApp) stopStdio() {
 	aa.mu.Lock()
 	cancel, sess := aa.stdioCancel, aa.stdioSess
+	on, label := aa.stdioOn, aa.stdioLabel
 	if aa.stdioOn {
 		aa.stdioUser = true
 	}
 	aa.mu.Unlock()
+	if on {
+		aa.closePrompts(func(p *agentPrompt) bool { return p.transport == "stdio" })
+		if sess != nil && !aa.isDone() {
+			aa.sessionEvent(sess.ID, label, "", "stopped by the user") // i18n:ignore: audit log outcome
+		}
+	}
 	if sess != nil {
 		sess.Close()
 	}
@@ -490,14 +507,61 @@ func (aa *agentApp) stopAll() {
 		delete(aa.sessions, id)
 	}
 	aa.mu.Unlock()
+	// the prompts still open go too: an approval or a permission the
+	// user answers after Stop must not start or widen anything
+	aa.closePrompts(func(*agentPrompt) bool { return true })
 	if h != nil {
 		h.CloseAll()
 	}
 	for _, s := range ss {
+		aa.sessionEvent(s.ID, s.Label, "", "stopped by the user") // i18n:ignore: audit log outcome
 		s.Close()
 	}
 	aa.stopStdio()
 	aa.liveChanged()
+}
+
+// isDone reports whether the run ended (shutdown).
+func (aa *agentApp) isDone() bool {
+	aa.mu.Lock()
+	defer aa.mu.Unlock()
+	return aa.done
+}
+
+// closePrompts denies the open (shown or queued) prompts match selects.
+func (aa *agentApp) closePrompts(match func(*agentPrompt) bool) {
+	aa.mu.Lock()
+	var deny []*agentPrompt
+	for _, p := range aa.prompts {
+		if match(p) {
+			deny = append(deny, p)
+		}
+	}
+	aa.mu.Unlock()
+	for _, p := range deny {
+		aa.answer(p, agentAnswer{}) // ask removes it and shows the next one
+	}
+}
+
+// sessionEvent writes a session's lifecycle event (approved, denied,
+// stopped) to the audit log next to its tool calls, like the
+// controller's own entries (agent.AuditEntry; the stdio mode's log
+// too).
+func (aa *agentApp) sessionEvent(id, client, scopes, outcome string) {
+	if len(id) > 8 {
+		id = id[:8] // the controller's short session id
+	}
+	if id == "" {
+		id = "-"
+	}
+	e := agent.AuditEntry{Time: time.Now(), Session: id, Client: cleanAgentText(client, 60), Tool: "(session)", Args: scopes, Outcome: outcome}
+	aa.mu.Lock()
+	stdio := aa.stdio
+	aa.mu.Unlock()
+	if stdio != nil && stdio.OnAudit != nil {
+		stdio.OnAudit(e)
+	}
+	aa.recordAudit(e, false)
 }
 
 // disconnect ends one session (about:settings).
@@ -515,6 +579,8 @@ func (aa *agentApp) disconnect(id string) bool {
 	if s == nil {
 		return false
 	}
+	aa.closePrompts(func(p *agentPrompt) bool { return p.sess == id })
+	aa.sessionEvent(id, s.label, "", "disconnected by the user") // i18n:ignore: audit log outcome
 	if h != nil && s.transport == "http" {
 		h.Close(id)
 	}
@@ -530,11 +596,12 @@ func (aa *agentApp) disconnect(id string) bool {
 func (aa *agentApp) approve(ctx context.Context, ctl *agent.Controller, p agentPrefs, ci mcp.ClientInfo) (*mcp.Session, error) {
 	label := cleanAgentText(ci.Client.Name, 60)
 	if label == "" {
-		label = "unnamed agent"
+		label = "unnamed agent" // i18n:ignore: session label (audit log)
 	}
 	pr := newApprovePrompt(label, cleanAgentText(ci.Client.Version, 30), cleanAgentText(ci.RemoteAddr, 60), p.UploadDir)
 	ans := aa.ask(ctx, pr)
 	if !ans.allow {
+		aa.sessionEvent("", label, "", "connection not approved by the user") // i18n:ignore: audit log outcome
 		return nil, errors.New("not approved by the user")
 	}
 	aa.mu.Lock()
@@ -545,12 +612,13 @@ func (aa *agentApp) approve(ctx context.Context, ctl *agent.Controller, p agentP
 	}
 	s := ctl.NewSession("http", label, ans.scopes)
 	aa.addSession(s, label, "http")
+	aa.sessionEvent(s.ID, label, agent.SessionScopes(s).String(), "approved by the user") // i18n:ignore: audit log outcome
 	return s, nil
 }
 
 // elevate asks the user for an ungranted scope (ControllerConfig.Elevate).
 func (aa *agentApp) elevate(ctx context.Context, s *mcp.Session, scope agent.Scope, why string) bool {
-	label := "An AI agent"
+	label := i18n.T("agent_ctl.an_agent", "An AI agent")
 	transport := "stdio"
 	if s != nil {
 		if l := cleanAgentText(s.Label, 60); l != "" {
@@ -566,6 +634,9 @@ func (aa *agentApp) elevate(ctx context.Context, s *mcp.Session, scope agent.Sco
 	aa.mu.Unlock()
 	pr := newElevatePrompt(label, scope, cleanAgentText(why, 200), dir)
 	pr.transport = transport
+	if s != nil {
+		pr.sess = s.ID
+	}
 	return aa.ask(ctx, pr).allow
 }
 
@@ -586,13 +657,17 @@ func (aa *agentApp) addSession(s *mcp.Session, label, transport string) {
 }
 
 // onAudit records an audit entry (ControllerConfig.OnAudit).
-func (aa *agentApp) onAudit(e agent.AuditEntry) {
+func (aa *agentApp) onAudit(e agent.AuditEntry) { aa.recordAudit(e, true) }
+
+// recordAudit keeps e for about:settings; action: a tool call (counted
+// by the agent bar), not a session event.
+func (aa *agentApp) recordAudit(e agent.AuditEntry, action bool) {
 	aa.mu.Lock()
 	if len(aa.audits) >= agentAuditKeep {
 		aa.audits = append(aa.audits[:0], aa.audits[len(aa.audits)-agentAuditKeep/2:]...)
 	}
 	aa.audits = append(aa.audits, e)
-	if aa.live {
+	if aa.live && action {
 		aa.actions++
 	}
 	if aa.stdioOn && e.Client != "" {
@@ -633,16 +708,16 @@ func (aa *agentApp) status() agentStatus {
 	st := agentStatus{err: aa.err, stdio: aa.stdio != nil, stdioOn: aa.stdioOn}
 	switch {
 	case aa.stdio != nil:
-		st.text = "Controlled over stdio."
+		st.text = i18n.T("agent_ctl.status_stdio", "Controlled over stdio.")
 		if !aa.stdioOn {
-			st.text = "The stdio agent session ended."
+			st.text = i18n.T("agent_ctl.status_stdio_ended", "The stdio agent session ended.")
 		}
 	case aa.running:
-		st.text = "Listening on " + aa.addr + "."
+		st.text = i18n.T("agent_ctl.status_listening", "Listening on {addr}.", "addr", aa.addr)
 	case aa.prefs.Enabled && aa.err != "":
-		st.text = "Not running."
+		st.text = i18n.T("agent_ctl.status_not_running", "Not running.")
 	default:
-		st.text = "Off."
+		st.text = i18n.T("agent_ctl.status_off", "Off.")
 	}
 	for id, s := range aa.sessions {
 		st.sessions = append(st.sessions, agentSessionInfo{id: id, label: s.label, transport: s.transport,
@@ -691,7 +766,9 @@ func (aa *agentApp) attachLocked(at *agentTab) {
 			at.rec.SetDriven(true)
 		}
 	case !aa.live && at.att != nil:
-		at.rec.Detach()
+		if !inspectKeeps(at.rec) { // the console (inspect.go) keeps observing
+			at.rec.Detach()
+		}
 		at.rec.SetDriven(false)
 		at.att = nil
 	}
@@ -725,7 +802,7 @@ func (aa *agentApp) view(b *Browser) (agentView, *agentPrompt) {
 		case 1:
 			v.label = labels[0]
 		default:
-			v.label = labels[0] + " and " + strconv.Itoa(len(labels)-1) + " more"
+			v.label = i18n.T("agent_ctl.label_more", "{agent} and {n, plural, one {# more} other {# more}}", "agent", labels[0], "n", len(labels)-1)
 		}
 	}
 	var p *agentPrompt
@@ -763,7 +840,7 @@ func (aa *agentApp) tabForLocked(t *tab) *agentTab {
 		return at
 	}
 	aa.nextTab++
-	at := &agentTab{id: "t" + strconv.Itoa(aa.nextTab), rec: agent.NewRecorder()}
+	at := &agentTab{id: "t" + strconv.Itoa(aa.nextTab), rec: tabRecorder(t)} // shared with the console (inspect.go)
 	aa.tabs[t] = at
 	return at
 }

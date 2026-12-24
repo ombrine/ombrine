@@ -39,6 +39,9 @@ func sec3PrintStart(t *testing.T, pages map[string]string, printer bool, delay t
 		w.Write([]byte(c))
 	}))
 	t.Cleanup(srv.Close)
+	oldAsk := printAskWhere
+	printAskWhere = false
+	t.Cleanup(func() { printAskWhere = oldAsk })
 	oldPrinters, oldDelay := Printers, printActivationDelay
 	printActivationDelay = delay
 	Printers = nil
@@ -141,7 +144,7 @@ func TestSec3PrintAfterNavigation(t *testing.T) {
 <script>addEventListener('beforeprint', () => setTimeout(() => { location.href = '/other' }, 400));</script>`,
 		"/other": `<!doctype html><title>Different document</title><h1>not what was previewed</h1>`}, false, 0)
 	defer z.quit()
-	z.key("p", "p", platform.ModCtrl)
+	z.key("p", "p", accelMod())
 	z.waitRendered()
 	printWaitFor(t, "page navigated itself", func() bool {
 		return strings.HasPrefix(z.win.(interface{ Title() string }).Title(), "Different")
@@ -167,7 +170,7 @@ addEventListener('beforeprint', () => setTimeout(() => {
 }, 600));
 </script>`}, false, 0)
 	defer z.quit()
-	z.key("p", "p", platform.ModCtrl)
+	z.key("p", "p", accelMod())
 	z.waitRendered()
 	printWaitFor(t, "swap", func() bool { return strings.HasPrefix(z.win.(interface{ Title() string }).Title(), "SWAPPED") })
 	z.keyDown("Enter")

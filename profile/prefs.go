@@ -71,10 +71,11 @@ const (
 	ThemeDark   = "dark"
 )
 
-// ThirdPartyCookies values.
+// ThirdPartyCookies values (privacy.go: netload cookie partitioning).
 const (
-	CookiesAllow = "allow"
-	CookiesBlock = "block"
+	CookiesAllow     = "allow"
+	CookiesPartition = "partition" // the default: a separate jar per top-level site
+	CookiesBlock     = "block"
 )
 
 // StartupMode values.
@@ -105,17 +106,31 @@ type Prefs struct {
 	// JavaScript is the global default for sites without an override.
 	// JavaScriptSet records that the user chose it (about:settings); until
 	// then JavaScript is the store's default for an unset choice
-	// (PrefStore.SetJavaScriptDefault: the GUI blocks scripts by default,
-	// in-memory stores for agents and tools allow them), so a deliberate
+	// (PrefStore.SetJavaScriptDefault: allowed, for the GUI as for agents
+	// and tools since the owner's decision of 2026-12-23), so a deliberate
 	// choice is never overwritten when that default changes. Update marks
 	// the choice as set whenever JavaScript changes.
-	JavaScript        bool     `json:"javaScript"`
-	JavaScriptSet     bool     `json:"javaScriptSet"`
-	Images            bool     `json:"images"`
-	ThirdPartyCookies string   `json:"thirdPartyCookies"` // CookiesAllow, CookiesBlock
-	GPC               bool     `json:"gpc"`               // Sec-GPC header, navigator.globalPrivacyControl
-	ContentBlocking   bool     `json:"contentBlocking"`
-	BlockLists        []string `json:"blockLists"` // enabled filter list IDs
+	JavaScript    bool `json:"javaScript"`
+	JavaScriptSet bool `json:"javaScriptSet"`
+
+	// JavaScriptFirstParty, while JavaScript is false, lets the page's
+	// own site's scripts run (the "first-party only" tier, jstier.go:
+	// Prefs.JSTier / SetJSTier). Changing it marks the choice as set.
+	JavaScriptFirstParty bool `json:"javaScriptFirstParty,omitempty"`
+
+	Images            bool   `json:"images"`
+	ThirdPartyCookies string `json:"thirdPartyCookies"` // CookiesAllow, CookiesPartition, CookiesBlock
+	GPC               bool   `json:"gpc"`               // Sec-GPC header, navigator.globalPrivacyControl
+	// HTTPSOnly upgrades http navigations to https and shows an
+	// interstitial when that fails (engine/httpsonly.go); ClearOnExit
+	// deletes cookies and site data when the profile closes (privacy.go).
+	// PrivacyDefaults is the version of the privacy defaults the file
+	// was migrated to (privacy.go).
+	HTTPSOnly       bool     `json:"httpsOnly"`
+	ClearOnExit     bool     `json:"clearOnExit"`
+	PrivacyDefaults int      `json:"privacyDefaults"`
+	ContentBlocking bool     `json:"contentBlocking"`
+	BlockLists      []string `json:"blockLists"` // enabled filter list IDs
 
 	// Search and startup
 	SearchEngine    string `json:"searchEngine"`    // SearchEngines[i].ID or "custom"
@@ -138,6 +153,13 @@ type Prefs struct {
 	// passwords; suggest saved addresses in forms.
 	OfferSavePasswords bool `json:"offerSavePasswords"`
 	AutofillAddresses  bool `json:"autofillAddresses"`
+
+	// AlwaysPrivate ("Always open private windows", ui/alwaysprivate.go,
+	// off by default, like Firefox's "Always use private browsing
+	// mode"): the GUI starts in a private window and Ctrl+N opens private
+	// windows; text mode runs as with -private. Read from the regular
+	// profile at each start and new window.
+	AlwaysPrivate bool `json:"alwaysPrivate,omitempty"`
 }
 
 // MemorySaverMinutes bounds.
@@ -153,7 +175,9 @@ func DefaultPrefs() Prefs {
 		DefaultZoom:        1,
 		JavaScript:         true,
 		Images:             true,
-		ThirdPartyCookies:  CookiesAllow,
+		ThirdPartyCookies:  CookiesPartition,
+		GPC:                true,
+		PrivacyDefaults:    privacyDefaultsVersion,
 		ContentBlocking:    true,
 		SearchEngine:       "internal",
 		OfferSavePasswords: true,
@@ -180,6 +204,8 @@ func (t Toggle) Resolve(global bool) bool {
 		return true
 	case ToggleBlock:
 		return false
+	case ToggleFirstParty: // JavaScript only (jstier.go): some scripts run
+		return true
 	}
 	return global
 }
@@ -198,13 +224,23 @@ type SiteSettings struct {
 	Popups          Toggle  `json:"popups,omitempty"`
 	ContentBlocking Toggle  `json:"contentBlocking,omitempty"`
 	Zoom            float64 `json:"zoom,omitempty"` // 0 = default zoom
+	// ThirdPartyCookies is the exception for third-party cookies while
+	// the site is the top-level site (allow: unpartitioned, for single
+	// sign-on; block: none); InsecureHTTP allow: the site loads over
+	// plain http in HTTPS-Only mode (privacy.go).
+	ThirdPartyCookies Toggle `json:"thirdPartyCookies,omitempty"`
+	InsecureHTTP      Toggle `json:"insecureHTTP,omitempty"`
 }
 
 // IsZero reports whether s overrides nothing.
 func (s SiteSettings) IsZero() bool { return s == SiteSettings{} }
 
 func (s SiteSettings) normalized() SiteSettings {
-	s.JavaScript, s.Images, s.Popups, s.ContentBlocking = s.JavaScript.valid(), s.Images.valid(), s.Popups.valid(), s.ContentBlocking.valid()
+	s.JavaScript, s.Images, s.Popups, s.ContentBlocking = s.JavaScript.validJS(), s.Images.valid(), s.Popups.valid(), s.ContentBlocking.valid()
+	s.ThirdPartyCookies, s.InsecureHTTP = s.ThirdPartyCookies.valid(), s.InsecureHTTP.valid()
+	if s.InsecureHTTP == ToggleBlock {
+		s.InsecureHTTP = ToggleDefault
+	}
 	if s.Zoom != 0 {
 		s.Zoom = clampZoom(s.Zoom)
 	}
@@ -220,7 +256,8 @@ type SiteEntry struct {
 // Effective is the resolved setting set for one document URL.
 type Effective struct {
 	Site            string // SiteKey of the URL ("" for non-http(s) URLs)
-	JavaScript      bool
+	JavaScript      bool   // some scripts run: JSTier is not JSBlocked
+	JSTier          JSTier // the JavaScript trust tier (jstier.go)
 	Images          bool
 	ContentBlocking bool
 	Popups          bool    // true: popups allowed without a user gesture
@@ -252,12 +289,16 @@ type PrefStore struct {
 	subMu  sync.Mutex
 	subs   map[int]func(PrefsChange)
 	nextID int
+
+	xgen   uint64              // bumped (under mu) whenever raw changes; privacy.go
+	saOnce sync.Once           // privacy.go
+	sa     *storageAccessStore // privacy.go: Storage Access grants
 }
 
 // NewMemoryPrefs returns an in-memory store starting from p (sanitized).
 // While p.JavaScriptSet is false, p.JavaScript is also the store's
 // default for the unset choice (a private window's copy of the GUI's
-// settings keeps blocking scripts by default).
+// settings keeps its default).
 func NewMemoryPrefs(p Prefs) *PrefStore {
 	s := &PrefStore{p: p, sites: map[string]SiteSettings{}, raw: map[string]json.RawMessage{}}
 	s.p.sanitize()
@@ -269,10 +310,10 @@ func NewMemoryPrefs(p Prefs) *PrefStore {
 }
 
 // SetJavaScriptDefault sets the global JavaScript setting used while the
-// user has not chosen one (Prefs.JavaScriptSet false): the GUI passes
-// false (scripts off until allowed per site), agents, tools and tests
-// keep the default true. A choice the user made is not changed. Not
-// saved: each run states its own default.
+// user has not chosen one (Prefs.JavaScriptSet false). Every caller now
+// keeps the default true (the GUI blocked scripts by default until
+// 2026-12-23); tests use false for the blocked case. A choice the user
+// made is not changed. Not saved: each run states its own default.
 func (s *PrefStore) SetJavaScriptDefault(on bool) {
 	s.mu.Lock()
 	s.jsDef = on
@@ -311,17 +352,21 @@ func openPrefs(path string) *PrefStore {
 	s.path = path
 	data, err := readFileLimited(path, maxPrefsFile)
 	if err != nil {
-		if b, rerr := readFileLimited(path, maxPrefsFile*16); rerr == nil && b != nil {
-			_ = writeFileAtomic(path+".bad", b)
+		if b, rerr := readFileLimited(path, maxPrefsFile*16); rerr == nil && b != nil && writeFileAtomic(path+".bad", b) == nil {
+			return s // too large: kept as .bad, then replaced
 		}
+		// unreadable (or not kept): never saved over in this run
+		Logf("%s could not be read (%v): settings changes will not be saved in this run", path, err)
+		s.path = ""
 		return s
 	}
 	if data == nil {
 		return s
 	}
 	s.p, s.sites, s.raw, err = decodePrefs(data)
-	if err != nil {
-		_ = writeFileAtomic(path+".bad", data) // keep the user's file for inspection
+	if err != nil && writeFileAtomic(path+".bad", data) != nil { // keep the user's file for inspection
+		Logf("%s could not be loaded nor kept as .bad: settings changes will not be saved in this run", path)
+		s.path = ""
 	}
 	return s
 }
@@ -382,6 +427,9 @@ func decodePrefs(data []byte) (Prefs, map[string]SiteSettings, map[string]json.R
 				}
 			}
 		default:
+			if obsoleteExtraSections[k] {
+				continue // prefs_obsolete.go: dropped, gone on the next save
+			}
 			if len(v) <= maxExtraBytes && len(raw) < maxExtraSections {
 				raw[k] = v
 			}
@@ -395,6 +443,7 @@ func decodePrefs(data []byte) (Prefs, map[string]SiteSettings, map[string]json.R
 	if !p.JavaScriptSet {
 		p.JavaScript = def.JavaScript // the store's default applies (SetJavaScriptDefault)
 	}
+	migratePrivacyDefaults(&p, m) // privacy.go
 	p.sanitize()
 	return p, sites, raw, nil
 }
@@ -430,7 +479,7 @@ func (p *Prefs) sanitize() {
 	}
 	p.DefaultZoom = clampZoom(p.DefaultZoom)
 	switch p.ThirdPartyCookies {
-	case CookiesAllow, CookiesBlock:
+	case CookiesAllow, CookiesPartition, CookiesBlock:
 	default:
 		p.ThirdPartyCookies = def.ThirdPartyCookies
 	}
@@ -500,7 +549,7 @@ func (s *PrefStore) Update(fn func(*Prefs)) error {
 	np := s.p.clone()
 	fn(&np)
 	np.sanitize()
-	if np.JavaScript != old.JavaScript && np.JavaScriptSet == old.JavaScriptSet {
+	if (np.JavaScript != old.JavaScript || np.JavaScriptFirstParty != old.JavaScriptFirstParty) && np.JavaScriptSet == old.JavaScriptSet {
 		np.JavaScriptSet = true // a deliberate change of the global setting
 	}
 	if !np.JavaScriptSet {
@@ -649,10 +698,14 @@ func mergeSiteSettings(a, b SiteSettings) SiteSettings {
 		}
 		return y
 	}
-	a.JavaScript = pick(a.JavaScript, b.JavaScript, ToggleBlock)
+	if jsRank(b.JavaScript) > jsRank(a.JavaScript) { // block, then first-party only, then allow (jstier.go)
+		a.JavaScript = b.JavaScript
+	}
 	a.Images = pick(a.Images, b.Images, ToggleBlock)
 	a.Popups = pick(a.Popups, b.Popups, ToggleBlock)
 	a.ContentBlocking = pick(a.ContentBlocking, b.ContentBlocking, ToggleAllow)
+	a.ThirdPartyCookies = pick(a.ThirdPartyCookies, b.ThirdPartyCookies, ToggleBlock)
+	a.InsecureHTTP = pick(a.InsecureHTTP, b.InsecureHTTP, ToggleDefault)
 	if a.Zoom == 0 {
 		a.Zoom = b.Zoom
 	}
@@ -741,8 +794,10 @@ func (s *PrefStore) For(u *url.URL) Effective {
 	p := s.p
 	ss := s.sites[key]
 	s.mu.Unlock()
+	tier := ss.JavaScript.JSTier(p.JSTier())
 	e := Effective{Site: key,
-		JavaScript:      ss.JavaScript.Resolve(p.JavaScript),
+		JavaScript:      tier != JSBlocked,
+		JSTier:          tier,
 		Images:          ss.Images.Resolve(p.Images),
 		ContentBlocking: ss.ContentBlocking.Resolve(p.ContentBlocking),
 		Popups:          ss.Popups.Resolve(false),
@@ -766,28 +821,45 @@ func (s *PrefStore) Extra(key string) json.RawMessage {
 // KiB; nil removes it). Keys of Prefs fields, "version" and "sites" are
 // reserved.
 func (s *PrefStore) SetExtra(key string, v json.RawMessage) error {
+	_, err := s.setExtra(key, v)
+	return err
+}
+
+// setExtra is SetExtra returning the generation of the extras after the
+// change (privacy.go).
+func (s *PrefStore) setExtra(key string, v json.RawMessage) (uint64, error) {
 	if _, ok := prefKeys[key]; ok || key == "version" || key == "sites" || key == "" || len(key) > 128 {
-		return errors.New("profile: reserved prefs key")
+		return 0, errors.New("profile: reserved prefs key")
 	}
 	if len(v) > maxExtraBytes || (v != nil && !json.Valid(v)) {
-		return errors.New("profile: invalid prefs section")
+		return 0, errors.New("profile: invalid prefs section")
 	}
 	s.mu.Lock()
 	if _, had := s.raw[key]; v != nil && !had && len(s.raw) >= maxExtraSections {
 		s.mu.Unlock()
-		return errors.New("profile: too many prefs sections")
+		return 0, errors.New("profile: too many prefs sections")
 	}
 	if v == nil {
 		delete(s.raw, key)
 	} else {
 		s.raw[key] = append(json.RawMessage(nil), v...)
 	}
+	s.xgen++
+	gen := s.xgen
 	p := s.p.clone()
 	snap := s.snapshotLocked()
 	s.mu.Unlock()
 	err := s.save(snap)
 	s.notify(PrefsChange{Old: p, New: p.clone(), Extra: key})
-	return err
+	return gen, err
+}
+
+// extraGen returns a copy of the extra section key and the generation
+// of the extras (privacy.go).
+func (s *PrefStore) extraGen(key string) (json.RawMessage, uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append(json.RawMessage(nil), s.raw[key]...), s.xgen
 }
 
 // Subscribe registers fn to be called after every change. The returned

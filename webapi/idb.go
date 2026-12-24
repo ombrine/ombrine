@@ -24,6 +24,7 @@ import (
 
 	"browser/dom"
 	"browser/js"
+	"browser/profile/cachestore"
 	"browser/profile/idb"
 )
 
@@ -50,19 +51,32 @@ type StorageBucketHost interface {
 }
 
 // memBucket is the fallback in-memory bucket.
-type memBucket struct{ f *idb.Factory }
+type memBucket struct {
+	f  *idb.Factory
+	cs *cachestore.Storage
+}
 
 // memBucketQuota is the quota of a fallback bucket.
 const memBucketQuota = 256 << 20
 
 func newMemBucket() *memBucket {
-	return &memBucket{f: idb.NewFactory(idb.Options{Quota: func() int64 { return memBucketQuota }})}
+	m := &memBucket{}
+	m.f = idb.NewFactory(idb.Options{Quota: func() int64 {
+		cu, _ := m.cs.LoadedUsage()
+		return max(memBucketQuota-cu, 1)
+	}})
+	m.cs = cachestore.New(cachestore.Options{Quota: func() int64 { return max(memBucketQuota-m.f.Usage(), 1) }})
+	return m
 }
 
-func (m *memBucket) IndexedDB() *idb.Factory        { return m.f }
-func (m *memBucket) Estimate() (usage, quota int64) { return m.f.Usage(), memBucketQuota }
-func (m *memBucket) Persisted() bool                { return false }
-func (m *memBucket) Persist() bool                  { return false }
+func (m *memBucket) IndexedDB() *idb.Factory           { return m.f }
+func (m *memBucket) CacheStorage() *cachestore.Storage { return m.cs }
+func (m *memBucket) CacheUsage() int64                 { return m.cs.Usage() }
+func (m *memBucket) Estimate() (usage, quota int64) {
+	return m.f.Usage() + m.cs.Usage(), memBucketQuota
+}
+func (m *memBucket) Persisted() bool { return false }
+func (m *memBucket) Persist() bool   { return false }
 
 // idbState is a window's IndexedDB state (event-loop goroutine), except
 // agent, which is goroutine-safe.
@@ -1453,11 +1467,18 @@ func (w *Window) installStorageManager(navClass *Class) {
 			b := bucket(c, "estimate")
 			p, resolve, _ := w.NewPromise()
 			usage, quota := b.Estimate()
+			var caches int64
+			if cb, ok := b.(interface{ CacheUsage() int64 }); ok {
+				caches = min(max(cb.CacheUsage(), 0), usage)
+			}
 			s.task(func() {
 				o := w.PlainObject("quota", float64(quota), "usage", float64(usage))
-				details := w.PlainObject("indexedDB", float64(usage))
-				if usage == 0 {
-					details = w.PlainObject()
+				details := w.PlainObject()
+				if idbUsage := usage - caches; idbUsage > 0 {
+					details.DefineDataProperty("indexedDB", js.Number(float64(idbUsage)), true, true, true)
+				}
+				if caches > 0 {
+					details.DefineDataProperty("caches", js.Number(float64(caches)), true, true, true)
 				}
 				o.DefineDataProperty("usageDetails", details.Value(), true, true, true)
 				resolve(o.Value())

@@ -1,0 +1,13 @@
+{
+  "title": "An about:blank iframe inherits its creator's CSP: images it gets are blocked and eval in its realm throws",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true&&R.img2!==undefined",
+  "probes": [
+    {
+      "js": "[R.img,R.img2]"
+    },
+    {
+      "js": "V.length"
+    }
+  ]
+}

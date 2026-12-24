@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -70,7 +71,8 @@ func terminalSafe(s string, ascii bool) string {
 			b.WriteRune(r)
 		case r < 0x20 || r == 0x7f:
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case r >= 0x80 && r <= 0x9f, isBidiControl(r), ascii && r >= 0x80:
+		case r >= 0x80 && r <= 0x9f, isBidiControl(r), ascii && r >= 0x80,
+			r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r): // line separators, zero-width and tag characters (as vt.SafeRune)
 			fmt.Fprintf(&b, `\u{%04x}`, r)
 		default:
 			b.WriteRune(r)

@@ -11,15 +11,19 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"browser/contentblock"
 	"browser/engine"
 	"browser/gfx"
 	"browser/gfx/text"
+	"browser/internal/brand"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
@@ -31,7 +35,7 @@ type Config struct {
 	DPR           float64 // initial page zoom; <= 0: the display scale factor (platform.Scaler), else 1
 	Scripting     bool
 	SearchURL     string // "internal" (about:search), "ddg", or a search URL prefix; "" = the profile's search engine setting
-	// Resolver checks ambiguous address-bar input (default net.DefaultResolver).
+	// Resolver checks ambiguous address-bar input (default: the profile's secure DNS policy, netload.HostLookup).
 	Resolver   HostResolver
 	Home       string // initial URL ("" = about:blank)
 	Quiet      bool   // do not print console messages
@@ -58,9 +62,36 @@ type Config struct {
 	// drives the browser over In/Out (agent_ctl.go).
 	AgentStdio *AgentStdioOptions
 
+	// FirstRun lets the window open the welcome page on a profile's
+	// first run (firstrun.go). Only a person's window sets it.
+	FirstRun bool
+
+	// RestoreGeometry opens the first window with the saved placement
+	// (size, position, maximized) of the session's first window when the
+	// session is restored, else of the window that last wrote the
+	// session (the caller sets it when no size was asked for;
+	// winstate.go).
+	RestoreGeometry bool
+
+	// Dev drives and observes the run from a developer tool (cmd/soak;
+	// devhooks.go). The browser never sets it.
+	Dev *DevHooks
+
+	// ProfileInUse: the profile in this directory is held by another
+	// instance and the run uses a temporary private profile instead
+	// (cmd/browser). The first window says so (profilelocked.go) and
+	// offers RetryProfile, which tries to take the profile (called off
+	// the UI goroutine) and reports whether it did: Run then closes the
+	// windows and returns ErrReopenProfile, and the caller runs again
+	// on it.
+	ProfileInUse string
+	RetryProfile func() bool
+
 	// windows after the first one of a run (windows.go)
 	app   *app // shared state of the run
 	adopt *tab // tab moved into the new window ("Move tab to new window", drag out)
+	// restore: a window of a saved session (sessionrestore.go)
+	restore *windowRestore
 }
 
 // Chrome geometry in UI px.
@@ -79,7 +110,8 @@ const (
 type tab struct {
 	page      *engine.Page
 	mu        sync.Mutex
-	img       *image.RGBA // last frame (device px of page area)
+	snap      *image.RGBA // small snapshot of the page made when hidden (tab switcher; framemem.go)
+	shownAt   time.Time   // when switchTab showed the tab (framemem.go holdPage)
 	title     string
 	url       string
 	loading   bool
@@ -99,11 +131,15 @@ type tab struct {
 	engFwd    bool
 	optSeq    uint64        // engSeq when the UI last showed a URL ahead of the engine (setAddrOptimistic)
 	dialog    *dialogState  // JavaScript dialog waiting for an answer (dialog.go)
+	unload    *tabUnload    // close waiting for the page's beforeunload (beforeunload.go)
 	print     *printPreview // print preview (print.go)
 	zoomSite  string        // site whose zoom the tab uses (settings.go)
 	zoomSet   bool
 	x         tabExt // pinned, group, audio, memory saver, owning window (tabs_state.go)
 	js        tabJS  // temporary per-site JavaScript choices (jsbutton.go)
+	ctr       tabCtr // container (containers.go)
+	xl        *xlTab // in-page translation (translate.go)
+	sec       tabSec // the engine's security state of the shown URL (siteinfo.go)
 }
 
 // Browser is the running GUI.
@@ -115,13 +151,17 @@ type Browser struct {
 	scale float64 // UI scale: device px per chrome px (platform.Scaler)
 	ch    int     // chrome height in device px (0 while fullscreen)
 
-	fullscreen bool // the window is fullscreen (chrome hidden)
+	screen atomic.Pointer[platform.ScreenInfo] // monitor geometry for the pages (screen.go)
+
+	fullscreen bool      // the window is fullscreen (chrome hidden)
+	xdrag      extDragUI // drag from another application (filedialogs.go)
 	primary    platform.PrimarySelection
 	textInput  platform.TextInput
 	preedit    string // IME preedit shown in the address bar
 	caretRect  image.Rectangle
 	caretOK    bool
-	lastPrim   string // last text written to PRIMARY
+	pageTI     pageTextInput // the focused page editable, for soft keyboards (textinput_page.go)
+	lastPrim   string        // last text written to PRIMARY
 	loader     *netload.Loader
 	fonts      *text.FontDB
 	face       text.Face
@@ -154,6 +194,7 @@ type Browser struct {
 	pressBtn       string
 	cursor         platform.Cursor
 	lastTitle      string
+	i18nGen        uint64 // i18n.Generation the chrome was painted for (i18nTick)
 	navSeq         uint64 // bumped to drop a pending ambiguous-input DNS check
 
 	// fullscreen notice ("Press Esc to exit full screen")
@@ -163,6 +204,8 @@ type Browser struct {
 
 	zoomAcc float64 // Ctrl+wheel delta (chrome px) not yet turned into a zoom step (wheelzoom.go)
 
+	tch touchUI // touch screens: gestures, touch sequences (touch.go)
+
 	theme themeState // light/dark/private chrome theme (theme.go)
 
 	printUI printUI // print preview notice and window.print() throttling (print.go)
@@ -171,6 +214,8 @@ type Browser struct {
 
 	pop popupState // open menu or site information popup (menu.go, siteinfo.go)
 	acc chromeAcc  // chrome keyboard focus and accessibility tree (focus.go, a11y.go)
+
+	siteWarn siteWarnCache // the site icon's warning state (siteinfo_threat.go)
 
 	set settingsState // prefs subscription, session restore (settings.go)
 
@@ -183,6 +228,8 @@ type Browser struct {
 
 	dl downloadsUI // downloads button, bubble and save dialog (downloads.go)
 
+	ntf notifUI // web notification toasts (notifications.go)
+
 	spell spellUIState // spell checker and page context menu (spellcheck.go)
 
 	pw pwUI // password manager: key icon, save bubble (passwords.go)
@@ -191,9 +238,24 @@ type Browser struct {
 
 	as assistWin // AI assistant side panel (assistant_panel.go)
 
-	perm permUI // permission prompt, screen picker, capture indicators (permission.go)
+	perm permUI      // permission prompt, screen picker, capture indicators (permission.go)
+	sbar *sessionBar // session infobar (sessionbar.go)
 
 	jsui jsUIState // JavaScript buttons' tooltip and first-run hint (jsbutton.go)
+
+	ctrNext string // container of the next tab newTabWith makes (containers.go withContainer)
+
+	tb toolbarState // toolbar customisation and tooltips (toolbar_layout.go, toolbar_custom.go)
+
+	jsbar  jsBarState  // "This page needs JavaScript" bar (jsinfobar.go)
+	gpubar gpuBarState // slow-3D "Use the GPU?" bar (gpuinfobar.go)
+	xl     xlWin       // in-page translation bar and popup (translate_bar.go)
+
+	vt vtabsWin // vertical tabs sidebar (vtabs.go)
+
+	winHidden bool // the window is minimized or fully hidden (winstate.go)
+
+	ph phoneUI // phone layout, tab switcher (phone_layout.go, tabswitcher.go)
 }
 
 // Run opens the window and runs the browser until it is closed.
@@ -208,10 +270,14 @@ func run(cfg Config, started func(*Browser)) error {
 	if cfg.Height <= 0 {
 		cfg.Height = 800
 	}
+	var at platform.OpenOptions
+	if cfg.Window == nil && cfg.app == nil && cfg.RestoreGeometry {
+		cfg.Width, cfg.Height, at = startupPlacement(cfg.Profile, cfg.Width, cfg.Height) // winstate.go: size, position, maximized
+	}
 	win := cfg.Window
 	if win == nil {
 		var err error
-		win, err = platform.Open("Browser", cfg.Width, cfg.Height+int(chromeH))
+		win, err = platform.OpenWith(brand.Name, cfg.Width, cfg.Height+int(chromeH), at)
 		if err != nil {
 			return err
 		}
@@ -231,7 +297,9 @@ func run(cfg Config, started func(*Browser)) error {
 		wake:   make(chan struct{}, 1),
 	}
 	b.app = newApp(b, cfg)           // windows.go
+	b.devStart()                     // devhooks.go
 	defer b.setupContentBlocking()() // shield.go: before any page uses the loader
+	b.startAlwaysPrivate()           // alwaysprivate.go: "Always open private windows"
 	if s, ok := win.(platform.Scaler); ok {
 		if f := s.ScaleFactor(); f > 0 && f <= 8 {
 			b.scale = f
@@ -241,6 +309,7 @@ func run(cfg Config, started func(*Browser)) error {
 		b.cfg.DPR = b.scale // default page zoom: the display scale (100%)
 	}
 	b.updateChromeHeight()
+	b.refreshScreen() // screen.go
 	if c, ok := win.(platform.Clipboard); ok {
 		b.clip = c
 	}
@@ -251,11 +320,13 @@ func run(cfg Config, started func(*Browser)) error {
 		b.textInput = ti
 		ti.SetPreeditInline(true) // the ui and engine draw the preedit
 	}
+	b.initTouch() // touch.go: raw touch events on touch screens
 	b.face = b.fonts.Match([]string{"sans-serif"}, 400, text.StyleNormal, 100)
 	b.w, b.h = win.Size()
 	b.initAccessibility() // a11y.go
 	b.initA11yPrefs()     // a11yprefs.go
 	b.initTheme()         // theme.go: before the first page (prefers-color-scheme)
+	b.initToolbar()       // toolbar_custom.go: hidden toolbar buttons
 	if started != nil {
 		started(b)
 	}
@@ -264,17 +335,23 @@ func run(cfg Config, started func(*Browser)) error {
 	b.initDownloads()        // downloads.go
 	b.initAgent()            // agent_ctl.go: AI agent control (MCP)
 	if !b.openWindowTabs() { // windows.go: a window opened by Ctrl+N or a dragged-out tab
-		b.openStartupTabs() // settings.go: home page, restored session or cfg.Home
+		b.openStartupTabs()  // settings.go: home page, restored session or cfg.Home
+		b.openFirstRun()     // firstrun.go: about:welcome once per profile
+		b.showProfileInUse() // profilelocked.go: the profile is held by another instance
 	}
 	b.loop()
+	// inspect.go: the console state of the window's tabs
+	b.inspectWindowClosed()
 	b.closeAgent()  // agent_ctl.go
 	b.closeAssist() // assistant_run.go
 	b.stopAccessibility()
 	b.stopA11yPrefs()
 	b.stopTheme()
+	b.stopToolbar()   // toolbar_custom.go
 	b.stopSpell()     // spellcheck.go
 	b.closeSettings() // writes the session
 	b.closeDownloads()
+	b.stopBrowse() // browse.go
 	for _, t := range b.tabs {
 		b.closePage(t.page)
 	}
@@ -282,6 +359,15 @@ func run(cfg Config, started func(*Browser)) error {
 	err := win.Close()
 	b.windowDone() // windows.go: the first window waits for the others
 	b.agentRunDone()
+	if b.cfg.app == nil { // the run ends (windows.go)
+		releaseProfileRegs(b.app, b.prof)
+		if b.app != nil && b.app.prof != b.prof {
+			releaseProfileRegs(b.app, b.app.prof)
+		}
+		if err == nil && reopenRequested(b.app) {
+			err = ErrReopenProfile // profilelocked.go
+		}
+	}
 	return err
 }
 
@@ -318,6 +404,7 @@ func (b *Browser) waitPagesClosed(d time.Duration) bool {
 
 // updateChromeHeight recomputes the chrome height in device px.
 func (b *Browser) updateChromeHeight() {
+	b.phoneSync() // phone_layout.go: phone or desktop layout
 	if b.fullscreen {
 		b.ch = 0
 		return
@@ -379,7 +466,7 @@ func (b *Browser) pageSize() (int, int) {
 	if h < 1 {
 		h = 1
 	}
-	return max(b.w-b.assistDevW(), 1), h // assistant_panel.go: the side panel
+	return max(b.w-b.assistPageDevW()-b.vtabsDevW(), 1), h // phone_chrome.go, vtabs.go: the side panels
 }
 
 func (b *Browser) newTab(u string) *tab { return b.newTabWith(u, engine.Sandbox{}) }
@@ -391,9 +478,10 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 	if len(b.tabs) >= maxTabs {
 		return nil
 	}
-	t := &tab{zoom: b.defaultZoom(), title: "New Tab"}
+	t := &tab{zoom: b.defaultZoom(), title: "New Tab"} // i18n:ignore: stored placeholder, translated when shown (tabTitle)
 	t.x.host.Store(b)
 	t.x.sandbox = sb
+	t.ctr.id = b.ctrNext // containers.go
 	t.page = b.newEnginePage(t)
 	b.tabs = append(b.tabs, t)
 	b.switchTab(len(b.tabs) - 1)
@@ -411,27 +499,19 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 	gen := t.x.pageGen.Add(1)
 	sw := &sessWatch{t: t, gen: gen} // tabsession.go: the tab's back/forward list for the session
 	cfg := engine.Config{
-		Width: pw, Height: ph, DPR: t.zoom,
-		Loader: b.loader, Profile: b.prof, Fonts: b.fonts, ScriptingEnabled: b.cfg.Scripting, Clipboard: b.pageClipboard(t),
-		Primary: b.pagePrimary(t), ForcedDark: b.cfg.ForcedDark, Sandbox: t.x.sandbox, MediaPrefs: b.a11yp.media,
+		Width: pw, Height: ph, DPR: t.zoom, MobileViewport: b.mobileViewport(), // mobileviewport.go
+		Loader: b.tabLoader(t), Profile: b.tabProfile(t), Fonts: b.fonts, ScriptingEnabled: b.cfg.Scripting, Clipboard: b.pageClipboard(t), // containers.go
+		Primary: b.pagePrimary(t), ForcedDark: b.cfg.ForcedDark, Sandbox: t.x.sandbox, MediaPrefs: b.a11yp.media, MaxTouchPoints: b.touchPoints(),
 		PrefersDark: b.pagesPreferDark(), // theme.go
+		Screen:      screenOf(t),         // screen.go
 		OnFrame: func(img *image.RGBA, dirty image.Rectangle) {
 			if t.x.pageGen.Load() != gen {
 				return // a replaced (discarded) page
 			}
-			t.mu.Lock()
-			if t.img == nil || t.img.Rect != img.Rect {
-				t.img = image.NewRGBA(img.Rect)
-				dirty = img.Rect
-			}
 			// only the changed region (the engine reports what differs
-			// from the previous frame)
+			// from the previous frame); painting reads the pixels from the
+			// engine (Page.ReadFrame: framemem.go)
 			dirty = dirty.Intersect(img.Rect)
-			for y := dirty.Min.Y; y < dirty.Max.Y; y++ {
-				o := img.PixOffset(dirty.Min.X, y)
-				copy(t.img.Pix[o:o+4*dirty.Dx()], img.Pix[o:o+4*dirty.Dx()])
-			}
-			t.mu.Unlock()
 			t.post(func(b *Browser) {
 				if b.cur() == t {
 					b.pgRect = b.pgRect.Union(dirty)
@@ -442,7 +522,8 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 			s = clipRunes(s, maxTitleDisplay)
 			t.post(func(b *Browser) { t.title = s; b.dirtyCh = true })
 		},
-		OnFullscreen: func(on bool, origin string) { t.post(func(b *Browser) { b.pageFullscreen(t, on, origin) }) },
+		OnFullscreen:     func(on bool, origin string) { t.post(func(b *Browser) { b.pageFullscreen(t, on, origin) }) },
+		OnTextInputState: b.pageTextInputHook(t), // textinput_page.go: soft keyboards
 		OnCaretRect: func(r image.Rectangle, ok bool) {
 			t.post(func(b *Browser) {
 				if b.cur() == t {
@@ -458,15 +539,19 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 				t.icon = img
 				b.rememberFavicon(t.url, img) // bookmarkbar.go
 				b.dirtyCh = true
-				if b.cur() == t {
-					b.updateWindowIcon()
-				}
 			})
 		},
 		// OnURL is the URL the address bar must show: the committed URL,
 		// or the URL of a pending browser-initiated navigation. It is
 		// also recorded in t.engURL so a dropped post is repaired by the
 		// UI ticker (syncURL).
+		// OnSecurity comes right before OnURL with the same URL: an
+		// error page gets no padlock (siteinfo.go tabSiteKind)
+		OnSecurity: func(s string, st engine.PageSecurity) {
+			t.mu.Lock()
+			t.sec = tabSec{url: s, state: st}
+			t.mu.Unlock()
+		},
 		OnURL: func(s string) {
 			t.mu.Lock()
 			t.engURL = s
@@ -493,12 +578,12 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 		},
 		OnStatus: func(s string) {
 			s = clipRunes(s, maxStatusDisplay)
-			t.post(func(b *Browser) { t.status = s; b.dirtyPg = true })
+			t.post(func(b *Browser) { t.status = b.pageStatus(s); b.dirtyPg = true }) // phone_chrome.go
 		},
 		OnCursor: func(c platform.Cursor) { t.post(func(b *Browser) { t.cursor = c; b.updateCursor() }) },
 		// the engine calls these only for page-initiated new tabs that
 		// passed its policy, sandbox popup and user activation checks
-		OnNewTab: func(r engine.NewTabRequest) { t.post(func(b *Browser) { b.openTabFromPage(r) }) },
+		OnNewTab: func(r engine.NewTabRequest) { t.post(func(b *Browser) { b.openTabFromTab(t, r) }) }, // jstier.go: the opener's container and JavaScript tiers
 		OnConsole: func(level, msg string) {
 			if !b.cfg.Quiet {
 				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, engine.TerminalSafe(msg))
@@ -510,13 +595,29 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 	audioHooks(&cfg, t)       // tabaudio.go
 	b.pwConfigure(t, &cfg)    // passwords.go: saved passwords and autofill
 	b.permConfigure(t, &cfg)  // permission.go: capture prompts and indicators
+	b.gpuConfigure(t, &cfg)   // gpuinfobar.go: slow-3D hint
+	b.hwvConfigure(t, &cfg)   // hwvinfobar.go: hardware video prompt
+	b.notifConfigure(t, &cfg) // notifications.go: web notifications
 	b.dlConfigure(t, &cfg)    // downloads.go
+	b.popupConfigure(t, &cfg) // popup.go: window.close() / focus() from scripts
 	b.spellConfigure(t, &cfg) // spellcheck.go: spell checker, context menu
+	b.touchConfigure(t, &cfg) // touchsel.go: touch selection, overlay scrollbars, picker sheets
 	b.agentConfigure(t, &cfg) // agent_ctl.go: recorder tracer
 	b.jsConfigure(t, &cfg)    // jsbutton.go: the tab's temporary JavaScript choices
+	b.authConfigure(t, &cfg)  // authdialog.go: HTTP authentication prompts
+	// passkey.go: passkey (WebAuthn) prompts
+	b.passkeyConfigure(t, &cfg)
+	b.fileChooserConfigure(t, &cfg) // filedialogs.go
+	// reader.go: reader view button
+	b.readerConfigure(t, &cfg)
+	// translate.go: page language, in-page translation
+	b.xlConfigure(t, &cfg)
+	// inspect.go: about:inspect, the console for people
+	b.inspectConfigure(t, &cfg)
 	p := engine.NewPage(cfg)
 	sw.page.Store(p)
 	b.agentPageCreated(t, p)
+	b.inspectPageCreated(t, p)
 	if b.a11yp.caret {
 		p.SetCaretBrowsing(true) // a11yprefs.go
 	}
@@ -533,8 +634,12 @@ func (b *Browser) closeTab(i int) {
 	b.rememberClosed(t, i) // closedtabs.go
 	b.dlTabClosed(t)       // downloads.go
 	b.agentTabClosed(t)    // agent_ctl.go
+	b.inspectTabClosed(t)  // inspect.go
+	b.forgetTab(t)         // tabforget.go
 	b.closePage(t.page)
-	b.tabs = append(b.tabs[:i], b.tabs[i+1:]...)
+	// (slices.Delete clears the vacated slot: a stale pointer there kept
+	// the closed tab and its page alive)
+	b.tabs = slices.Delete(b.tabs, i, i+1)
 	b.tabRemoved(t) // tabs_state.go
 	if len(b.tabs) == 0 {
 		b.quit = true
@@ -564,21 +669,25 @@ func (b *Browser) switchTab(i int) {
 	// background tabs stop painting and free their frame and tile
 	// buffers, pause animations and report visibilityState "hidden"
 	if old != nil && old != t {
+		b.snapTab(old) // framemem.go: before the engine frees its frame
 		old.page.SetVisible(false)
+		t.shownAt = time.Now()
 	}
-	t.page.SetVisible(true)
+	t.page.SetVisible(!b.winHidden) // winstate.go: a minimized window's tab stays hidden
 	if t.editing {
 		b.addr = []rune(t.typed)
 	} else {
 		b.addr = addrText(t.url)
 		b.addrFocus = false
 	}
+	// the caret and anchor belong to the previous tab's text: keep them
+	// inside the new text (slicing b.addr[:b.caret] must never panic)
+	b.anchor, b.caret = len(b.addr), len(b.addr)
 	pw, ph := b.pageSize()
 	t.page.SendInput(platform.ResizeEvent{W: pw, H: ph})
 	b.dirtyCh, b.dirtyPg = true, true
 	b.updateCursor()
 	b.caretOK = false
-	b.updateWindowIcon()
 }
 
 func displayURL(s string) string {
@@ -600,6 +709,9 @@ func (b *Browser) navigateInput(t *tab, text string) {
 		if c.Kind == InputSearch {
 			u = b.searchFor(c.Text)
 		}
+		if b.redirectToContainer(t, u) { // containers.go: a site assigned to a container
+			return
+		}
 		b.setAddrOptimistic(t, displayURL(u))
 		b.userAction(t).Navigate(u)
 		return
@@ -607,6 +719,9 @@ func (b *Browser) navigateInput(t *tab, text string) {
 	seq := b.navSeq
 	b.setAddrOptimistic(t, c.Text)
 	resolver := b.cfg.Resolver
+	if resolver == nil && b.prof != nil {
+		resolver = netload.HostLookup{State: b.prof.NetworkState()} // the profile's secure DNS policy
+	}
 	go func() {
 		ok := HostResolves(context.Background(), resolver, c.Host, ambiguousLookupTimeout)
 		b.postUser(func() {
@@ -616,6 +731,9 @@ func (b *Browser) navigateInput(t *tab, text string) {
 			u := c.URL
 			if !ok {
 				u = b.searchFor(c.Text)
+			}
+			if b.redirectToContainer(t, u) { // containers.go
+				return
 			}
 			if !b.addrFocus {
 				b.setAddrOptimistic(t, displayURL(u))
@@ -638,6 +756,7 @@ func (b *Browser) hasTab(t *tab) bool {
 func (b *Browser) focusAddress() {
 	b.navSeq++
 	b.addrFocus = true
+	b.fx.findFocus = false // one focused field: the find bar stays open, unfocused
 	b.anchor, b.caret = 0, len(b.addr)
 	b.blinkStart = time.Now()
 	b.dirtyCh = true
@@ -681,10 +800,12 @@ func (b *Browser) loop() {
 			b.syncURL()
 			b.blinkTick() // browse.go
 			b.tickSettings()
+			b.i18nTick()
 			b.tickTabs() // tabs_overlay.go: hover cards, memory saver, audio
 			b.tickFullscreenNotice()
 			b.downloadsTick() // downloads.go
 			b.permTick()      // permission.go
+			b.notifTick()     // notifications.go
 			b.assistTick()    // assistant_panel.go
 			if t := b.cur(); t != nil && t.loading {
 				b.dirtyCh = true
@@ -709,33 +830,67 @@ func (b *Browser) loop() {
 				drained = true
 			}
 		}
-		if b.dirtyCh || b.dirtyPg || !b.pgRect.Empty() || b.as.dirty {
+		if b.dirtyCh || b.dirtyPg || !b.pgRect.Empty() || b.overlayDirty() {
 			b.render()
 		}
 	}
 }
 
+// overlayDirty reports whether an overlay with its own dirty flag (the
+// assistant panel, the save dialog or downloads bubble, an open popup,
+// the vertical tab list) needs a render although neither the chrome nor
+// the page changed: a key typed into the save dialog must show at once.
+func (b *Browser) overlayDirty() bool {
+	// (the panel's flag is also set while it is closed, by a language
+	// change, and only painting the panel clears it: without the test
+	// the loop rendered at every tick from then on)
+	return b.as.dirty && !b.assistDev().Empty() ||
+		b.dl.dirty && (b.dl.save != nil || b.dl.open) ||
+		b.pop.dirty && b.popupOpen() ||
+		b.vt.dirty && !b.vtabsDev().Empty()
+}
+
 func (b *Browser) handle(ev platform.Event) {
+	defer b.chromeIMESync(ev) // phone_chrome.go: soft keyboards for the chrome's text fields
+	defer b.saveIMESync(ev)   // phone_savefield.go: and for the file dialog's field
 	switch e := ev.(type) {
 	case platform.CloseEvent:
-		b.quit = true
+		b.closeWindowAsk() // beforeunload.go
 	case platform.ResizeEvent:
 		if e.W > 0 && e.H > 0 {
+			oldW, oldH := b.w, b.h
 			b.w, b.h = e.W, e.H
 			b.syncFullscreen()
+			b.updateChromeHeight() // phone_layout.go: a rotation may switch layouts
 			b.resizePage()
+			b.refreshScreen()                   // screen.go
+			b.revealFocusedOnShrink(oldW, oldH) // textinput_page.go: a soft keyboard opened
 		}
 	case platform.ScaleEvent:
 		b.rescale(e.Scale)
+		b.refreshScreen()
+	case platform.ScreenEvent:
+		b.refreshScreen()
+	case platform.WindowStateEvent:
+		b.setWindowHidden(e.Hidden) // winstate.go
 	case platform.ExposeEvent:
 		b.dirtyCh, b.dirtyPg = true, true
 	case platform.FocusEvent:
+		if e.Focused {
+			b.refreshScreen() // screen.go: a move the backend did not report
+		}
 		if t := b.cur(); t != nil {
 			t.page.SendInput(e)
 		}
 	case platform.MouseEvent:
 		b.handleMouse(e)
 	case platform.WheelEvent:
+		if b.tabSwitcherWheel(e) { // tabswitcher.go
+			break
+		}
+		if b.popupOpen() {
+			break // an open popup takes all input (menu.go): the page under it stays put
+		}
 		if !b.browseWheel(e) { // browse.go: open menus
 			b.handleWheel(e)
 		}
@@ -743,6 +898,20 @@ func (b *Browser) handle(ev platform.Event) {
 		b.handleKey(e)
 	case platform.CompositionEvent:
 		b.handleComposition(e)
+	case platform.TextEditEvent:
+		b.handleTextEdit(e) // textinput_page.go
+	case platform.DragEvent:
+		b.handleDrag(e) // filedialogs.go
+	case platform.CommandEvent:
+		b.handleCommand(e) // appmenu.go
+	case platform.LifecycleEvent:
+		b.handleLifecycle(e) // mobile.go
+	case platform.OpenURLEvent:
+		b.handleOpenURL(e) // mobile.go
+	case platform.MemoryPressureEvent:
+		b.handleMemoryPressure(e) // mempressure.go
+	case platform.TouchEvent:
+		b.handleTouch(e) // touch.go
 	}
 }
 
@@ -824,30 +993,14 @@ func (b *Browser) zoom(dir int) {
 // ---------------------------------------------------------------------------
 // Layout of chrome hit regions
 
-func (b *Browser) buttonRect(name string) geom.Rect {
-	y := tabH + (toolH-30)/2
-	switch name {
-	case "back":
-		return geom.RectXYWH(6, y, btnW, 30)
-	case "forward":
-		return geom.RectXYWH(6+btnW, y, btnW, 30)
-	case "reload":
-		return geom.RectXYWH(6+2*btnW, y, btnW, 30)
-	}
-	return geom.Rect{}
-}
+// toolbar_layout.go places the toolbar's buttons and the address bar.
+func (b *Browser) buttonRect(name string) geom.Rect { return b.toolbarNavRect(name) }
 
-func (b *Browser) addressRect() geom.Rect {
-	x := 6 + 3*btnW + 8
-	return geom.RectXYWH(x, tabH+6, b.uiW()-x-12-starW-menuBtnW-b.shieldSpace()-b.jsSpace()-b.downloadsButtonW()-b.assistButtonW()-b.privateLabelSpace(), toolH-12)
-}
+func (b *Browser) addressRect() geom.Rect { return b.toolbarLayout().addr }
 
 // inAddressBar reports whether the window point (device px) is over the
 // address bar.
-func (b *Browser) starRect() geom.Rect {
-	ar := b.addressRect()
-	return geom.RectXYWH(ar.Max.X+2, ar.Min.Y, starW-4, ar.H())
-}
+func (b *Browser) starRect() geom.Rect { return b.toolbarItemRect(tbStar) }
 
 func (b *Browser) inAddressBar(x, y int) bool {
 	pt := geom.Pt(float64(x)/b.scale, float64(y)/b.scale)
@@ -856,6 +1009,9 @@ func (b *Browser) inAddressBar(x, y int) bool {
 
 func (b *Browser) buttonAt(x, y float64) string {
 	pt := geom.Pt(x, y)
+	if b.phoneLayout() {
+		return b.phoneButtonAt(pt) // phone_layout.go
+	}
 	for _, n := range []string{"back", "forward", "reload"} {
 		if b.buttonRect(n).Contains(pt) {
 			return n
@@ -887,7 +1043,13 @@ func (b *Browser) buttonAt(x, y float64) string {
 
 func (b *Browser) handleMouse(e platform.MouseEvent) {
 	b.mouseX, b.mouseY = e.X, e.Y
+	if b.tabSwitcherMouse(e) { // tabswitcher.go: full-screen, modal
+		return
+	}
 	if b.agentMouse(e) { // agent_ui.go: agent prompt (modal), agent bar
+		return
+	}
+	if b.sessionBarMouse(e) { // sessionbar.go
 		return
 	}
 	if b.popupMouse(e) {
@@ -908,6 +1070,9 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 	if b.assistMouse(e) { // assistant_panel.go: AI assistant side panel
 		return
 	}
+	if b.vtabsMouse(e) { // vtabs.go: vertical tabs sidebar
+		return
+	}
 	b.chromeFocusMouse(e) // focus.go
 	t := b.cur()
 	inPage := e.Y >= b.ch && e.Kind != platform.MouseLeave
@@ -916,9 +1081,9 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 	}
 	if inPage != b.inPage && t != nil {
 		if inPage {
-			t.page.SendInput(platform.MouseEvent{X: e.X, Y: e.Y - b.ch, Kind: platform.MouseEnter, Mods: e.Mods})
+			t.page.SendInput(platform.MouseEvent{X: e.X - b.pageX(), Y: e.Y - b.ch, Kind: platform.MouseEnter, Mods: e.Mods})
 		} else {
-			t.page.SendInput(platform.MouseEvent{X: e.X, Y: e.Y - b.ch, Kind: platform.MouseLeave, Mods: e.Mods})
+			t.page.SendInput(platform.MouseEvent{X: e.X - b.pageX(), Y: e.Y - b.ch, Kind: platform.MouseLeave, Mods: e.Mods})
 		}
 	}
 	b.inPage = inPage
@@ -946,6 +1111,7 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 		if e.Kind == platform.MouseUp && e.Buttons == 0 {
 			b.pressBtn = ""
 		}
+		e.X -= b.pageX() // vtabs.go: the sidebar left of the page
 		e.Y -= b.ch
 		t.page.SendInput(e)
 		b.updateCursor()
@@ -984,6 +1150,9 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 			b.openAddressMenu(x, y, false) // omniboxmenu.go
 			return
 		}
+		if e.Button == platform.ButtonRight && b.toolbarContextMenu(x, y) {
+			return // toolbar_custom.go: show/hide toolbar buttons
+		}
 		if b.addrFocus && btn != "" {
 			b.blurAddress()
 		}
@@ -1018,6 +1187,8 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 			}
 		case btn == "star":
 			b.starClicked(false) // bmedit.go
+		case btn == "tabs":
+			b.openTabSwitcher() // tabswitcher.go
 		case btn == "menu":
 			b.togglePopup(popupMenu)
 		case btn == "downloads":
@@ -1048,6 +1219,31 @@ func (b *Browser) blurAddress() {
 
 func (b *Browser) addrTextX() float64 { return b.addressRect().Min.X + 32 } // after the site icon
 
+// addrTextRight is where the address bar's text must end: before the
+// zoom level and the icons inside the bar's right end (reader, capture,
+// password key), with a gap, so that no glyph runs under them.
+func (b *Browser) addrTextRight() float64 {
+	ar := b.addressRect()
+	right := ar.Max.X - 14
+	kr := b.pwKeyRect() // passwords.go: left of the zoom level
+	if kr.Max.X < ar.Max.X-8 {
+		right = math.Min(right, kr.Max.X-2) // a zoom level is shown
+	}
+	if b.pwKeyShown() {
+		right = math.Min(right, kr.Min.X-4)
+	}
+	if b.captureIconShown() {
+		right = math.Min(right, b.captureIconRect().Min.X-4)
+	}
+	if b.readerShown() {
+		right = math.Min(right, b.readerRect().Min.X-4)
+	}
+	if b.xlChipShown() {
+		right = math.Min(right, b.xlChipRect().Min.X-4) // translate.go
+	}
+	return right
+}
+
 func (b *Browser) addrIndexAt(x float64) int {
 	p := b.painter(nil)
 	x -= b.addrTextX()
@@ -1068,7 +1264,19 @@ func (b *Browser) addrIndexAt(x float64) int {
 // Keyboard
 
 func (b *Browser) handleKey(e platform.KeyEvent) {
+	if e.Key == "Escape" && b.fullscreen {
+		// before every overlay: a hidden find bar, print preview or
+		// bubble must not keep the user in fullscreen (a page can open
+		// print preview right after requestFullscreen)
+		if e.Down {
+			b.escapeFullscreen()
+		}
+		return
+	}
 	if b.agentKey(e) { // agent_ui.go: agent prompt (modal)
+		return
+	}
+	if b.tabSwitcherKey(e) { // tabswitcher.go
 		return
 	}
 	if b.popupKey(e) {
@@ -1118,6 +1326,20 @@ func (b *Browser) handleKey(e platform.KeyEvent) {
 	}
 }
 
+// escapeFullscreen is Escape in fullscreen: it always leaves fullscreen
+// (there is no keyboard lock), whatever has focus.
+func (b *Browser) escapeFullscreen() {
+	if b.addrFocus {
+		b.blurAddress()
+	}
+	b.setFullscreen(false)
+	// the page leaves element fullscreen too (also when the window
+	// cannot change state)
+	for _, x := range b.tabs {
+		x.page.SetFullscreenState(false)
+	}
+}
+
 // shortcut handles browser-level shortcuts; true if consumed.
 func (b *Browser) shortcut(e platform.KeyEvent) bool {
 	t := b.cur()
@@ -1130,21 +1352,20 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 	if b.tabShortcut(e) { // tabs_menu.go: tab search, new window, Ctrl+1..9, move tab
 		return true
 	}
+	if b.jsShortcut(e) { // jstier.go: Ctrl+Shift+S, the JavaScript tier popup
+		return true
+	}
+	if b.readerShortcut(e) { // reader.go: F9, Ctrl+Alt+R
+		return true
+	}
+	if b.macShortcut(e) { // appmenu.go: ⌘, and ⌘Y
+		return true
+	}
 	switch {
 	case e.Key == "F11", runtime.GOOS == "darwin" && e.Mods.Ctrl() && e.Mods.Meta() && key == "f":
 		b.toggleFullscreen()
 	case e.Key == "Escape" && b.fullscreen:
-		// Escape always leaves fullscreen (there is no keyboard lock),
-		// whatever has focus
-		if b.addrFocus {
-			b.blurAddress()
-		}
-		b.setFullscreen(false)
-		// the page leaves element fullscreen too (also when the window
-		// cannot change state)
-		for _, x := range b.tabs {
-			x.page.SetFullscreenState(false)
-		}
+		b.escapeFullscreen()
 	case ctrl && !shift && key == "p":
 		b.openPrint(t, false) // print.go
 	case ctrl && !shift && key == "d":
@@ -1153,22 +1374,22 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		b.savePage(t) // ctxmenu.go
 	case ctrl && !shift && !alt && key == "u":
 		b.viewSource(t) // ctxmenu.go
-	case ctrl && !shift && key == "h":
-		b.openInternal("about:history")
+	case historyKey(runtime.GOOS, e):
+		b.openInternal("about:history") // macOS: ⌘Y (appmenu.go); ⌘H is the system's Hide
 	case ctrl && !shift && key == "j":
 		b.openInternal("about:downloads")
 	case ctrl && shift && key == "o":
 		b.openInternal("about:bookmarks")
 	case ctrl && shift && (e.Key == "Delete" || e.Key == "Backspace"):
 		b.openSettings("about:settings#clear-data") // opens the Clear browsing data dialog
-	case ctrl && key == "l", alt && key == "d", e.Key == "F6":
+	case addressKey(runtime.GOOS, e): // F6 is the pane cycle (focus.go)
 		b.focusAddress()
 	case ctrl && key == "q":
 		b.app.quitAll() // every window (windows.go)
 	case ctrl && key == "t":
 		b.openNewTab() // newtab.go
 	case ctrl && key == "w":
-		b.closeTab(b.active)
+		b.closeTabAsk(b.active) // beforeunload.go
 	case tabCtrl && e.Key == "Tab":
 		if len(b.tabs) > 1 {
 			d := 1
@@ -1212,11 +1433,12 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 	case ctrl && key == "0":
 		b.zoom(0)
 	case ctrl && shift && key == "d":
-		b.toggleDark()
+		b.setForcedDark(!b.cfg.ForcedDark) // themebutton.go: saved, like the Theme menu
 	case ctrl && shift && !alt && key == "y":
 		b.toggleAssistant() // assistant_panel.go
 	case e.Key == "F7" && !ctrl && !alt && !shift:
 		b.toggleCaretBrowsing() // a11yprefs.go
+	case b.inspectShortcut(e): // inspect.go: F12, Ctrl+Shift+I (⌘⌥I)
 	default:
 		return false
 	}
@@ -1224,6 +1446,7 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 }
 
 func (b *Browser) addrKey(e platform.KeyEvent) {
+	b.clampAddrSel()
 	s0, s1 := b.anchor, b.caret
 	if s0 > s1 {
 		s0, s1 = s1, s0
@@ -1327,7 +1550,7 @@ func (b *Browser) addrKey(e platform.KeyEvent) {
 // Painting
 
 func (b *Browser) painter(img *image.RGBA) *painter {
-	p := &painter{face: b.face, size: 13, scale: b.scale}
+	p := &painter{face: b.face, size: b.uiFontSize(), scale: b.scale} // phone_layout.go
 	if img != nil {
 		p.c = gfx.NewCanvas(img)
 		p.c.SetTransform(geom.Scale(b.scale, b.scale)) // chrome px → device px
@@ -1356,6 +1579,14 @@ func (b *Browser) render() {
 	b.agentPreRender() // agent_ui.go
 	// chrome painting reads the theme slots (theme.go)
 	themeMu.Lock()
+	themeHeld := true
+	defer func() {
+		// a panic while painting must not leave themeMu locked for
+		// every other window
+		if themeHeld {
+			themeMu.Unlock()
+		}
+	}()
 	useTheme(b.chromeTheme())
 	b.prepareTabOverlays() // tabs_overlay.go
 	var dirty image.Rectangle
@@ -1373,8 +1604,11 @@ func (b *Browser) render() {
 		b.paintDialog(t)
 		dirty = dirty.Union(image.Rect(0, b.ch, w, h))
 	}
+	// touchsel_paint.go: selection handles, scroll indicators, picker sheets
+	dirty = dirty.Union(b.paintTouchOverlay(dirty))
 	dirty = dirty.Union(b.paintPrint(dirty)) // print.go
 	dirty = dirty.Union(b.paintAssist())     // assistant_panel.go
+	dirty = dirty.Union(b.paintVTabs())      // vtabs_paint.go
 	if r := b.paintFullscreenNotice(); !r.Empty() {
 		dirty = dirty.Union(r)
 	}
@@ -1388,8 +1622,10 @@ func (b *Browser) render() {
 	dirty = dirty.Union(b.paintBrowse(dirty))    // browse.go
 	dirty = dirty.Union(b.paintPopup(dirty))     // menu.go
 	dirty = dirty.Union(b.paintDownloads(dirty)) // downloads.go
+	dirty = b.paintTabSwitcher(dirty)            // tabswitcher.go: over everything
 	// agent_ui.go: fullscreen indicator, agent prompt
 	dirty = dirty.Union(b.paintAgentOverlay(dirty))
+	themeHeld = false
 	themeMu.Unlock()
 	b.dirtyCh, b.dirtyPg = false, false
 	if !dirty.Empty() {
@@ -1397,7 +1633,9 @@ func (b *Browser) render() {
 	}
 	if t := b.cur(); t != nil {
 		title := b.windowTitleSuffix()[len(" — "):] // private.go
-		if t.title != "" {
+		if t.title == "New Tab" {                   // the placeholder of a fresh tab (tabstrip.go)
+			title = newTabTitle() + b.windowTitleSuffix()
+		} else if t.title != "" {
 			title = t.title + b.windowTitleSuffix()
 		}
 		if title != b.lastTitle {
@@ -1407,37 +1645,60 @@ func (b *Browser) render() {
 	}
 }
 
+// i18nTick repaints the chrome after the UI language changed
+// (about:settings calls i18n.SetLanguage at once): every string the
+// chrome paints is translated when painted, so marking it dirty is
+// enough; the window title follows at the next render.
+func (b *Browser) i18nTick() {
+	g := i18n.Generation()
+	if g == b.i18nGen {
+		return
+	}
+	b.i18nGen = g
+	b.dirtyCh = true
+	b.lastTitle = "" // set again by render
+	b.vt.dirty, b.as.dirty, b.dl.dirty = true, true, true
+	if b.popupOpen() {
+		b.pop.dirty = true
+	}
+}
+
 func (b *Browser) paintPage() {
 	defer b.blitAssist() // assistant_panel.go: the page never covers the panel
+	defer b.blitVTabs()  // vtabs_paint.go: nor the vertical tabs
 	t := b.cur()
-	area := image.Rect(0, b.ch, b.w, b.h)
+	px := b.pageX() // vtabs.go
+	area := image.Rect(px, b.ch, b.w, b.h)
 	if t == nil {
 		fill(b.buf, area, color.RGBA(colPageBg))
 		return
 	}
-	t.mu.Lock()
-	img := t.img
-	if img != nil {
-		blit(b.buf, img, 0, b.ch)
+	drawn := false
+	t.page.ReadFrame(func(img *image.RGBA, _ image.Rectangle) { // framemem.go
+		if img == nil {
+			return
+		}
+		drawn = true
+		blit(b.buf, img, px, b.ch)
 		// clear what the frame does not cover
-		if img.Rect.Dx() < b.w {
-			fill(b.buf, image.Rect(img.Rect.Dx(), b.ch, b.w, b.h), color.RGBA(colPageBg))
+		if px+img.Rect.Dx() < b.w {
+			fill(b.buf, image.Rect(px+img.Rect.Dx(), b.ch, b.w, b.h), color.RGBA(colPageBg))
 		}
 		if b.ch+img.Rect.Dy() < b.h {
-			fill(b.buf, image.Rect(0, b.ch+img.Rect.Dy(), b.w, b.h), color.RGBA(colPageBg))
+			fill(b.buf, image.Rect(px, b.ch+img.Rect.Dy(), b.w, b.h), color.RGBA(colPageBg))
 		}
-	} else {
+	})
+	if !drawn && !b.pagePlaceholder(t, area) && !b.holdPage(t) { // phone_chrome.go: the tab's snapshot
 		fill(b.buf, area, color.RGBA(colPageBg))
 	}
-	t.mu.Unlock()
 	if t.status != "" {
 		p := b.painter(b.buf)
 		s := t.status
 		tw := math.Min(p.measure(s)+16, b.uiW()*0.6)
-		r := geom.RectXYWH(0, b.uiH()-statusH, tw, statusH)
+		r := geom.RectXYWH(float64(px)/b.scale, b.uiH()-statusH, tw, statusH)
 		p.rect(r, colToolbar)
 		p.c.StrokeRect(r.Inset(0.5, 0.5, -1, -1), gfx.StrokeStyle{Width: 1}, colBorder)
-		p.text(s, 8, p.baseline(r.Min.Y, r.H()), tw-14, colTextDim)
+		p.text(s, r.Min.X+8, p.baseline(r.Min.Y, r.H()), tw-14, colTextDim)
 	}
 }
 
@@ -1451,18 +1712,23 @@ func (b *Browser) paintPageRect(r image.Rectangle) image.Rectangle {
 		return image.Rect(0, b.ch, b.w, b.h)
 	}
 	area := image.Rect(0, b.ch, b.w, b.h)
-	dst := r.Add(image.Pt(0, b.ch)).Intersect(area)
-	t.mu.Lock()
-	img := t.img
-	if img != nil {
-		src := dst.Sub(image.Pt(0, b.ch)).Intersect(img.Rect)
+	org := b.pageOrigin() // vtabs.go: r may reach into the sidebar (overlays closing)
+	dst := r.Add(org).Intersect(area)
+	// framemem.go: read from the engine's frame
+	t.page.ReadFrame(func(img *image.RGBA, changed image.Rectangle) {
+		if img == nil {
+			return
+		}
+		// (also what changed since the last read: an OnFrame post the
+		// ui dropped, or a frame presented after the posted one)
+		dst = r.Union(changed).Add(org).Intersect(area)
+		src := dst.Sub(org).Intersect(img.Rect)
 		for y := src.Min.Y; y < src.Max.Y; y++ {
 			so := img.PixOffset(src.Min.X, y)
-			do := b.buf.PixOffset(src.Min.X, y+b.ch)
+			do := b.buf.PixOffset(src.Min.X+org.X, y+org.Y)
 			copy(b.buf.Pix[do:do+4*src.Dx()], img.Pix[so:so+4*src.Dx()])
 		}
-	}
-	t.mu.Unlock()
+	})
 	if t.status != "" {
 		sr := image.Rect(0, b.h-int(math.Ceil(statusH*b.scale))-1, b.w, b.h)
 		if dst.Overlaps(sr) {
@@ -1471,6 +1737,7 @@ func (b *Browser) paintPageRect(r image.Rectangle) image.Rectangle {
 		}
 	}
 	b.blitAssistRect(dst) // assistant_panel.go
+	b.blitVTabsRect(dst)  // vtabs_paint.go
 	return dst
 }
 
@@ -1478,13 +1745,16 @@ func (b *Browser) paintChrome() {
 	p := b.painter(b.buf)
 	w := b.uiW()
 	t := b.cur()
-	p.rect(geom.RectXYWH(0, 0, w, tabH), colChrome)
-	b.paintTabStrip(p) // tabstrip.go
+	if !b.phoneLayout() { // phone_layout.go: no tab strip
+		p.rect(geom.RectXYWH(0, 0, w, tabH), colChrome)
+		b.paintTabStrip(p) // tabstrip.go
+	}
 
 	// toolbar
-	p.rect(geom.RectXYWH(0, tabH, w, toolH), colToolbar)
-	p.rect(geom.RectXYWH(0, chromeH-1, w, 1), colBorder)
-	for _, name := range []string{"back", "forward", "reload"} {
+	tbTop, tbH := b.toolbarBand() // phone_layout.go
+	p.rect(geom.RectXYWH(0, tbTop, w, tbH), colToolbar)
+	p.rect(geom.RectXYWH(0, tbTop+tbH-1, w, 1), colBorder)
+	for _, name := range b.navButtons() {
 		r := b.buttonRect(name)
 		enabled := t != nil && (name == "reload" || name == "back" && t.back || name == "forward" && t.fwd)
 		if b.hoverBtn == name && enabled {
@@ -1517,12 +1787,15 @@ func (b *Browser) paintChrome() {
 		p.strokeRound(ar.Inset(0.5, 0.5, 0.5, 0.5), ar.H()/2, 1, colBorder)
 	}
 	p.c.Save()
-	p.c.ClipRect(ar.Inset(2, 10, 2, 30)) // left of the text: the site icon
 	tx := b.addrTextX()
+	tr := b.addrTextRight()
+	// left of the text: the site icon; right of it: the in-bar icons
+	p.c.ClipRect(geom.Rect{Min: geom.Pt(ar.Min.X+30, ar.Min.Y+2), Max: geom.Pt(math.Max(ar.Min.X+30, tr), ar.Max.Y-2)})
 	base := p.baseline(ar.Min.Y, ar.H())
 	str := string(b.addr)
+	maxW := math.Max(1, tr-tx) // unfocused text ends with an ellipsis, never a cut glyph
 	if str == "" && !b.addrFocus {
-		p.text("Search or enter address", tx, base, 0, colTextDim)
+		p.text(addrPlaceholder(), tx, base, maxW, colTextDim) // a11y.go
 	}
 	// keep the caret visible
 	off := b.addrScroll()
@@ -1542,23 +1815,18 @@ func (b *Browser) paintChrome() {
 		pw := p.measure(b.preedit)
 		p.rect(geom.RectXYWH(caretX, base+2, pw, 1.2), colText)
 		caretX += pw
+	} else if b.addrFocus {
+		p.text(str, tx-off, base, 0, colText) // scrolled to the caret, clipped
 	} else {
-		p.text(str, tx-off, base, 0, colText)
+		b.paintAddrUnfocused(p, str, tx, base, maxW) // addr_elide.go: the registrable domain stays visible
 	}
 	if b.addrFocus && (time.Since(b.blinkStart)/(530*time.Millisecond))%2 == 0 {
 		p.rect(geom.RectXYWH(caretX, ar.Min.Y+7, 1.2, ar.H()-14), colText)
 	}
 	p.c.Restore()
-	// bookmark star
-	if t != nil && bookmarkable(t.url) {
-		sr := b.starRect()
-		col := colIconOff
-		if b.isBookmarked(t) {
-			col = colFocus
-		}
-		p.star(sr.Min.X+sr.W()/2, sr.Min.Y+sr.H()/2, 8, b.isBookmarked(t), col)
-	}
+	b.paintStarButton(p)      // toolbar_layout.go: bookmark star
 	b.paintMenuButton(p)      // menu.go
+	b.paintPhoneButtons(p)    // phone_layout.go: tab count
 	b.paintDownloadsButton(p) // downloads.go
 	b.paintAssistButton(p)    // assistant_panel.go
 	b.paintShield(p)          // shield.go
@@ -1567,12 +1835,15 @@ func (b *Browser) paintChrome() {
 	b.paintSiteIcon(p)        // siteinfo.go
 	b.paintKeyIcon(p)         // passwords.go
 	b.paintCaptureIcon(p)     // capturebar.go
+	b.paintReaderButton(p)    // reader.go
+	b.paintXLChip(p)          // translate.go
 	b.paintBookmarkBar(p)     // bookmarkbar.go
 	b.paintAgentBar(p)        // agent_ui.go
+	b.paintSessionBar(p)      // sessionbar.go
 	b.paintFocusRing(p)       // focus.go
 	// zoom indicator
 	if t != nil && math.Abs(t.zoom-b.cfg.DPR) > 0.01 {
-		z := fmt.Sprintf("%d%%", int(math.Round(t.zoom/b.cfg.DPR*100)))
+		z := i18n.Format(i18n.Percent(math.Round(t.zoom / b.cfg.DPR * 100)))
 		zw := p.measure(z)
 		p.text(z, ar.Max.X-zw-14, base, 0, colTextDim)
 	}
@@ -1580,7 +1851,7 @@ func (b *Browser) paintChrome() {
 	if t != nil && t.loading {
 		el := time.Since(t.loadStart).Seconds()
 		frac := 1 - math.Exp(-el/1.5)
-		p.rect(geom.RectXYWH(0, chromeH-2, w*(0.1+0.85*frac), 2), colProgress)
+		p.rect(geom.RectXYWH(0, tbTop+tbH-2, w*(0.1+0.85*frac), 2), colProgress)
 	}
 }
 

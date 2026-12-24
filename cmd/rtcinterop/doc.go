@@ -14,19 +14,20 @@
 //	rtcinterop probe -diff a.json b.json
 //	    Compare two probe files (a = reference): missing and extra members
 //	    and answers that differ. Exit status 1 when they differ.
-//	rtcinterop call [-codecs VP8,H264,VP9,AV1] [-offerers A,B] [-dc both]
-//	    Run the call matrix rows possible today: Chromium to Chromium over
-//	    the in-process signal server (internal/rtctest/signal call.html with
-//	    fake=1 sources), and print pass/warn/FAIL with time to connected,
+//	rtcinterop call [-codecs VP8,H264,VP9,AV1] [-offerers A,B] [-dc both] [-browser exe]
+//	    Run the call matrix: Chromium to Chromium, and with -browser our
+//	    browser to Chromium and back, over the in-process signal server
+//	    (internal/rtctest/signal call.html with fake=1 sources), and print
+//	    pass/warn/FAIL with time to connected,
 //	    frames, marker loss, tone frequency and data channel RTT, plus Go
 //	    cross-checks (internal/rtctest/check): frame markers decoded from
 //	    screenshots of the remote video, and tone, burst period and
 //	    glitches from 2.5 s of received PCM. FAIL: not connected, wrong
 //	    codec, too few frames, no marker, wrong tone, no data channel RTT;
 //	    warn: marker anomalies (loss > 25 %, misordered counters). Exit
-//	    status 1 when a row fails. Rows with our engine as a peer are
-//	    listed as not available until rtc/pc works (see oursPeer in
-//	    call.go).
+//	    status 1 when a row fails. Our browser runs one process per page,
+//	    driven over MCP on stdio (-mcp -mcp-eval, see ours.go); without
+//	    -browser its rows are listed as n/a.
 //
 // Limits: every wait has a timeout, page results are capped by the
 // chromium package (MaxReportBytes), probe files by maxProbeFile.

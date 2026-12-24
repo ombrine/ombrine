@@ -228,7 +228,9 @@ func (w *Window) installPerformance(win *Class) {
 }
 
 // timeOriginMS is performance.timeOrigin (ms since the Unix epoch).
-func (w *Window) timeOriginMS() float64 { return float64(w.timeOrigin.UnixNano()) / 1e6 }
+func (w *Window) timeOriginMS() float64 {
+	return floorResolutionMSRes(float64(w.timeOrigin.UnixNano())/1e6, w.timeResolution()) // timeclamp.go
+}
 
 // entryJSON is the [Default] toJSON of an entry (including the resource
 // and navigation timing attributes).

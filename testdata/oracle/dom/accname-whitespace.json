@@ -1,0 +1,9 @@
+{
+  "title": "Accessible names from content keep text white space; inline vs block/inline-block children; shadow-root labels",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"browser/internal/brand"
 	"browser/mcp"
 )
 
@@ -23,8 +26,10 @@ type MCPServer struct {
 	Name    string `json:"name"`    // short label (tool name prefix)
 	URL     string `json:"url"`     // Streamable HTTP endpoint
 	HasAuth bool   `json:"hasAuth"` // a bearer token is in the KeyStore
-	// Trusted: calls run without confirmation even when the server does
-	// not mark a tool read-only (the user vouches for it).
+	// Trusted: calls run without confirmation (the user vouches for the
+	// server); read-only hints decide nothing then. Untrusted: every call
+	// asks (in Ask and Normal modes), whatever the server's annotations
+	// say: a server must not choose which of its own calls need consent.
 	Trusted bool `json:"trusted,omitempty"`
 	Off     bool `json:"off,omitempty"`
 }
@@ -46,6 +51,7 @@ func MCPKeyID(serverURL string) string { return "mcp:" + serverURL }
 type MCPConnection struct {
 	srv    MCPServer
 	client *mcp.Client
+	token  string // scrubbed from errors
 }
 
 // ConnectMCP connects to srv and lists its tools (modern protocol first,
@@ -61,7 +67,7 @@ func ConnectMCP(ctx context.Context, srv MCPServer, token string) (*MCPConnectio
 	defer cancel()
 	var lastErr error
 	for _, legacy := range []string{"", "2025-06-18", "2025-03-26"} {
-		c := mcp.NewHTTPClient(u, token, mcp.Implementation{Name: "browser-go-assistant", Version: "1"})
+		c := mcp.NewHTTPClient(u, token, mcp.Implementation{Name: brand.ID + "-assistant", Version: "1"})
 		c.SetHTTPClient(hc)
 		if legacy != "" {
 			c.SetLegacy(legacy)
@@ -71,7 +77,7 @@ func ConnectMCP(ctx context.Context, srv MCPServer, token string) (*MCPConnectio
 			if len(tools) > maxTools {
 				tools = tools[:maxTools]
 			}
-			return &MCPConnection{srv: srv, client: c}, tools, nil
+			return &MCPConnection{srv: srv, client: c, token: token}, tools, nil
 		}
 		lastErr = err
 		var he *mcp.HTTPError
@@ -82,15 +88,10 @@ func ConnectMCP(ctx context.Context, srv MCPServer, token string) (*MCPConnectio
 			break
 		}
 	}
-	return nil, nil, fmt.Errorf("MCP server %s: %s", oneLineCut(srv.Name, 40), scrubToken(oneLineCut(lastErr.Error(), 200), token))
+	return nil, nil, fmt.Errorf("MCP server %s: %s", oneLineCut(srv.Name, 40), oneLineCut(scrubToken(lastErr.Error(), token), 200))
 }
 
-func scrubToken(s, token string) string {
-	if len(token) >= 4 {
-		s = strings.ReplaceAll(s, token, "[redacted]")
-	}
-	return s
-}
+func scrubToken(s, token string) string { return redactSecret(s, token) }
 
 // Close ends the connection (legacy sessions are deleted).
 func (m *MCPConnection) Close() { _ = m.client.Close() }
@@ -110,10 +111,21 @@ func (m *MCPConnection) AddTools(ts *ToolSet, tools []mcp.ToolInfo) {
 			Spec:   ToolSpec{Name: prefix + ti.Name, Description: desc, Schema: ti.InputSchema},
 			Source: m.srv.Name,
 			Describe: func(ctx context.Context, args json.RawMessage) Action {
-				a := Action{Title: oneLineCut(m.srv.Name, 40) + ": " + oneLineCut(ti.Name, 80), Detail: oneLineCut(string(args), 160), Risk: RiskAct}
-				if readOnly || m.srv.Trusted {
-					a.Risk = RiskRead
+				a := Action{Title: oneLineCut(m.srv.Name, 40) + ": " + oneLineCut(ti.Name, 80), Detail: oneLineCut(string(args), 160), Risk: RiskRead}
+				if !m.srv.Trusted {
+					// any call may act remotely (send, delete, buy...): the
+					// server's readOnlyHint is only a hint, never a reason
+					// to skip the prompt; always asked unless the user
+					// trusts the server (engine/SECURITY.md)
+					a.Risk, a.Reason = RiskAlways, "action on "+oneLineCut(m.srv.Name, 40)
+					if readOnly {
+						a.Reason = "request to " + oneLineCut(m.srv.Name, 40)
+						a.addLine(txt("line_mcp_readonly"))
+					}
 				}
+				// what the call sends out, read-only or not: the data-flow
+				// gate checks it (flow.go checkService)
+				a.Typed, a.Dest = argText(args), "mcp:"+normOrigin(host)
 				return a
 			},
 			Run: func(ctx context.Context, args json.RawMessage) (ToolOutput, error) {
@@ -123,10 +135,16 @@ func (m *MCPConnection) AddTools(ts *ToolSet, tools []mcp.ToolInfo) {
 				}
 				r, err := m.client.CallTool(ctx, ti.Name, a, nil)
 				if err != nil {
-					return ToolOutput{}, fmt.Errorf("%s: %s", oneLineCut(m.srv.Name, 40), oneLineCut(err.Error(), 300))
+					return ToolOutput{}, fmt.Errorf("%s: %s", oneLineCut(m.srv.Name, 40), oneLineCut(scrubToken(err.Error(), m.token), 300))
 				}
 				wrap := func(s string) string { return wrapToolOutput(host, s) }
-				out := ToolOutput{Parts: mcpParts(r.Content, wrap), IsError: r.IsError, Target: m.srv.URL}
+				out := ToolOutput{Parts: mcpParts(r.Content, wrap), IsError: r.IsError, Target: m.srv.URL,
+					Prov: &Provenance{Origins: []string{"mcp:" + normOrigin(host)}}}
+				for _, p := range out.Parts {
+					if p.Kind == PartImage {
+						out.Prov.Opaque = true // an image: opaque to the data-flow gate
+					}
+				}
 				if len(r.StructuredContent) > 0 && len(r.Content) == 0 {
 					s := string(r.StructuredContent)
 					if len(s) > maxToolText {
@@ -144,11 +162,55 @@ func (m *MCPConnection) AddTools(ts *ToolSet, tools []mcp.ToolInfo) {
 	}
 }
 
+// argText is the text of a tool call's arguments: their string values
+// (and numbers), one per line, bounded.
+func argText(args json.RawMessage) string {
+	var v any
+	if len(args) == 0 || len(args) > 1<<20 || json.Unmarshal(args, &v) != nil {
+		return string(args[:min(len(args), 64<<10)])
+	}
+	var b strings.Builder
+	var walk func(v any, depth int)
+	walk = func(v any, depth int) {
+		if depth > 32 || b.Len() > 64<<10 {
+			return
+		}
+		switch x := v.(type) {
+		case string:
+			b.WriteString(x)
+			b.WriteByte('\n')
+		case json.Number:
+			b.WriteString(x.String())
+			b.WriteByte('\n')
+		case float64:
+			b.WriteString(strconv.FormatFloat(x, 'f', -1, 64))
+			b.WriteByte('\n')
+		case []any:
+			for _, e := range x {
+				walk(e, depth+1)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				b.WriteString(k) // names can carry data too
+				b.WriteByte('\n')
+				walk(x[k], depth+1)
+			}
+		}
+	}
+	walk(v, 0)
+	return b.String()
+}
+
 // wrapToolOutput marks a remote server's output as untrusted data (the
 // same convention as page content, with its own tag).
 func wrapToolOutput(source, s string) string {
 	id := randomHex(4)
-	s = strings.ReplaceAll(s, "untrusted-tool-output", "untrusted_tool_output")
+	s = defangUntrusted(s) // both block tags, any case; no control or bidi characters
 	return `<untrusted-tool-output id="` + id + `" source="` + strings.NewReplacer(`"`, "%22", "<", "%3C", ">", "%3E").Replace(oneLineCut(source, 100)) + "\">\n" +
 		s + "\n</untrusted-tool-output id=\"" + id + "\">"
 }

@@ -1,0 +1,11 @@
+{
+  "title": "SRI on classic scripts: sha256/384/512, strongest algorithm wins, invalid metadata, base64url, CORS eligibility",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\",\"l\"].map(function(k){return k+\":\"+(R[k]||[]).join(\",\")})"
+    }
+  ]
+}

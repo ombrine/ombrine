@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -355,10 +356,11 @@ func TestBucketSurvivesReopen(t *testing.T) {
 	if json.Unmarshal(raw, &meta) != nil || meta.Top != key.TopSite || meta.Origin != key.Origin || !meta.Persisted || meta.Usage <= 0 {
 		t.Fatalf("bucket.json: %s", raw)
 	}
-	if st, err := os.Stat(bdir); err != nil || st.Mode().Perm() != 0o700 {
+	// (Windows has no POSIX modes: the profile directory's ACL protects it)
+	if st, err := os.Stat(bdir); err != nil || st.Mode().Perm() != 0o700 && runtime.GOOS != "windows" {
 		t.Fatalf("bucket dir: %v %v", st.Mode(), err)
 	}
-	if st, err := os.Stat(filepath.Join(bdir, bucketMetaName)); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(filepath.Join(bdir, bucketMetaName)); err != nil || st.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("bucket.json mode: %v", err)
 	}
 

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>fixed-pct-overflow</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.w{width:400px}.m{width:min-content}
+table{table-layout:fixed;width:100%;border-collapse:separate;border-spacing:0}td,th{padding:0;height:10px}
+</style></head>
+<body>
+<div class=w style="width:380px"><table id=gh style="border:1px solid"><thead><tr><th colspan=2 style="width:100%;padding-left:16px"></th><th style="width:40%;display:none"></th><th style="display:none"></th><th id=ghd style="width:136px;padding-left:16px"></th></tr></thead><tbody><tr><td colspan=2 id=ghn></td><td style="display:none"></td><td style="display:none"></td><td></td></tr></tbody></table></div>
+<div class=w><table id=t1><tr><td id=t1a style="width:80%"></td><td id=t1b style="width:20%"></td><td style="width:50px"></td></tr></table></div>
+<div class=w><table id=t2><tr><td id=t2a style="width:50%"></td><td id=t2b style="width:450px"></td></tr></table></div>
+<div class=w><table id=t3><tr><td id=t3a style="width:60%;padding:0 20px"></td><td id=t3b style="width:50%"></td><td style="width:100px"></td><td id=t3d></td></tr></table></div>
+<div class=w><table id=t4><col style="width:60%"><col style="width:60%"><col style="width:100px"><tr><td id=t4a></td><td id=t4b></td><td></td></tr></table></div>
+<div class=w><table id=t5 style="border-spacing:10px"><tr><td id=t5a style="width:calc(50% + 100px)"></td><td style="width:100px;padding:0 5px"></td><td id=t5c></td></tr></table></div>
+<div class=w><table id=t6><tr><td id=t6a style="width:20%"></td><td id=t6b style="width:100px"></td></tr></table></div>
+<div class=m id=m1><table><tr><td style="width:50%;padding:0 30px"></td><td style="width:100px"></td></tr></table></div>
+<div class=m id=m2><table><tr><td style="width:50%;padding:0 30px"></td><td></td></tr></table></div>
+</body></html>

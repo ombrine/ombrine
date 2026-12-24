@@ -218,7 +218,7 @@ type Resource struct {
 }
 
 // ResourceReader handles resources/read for URIs not in the static list
-// (e.g. browser-go://artifacts/7); return ErrResourceNotFound if unknown.
+// (e.g. ombrine://artifacts/7); return ErrResourceNotFound if unknown.
 type ResourceReader func(ctx context.Context, s *Session, uri string) ([]ResourceContents, error)
 
 // ErrResourceNotFound is returned by resource readers for unknown URIs.

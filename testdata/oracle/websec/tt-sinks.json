@@ -1,0 +1,13 @@
+{
+  "title": "Trusted Types enforced (require-trusted-types-for 'script'): plain strings at innerHTML, outerHTML, insertAdjacentHTML, script src/text/textContent, iframe srcdoc, setAttribute(onclick/srcdoc), setTimeout, createContextualFragment, DOMParser, Worker throw TypeError and fire securitypolicyviolation (trusted-types-sink, sample); trusted values pass",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "[R.innerHTML,R.outerHTML,R.adjacent]"},
+    {"js": "[R.src,R.text,R.textContent,R.innerText,R.srcdoc]"},
+    {"js": "[R.onclick,R.onclickNS,R.srcdocAttr,R.title]"},
+    {"js": "[R.timeout,R.fragment,R.parser,R.worker,R.nullHTML,R.after]"},
+    {"js": "R.trusted"},
+    {"js": "V.slice().sort()"}
+  ]
+}

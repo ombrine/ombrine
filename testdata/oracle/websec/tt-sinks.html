@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trusted Types enforced (require-trusted-types-for 'script'): plain strings at innerHTML, outerHTML, insertAdjacentHTML, script src/text/textContent, iframe srcdoc, setAttribute(onclick/srcdoc), setTimeout, createContextualFragment, DOMParser, Worker throw TypeError and fire securitypolicyviolation (trusted-types-sink, sample); trusted values pass</title>
+<script>window.R={};window.V=[];window.done=false;
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":String(v)}catch(e){R[n]="threw:"+(e&&e.name)+": "+(e&&e.message)}}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.violatedDirective,e.blockedURI,e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+</head>
+<body>
+<div id="d"></div>
+<script>
+var d = document.getElementById("d");
+var long = new Array(60).join("ab");
+T("innerHTML", function() { d.innerHTML = "<b>" + long + "</b>"; });
+T("outerHTML", function() { d.outerHTML = "<b>x</b>"; });
+T("adjacent", function() { d.insertAdjacentHTML("beforeend", "x"); });
+T("src", function() { document.createElement("script").src = "x.js"; });
+T("text", function() { document.createElement("script").text = "x"; });
+T("textContent", function() { document.createElement("script").textContent = "x"; });
+T("innerText", function() { document.createElement("script").innerText = "x"; });
+T("srcdoc", function() { document.createElement("iframe").srcdoc = "x"; });
+T("onclick", function() { d.setAttribute("ONCLICK", "x"); });
+T("onclickNS", function() { d.setAttributeNS(null, "onclick", "x"); });
+T("srcdocAttr", function() { document.createElement("iframe").setAttribute("srcdoc", "x"); });
+T("title", function() { d.setAttribute("title", "t"); return d.title; });
+T("timeout", function() { return setTimeout("1"); });
+T("fragment", function() { return document.createRange().createContextualFragment("x"); });
+T("parser", function() { return new DOMParser().parseFromString("x", "text/html"); });
+T("worker", function() { return new Worker("w.js"); });
+T("nullHTML", function() { d.innerHTML = null; });
+T("after", function() { return d.innerHTML + "|" + d.getAttribute("onclick"); });
+var p = trustedTypes.createPolicy("p", {createHTML: function(s) { return s; }, createScript: function(s) { return s; }, createScriptURL: function(s) { return s; }});
+T("trusted", function() {
+  d.innerHTML = p.createHTML("<i>ok</i>");
+  var s = document.createElement("script"); s.text = p.createScript("window.ran = 1"); document.body.appendChild(s);
+  d.setAttribute("onclick", p.createScript("1"));
+  var f = document.createElement("iframe"); f.srcdoc = p.createHTML("y");
+  return d.innerHTML + " ran=" + window.ran + " onclick=" + d.getAttribute("onclick") + " srcdoc=" + f.srcdoc;
+});
+</script>
+</body></html>

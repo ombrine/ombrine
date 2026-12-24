@@ -12,12 +12,15 @@ import (
 
 // Migration of the default profile from where older versions kept it.
 //
-// Older versions used ~/.local/share/browser-go/profile (or
+// Older versions were named browser-go and kept the profile and the disk
+// cache in the same OS folders under that name (internal/appdirs); before
+// that, they used ~/.local/share/browser-go/profile (or
 // $XDG_DATA_HOME/browser-go/profile) on every OS, with the disk cache
-// inside the profile. On macOS and Windows the default profile now lives
-// in the OS's application data folder (DefaultDir) and on every OS the
-// default profile's disk cache in the OS's cache folder
-// (DefaultCacheDir). Open moves the old data once:
+// inside the profile. The default profile now lives in the OS's
+// application data folder under the current name (DefaultDir) and its
+// disk cache in the OS's cache folder (DefaultCacheDir). Open moves the
+// old data once, from the most recent old location holding a profile
+// (appdirs.LegacyProfileDirs):
 //
 //   - the profile, when the new profile directory does not exist yet and
 //     the old one is a real directory (not a symlink) holding profile
@@ -27,7 +30,8 @@ import (
 //     then renamed into place, leaving the old directory as it was. If
 //     neither works the old directory stays the profile, so no data is
 //     ever lost or split;
-//   - the disk cache directory of the default profile (Dir/cache), when
+//   - the disk cache directory of the default profile (Dir/cache, or the
+//     old name's cache folder when the profile was just moved), when
 //     the new cache directory does not exist yet: renamed, else left
 //     where it is (it is disposable).
 
@@ -56,11 +60,22 @@ func defaultDirForRead() string {
 		return ""
 	}
 	if _, err := os.Lstat(d); errors.Is(err, fs.ErrNotExist) {
-		if old := appdirs.LegacyProfileDir(); old != "" && looksLikeProfile(old) {
+		if old := legacyProfileDir(); old != "" {
 			return old
 		}
 	}
 	return d
+}
+
+// legacyProfileDir returns the most recent location of older versions
+// that holds a profile, or "".
+func legacyProfileDir() string {
+	for _, old := range appdirs.LegacyProfileDirs() {
+		if looksLikeProfile(old) {
+			return old
+		}
+	}
+	return ""
 }
 
 // migrateLegacy moves the profile at oldDir to newDir if newDir does not
@@ -195,9 +210,13 @@ func copyFile(src, dst string) error {
 // migrateCache moves the disk cache of the default profile at dir from
 // dir/cache to cacheDir if cacheDir does not exist yet (call with the
 // profile locked).
-func migrateCache(dir, cacheDir string) {
-	old := filepath.Join(dir, "cache")
-	if filepath.Clean(old) == filepath.Clean(cacheDir) {
+func migrateCache(dir, cacheDir string) { moveCacheDir(filepath.Join(dir, "cache"), cacheDir) }
+
+// moveCacheDir renames the disk cache directory old to cacheDir if old is
+// a directory and cacheDir does not exist yet (call with the profile
+// locked).
+func moveCacheDir(old, cacheDir string) {
+	if old == "" || filepath.Clean(old) == filepath.Clean(cacheDir) {
 		return
 	}
 	if fi, err := os.Lstat(old); err != nil || !fi.IsDir() {

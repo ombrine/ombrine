@@ -50,8 +50,8 @@ func TestScrollBlit(t *testing.T) {
 				t.Run(fmt.Sprintf("sb%v@%v%s", sb, dpr, pg), func(t *testing.T) {
 					withScrollbarSize(t, sb)
 					// (reset after the page is closed: cleanups run last in, first out)
-					forceDirectPaint = true
-					t.Cleanup(func() { forceDirectPaint = false })
+					forceDirectPaint.Store(true)
+					t.Cleanup(func() { forceDirectPaint.Store(false) })
 					tp := newTestPage(t, false, func(c *Config) { c.DPR = dpr })
 					tp.load(s.URL + pg)
 					var st0 tileStats
@@ -94,7 +94,8 @@ func TestScrollBlit(t *testing.T) {
 // boxInkParts): a transparent full-viewport fixed container (a portal
 // root) and a bordered fixed column, both painted below positioned
 // scrolling content; color: a background on the container, which must
-// keep the frames off the tile cache wherever content scrolls under it.
+// put the content scrolling under it into a layer of its own (layers in
+// paint order).
 func overlayPage(color bool) string {
 	bg := ""
 	if color {
@@ -114,7 +115,9 @@ body{margin:0;font:14px sans-serif}
 }
 
 // TestHoistBorderOnlyFixed checks that frames under fixed boxes that
-// paint at most a border come from the tile cache and match full paints.
+// paint at most a border come from the tile cache with one scrolling
+// layer, under a translucent fixed overlay with layers in paint order,
+// and match full paints.
 func TestHoistBorderOnlyFixed(t *testing.T) {
 	s := newServer(t, map[string]string{"/o": overlayPage(false), "/c": overlayPage(true)})
 	for _, pg := range []string{"/o", "/c"} {
@@ -123,7 +126,7 @@ func TestHoistBorderOnlyFixed(t *testing.T) {
 			tp.load(s.URL + pg)
 			var st0 tileStats
 			tp.do(func(d *Doc) {
-				tileStep(t, d, "first", pg == "/o")
+				tileStep(t, d, "first", true)
 				st0 = d.ds.p.tiles.stats
 			})
 			for i, y := range []float64{40, 100, 300, 290, 0, 700, 1200} {
@@ -132,13 +135,14 @@ func TestHoistBorderOnlyFixed(t *testing.T) {
 						d.Document().GetElementByID("i5").SetAttribute("style", "background:#fcc")
 					}
 					d.ds.scrollTo(0, y)
-					tileStep(t, d, fmt.Sprintf("scroll %d to %v", i, y), pg == "/o")
+					tileStep(t, d, fmt.Sprintf("scroll %d to %v", i, y), true)
 				})
 			}
 			var st tileStats
-			tp.do(func(d *Doc) { st = d.ds.p.tiles.stats })
-			if pg == "/c" && st.frames > st0.frames {
-				t.Errorf("%d tiled frames under a translucent fixed overlay", st.frames-st0.frames)
+			var ns int
+			tp.do(func(d *Doc) { st, ns = d.ds.p.tiles.stats, d.ds.p.tiles.nScroll })
+			if want := 1 + b2i(pg == "/c"); ns != want || st.frames-st0.frames < 7 {
+				t.Errorf("%d tiled frames, want 7 or more, %d scrolling layers (want %d)", st.frames-st0.frames, ns, want)
 			}
 		})
 	}

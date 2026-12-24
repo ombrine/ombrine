@@ -10,6 +10,10 @@ import (
 // are truncated (the rest is read and discarded up to the terminator).
 const MaxPaste = 1 << 20
 
+// MaxReply is the longest terminal reply string (DCS, APC, OSC, PM)
+// delivered as an EvReply; longer ones are dropped up to their terminator.
+const MaxReply = 4096
+
 const (
 	maxSeq = 64 // longest CSI/SS3 parameter run accepted before the sequence is dropped
 	// pasteIdleFlushes is how many consecutive Flush calls without any input
@@ -38,6 +42,7 @@ const evPasteStart EventKind = -1
 type Decoder struct {
 	buf     []byte // undecoded input; after Feed only an incomplete item
 	skip    bool   // discarding the tail of an oversized CSI sequence
+	skipStr bool   // discarding the tail of an oversized reply string
 	inPaste bool
 	paste   []byte
 	idle    int // Flush calls since the last input while inPaste
@@ -46,7 +51,7 @@ type Decoder struct {
 // Pending reports whether input is buffered that a later Feed or Flush will
 // resolve.
 func (d *Decoder) Pending() bool {
-	return len(d.buf) > 0 || d.inPaste
+	return len(d.buf) > 0 || d.inPaste || d.skipStr
 }
 
 // Feed decodes b (appended to whatever was buffered) and returns the
@@ -73,6 +78,15 @@ func (d *Decoder) Feed(b []byte) []Event {
 			evs = append(evs, d.endPaste())
 			continue
 		}
+		if d.skipStr {
+			n, done := skipString(p[i:])
+			i += n
+			if !done {
+				break
+			}
+			d.skipStr = false
+			continue
+		}
 		if d.skip {
 			c := p[i]
 			switch {
@@ -90,9 +104,13 @@ func (d *Decoder) Feed(b []byte) []Event {
 		if n == 0 {
 			break // incomplete; wait for more input or Flush
 		}
-		if n < 0 { // oversized CSI: drop it and skip its tail
+		if n < 0 { // oversized CSI or reply string: drop it and skip its tail
+			if i+1 < len(p) && p[i] == 0x1b && isStrIntro(p[i+1]) {
+				d.skipStr = true
+			} else {
+				d.skip = true
+			}
 			i += -n
-			d.skip = true
 			continue
 		}
 		i += n
@@ -116,6 +134,12 @@ func (d *Decoder) Feed(b []byte) []Event {
 // Flush resolves buffered input after an input pause; see Decoder.
 func (d *Decoder) Flush() []Event {
 	d.skip = false
+	if d.skipStr {
+		// an unterminated oversized reply: whatever follows is input again
+		d.skipStr = false
+		d.buf = d.buf[:0]
+		return nil
+	}
 	if d.inPaste {
 		d.idle++
 		if d.idle < pasteIdleFlushes {
@@ -126,6 +150,22 @@ func (d *Decoder) Flush() []Event {
 		return []Event{d.endPaste()}
 	}
 	var evs []Event
+	// An unterminated reply string (ESC P, ESC _, ESC ], ESC ^) was a key
+	// with Alt: the introducer, then the rest as typed input.
+	for n := 0; len(d.buf) >= 2 && d.buf[0] == 0x1b && isStrIntro(d.buf[1]) && n < MaxReply; n++ {
+		evs = append(evs, runeEv(rune(d.buf[1]), ModAlt))
+		rest := append([]byte(nil), d.buf[2:]...)
+		d.buf = d.buf[:0]
+		evs = append(evs, d.Feed(rest)...)
+		if d.inPaste {
+			return evs
+		}
+		if d.skipStr {
+			d.skipStr = false
+			d.buf = d.buf[:0]
+		}
+	}
+	d.skip = false
 	p := d.buf
 	for len(p) > 0 && p[0] == 0x1b {
 		if len(p) == 1 {
@@ -251,6 +291,8 @@ func parseEsc(p []byte) (int, Event, bool) {
 		return parseCSI(p)
 	case 'O':
 		return parseSS3(p)
+	case 'P', '_', ']', '^':
+		return parseString(p)
 	case 0x1b:
 		if len(p) == 2 {
 			return 0, ev, false
@@ -264,7 +306,11 @@ func parseEsc(p []byte) (int, Event, bool) {
 			if n < 0 {
 				return n - 1, ev, false
 			}
-			if ok && ev.Kind == EvKey {
+			if ok && ev.Kind != EvKey {
+				// Esc, then a paste, mouse or focus event: both count
+				return 1, keyEv(KeyEscape, 0), true
+			}
+			if ok {
 				ev.Mod |= ModAlt
 			}
 			return n + 1, ev, ok
@@ -280,6 +326,58 @@ func parseEsc(p []byte) (int, Event, bool) {
 	}
 	ev.Mod |= ModAlt
 	return n + 1, ev, true
+}
+
+// isStrIntro reports the second byte of the string sequences a terminal
+// sends as replies: DCS (ESC P), APC (ESC _), OSC (ESC ]) and PM (ESC ^).
+func isStrIntro(c byte) bool { return c == 'P' || c == '_' || c == ']' || c == '^' }
+
+// parseString decodes a reply string ESC intro ... terminated by ST
+// (ESC \) or BEL. It is incomplete (0) until the terminator arrives;
+// longer than MaxReply it is dropped (a negative n: the caller skips the
+// rest up to the terminator).
+func parseString(p []byte) (int, Event, bool) {
+	var ev Event
+	for i := 2; i < len(p); i++ {
+		if i-2 > MaxReply {
+			return -i, ev, false
+		}
+		switch p[i] {
+		case 0x07:
+			return i + 1, Event{Kind: EvReply, Rune: rune(p[1]), Text: string(p[2:i])}, true
+		case 0x18, 0x1a: // CAN, SUB: cancelled
+			return i + 1, ev, false
+		case 0x1b:
+			if i+1 == len(p) {
+				return 0, ev, false
+			}
+			if p[i+1] == '\\' {
+				return i + 2, Event{Kind: EvReply, Rune: rune(p[1]), Text: string(p[2:i])}, true
+			}
+			return i, ev, false // a new sequence: the string is dropped
+		}
+	}
+	return 0, ev, false
+}
+
+// skipString consumes the tail of an oversized reply string: the bytes
+// used and whether the terminator was found.
+func skipString(p []byte) (int, bool) {
+	for i, c := range p {
+		switch c {
+		case 0x07, 0x18, 0x1a:
+			return i + 1, true
+		case 0x1b:
+			if i+1 == len(p) {
+				return i, false
+			}
+			if p[i+1] == '\\' {
+				return i + 2, true
+			}
+			return i, true
+		}
+	}
+	return len(p), false
 }
 
 func parseSS3(p []byte) (int, Event, bool) {
@@ -488,10 +586,18 @@ func decodeCSI(raw []byte, final byte) (Event, bool) {
 		}
 		return mouseEv(ps[0], ps[1]-1, ps[2]-1, final == 'm')
 	}
+	if (final == 'c' || final == 'q') && len(raw) > 0 && (raw[0] == '?' || raw[0] == '>') {
+		// device attributes (DA1 ESC [ ? ... c, DA2 ESC [ > ... c)
+		return Event{Kind: EvReply, Rune: rune(final), Text: string(raw)}, true
+	}
 	var pbuf [maxParams]int
 	ps, ok := parseParams(&pbuf, raw)
 	if !ok {
 		return ev, false // private markers (?, >, =) and intermediates: not keys
+	}
+	if final == 't' && len(ps) == 3 && (ps[0] == 4 || ps[0] == 6 || ps[0] == 8) {
+		// XTWINOPS size reports: 4 window px, 6 cell px, 8 text area cells
+		return Event{Kind: EvReply, Rune: 't', Text: string(raw)}, true
 	}
 	switch final {
 	case 'A', 'B', 'C', 'D', 'H', 'F', 'P', 'Q', 'R', 'S':

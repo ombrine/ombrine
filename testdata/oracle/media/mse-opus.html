@@ -7,8 +7,25 @@ var a = new Audio();
 var log = mediaLog(a, []);
 R.log = log;
 var ms = new MediaSource();
+// Chromium's media thread races its main thread in this case, so under
+// load the same page gives different results (32 runs of Chromium 156 on
+// one host). The duration changes from the append (init segment, then
+// media past it) reach the element as one or two durationchange events,
+// some before HAVE_METADATA and some after, and the element can reach
+// HAVE_METADATA before or after sourceended. steady() keeps one
+// durationchange without its readyState, and the element's readyState is
+// recorded only at sourceopen. loadedmetadata can also read 4
+// (metaSettled in medialog.js).
+function steady(log) {
+  var out = [];
+  metaSettled(log).forEach(function (e) {
+    if (e.indexOf('durationchange:') === 0) e = 'durationchange';
+    if (e !== 'durationchange' || out[out.length - 1] !== e) out.push(e);
+  });
+  return out;
+}
 ['sourceopen', 'sourceended', 'sourceclose'].forEach(function (t) {
-  ms.addEventListener(t, function () { R.ms.push(t + ':' + ms.readyState + ':' + a.readyState); });
+  ms.addEventListener(t, function () { R.ms.push(t + ':' + ms.readyState + (t === 'sourceopen' ? ':' + a.readyState : '')); });
 });
 ms.addEventListener('sourceopen', function () {
   R.durationAtOpen = String(ms.duration);

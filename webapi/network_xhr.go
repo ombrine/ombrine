@@ -10,6 +10,7 @@ import (
 
 	"browser/dom"
 	"browser/html"
+	"browser/internal/csp"
 	"browser/js"
 	"browser/netload"
 	"browser/xml"
@@ -403,6 +404,7 @@ func (w *Window) installXHR() {
 		if err != nil {
 			c.DOMError("SyntaxError", "Failed to execute 'send' on 'XMLHttpRequest': Invalid URL")
 		}
+		u = w.cspUpgrade(u) // upgrade-insecure-requests (csp.go)
 		docURL, org := w.netContext()
 		hdr := x.headers.toHTTP()
 		if x.auth != "" && hdr.Get("Authorization") == "" {
@@ -413,11 +415,14 @@ func (w *Window) installXHR() {
 			cred = "include"
 		}
 		nr := &netRequest{url: u, method: x.method, header: hdr, body: data, mode: "cors", credentials: cred,
-			cache: "default", redirect: "follow", referrer: "client", docURL: docURL, origin: org.Serialize(), org: org,
-			topURL: w.topDocURL(), preflight: x.uploadListeners && hasBody, loader: w.host.Loader(), space: w.addrSpace()}
+			cache: "default", redirect: "follow", referrer: w.clientReferrer("client"), docURL: docURL, origin: org.Serialize(), org: org,
+			topURL: w.topDocURL(), preflight: x.uploadListeners && hasBody, loader: w.host.Loader(), space: w.addrSpace(),
+			crossSite: w.crossSiteAncestor(), refPolicy: w.docReferrerPolicy()} // referrer.go
 		if !hasBody {
 			nr.body = nil
 		}
+		w.cspNetRequest(nr)
+		w.swNetRequest(nr, "") // sw_fetch.go: through the controlling service worker
 		x.reqBodyLen = len(data)
 		x.uploadComplete = !hasBody
 		x.sendFlag = true
@@ -425,6 +430,10 @@ func (w *Window) installXHR() {
 		x.hasCached = false
 
 		if !x.async {
+			if !w.cspAllowsRequest(csp.ConnectSrc, u) {
+				c.Check(x.requestError("error", "NetworkError"))
+				return js.Undefined
+			}
 			ctx, cancel := w.ctx, context.CancelFunc(func() {})
 			if x.timeout > 0 {
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(x.timeout)*time.Millisecond)
@@ -455,6 +464,16 @@ func (w *Window) installXHR() {
 			x.progress(x.upload, "loadstart", 0, x.reqBodyLen)
 		}
 		if x.gen != gen || x.state != xhrOpened || !x.sendFlag {
+			return js.Undefined
+		}
+		if !w.cspAllowsRequest(csp.ConnectSrc, u) {
+			// blocked by connect-src: a network error from a task, as in
+			// Chromium (send() does not throw)
+			w.Post("networking", func() {
+				if x.gen == gen && x.sendFlag {
+					x.requestError("error", "NetworkError")
+				}
+			})
 			return js.Undefined
 		}
 		ctx, cancel := context.WithCancel(w.ctx)
@@ -628,7 +647,7 @@ func (w *Window) xhrDocument(x *xhr) js.Value {
 			return js.Null
 		}
 		src, enc := netload.DecodeHTMLForXHR(x.body(), x.charset())
-		d := html.ParseString(src, html.ParseOptions{URL: x.resp.url})
+		d, _ := html.ParseChecked(src, w.scriptParseOptions(x.resp.url)) // interruptible, budgeted (dombudget.go)
 		d.ScriptingEnabled = false
 		d.ReadyState = "complete"
 		d.URL = x.resp.url

@@ -1,0 +1,13 @@
+{
+  "title": "CSP base-uri 'self': a cross-origin <base href> is ignored (baseURI and relative URLs unchanged)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "[R.base,R.href]"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

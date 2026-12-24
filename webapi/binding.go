@@ -73,8 +73,93 @@ type Class struct {
 	pristine map[string]pristineMember
 }
 
-// pristineMember is a member's operation (fn) or accessor (get, set).
-type pristineMember struct{ fn, get, set *js.Object }
+// pristineMember is a member's operation (fn) or accessor (get, set). A
+// member defined lazily keeps its record instead: funcs creates private
+// function objects from it when a forwarded call first needs them.
+type pristineMember struct {
+	fn, get, set *js.Object
+	lazy         *lazyMember
+}
+
+// pristineFuncs returns cl's pristine member with its function objects
+// created.
+func (cl *Class) pristineFuncs(member string) (pristineMember, bool) {
+	m, ok := cl.pristine[member]
+	if ok && m.lazy != nil {
+		f, s := m.lazy.ResolveLazy()
+		if m.lazy.kind == lazyAttr {
+			m = pristineMember{get: f, set: s}
+		} else {
+			m = pristineMember{fn: f}
+		}
+		cl.pristine[member] = m
+	}
+	return m, ok
+}
+
+// lazyMember is a regular operation or attribute of an interface whose
+// function objects are created when the property is first used
+// (js.LazyProperty): a realm defines thousands of members and a page uses
+// few of them. ResolveLazy builds exactly what the eager definition built.
+type lazyMember struct {
+	cl     *Class
+	name   string
+	fn     Fn    // operation, or attribute getter
+	set    SetFn // attribute setter (nil: readonly)
+	length int32
+	kind   uint8
+}
+
+const (
+	lazyMethod        uint8 = iota // Method: brand and required-argument checks
+	lazyMethodOptArgs              // MethodOptArgs: brand check only
+	lazyPromiseMethod              // PromiseMethod: exceptions reject the returned promise
+	lazyAttr                       // Getter, Prop
+)
+
+// ResolveLazy implements js.LazyProperty.
+func (m *lazyMember) ResolveLazy() (fn, set *js.Object) {
+	cl := m.cl
+	w := cl.W
+	full := cl.Name + "." + m.name
+	switch m.kind {
+	case lazyMethod:
+		return w.rt.NewFunction(m.name, int(m.length), w.wrapFn(full, cl.branded(m.name, arity(int(m.length), m.fn)))), nil
+	case lazyMethodOptArgs:
+		return w.rt.NewFunction(m.name, int(m.length), w.wrapFn(full, cl.branded(m.name, m.fn))), nil
+	case lazyPromiseMethod:
+		return w.rt.NewFunction(m.name, int(m.length), w.wrapFn(full, cl.promiseOp(m.name, int(m.length), m.fn))), nil
+	}
+	fn = w.rt.NewFunction("get "+m.name, 0, w.wrapFn(full, cl.branded(m.name, m.fn)))
+	if m.set != nil {
+		set = w.rt.NewFunction("set "+m.name, 1, w.wrapFn(full, cl.attrSetter(m.name, m.set)))
+	}
+	return fn, set
+}
+
+// attrSetter is the body of an attribute's setter function.
+func (cl *Class) attrSetter(name string, set SetFn) Fn {
+	return cl.brandedSet(name, func(c *Call) js.Value {
+		set(c, c.Arg(0))
+		return js.Undefined
+	})
+}
+
+// lazyOp installs a regular operation on the interface's members object
+// like defineOp, creating its function on first use.
+func (cl *Class) lazyOp(kind uint8, name string, length int, fn Fn) {
+	m := &lazyMember{cl: cl, name: name, fn: fn, length: int32(length), kind: kind}
+	cl.members().DefineLazyMethod(name, m, true, true, true)
+	cl.keepPristine(name, pristineMember{lazy: m})
+}
+
+// lazyAttrDef installs an attribute accessor on the interface's members
+// object like defineAttr, creating its functions on first use.
+func (cl *Class) lazyAttrDef(name string, get Fn, set SetFn) {
+	m := &lazyMember{cl: cl, name: name, fn: get, set: set, kind: lazyAttr}
+	cl.members().DefineLazyAccessor(name, m, true, true)
+	cl.keepPristine(name, pristineMember{lazy: m})
+}
 
 // unforgeableMember is one [LegacyUnforgeable] attribute (get, set) or
 // operation (value).
@@ -166,6 +251,9 @@ func (w *Window) freeCall(c *Call) {
 func (w *Window) recovered(r any, name string) error {
 	switch x := r.(type) {
 	case throwSignal:
+		if e := w.hostPoll.intr; e != nil {
+			return e // the work failed because the script was terminated (dombudget.go)
+		}
 		return w.toJSError(x.err)
 	case *js.InterruptedError:
 		return x
@@ -317,7 +405,7 @@ func (cl *Class) forwardWindow(c *Call, member string, setter bool) (js.Value, b
 	}
 	var res js.Value
 	var err error
-	pm, ok := tcl.pristine[member]
+	pm, ok := tcl.pristineFuncs(member)
 	fn := pm.fn
 	switch {
 	case !ok:
@@ -394,7 +482,7 @@ func (cl *Class) brandedKind(member string, setter bool, fn Fn) Fn {
 // fewer arguments throw a TypeError before fn runs (WebIDL 3.7.7
 // overload resolution, step "if args < shortest required length").
 func (cl *Class) Method(name string, length int, fn Fn) *Class {
-	cl.defineOp(cl.members(), name, length, cl.W.wrapFn(cl.Name+"."+name, cl.branded(name, arity(length, fn))))
+	cl.lazyOp(lazyMethod, name, length, fn)
 	return cl
 }
 
@@ -403,9 +491,15 @@ func (cl *Class) Method(name string, length int, fn Fn) *Class {
 // returned promise instead of being thrown (WebIDL 3.7.7, "if the
 // operation returns a promise type").
 func (cl *Class) PromiseMethod(name string, length int, fn Fn) *Class {
+	cl.lazyOp(lazyPromiseMethod, name, length, fn)
+	return cl
+}
+
+// promiseOp is the body of a promise-returning operation (PromiseMethod).
+func (cl *Class) promiseOp(name string, length int, fn Fn) Fn {
 	w := cl.W
 	inner := cl.branded(name, arity(length, fn))
-	cl.defineOp(cl.members(), name, length, w.wrapFn(cl.Name+"."+name, func(c *Call) (ret js.Value) {
+	return func(c *Call) (ret js.Value) {
 		defer func() {
 			if r := recover(); r != nil {
 				ts, ok := r.(throwSignal)
@@ -417,8 +511,7 @@ func (cl *Class) PromiseMethod(name string, length int, fn Fn) *Class {
 			}
 		}()
 		return inner(c)
-	}))
-	return cl
+	}
 }
 
 // PromiseGetter adds a read-only attribute of a promise type: a failed
@@ -446,7 +539,7 @@ func (cl *Class) PromiseGetter(name string, get Fn) *Class {
 // arguments (async iterator return(value), WebIDL 3.7.10.2): no
 // required-argument check.
 func (cl *Class) MethodOptArgs(name string, length int, fn Fn) *Class {
-	cl.defineOp(cl.members(), name, length, cl.W.wrapFn(cl.Name+"."+name, cl.branded(name, fn)))
+	cl.lazyOp(lazyMethodOptArgs, name, length, fn)
 	return cl
 }
 
@@ -511,24 +604,16 @@ func (cl *Class) defineAttr(o *js.Object, name string, get, set js.NativeFunc) {
 
 // Getter adds a read-only accessor.
 func (cl *Class) Getter(name string, get Fn) *Class {
-	cl.defineAttr(cl.members(), name, cl.W.wrapFn(cl.Name+"."+name, cl.branded(name, get)), nil)
+	cl.lazyAttrDef(name, get, nil)
 	return cl
 }
 
 // Prop adds a read/write accessor.
 func (cl *Class) Prop(name string, get Fn, set SetFn) *Class {
-	var s js.NativeFunc
-	if set != nil {
-		sf := cl.brandedSet(name, func(c *Call) js.Value {
-			set(c, c.Arg(0))
-			return js.Undefined
-		})
-		s = cl.W.wrapFn(cl.Name+"."+name, sf)
-	} else {
-		// [Replaceable]-less readonly attribute: setter ignored in sloppy
-		// mode; keep it an accessor without setter.
-	}
-	cl.defineAttr(cl.members(), name, cl.W.wrapFn(cl.Name+"."+name, cl.branded(name, get)), s)
+	// a nil set is a readonly attribute without [Replaceable]: the
+	// assignment is ignored in sloppy mode; it stays an accessor without
+	// setter
+	cl.lazyAttrDef(name, get, set)
 	return cl
 }
 
@@ -1065,7 +1150,7 @@ func (w *Window) addIndexedIterators() {
 			continue
 		}
 		// (indexed getters without an item() operation are listed by name)
-		if name != "HTMLFormElement" && name != "TextTrackList" && name != "AudioTrackList" && name != "VideoTrackList" {
+		if name != "HTMLFormElement" && name != "TextTrackList" && name != "AudioTrackList" && name != "VideoTrackList" && name != "SourceBufferList" {
 			if _, ok := p.OwnDataValue(js.StrKey("item")); !ok {
 				continue
 			}

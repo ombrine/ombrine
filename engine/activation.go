@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"browser/dom"
+	"browser/webapi"
 )
 
 // User activation (HTML "Tracking user activation"), minimal model.
@@ -44,6 +45,8 @@ func activationTriggering(ev *dom.Event) bool {
 		pt := "mouse"
 		if md, ok := ev.Detail.(*MouseDetail); ok && md.PointerType != "" {
 			pt = md.PointerType
+		} else if ed, ok := ev.Detail.(*webapi.EventData); ok && ed.PointerType != "" {
+			pt = ed.PointerType // touch pointers (touch.go)
 		}
 		return (ev.Type == "pointerdown") == (pt == "mouse")
 	}
@@ -72,6 +75,25 @@ func (ds *docState) notifyActivation() {
 	for d, i := ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
 		d.lastActivation = now
 		d.stickyActivation = true
+	}
+	if ds.p.cur != nil && ds.top() == ds.p.cur {
+		ds.p.unloadHint.Store(true) // beforeunload.go
+	}
+}
+
+// carryActivation records Chromium's "had sticky user activation before
+// navigation" on ds, the new document of a frame whose previous document
+// prev was same-origin and had sticky activation (or had it carried
+// over itself): the autoplay policy counts it as activated (media.go
+// HasStickyActivation), so a reloaded or same-origin navigated page may
+// play with sound, as in Chromium. navigator.userActivation and the other
+// activation-gated APIs do not see it.
+func (ds *docState) carryActivation(prev *docState) {
+	if prev == nil || prev == ds || !(prev.stickyActivation || prev.stickyBeforeNav) {
+		return
+	}
+	if !ds.org.IsOpaque() && prev.org.SameOrigin(ds.org) {
+		ds.stickyBeforeNav = true
 	}
 }
 

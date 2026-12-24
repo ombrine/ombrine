@@ -5,11 +5,27 @@ import "strings"
 // Pattern matching for network rules. Patterns contain literal bytes,
 // `*` (any run) and `^` (a separator character or the end of the URL).
 // Matching is greedy leftmost per `*`-separated segment, which is exact
-// for this glob language and linear in the URL for each starting point.
+// for this glob language. Each segment is located by its longest literal
+// run (strings.Index) and verified around it; a segment of separators
+// only is found by one scan. A hostile URL can still make verification
+// repeat (a short literal occurring everywhere), so every comparison is
+// charged to a per-request budget (matchBudget): once it is spent the
+// remaining patterns of the request do not match. Real lists against
+// real URLs use a tiny fraction of it.
 
-// matchSegmentAt reports whether seg (no '*') matches s at i; atEnd
-// allows a final '^' to match the end of s. It returns the end offset.
-func matchSegmentAt(seg, s string, i int, last bool) (int, bool) {
+// matchBudget is the number of byte comparisons one request may spend
+// in pattern verification (all its candidate rules together): about a
+// millisecond of work.
+const matchBudget = 1 << 21
+
+// matchSegmentAt reports whether seg (no '*') matches s at i; last
+// allows a final '^' of the whole pattern to match the end of s. It
+// returns the end offset. Each byte compared costs one unit of *budget.
+func matchSegmentAt(seg, s string, i int, last bool, budget *int) (int, bool) {
+	*budget -= len(seg) + 1
+	if *budget < 0 {
+		return 0, false
+	}
 	for k := 0; k < len(seg); k++ {
 		c := seg[k]
 		if i >= len(s) {
@@ -31,38 +47,82 @@ func matchSegmentAt(seg, s string, i int, last bool) (int, bool) {
 	return i, true
 }
 
+// longestLiteral returns the longest run of seg without '^' and its
+// offset in seg ("" if seg is only separators).
+func longestLiteral(seg string) (string, int) {
+	best, bestAt := "", 0
+	for i := 0; i < len(seg); {
+		if seg[i] == '^' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(seg) && seg[j] != '^' {
+			j++
+		}
+		if j-i > len(best) {
+			best, bestAt = seg[i:j], i
+		}
+		i = j
+	}
+	return best, bestAt
+}
+
+// findSeparators finds the leftmost run of n separators in s at or after
+// from (with last, a run cut short by the end of s by one also counts:
+// the final '^' matches the end).
+func findSeparators(n int, s string, from int, last bool, budget *int) (start, end int, ok bool) {
+	*budget -= len(s) - from + 1
+	if *budget < 0 {
+		return 0, 0, false
+	}
+	run := 0
+	for i := from; i < len(s); i++ {
+		if !isSeparator(s[i]) {
+			run = 0
+			continue
+		}
+		run++
+		if run == n {
+			return i + 1 - n, i + 1, true
+		}
+	}
+	if last && run == n-1 {
+		return len(s) - run, len(s), true
+	}
+	return 0, 0, false
+}
+
 // findSegment finds the leftmost match of seg in s at or after from.
-func findSegment(seg, s string, from int, last bool) (start, end int, ok bool) {
+func findSegment(seg, s string, from int, last bool, budget *int) (start, end int, ok bool) {
 	if seg == "" {
 		return from, from, true
 	}
-	// fast path: a literal prefix located with strings.Index
-	lit := seg
-	if k := strings.IndexByte(seg, '^'); k >= 0 {
-		lit = seg[:k]
+	lit, off := longestLiteral(seg)
+	if lit == "" {
+		return findSeparators(len(seg), s, from, last, budget)
 	}
-	for from <= len(s) {
-		var i int
-		if lit != "" {
-			k := strings.Index(s[from:], lit)
-			if k < 0 {
-				return 0, 0, false
-			}
-			i = from + k
-		} else {
-			i = from
+	// candidates: occurrences of the literal at offset off
+	for at := from + off; at <= len(s); {
+		k := strings.Index(s[at:], lit)
+		if k < 0 {
+			return 0, 0, false
 		}
-		if e, ok := matchSegmentAt(seg, s, i, last); ok {
+		i := at + k - off
+		if e, ok := matchSegmentAt(seg, s, i, last, budget); ok {
 			return i, e, true
 		}
-		from = i + 1
+		if *budget < 0 {
+			return 0, 0, false
+		}
+		at += k + 1
 	}
 	return 0, 0, false
 }
 
 // matchGlob matches pattern p against s. anchoredStart pins the match
 // to start at offset start; anchoredEnd requires it to end at len(s).
-func matchGlob(p, s string, start int, anchoredStart, anchoredEnd bool) bool {
+func matchGlob(p, s string, start int, anchoredStart, anchoredEnd bool, budget *int) bool {
 	pos := start
 	first := true
 	for {
@@ -73,28 +133,26 @@ func matchGlob(p, s string, start int, anchoredStart, anchoredEnd bool) bool {
 		}
 		last := star < 0
 		if first && anchoredStart {
-			e, ok := matchSegmentAt(seg, s, pos, last)
+			e, ok := matchSegmentAt(seg, s, pos, last, budget)
 			if !ok {
 				return false
 			}
 			pos = e
 		} else if last && anchoredEnd {
-			// the last segment must end exactly at len(s): try the
-			// leftmost occurrence that does (a trailing '^' may match
-			// zero characters at the end)
-			for from := pos; from <= len(s); {
-				st, e, ok := findSegment(seg, s, from, true)
-				if !ok {
-					return false
+			// the last segment must end exactly at len(s): it has a fixed
+			// length, so only two starts can do (one more when its
+			// trailing '^' matches the end of s)
+			for _, st := range [2]int{len(s) - len(seg), len(s) - len(seg) + 1} {
+				if st < pos || st > len(s) || st == len(s)-len(seg)+1 && seg[len(seg)-1] != '^' {
+					continue
 				}
-				if e == len(s) {
+				if e, ok := matchSegmentAt(seg, s, st, true, budget); ok && e == len(s) {
 					return true
 				}
-				from = st + 1
 			}
 			return false
 		} else {
-			_, e, ok := findSegment(seg, s, pos, last)
+			_, e, ok := findSegment(seg, s, pos, last, budget)
 			if !ok {
 				return false
 			}
@@ -112,23 +170,29 @@ func matchGlob(p, s string, start int, anchoredStart, anchoredEnd bool) bool {
 // (lower-cased unless the rule is match-case). hostStart/hostEnd delimit
 // the host in u.
 func matchPattern(p string, flags uint16, u string, hostStart, hostEnd int) bool {
+	budget := matchBudget
+	return matchPatternB(p, flags, u, hostStart, hostEnd, &budget)
+}
+
+// matchPatternB is matchPattern charging the request's budget.
+func matchPatternB(p string, flags uint16, u string, hostStart, hostEnd int, budget *int) bool {
 	right := flags&fRightAnchor != 0
 	switch {
 	case flags&fHostAnchor != 0:
 		// at the host start or after any '.' of the host
-		for i := hostStart; i < hostEnd; i++ {
+		for i := hostStart; i < hostEnd && *budget >= 0; i++ {
 			if i != hostStart && u[i-1] != '.' {
 				continue
 			}
-			if matchGlob(p, u, i, true, right) {
+			if matchGlob(p, u, i, true, right, budget) {
 				return true
 			}
 		}
 		return false
 	case flags&fLeftAnchor != 0:
-		return matchGlob(p, u, 0, true, right)
+		return matchGlob(p, u, 0, true, right, budget)
 	}
-	return matchGlob(p, u, 0, false, right)
+	return matchGlob(p, u, 0, false, right, budget)
 }
 
 // hostSpan finds the host in an absolute URL: after "scheme://" and any
@@ -185,7 +249,37 @@ func urlTokens(u string, out *[maxURLTokens]uint32) (n int, overflow bool) {
 		n++
 		i = j
 	}
+	if n > 32 {
+		n = dedupTokens(out[:n])
+	}
 	return n, false
+}
+
+// dedupTokens removes repeated hashes from toks in place, keeping the
+// first occurrence of each, and returns the new length (a URL repeating
+// one token must not make every candidate rule be tried again for each).
+func dedupTokens(toks []uint32) int {
+	var set [2 * maxURLTokens]uint32
+	const mask = 2*maxURLTokens - 1
+	n := 0
+	for _, t := range toks {
+		s := t & mask
+		dup := false
+		for set[s] != 0 {
+			if set[s] == t {
+				dup = true
+				break
+			}
+			s = (s + 1) & mask
+		}
+		if dup {
+			continue
+		}
+		set[s] = t
+		toks[n] = t
+		n++
+	}
+	return n
 }
 
 // urlTokensAll returns the distinct token hashes of a long URL: rules

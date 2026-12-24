@@ -14,13 +14,16 @@ package webapi
 // audio before writing, so Write never waits and a resumed context plays
 // recent audio. No goroutine is needed.
 //
-// MediaStreamAudioDestinationNode has the JS surface Chromium has (one
-// input, no output, channelCount 2 "explicit", a .stream with one audio
-// track labelled "MediaStreamAudioDestinationNode"), but media/webaudio
-// has no node whose rendered input Go can read, so its track carries no
-// audio yet: the node's engine side is a GainNode whose output goes
-// nowhere and the track's source delivers no chunks. The tap node this
-// needs is requested in media/webaudio/TODO.md.
+// MediaStreamAudioDestinationNode (one input, no output, channelCount 2
+// "explicit", a .stream with one audio track labelled
+// "MediaStreamAudioDestinationNode") is the engine's stream destination
+// tap (ctx.NewStreamDestination): each rendered quantum of its input is
+// copied, on the render goroutine, into 10 ms interleaved chunks, and a
+// delivery goroutine hands them to the track's sinks (an RTCRtpSender, a
+// MediaStreamAudioSourceNode of any context, a MediaRecorder): sinks
+// never run under the engine lock, which a sink feeding a node of the
+// same context would take. At most destQueueChunks chunks wait; past
+// that the oldest are dropped (a stalled consumer gets recent audio).
 
 import (
 	"crypto/rand"
@@ -152,20 +155,17 @@ func (w *Window) waBuildStreamSource(c *Call, ch *audioCtxHost, o *js.Object, s 
 // waBuildStreamDestination creates a MediaStreamAudioDestinationNode and
 // its stream (see the file comment: the track carries no audio yet).
 func (w *Window) waBuildStreamDestination(c *Call, ch *audioCtxHost, o *js.Object) *audioNodeHost {
-	n, err := ch.ctx.NewGain()
+	src := &destSource{id: randomDeviceID(), rate: int(ch.ctx.SampleRate() + 0.5)}
+	feed := newDestFeed(src, ch.ctx)
+	n, err := ch.ctx.NewStreamDestination(feed.onQuantum)
 	if err != nil {
+		feed.stop()
 		c.Throw(waErr(err))
 	}
-	n.Kind = "MediaStreamAudioDestinationNode" // read only by the bindings (messages)
-	c.Check(waErr(n.SetChannelCount(2)))
-	c.Check(waErr(n.SetChannelCountMode(webaudio.ModeExplicit)))
-
-	src := &destSource{id: randomDeviceID(), rate: int(ch.ctx.SampleRate() + 0.5)}
 	t := mstream.NewTrack(src)
 	t.SetSettings(src.Settings())
 	sv := w.newStreamValue([]*mstream.Track{t})
 
-	// No AudioParam is exposed: the stand-in GainNode's gain stays 1.
 	h := &audioNodeHost{w: w, ch: ch, n: n, params: map[string]*js.Object{}, buffer: js.Undefined, media: sv, curve: js.Null}
 	h.SetJSObject(o)
 	o.SetHost(h)
@@ -254,10 +254,8 @@ func (f *streamFeed) closeLocked() {
 
 // ---------------------------------------------------------------- destination source
 
-// destSource is the source of a MediaStreamAudioDestinationNode's track.
-// It delivers nothing until media/webaudio offers a tap on the node's
-// rendered input (media/webaudio/TODO.md); then it will deliver 10 ms
-// chunks at the context's rate, stereo.
+// destSource is the source of a MediaStreamAudioDestinationNode's track:
+// 10 ms chunks at the context's rate (destFeed).
 type destSource struct {
 	mstream.SourceBase
 	id   string
@@ -286,3 +284,92 @@ func randomDeviceID() string {
 	_, _ = rand.Read(b[:])
 	return fmt.Sprintf("%x", b[:])
 }
+
+// destQueueChunks bounds the chunks waiting for the delivery goroutine.
+const destQueueChunks = 50
+
+// destFeed re-chunks a MediaStreamAudioDestinationNode's rendered input
+// and delivers it to its track's sinks off the render goroutine.
+type destFeed struct {
+	src  *destSource
+	ctx  *webaudio.Context
+	per  int // frames per chunk (10 ms)
+	wake chan struct{}
+	done chan struct{}
+	once sync.Once
+
+	mu    sync.Mutex
+	buf   []float32 // interleaved frames not yet chunked
+	chans int
+	queue [][]float32
+	qch   []int
+}
+
+func newDestFeed(src *destSource, ctx *webaudio.Context) *destFeed {
+	f := &destFeed{src: src, ctx: ctx, per: max(1, src.rate/100), wake: make(chan struct{}, 1), done: make(chan struct{})}
+	src.OnEnded(f.stop)
+	go f.run()
+	return f
+}
+
+// onQuantum is the engine tap (render goroutine, engine lock held).
+func (f *destFeed) onQuantum(bus [][]float32, frames int, _ time.Time) {
+	if !f.src.HasSinks() || len(bus) == 0 {
+		return
+	}
+	f.mu.Lock()
+	if len(bus) != f.chans {
+		f.buf, f.chans = f.buf[:0], len(bus)
+	}
+	nch := f.chans
+	for i := 0; i < frames; i++ {
+		for c := 0; c < nch; c++ {
+			f.buf = append(f.buf, bus[c][i])
+		}
+	}
+	ready := false
+	for len(f.buf) >= f.per*nch {
+		chunk := append([]float32(nil), f.buf[:f.per*nch]...)
+		k := copy(f.buf, f.buf[f.per*nch:])
+		f.buf = f.buf[:k]
+		if len(f.queue) >= destQueueChunks {
+			f.queue, f.qch = f.queue[1:], f.qch[1:]
+		}
+		f.queue = append(f.queue, chunk)
+		f.qch = append(f.qch, nch)
+		ready = true
+	}
+	f.mu.Unlock()
+	if ready {
+		select {
+		case f.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// run delivers queued chunks until the track ends or the context closes.
+func (f *destFeed) run() {
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-f.done:
+			return
+		case <-tick.C:
+			if f.ctx.State() == webaudio.StateClosed {
+				return
+			}
+		case <-f.wake:
+			f.mu.Lock()
+			q, qc := f.queue, f.qch
+			f.queue, f.qch = nil, nil
+			f.mu.Unlock()
+			for i, d := range q {
+				f.src.DeliverAudio(&mstream.AudioChunk{Data: d, SampleRate: f.src.rate, Channels: qc[i], Captured: time.Now()})
+			}
+		}
+	}
+}
+
+func (f *destFeed) stop() { f.once.Do(func() { close(f.done) }) }

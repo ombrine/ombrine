@@ -1,0 +1,10 @@
+{
+  "title": "storage event between a page and its same-origin frame: setItem, named properties, removeItem, clear, unchanged values and the url of the changing document",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+go test fuzz v1
+string("")
+[]byte("\x81\x0570110\x82\x060A9270\x0271")
+byte('r')

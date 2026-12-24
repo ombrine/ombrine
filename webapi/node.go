@@ -85,7 +85,9 @@ func (w *Window) installNode() {
 		return Str(x.TextContent())
 	}, func(c *Call, v js.Value) {
 		s := ""
-		if !v.IsNull() {
+		if x := c.Node(); isHTMLScript(x) {
+			s = w.ttScriptTextSetter(c, x, v, "textContent", true) // trustedtypes.go
+		} else if !v.IsNull() {
 			s = w.toStr(v)
 		}
 		c.Node().SetTextContent(s)
@@ -95,6 +97,9 @@ func (w *Window) installNode() {
 		x := c.Node()
 		cl, err := x.CloneNode(c.Bool(0))
 		c.Check(err)
+		if f := w.OnNodeCloned; f != nil && cl != nil {
+			f(x, cl)
+		}
 		return w.Wrap(cl)
 	})
 	n.Method("isEqualNode", 1, func(c *Call) js.Value {
@@ -377,16 +382,22 @@ func (w *Window) installAttr() {
 	a.Getter("nodeName", func(c *Call) js.Value { return Str(ah(c).qname()) })
 	a.Getter("nodeType", func(c *Call) js.Value { return Int(2) })
 	val := func(c *Call) js.Value { return Str(ah(c).get()) }
-	setVal := func(c *Call, v js.Value) {
-		s := ""
-		if !v.IsNull() {
-			s = w.toStr(v)
+	setVal := func(prop string) SetFn {
+		return func(c *Call, v js.Value) {
+			h := ah(c)
+			s := ""
+			if !v.IsNull() {
+				s = w.toStr(v)
+			}
+			if _, ok := h.find(); ok && w.ttRequired() {
+				s = w.ttAttrString(c, h.el, h.local, h.ns, s, ttSetErr("Attr", prop)) // trustedtypes.go
+			}
+			h.set(s)
 		}
-		ah(c).set(s)
 	}
-	a.Prop("value", val, setVal)
-	a.Prop("nodeValue", val, setVal)
-	a.Prop("textContent", val, setVal)
+	a.Prop("value", val, setVal("value"))
+	a.Prop("nodeValue", val, setVal("nodeValue"))
+	a.Prop("textContent", val, setVal("textContent"))
 	a.Getter("ownerElement", func(c *Call) js.Value {
 		h := ah(c)
 		h.get()
@@ -431,6 +442,13 @@ func (w *Window) setAttrNode(c *Call, el *dom.Node) js.Value {
 		c.TypeError("parameter 1 is not of type 'Attr'.")
 	}
 	h.get()
+	if iface, op, ok := strings.Cut(c.Name, "."); ok && h.el != el {
+		// Trusted Types before the in-use check (the default policy may
+		// attach the attribute elsewhere); trustedtypes.go
+		v := w.ttAttrString(c, el, h.local, h.ns, h.value, ttExecErr(iface, op))
+		h.get()
+		h.value = v
+	}
 	if h.el != nil && h.el != el {
 		c.DOMError("InUseAttributeError", "The attribute is in use by another element.")
 	}

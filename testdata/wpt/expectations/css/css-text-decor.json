@@ -40,33 +40,22 @@
     "e.style['text-decoration-skip-spaces'] = \"start\" should set the property value"
    ]
   },
-  "/css/css-text-decor/parsing/text-emphasis-computed.html": {
-   "fail": [
-    "Property text-emphasis value ''*''",
-    "Property text-emphasis value 'black'",
-    "Property text-emphasis value 'currentColor'",
-    "Property text-emphasis value 'dot red'",
-    "Property text-emphasis value 'dot'",
-    "Property text-emphasis value 'none'",
-    "Property text-emphasis value 'open sesame'"
-   ]
-  },
   "/css/css-text-decor/parsing/text-emphasis-position-computed.html": {
    "fail": [
-    "Property text-emphasis-position value 'auto'",
-    "Property text-emphasis-position value 'over left'",
-    "Property text-emphasis-position value 'over right'",
-    "Property text-emphasis-position value 'over'",
-    "Property text-emphasis-position value 'under left'",
-    "Property text-emphasis-position value 'under right'",
-    "Property text-emphasis-position value 'under'"
+    "Property text-emphasis-position value 'auto'"
    ]
   },
-  "/css/css-text-decor/parsing/text-emphasis-style-computed-vertical-lr.html": {
-   "fail_others": true
+  "/css/css-text-decor/parsing/text-emphasis-position-valid.html": {
+   "fail": [
+    "e.style['text-emphasis-position'] = \"auto\" should set the property value",
+    "e.style['text-emphasis-position'] = \"right under\" should set the property value"
+   ]
   },
   "/css/css-text-decor/parsing/text-emphasis-style-computed.html": {
-   "fail_others": true
+   "fail": [
+    "Property text-emphasis-style value 'filled'",
+    "Property text-emphasis-style value 'open'"
+   ]
   },
   "/css/css-text-decor/parsing/text-underline-position-computed.html": {
    "fail": [

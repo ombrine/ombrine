@@ -113,6 +113,15 @@ func (ds *docState) untrackPreload(f *future) {
 	if !e.done.IsZero() {
 		ds.pl.held -= e.size
 		ds.pl.nDone--
+		// a completed entry is in pl.order: forget it there too, or the
+		// consumed response (a script's or a font's whole body) stays
+		// alive until the next compaction, which may never come
+		for i, o := range ds.pl.order {
+			if o == f {
+				ds.pl.order[i] = nil
+				break
+			}
+		}
 	}
 }
 

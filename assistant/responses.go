@@ -232,9 +232,10 @@ func (o *Responses) parse(resp *http.Response, emit func(Event)) (*Response, err
 		}
 		switch e.Type {
 		case "response.output_text.delta":
-			if e.OutputIndex >= 0 && e.OutputIndex < maxBlocks {
-				textAt[e.OutputIndex] = true
+			if e.OutputIndex < 0 || e.OutputIndex >= maxBlocks {
+				return false, ErrMalformed // its message item would repeat the text
 			}
+			textAt[e.OutputIndex] = true
 			return false, as.addText(e.Delta)
 		case "response.output_item.added":
 			var it respItem
@@ -276,7 +277,11 @@ func (o *Responses) parse(resp *http.Response, emit func(Event)) (*Response, err
 				}
 				as.finishCall(pc)
 			}
-			as.addOpaque(APIResponses, e.Item)
+			if it.Type == "message" || it.Type == "function_call" {
+				as.addReplay(APIResponses, e.Item) // its text and arguments were counted
+			} else if err := as.addOpaque(APIResponses, e.Item); err != nil {
+				return false, err // reasoning and unknown items: bounded here
+			}
 		case "response.completed", "response.incomplete", "response.failed":
 			if e.Response == nil {
 				return false, ErrMalformed
@@ -295,7 +300,7 @@ func (o *Responses) parse(resp *http.Response, emit func(Event)) (*Response, err
 			if e.Type == "response.failed" || status == "failed" {
 				ae := &APIError{Message: "the response failed"}
 				if er := e.Response.Error; er != nil {
-					ae.Type, ae.Message = o.clean(oneLineCut(er.Code, 60)), o.clean(er.Message)
+					ae.Type, ae.Message = oneLineCut(o.clean(er.Code), 60), o.clean(er.Message)
 					ae.Retryable = er.Code == "server_error" || er.Code == "rate_limit_exceeded"
 				}
 				return false, ae
@@ -314,11 +319,11 @@ func (o *Responses) parse(resp *http.Response, emit func(Event)) (*Response, err
 			if len(e.Code) > 0 && e.Code[0] == '"' {
 				var c string
 				_ = json.Unmarshal(e.Code, &c)
-				ae.Type = o.clean(oneLineCut(c, 60))
+				ae.Type = oneLineCut(o.clean(c), 60)
 			}
 			if len(e.Error) > 0 && ae.Message == "" {
 				t, m := parseErrorBody(append(append([]byte(`{"error":`), e.Error...), '}'))
-				ae.Type, ae.Message = o.clean(oneLineCut(t, 60)), o.clean(m)
+				ae.Type, ae.Message = oneLineCut(o.clean(t), 60), o.clean(m)
 			}
 			if ae.Message == "" {
 				ae.Message = "unknown error"

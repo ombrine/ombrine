@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"browser/download"
 	"browser/engine"
+	"browser/internal/i18n"
 	"browser/profile"
 )
 
@@ -58,6 +58,10 @@ func copyImageToClipboard(page *engine.Page, id uint64, ic imageClipboard) {
 // window"), keeping the page as its initiator like "Open link in new tab".
 // From a private window the new window is private too, as in Chromium.
 func (b *Browser) openLinkInNewWindow(r engine.NewTabRequest) {
+	if !b.privateWindow() && b.alwaysPrivate() {
+		b.openLinkInPrivateWindow(r.URL) // alwaysprivate.go: new windows are private
+		return
+	}
 	b.openLinkWindow(r, b.privateWindow())
 }
 
@@ -143,10 +147,11 @@ const maxSearchLabelRunes = 50
 // searchSelectionLabel is the label of the search entry for selection q.
 func (b *Browser) searchSelectionLabel(q string) string {
 	name := b.searchEngineName()
+	q = shortLabel(q, maxSearchLabelRunes)
 	if name == "" {
-		name = "the web"
+		return i18n.T("ctxmenu.search_web", "Search the web for “{q}”", "q", q)
 	}
-	return "Search " + name + " for “" + shortLabel(q, maxSearchLabelRunes) + "”"
+	return i18n.T("ctxmenu.search_engine", "Search {engine} for “{q}”", "engine", name, "q", q)
 }
 
 // openSearchTab searches for q in a new foreground tab.
@@ -178,25 +183,24 @@ func clipText(s string, n int) string {
 
 // canSavePage reports whether "Save as…" can save t's page.
 func (b *Browser) canSavePage(t *tab) bool {
-	return t != nil && b.dl.m != nil && downloadableURL(t.url) && !strings.HasPrefix(t.url, "data:")
+	if t == nil || b.dl.m == nil {
+		return false
+	}
+	u, err := url.Parse(t.url)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "file")
 }
 
-// savePage saves t's page ("Save as…", Ctrl+S): a browser-initiated
-// download of its URL named after the title, which asks where to save it
-// when the "Ask where to save" setting is on.
+// savePage saves t's page ("Save as…", Ctrl+S): the save dialog with a
+// format choice (complete, single-file MHTML, HTML only, text only;
+// savepage.go).
 func (b *Browser) savePage(t *tab) {
+	if t != nil && t.page != nil && t.page.SavePDFViewer() {
+		return // the PDF viewer saves the PDF with its filled-in form (engine/pdfform.go)
+	}
 	if !b.canSavePage(t) {
 		return
 	}
-	u, err := url.Parse(t.url)
-	if err != nil {
-		return
-	}
-	req := download.Request{URL: u, UserInitiated: true, SaveAs: true}
-	if title := strings.TrimSpace(t.title); title != "" && title != "New Tab" && title != t.url {
-		req.Suggested = shortLabel(title, 100) + ".html"
-	}
-	_ = b.dl.m.Start(req)
+	b.savePageAs(t)
 }
 
 // canViewSource reports whether "View page source" applies to URL s.

@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>COI: COEP require-corp and CORP on images</title>
+<script>
+window.R = {}; window.done = false;
+var O = location.origin, X = O.replace("127.0.0.1", "localhost"), n = 0, names = ["xplain", "xcorp", "xso", "own"];
+function img(name, url) { var i = new Image(); i.onload = function() { R[name] = "load"; fin() }; i.onerror = function() { R[name] = "error"; fin() }; i.src = url }
+function fin() { if (++n == names.length) done = true }
+img("xplain", X + "/case/coi/res-plain.png");
+img("xcorp", X + "/case/coi/res-corp.png");
+img("xso", X + "/case/coi/res-so.png");
+img("own", O + "/case/coi/res-so.png");
+</script>

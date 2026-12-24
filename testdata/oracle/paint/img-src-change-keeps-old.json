@@ -1,0 +1,11 @@
+{
+  "title": "An img whose src changes keeps painting its old image while the new request loads",
+  "source": "Android dogfood (shopping): product photos and colour swatches that swap src blanked while the next image loaded on a slow phone; Chromium's ImageLoader keeps the complete image in the layout object until the new one is complete",
+  "wait": "(function(){var i=document.getElementById('swap');if(!window.__swapAt){window.__swapAt=Date.now();i.src='/oracle/chunked?k=img-src-change-keeps-old';}return Date.now()-window.__swapAt>300})()",
+  "shot_now": true,
+  "probes": [
+    {"layout": "#swap", "note": "the swap runs in the wait condition, after both engines settled: the new request (held 5 s by the oracle server) is still in flight when the probes run"},
+    {"paint": "#1f8a3c"},
+    {"js": "(function(){var i=document.getElementById('swap');return [i.complete, i.naturalWidth]})()"}
+  ]
+}

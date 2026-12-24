@@ -150,11 +150,11 @@ func TestUIScaleFullscreenIMEAndBookmarks(t *testing.T) {
 		win.Inject(platform.KeyEvent{Key: k, Mods: m})
 	}
 	// Ctrl+D bookmarks the page
-	key("d", "", platform.ModCtrl)
+	key("d", "", accelMod())
 	waitUntil(t, "bookmark", func() bool { _, ok := prof.Bookmarks().Find(srv.URL + "/"); return ok })
 
 	// IME preedit in the address bar
-	key("l", "", platform.ModCtrl)
+	key("l", "", accelMod())
 	key("End", "", 0)
 	win.Inject(platform.CompositionEvent{Kind: platform.CompositionStart})
 	win.Inject(platform.CompositionEvent{Kind: platform.CompositionUpdate, Text: "にほん", Cursor: len("にほん")})
@@ -182,7 +182,7 @@ func TestUIScaleFullscreenIMEAndBookmarks(t *testing.T) {
 	key("Escape", "", 0)
 
 	// PRIMARY: selecting the address text (Ctrl+L selects all) publishes it
-	key("l", "", platform.ModCtrl)
+	key("l", "", accelMod())
 	key("End", "", platform.ModShift) // keyboard selection change
 	key("Home", "", platform.ModShift)
 	select {
@@ -214,7 +214,7 @@ func TestUIScaleFullscreenIMEAndBookmarks(t *testing.T) {
 		c1 := int(chromeH)
 		return img.RGBAAt(50, c1+50) == (color.RGBA{200, 0, 0, 255}) && img.RGBAAt(150, c1+50) == (color.RGBA{0, 0, 200, 255})
 	})
-	key("q", "", platform.ModCtrl)
+	key("q", "", accelMod())
 	select {
 	case err := <-done:
 		if err != nil {
@@ -259,7 +259,7 @@ func TestUIPageIME(t *testing.T) {
 	win.Inject(platform.KeyEvent{Key: "漢字"})
 	time.Sleep(300 * time.Millisecond)
 	saveShot(t, win, "ui-ime-page-committed.png")
-	win.Inject(platform.KeyEvent{Key: "q", Mods: platform.ModCtrl, Down: true})
+	win.Inject(platform.KeyEvent{Key: "q", Mods: accelMod(), Down: true})
 	select {
 	case err := <-done:
 		if err != nil {

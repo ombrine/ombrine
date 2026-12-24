@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -33,12 +34,12 @@ type editorAction struct {
 
 func (b *Browser) editorActions() []editorAction {
 	acts := []editorAction{
-		{"New tab in group", func(b *Browser, g *tabGroup) { b.newTabInGroup(g) }},
-		{"Ungroup", func(b *Browser, g *tabGroup) { b.ungroup(g) }},
-		{"Close group", func(b *Browser, g *tabGroup) { b.closeGroup(g) }},
+		{i18n.T("groupeditor.new_tab", "New tab in group"), func(b *Browser, g *tabGroup) { b.newTabInGroup(g) }},
+		{i18n.T("groupeditor.ungroup", "Ungroup"), func(b *Browser, g *tabGroup) { b.ungroup(g) }},
+		{i18n.T("groupeditor.close_group", "Close group"), func(b *Browser, g *tabGroup) { b.closeGroup(g) }},
 	}
 	if b.canOpenWindows() {
-		acts = append(acts, editorAction{"Move group to new window", func(b *Browser, g *tabGroup) { b.moveGroupToNewWindow(g) }})
+		acts = append(acts, editorAction{i18n.T("groupeditor.move_to_window", "Move group to new window"), func(b *Browser, g *tabGroup) { b.moveGroupToNewWindow(g) }})
 	}
 	return acts
 }
@@ -47,6 +48,9 @@ func (b *Browser) editorActions() []editorAction {
 // chip).
 func (b *Browser) openGroupEditor(g *tabGroup, x float64) {
 	b.closeTabOverlays()
+	if x < 0 && b.vtabsOn() {
+		x = b.vtEditorX() // vtabs.go
+	}
 	if x < 0 {
 		L := b.layoutStrip()
 		x = stripX0
@@ -68,7 +72,11 @@ func (b *Browser) editorRect() geom.Rect {
 	}
 	h := 12 + editorField + 12 + swatchD + 12 + 1 + float64(len(b.editorActions()))*editorRowH + 8
 	x := math.Max(4, math.Min(ed.x, b.uiW()-editorW-4))
-	return geom.RectXYWH(x, tabH+2, editorW, h)
+	y := tabH + 2
+	if b.vtabsOn() {
+		y = math.Max(4, math.Min(b.vtEditorY(ed.g), b.uiH()-h-4)) // vtabs.go: next to the group header
+	}
+	return geom.RectXYWH(x, y, editorW, h)
 }
 
 func (b *Browser) editorLayout() (field geom.Rect, swatches []geom.Rect, rows []geom.Rect) {
@@ -97,7 +105,7 @@ func (b *Browser) paintGroupEditor(p *painter) {
 	base := p.baseline(field.Min.Y, field.H())
 	s := string(ed.text)
 	if s == "" {
-		p.text("Name this group", field.Min.X+10, base, field.W()-20, colTextDim)
+		p.text(i18n.T("groupeditor.name_placeholder", "Name this group"), field.Min.X+10, base, field.W()-20, colTextDim)
 	} else {
 		p.text(s, field.Min.X+10, base, field.W()-20, colText)
 	}

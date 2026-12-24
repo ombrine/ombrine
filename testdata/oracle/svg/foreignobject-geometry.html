@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>foreignobject-geometry</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.c{position:absolute}
+</style></head>
+<body>
+<!-- svg > foreignObject > div > img, the icon pattern of chat apps -->
+<div class="c" style="left:0;top:0;padding:20px"><svg width="48" height="48" viewBox="0 0 48 48"><foreignObject id="Afo" x="4" y="4" width="40" height="40"><div id="Aw" style="width:40px;height:40px;background:#1020c0"><img id="Ai" style="display:block;width:40px;height:40px" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt=""></div></foreignObject><rect id="Ar" x="1" y="2" width="10" height="10" fill="#000"/></svg></div>
+<!-- viewBox scaled 2x -->
+<div class="c" style="left:150px;top:0"><svg width="96" height="96" viewBox="0 0 48 48" style="display:block"><foreignObject id="Bfo" x="4" y="4" width="40" height="40"><div id="Bw" style="margin-left:10px;width:20px;height:10px;background:#c01010"></div><span id="Bs">Hi</span></foreignObject></svg></div>
+<!-- g translate+scale, foreignObject rotate(90) -->
+<div class="c" style="left:300px;top:0"><svg width="200" height="200" style="display:block"><g transform="translate(20,10) scale(2)"><foreignObject x="5" y="5" width="50" height="30" transform="rotate(90 30 20)"><div id="Cw" style="width:20px;height:10px;margin-left:5px;background:#10a010"></div></foreignObject></g></svg></div>
+<!-- svg with border, padding and a CSS transform; div with a CSS transform -->
+<div class="c" style="left:550px;top:0"><svg width="100" height="100" style="display:block;border:2px solid #000;padding:3px;transform:translate(7px,3px) scale(0.5);transform-origin:0 0"><foreignObject x="10" y="10" width="60" height="60"><div id="Dw" style="width:20px;height:10px;transform:translateX(5px);background:#a010a0"></div></foreignObject></svg></div>
+<!-- nested: svg > foreignObject > div > svg (viewBox 2x) > foreignObject -->
+<div class="c" style="left:0;top:220px"><svg width="200" height="200" style="display:block"><foreignObject x="10" y="10" width="150" height="150"><div style="padding:5px"><svg id="Esvg" width="100" height="100" viewBox="0 0 50 50" style="display:block"><foreignObject x="5" y="5" width="40" height="40"><div id="Ew" style="width:10px;height:10px;background:#c0a010"></div></foreignObject><rect id="Er" x="1" y="2" width="4" height="3" fill="#000"/></svg></div></foreignObject></svg></div>
+<!-- not rendered: inside <defs>, display:none -->
+<div class="c" style="left:250px;top:220px"><svg width="100" height="100" style="display:block"><defs><foreignObject x="10" y="10" width="60" height="60"><div id="Fw" style="width:20px;height:10px"></div></foreignObject></defs><foreignObject x="10" y="10" width="60" height="60" style="display:none"><div id="Fn" style="width:20px;height:10px"></div></foreignObject></svg></div>
+<!-- clip/scroll sizes, abspos and relpos inside the foreignObject -->
+<div class="c" style="left:400px;top:220px"><svg width="200" height="200" style="display:block"><foreignObject x="10" y="10" width="150" height="150"><div id="Gs" style="width:50px;height:40px;overflow:hidden;border:1px solid #000"><div style="height:100px;width:30px"></div></div><div id="Ga" style="position:absolute;left:7px;top:9px;width:5px;height:5px;background:#10a0a0"></div><div id="Gr" style="position:relative;left:3px;margin-top:2px"><div id="Grc" style="width:5px;height:5px"></div></div></foreignObject></svg></div>
+<!-- preserveAspectRatio xMidYMid meet -->
+<div class="c" style="left:0;top:450px"><svg width="100" height="50" viewBox="0 0 50 50" style="display:block"><foreignObject x="0" y="0" width="50" height="50"><div id="Iw" style="width:10px;height:10px;background:#606010"></div></foreignObject></svg></div>
+<svg class="c" style="left:200px;top:450px" width="50" height="50"><text id="T" x="5" y="20">t</text><g id="G"></g></svg>
+<script>
+function r2(v){return Math.round(v*100)/100;}
+function rb(b){return [r2(b.left),r2(b.top),r2(b.width),r2(b.height)];}
+function rm(m){return m?[r2(m.a),r2(m.b),r2(m.c),r2(m.d),r2(m.e),r2(m.f)]:null;}
+function nm(e){return e?(e.id||e.localName):null;}
+var res = {};
+["Aw","Ai","Bw","Cw","Dw","Ew","Fw","Fn","Gs","Ga","Gr","Grc","Iw"].forEach(function(id){
+  var e = document.getElementById(id);
+  var cr = [], l = e.getClientRects();
+  for (var k = 0; k < l.length; k++) cr.push(rb(l[k]));
+  res[id] = {bcr: rb(e.getBoundingClientRect()), cr: cr, op: nm(e.offsetParent),
+    off: [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight],
+    cl: [e.clientLeft, e.clientTop, e.clientWidth, e.clientHeight, e.scrollWidth, e.scrollHeight]};
+});
+res.display = ["Afo","Aw","Bs","Fw","T","G"].map(function(id){return id+" "+getComputedStyle(document.getElementById(id)).display;});
+res.ArBcr = rb(document.getElementById("Ar").getBoundingClientRect());
+res.ErBcr = rb(document.getElementById("Er").getBoundingClientRect());
+res.ErScreen = rm(document.getElementById("Er").getScreenCTM());
+res.AfoScreen = rm(document.getElementById("Afo").getScreenCTM());
+var hits = [];
+["Ai","Bw","Cw","Dw","Ew","Ga","Iw"].forEach(function(id){
+  var b = document.getElementById(id).getBoundingClientRect();
+  hits.push(id + " " + nm(document.elementFromPoint(b.left + b.width/2, b.top + b.height/2)));
+});
+res.hits = hits;
+window.res = res;
+</script>
+</body></html>

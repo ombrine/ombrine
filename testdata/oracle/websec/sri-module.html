@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SRI on module scripts, the import map integrity section and modulepreload</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+function E(el){el.onload=function(){L(el.id,"load")};el.onerror=function(){L(el.id,"error")}}
+</script>
+<script type="importmap">{"imports":{"dep1":"/case/websec/sri-mod-dep1.js","dep2":"/case/websec/sri-mod-dep2.js"},"integrity":{"/case/websec/sri-mod-dep1.js":"sha384-CqT4Mdiu5v9plRLAbUJEPtLLhrLAHuSakc3LAZ1188bFFJ+kzYsmVAFRxOCy45bH","/case/websec/sri-mod-dep2.js":"sha256-iBCtWB5Z8rw5KLJhcHpxMI9+E56wSCA2bcTVwY2YAiU="}}</script>
+<link id="mp1" rel="modulepreload" href="/case/websec/sri-mod-mp1.js" integrity="sha256-J4pFyVpqNo5C37f4/oMhYt3dXlb8C9BiEgFV5hep0dA=" onload="L(this.id,'load')" onerror="L(this.id,'error')">
+<link id="mp2" rel="modulepreload" href="/case/websec/sri-mod-mp2.js" integrity="sha256-iBCtWB5Z8rw5KLJhcHpxMI9+E56wSCA2bcTVwY2YAiU=" onload="L(this.id,'load')" onerror="L(this.id,'error')">
+</head><body>
+<script id="m1" type="module" src="/case/websec/sri-mod-m1.js" integrity="sha256-lqymfnFBsXg5UNKLevp1k7EXnURl/lQPyfCfxCbl53A=" onload="L(this.id,'load')" onerror="L(this.id,'error')"></script>
+<script id="m2" type="module" src="/case/websec/sri-mod-m2.js" integrity="sha512-SoDN1KTIIw7BrNLOO2E5gZ6RT0203EbsYh0K3YjV4wVLQ4NZusWZ/B4QHaOenS/iO5/dViWJP2p5+YIScDRiKg==" onload="L(this.id,'load')" onerror="L(this.id,'error')"></script>
+<script type="module">import {v} from "dep1"; L("imp1", v);</script>
+<script type="module">import {v} from "dep2"; L("imp2", v);</script>
+<script>addEventListener("load",function(){setTimeout(function(){window.done=true},300)});</script>
+</body></html>

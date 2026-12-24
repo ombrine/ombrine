@@ -1,14 +1,18 @@
 # netload — status and known gaps
 
 ## User-Agent and request metadata (clienthints.go)
-- `DefaultUserAgent` is exactly desktop Chrome's reduced UA for the host OS
-  (`ChromeUA(runtime.GOOS)`: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36
-  (KHTML, like Gecko) Chrome/<ChromeMajor>.0.0.0 Safari/537.36`, or the
-  `Windows NT 10.0; Win64; x64` / `Macintosh; Intel Mac OS X 10_15_7`
-  forms). No product token: `... Safari/537.36 browser-go/0.1` got twitch's
-  mobile site, and `browser-go/0.1 (like Gecko)` got "Browser not
-  supported" pages. We identify ourselves only as a `browser-go` brand in
-  `UABrands` (Sec-CH-UA, navigator.userAgentData), like Edge/Opera/Brave.
+- `DefaultUserAgent` is `BrowserUA(runtime.GOOS)`: desktop Chrome's reduced
+  UA for the host OS (`ChromeUA(goos)`: `Mozilla/5.0 (X11; Linux x86_64)
+  AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<ChromeMajor>.0.0.0
+  Safari/537.36`, or the `Windows NT 10.0; Win64; x64` / `Macintosh; Intel
+  Mac OS X 10_15_7` forms) plus the product token `Ombrine/<major.minor>`
+  (owner decision 2026-12-23, Edge/Opera/Vivaldi style; version from
+  internal/buildinfo's build version, "0.1" for dev builds). `UABrands`
+  (Sec-CH-UA, navigator.userAgentData) is Chromium, the GREASE brand and
+  "Ombrine" (never "Google Chrome"). History: `browser-go/0.1 (like
+  Gecko)` got "Browser not supported" pages and `... Safari/537.36
+  browser-go/0.1` got twitch's mobile site. If the token breaks a site,
+  add a per-site override to `ChromeUA` (none exists yet).
 - With a Chromium-like UA, requests to potentially trustworthy URLs carry
   the low-entropy UA client hints (`Sec-CH-UA` from `UABrands` with the
   UA's Chrome major, `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform` derived from
@@ -129,7 +133,7 @@
 - `internal/brotli` duplicates `gfx/text/internal/brotli` (see its
   README.md) until gfx/text switches its import.
 - No DNS-over-HTTPS option (system resolver via net.Dialer).
-- Whole bodies are buffered; no streaming/progress API, no Range requests.
+- Fetch buffers whole bodies; FetchStream streams them (Live: from the headers on); no progress API, no Range requests.
 - CORS, CSP and Sec-Fetch-* headers are not implemented here (CORS
   checks belong to internal/secfetch / webapi using Response.Header and
   Request.Credentials; IsForbiddenRequestHeader is provided for filtering
@@ -154,7 +158,7 @@
 
 
 ---
-## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+## Security review requests (2026-12-22, from docs/security-status.md top 10)
 - [Top 1] DONE (2026-12-22): file: documents have opaque per-document origins (internal/origin), `fileAllowed` refuses DestEmpty (fetch/XHR) from file: documents, and page-initiated file: loads never reach protected paths (profile dir, default data dir, /proc, /sys, /dev; lexical, symlink-resolved and opened-file checks: filepolicy.go). Symlinks are still followed elsewhere (Chrome does too; the opaque origin makes embedded files unreadable).
 - [Top 2] No connection caps for script traffic: set Transport MaxConnsPerHost and provide a per-page request scheduler webapi can use (about 6 per host, 256 in total).
 - [Top 7] DONE (2026-12-22): Fetch bad ports on every hop, local network access decided on the connected IP in the dialer (four class transports with separate pools), cloud metadata blocking, `AllowPrivateNetwork` option (localnet.go). Not done: a fully strict egress mode for headless (all private/loopback denied even for typed URLs).
@@ -185,6 +189,29 @@ per-request callback `Request.OnBodyBytes func(n int) error` called as
 bytes are read, whose error aborts the read) would let webapi charge
 the bytes actually received and apply backpressure, instead of shrinking
 the limits of concurrent requests.
+(done 2026-12-23 by webapi itself with `Request.Live`, see below: fetch()
+bodies are streamed and charged chunk by chunk; XHR stays buffered.)
+
+## Requests from webapi (fs-webapp, 2026-12-23): Live streams
+webapi made one self-contained change here for streaming fetch() bodies
+and EventSource (netload/live.go, live_test.go; `secfetch.Request.Live`
+passes it through):
+- `Request.Live`: FetchStream returns at the final response's headers
+  (prefix 0: `streamHop(..., live)`), the fetch timeout is a fetchTimer
+  that is stopped once the headers are in (`Stream.liveHeadersIn`; a
+  timer that already fired closes the stream with ErrTimeout), a
+  truncated body ends with io.ErrUnexpectedEOF (strictEOF).
+- Size: the streamed part is capped only by an explicit
+  `Request.MaxBodySize` (`liveStreamLimit`; else 1<<62); the
+  destination default does not apply, including the
+  `hresp.ContentLength <= limit` streaming condition (http.go). Bodies
+  read whole (nested codings, cache hits, redirect bodies) keep the normal
+  limit. The decompression ratio check applies. The consumer bounds what
+  it keeps (webapi: 512 KiB read-ahead per fetch body, SSE line/event cap).
+- Caching is unchanged (the caller's cache mode decides: EventSource uses
+  CacheNoStore, fetch() bodies are stored when complete and cacheable).
+- `readPrefix(0)` returns nil without allocating.
+Please keep these semantics if stream.go/netload.go are reworked.
 
 ## Note from engine (Neon review, 2026-12-23)
 Added `Response.Method` (the method of the final HTTP request, after
@@ -370,9 +397,18 @@ neon_review_test.go (and engine/addrspace_test.go, internal/origin).
   from the first caller's cancellation, 15s cap); 32 lookups at once;
   partition "" (opaque top-level) bypasses it. The dialer now resolves
   itself (cache in front of `LookupIP` or `net.DefaultResolver`) and races
-  the two address families (300ms fallback delay, per-address time split
-  like net.Dialer); the address checks still run in ControlContext on
-  every connect.
+  the host's addresses (RFC 8305, happyeyeballs.go, 2026-12-24: families
+  alternating, the next address 250ms after the previous attempt started
+  or at once when one fails, 15s for the whole race; the browser's own
+  clients, `netload.DialContext`, race the same way); the address checks
+  run before each attempt and again in ControlContext on every connect.
+  When every address fails the error is the first failure and names how
+  the others ended (`raceError`): without IPv6 the first failure is
+  always "network is unreachable", whatever happened to IPv4. Left: no
+  Resolution Delay (the resolvers answer with both families at once), no
+  memory of which family or address worked last for a host, and the
+  WebSocket fallback dialer of a loader with a custom Client
+  (websocket.go) still lets net.Dialer pick.
 - TLS session resumption: class transports set `DialTLSContext`
   (guardDialer.dialTLS, the transport's TLSClientConfig, own handshake
   timeout); the session cache view is per network partition
@@ -520,3 +556,264 @@ Use our implementation where it is the more secure one.
   are the caller's (netload adds cookies, UA, client hints later).
   ObserveFetch can fail a fetch before it starts (the agent's offline
   emulation); WebSockets and preconnects are not affected by that.
+- `StreamObserver` (optional, fs-console 2026-12-23): after done, every
+  observed response gets `ObserveStream(resp, streamed)`; for a streamed
+  body (FetchStream, Live fetch()/EventSource bodies) the returned tap sees
+  each later chunk from `Stream.Next` and the end once (from `Close`,
+  which Next calls at the end): io.EOF, io.ErrClosedPipe for a reader
+  that stopped, or the error. Without it the agent recorder (MCP
+  browser_network, about:inspect) kept no body for live fetch() responses.
+  Taps are recovered on panic. A stream continued with
+  ContinueAsDownload keeps its tap (the agent only counts bytes past its
+  cap). Still missing for exact "Copy as cURL": the final sent request
+  headers (Cookie, UA, Accept*, client hints, cached Authorization).
+
+## Containers and the partition key (fs-containers, 2026-12-23; for fs-privacy)
+- Containers (profile/containers.go) need no new key in netload: every container profile has its
+  own CookieJar, HSTS, Cache (+ disk store), NetworkState, and the UI gives each container its own
+  Loader (ui/containers.go newContainerLoader), so pools, muxHosts, hostSpaces, DNS and TLS caches
+  are separate objects. The effective partition is (container, top-level site) by construction:
+  the top-level-site partitioning inside netload (cachePartition, netPartition, cookie
+  partitioning) applies unchanged within each container. Proposal to fs-privacy: keep the
+  partition key type a plain top-level-site string (or struct) without a container field; if a
+  process-wide store keyed by partition is ever added outside Loader/Profile objects, prefix it
+  with `profile.Profile.Namespace()` ("" for the regular profile), as webapi does for
+  BroadcastChannel/Web Locks and engine for the JS code cache.
+- Open: `Loader.Auth` (HTTP auth cache) is per loader, so per container; `AuthPrompt` is not yet
+  copied to container loaders by the UI (add it in newContainerLoader once the UI sets it).
+
+## Cookie partitioning and HTTPS-Only (fs-privacy, 2026-12-23)
+- The partition key is the top-level site only; CHIPS (2024) adds a cross-site ancestor bit
+  (A embeds B embeds A keeps the A-in-B frame apart). We use A's unpartitioned jar there, as Firefox.
+- HTTPS-Only has no HTTPS-First style fallback timer: a host that drops port 443 makes the upgraded
+  navigation wait for the dial timeout before the interstitial shows.
+
+## Secure DNS and ECH (resolver.go, package doh; 2026-12-23)
+- Done: `NetworkState.SetResolver` (doh installs it per profile), TTLs from
+  the resolver (clamped 10 s..10 min) in the partitioned DNS cache, ECH
+  from the host's HTTPS record on port 443 with retry-config and
+  "securely disabled" handling, ALPN narrowed to the record's list.
+- Gaps: HTTPS records are looked up for the host name only (port 443);
+  `_port._https` names, AliasMode and ServiceMode targets other than "."
+  are not followed. An HTTPS record does not upgrade http:// navigations
+  (Chromium does). The server's ECH retry configs are used for one
+  connection but not stored back into the cache. No ECH (or HTTPS
+  records) with the system resolver: Go's resolver has no HTTPS type
+  lookup. Proxied requests never use ECH.
+- Gaps: no OS network-change notification, so "with fallback" retries DoH
+  after 30 s rather than on a network change; Windows search domains are
+  not read (resolv.conf only), so company names on Windows need the
+  settings list.
+- Possible: offer secure DNS in the strict first-run posture
+  (engine/welcomepage.go) once the owner decides a third-party resolver is
+  acceptable by default (it is off now: "no cloud lookups unless asked").
+
+## Requests from contentblock (blocker review, 2026-12-23)
+
+- Preconnects ask the Blocker with `context.Background()` (preconnect.go,
+  around L176): pass the caller's ctx so the document's contentblock Page
+  (contentblock.WithPage) is there; rules with `$domain=`/`$third-party`
+  are decided without it today.
+- fetchHTTP asks the Blocker before the mixed-content / HSTS upgrade:
+  rules written for `https://` (`|https://ads.example/`) miss requests
+  that are upgraded afterwards. Upgrade first, then ask the Blocker with
+  the final URL (or ask again after an upgrade).
+- No destination for pings: sendBeacon and `<a ping>` would need e.g. a
+  `DestPing` (or an initiator type) so contentblock can apply `$ping` /
+  `$beacon` rules (it maps the destination to TypePing in typeFor).
+- Redirect stubs (BlockResult.Resource, `$redirect=`) are served before
+  the mixed-content block and the bad-port check: an `http://` script on
+  an https page, or one on port 25, gets a 200 stub instead of the
+  network error it would get unblocked. Run those checks first (a
+  request that would fail anyway needs no stub); keep the stub's CORS
+  answer as is.
+- One rewritten fetch (BlockResult.Rewrite, `$removeparam`) logs twice
+  in the contentblock request log: "parameters removed" for the
+  original URL, then "allowed" when the rewritten URL is asked again.
+  Skip the second Blocker query for the URL a Rewrite produced (or pass
+  a flag so contentblock does not log it).
+- HTTP authentication (httpauth*.go) leftovers: Digest (and NTLM/Negotiate)
+  for proxies (only Basic is answered; Digest would need per-request
+  Proxy-Authorization instead of the proxy URL's userinfo); WebSocket
+  dials through a proxy (websocket.go) use only the environment's proxy
+  userinfo, not AuthCache; Digest auth-int is refused; the auth cache is
+  not partitioned by top-level site (credentials are only ever sent in
+  first-party contexts instead).
+
+## Custom trust anchors for test servers (vc-infra, 2026-12-23)
+
+- There is no flag or profile setting to trust an extra CA. The lab's
+  self-hosted videoconferencing servers (Jitsi, BigBlueButton) use a private
+  test CA, so WebRTC interop runs need one. Wanted: a `-extra-ca FILE` flag
+  (PEM bundle, appended to the system pool, never replacing it) plumbed into
+  every TLS client config netload builds (class transports, the localnet
+  guard dialer, websocket.go including its proxied `tls.Client` path,
+  preconnect), and ideally a per-profile setting with the same effect.
+  Optionally a test-only `-ignore-certificate-errors-spki-list` equivalent
+  (SHA-256 SPKI pins) to match Chromium's interop flag.
+- Workaround today, Linux only: Go's crypto/x509 honours
+  `SSL_CERT_FILE=/path/ca.pem SSL_CERT_DIR=/etc/ssl/certs` (file plus the
+  normal system dir), which works because netload leaves `RootCAs` nil. It
+  does nothing on macOS/Windows (platform verifier).
+- Done (2026-12-23, trust.go): `-extra-ca FILE` (`SetProcessExtraRoots`)
+  and per-profile roots (`NetworkState.SetExtraRoots`, about:settings
+  Advanced > Trusted certificates, profile/trustedcerts.go), added to
+  `x509.SystemCertPool()` (never replacing it) in the class transports
+  (direct and proxied TLS), the guard dialer, wss and the HTTPS-proxy
+  TLS of websocket.go; preconnect goes through the guard dialer. Changing
+  the set clears TLS sessions and closes connections. Hosts verified only
+  through an added root are reported (`VerifiedByAddedRoot`, the site
+  information line). Tested against the lab's private-CA server.
+  Left: the DoH client (doh) does not use added roots yet (a home DoH
+  server with a private CA needs its own RootCAs: doh.Config.RootCAs
+  exists); no SPKI-pin flag (`-ignore-certificate-errors-spki-list`).
+
+## Cross-site isolation (isolation.go, 2026-12-23, privacy review)
+- Done: `Request.CrossSiteAncestor` (also `secfetch.Request.CrossSiteAncestor`,
+  passed to every hop and the preflight): the initiating document or an
+  ancestor frame is cross-site with the top-level site, or its origin is
+  opaque. Such requests carry no SameSite Strict/Lax cookies, no
+  preemptive HTTP auth, and get a cross-site cache ("xs:" frame marker)
+  and network partition. about: initiators without the flag still count
+  as the top-level document's own (the engine must set the flag).
+  **engine needs**: set `CrossSiteAncestor` in `docState.subRequest`,
+  frame navigations, workers, beacons, WebSocket/EventSource and the
+  secfetch requests (fetch/XHR) from the frame-chain walk that
+  `document.cookie` already does, and for sandboxed (opaque) documents.
+- Done: subresource/frame redirect chains through another site lose
+  SameSite Strict/Lax on the later hops (`Request.crossSiteChain`).
+- Done: unsafe-method invalidation only in the request's own cache
+  partition (`Cache.invalidateIn`; disk store via `Delete` per class).
+- Done: Strict-Transport-Security honoured only for top-level navigations
+  and requests of the top-level site's own documents to its own site
+  (`hstsHeaderAllowed`): no third-party HSTS supercookies.
+- Done: requests of opaque top-level documents (data:, file:, about:)
+  neither read nor write the HTTP cache.
+- Done: the CORS-preflight cache moved from a process global in
+  internal/secfetch to the profile's `NetworkState` (`Loader.Preflights`,
+  `PreflightCache`), keyed by network partition + origin + URL +
+  credentials; opaque origins and opaque partitions are never cached;
+  `NetworkState.Clear` empties it (`secfetch.ClearPreflightCache` is
+  gone). **profile needs**: clear paths that should forget preflights
+  call `NetworkState.Clear` (they already do for DNS/TLS).
+- New: `HSTS.RemoveSite(site) int` (dynamic entries of the registrable
+  domain and its subdomains). **profile needs**: call it from
+  `Profile.ClearSite`.
+
+## External TLS fuzzing findings (2026-12-24, tlsfix)
+
+- Done: generation-stamped pools/preconnects/TLS sessions
+  (`ErrNetworkChanged`), ECH fails closed after an attempt (oversized or
+  unusable retry lists), resolver ECH lists checked against crypto/tls
+  (`echUsable`: unusable = no ECH), wss: through `dialTLSProtos` (ECH,
+  `tlsHandshakeLimit`), typed TLS failures (`TLSError`, `IsTLSError`),
+  HSTS-covered redirect back is no `HTTPSOnlyError`, added-root note for
+  IP literal hosts (`noteIPVerified`).
+- Open: through an env proxy, http.Transport does TLS itself and its
+  `VerifyConnection` sees no ServerName for IP literals, so
+  `VerifiedByAddedRoot(ip)` stays false there (the direct path is fixed).
+- Open: Windows reports a refused connection as WSAECONNREFUSED, which
+  `errors.Is(err, syscall.ECONNREFUSED)` does not match; the engine error
+  page says "Unable to load page" instead of "Unable to connect" there
+  (it never matched before either). A per-OS helper here would fix it.
+- **webapi needs** (already listed): `wsConnect` switching to
+  `Loader.DialWebSocket` gets ECH and the handshake bound for free.
+
+## Android (android-fixes, 2026-12-24)
+Under the Android shell (`internal/androidenv.Active()`; the x86_64
+build is GOOS=linux, so never test runtime.GOOS):
+- file: (filepolicy_linux.go): openResolved walks with O_PATH|O_NOFOLLOW
+  directory handles (fstat of each descriptor), since untrusted_app may
+  search "/" and /data but not open them for reading (os.OpenRoot did).
+  Desktop Linux keeps the os.Root walk.
+- DNS (androiddns.go): net.DefaultResolver dials the active network's
+  DNS servers (androidenv.CurrentNetwork, read per query). Android
+  Private DNS strict ("hostname") = DoT to that host on 853 for every
+  system lookup (Go's resolver frames stream connections like DoT;
+  connections reused, the provider's own name looked up with plain DNS,
+  failures never fall back to plain DNS). Opportunistic and off = plain
+  DNS. The profile's secure DNS (doh) stays authoritative; only what it
+  leaves to the system resolver reaches this.
+- Trust (androidtrust.go): netload's TLS verifies against the Conscrypt
+  APEX store (/apex/com.android.conscrypt/cacerts) when present, else
+  /system/etc/security/cacerts, never both (bounded: 1024 files, 64 KiB
+  each, 16 MiB). init sets SSL_CERT_DIR to the same directory for
+  crypto/x509 users unless the shell set SSL_CERT_DIR/SSL_CERT_FILE.
+- Not done: user-disabled system CAs (/data/misc/user/0/cacerts-removed:
+  unreadable for apps), Android's opportunistic DoT, link-local IPv6
+  DNS servers (androidenv drops the zone), flushing NetworkState DNS
+  caches on a network change (only the DoT connections are reset).
+
+## Stopped timers and closed pages (fixed 2026-12-24, soak harness)
+- Since Go 1.23 a stopped timer stays in its P's timer heap until the
+  runtime cleans it up, at the latest at its original deadline. The
+  fetch timer's closure used to capture the context's cancel function,
+  so a stopped 60 s fetch timer kept the request context, and the closed
+  page behind it, alive. It now reaches cancel only through the
+  fetchTimer, which `stop()` and the returned cancel func clear
+  (download.go). Keep timer closures free of anything big: capture a
+  small holder or a weak pointer.
+
+## User-Agent client hints: Accept-CH and Critical-CH (2026-12-24)
+- acceptch.go: an Accept-CH header on a top-level navigation response
+  of a potentially trustworthy http(s) origin is remembered for that
+  origin (in memory, at most 1000 origins, for the Loader's life, like
+  Chromium's session-scoped store with no persistence). Requests whose
+  top-level document is that origin then carry the high-entropy
+  Sec-CH-UA-* hints it asked for: Arch, Bitness, Full-Version,
+  Full-Version-List, Model, Platform-Version, WoW64, Form-Factors.
+- Critical-CH: when the response names a critical hint that it accepts
+  and the request lacked, a GET/HEAD navigation is retried once with
+  the hints (fetchHTTP in http.go), only with a Chromium UA.
+- The values must match navigator.userAgentData.getHighEntropyValues
+  (webapi/uadata.go). Keep both in step when either changes.
+- Not done: delegating hints to third-party subresources (the
+  Permissions-Policy ch-* features), the Accept-CH HTTP/2 or HTTP/3
+  frame, the ALPS settings, persisting the store in the profile, and
+  clearing it with site data.
+- Sec-CH-UA-Arch/-Bitness (2026-12-24): UAArchBitness reports "" for
+  Android and iOS UA strings and under the Android shell, as Chrome on
+  phones does; webapi/uadata.go uses the same function.
+- HTTP/2 header order (2026-12-24, echo-server comparison): the h2
+  transport in net/http encodes regular headers in map order, so each
+  request lists them in a different random order (HTTP/1.1 sorts them).
+  Every real browser uses one fixed order per request type; a random
+  order is a trait no browser has. Fixing it needs our own header
+  encoding (an ordered header list in front of the h2 framer), not
+  imitating any browser's order. Not done.
+- Critical-CH restart (2026-12-24): Chromium restarts the navigation
+  from the first URL of the redirect chain; fetchHTTP retries only the
+  hop whose response had Critical-CH. Harmless; noted.
+- Memory of response bodies (2026-12-24). Done: with a Store, the
+  memory cache keeps 8 MiB of the bodies the Store holds too
+  (Cache.MaxStoredBytes) and as much of entries without their body; a
+  declared length no longer leaves a body in a buffer of twice its size;
+  HTTP/2 read buffers are bounded to 64 KiB per connection. Left:
+  - profile.DiskCache does not implement CacheStoreHolder yet
+    (profile/TODO.md): a save the disk cache dropped becomes a miss once
+    the body is let go.
+  - A hit still copies the body (toHop), and storing copies it once for
+    the memory cache and once more for the disk cache's write queue.
+    Sharing one immutable buffer between the response, the cache and
+    the queue needs every consumer of Response.Body to treat it as
+    read-only (webapi hands bodies to scripts as ArrayBuffers).
+  - Bodies without a usable declared length (compressed ones, over
+    1 MiB) grow by doubling and keep up to half of their buffer unused
+    while the response lives (a 10.2 MB script in a 16 MB buffer); the
+    engine now drops script and style bodies once they are decoded, so
+    what is left is short-lived.
+  - MaxEntryBytes (8 MiB) keeps the largest bundles out of the cache
+    altogether (bsky.app's 10 MB main script is fetched on every load).
+  - A memory-only cache (private windows, no Store) may still hold
+    64 MiB of bodies.
+- Request contexts and net/http (2026-12-24, hopctx.go): the transport
+  gets a context that holds nothing of the request's once the exchange
+  is over, because it keeps contexts made from a request's with the
+  requests it queued (connsPerHostWait, until a connection of the host
+  closes). Whoever adds another way to hand a request context to an
+  http.Transport (a second client, a Clone of the pools' transports)
+  must go through newHopContext too; TestPooledConnectionKeepsNoRequestContext
+  only covers httpHop. Not concerned, checked by reading: Preconnect
+  and WebSocket dial without the transport; the DoH client's transport
+  has no MaxConnsPerHost and is reached from a page request only
+  through the hop context.

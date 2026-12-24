@@ -124,8 +124,10 @@ func ceAtomic(n *dom.Node) bool {
 	case "img", "br", "hr", "input", "button", "select", "textarea", "video", "audio", "canvas",
 		"iframe", "embed", "object", "meter", "progress", "picture", "wbr":
 		return true
-	case "script", "style", "template", "noscript", "head", "title":
+	case "script", "style", "template", "head", "title":
 		return true
+	case "noscript":
+		return !noscriptShown(n) // selection.go
 	}
 	return false
 }
@@ -134,8 +136,10 @@ func ceAtomic(n *dom.Node) bool {
 // (never a deletion or caret-movement unit).
 func ceInvisibleElement(n *dom.Node) bool {
 	switch n.LocalName {
-	case "script", "style", "template", "noscript", "head", "title", "wbr":
+	case "script", "style", "template", "head", "title", "wbr":
 		return n.IsHTML()
+	case "noscript":
+		return n.IsHTML() && !noscriptShown(n) // selection.go
 	}
 	return false
 }

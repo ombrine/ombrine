@@ -92,6 +92,19 @@ type PermissionRequest struct {
 	// CanRemember: "Allow always" and a remembered "Block" may be
 	// offered (camera and microphone requests).
 	CanRemember bool
+	// StorageAccess: Origin asks for its unpartitioned cookies while
+	// TopOrigin is the top-level site (document.requestStorageAccess,
+	// storageaccess.go). The prompt offers Allow and Block, both
+	// remembered for 30 days; no device fields are set.
+	StorageAccess bool
+	// ClipboardRead: Origin asks to read the clipboard
+	// (navigator.clipboard.readText, clipboard_perm.go). The prompt
+	// offers Allow and Block, both remembered; no device fields are set.
+	ClipboardRead bool
+	// Notifications: Origin asks to show notifications
+	// (Notification.requestPermission, notifications.go). The prompt
+	// offers Allow and Block, both remembered; no device fields are set.
+	Notifications bool
 	// Cancel is closed when the request is withdrawn (the document went
 	// away, the page closed): the UI drops the prompt; decide is then a
 	// no-op.
@@ -120,6 +133,22 @@ type CaptureState struct {
 	// Surface is "browser", "monitor" or "window" while Screen.
 	Surface string
 	// Origin is the top-level origin of the capturing document.
+	Origin string
+	// CameraBlocked, MicrophoneBlocked: a request of this page was
+	// refused by a block (stored, or chosen in the prompt) for
+	// BlockedOrigin, the top-level origin, until the top-level document
+	// changes or the block is lifted: the address bar offers to undo it
+	// (Chromium's blocked-camera icon).
+	CameraBlocked, MicrophoneBlocked bool
+	BlockedOrigin                    string
+}
+
+// CaptureNotice is a capture failure the user can act on, for a hint in
+// the browser UI (Config.OnCaptureNotice): getUserMedia asked for a camera
+// or microphone and none is connected.
+type CaptureNotice struct {
+	NoCamera, NoMicrophone bool
+	// Origin is the top-level origin of the requesting document.
 	Origin string
 }
 
@@ -315,12 +344,26 @@ func SetMediaPermission(ps *profile.PrefStore, topOrigin, kind string, v profile
 		return errors.New("engine: invalid permission")
 	}
 	v = validToggle(v)
+	changed := false
+	defer func() {
+		if changed {
+			f, _ := permFeatureByName(kind)
+			var kinds [numPermFeatures]bool
+			kinds[f] = true
+			mediaPermChanged(ps, o, kinds, v != profile.ToggleAllow)
+		}
+	}()
 	return updatePermData(ps, func(d *permData) {
 		r := d.Origins[o]
 		if kind == PermissionCamera {
+			changed = r.Camera != v
 			r.Camera = v
 		} else {
+			changed = r.Microphone != v
 			r.Microphone = v
+		}
+		if _, ok := d.Embargo[o+" "+kind]; ok {
+			changed = true
 		}
 		r.At = permNow().Unix()
 		if r.Camera == "" && r.Microphone == "" {
@@ -390,7 +433,36 @@ func ClearMediaPermissions(ps *profile.PrefStore, topOrigin string) error {
 	if topOrigin != "" && o == "" {
 		return errors.New("engine: invalid origin")
 	}
+	var revoke map[string][numPermFeatures]bool
+	defer func() {
+		for top, kinds := range revoke {
+			mediaPermChanged(ps, top, kinds, true)
+		}
+	}()
 	return updatePermData(ps, func(d *permData) {
+		revoke = map[string][numPermFeatures]bool{}
+		note := func(top string, r permRecord) {
+			k := revoke[top]
+			k[featCamera] = k[featCamera] || r.Camera != ""
+			k[featMicrophone] = k[featMicrophone] || r.Microphone != ""
+			revoke[top] = k
+		}
+		for top, r := range d.Origins {
+			if o == "" || top == o {
+				note(top, r)
+			}
+		}
+		for k := range d.Embargo {
+			if top, kind, _ := strings.Cut(k, " "); o == "" || top == o {
+				r := permRecord{}
+				if kind == PermissionCamera {
+					r.Camera = profile.ToggleBlock
+				} else {
+					r.Microphone = profile.ToggleBlock
+				}
+				note(top, r)
+			}
+		}
 		if o == "" {
 			d.Origins, d.Embargo = nil, nil
 			return
@@ -490,12 +562,14 @@ func (c *pageCapture) docPerm(ds *docState) *docPerm {
 	return dp
 }
 
-// prefStore is the page's prefs (nil without a profile).
+// prefStore is the store of the page's permission decisions and device-id
+// salt (nil without a profile): a container tab's own
+// (profile.Profile.PermissionPrefs), else the profile's prefs.
 func (p *Page) prefStore() *profile.PrefStore {
 	if p.cfg.Profile == nil {
 		return nil
 	}
-	return p.cfg.Profile.Prefs()
+	return p.cfg.Profile.PermissionPrefs()
 }
 
 // topOrigin is the serialized origin of ds's top-level document ("" if
@@ -608,12 +682,21 @@ func newToken() string {
 // AutoAcceptPermissions is a Config.OnPermissionRequest for temporary
 // test profiles only (Chromium's --use-fake-ui-for-media-stream, the
 // interop harness): it allows every request with the default devices and
-// the first display source, without remembering. Never install it for a
-// user's profile.
+// the first screen (else the first display source), without
+// remembering. Never install it for a user's profile.
 func AutoAcceptPermissions(r PermissionRequest, decide func(PermissionDecision)) {
 	d := PermissionDecision{Allow: true, ShareAudio: r.DisplayAudio}
 	if len(r.Displays) > 0 {
+		// Chromium's fake UI shares a screen (the fake one with fake
+		// devices); "this tab" only when no screen is offered (a headless
+		// page paints no frames to capture)
 		d.DisplaySource = r.Displays[0].Token
+		for _, x := range r.Displays {
+			if x.Kind == "monitor" {
+				d.DisplaySource = x.Token
+				break
+			}
+		}
 	} else if r.SystemPicker {
 		d.DisplaySource = SystemPickerToken
 	}

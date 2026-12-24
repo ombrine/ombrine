@@ -67,3 +67,7 @@ func (h webHost) ReadClipboard() (string, error) {
 // HasTransientActivation reports whether the document has transient user
 // activation (activation.go).
 func (h webHost) HasTransientActivation() bool { return h.ds.hasTransientActivation() }
+
+// HasBeenActive implements webapi.StickyActivationStateHost
+// (navigator.userActivation.hasBeenActive).
+func (h webHost) HasBeenActive() bool { return h.ds.stickyActivation }

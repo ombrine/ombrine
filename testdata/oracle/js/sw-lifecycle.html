@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Service workers: install/activate, messages, a controlled frame answered by the worker</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>window.done=false;
+var sw=navigator.serviceWorker;
+(async function(){
+  var scope="sw-oracle-scope/";
+  var old=await sw.getRegistration(scope);
+  if(old&&old.scope.endsWith("/sw-oracle-scope/"))await old.unregister();
+  var r=await sw.register("sw-oracle-worker.js",{scope:scope});
+  var w=r.installing,states=[w.state];
+  R.reg=[new URL(r.scope).pathname.split("/").pop()==="",r.scope.endsWith("/sw-oracle-scope/"),r.updateViaCache,!!r.installing,r.waiting,r.active,w.scriptURL.endsWith("/sw-oracle-worker.js")];
+  await new Promise(function(res){w.onstatechange=function(){states.push(w.state);if(w.state==="activated")res()}});
+  R.states=states;
+  R.after=[r.installing,r.waiting,r.active===w,sw.controller];
+  R.preload=await r.navigationPreload.getState().then(function(s){return [s.enabled,s.headerValue]});
+  var f=document.createElement("iframe");f.src=scope+"frame";
+  await new Promise(function(res){f.onload=res;document.body.appendChild(f)});
+  var fw=f.contentWindow;
+  R.frame=[f.contentDocument.getElementById("p")&&f.contentDocument.getElementById("p").textContent,fw.navigator.serviceWorker.controller!==null,
+    fw.navigator.serviceWorker.controller&&fw.navigator.serviceWorker.controller.scriptURL===w.scriptURL];
+  R.echo=await fw.fetch("echo").then(function(x){return x.text()});
+  R.echoPage=await fetch(scope+"echo").then(function(x){return x.status},function(e){return e.name});
+  var got=new Promise(function(res){sw.onmessage=function(e){res([e.data,e.source===w,e.origin===location.origin])}});
+  w.postMessage({hi:1});
+  R.msg=await got;
+  R.unreg=[await r.unregister(),await r.unregister()];
+  f.remove();
+})().catch(function(e){R.err=String(e)}).then(function(){window.done=true});
+</script>
+</body></html>

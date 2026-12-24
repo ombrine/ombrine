@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Intl.NumberFormat scientific/engineering unit pluralization</title>
+<style>
+body { font-family: monospace; padding: 24px; font-size: 16px; }
+.pass { background: #c8e6c9; color: #1b5e20; padding: 12px; }
+.fail { background: #ffcdd2; color: #b71c1c; padding: 12px; }
+</style>
+</head>
+<body>
+<h1>Intl.NumberFormat unit pluralization with scientific/engineering notation</h1>
+<pre id="out"></pre>
+<script>
+// Exact @formatjs/intl-numberformat shouldPolyfill() check used by imdb.com:
+const sci = new Intl.NumberFormat('en', {
+  style: 'unit', unit: 'bit', unitDisplay: 'long', notation: 'scientific'
+}).format(1e4);
+
+const eng = new Intl.NumberFormat('en', {
+  style: 'unit', unit: 'bit', unitDisplay: 'long', notation: 'engineering'
+}).format(1e4);
+
+const cur = new Intl.NumberFormat('en', {
+  style: 'currency', currency: 'USD', currencyDisplay: 'name', notation: 'scientific'
+}).format(1e4);
+
+const ok = sci === '1E4 bits' && eng === '10E3 bits' && cur === '1E4 US dollars';
+const el = document.getElementById('out');
+el.className = ok ? 'pass' : 'fail';
+el.textContent = JSON.stringify({
+  sci, wantSci: '1E4 bits',
+  eng, wantEng: '10E3 bits',
+  cur, wantCur: '1E4 US dollars',
+  shouldPolyfill: sci !== '1E4 bits',
+  pass: ok
+}, null, 2);
+console.log('RESULT', el.textContent);
+</script>
+</body>
+</html>

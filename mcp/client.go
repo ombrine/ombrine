@@ -25,8 +25,9 @@ type Client struct {
 	version  string // modern protocol version sent in _meta
 	maxBytes int
 
-	initMu     sync.Mutex
-	legacy     string // requested legacy version, "" = modern
+	hsMu       sync.Mutex // serializes the legacy handshake (held across its requests)
+	initMu     sync.Mutex // guards legacy, negotiated, inited and sid (never held across I/O)
+	legacy     string     // requested legacy version, "" = modern
 	negotiated string // legacy version agreed by initialize
 	inited     bool
 
@@ -45,6 +46,24 @@ type Client struct {
 	url, token string
 	hc         *http.Client
 	sid        string
+	gmu        sync.Mutex
+	grant      string // modern: the server's GrantHeader secret, sent back on every request
+}
+
+// Grant returns the grant secret the server issued (modern HTTP; "" if
+// none yet).
+func (c *Client) Grant() string {
+	c.gmu.Lock()
+	defer c.gmu.Unlock()
+	return c.grant
+}
+
+// SetGrant sets (or clears with "") the grant secret sent with modern
+// HTTP requests.
+func (c *Client) SetGrant(g string) {
+	c.gmu.Lock()
+	c.grant = g
+	c.gmu.Unlock()
 }
 
 // HTTPError is a non-JSON-RPC HTTP failure seen by the Client.
@@ -223,13 +242,16 @@ func (c *Client) notification(m *wireMsg) {
 
 // ensureInit runs the legacy initialize handshake once.
 func (c *Client) ensureInit(ctx context.Context) error {
+	c.hsMu.Lock()
+	defer c.hsMu.Unlock()
 	c.initMu.Lock()
-	defer c.initMu.Unlock()
-	if c.legacy == "" || c.inited {
+	legacy, inited := c.legacy, c.inited
+	c.initMu.Unlock()
+	if legacy == "" || inited {
 		return nil
 	}
 	params, _ := json.Marshal(map[string]any{
-		"protocolVersion": c.legacy,
+		"protocolVersion": legacy,
 		"capabilities":    map[string]any{},
 		"clientInfo":      c.info,
 	})
@@ -239,8 +261,10 @@ func (c *Client) ensureInit(ctx context.Context) error {
 	if err := c.roundTrip(ctx, "initialize", params, "", &res, nil, true); err != nil {
 		return err
 	}
+	c.initMu.Lock()
 	c.negotiated = res.ProtocolVersion
 	c.inited = true
+	c.initMu.Unlock()
 	return c.send(ctx, "notifications/initialized", nil, true)
 }
 
@@ -267,7 +291,10 @@ func (c *Client) buildParams(params any, token json.RawMessage) (json.RawMessage
 	if raw, ok := p["_meta"]; ok {
 		_ = json.Unmarshal(raw, &meta)
 	}
-	if c.legacy == "" {
+	c.initMu.Lock()
+	modern := c.legacy == ""
+	c.initMu.Unlock()
+	if modern {
 		meta[metaProtocolVersion], _ = json.Marshal(c.version)
 		meta[metaClientInfo], _ = json.Marshal(c.info)
 		if _, ok := meta[metaClientCapabilities]; !ok {
@@ -439,12 +466,18 @@ func (c *Client) newHTTPRequest(ctx context.Context, httpMethod, method, name st
 		hd.Set("Authorization", "Bearer "+c.token)
 	}
 	if !initializing {
-		if c.legacy == "" {
+		c.initMu.Lock()
+		legacy, negotiated, sid := c.legacy, c.negotiated, c.sid
+		c.initMu.Unlock()
+		if legacy == "" {
 			hd.Set("Mcp-Protocol-Version", c.version)
+			if g := c.Grant(); g != "" {
+				hd.Set(GrantHeader, g)
+			}
 		} else {
-			hd.Set("Mcp-Protocol-Version", c.negotiated)
-			if c.sid != "" {
-				hd.Set("Mcp-Session-Id", c.sid)
+			hd.Set("Mcp-Protocol-Version", negotiated)
+			if sid != "" {
+				hd.Set("Mcp-Session-Id", sid)
 			}
 		}
 	}
@@ -468,10 +501,16 @@ func (c *Client) postRequest(ctx context.Context, method, name string, body []by
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
+	c.initMu.Lock()
 	if initializing {
 		if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
 			c.sid = sid
 		}
+	}
+	modern := c.legacy == ""
+	c.initMu.Unlock()
+	if g := resp.Header.Get(GrantHeader); g != "" && modern {
+		c.SetGrant(g)
 	}
 	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	switch mt {
@@ -493,15 +532,27 @@ func (c *Client) postRequest(ctx context.Context, method, name string, body []by
 }
 
 // readSSE reads events until the response to idRaw arrives.
+// Bounds of an HTTP response's event stream (readSSE).
+const (
+	sseStreamFactor = 4
+	sseMaxEvents    = 100000
+)
+
 func (c *Client) readSSE(resp *http.Response, idRaw json.RawMessage) (*wireMsg, int, error) {
-	br := bufio.NewReaderSize(resp.Body, 64<<10)
+	// bounded: one event's data at most maxBytes, the whole stream
+	// sseStreamFactor times that, at most sseMaxEvents events
+	br := bufio.NewReaderSize(io.LimitReader(resp.Body, int64(c.maxBytes)*sseStreamFactor), 64<<10)
 	_, want, _ := parseID(idRaw)
 	var data []byte
+	events := 0
 	for {
 		line, err := readFullLine(br, c.maxBytes)
 		line = bytes.TrimRight(line, "\r\n")
 		switch {
 		case len(line) == 0 && len(data) > 0:
+			if events++; events > sseMaxEvents {
+				return nil, resp.StatusCode, errors.New("mcp: too many events in the response stream")
+			}
 			var m wireMsg
 			if json.Unmarshal(data, &m) == nil {
 				if m.Method != "" {
@@ -513,6 +564,9 @@ func (c *Client) readSSE(resp *http.Response, idRaw json.RawMessage) (*wireMsg, 
 			data = data[:0]
 		case bytes.HasPrefix(line, []byte("data:")):
 			v := bytes.TrimPrefix(line[5:], []byte(" "))
+			if len(data)+len(v)+1 > c.maxBytes {
+				return nil, resp.StatusCode, errors.New("mcp: event too large")
+			}
 			if len(data) > 0 {
 				data = append(data, '\n')
 			}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"browser/internal/i18n"
 	"browser/textgrid"
 	"browser/tui/vt"
 )
@@ -35,13 +36,17 @@ func (a *app) draw() {
 	s.Clear()
 	s.HideCursor()
 	if a.cols < 10 || a.rows < 4 {
-		s.Text(0, 0, "terminal too small", 0, 0, 0)
+		s.Text(0, 0, i18n.T("tui.draw.too_small", "terminal too small"), 0, 0, 0)
 		s.Flush()
 		return
 	}
 	a.drawPage()
 	a.drawTitle()
+	a.drawTabBar() // tabs.go
 	a.drawStatus()
+	if a.hints != nil {
+		a.drawHints() // hints.go
+	}
 	switch a.mode {
 	case modeEdit:
 		a.drawEdit()
@@ -54,7 +59,7 @@ func (a *app) draw() {
 	case modeHelp:
 		a.drawHelp()
 	}
-	s.Flush()
+	a.flushWithImages() // images.go
 }
 
 func (a *app) drawPage() {
@@ -64,12 +69,13 @@ func (a *app) drawPage() {
 	}
 	s := a.scr
 	pageBG := g.CanvasBG
+	py := a.pageTop()
 	for y := 0; y < a.pageRows(); y++ {
 		row := a.top + y
 		if row >= g.Rows {
 			if a.pageColors {
 				for x := 0; x < a.cols; x++ {
-					s.Set(x, y+1, vt.Cell{R: ' ', W: 1, BG: pageColorBG(pageBG)})
+					s.Set(x, y+py, vt.Cell{R: ' ', W: 1, BG: pageColorBG(pageBG)})
 				}
 			}
 			continue
@@ -78,11 +84,11 @@ func (a *app) drawPage() {
 			col := a.left + x
 			if col >= g.Cols {
 				if a.pageColors {
-					s.Set(x, y+1, vt.Cell{R: ' ', W: 1, BG: pageColorBG(pageBG)})
+					s.Set(x, y+py, vt.Cell{R: ' ', W: 1, BG: pageColorBG(pageBG)})
 				}
 				continue
 			}
-			s.Set(x, y+1, a.cellAt(g, col, row, x == 0))
+			s.Set(x, y+py, a.cellAt(g, col, row, x == 0))
 		}
 	}
 }
@@ -149,7 +155,7 @@ func (a *app) cellAt(g *textgrid.Grid, col, row int, leftEdge bool) vt.Cell {
 			out.FG = colField
 		}
 	}
-	if elem >= 0 && elem == a.cur && a.mode != modeEdit {
+	if elem >= 0 && elem == a.cur && a.mode != modeEdit && !a.underImage(col, row) {
 		out.Attr |= vt.AttrReverse
 	}
 	if in, cur := a.search.matchAt(col, row); in {
@@ -170,9 +176,9 @@ func (a *app) drawTitle() {
 	right := a.position()
 	if a.loading {
 		el := time.Since(a.loadStart).Seconds()
-		right = fmt.Sprintf("loading %.0fs", el)
+		right = i18n.T("tui.draw.loading_secs", "loading {n}s", "n", int(el+0.5))
 		if el < 1 {
-			right = "loading"
+			right = i18n.T("tui.draw.loading", "loading")
 		}
 	}
 	rw := textWidth(right)
@@ -201,15 +207,32 @@ func (a *app) position() string {
 		return ""
 	}
 	rows := a.pageRows()
+	var v string
 	switch {
 	case g.Rows <= rows+1: // (the grid has a row more than the document)
-		return "All"
+		v = i18n.T("tui.draw.pos_all", "All")
 	case a.top == 0:
-		return "Top"
+		v = i18n.T("tui.draw.pos_top", "Top")
 	case a.top+rows >= g.Rows:
-		return "Bot"
+		v = i18n.T("tui.draw.pos_bot", "Bot")
+	default:
+		v = fmt.Sprintf("%d%%", a.top*100/max(1, g.Rows-rows))
 	}
-	return fmt.Sprintf("%d%%", a.top*100/max(1, g.Rows-rows))
+	if a.reader.Active {
+		v = i18n.T("tui.draw.pos_reader", "Reader {pos}", "pos", v)
+	}
+	// wider than the screen: < > say there is more to that side
+	if g.Cols > a.cols {
+		l, r := " ", " "
+		if a.left > 0 {
+			l = "<"
+		}
+		if a.left+a.cols < g.Cols {
+			r = ">"
+		}
+		v = l + v + r
+	}
+	return v
 }
 
 func truncate(s string, w int) string {
@@ -243,23 +266,34 @@ func (a *app) drawStatus() {
 		s.ShowCursor(lw+cur, y)
 		return
 	}
+	avail := a.cols - 1
+	if p := a.downloadProgress(); p != "" && a.cols >= 40 { // downloads.go
+		p = truncate(p, a.cols/2)
+		pw := textWidth(p)
+		s.Text(a.cols-pw-1, y, p, colLink, 0, vt.AttrBold)
+		avail = a.cols - pw - 2
+	}
 	if a.status != "" {
 		var fg vt.Color
 		if a.statusErr {
 			fg = colErr
 		}
-		s.Text(0, y, truncate(a.status, a.cols-1), fg, 0, 0)
+		s.Text(0, y, truncate(a.status, avail), fg, 0, 0)
 		return
 	}
 	if a.mode == modeEdit {
-		s.Text(0, y, truncate("Editing: Enter submits, Tab/arrows leave, Esc cancels", a.cols-1), 0, 0, vt.AttrDim)
+		s.Text(0, y, truncate(i18n.T("tui.draw.editing", "Editing: Enter submits, Tab/arrows leave, Esc or Ctrl-C cancels, Ctrl-Q quits"), avail), 0, 0, vt.AttrDim)
+		return
+	}
+	if a.mode == modeArea {
+		s.Text(0, y, truncate(i18n.T("tui.draw.editing_area", "Editing the text area: Ctrl-S done, Esc cancels"), avail), 0, 0, vt.AttrDim)
 		return
 	}
 	if e := a.elem(a.cur); e != nil {
-		s.Text(0, y, truncate(a.describe(e), a.cols-1), 0, 0, 0)
+		s.Text(0, y, truncate(a.describe(e), avail), 0, 0, 0)
 		return
 	}
-	s.Text(0, y, truncate(a.url, a.cols-1), 0, 0, vt.AttrDim)
+	s.Text(0, y, truncate(a.url, avail), 0, 0, vt.AttrDim)
 }
 
 // describe is the status line text for the current element.
@@ -270,28 +304,31 @@ func (a *app) describe(e *textgrid.Elem) string {
 		// location (which the title row shows)
 		u := "-> " + e.URL
 		if e.Download {
-			u = "-> (download) " + e.URL
+			u = "-> " + i18n.T("tui.draw.download_mark", "(download)") + " " + e.URL
 		}
 		return u
 	case textgrid.ElemText:
-		return kindName(e) + nameOf(e) + ": type to edit, Enter to edit/submit"
+		return i18n.T("tui.draw.desc_text", "{what}: Enter or i to edit, Enter again submits", "what", kindName(e)+nameOf(e))
 	case textgrid.ElemTextArea:
-		return "text area" + nameOf(e) + ": Enter to edit"
+		if e.Node != nil && !isTextArea(e) {
+			return i18n.T("tui.draw.desc_region", "editable region{name}: not editable in text mode", "name", nameOf(e))
+		}
+		return i18n.T("tui.draw.desc_area", "text area{name}: Enter to edit", "name", nameOf(e))
 	case textgrid.ElemCheckbox, textgrid.ElemRadio:
-		return kindName(e) + nameOf(e) + ": Enter or space to toggle"
+		return i18n.T("tui.draw.desc_toggle", "{what}: Enter or space to toggle", "what", kindName(e)+nameOf(e))
 	case textgrid.ElemSelect:
-		return "list" + nameOf(e) + " (" + e.Value + "): Enter to choose"
+		return i18n.T("tui.draw.desc_list", "list{name} ({value}): Enter to choose", "name", nameOf(e), "value", e.Value)
 	case textgrid.ElemButton:
 		t := e.Text
 		if t == "" {
 			t = e.Label
 		}
-		return "button [" + t + "]: Enter to press"
+		return i18n.T("tui.draw.desc_button", "button [{label}]: Enter to press", "label", t)
 	}
 	if e.Label != "" {
-		return e.Label + ": Enter to activate"
+		return i18n.T("tui.draw.desc_label", "{label}: Enter to activate", "label", e.Label)
 	}
-	return "Enter to activate"
+	return i18n.T("tui.draw.desc_other", "Enter to activate")
 }
 
 func nameOf(e *textgrid.Elem) string {
@@ -305,6 +342,9 @@ func nameOf(e *textgrid.Elem) string {
 }
 
 // drawEdit draws the field being edited over its cells.
+// minEditCols is the narrowest a text field is drawn while it is edited.
+const minEditCols = 24
+
 func (a *app) drawEdit() {
 	fe := a.edit
 	e := a.elem(fe.idx)
@@ -315,14 +355,20 @@ func (a *app) drawEdit() {
 	if f.Empty() && len(e.Rects) > 0 {
 		f = e.Rects[0]
 	}
-	y := f.R0 - a.top + 1
-	if y < 1 || y > a.pageRows() {
+	y := f.R0 - a.top + a.pageTop()
+	if y < a.pageTop() || y >= a.pageTop()+a.pageRows() {
 		return
 	}
 	x0 := max(0, f.C0-a.left)
 	w := min(f.C1-a.left, a.cols) - x0
-	if w < 1 {
+	if w < 1 && (f.C1-a.left <= 0 || x0 >= a.cols) {
 		return
+	}
+	if w < minEditCols {
+		// a field squeezed by the page (monospace text is wider than
+		// the site's font): edited over the cells beside it
+		w = min(minEditCols, a.cols)
+		x0 = max(0, min(x0, a.cols-w))
 	}
 	txt, cur := fe.ed.view(w, fe.mask)
 	for x := 0; x < w; x++ {
@@ -397,14 +443,19 @@ func (a *app) drawPopup() {
 		}
 		a.scr.Text(x+1, y+1+i, truncate(line, w-2), 0, 0, attr)
 	}
-	if len(pp.opts) > n {
-		a.scr.Text(x+w-6, y+h-1, fmt.Sprintf("%d/%d", pp.sel+1, len(pp.opts)), 0, 0, vt.AttrDim)
+	if cnt := fmt.Sprintf("%d/%d", pp.sel+1, len(pp.opts)); len(pp.opts) > n && len(cnt)+2 <= w-2 {
+		// inside the bottom border, right-aligned
+		a.scr.Text(x+w-1-len(cnt)-1, y+h-1, cnt, 0, 0, vt.AttrDim)
 	}
 }
 
 func (a *app) drawDialog() {
 	d := a.dialog
-	w := max(30, min(a.cols-4, 70))
+	if d.auth != nil {
+		a.drawAuthDialog() // authprompt.go
+		return
+	}
+	w := min(a.cols, max(30, min(a.cols-4, 70))) // never wider than the screen
 	lines := wrapText(d.msg, w-4, max(1, a.rows-8))
 	h := len(lines) + 4
 	if d.kind == "prompt" {
@@ -414,11 +465,11 @@ func (a *app) drawDialog() {
 	x, y := (a.cols-w)/2, max(1, (a.rows-h)/2)
 	title := d.title
 	if d.origin != "" {
-		title = elideLeft(d.origin, w-11) + " says"
+		title = i18n.T("tui.draw.says", "{origin} says", "origin", elideLeft(d.origin, w-11))
 	}
 	a.box(x, y, w, h, title)
 	if d.reply != nil && w > 12 {
-		a.scr.Text(x+2, y+h-1, truncate(dialogHint, w-4), 0, 0, vt.AttrDim)
+		a.scr.Text(x+2, y+h-1, truncate(dialogHint(), w-4), 0, 0, vt.AttrDim)
 	}
 	for i, l := range lines {
 		if 1+i >= h-2 {
@@ -429,9 +480,9 @@ func (a *app) drawDialog() {
 	var buttons string
 	switch d.kind {
 	case "confirm":
-		buttons = "[ OK (y) ]  [ Cancel (n) ]"
+		buttons = i18n.T("tui.draw.confirm_buttons", "[ OK (y) ]  [ Cancel (n) ]")
 	case "prompt":
-		buttons = "[ OK (Enter) ]  [ Cancel (Esc) ]"
+		buttons = i18n.T("tui.draw.prompt_buttons", "[ OK (Enter) ]  [ Cancel (Esc) ]")
 		fy := y + h - 4
 		fw := w - 4
 		txt, cur := d.ed.view(fw, false)
@@ -441,7 +492,7 @@ func (a *app) drawDialog() {
 		a.scr.Text(x+2, fy, txt, 0, 0, vt.AttrUnderline)
 		a.scr.ShowCursor(x+2+min(cur, fw-1), fy)
 	default:
-		buttons = "[ OK ]"
+		buttons = i18n.T("tui.draw.ok_button", "[ OK ]")
 	}
 	a.scr.Text(x+(w-textWidth(buttons))/2, y+h-2, buttons, 0, 0, vt.AttrBold)
 }
@@ -449,7 +500,7 @@ func (a *app) drawDialog() {
 func (a *app) drawArea() {
 	ae := a.area
 	x, y, w, h := a.areaBox()
-	a.box(x, y, w, h, "Edit text (Ctrl-S done, Esc cancel)")
+	a.box(x, y, w, h, i18n.T("tui.draw.area_title", "Edit text (Ctrl-S done, Esc cancel)"))
 	tw, th := w-2, h-2
 	starts := areaLines(ae.buf, tw)
 	line := lineOf(starts, ae.pos)
@@ -473,29 +524,14 @@ func (a *app) drawArea() {
 	a.scr.ShowCursor(x+1+min(cx, tw-1), y+1+line-ae.scroll)
 }
 
-var helpText = `Arrows Up/Down  previous/next link or field
-Enter           follow link, press button, edit field
-Right / Left    follow link / back       H, L  back, forward
-Tab, Shift-Tab  next/previous link in document order
-Space, PgDn     page down     -, PgUp  page up
-Home, End       top, bottom   j, k     line down/up
-/  n  N         search, next/previous match
-g  G            go to URL / edit the current URL
-r  x  J         reload / stop / JavaScript for this site (session)
-a  b  B         bookmark page / bookmarks / history
-d  D            download link / downloads
-c               page colours on/off
-=               page information
-< >             scroll left/right
-q  Q            quit (asks) / quit now       ?, F1  this help
-Mouse           click a link or field, wheel scrolls`
+// helpText: keytable.go
 
 func (a *app) drawHelp() {
-	lines := strings.Split(helpText, "\n")
-	w := min(a.cols-2, 62)
+	lines := strings.Split(helpTextOf(keyTableIn(true)), "\n")
+	w := min(a.cols-2, 70)
 	h := min(a.rows-2, len(lines)+2)
 	x, y := (a.cols-w)/2, max(1, (a.rows-h)/2)
-	a.box(x, y, w, h, "Keys (any key closes)")
+	a.box(x, y, w, h, i18n.T("tui.draw.help_title", "Keys (any key closes; all of them: about:help)"))
 	for i := 0; i < h-2 && i < len(lines); i++ {
 		a.scr.Text(x+2, y+1+i, truncate(lines[i], w-4), 0, 0, 0)
 	}

@@ -299,6 +299,7 @@ type payload struct {
 	Logins    []Login   `json:"logins"`
 	Never     []string  `json:"never"` // origins the user chose "Never" for
 	Addresses []Address `json:"addresses"`
+	Passkeys  []Passkey `json:"passkeys,omitempty"` // passkey.go
 }
 
 // header is the authenticated, unencrypted file header.
@@ -673,11 +674,12 @@ func checkPayloadCounts(plain []byte) error {
 		Logins    elemCount `json:"logins"`
 		Never     elemCount `json:"never"`
 		Addresses elemCount `json:"addresses"`
+		Passkeys  elemCount `json:"passkeys"`
 	}
 	if err := json.Unmarshal(plain, &c); err != nil {
 		return fmt.Errorf("%w: payload: %v", ErrCorrupt, err)
 	}
-	if int(c.Logins) > MaxLogins || int(c.Never) > MaxNever || int(c.Addresses) > MaxAddresses {
+	if int(c.Logins) > MaxLogins || int(c.Never) > MaxNever || int(c.Addresses) > MaxAddresses || int(c.Passkeys) > MaxPasskeys {
 		return fmt.Errorf("%w: payload: too many entries", ErrCorrupt)
 	}
 	return nil
@@ -734,6 +736,7 @@ func (p *payload) sanitize() {
 		addrs = append(addrs, a)
 	}
 	p.Addresses = addrs
+	p.sanitizePasskeys() // passkey.go
 	p.Version = formatVersion
 }
 
@@ -1046,6 +1049,7 @@ func (p payload) clone() payload {
 	q.Logins = append([]Login(nil), p.Logins...)
 	q.Never = append([]string(nil), p.Never...)
 	q.Addresses = append([]Address(nil), p.Addresses...)
+	q.Passkeys = clonePasskeys(p.Passkeys) // passkey.go: deep (keys)
 	return q
 }
 

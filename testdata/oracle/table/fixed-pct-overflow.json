@@ -1,0 +1,69 @@
+{
+  "title": "table-layout: fixed: percentage columns shrink to what px columns leave (the table grows only for px columns); >100% percentages scale to 100%; leftover space goes to px columns",
+  "source": "original (GitHub repository file table on a phone)",
+  "probes": [
+    {
+      "layout": "#gh"
+    },
+    {
+      "layout": "#ghn"
+    },
+    {
+      "layout": "#ghd"
+    },
+    {
+      "layout": "#t1"
+    },
+    {
+      "layout": "#t1a"
+    },
+    {
+      "layout": "#t1b"
+    },
+    {
+      "layout": "#t2"
+    },
+    {
+      "layout": "#t2a"
+    },
+    {
+      "layout": "#t2b"
+    },
+    {
+      "layout": "#t3"
+    },
+    {
+      "layout": "#t3a"
+    },
+    {
+      "layout": "#t3b"
+    },
+    {
+      "layout": "#t3d"
+    },
+    {
+      "layout": "#t4a"
+    },
+    {
+      "layout": "#t4b"
+    },
+    {
+      "layout": "#t5a"
+    },
+    {
+      "layout": "#t5c"
+    },
+    {
+      "layout": "#t6a"
+    },
+    {
+      "layout": "#t6b"
+    },
+    {
+      "layout": "#m1"
+    },
+    {
+      "layout": "#m2"
+    }
+  ]
+}

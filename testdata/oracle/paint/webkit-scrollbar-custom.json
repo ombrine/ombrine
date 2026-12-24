@@ -1,0 +1,7 @@
+{
+  "title": "custom ::-webkit-scrollbar painting: only the styled bar, track, thumb and corner (no arrows, no default track); hidden parts show the scroller's background; scrollbar-color paints the standard bar",
+  "scrollbars": true,
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 550, 180]}
+  ]
+}

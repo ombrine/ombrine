@@ -74,8 +74,8 @@ func TestTileCacheRandomMutations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(base + int64(run%3)))
 			tp := newTestPage(t, false, func(c *Config) { c.DPR = dpr })
-			forceDirectPaint = direct
-			defer func() { forceDirectPaint = false }()
+			forceDirectPaint.Store(direct)
+			defer forceDirectPaint.Store(false)
 			tp.load(s.URL + path)
 			if direct {
 				defer func() {
@@ -198,8 +198,9 @@ func attr(n interface {
 
 // TestTileCacheHoistedFixed checks that a fixed box painted inside a
 // header stacking context, with header content after it, does not force
-// direct painting when nothing overlaps it, and that the frames match
-// direct paints when something does.
+// direct painting: hoisted over the scrolling layer when nothing overlaps
+// it, in layers in paint order when header content does (frames equal to
+// direct paints either way).
 func TestTileCacheHoistedFixed(t *testing.T) {
 	s := newServer(t, map[string]string{"/p": tileMutPage(30, false), "/o": tileMutPage(30, true)})
 	tp := newTestPage(t, false)
@@ -210,19 +211,21 @@ func TestTileCacheHoistedFixed(t *testing.T) {
 			ds.scrollTo(0, y)
 			tileStep(t, d, fmt.Sprintf("scroll %v", y), true)
 		}
+		if n := d.ds.p.tiles.nScroll; n != 1 {
+			t.Errorf("%d scrolling layers without an overlap, want 1", n)
+		}
 	})
 	tp = newTestPage(t, false)
 	tp.load(s.URL + "/o")
 	tp.do(func(d *Doc) {
 		ds, p := d.ds, d.ds.p
-		ds.scrollTo(0, 0)
-		before := p.tiles.stats.frames
-		tileStep(t, d, "overlapped at the top", false)
-		if p.tiles.stats.frames != before {
-			t.Errorf("frame with the fixed box under later header content was tiled")
+		for _, y := range []float64{0, 1000, 10, 300} {
+			ds.scrollTo(0, y)
+			tileStep(t, d, fmt.Sprintf("overlapped, scroll %v", y), true)
 		}
-		ds.scrollTo(0, 1000)
-		tileStep(t, d, "scrolled past the header", true)
+		if n := p.tiles.nScroll; n < 2 {
+			t.Errorf("%d scrolling layers with the fixed box under later header content, want 2", n)
+		}
 	})
 }
 

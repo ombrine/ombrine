@@ -9,7 +9,7 @@
       "js": "[R.srcIsBlob, R.durationAtOpen, R.mode, R.appendSync, R.durationAfterAppend, R.afterEOS]"
     },
     {
-      "js": "R.log"
+      "js": "steady(R.log)"
     },
     {
       "js": "snapshot(a)"

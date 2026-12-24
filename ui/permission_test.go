@@ -227,8 +227,24 @@ func TestScreenPicker(t *testing.T) {
 	}
 	h.clickChrome(centre(share))
 	d := rec.get()
-	if len(d) != 1 || !d[0].Allow || d[0].DisplaySource != "scr" || !d[0].ShareAudio {
+	// a screen has no system audio capture: no checkbox, no audio
+	if len(d) != 1 || !d[0].Allow || d[0].DisplaySource != "scr" || d[0].ShareAudio {
 		t.Fatalf("decision %+v", d)
+	}
+	// the tab offers its audio
+	var rec3 decisionRec
+	h.call(func() { h.b.permGotRequest(h.b.cur(), req, rec3.decide) })
+	h.call(func() { h.b.permSync(); pk = h.b.perm.picker })
+	h.agePerm()
+	var tile0 geom.Rect
+	shown := []bool{}
+	h.call(func() { tile0, _ = pk.tileRect(0); shown = append(shown, pk.audioShown()) })
+	h.clickChrome(centre(tile0))
+	h.call(func() { shown = append(shown, pk.audioShown()) })
+	h.clickChrome(geom.Pt(audio.Min.X+8, audio.Min.Y+12))
+	h.clickChrome(centre(share))
+	if d := rec3.get(); len(d) != 1 || d[0].DisplaySource != "tab" || !d[0].ShareAudio || shown[0] || !shown[1] {
+		t.Fatalf("tab audio %+v, checkbox shown %v", d, shown)
 	}
 	// Escape dismisses
 	var rec2 decisionRec
@@ -303,5 +319,74 @@ func TestCaptureIndicators(t *testing.T) {
 	mu.Unlock()
 	if len(got) != 2 || !got[1] {
 		t.Fatalf("stop calls %v", got)
+	}
+}
+
+func TestCaptureNoticeText(t *testing.T) {
+	for _, c := range []struct {
+		n    engine.CaptureNotice
+		want string
+	}{
+		{engine.CaptureNotice{NoCamera: true}, "No camera found"},
+		{engine.CaptureNotice{NoMicrophone: true}, "No microphone found"},
+		{engine.CaptureNotice{NoCamera: true, NoMicrophone: true}, "No camera or microphone found"},
+	} {
+		if got := captureNoticeText(c.n); !strings.HasPrefix(got, c.want) {
+			t.Errorf("%+v: %q", c.n, got)
+		}
+	}
+}
+
+// TestCaptureBlockedIcon: after a block the address bar shows the
+// blocked icon; its menu's Allow lifts the block (Chromium's
+// crossed-camera icon).
+func TestCaptureBlockedIcon(t *testing.T) {
+	var mu sync.Mutex
+	state := engine.CaptureState{}
+	var stops int
+	oldState, oldStop := captureStateOf, stopCapture
+	captureStateOf = func(*tab) engine.CaptureState { mu.Lock(); defer mu.Unlock(); return state }
+	stopCapture = func(*tab, bool) { mu.Lock(); stops++; mu.Unlock() }
+	t.Cleanup(func() { captureStateOf, stopCapture = oldState, oldStop })
+	const origin = "https://blocked-icon.test"
+	h := startBrowse(t, Config{Home: "about:blank"})
+	var shown bool
+	h.call(func() { shown = h.b.captureIconShown() })
+	if shown {
+		t.Fatal("icon shown without capture or block")
+	}
+	mu.Lock()
+	state = engine.CaptureState{CameraBlocked: true, BlockedOrigin: origin}
+	mu.Unlock()
+	var icon geom.Rect
+	h.call(func() {
+		h.b.permGotState(h.b.cur(), state)
+		shown, icon = h.b.captureIconShown(), h.b.captureIconRect()
+	})
+	if !shown {
+		t.Fatal("blocked icon not shown")
+	}
+	if l := capMenuLines(state); len(l) == 0 || !strings.Contains(l[0], "Camera blocked") {
+		t.Fatalf("menu lines %q", l)
+	}
+	h.clickChrome(centre(icon))
+	var btn geom.Rect
+	h.call(func() {
+		if h.b.perm.capMenu == nil {
+			t.Fatal("no menu")
+		}
+		h.b.captureRects()
+		btn = h.b.perm.capMenu.stopRect()
+	})
+	h.clickChrome(centre(btn))
+	var got string
+	h.call(func() { got = string(engine.MediaPermission(h.b.permPrefs(nil), origin, engine.PermissionCamera)) })
+	if got != "allow" {
+		t.Fatalf("stored camera decision %q", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if stops != 0 {
+		t.Fatal("Allow stopped a capture")
 	}
 }

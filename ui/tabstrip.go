@@ -9,6 +9,7 @@ import (
 
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -189,6 +190,9 @@ func (b *Browser) stripHit(pt geom.Point) string {
 	if pt.Y >= tabH || pt.Y < 0 {
 		return ""
 	}
+	if b.vtabsOn() {
+		return b.vtTitleHit(pt) // vtabs_paint.go: the top row of vertical tabs
+	}
 	L := b.layoutStrip()
 	if L.search.Contains(pt) {
 		return "tabsearch"
@@ -258,7 +262,7 @@ func (b *Browser) tabMouse(e platform.MouseEvent, inPage bool) bool {
 	if b.pressBtn == "page" || b.pressBtn == "addr" {
 		return false
 	}
-	inStrip := b.chromeShown() && !inPage && y < tabH && e.Kind != platform.MouseLeave
+	inStrip := b.chromeShown() && !b.phoneLayout() && !inPage && y < tabH && e.Kind != platform.MouseLeave
 	if !inStrip {
 		if b.tx.hoverTab != nil || b.tx.cardTab != nil {
 			b.tx.hoverTab, b.tx.cardTab = nil, nil
@@ -301,6 +305,8 @@ func (b *Browser) stripDown(e platform.MouseEvent, name string, x, y float64) {
 			if k, ok := hitIndex(name, "chip"); ok && k < len(b.tabs) && b.tabs[k].x.group != nil {
 				b.openGroupEditor(b.tabs[k].x.group, x)
 			}
+		case name == "" || name == "vtoggle":
+			b.openStripMenu(x, y) // vtabs_settings.go
 		}
 		return
 	case platform.ButtonLeft, platform.ButtonMiddle:
@@ -352,7 +358,7 @@ func (b *Browser) pressMouse(e platform.MouseEvent, x, y float64) bool {
 		if mid, ok := strings.CutPrefix(press.name, "middle:"); ok {
 			if e.Button == platform.ButtonMiddle && name == mid {
 				if i, ok := hitIndex(name, "tab"); ok {
-					b.closeTab(i)
+					b.closeTabAsk(i)
 				}
 			}
 			return true
@@ -376,9 +382,11 @@ func (b *Browser) stripClick(name string) {
 		b.openNewTab() // newtab.go
 	case name == "tabsearch":
 		b.openTabSearch()
+	case name == "vtoggle":
+		b.vtToggleCollapsed() // vtabs.go
 	case strings.HasPrefix(name, "close"):
 		if i, ok := hitIndex(name, "close"); ok {
-			b.closeTab(i)
+			b.closeTabAsk(i)
 		}
 	case strings.HasPrefix(name, "audio"):
 		if i, ok := hitIndex(name, "audio"); ok && i < len(b.tabs) {
@@ -399,6 +407,9 @@ func (b *Browser) tabWheel(e platform.WheelEvent) bool {
 	y := float64(e.Y) / b.scale
 	if !b.chromeShown() || y >= tabH || e.Y >= b.ch {
 		return false
+	}
+	if b.vtabsOn() {
+		return true // vtabs.go: nothing scrolls in the top row
 	}
 	L := b.layoutStrip()
 	if !L.overflow {
@@ -503,6 +514,10 @@ func (b *Browser) endDrag(x, y float64) {
 
 // paintTabStrip draws the tab strip (paintChrome).
 func (b *Browser) paintTabStrip(p *painter) {
+	if b.vtabsOn() {
+		b.paintVTitleRow(p) // vtabs_paint.go
+		return
+	}
 	L := b.layoutStrip()
 	drag := b.tx.drag
 	clipped := false
@@ -602,6 +617,7 @@ func (b *Browser) paintTab(p *painter, i int, r geom.Rect) {
 	if g := t.x.group; g != nil && i != b.active {
 		p.rect(geom.RectXYWH(r.Min.X, tabH-2.5, r.W()+2, 2.5), groupColor(g.color))
 	}
+	b.paintTabContainer(p, t, r) // containers.go: colour stripe
 	showClose := b.tabShowsClose(i, r)
 	// icon (a narrow active tab shows only its close button, as in
 	// Chromium)
@@ -610,7 +626,7 @@ func (b *Browser) paintTab(p *painter, i int, r geom.Rect) {
 		ix = r.Min.X + (r.W()-16)/2
 	}
 	iy := r.Min.Y + (r.H()-16)/2
-	disc := t.x.disc != nil
+	disc := t.x.disc != nil && !t.x.disc.restored // a restored tab not loaded yet looks loaded (sessionrestore.go)
 	if !t.x.pinned && r.W() < titleMinW && showClose {
 		// no icon
 	} else {
@@ -684,12 +700,16 @@ func tabTitle(t *tab) string {
 	title := t.title
 	if title == "" {
 		title = clipRunes(displayURL(t.url), maxTitleDisplay)
-		if title == "" {
-			title = "New Tab"
-		}
+	}
+	if title == "" || title == "New Tab" { // "New Tab": the placeholder title of a fresh tab (browser.go)
+		title = newTabTitle()
 	}
 	return title
 }
+
+// newTabTitle is the title shown for a blank tab, in the UI language
+// (tabs keep the English placeholder "New Tab" as their stored title).
+func newTabTitle() string { return i18n.T("tabstrip.new_tab", "New Tab") }
 
 // globe draws the default page icon.
 func (p *painter) globe(cx, cy float64, paint gfx.Paint) {

@@ -7,6 +7,7 @@ import (
 
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -105,7 +106,7 @@ func (b *Browser) paintSearch(p *painter) {
 	tx := field.Min.X + 24
 	txt := string(s.text)
 	if txt == "" {
-		p.text("Search tabs", tx, base, field.W()-30, colTextDim)
+		p.text(i18n.T("tabsearch.placeholder", "Search tabs"), tx, base, field.W()-30, colTextDim)
 	} else {
 		p.text(txt, tx, base, field.W()-30, colText)
 	}
@@ -116,7 +117,7 @@ func (b *Browser) paintSearch(p *painter) {
 	p.rect(geom.RectXYWH(r.Min.X+1, r.Min.Y+searchFieldH, r.W()-2, 1), colBorder)
 	res := b.searchResults()
 	if len(res) == 0 {
-		p.text("No tabs found", r.Min.X+16, p.baseline(r.Min.Y+searchFieldH+5, searchRowH), 0, colTextDim)
+		p.text(i18n.T("tabsearch.no_results", "No tabs found"), r.Min.X+16, p.baseline(r.Min.Y+searchFieldH+5, searchRowH), 0, colTextDim)
 		return
 	}
 	for k := 0; k < searchRows && s.scroll+k < len(res); k++ {
@@ -145,7 +146,7 @@ func (b *Browser) paintSearch(p *painter) {
 			host = clipRunes(displayURL(u), 200)
 		}
 		if t.x.disc != nil {
-			host += " · inactive"
+			host = i18n.T("tabsearch.inactive", "{host} · inactive", "host", host)
 		}
 		p.text(tabTitle(t), row.Min.X+42, row.Min.Y+19, row.W()-80, colText)
 		p.text(host, row.Min.X+42, row.Min.Y+36, row.W()-80, colTextDim)

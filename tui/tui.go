@@ -19,13 +19,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"time"
 
 	"browser/dom"
 	"browser/download"
 	"browser/engine"
+	"browser/internal/brand"
+	"browser/internal/i18n"
 	"browser/layout"
 	"browser/netload"
 	"browser/platform"
@@ -49,12 +49,22 @@ type Terminal interface {
 
 // Config configures Run.
 type Config struct {
-	Home      string           // start page (URL or search text; "" = about:blank)
+	Home      string           // start page (URL or search text; "" = about:help)
 	Profile   *profile.Profile // cookies, history, bookmarks, downloads (nil: in memory)
 	Private   bool
 	Scripting bool
 	SearchURL string // address-prompt search (see ui.ResolveInput); "" = the profile's engine
-	Images    bool   // load images (else [alt])
+	Images    bool   // load and show images where the terminal can (else [alt]; toggle: i)
+	// ImageProto is the inline image protocol: auto (detect: DA1,
+	// XTGETTCAP, XTVERSION, the kitty query, the environment), sixel,
+	// kitty, iterm2 or none.
+	ImageProto string
+	// Reader starts in reader view (the first page's article; v toggles).
+	Reader bool
+	// Bidi: how lines with right-to-left text are sent: "visual",
+	// "logical" (the terminal reorders lines: Terminal.app, Konsole) or
+	// "auto"/"" (detected from the environment).
+	Bidi string
 	// Colors is the colour depth: auto (detect), truecolor, 256, 16 or
 	// mono. PageColors starts with the page's own colours (toggle: c).
 	Colors     string
@@ -66,6 +76,10 @@ type Config struct {
 	Getenv func(string) string
 	// Loader replaces the profile's loader (tests).
 	Loader *netload.Loader
+	// ConsoleLog, if set, receives the pages' console errors and warnings
+	// (consolelog.go; the GUI's console, about:inspect, has no text-mode
+	// counterpart).
+	ConsoleLog io.Writer
 }
 
 // Run runs the text-mode browser until the user quits.
@@ -82,22 +96,36 @@ func Run(cfg Config) (err error) {
 	if err := t.Raw(); err != nil {
 		return err
 	}
-	defer t.Restore()
+	var restoreStderr func()
 	if cfg.Term == nil {
 		// T-4: engine log and panic lines must not draw over the screen
 		// (or reach the terminal unsanitised): held while the TUI runs,
 		// written sanitised after it has left the alternate screen
-		if restore := holdStderr(); restore != nil {
-			defer restore()
-		}
+		restoreStderr = holdStderr()
 	}
+	defer func() {
+		// the terminal settings first (output processing on), then the
+		// held lines
+		t.Restore()
+		if restoreStderr != nil {
+			restoreStderr()
+		}
+	}()
 	a := newApp(cfg, t)
 	if cfg.Term == nil {
-		// a closed terminal or kill: leave the alternate screen and
-		// restore the terminal settings on the way out
+		// a closed terminal, kill or interrupt: leave the alternate screen
+		// and restore the terminal settings on the way out
 		a.sig = make(chan os.Signal, 1)
-		signal.Notify(a.sig, syscall.SIGTERM, syscall.SIGHUP)
+		signal.Notify(a.sig, termSignals...)
 		defer signal.Stop(a.sig)
+		if len(jobSignals) > 0 {
+			// Ctrl-Z, kill -TSTP and fg (jobctl.go)
+			a.job = make(chan os.Signal, 2)
+			signal.Notify(a.job, jobSignals...)
+			defer signal.Stop(a.job)
+		}
+	} else if testJobSignals != nil {
+		a.job = testJobSignals
 	}
 	defer func() {
 		if e := recover(); e != nil {
@@ -118,36 +146,42 @@ func holdStderr() (restore func()) {
 		return nil
 	}
 	orig, origLog := os.Stderr, log.Writer()
+	// os.Stderr stays the pipe for the rest of the process: goroutines
+	// that outlive Run (pages closing, profile writes) may still read the
+	// variable, so it is written once, here. After restore the reader
+	// passes everything on, sanitised, to the original stderr.
 	os.Stderr = w
 	log.SetOutput(w)
-	done := make(chan []byte, 1)
+	var mu sync.Mutex
+	var kept []byte
+	pass := false
 	go func() {
-		var kept []byte
 		tmp := make([]byte, 4096)
 		for {
 			n, err := r.Read(tmp)
-			kept = append(kept, tmp[:n]...)
-			if len(kept) > 64<<10 {
-				kept = append([]byte("[...]\n"), kept[len(kept)-32<<10:]...)
+			mu.Lock()
+			if pass {
+				orig.WriteString(engine.TerminalSafe(string(tmp[:n])))
+			} else {
+				kept = append(kept, tmp[:n]...)
+				if len(kept) > 64<<10 {
+					kept = append([]byte("[...]\n"), kept[len(kept)-32<<10:]...)
+				}
 			}
+			mu.Unlock()
 			if err != nil {
-				break
+				return
 			}
 		}
-		done <- kept
 	}()
 	return func() {
-		os.Stderr = orig
 		log.SetOutput(origLog)
-		w.Close()
-		var kept []byte
-		select {
-		case kept = <-done:
-		case <-time.After(time.Second):
-		}
-		r.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		pass = true
 		if len(kept) > 0 {
 			orig.WriteString(engine.TerminalSafe(string(kept)))
+			kept = nil
 		}
 	}
 }
@@ -167,24 +201,22 @@ const (
 // app is the TUI state. Everything runs on the UI goroutine (run);
 // engine callbacks and background results are posted (post).
 type app struct {
-	touched bool // a key or click since the document loaded (else the first element follows the loading page)
-	sig     chan os.Signal
-	// noDialogs dismisses the page's further alert/confirm/prompt
-	// dialogs (Ctrl-C in a dialog), until the user navigates: userNav is
-	// set by the user's navigations (typed address, link or button
-	// activation, back/forward/reload keys) and clears noDialogs when the
-	// next document arrives. A document the page loads itself (a reload
-	// loop) does not end the block.
-	noDialogs atomic.Bool
-	userNav   bool
-	js        siteJS // J: per-site JavaScript for the session (jssite.go)
-	cfg       Config
-	t         Terminal
-	scr       *vt.Screen
-	dec       vt.Decoder
-	prof      *profile.Profile
+	// *tabState is the current tab (tabs.go): its page, grid, scroll
+	// position, title... The other tabs keep theirs in tabs.
+	*tabState
+	tabs []*tabState
+	// bg is set while a background tab's result is applied (onTab)
+	bg bool
 
-	page   *engine.Page
+	sig chan os.Signal
+	js  siteJS // J: per-site JavaScript for the session (jssite.go)
+	cfg Config
+	t   Terminal
+	scr *vt.Screen
+	dec vt.Decoder
+	// prof is the profile (cookies, history, bookmarks, downloads)
+	prof *profile.Profile
+
 	loader *netload.Loader
 	dl     *download.Manager
 
@@ -197,38 +229,28 @@ type app struct {
 	inErr chan error
 	quit  bool
 
-	grid     *textgrid.Grid
-	docKey   *dom.Document // identity of the grid's document (never dereferenced)
-	order    []int         // element indices in visual order
-	top      int           // first grid row shown
-	left     int           // first grid column shown
-	cur      int           // current element (-1: none)
-	curNode  *dom.Node     // identity of the current element across grids
-	fetching bool
-	wantGrid bool
-	fetchDue bool
-	lastGrid time.Time
-	engSeen  float64 // engine scroll offset seen at the last fetch
-	sentY    float64 // scroll offset last sent to the engine
-	scrollT  *time.Timer
-
-	title, url string
-	loading    bool
-	loadStart  time.Time
 	status     string
 	statusErr  bool
 	statusTill time.Time
 
-	pageColors bool
-	mode       mode
-	prompt     *prompt
-	edit       *fieldEdit
-	area       *areaEdit
-	popup      *selectPopup
-	dialog     *jsDialog
-	search     search
-	quitAsk    bool
-	setter     valueSetter
+	pageColors    bool
+	mode          mode
+	prompt        *prompt
+	edit          *fieldEdit
+	area          *areaEdit
+	popup         *selectPopup
+	dialog        *jsDialog
+	quitAsk       bool
+	hints         *hintMode       // f / F: link hints (hints.go)
+	img           imageState      // inline images (images.go)
+	dlLine        string          // active downloads, for the status line (downloads.go)
+	jsHinted      map[string]bool // sites told that JavaScript is off (jshint.go)
+	readerStarted bool            // Config.Reader applied (reader.go)
+	job           chan os.Signal  // SIGTSTP/SIGCONT (jobctl.go); nil: no job control
+	suspended     bool
+
+	// authQueue: sign-in prompts waiting (authprompt.go)
+	authQueue []*jsDialog
 }
 
 func newApp(cfg Config, t Terminal) *app {
@@ -241,7 +263,9 @@ func newApp(cfg Config, t Terminal) *app {
 		prof = profile.OpenInMemory()
 	}
 	a := &app{cfg: cfg, t: t, prof: prof, wake: make(chan struct{}, 1), input: make(chan []byte, 16),
-		inErr: make(chan error, 1), cur: -1, pageColors: cfg.PageColors}
+		inErr: make(chan error, 1), pageColors: cfg.PageColors}
+	a.tabState = newTabState()
+	a.tabs = []*tabState{a.tabState}
 	a.cols, a.rows = 80, 24
 	if c, r, err := t.Size(); err == nil && c > 0 && r > 0 {
 		a.cols, a.rows = c, r
@@ -251,6 +275,12 @@ func newApp(cfg Config, t Terminal) *app {
 		// T-5: not a UTF-8 terminal (Windows consoles are switched to UTF-8
 		// by platform/term)
 		a.scr.SetASCII(true)
+	}
+	if m, auto, ok := vt.ParseBidiMode(cfg.Bidi); ok {
+		if auto {
+			m = vt.DetectBidi(getenv)
+		}
+		a.scr.SetBidi(m) // vt/bidi.go
 	}
 	return a
 }
@@ -294,7 +324,16 @@ func (a *app) runQueued() {
 
 // pageRows is the height of the page area (between the title bar and
 // the status line).
-func (a *app) pageRows() int { return max(1, a.rows-2) }
+func (a *app) pageRows() int { return max(1, a.rows-1-a.pageTop()) }
+
+// pageTop is the screen row of the first page row: below the title bar
+// and, with more than one tab, the tab bar.
+func (a *app) pageTop() int {
+	if len(a.tabs) > 1 && a.rows >= 8 {
+		return 2
+	}
+	return 1
+}
 
 func (a *app) viewportPx() (w, h int) {
 	return a.cols * int(textgrid.CellW), a.pageRows() * int(textgrid.CellH)
@@ -306,22 +345,33 @@ func (a *app) run() error {
 	}
 	defer a.scr.Leave()
 	layout.ScrollbarSize = 0 // no gutter eating grid columns
+	a.startProbe()           // images.go: before the first repaint clears the screen
 	a.startEngine()
 	defer a.closeEngine()
 	go a.readInput()
 	home := strings.TrimSpace(a.cfg.Home)
 	if home == "" {
-		home = "about:blank"
-		a.setStatus("g: go to URL, /: search, q: quit, ?: help", false)
+		home = helpPage // the keys and a few links (keytable.go)
+		a.setStatus(i18n.T("tui.tui.start", "{brand} · g: go to URL, /: search, q: quit, ?: help", "brand", brand.Name), false)
 	}
-	a.navigate(home)
+	if engine.FirstRunTextHintDue(a.prof) {
+		// a new profile: one line instead of the GUI's welcome page
+		// (engine/firstrun.go)
+		a.setStatus(engine.FirstRunTextHint, false)
+		a.statusTill = time.Now().Add(12 * time.Second)
+		go engine.MarkFirstRunTextHint(a.prof)
+	}
+	a.navigateFirst(home) // images.go: after the terminal answered
 	escT := time.NewTimer(time.Hour)
 	escT.Stop()
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	resized := a.t.Resized()
+	defer a.imagesLeave()
 	for !a.quit {
-		a.draw()
+		if !a.suspended { // (stopped: the screen is the shell's until SIGCONT)
+			a.draw()
+		}
 		select {
 		case <-a.wake:
 			a.runQueued()
@@ -336,14 +386,22 @@ func (a *app) run() error {
 			for _, ev := range a.dec.Flush() {
 				a.handle(ev)
 			}
+			if a.dec.Pending() {
+				// an unterminated bracketed paste ends after enough idle
+				// flushes (vt.Decoder): keep flushing
+				escT.Reset(40 * time.Millisecond)
+			}
 		case <-resized:
 			a.resize()
-		case <-a.sig:
-			return nil
+		case s := <-a.sig:
+			return &SignalError{Sig: s} // (deferred: the terminal is restored)
+		case s := <-a.job:
+			a.jobSignal(s) // jobctl.go
 		case <-tick.C:
 			if a.status != "" && !a.statusTill.IsZero() && time.Now().After(a.statusTill) {
 				a.status = ""
 			}
+			a.probeTimeout()
 		case err := <-a.inErr:
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -376,32 +434,40 @@ func (a *app) startEngine() {
 		a.loader = a.prof.NewLoader()
 	}
 	a.dl = a.newDownloads()
-	a.page = a.newPage()
+	a.page = a.newPage(a.tabState)
 }
 
-// newPage makes the engine page (text mode, the TUI's callbacks).
-func (a *app) newPage() *engine.Page {
+// newPage makes the engine page of tab t (text mode, the TUI's
+// callbacks, which update t whether or not it is the current tab).
+func (a *app) newPage(t *tabState) *engine.Page {
 	w, h := a.viewportPx()
 	return engine.NewPage(engine.Config{
 		Width: w, Height: h, DPR: 1,
 		Loader: a.loader, Profile: a.prof, Fonts: engine.TextFonts(), ScriptingEnabled: a.cfg.Scripting,
-		TextMode: true, TextImages: a.cfg.Images, Downloads: a.dl, SiteJavaScript: a.js.lookup,
-		OnTextFrame: func() { a.post(a.gridChanged) },
-		OnTitle:     func(s string) { a.post(func() { a.title = s }) },
-		OnURL:       func(s string) { a.post(func() { a.url = s }) },
+		TextMode: true, TextImages: a.imagesWanted(), Downloads: a.dl, SiteJSTier: a.js.lookup,
+		HelpKeys:    keyTableIn(true), // about:help (keytable.go)
+		OnTextFrame: func() { a.post(func() { a.onTab(t, a.gridChanged) }) },
+		OnTitle:     func(s string) { a.post(func() { t.title = s }) },
+		OnURL:       func(s string) { a.post(func() { t.url = s }) },
 		OnLoading: func(l bool) {
 			a.post(func() {
-				if l && !a.loading {
-					a.loadStart = time.Now()
+				if l && !t.loading {
+					t.loadStart = time.Now()
 				}
-				a.loading = l
+				t.loading = l
+				if !l {
+					a.readerAutostart(t) // reader.go
+				}
 			})
 		},
-		OnJSDialog: a.jsDialogRequest,
-		OnConsole:  func(level, msg string) {},
+		OnReader:   func(st engine.ReaderState) { a.post(func() { t.reader = st }) },
+		OnJSDialog: func(r engine.DialogRequest) engine.DialogResult { return a.jsDialogRequest(t, r) },
+		OnConsole:  consoleLogger(a.cfg.ConsoleLog), // consolelog.go
 		OnDownloadInEmptyTab: func() {
-			a.post(func() { a.setStatus("download started (D: downloads)", false) })
+			a.post(func() { a.setStatus(i18n.T("tui.tui.download_started", "download started (D: downloads)"), false) })
 		},
+		// HTTP authentication (authprompt.go)
+		OnAuthPrompt: func(r engine.AuthRequest) engine.AuthResult { return a.authPromptRequest(t, r) },
 	})
 }
 
@@ -414,23 +480,30 @@ func (a *app) toggleScripts() {
 	old, u := a.page, a.url
 	go old.Close()
 	a.cfg.Scripting = !a.cfg.Scripting
-	a.page = a.newPage()
+	a.page = a.newPage(a.tabState)
 	a.docKey, a.grid, a.order, a.cur, a.curNode = nil, nil, nil, -1, nil
 	if u == "" {
 		u = "about:blank"
 	}
 	a.navigate(u)
 	if a.cfg.Scripting {
-		a.setStatus("JavaScript on", false)
+		a.setStatus(i18n.T("tui.tui.js_on", "JavaScript on"), false)
 	} else {
-		a.setStatus("JavaScript off", false)
+		a.setStatus(i18n.T("tui.tui.js_off", "JavaScript off"), false)
 	}
 }
 
 func (a *app) closeEngine() {
 	done := make(chan struct{})
 	go func() {
-		a.page.Close()
+		var wg sync.WaitGroup
+		for _, t := range a.tabs {
+			if t.page != nil {
+				wg.Add(1)
+				go func() { defer wg.Done(); t.page.Close() }()
+			}
+		}
+		wg.Wait()
 		if a.dl != nil {
 			a.dl.Close()
 		}
@@ -459,7 +532,7 @@ func (a *app) newDownloads() *download.Manager {
 		Private:       prof.InMemory(),
 		ProtectedDirs: protected,
 		OnStart: func(it download.Item) {
-			a.post(func() { a.setStatus("downloading "+it.Name, false) })
+			a.post(func() { a.setStatus(i18n.T("tui.tui.downloading", "downloading {name}", "name", it.Name), false) })
 		},
 	})
 	m.Subscribe(func() { a.post(a.downloadsChanged) })
@@ -467,9 +540,10 @@ func (a *app) newDownloads() *download.Manager {
 }
 
 func (a *app) downloadsChanged() {
+	a.dlLine = progressLine(a.dl.List()) // downloads.go
 	for _, it := range a.dl.List() {
 		if it.State == download.StateComplete && !it.End.IsZero() && time.Since(it.End) < 2*time.Second {
-			a.setStatus("downloaded "+it.Path, false)
+			a.setStatus(i18n.T("tui.tui.downloaded", "downloaded {path}", "path", it.Path), false)
 		}
 	}
 }
@@ -517,9 +591,20 @@ func (a *app) resize() {
 	}
 	a.cols, a.rows = c, r
 	a.scr.Resize(c, r)
+	a.resizePages()
+	a.imagesResized()
+}
+
+// resizePages gives every tab's page the size of the page area (after a
+// terminal resize or when the tab bar appears or goes).
+func (a *app) resizePages() {
 	w, h := a.viewportPx()
-	a.page.SendInput(platform.ResizeEvent{W: w, H: h})
-	a.wantGrid = true
+	for _, t := range a.tabs {
+		if t.page != nil {
+			t.page.SendInput(platform.ResizeEvent{W: w, H: h})
+		}
+		t.wantGrid = true
+	}
 	a.maybeFetch()
 }
 
@@ -541,37 +626,41 @@ type gridResult struct {
 // goroutine: a busy page never blocks the UI), at most every
 // gridInterval.
 func (a *app) maybeFetch() {
-	if a.fetching || !a.wantGrid || a.fetchDue {
-		return
+	if a.bg || a.fetching || !a.wantGrid || a.fetchDue {
+		return // (a background tab fetches when it becomes current)
 	}
 	if d := time.Since(a.lastGrid); d < gridInterval {
 		a.fetchDue = true
+		t := a.tabState
 		time.AfterFunc(gridInterval-d, func() {
 			a.post(func() {
-				a.fetchDue = false
-				a.maybeFetch()
+				t.fetchDue = false
+				a.onTab(t, a.maybeFetch)
 			})
 		})
 		return
 	}
 	a.fetching, a.wantGrid = true, false
 	a.lastGrid = time.Now()
-	p := a.page
+	p, t := a.page, a.tabState
+	opts := a.gridOptions(t)
 	go func() {
 		var res gridResult
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		ok := p.Do(ctx, func(d *engine.Doc) {
-			res.g = d.TextGrid()
+			res.g = d.TextGridWith(opts)
 			res.doc = d.Document()
 			_, res.scrollY = d.Scroll()
 		})
 		cancel()
 		a.post(func() {
-			a.fetching = false
-			if ok && res.g != nil {
-				a.setGrid(res)
-			}
-			a.maybeFetch()
+			a.onTab(t, func() {
+				a.fetching = false
+				if ok && res.g != nil && t.page == p {
+					a.setGrid(res)
+				}
+				a.maybeFetch()
+			})
 		})
 	}()
 }
@@ -595,15 +684,28 @@ func (a *app) setGrid(res gridResult) {
 		a.search.matches = nil
 		a.cur, a.curNode = -1, nil
 		a.touched = false
+		// values typed into the old document are not sent to the new one
+		a.setter = valueSetter{busy: a.setter.busy, then: a.setter.then}
 		if a.userNav {
 			a.userNav = false
 			a.noDialogs.Store(false)
 		}
-		if a.mode == modeEdit || a.mode == modeArea || a.mode == modeSelect {
-			a.mode = modeNormal
+		if !a.bg {
+			if a.mode == modeEdit || a.mode == modeArea || a.mode == modeSelect {
+				a.mode = modeNormal
+				a.edit, a.area, a.popup = nil, nil, nil
+			}
+			if a.hints != nil {
+				a.hints = nil
+			}
+			if strings.HasPrefix(a.status, i18n.T("tui.keys.loading", "loading {url}", "url", "")) {
+				a.status = "" // the link's document is here
+			}
+			a.jsOffHint(g.URL) // jshint.go
 		}
 		if g.Focus >= 0 {
 			a.setCur(g.Focus) // autofocus (search pages)
+			a.reveal(g.Focus)
 		} else {
 			a.firstVisible(1)
 		}
@@ -636,6 +738,13 @@ func (a *app) setGrid(res gridResult) {
 		if a.search.query != "" {
 			a.search.find(g)
 		}
+		if !a.bg {
+			a.followEdits(g)
+			a.refreshHints(g) // hints.go
+		}
+	}
+	if !a.bg && !a.loading {
+		a.readerAutostart(a.tabState) // reader.go
 	}
 	a.clampScroll()
 }
@@ -694,7 +803,7 @@ func (a *app) download(e *textgrid.Elem) {
 	n := e.Node
 	a.do(func(d *engine.Doc) {
 		if !d.TextDownload(n) {
-			a.post(func() { a.setStatus("cannot download this link", true) })
+			a.post(func() { a.setStatus(i18n.T("tui.tui.cannot_download", "cannot download this link"), true) })
 		}
 	})
 }

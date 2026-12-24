@@ -12,8 +12,9 @@ package webapi
 //     activation (UserActivationHost); without it they fail with
 //     NotAllowedError / return false, so a page cannot overwrite the
 //     clipboard behind the user's back.
-//   - Reads need the clipboard-read permission, which is denied unless the
-//     host grants it (ClipboardReadPermitter); there is no prompt UI yet.
+//   - Reads need the clipboard-read permission (ClipboardReadPermitter);
+//     in state "prompt" the host asks the user (ClipboardReadRequester)
+//     and the read waits for the answer.
 //     execCommand('paste') is never enabled for pages.
 //   - Text is capped at maxClipboardText.
 //   - Every system clipboard access happens while the document is fully
@@ -58,6 +59,13 @@ type UserActivationHost interface {
 // "granted" allows reads). Hosts without it deny reads.
 type ClipboardReadPermitter interface {
 	ClipboardReadPermission() string
+}
+
+// ClipboardReadRequester is an optional Host extension asking the user
+// for the clipboard-read permission when its state is "prompt"
+// (readText/read). done runs on the event loop, once, with the answer.
+type ClipboardReadRequester interface {
+	RequestClipboardRead(done func(granted bool))
 }
 
 const maxClipboardText = 8 << 20
@@ -112,6 +120,34 @@ func (w *Window) clipboardWrite(text string) error {
 	return nil
 }
 
+// clipboardReadAsk reads the clipboard for readText/read: at once with
+// the permission, after the user's answer while it is "prompt"; result
+// turns the text into the promise's value.
+func (w *Window) clipboardReadAsk(result func(string) js.Value) js.Value {
+	rq, ok := w.host.(ClipboardReadRequester)
+	if !ok || w.clipboardReadState() != "prompt" || !w.fullyActive() {
+		s, err := w.clipboardRead()
+		if err != nil {
+			return w.RejectedPromise(err)
+		}
+		return w.ResolvedPromise(result(s))
+	}
+	p, resolve, reject := w.NewPromise()
+	rq.RequestClipboardRead(func(granted bool) {
+		if !granted {
+			reject(w.ErrorValue(DOMErr("NotAllowedError", "Read permission denied.")))
+			return
+		}
+		s, err := w.clipboardRead()
+		if err != nil {
+			reject(w.ErrorValue(err))
+			return
+		}
+		resolve(result(s))
+	})
+	return p.Value()
+}
+
 func (w *Window) clipboardRead() (string, error) {
 	ch, ok := w.host.(ClipboardHost)
 	if !ok || !w.fullyActive() || w.clipboardReadState() != "granted" {
@@ -138,6 +174,70 @@ type dataTransfer struct {
 	mode    DragMode // drag data store mode (read/write outside drags)
 	items   js.Value // DataTransferItemList object (of itemsW)
 	itemsW  *Window
+	// files are the store's file items (a drop from another application,
+	// items.add(file)); hasFiles says that files are offered when their
+	// list is not known yet (an external drag before the drop). filesV
+	// is the FileList of filesW for the current files.
+	files    []*blobData
+	hasFiles bool
+	filesV   js.Value
+	filesW   *Window
+}
+
+// maxDTFiles bounds the file items of a DataTransfer.
+const maxDTFiles = MaxInputFiles
+
+// typesList is the types attribute: the formats, then "Files" when the
+// store has (or offers) files.
+func (d *dataTransfer) typesList() []string {
+	if !d.hasFiles && len(d.files) == 0 {
+		return d.formats
+	}
+	return append(append(make([]string, 0, len(d.formats)+1), d.formats...), "Files")
+}
+
+// numItems is the length of the item list: string items, then files.
+func (d *dataTransfer) numItems() int { return len(d.formats) + len(d.files) }
+
+// setFiles replaces the file items.
+func (d *dataTransfer) setFiles(files []*blobData) {
+	if len(files) > maxDTFiles {
+		files = files[:maxDTFiles]
+	}
+	d.files = files
+	d.filesV, d.filesW = js.Value{}, nil
+}
+
+// fileList returns the files attribute's FileList in w: empty in
+// protected mode (dragenter, dragover), else one File per file item
+// (the same objects until the items change).
+func (w *Window) dtFileList(d *dataTransfer) js.Value {
+	if d.mode == DragProtected || len(d.files) == 0 {
+		return w.formsNewFileList(nil)
+	}
+	if d.filesW == w && d.filesV.Object() != nil {
+		return d.filesV
+	}
+	vals := make([]js.Value, len(d.files))
+	for i, b := range d.files {
+		vals[i] = w.newBlob(b)
+	}
+	d.filesV, d.filesW = w.formsNewFileList(vals), w
+	return d.filesV
+}
+
+// dtFile returns the File of file item i in w (null in protected mode).
+func (w *Window) dtFile(d *dataTransfer, i int) js.Value {
+	if d.mode == DragProtected || i < 0 || i >= len(d.files) {
+		return js.Null
+	}
+	fl := w.dtFileList(d)
+	if o := fl.Object(); o != nil {
+		if f, ok := o.Host().(*formsFileList); ok && i < len(f.files) {
+			return f.files[i]
+		}
+	}
+	return js.Null
 }
 
 func normalizeDTFormat(f string) string {
@@ -225,11 +325,11 @@ func (w *Window) installDataTransfer() {
 		}
 	})
 	dt.Getter("types", func(c *Call) js.Value {
-		arr := w.StrArray(dh(c).formats)
+		arr := w.StrArray(dh(c).typesList())
 		w.callHelper("freeze", arr)
 		return arr
 	})
-	dt.Getter("files", func(c *Call) js.Value { dh(c); return w.formsNewFileList(nil) })
+	dt.Getter("files", func(c *Call) js.Value { return w.dtFileList(dh(c)) })
 	dt.Getter("items", func(c *Call) js.Value { return w.dtItemList(dh(c)) })
 	dt.Method("getData", 1, func(c *Call) js.Value {
 		c.Need(1)
@@ -262,11 +362,13 @@ func (w *Window) installDataTransfer() {
 	w.installDataTransferItems()
 }
 
-// dtItem is the host of a DataTransferItem: one string item of a data
-// store (file items are not supported).
+// dtItem is the host of a DataTransferItem: a string item of a data
+// store (format) or its file item number file (format "").
 type dtItem struct {
 	dt     *dataTransfer
 	format string
+	file   int
+	fileB  *blobData // the file item's data (it stays valid if items change)
 }
 
 // dtItemList returns the DataTransferItemList of d (one object per store
@@ -277,12 +379,19 @@ func (w *Window) dtItemList(d *dataTransfer) js.Value {
 	}
 	cl := w.classes["DataTransferItemList"]
 	item := func(i int) js.Value {
-		if i < 0 || i >= len(d.formats) {
+		if i < 0 || i >= d.numItems() {
 			return js.Undefined
 		}
-		return w.rt.NewHostObject(w.classes["DataTransferItem"].JS, &dtItem{dt: d, format: d.formats[i]}).Value()
+		it := &dtItem{dt: d}
+		if i < len(d.formats) {
+			it.format = d.formats[i]
+		} else {
+			it.file = i - len(d.formats)
+			it.fileB = d.files[it.file]
+		}
+		return w.rt.NewHostObject(w.classes["DataTransferItem"].JS, it).Value()
 	}
-	v := w.NewList(cl, d, &ListHooks{Length: func() int { return len(d.formats) }, Item: item}).Value()
+	v := w.NewList(cl, d, &ListHooks{Length: d.numItems, Item: item}).Value()
 	d.items, d.itemsW = v, w
 	return v
 }
@@ -290,7 +399,7 @@ func (w *Window) dtItemList(d *dataTransfer) js.Value {
 func (w *Window) installDataTransferItems() {
 	il := w.DefineClass("DataTransferItemList", "", nil, 0)
 	lh := func(c *Call) *dataTransfer { return HostAs[*dataTransfer](c) }
-	il.Getter("length", func(c *Call) js.Value { return Int(len(lh(c).formats)) })
+	il.Getter("length", func(c *Call) js.Value { return Int(lh(c).numItems()) })
 	w.copyArrayMethods(il)
 	il.Method("add", 1, func(c *Call) js.Value {
 		c.Need(1)
@@ -298,8 +407,17 @@ func (w *Window) installDataTransferItems() {
 		if d.mode != DragReadWrite {
 			return js.Null
 		}
-		if !c.Has(1) || c.Arg(0).IsObject() {
-			return js.Null // a File: file items are not supported
+		if c.Arg(0).IsObject() {
+			// add(file)
+			b, ok := blobOf(c.Arg(0))
+			if !ok || !b.isFile || len(d.files) >= maxDTFiles {
+				return js.Null
+			}
+			d.setFiles(append(d.files[:len(d.files):len(d.files)], b))
+			return w.rt.NewHostObject(w.classes["DataTransferItem"].JS, &dtItem{dt: d, file: len(d.files) - 1, fileB: b}).Value()
+		}
+		if !c.Has(1) {
+			return js.Null
 		}
 		f := normalizeDTFormat(c.Str(1))
 		if _, dup := d.data[f]; dup {
@@ -319,24 +437,37 @@ func (w *Window) installDataTransferItems() {
 		}
 		if i := int(c.ULong(0)); i < len(d.formats) {
 			d.remove(d.formats[i])
+		} else if i -= len(d.formats); i < len(d.files) {
+			d.setFiles(append(d.files[:i:i], d.files[i+1:]...))
 		}
 		return js.Undefined
 	})
 	il.Method("clear", 0, func(c *Call) js.Value {
 		if d := lh(c); d.mode == DragReadWrite {
 			d.formats, d.data = nil, nil
+			d.setFiles(nil)
 		}
 		return js.Undefined
 	})
 
 	it := w.DefineClass("DataTransferItem", "", nil, 0)
 	ih := func(c *Call) *dtItem { return HostAs[*dtItem](c) }
-	it.Getter("kind", func(c *Call) js.Value { ih(c); return Str("string") })
-	it.Getter("type", func(c *Call) js.Value { return Str(ih(c).format) })
+	it.Getter("kind", func(c *Call) js.Value {
+		if ih(c).fileB != nil {
+			return Str("file")
+		}
+		return Str("string")
+	})
+	it.Getter("type", func(c *Call) js.Value {
+		if i := ih(c); i.fileB != nil {
+			return Str(i.fileB.typ)
+		}
+		return Str(ih(c).format)
+	})
 	it.Method("getAsString", 1, func(c *Call) js.Value {
 		i := ih(c)
 		cb := c.Arg(0)
-		if !cb.IsCallable() || i.dt.mode == DragProtected {
+		if !cb.IsCallable() || i.dt.mode == DragProtected || i.fileB != nil {
 			return js.Undefined
 		}
 		v, ok := i.dt.data[i.format]
@@ -346,7 +477,16 @@ func (w *Window) installDataTransferItems() {
 		w.Post("getAsString", func() { _, _ = w.rt.Call(cb, js.Undefined, Str(v)) })
 		return js.Undefined
 	})
-	it.Method("getAsFile", 0, func(c *Call) js.Value { ih(c); return js.Null })
+	it.Method("getAsFile", 0, func(c *Call) js.Value {
+		i := ih(c)
+		if i.fileB == nil || i.dt.mode == DragProtected {
+			return js.Null
+		}
+		if i.file < len(i.dt.files) && i.dt.files[i.file] == i.fileB {
+			return w.dtFile(i.dt, i.file) // the File of the files list
+		}
+		return w.newBlob(i.fileB)
+	})
 	it.Method("webkitGetAsEntry", 0, func(c *Call) js.Value { ih(c); return js.Null })
 }
 
@@ -589,11 +729,7 @@ func (w *Window) installClipboard() {
 		return w.ResolvedPromise(js.Undefined)
 	})
 	cb.PromiseMethod("readText", 0, func(c *Call) js.Value {
-		s, err := w.clipboardRead()
-		if err != nil {
-			return w.RejectedPromise(err)
-		}
-		return w.ResolvedPromise(Str(s))
+		return w.clipboardReadAsk(func(s string) js.Value { return Str(s) })
 	})
 	cb.PromiseMethod("write", 1, func(c *Call) js.Value {
 		c.Need(1)
@@ -636,13 +772,11 @@ func (w *Window) installClipboard() {
 		return p.Value()
 	})
 	cb.PromiseMethod("read", 0, func(c *Call) js.Value {
-		s, err := w.clipboardRead()
-		if err != nil {
-			return w.RejectedPromise(err)
-		}
-		it := &clipboardItem{types: []string{"text/plain"}, vals: map[string]js.Value{"text/plain": Str(s)}}
-		obj := w.rt.NewHostObject(ci.JS, it)
-		return w.ResolvedPromise(w.NewArray(obj.Value()))
+		return w.clipboardReadAsk(func(s string) js.Value {
+			it := &clipboardItem{types: []string{"text/plain"}, vals: map[string]js.Value{"text/plain": Str(s)}}
+			obj := w.rt.NewHostObject(ci.JS, it)
+			return w.NewArray(obj.Value())
+		})
 	})
 	t := &Target{}
 	obj := w.rt.NewHostObject(cb.JS, t)
@@ -760,6 +894,18 @@ func (w *Window) permissionState(name string) string {
 		}
 	case "clipboard-read":
 		return w.clipboardReadState()
+	case "storage-access":
+		return w.storageAccessPermission() // storageaccess.go
+	case "notifications":
+		return w.notificationQueryState() // notification.go
+	case "camera", "microphone", "display-capture":
+		// the engine's capture permission store: "prompt" until the user
+		// decides, whether or not a device is present (Chromium)
+		if h, ok := w.captureHost(); ok && w.secureContext() {
+			if ca, ok := h.(CaptureAvailability); !ok || ca.CaptureAvailable() {
+				return h.PermissionState(name)
+			}
+		}
 	}
 	// the other powerful features are not implemented: never granted
 	return "denied"
@@ -792,6 +938,7 @@ func (w *Window) installPermissions(navClass *Class) {
 		st := &permStatus{name: name, state: w.permissionState(name)}
 		so := w.rt.NewHostObject(ps.JS, st)
 		st.SetJSObject(so)
+		w.watchPermStatus(st) // change events (permissions_watch.go)
 		return w.ResolvedPromise(so.Value())
 	})
 	obj := w.rt.NewHostObject(pc.JS, &struct{ perms bool }{true})

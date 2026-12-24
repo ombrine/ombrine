@@ -13,11 +13,14 @@ import (
 // compatibility mouse events (and the hover chain) are targeted at it.
 // The capture is released implicitly after pointerup. Direct-manipulation
 // pointers (pointerType "touch") are captured implicitly by their
-// pointerdown target; the platform layer delivers no touch input yet.
+// pointerdown target (touch.go).
 
 const mousePointerID = 1
 
 func (h *host) SetPointerCapture(el *dom.Node, id int) string {
+	if res, _, ok := h.touchPointerCapture(el, id, 's'); ok { // touch.go
+		return res
+	}
 	ds := h.editDoc(el)
 	if id != mousePointerID || ds == nil || ds.unloaded {
 		return "NotFoundError"
@@ -33,6 +36,9 @@ func (h *host) SetPointerCapture(el *dom.Node, id int) string {
 }
 
 func (h *host) ReleasePointerCapture(el *dom.Node, id int) string {
+	if res, _, ok := h.touchPointerCapture(el, id, 'r'); ok {
+		return res
+	}
 	ds := h.editDoc(el)
 	if id != mousePointerID || ds == nil || ds.unloaded {
 		return "NotFoundError"
@@ -44,6 +50,9 @@ func (h *host) ReleasePointerCapture(el *dom.Node, id int) string {
 }
 
 func (h *host) HasPointerCapture(el *dom.Node, id int) bool {
+	if _, has, ok := h.touchPointerCapture(el, id, 'h'); ok {
+		return has
+	}
 	ds := h.editDoc(el)
 	return id == mousePointerID && ds != nil && ds.in.pendingCapture == el
 }

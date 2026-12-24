@@ -2,21 +2,545 @@
  "comment": "WPT expectations for trusted-types/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
-  "/trusted-types/idlharness.window.html": {
+  "/trusted-types/DedicatedWorker-block-eval-function-constructor.html": {
+   "fail": [
+    "Blocked AsyncFunction constructor in DedicatedWorkerGlobalScope.",
+    "Blocked AsyncGeneratorFunction constructor in DedicatedWorkerGlobalScope.",
+    "Blocked Function constructor in DedicatedWorkerGlobalScope.",
+    "Blocked GeneratorFunction constructor in DedicatedWorkerGlobalScope.",
+    "Blocked eval in DedicatedWorkerGlobalScope.",
+    "Blocked indirect eval in DedicatedWorkerGlobalScope."
+   ]
+  },
+  "/trusted-types/DedicatedWorker-constructor-from-SharedWorker.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/DedicatedWorker-eval.html": {
+   "fail": [
+    "eval(TrustedScript) in dedicated worker",
+    "eval(string) with default policy in dedicated worker",
+    "indirect eval(TrustedScript) in dedicated worker",
+    "indirect eval(string) with default policy in dedicated worker"
+   ]
+  },
+  "/trusted-types/Document-write-appending-line-feed.html": {
+   "fail": [
+    "document.write() with String arguments only.",
+    "document.write() with TrustedHTML arguments only.",
+    "document.write() with TrustedHTML for all but one argument.",
+    "document.writeln() with String arguments only.",
+    "document.writeln() with TrustedHTML arguments only.",
+    "document.writeln() with TrustedHTML for all but one argument."
+   ]
+  },
+  "/trusted-types/Element-setAttribute-respects-Elements-node-documents-globals-CSP-after-adoption-from-TT-realm.html": {
+   "fail": [
+    "Trusted types are not enforced for setAttributeNode and\n              setAttributeNS after moving the target node from a TT-realm to a\n              non-TT realm for iframe.srcdoc",
+    "Trusted types are not enforced for setAttributeNode and\n              setAttributeNS after moving the target node from a TT-realm to a\n              non-TT realm for script.href",
+    "Trusted types are not enforced for setAttributeNode and\n              setAttributeNS after moving the target node from a TT-realm to a\n              non-TT realm for script.src",
+    "Trusted types are not enforced for setAttributeNode and\n              setAttributeNS after moving the target node from a TT-realm to a\n              non-TT realm for script.xlink:href"
+   ]
+  },
+  "/trusted-types/Element-setAttribute-respects-Elements-node-documents-globals-CSP-after-adoption-from-non-TT-realm.html": {
+   "fail": [
+    "setAttribute and setAttributeNode respect the element's node document's global's CSP;\n Element=iframe; Parent=div; Attribute=srcdoc",
+    "setAttribute and setAttributeNode respect the element's node document's global's CSP;\n Element=script; Parent=div; Attribute=src",
+    "setAttribute and setAttributeNode respect the element's node document's global's CSP;\n Element=script; Parent=svg; Attribute=href",
+    "setAttribute and setAttributeNode respect the element's node document's global's CSP;\n Element=script; Parent=svg; Attribute=xlink:href"
+   ]
+  },
+  "/trusted-types/HTMLScriptElement-internal-slot.html": {
+   "fail": [
+    "Test TT application when manipulating \u003cscript\u003e elements during loading."
+   ]
+  },
+  "/trusted-types/SVGScriptElement-internal-slot.html": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/ServiceWorker-block-eval-function-constructor.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/ServiceWorker-eval.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/ServiceWorker-importScripts.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/ServiceWorkerContainer-register-from-ServiceWorker.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/ServiceWorkerContainer-register-from-SharedWorker.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/ServiceWorkerContainer-register.https.html": {
+   "fail": [
+    "Create ServiceWorker via ScriptTestUrl",
+    "Create ServiceWorker via string with default policy."
+   ]
+  },
+  "/trusted-types/SharedWorker-block-eval-function-constructor.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/SharedWorker-constructor.https.html": {
+   "fail": [
+    "Block SharedWorker creation via string",
+    "Create SharedWorker via ScriptTestUrl",
+    "Create SharedWorker via string with default policy."
+   ]
+  },
+  "/trusted-types/SharedWorker-eval.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/SharedWorker-importScripts.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/SharedWorker-setTimeout-setInterval.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/Window-block-eval-function-constructor.html": {
+   "fail": [
+    "Blocked AsyncFunction constructor in Window.",
+    "Blocked AsyncGeneratorFunction constructor in Window.",
+    "Blocked Function constructor in Window.",
+    "Blocked GeneratorFunction constructor in Window.",
+    "Blocked eval in Window.",
+    "Blocked indirect eval in Window."
+   ]
+  },
+  "/trusted-types/block-string-assignment-to-SharedWorker-setTimeout-setInterval.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/cjk-string-assignment-to-paragraph.html": {
+   "status": "FAIL"
+  },
+  "/trusted-types/csp-block-eval.html": {
+   "fail": [
+    "eval with TrustedScript throws (script-src blocks)."
+   ]
+  },
+  "/trusted-types/default-policy-callback-arguments.html": {
+   "fail": [
+    "Test callback arguments, case Function",
+    "Test callback arguments, case eval"
+   ]
+  },
+  "/trusted-types/eval-csp-no-tt.html": {
+   "fail": [
+    "eval of TrustedScript works.",
+    "indirect eval of TrustedScript works."
+   ]
+  },
+  "/trusted-types/eval-csp-tt-default-policy.html?default": {
    "fail_others": true,
    "pass": [
-    "Partial interface Window: member names are unique",
-    "Partial interface mixin WindowOrWorkerGlobalScope: member names are unique",
-    "Partial interface mixin WindowOrWorkerGlobalScope: original interface mixin defined",
-    "Window includes AnimationFrameProvider: member names are unique",
-    "Window includes GlobalEventHandlers: member names are unique",
-    "Window includes WindowEventHandlers: member names are unique",
-    "Window includes WindowLocalStorage: member names are unique",
-    "Window includes WindowOrWorkerGlobalScope: member names are unique",
-    "Window includes WindowSessionStorage: member names are unique",
-    "WorkerGlobalScope includes WindowOrWorkerGlobalScope: member names are unique",
-    "idl_test setup",
-    "idl_test validation"
+    "eval of !TrustedScript and !string works."
+   ]
+  },
+  "/trusted-types/eval-csp-tt-default-policy.html?trusted-types-eval": {
+   "fail_others": true,
+   "pass": [
+    "eval of !TrustedScript and !string works."
+   ]
+  },
+  "/trusted-types/eval-csp-tt-no-default-policy.html?default": {
+   "fail": [
+    "Function constructor of TrustedScript works.",
+    "Function constructor of all TrustedScripts works.",
+    "eval of TrustedScript works.",
+    "indirect eval of TrustedScript works."
+   ]
+  },
+  "/trusted-types/eval-csp-tt-no-default-policy.html?trusted-types-eval": {
+   "fail": [
+    "Function constructor of TrustedScript works.",
+    "Function constructor of all TrustedScripts works.",
+    "eval of TrustedScript works.",
+    "indirect eval of TrustedScript works."
+   ]
+  },
+  "/trusted-types/eval-function-constructor-sink.html": {
+   "fail": [
+    "Regular Function constructor reports 'Function' sink.",
+    "Regular eval reports 'eval' sink.",
+    "eval with '(function anonymous()' prefix reports 'eval' sink."
+   ]
+  },
+  "/trusted-types/eval-function-constructor-untrusted-arguments-and-applying-default-policy.html": {
+   "fail": [
+    "TrustedScript with forged toString() at index 0 (default policy not invoked).",
+    "TrustedScript with forged toString() at index 1 (default policy not invoked).",
+    "TrustedScript with forged toString() at index 2 (default policy not invoked).",
+    "TrustedScript with forged toString() at index 3 (default policy not invoked).",
+    "plain string at index 0 (default policy leaving the function text unchanged).",
+    "plain string at index 1 (default policy leaving the function text unchanged).",
+    "plain string at index 2 (default policy leaving the function text unchanged).",
+    "plain string at index 3 (default policy leaving the function text unchanged)."
+   ]
+  },
+  "/trusted-types/eval-function-constructor.html": {
+   "fail": [
+    "Function constructor with mixed plain and trusted strings, mask #15",
+    "Function constructor with trusted strings, and a forged toString() for the one at index 0",
+    "Function constructor with trusted strings, and a forged toString() for the one at index 1",
+    "Function constructor with trusted strings, and a forged toString() for the one at index 2",
+    "Function constructor with trusted strings, and a forged toString() for the one at index 3"
+   ]
+  },
+  "/trusted-types/eval-no-csp-no-tt-default-policy.html": {
+   "fail": [
+    "eval of TrustedScript works.",
+    "indirect eval of TrustedScript works."
+   ]
+  },
+  "/trusted-types/eval-no-csp-no-tt.html": {
+   "fail": [
+    "eval of TrustedScript works.",
+    "indirect eval of TrustedScript works."
+   ]
+  },
+  "/trusted-types/eval-with-permissive-csp.html": {
+   "fail": [
+    "eval with TrustedScript and permissive CSP works.",
+    "eval with plain string with Trusted Types and permissive CSP works with default policy.",
+    "indirect eval with TrustedScript and permissive CSP works.",
+    "indirect eval with plain string with Trusted Types and permissive CSP works with default policy.",
+    "new Function with TrustedScript and permissive CSP works.",
+    "new Function with plain string default policy and permissive CSP works with default policy."
+   ]
+  },
+  "/trusted-types/idlharness.window.html": {
+   "fail": [
+    "TrustedHTMLParserOptions interface object length",
+    "TrustedHTMLParserOptions interface object name",
+    "TrustedHTMLParserOptions interface: existence and properties of interface object",
+    "TrustedHTMLParserOptions interface: existence and properties of interface prototype object",
+    "TrustedHTMLParserOptions interface: existence and properties of interface prototype object's \"constructor\" property",
+    "TrustedHTMLParserOptions interface: existence and properties of interface prototype object's @@unscopables property",
+    "TrustedTypePolicy interface: calling createParserOptions(optional SetHTMLUnsafeOptions, any...) on window.trustedTypes.createPolicy(\"SomeName\", { createHTML: s =\u003e s }) with too few arguments must throw TypeError",
+    "TrustedTypePolicy interface: operation createParserOptions(optional SetHTMLUnsafeOptions, any...)",
+    "TrustedTypePolicy interface: window.trustedTypes.createPolicy(\"SomeName\", { createHTML: s =\u003e s }) must inherit property \"createParserOptions(optional SetHTMLUnsafeOptions, any...)\" with the proper type"
+   ]
+  },
+  "/trusted-types/inheriting-csp-for-local-schemes.html": {
+   "status": "ERROR",
+   "fail": [
+    "require-trusted-types-for directive should be inherited in local about:blank frames",
+    "require-trusted-types-for directive should not be inherited in local blank.html frames",
+    "trusted-types directive should be inherited in local about:blank frames",
+    "trusted-types directive should not be inherited in local blank.html frames"
+   ]
+  },
+  "/trusted-types/legacy-trusted-script-urls.html": {
+   "fail": [
+    "Legacy TrustedScriptURLs attributes accept arbitrary strings.",
+    "Legacy TrustedScriptURLs properties accept arbitrary strings.",
+    "getAttributeType() with legacy TrustedScriptURLs attributes return null.",
+    "getPropertyType() with legacy TrustedScriptURLs properties return null."
+   ]
+  },
+  "/trusted-types/navigate-to-javascript-url-001.html": {
+   "fail": [
+    "Setting window.location to a javascript: URL without a default policy should report a CSP violation instead of executing the JavaScript code."
+   ]
+  },
+  "/trusted-types/navigate-to-javascript-url-004.html": {
+   "fail": [
+    "Setting window.location to a javascript: URL with a default policy that returns an invalid URL should report a CSP violation without rethrowing the exception."
+   ]
+  },
+  "/trusted-types/navigate-to-javascript-url-006.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/navigate-to-javascript-url-009.html?frame": {
+   "fail": [
+    "Removing the element from the default policy during the pre-navigation check of its javascript: URL src should not fire a load event at it."
+   ]
+  },
+  "/trusted-types/navigate-to-javascript-url-009.html?iframe": {
+   "fail": [
+    "Removing the element from the default policy during the pre-navigation check of its javascript: URL src should not fire a load event at it."
+   ]
+  },
+  "/trusted-types/navigate-to-javascript-url-010.html": {
+   "fail": [
+    "Navigating another same-origin frame to a javascript: URL should not run the pre-navigation check when the initiating document does not enforce Trusted Types, even though the navigated document does.",
+    "Navigating another same-origin frame to a javascript: URL should run the pre-navigation check when the initiating document enforces Trusted Types, even though the navigated document does not.",
+    "When both documents enforce Trusted Types, navigating another same-origin frame to a javascript: URL should use the default policy of the document that initiated the navigation."
+   ]
+  },
+  "/trusted-types/navigate-to-javascript-url-csp-headers.html": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/navigate-to-javascript-url-window-open.html": {
+   "fail": [
+    "Detaching the opener frame after window.open('javascript:...') with enforcing Trusted Types fails closed without crashing.",
+    "Detaching the opener frame after window.open('javascript:...') with report-only Trusted Types allows execution without crashing.",
+    "Detaching the opener frame in the Trusted Types default policy during window.open('javascript:...') does not crash.",
+    "window.open() with a javascript: URL in report-only mode without a default policy reports one violation and executes.",
+    "window.open() with a javascript: URL invokes the Trusted Types default policy once asynchronously.",
+    "window.open() with a javascript: URL without a default policy reports one violation and does not execute."
+   ]
+  },
+  "/trusted-types/require-trusted-types-for-TypeError-belongs-to-the-global-object-realm.html": {
+   "fail": [
+    "Setting innerHTML on a node adopted from a subframe."
+   ]
+  },
+  "/trusted-types/script-enforcement-001.html": {
+   "fail": [
+    "Script source set Node.textContent drops trustworthiness.",
+    "Script source set via HTMLElement.innerText drops trustworthiness.",
+    "Setting script source via Element.moveBefore() drops trustworthiness."
+   ]
+  },
+  "/trusted-types/script-enforcement-002-outerHTML.xhtml": {
+   "fail": [
+    "Default policy's calls when setting script source via Element.outerHTML."
+   ]
+  },
+  "/trusted-types/script-enforcement-002.html": {
+   "fail": [
+    "Default policy's calls when setting script source via Element.moveBefore().",
+    "Verify when the default policy is called for script source set via Node.textContent.",
+    "Verify when the default policy is called for script source via HTMLElement.innerText."
+   ]
+  },
+  "/trusted-types/script-enforcement-003.html": {
+   "fail": [
+    "Normalizing script source via Element.normalize() keeps trustworthiness.",
+    "Script source set via Node.textContent drops trustworthiness.",
+    "Setting script source via Element.moveBefore() drops trustworthiness.",
+    "Splitting script source via Text.splitText() keeps trustworthiness.",
+    "The SVGScriptElement is initially trusted."
+   ]
+  },
+  "/trusted-types/script-enforcement-004.html": {
+   "fail_others": true,
+   "pass": [
+    "Default policy's calls when setting script source via Element.innerHTML.",
+    "Default policy's calls when setting script source via Element.setHTMLUnsafe().",
+    "Default policy's calls when setting script source via SVGScriptElement.textContent.",
+    "Default policy's calls when setting source via Range.insertNode()."
+   ]
+  },
+  "/trusted-types/script-enforcement-005.html": {
+   "fail": [
+    "Empty HTMLScriptElement is executed if the default policy makes it non-empty.",
+    "Empty SVGScriptElement is executed if the default policy makes it non-empty."
+   ]
+  },
+  "/trusted-types/script-enforcement-007.html": {
+   "status": "ERROR",
+   "fail": [
+    "Untrusted SVGScriptElement of importmap type uses the source text returned by the default policy.",
+    "Untrusted SVGScriptElement of two importmap type use the source text returned by the default policy."
+   ]
+  },
+  "/trusted-types/script-enforcement-008.https.html": {
+   "fail": [
+    "script-src CSP directive is properly set."
+   ]
+  },
+  "/trusted-types/script-enforcement-009.https.html": {
+   "status": "ERROR",
+   "fail": [
+    "Untrusted SVGScriptElement of 2 importmap types use the source text returned by the default policy for inline CSP check.",
+    "Untrusted SVGScriptElement of importmap type uses the source text returned by the default policy for inline CSP check.",
+    "script-src CSP directive is properly set."
+   ]
+  },
+  "/trusted-types/script-enforcement-011.html": {
+   "fail": [
+    "Changing script's type from module to classic in the default policy works."
+   ]
+  },
+  "/trusted-types/set-attributes-require-trusted-types-no-default-policy-error-cases.html": {
+   "fail": [
+    "setAttributeNode runs Trusted Types check before same attribute early return",
+    "setAttributeNodeNS runs Trusted Types check before same attribute early return",
+    "setNamedItem runs Trusted Types check before same attribute early return",
+    "setNamedItemNS runs Trusted Types check before same attribute early return"
+   ]
+  },
+  "/trusted-types/set-event-handlers-content-attributes.tentative.html": {
+   "fail": [
+    "DIV.setAttribute(\"onreadystatechange\", \"unsafe_handler()\") does not call default policy",
+    "DIV.setAttribute(\"onvisibilitychange\", \"unsafe_handler()\") does not call default policy"
+   ]
+  },
+  "/trusted-types/setTimeout-setInterval-csp-tt-default-policy.html?trusted-types-eval": {
+   "fail": [
+    "setInterval of string accepted by the default policy runs.",
+    "setInterval of string changed by the default policy runs the changed string.",
+    "setTimeout of string accepted by the default policy runs.",
+    "setTimeout of string changed by the default policy runs the changed string."
+   ]
+  },
+  "/trusted-types/setTimeout-setInterval-csp-tt-no-default-policy.html?trusted-types-eval": {
+   "fail": [
+    "setInterval of TrustedScript runs.",
+    "setTimeout of TrustedScript runs."
+   ]
+  },
+  "/trusted-types/should-sink-type-mismatch-violation-be-blocked-by-csp-001.html": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-002.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "non-ASCII trusted-types directives are discarded (\"política\")"
+   ]
+  },
+  "/trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-004-worker.html": {
+   "fail": [
+    "Location of trusted-types violations."
+   ]
+  },
+  "/trusted-types/should-trusted-type-policy-creation-be-blocked-by-csp-005.html": {
+   "fail": [
+    "Location of trusted-types violations."
+   ]
+  },
+  "/trusted-types/trusted-types-eval-reporting-no-unsafe-eval.html": {
+   "fail": [
+    "Trusted Type violation report: evaluating a Trusted Script violates script-src.",
+    "Trusted Type violation report: evaluating a string violates both script-src and trusted-types.",
+    "Trusted Type violation report: script-src restrictions apply after the default policy runs."
+   ]
+  },
+  "/trusted-types/trusted-types-eval-reporting-report-only.html": {
+   "fail": [
+    "Trusted Type violation report: default policy runs in report-only mode.",
+    "Trusted Type violation report: evaluating a Trusted Script.",
+    "Trusted Type violation report: evaluating a string."
+   ]
+  },
+  "/trusted-types/trusted-types-from-literal.tentative.html": {
+   "fail": [
+    "TrustedHTML.fromLiteral is supported",
+    "TrustedHTML.fromLiteral: A very important emoji works.",
+    "TrustedHTML.fromLiteral: Basic string literal works.",
+    "TrustedHTML.fromLiteral: Bound method works.",
+    "TrustedHTML.fromLiteral: Empty string literal works.",
+    "TrustedHTML.fromLiteral: Multi-line string literal works.",
+    "TrustedHTML.fromLiteral: Normalization of value works.",
+    "TrustedScript.fromLiteral is supported",
+    "TrustedScript.fromLiteral: A very important emoji works.",
+    "TrustedScript.fromLiteral: Basic string literal works.",
+    "TrustedScript.fromLiteral: Bound method works.",
+    "TrustedScript.fromLiteral: Empty string literal works.",
+    "TrustedScript.fromLiteral: Multi-line string literal works.",
+    "TrustedScript.fromLiteral: No normalization of value occurs.",
+    "TrustedScriptURL.fromLiteral is supported",
+    "TrustedScriptURL.fromLiteral: A very important emoji works.",
+    "TrustedScriptURL.fromLiteral: Basic string literal works.",
+    "TrustedScriptURL.fromLiteral: Bound method works.",
+    "TrustedScriptURL.fromLiteral: Empty string literal works.",
+    "TrustedScriptURL.fromLiteral: Multi-line string literal works.",
+    "TrustedScriptURL.fromLiteral: No normalization of value occurs."
+   ]
+  },
+  "/trusted-types/trusted-types-navigation.html?01-05": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-navigation.html?06-10": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-navigation.html?11-15": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-navigation.html?16-20": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-navigation.html?21-25": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-navigation.html?26-30": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-navigation.html?31-35": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-navigation.html?36-last": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-reporting-clipping-of-sample.tentative.html": {
+   "fail": [
+    "Clipping of violation sample for Element.innerHTML = \"H𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇\"",
+    "Clipping of violation sample for createPolicy(H𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇𝐇)"
+   ]
+  },
+  "/trusted-types/trusted-types-reporting-for-DedicatedWorker-ServiceWorkerContainer-register.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-reporting-for-DedicatedWorker-eval.html": {
+   "fail": [
+    "No violation reported for eval with TrustedScript.",
+    "Violation report for eval with plain string."
+   ]
+  },
+  "/trusted-types/trusted-types-reporting-for-DedicatedWorker-function-constructor.html": {
+   "fail_others": true
+  },
+  "/trusted-types/trusted-types-reporting-for-ServiceWorker-ServiceWorkerContainer-register.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-ServiceWorker-eval.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-ServiceWorker-function-constructor.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-ServiceWorker-importScripts.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-ServiceWorker-setTimeout-setInterval.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-SharedWorker-DedicatedWorker-constructor.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-SharedWorker-ServiceWorkerContainer-register.https.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-SharedWorker-eval.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-SharedWorker-function-constructor.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-SharedWorker-importScripts.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-SharedWorker-setTimeout-setInterval.html": {
+   "status": "ERROR"
+  },
+  "/trusted-types/trusted-types-reporting-for-Window-ServiceWorkerContainer-register.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/trusted-types/trusted-types-reporting-for-Window-SharedWorker-constructor.html": {
+   "fail": [
+    "No violation reported for SharedWorker constructor with TrustedScriptURL.",
+    "Violation report for SharedWorker constructor with plain string."
+   ]
+  },
+  "/trusted-types/trusted-types-reporting-for-Window-eval.html": {
+   "fail": [
+    "No violation reported for eval with TrustedScript.",
+    "Violation report for eval with plain string."
+   ]
+  },
+  "/trusted-types/trusted-types-reporting-for-Window-function-constructor.html": {
+   "fail_others": true
+  },
+  "/trusted-types/trusted-types-reporting.html": {
+   "fail": [
+    "Trusted Type violation report: sample for eval"
+   ]
+  },
+  "/trusted-types/trusted-types-source-file-path.html": {
+   "fail": [
+    "cross-origin script"
    ]
   }
  }

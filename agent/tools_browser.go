@@ -42,7 +42,7 @@ func (c *Controller) registerBrowserTools() {
 				if it.Total > 0 {
 					size += "/" + sizeStr(it.Total)
 				}
-				lines = append(lines, fmt.Sprintf("#%d %s [%s] %s from %s", it.ID, oneLine(it.Name, 120), oneLine(engine.DownloadStatus(it), 60), size, oneLine(it.URL, 300)))
+				lines = append(lines, fmt.Sprintf("#%d %s [%s] %s from %s", it.ID, oneLine(it.Name, 120), oneLine(engine.DownloadStatusEnglish(it), 60), size, oneLine(it.URL, 300)))
 			}
 			head := fmt.Sprintf("%d download(s)", len(items))
 			if len(lines) == 0 {

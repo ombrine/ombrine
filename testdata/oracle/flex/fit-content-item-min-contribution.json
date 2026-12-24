@@ -1,0 +1,49 @@
+{
+  "title": "width: fit-content items contribute their min-content size to a flex container's min-content width",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#row"
+    },
+    {
+      "layout": "#logo"
+    },
+    {
+      "layout": "#tc"
+    },
+    {
+      "layout": "#p1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#q1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#q2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#q3"
+    },
+    {
+      "layout": "#a4"
+    },
+    {
+      "layout": "#q4"
+    },
+    {
+      "layout": "#a5"
+    },
+    {
+      "layout": "#q5"
+    }
+  ]
+}

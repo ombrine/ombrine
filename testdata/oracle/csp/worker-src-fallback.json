@@ -1,0 +1,13 @@
+{
+  "title": "CSP worker-src falls back to script-src: 'self' allows the same-origin worker, the blob: worker is blocked",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "(R.w||[]).slice().sort()"
+    },
+    {
+      "js": "V.map(function(v){return v.replace(/blob:[^ ]*/,'blob:URL')}).sort()"
+    }
+  ]
+}

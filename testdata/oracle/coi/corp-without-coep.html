@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>COI: CORP is enforced without COEP</title>
+<script>
+window.R = {}; window.done = false;
+var O = location.origin, X = O.replace("127.0.0.1", "localhost"), n = 0;
+function img(name, url) { var i = new Image(); i.onload = function() { R[name] = "load"; fin() }; i.onerror = function() { R[name] = "error"; fin() }; i.src = url }
+function fin() { if (++n == 3) done = true }
+img("xplain", X + "/case/coi/res-plain.png");
+img("xso", X + "/case/coi/res-so.png");
+img("own", O + "/case/coi/res-so.png");
+</script>

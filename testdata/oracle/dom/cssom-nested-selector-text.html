@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CSSOM nested CSSStyleRule.selectorText leaves &amp; unresolved</title>
+<style id="s">
+.swiper-pagination-bullet {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  &:only-child {
+    display: none !important;
+  }
+}
+body {
+  font-family: sans-serif;
+  padding: 24px;
+  background: #e8f5e9;
+  color: #1b5e20;
+}
+</style>
+</head>
+<body>
+<h1>Page should remain visible</h1>
+<p id="status">Running...</p>
+<div class="box"><span class="swiper-pagination-bullet"></span></div>
+<script>
+// Reproduces AdShield on last.fm rewriting selectorText on every CSSStyleRule
+// (including nested CSS Nesting rules like Swiper's `&:only-child`).
+const sheet = document.getElementById('s').sheet;
+const parentRule = sheet.cssRules[0];
+const nestedRule = parentRule.cssRules[0];
+nestedRule.selectorText = nestedRule.selectorText + ',' + nestedRule.selectorText;
+
+const htmlDisplay = getComputedStyle(document.documentElement).display;
+const bulletDisplay = getComputedStyle(document.querySelector('.swiper-pagination-bullet')).display;
+document.getElementById('status').textContent =
+  'html.display=' + htmlDisplay + ' bullet.display=' + bulletDisplay;
+console.log('RESULT', JSON.stringify({ htmlDisplay, bulletDisplay, sel: nestedRule.selectorText }));
+</script>
+</body>
+</html>

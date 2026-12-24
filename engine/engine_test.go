@@ -581,8 +581,8 @@ func TestTypingInput(t *testing.T) {
 	tp.key("Backspace", 0)
 	tp.key("Home", 0)
 	tp.typeText("X")
-	tp.key("a", platform.ModCtrl)
-	tp.key("c", platform.ModCtrl)
+	tp.key("a", primaryMod())
+	tp.key("c", primaryMod())
 	tp.waitFor("value", func(d *Doc) bool { return d.Document().GetElementByID("i").Value() == "Xabd" })
 	if clip.s != "Xabd" {
 		t.Errorf("clipboard %q", clip.s)

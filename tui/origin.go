@@ -20,9 +20,17 @@ func utf8Locale(getenv func(string) string) bool { return engine.TerminalUTF8(ge
 // It never contains page-chosen text other than the URL itself; anything
 // that is not printable ASCII is percent-escaped (hosts are punycode
 // already), so no Unicode lookalike or bidi control can appear.
-func originText(raw string) string {
+func originText(raw string) string { return originTextDepth(raw, 0) }
+
+// maxOriginNest bounds blob:/view-source: nesting (page-chosen URLs).
+const maxOriginNest = 4
+
+func originTextDepth(raw string, depth int) string {
 	if raw == "" {
 		return ""
+	}
+	if depth > maxOriginNest {
+		return "..."
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -35,12 +43,12 @@ func originText(raw string) string {
 	case "http", "ws", "wss", "ftp":
 		return asciiOnly(scheme+"://"+u.Host, 300)
 	case "blob":
-		if inner := originText(u.Opaque); inner != "" {
+		if inner := originTextDepth(u.Opaque, depth+1); inner != "" {
 			return "blob:" + inner
 		}
 		return "blob:"
 	case "view-source":
-		return "view-source:" + originText(u.Opaque)
+		return "view-source:" + originTextDepth(u.Opaque, depth+1)
 	case "file":
 		return asciiOnly("file://"+u.Host+u.EscapedPath(), 300)
 	case "about":

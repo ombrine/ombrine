@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP font-src 'none': @font-face and FontFace URL loads fail, an ArrayBuffer FontFace still loads</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="font-src 'none'">
+</head>
+<body>
+<style>@font-face{font-family:wfb;src:url(/case/fonts/wfbox.woff2) format("woff2")}#t{font-family:wfb,monospace}</style>
+<span id="t">x</span>
+<script>
+document.fonts.load("16px wfb").then(function(l){R.load="resolved:"+l.length},function(e){R.load="rejected:"+e.name}).then(function(){
+ var f=new FontFace("wfn","url(/case/fonts/wfnarrow.ttf)");return f.load().then(function(){R.ff="loaded"},function(e){R.ff="rejected:"+e.name+":"+f.status});
+}).then(function(){return fetch("/case/fonts/wfwide.ttf")}).then(function(r){return r.arrayBuffer()}).then(function(b){
+ var g=new FontFace("wfw",b);return g.load().then(function(){R.buf="loaded:"+g.status},function(e){R.buf="rejected:"+e.name});
+}).then(function(){var s=[];document.fonts.forEach(function(f){s.push(f.family+":"+f.status)});R.faces=s.sort();window.fin=true});
+</script>
+</body></html>

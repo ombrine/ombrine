@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode"
 
+	"browser/internal/i18n"
 	"browser/textgrid"
 )
 
@@ -82,14 +83,14 @@ func (a *app) startSearch(q string, dir int) {
 func (a *app) nextMatch(dir int) {
 	s := &a.search
 	if s.query == "" {
-		a.setStatus("no search (/ to search)", true)
+		a.setStatus(i18n.T("tui.search.none", "no search (/ to search)"), true)
 		return
 	}
 	if dir == 0 {
 		dir = 1
 	}
 	if len(s.matches) == 0 {
-		a.setStatus("not found: "+s.query, true)
+		a.setStatus(i18n.T("tui.search.not_found", "not found: {query}", "query", s.query), true)
 		return
 	}
 	n := len(s.matches)

@@ -1,0 +1,13 @@
+{
+  "title": "fonts arriving 1.5 s after their first use are swapped in for auto, block, swap and fallback but not optional (failure period after 100 ms); a fallback face arriving after 4 s is not used either; FontFace.status ends loaded",
+  "wait": "startFonts() > 4500 && document.fonts.status == 'loaded'",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c"},
+    {"layout": "#d"},
+    {"layout": "#e"},
+    {"layout": "#f"},
+    {"js": "[document.fonts.status, ...[...document.fonts].map(f => f.family + ' ' + f.display + ' ' + f.status)]"}
+  ]
+}

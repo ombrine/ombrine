@@ -15,7 +15,7 @@ func liveHarness(t *testing.T) *harness {
 	if !*live {
 		t.Skip("live test: pass -mcp.live")
 	}
-	return newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	return newHarness(t, testScopes(), ControllerConfig{})
 }
 
 func TestLiveWikipediaSearch(t *testing.T) {

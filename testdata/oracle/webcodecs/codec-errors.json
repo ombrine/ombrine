@@ -1,0 +1,16 @@
+{
+  "title": "WebCodecs: codec constructors and state machine (InvalidStateError, DataError, TypeError), decodeQueueSize across reset, flush rejected by reset, unsupported configure closes with NotSupportedError, chunk attributes/transfer/errors, AudioData sample conversions and errors, VideoColorSpace",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.ctor"},
+    {"js": "[R.unconfigured, R.configured]"},
+    {"js": "[R.queue, R.closed]"},
+    {"js": "R.chunks"},
+    {"js": "R.audio"},
+    {"js": "R.audioClosed"},
+    {"js": "R.colorSpace"},
+    {"js": "R.notSupported"},
+    {"js": "R.syncError"}
+  ]
+}

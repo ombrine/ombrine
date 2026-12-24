@@ -1,0 +1,11 @@
+{
+  "title": "Card photos with height:100% inside aspect-ratio boxes",
+  "source": "dogfood reduction (airbnb listing card photos)",
+  "wait": "document.getElementById(\"out\").textContent.length>0",
+  "probes": [
+    {
+      "js": "document.getElementById(\"out\").textContent"
+    }
+  ],
+  "allow_errors": true
+}

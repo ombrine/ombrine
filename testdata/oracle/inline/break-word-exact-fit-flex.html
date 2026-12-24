@@ -1,0 +1,46 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:8px;font-family:serif}
+.row{display:flex;margin:0 0 4px;outline:1px solid #ccc}
+.row h2{margin:0;font-weight:400;line-height:40px;font-size:40px;letter-spacing:-0.055em;font-feature-settings:'pnum' on,'lnum' on}
+.bw{word-break:break-word}
+.ow{overflow-wrap:anywhere}
+.blk{display:block}
+.m{white-space:nowrap}
+#r1 h2,#r2 h2{font-size:56px;line-height:56px}
+#r7 h2,#r8 h2{font-size:47.5px;line-height:48px}
+#r3 h2,#r4 h2{letter-spacing:-0.05em;font-size:37.3px}
+#r5 h2,#r6 h2{letter-spacing:0.3px;font-size:31.7px}
+#r1 h2{background:#ff0000}#r3 h2{background:#00c000}#r5 h2{background:#0000ff}#r7 h2{background:#ff00ff}
+</style></head><body>
+<div class="row bw" id="r1"><h2>Human <br>stories</h2></div>
+<div class="row bw" id="r2"><h2>Human <br>stories</h2></div>
+<div class="row ow" id="r3"><h2>Wordsmith</h2></div>
+<div class="row ow" id="r4"><h2>Wordsmith</h2></div>
+<div class="row bw blk" id="r5"><h2>Typography</h2></div>
+<div class="row bw blk" id="r6"><h2>Typography</h2></div>
+<div class="row bw blk" id="r7"><h2>Human</h2></div>
+<div class="row bw blk" id="r8"><h2>Human</h2></div>
+<script>
+// Each container gets exactly the width of its first word as this engine
+// measures it (odd rows), or 1px less (even rows): a word that exactly
+// fits must stay whole; one that does not is broken (break-word/anywhere).
+function fit(id, delta) {
+  var row = document.getElementById(id), h = row.querySelector('h2');
+  var word = h.firstChild.data.replace(/\s+$/, '');
+  var m = document.createElement('span');
+  m.className = 'm';
+  m.textContent = word;
+  h.insertBefore(m, h.firstChild);
+  var w = m.getBoundingClientRect().width;
+  h.removeChild(m);
+  row.style.width = (w + delta) + 'px';
+}
+fit('r1', 0); fit('r2', -1); fit('r3', 0); fit('r4', -1);
+fit('r5', 0); fit('r6', -1); fit('r7', 0); fit('r8', -1);
+function lines(id) {
+  var h = document.querySelector('#' + id + ' h2');
+  return Math.round(h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight));
+}
+</script>
+</body></html>

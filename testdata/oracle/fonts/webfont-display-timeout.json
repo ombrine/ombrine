@@ -1,0 +1,14 @@
+{
+  "title": "font-display with every font still loading 3.3 s after its first use (it arrives after 6 s): the 3 s block period of auto and block is over, so all text shows the fallback (Chromium: FOIT at most 3 s); FontFace.status stays loading",
+  "wait": "startFonts() > 3300",
+  "shot_now": true,
+  "tolerance": 1,
+  "probes": [
+    {"paint": "#ff0000", "note": "auto"},
+    {"paint": "#00ff00", "note": "block"},
+    {"paint": "#0000ff", "note": "swap"},
+    {"paint": "#ff00ff", "note": "fallback (failure period from 3 s)"},
+    {"paint": "#00ffff", "note": "optional"},
+    {"js": "[document.fonts.status, ...[...document.fonts].map(f => f.family + ' ' + f.display + ' ' + f.status)]"}
+  ]
+}

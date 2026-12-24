@@ -1,0 +1,19 @@
+{
+  "title": "A header CSP and a meta CSP are both enforced",
+  "source": "original",
+  "wait": "window.done===true",
+  "headers": {
+    "Content-Security-Policy": "script-src 'nonce-oracle-monitor' 'nonce-p' 'nonce-t' 'nonce-u'; img-src 'none'"
+  },
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "document.getElementById('i').naturalWidth"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

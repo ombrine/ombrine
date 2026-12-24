@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body><script>
+var p="; path="+location.pathname;
+document.cookie="zzchips=1; Secure; SameSite=None; Partitioned"+p;
+document.cookie="zzinsecure=2; SameSite=None; Partitioned"+p;
+document.cookie="zzlax=3; Secure; Partitioned"+p;
+var got=document.cookie.split("; ").filter(function(s){return s.indexOf("zz")===0}).sort();
+document.cookie="zzchips=; Secure; SameSite=None; Partitioned; max-age=0"+p;
+var after=document.cookie.split("; ").filter(function(s){return s.indexOf("zz")===0}).sort();
+parent.postMessage(JSON.stringify({id:"frame",r:{got:got,afterDelete:after}}),"*");
+</script></body></html>

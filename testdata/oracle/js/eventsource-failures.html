@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>EventSource: non-200, 204 and wrong Content-Type fail the connection (no reconnection); redirects, request headers, split events, id reset</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>
+var K=Math.random().toString(36).slice(2),pending=0;
+function finish(){if(--pending===0)setTimeout(function(){fetch("/oracle/sse/count?k="+K).then(function(r){return r.text()}).then(function(t){R.count=t;window.done=true})},500)}
+function probe(name,until){
+  pending++;var out=R[name]=[],es=new EventSource("/oracle/sse/"+name+"?k="+K),ended=false;
+  function end(){if(!ended){ended=true;es.close();finish()}}
+  es.onopen=function(){out.push("open")};
+  es.onmessage=function(e){out.push("msg "+JSON.stringify(e.data)+" "+JSON.stringify(e.lastEventId)+(name==="redirect"?" origin="+(e.origin===location.origin):""));if(until&&e.data.indexOf(until)===0)end()};
+  es.onerror=function(){out.push("error rs="+es.readyState);if(es.readyState===2)end()};
+}
+probe("404");probe("204");probe("plain");
+probe("redirect","text/");probe("headers","text/");probe("split","x");probe("idreset","header=");
+</script>
+</body></html>

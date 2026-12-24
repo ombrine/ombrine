@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>COI: page without isolation</title>
+<script>
+window.R = {};
+R.iso = crossOriginIsolated;
+R.types = [typeof SharedArrayBuffer, typeof Atomics];
+var mem = new WebAssembly.Memory({initial: 1, maximum: 2, shared: true});
+R.mem = [Object.prototype.toString.call(mem.buffer), Object.isFrozen(mem.buffer), mem.buffer.constructor.name];
+try { structuredClone(mem.buffer); R.cloneBuf = "cloned" } catch (e) { R.cloneBuf = [e.name, /SharedArrayBuffer transfer requires self.crossOriginIsolated/.test(e.message)] }
+try { structuredClone(mem); R.cloneMem = "cloned" } catch (e) { R.cloneMem = e.name }
+var a = new Int32Array(mem.buffer);
+R.atomics = [Atomics.add(a, 0, 3), Atomics.load(a, 0), Atomics.notify(a, 0)];
+try { Atomics.wait(a, 0, 3, 0); R.wait = "no throw" } catch (e) { R.wait = e.name + ": " + e.message }
+var na = new Int32Array(4);
+R.plain = [Atomics.add(na, 0, 2), Atomics.notify(na, 0)];
+var last = performance.now(), deltas = [], t0 = Date.now();
+while (deltas.length < 300 && Date.now() - t0 < 2000) { var v = performance.now(); if (v != last) { deltas.push(v - last); last = v } }
+var STEP_US = 100; var bad = deltas.filter(function(d) { var us = d * 1000; return Math.abs(us / STEP_US - Math.round(us / STEP_US)) > 1e-3 }).length;
+R.timer100us = [deltas.length > 0, bad, Math.min.apply(null, deltas) * 1000 < 100];
+</script>

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ type fakeTerm struct {
 	mu      sync.Mutex
 	cols    int
 	rows    int
+	// raws, restores count Raw and Restore calls (job control tests)
+	raws, restores atomic.Int32
 }
 
 func newFakeTerm(cols, rows int) *fakeTerm {
@@ -48,8 +51,8 @@ func (f *fakeTerm) Size() (int, int, error) {
 	return f.cols, f.rows, nil
 }
 func (f *fakeTerm) Resized() <-chan struct{} { return f.resized }
-func (f *fakeTerm) Raw() error               { return nil }
-func (f *fakeTerm) Restore() error           { return nil }
+func (f *fakeTerm) Raw() error               { f.raws.Add(1); return nil }
+func (f *fakeTerm) Restore() error           { f.restores.Add(1); return nil }
 
 func (f *fakeTerm) send(s string) { f.keys <- s }
 
@@ -197,6 +200,8 @@ func TestTUIForm(t *testing.T) {
 	r.waitRev("third")
 	r.ft.send(keyTab)
 	r.waitText("text field")
+	r.ft.send("i") // letters are commands until editing starts (Enter or i)
+	r.waitText("Editing")
 	r.ft.send("hello world")
 	r.waitText("hello world")
 	r.ft.send(keyEnter)
@@ -301,17 +306,37 @@ func TestTUIToggleScripts(t *testing.T) {
 	r.waitText("none")
 	r.ft.send("J") // per-site, for the session (jssite.go)
 	r.waitText("JavaScript blocked for 127.0.0.1")
+	r.waitReloaded()
 	r.waitRev("Press")
 	r.ft.send(keyEnter) // no script: nothing happens
 	time.Sleep(300 * time.Millisecond)
 	if sc := r.ft.emu.screen(); strings.Contains(sc, "Hello from JS") {
 		t.Fatalf("script ran with JavaScript off:\n%s", sc)
 	}
-	r.ft.send("J")
-	r.waitText("JavaScript allowed for 127.0.0.1")
+	r.ft.send("J") // the next tier: first-party only (the page's own script runs)
+	r.waitText("JavaScript first-party only for 127.0.0.1")
+	r.waitReloaded()
 	r.waitRev("Press")
 	r.ft.send(keyEnter)
 	r.waitText("Hello from JS")
 	time.Sleep(dialogInputDelay)
 	r.ft.send(keyEnter)
+	r.waitText("Sure?") // the confirm that follows would take the J
+	time.Sleep(dialogInputDelay)
+	r.ft.send("y")
+	r.waitText("yes")
+	r.ft.send("J")
+	r.waitText("JavaScript allowed for 127.0.0.1")
+}
+
+// waitReloaded waits for a reload to finish (the title bar says
+// "loading" meanwhile; the old grid stays on screen until the new one).
+func (r *tuiRun) waitReloaded() {
+	r.t.Helper()
+	time.Sleep(150 * time.Millisecond)
+	r.wait("reload", func(sc string) bool {
+		first, _, _ := strings.Cut(sc, "\n")
+		return !strings.Contains(first, "loading")
+	})
+	time.Sleep(150 * time.Millisecond)
 }

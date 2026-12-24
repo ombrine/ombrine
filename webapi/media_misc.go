@@ -6,9 +6,11 @@ package webapi
 
 import (
 	"math"
+	"mime"
 	"strings"
 
 	"browser/js"
+	"browser/media/mstream"
 	"browser/media/support"
 )
 
@@ -37,88 +39,7 @@ func (w *Window) installMediaMisc() {
 	if nav == nil {
 		return
 	}
-	mc := w.DefineClass("MediaCapabilities", "", nil, 0)
-	info := func(c *Call, decoding bool) js.Value {
-		cfg := c.Arg(0).Object()
-		name := "decodingInfo"
-		if !decoding {
-			name = "encodingInfo"
-		}
-		if cfg == nil {
-			return w.RejectedPromise(TypeErr("Failed to execute '%s' on 'MediaCapabilities': parameter 1 is not of type 'Media%sConfiguration'.", name, map[bool]string{true: "Decoding", false: "Encoding"}[decoding]))
-		}
-		get := func(o *js.Object, k string) js.Value {
-			if o == nil {
-				return js.Undefined
-			}
-			v, err := o.Get(w.rt, k)
-			if err != nil {
-				panic(throwSignal{err})
-			}
-			return v
-		}
-		typ := w.toStr(get(cfg, "type"))
-		vid := get(cfg, "video").Object()
-		aud := get(cfg, "audio").Object()
-		if vid == nil && aud == nil {
-			return w.RejectedPromise(TypeErr("Failed to execute '%s' on 'MediaCapabilities': The configuration dictionary has neither |video| nor |audio| specified.", name))
-		}
-		supported, smooth := true, true
-		check := func(o *js.Object, video bool) {
-			if o == nil {
-				return
-			}
-			ct := w.toStr(get(o, "contentType"))
-			essence, codecs, _, ok := support.ParseType(ct)
-			if !ok {
-				panic(throwSignal{TypeErr("Failed to execute '%s' on 'MediaCapabilities': The provided type '%s' is not a valid MIME type.", name, ct)})
-			}
-			if video && len(codecs) > 1 {
-				panic(throwSignal{TypeErr("Failed to execute '%s' on 'MediaCapabilities': The provided type '%s' does not contain exactly one codec.", name, ct)})
-			}
-			if !decoding {
-				supported = false
-				return
-			}
-			switch typ {
-			case "media-source":
-				if !support.IsTypeSupported(ct) {
-					supported = false
-				}
-			default:
-				if support.CanPlayType(ct) == "" {
-					supported = false
-				}
-			}
-			if video && len(codecs) == 1 {
-				canon, _ := support.CanonicalCodec(codecs[0])
-				width := w.toNum(get(o, "width"))
-				height := w.toNum(get(o, "height"))
-				fps := w.toNum(get(o, "framerate"))
-				// above what our software decoders sustain, YouTube and
-				// others pick a lower rendition or another codec
-				if !support.Smooth(canon, width, height, fps) {
-					smooth = false
-				}
-			}
-			_ = essence
-		}
-		check(vid, true)
-		check(aud, false)
-		r := w.rt.NewObject()
-		_ = r.Set(w.rt, "supported", Bool(supported))
-		_ = r.Set(w.rt, "smooth", Bool(supported && smooth))
-		_ = r.Set(w.rt, "powerEfficient", Bool(false))
-		if decoding {
-			_ = r.Set(w.rt, "keySystemAccess", js.Null)
-		}
-		_ = r.Set(w.rt, "configuration", cfg.Value())
-		return w.ResolvedPromise(r.Value())
-	}
-	mc.PromiseMethod("decodingInfo", 1, func(c *Call) js.Value { return info(c, true) })
-	mc.PromiseMethod("encodingInfo", 1, func(c *Call) js.Value { return info(c, false) })
-	mcObj := w.rt.NewHostObject(mc.JS, &struct{}{})
-	nav.Getter("mediaCapabilities", func(c *Call) js.Value { return mcObj.Value() })
+	w.installMediaCapabilities(nav)
 
 	nav.PromiseMethod("requestMediaKeySystemAccess", 2, func(c *Call) js.Value {
 		c.Need(2)
@@ -257,6 +178,137 @@ func (w *Window) installMediaMisc() {
 	nav.Getter("mediaSession", func(c *Call) js.Value { return msObj.Value() })
 }
 
+// installMediaCapabilities defines MediaCapabilities and
+// navigator.mediaCapabilities on nav: Navigator in windows,
+// WorkerNavigator in workers (worker_scope.go), as Chromium exposes it
+// in every worker kind ([Exposed=(Window,Worker)]).
+func (w *Window) installMediaCapabilities(nav *Class) {
+	if nav == nil {
+		return
+	}
+	mc := w.DefineClass("MediaCapabilities", "", nil, 0)
+	info := func(c *Call, decoding bool) js.Value {
+		cfg := c.Arg(0).Object()
+		name := "decodingInfo"
+		if !decoding {
+			name = "encodingInfo"
+		}
+		if cfg == nil {
+			return w.RejectedPromise(TypeErr("Failed to execute '%s' on 'MediaCapabilities': parameter 1 is not of type 'Media%sConfiguration'.", name, map[bool]string{true: "Decoding", false: "Encoding"}[decoding]))
+		}
+		get := func(o *js.Object, k string) js.Value {
+			if o == nil {
+				return js.Undefined
+			}
+			v, err := o.Get(w.rt, k)
+			if err != nil {
+				panic(throwSignal{err})
+			}
+			return v
+		}
+		dict, enum := "MediaDecodingConfiguration", "MediaDecodingType"
+		valid := map[string]bool{"file": true, "media-source": true, "webrtc": true}
+		if !decoding {
+			dict, enum = "MediaEncodingConfiguration", "MediaEncodingType"
+			// Chromium (156) no longer accepts "record" (a TypeError, like
+			// any unknown type): pages ask MediaRecorder.isTypeSupported
+			valid = map[string]bool{"webrtc": true}
+		}
+		tv := get(cfg, "type")
+		if tv.IsUndefined() {
+			return w.RejectedPromise(TypeErr("Failed to execute '%s' on 'MediaCapabilities': Failed to read the 'type' property from '%s': Required member is undefined.", name, dict))
+		}
+		typ := w.toStr(tv)
+		if !valid[typ] {
+			return w.RejectedPromise(TypeErr("Failed to execute '%s' on 'MediaCapabilities': Failed to read the 'type' property from '%s': The provided value '%s' is not a valid enum value of type %s.", name, dict, typ, enum))
+		}
+		vid := get(cfg, "video").Object()
+		aud := get(cfg, "audio").Object()
+		if vid == nil && aud == nil {
+			return w.RejectedPromise(TypeErr("Failed to execute '%s' on 'MediaCapabilities': The configuration dictionary has neither |video| nor |audio| specified.", name))
+		}
+		supported, smooth, powerEfficient := true, true, aud != nil && vid == nil
+		noPlat := w.noPlatformVideo() // hwvideo_policy.go: per-site answers
+		check := func(o *js.Object, video bool) {
+			if o == nil {
+				return
+			}
+			ct := w.toStr(get(o, "contentType"))
+			essence, codecs, _, ok := support.ParseType(ct)
+			if !ok {
+				panic(throwSignal{TypeErr("Failed to execute '%s' on 'MediaCapabilities': The provided type '%s' is not a valid MIME type.", name, ct)})
+			}
+			if typ != "webrtc" {
+				// Chromium (156) answers supported: false (with a console
+				// warning, not a TypeError) unless the type names exactly
+				// one unambiguous codec: canPlayType "probably" (no
+				// "avc1", "mp4a.40", codec-less "video/webm"; audio/mpeg
+				// and audio/flac imply theirs) and not the legacy
+				// "vp9"/"vp9.0" strings canPlayType accepts.
+				if len(codecs) > 1 || support.CanPlayTypeFor(ct, noPlat) != "probably" ||
+					video && len(codecs) == 1 && mcLegacyVP9(codecs[0]) {
+					supported = false
+				}
+			}
+			switch {
+			case typ == "webrtc":
+				// the codecs RTCRtpSender/RTCRtpReceiver.getCapabilities
+				// list (what a call can negotiate)
+				if !w.rtcContentTypeSupported(ct, video, !decoding) {
+					supported = false
+				}
+				return
+			case typ == "media-source":
+				if !support.IsTypeSupportedFor(ct, noPlat) {
+					supported = false
+				}
+			default:
+				if support.CanPlayTypeFor(ct, noPlat) == "" {
+					supported = false
+				}
+			}
+			if video && len(codecs) == 1 {
+				canon, _ := support.CanonicalCodec(codecs[0])
+				width := w.toNum(get(o, "width"))
+				height := w.toNum(get(o, "height"))
+				fps := w.toNum(get(o, "framerate"))
+				// above what our software decoders sustain, YouTube and
+				// others pick a lower rendition or another codec
+				if !support.SmoothFor(canon, width, height, fps, noPlat) {
+					smooth = false
+				}
+				// a hardware/OS decoder (VA-API, Media Foundation,
+				// VideoToolbox), not one of our Go decoders
+				powerEfficient = support.HardwareDecodesFor(canon, noPlat)
+			}
+			_ = essence
+		}
+		check(vid, true)
+		check(aud, false)
+		r := w.rt.NewObject()
+		_ = r.Set(w.rt, "supported", Bool(supported))
+		_ = r.Set(w.rt, "smooth", Bool(supported && smooth))
+		_ = r.Set(w.rt, "powerEfficient", Bool(supported && powerEfficient))
+		if decoding {
+			_ = r.Set(w.rt, "keySystemAccess", js.Null)
+		}
+		// no "configuration" member: Chromium (156) dropped it
+		return w.ResolvedPromise(r.Value())
+	}
+	mc.PromiseMethod("decodingInfo", 1, func(c *Call) js.Value { return info(c, true) })
+	mc.PromiseMethod("encodingInfo", 1, func(c *Call) js.Value { return info(c, false) })
+	mcObj := w.rt.NewHostObject(mc.JS, &struct{}{})
+	nav.Getter("mediaCapabilities", func(c *Call) js.Value { return mcObj.Value() })
+}
+
+// mcLegacyVP9 reports the legacy VP9 codec strings ("vp9", "vp9.0"):
+// ambiguous for MediaCapabilities (no level or bit depth), as in
+// Chromium, though canPlayType answers "probably" for them in WebM.
+func mcLegacyVP9(e string) bool {
+	e = strings.TrimSpace(e)
+	return e == "vp9" || e == "vp9.0"
+}
+
 func (w *Window) parseArtwork(c *Call, v js.Value) []map[string]string {
 	o := v.Object()
 	if o == nil {
@@ -348,3 +400,110 @@ func (w *Window) MediaSessionAction(action string) bool {
 }
 
 var _ = strings.TrimSpace
+
+// rtcContentTypeSupported answers mediaCapabilities for type "webrtc":
+// the codec of contentType (a MIME type such as "video/H264", optionally
+// with fmtp parameters: profile-level-id, packetization-mode, profile-id)
+// must be one RTCRtpSender.getCapabilities (send) or
+// RTCRtpReceiver.getCapabilities lists. Nothing is supported while WebRTC
+// is off for the document.
+func (w *Window) rtcContentTypeSupported(ct string, video, send bool) bool {
+	if w.rtcState() == nil || len(ct) > 4096 {
+		return false
+	}
+	mt, params, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	kind := mstream.Audio
+	if video {
+		kind = mstream.Video
+	}
+	if !strings.HasPrefix(mt, kind.String()+"/") {
+		return false
+	}
+	switch mt {
+	case "video/rtx", "video/red", "video/ulpfec", "video/flexfec-03", "audio/red", "audio/cn", "audio/telephone-event":
+		return false // not media codecs
+	}
+	for _, c := range w.rtcCaps(kind, send).Codecs { // the page's env: per-site hardware video policy
+		if strings.EqualFold(c.MimeType, mt) && rtcFmtpMatches(mt, params, c.SDPFmtpLine) {
+			return true
+		}
+	}
+	return false
+}
+
+// rtcFmtpMatches reports whether the parameters of a "webrtc"
+// contentType select the same codec as a capability's sdpFmtpLine
+// (libwebrtc's IsSameCodec: H.264 profile and packetization mode, VP9
+// and AV1 profile). Parameters the query leaves out match anything: a
+// bare "video/H264" asks whether H.264 can be used at all.
+func rtcFmtpMatches(mt string, want map[string]string, fmtp string) bool {
+	have := map[string]string{}
+	for _, kv := range strings.Split(fmtp, ";") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
+			have[strings.ToLower(k)] = strings.ToLower(v)
+		}
+	}
+	same := func(k, def string, norm func(string) string) bool {
+		w, ok := want[k]
+		if !ok {
+			return true
+		}
+		h, ok := have[k]
+		if !ok {
+			h = def
+		}
+		return norm(strings.ToLower(w)) == norm(h)
+	}
+	id := func(s string) string { return s }
+	switch mt {
+	case "video/h264":
+		return same("packetization-mode", "0", id) && same("profile-level-id", "42000a", h264ProfileClass)
+	case "video/vp9":
+		return same("profile-id", "0", id)
+	case "video/av1":
+		return same("profile", "0", id)
+	}
+	return true
+}
+
+// h264ProfileClass maps a profile-level-id (6 hex digits) to its profile
+// as libwebrtc names them ("" when invalid).
+func h264ProfileClass(pli string) string {
+	if len(pli) != 6 {
+		return ""
+	}
+	var b [3]byte
+	for i := range b {
+		var v byte
+		for _, ch := range pli[2*i : 2*i+2] {
+			switch {
+			case ch >= '0' && ch <= '9':
+				v = v<<4 | byte(ch-'0')
+			case ch >= 'a' && ch <= 'f':
+				v = v<<4 | byte(ch-'a'+10)
+			default:
+				return ""
+			}
+		}
+		b[i] = v
+	}
+	prof, cons := b[0], b[1]
+	switch {
+	case (prof == 0x42 || prof == 0x4d || prof == 0x58) && cons&0x40 != 0 && (prof == 0x42 || cons&0x80 != 0):
+		return "constrained-baseline"
+	case prof == 0x42:
+		return "baseline"
+	case prof == 0x4d:
+		return "main"
+	case prof == 0x64 && cons&0x0c == 0x0c:
+		return "constrained-high"
+	case prof == 0x64:
+		return "high"
+	case prof == 0xf4:
+		return "high-444"
+	}
+	return ""
+}

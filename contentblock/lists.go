@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -18,6 +19,15 @@ type ListInfo struct {
 	URL      string // official download URL (https)
 	Homepage string
 	Default  bool // enabled unless the user chose lists
+	// Threat marks a phishing and malware list (threat.go): its entries
+	// go into the ThreatIndex, not the filter Engine. Recommended threat
+	// lists are the ones the Strict posture turns on.
+	Threat      ThreatCategory
+	Recommended bool
+	License     string // the list's licence, for the settings page
+	// Cookies marks a cookie-banner list (opt-in; the "Hide cookie
+	// banners" switch turns all of them on or off: CookieLists)
+	Cookies bool
 }
 
 // Catalog is the set of lists the browser offers. The lists are never
@@ -35,6 +45,10 @@ var Catalog = []ListInfo{
 		Homepage: "https://github.com/uBlockOrigin/uAssets"},
 	{ID: "ublock-privacy", Name: "uBlock filters – Privacy", URL: "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
 		Homepage: "https://github.com/uBlockOrigin/uAssets"},
+	{ID: "easylist-cookie", Name: "EasyList Cookie (hides cookie banners)", URL: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+		Homepage: "https://easylist.to/", License: "CC BY 3.0", Cookies: true},
+	{ID: "ublock-cookies", Name: "uBlock filters – Annoyances: cookie notices", URL: "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt",
+		Homepage: "https://github.com/uBlockOrigin/uAssets", License: "GPLv3", Cookies: true},
 }
 
 // BuiltinID is the built-in starter list, always on while blocking is.
@@ -50,6 +64,52 @@ func LookupList(id string) (ListInfo, bool) {
 	return ListInfo{}, false
 }
 
+// CookieLists returns the IDs of the cookie-banner lists.
+func CookieLists() []string {
+	var out []string
+	for _, l := range Catalog {
+		if l.Cookies {
+			out = append(out, l.ID)
+		}
+	}
+	return out
+}
+
+// HidesCookieBanners reports whether a list choice (profile BlockLists)
+// enables a cookie-banner list.
+func HidesCookieBanners(ids []string) bool {
+	for _, id := range effectiveLists(ids) {
+		if l, ok := LookupList(id); ok && l.Cookies {
+			return true
+		}
+	}
+	return false
+}
+
+// WithCookieLists returns the list choice ids with the cookie-banner
+// lists turned on or off (the other choices kept; an empty choice, the
+// defaults, is made explicit first).
+func WithCookieLists(ids []string, on bool) []string {
+	var out []string
+	for _, id := range effectiveLists(withoutThreats(ids)) {
+		if l, ok := LookupList(id); ok && !l.Cookies {
+			out = append(out, id)
+		}
+	}
+	if on {
+		out = append(out, CookieLists()...)
+	}
+	if len(out) == 0 {
+		out = append(out, BuiltinID) // no ad list chosen: the starter list only
+	}
+	for _, id := range ids {
+		if l, ok := LookupList(id); ok && l.Threat != ThreatNone {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // DefaultLists returns the IDs of the lists enabled by default.
 func DefaultLists() []string {
 	var out []string
@@ -62,15 +122,24 @@ func DefaultLists() []string {
 }
 
 // effectiveLists resolves the user's list choice: unknown IDs are
-// dropped, an empty choice means the defaults.
+// dropped, an empty choice means the defaults. Threat lists
+// (ListInfo.Threat) do not count as a choice of ad lists: a choice of
+// threat lists only keeps the default ad lists.
 func effectiveLists(ids []string) []string {
-	var out []string
+	var out, threats []string
 	seen := map[string]bool{}
 	for _, id := range ids {
-		if _, ok := LookupList(id); ok && !seen[id] {
+		if l, ok := LookupList(id); ok && !seen[id] {
 			seen[id] = true
-			out = append(out, id)
+			if l.Threat != ThreatNone {
+				threats = append(threats, id)
+			} else {
+				out = append(out, id)
+			}
 		}
+	}
+	if len(threats) > 0 {
+		return append(effectiveLists(withoutThreats(ids)), threats...)
 	}
 	if len(out) == 0 {
 		for _, id := range ids {
@@ -128,17 +197,38 @@ func HTTPFetcher(l *netload.Loader) FetchFunc {
 		}
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		resp, err := l.Fetch(ctx, netload.Request{URL: u, Credentials: netload.CredentialsOmit,
-			Cache: netload.CacheNoStore, MaxBodySize: MaxListBytes, NoReferrer: true})
-		if err != nil {
-			return nil, err
+		// redirects are followed here, not by the loader: a hop to a
+		// cleartext URL is refused before anything is sent to it
+		for hop := 0; ; hop++ {
+			resp, err := l.Fetch(ctx, netload.Request{URL: u, Credentials: netload.CredentialsOmit,
+				Cache: netload.CacheNoStore, MaxBodySize: int64(listMaxBytesURL(rawURL)), NoReferrer: true,
+				Redirect: netload.RedirectManual})
+			if err != nil {
+				return nil, err
+			}
+			if loc := resp.Header.Get("Location"); resp.Status >= 300 && resp.Status < 400 && loc != "" {
+				next, err := u.Parse(loc)
+				switch {
+				case err != nil:
+					return nil, err
+				case next.Scheme != "https":
+					return nil, errors.New("contentblock: list redirected away from https")
+				case hop >= maxListRedirects:
+					return nil, errors.New("contentblock: too many redirects")
+				}
+				u = next
+				continue
+			}
+			if err := checkListResponse(resp); err != nil {
+				return nil, err
+			}
+			return resp.Body, nil
 		}
-		if err := checkListResponse(resp); err != nil {
-			return nil, err
-		}
-		return resp.Body, nil
 	}
 }
+
+// maxListRedirects bounds the redirects of one list download.
+const maxListRedirects = 5
 
 // checkListResponse accepts a list download only if it succeeded and
 // every hop of its redirect chain was https (a cleartext hop could
@@ -165,17 +255,56 @@ func looksLikeFilterList(b []byte) bool {
 	if len(head) > 4096 {
 		head = head[:4096]
 	}
-	s := strings.ToLower(strings.TrimSpace(string(head)))
+	// the BOM first: TrimSpace does not take U+FEFF for space
+	s := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(string(head), "\ufeff")))
 	if s == "" {
 		return false
 	}
-	if strings.HasPrefix(s, "<!doctype") || strings.HasPrefix(s, "<html") {
+	if strings.HasPrefix(s, "<") || strings.HasPrefix(s, "{") {
+		// HTML, XML (a CDN's "AccessDenied") or JSON error bodies served
+		// with 200: no filter list starts so
 		return false
+	}
+	for _, sig := range []string{"<!doctype", "<html", "<head", "<body", "<?xml"} {
+		if strings.Contains(s, sig) {
+			return false
+		}
 	}
 	for _, c := range head {
 		if c == 0 {
 			return false
 		}
 	}
-	return true
+	// a plain-text error page ("503 Service Temporarily Unavailable"):
+	// most of its first lines are prose, which no filter line is
+	seen, prose := 0, 0
+	for _, l := range strings.Split(s, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || l[0] == '!' || l[0] == '[' || l[0] == '#' && !strings.HasPrefix(l, "##") {
+			continue
+		}
+		if seen++; seen > 40 {
+			break
+		}
+		if proseLine(l) {
+			prose++
+		}
+	}
+	return seen == 0 || prose*2 <= seen
+}
+
+// proseLine reports a line with spaces that is none of the filter lines
+// allowed to have them (hosts entries, cosmetic rules, options such as
+// $csp=, regexes).
+func proseLine(l string) bool {
+	if !strings.ContainsAny(l, " \t") {
+		return false
+	}
+	if f := strings.Fields(l); len(f) > 0 && net.ParseIP(f[0]) != nil {
+		return false // hosts file
+	}
+	if strings.Contains(l, "##") || strings.Contains(l, "#@#") || strings.Contains(l, "#?#") || strings.Contains(l, "#$#") || strings.Contains(l, "$") {
+		return false
+	}
+	return !(len(l) > 2 && l[0] == '/' && l[len(l)-1] == '/')
 }

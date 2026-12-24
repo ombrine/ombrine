@@ -2,12 +2,14 @@ package engine
 
 import (
 	"math"
+	"strings"
 	"sync"
 	"time"
 
 	"browser/css"
 	"browser/dom"
 	"browser/gfx/text"
+	"browser/platform"
 	"browser/textgrid"
 )
 
@@ -30,8 +32,10 @@ const TextCellHeight = textgrid.CellH
 const textModeCSS = `*, *::before, *::after, *::marker { font-family: monospace !important; font-size: 16px !important;
 	line-height: 16px !important; letter-spacing: 0 !important; word-spacing: 0 !important;
 	text-indent: 0 !important; font-variant: normal !important; text-shadow: none !important;
-	font-size-adjust: none !important }
-	sup, sub { vertical-align: baseline !important }`
+	font-size-adjust: none !important; text-emphasis-style: none !important }
+	sup, sub { vertical-align: baseline !important }
+	rp { display: none !important }
+	rt::before { content: "(" !important } rt::after { content: ")" !important }`
 
 var (
 	textFontsOnce sync.Once
@@ -60,13 +64,16 @@ func (ds *docState) textModeInit() {
 		ds.noImages = true
 	}
 	prev := ds.res.Override
+	images := !ds.noImages    // fixed for the document (TextSetImages applies to the next one)
+	reveal := &textReveal{}   // textgrid_sr.go
+	ds.textTall = &textTall{} // textgrid_fixed.go
 	ds.res.Override = func(n *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle {
 		if prev != nil {
 			if o := prev(n, cs); o != nil {
 				cs = o
 			}
 		}
-		return textStyle(n, cs, ds.p.cfg.TextImages)
+		return reveal.style(n, textStyle(n, ds.textViewportStyle(n, cs), images))
 	}
 	ds.applyUserSheets()
 	ds.res.InvalidateStyles()
@@ -90,6 +97,9 @@ func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedSty
 	if n == nil || cs == nil || n.Type != dom.ElementNode {
 		return cs
 	}
+	if o := textClipText(cs); o != nil { // textgrid_style.go
+		cs = o
+	}
 	var c *css.ComputedStyle
 	mod := func() *css.ComputedStyle {
 		if c == nil {
@@ -112,6 +122,13 @@ func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedSty
 	left := cell(cs.BorderLeftWidth, cs.BorderLeftStyle, cs.BorderLeftColor, textgrid.CellW)
 	if cs.Display.IsInlineFlow() {
 		top, bottom = 0, 0
+		if (cs.PaddingTop.Value != 0 || cs.PaddingBottom.Value != 0) && !ctl {
+			// vertical padding of an inline box does not make its line
+			// taller: rounded to a cell it would reach into the
+			// neighbouring lines (link areas, -dump's [n] markers)
+			c := mod()
+			c.PaddingTop, c.PaddingBottom = css.Px(0), css.Px(0)
+		}
 	}
 	if html && n.LocalName == "hr" {
 		if top+right+bottom+left > 0 {
@@ -145,6 +162,11 @@ func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedSty
 			}
 		}
 	}
+	if !images && !ctl && top+right+bottom+left > 0 && holdsImage(n) && !holdsText(n) {
+		// the frame of pictures that are not shown (a column of
+		// thumbnails): empty boxes
+		top, right, bottom, left = 0, 0, 0, 0
+	}
 	if top != cs.BorderTopWidth || right != cs.BorderRightWidth || bottom != cs.BorderBottomWidth || left != cs.BorderLeftWidth {
 		c := mod()
 		c.BorderTopWidth, c.BorderRightWidth, c.BorderBottomWidth, c.BorderLeftWidth = top, right, bottom, left
@@ -161,18 +183,53 @@ func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedSty
 			mod().VerticalAlign = css.VerticalAlign{}
 		}
 	}
+	if html && cs.Display.IsInlineLevel() && (n.LocalName == "sup" || cs.VerticalAlign.Keyword == css.VerticalAlignKeywordSuper ||
+		cs.VerticalAlign.Keyword == css.VerticalAlignKeywordTop || cs.VerticalAlign.Keyword == css.VerticalAlignKeywordTextTop ||
+		cs.Position == css.PositionRelative && cs.Top.Unit == css.UnitPx && cs.Top.Value < 0) && textgrid.RaisedCents(n) {
+		// raised cents after the whole part ("29<sup>99</sup> €") come
+		// back on the line: a cell for the decimal separator, which
+		// textgrid writes ("29,99 €")
+		mod().MarginLeft = css.Px(textgrid.CellW)
+	} else if html && cs.MarginLeft.Value < textgrid.CellW && splitCents(n) {
+		// cents in an element after the whole part, raised by flex
+		// alignment or a smaller font ("$<span>19</span><span>40</span>"):
+		// the same cell for the separator
+		mod().MarginLeft = css.Px(textgrid.CellW)
+	}
 	if cs.VerticalAlign.Keyword == css.VerticalAlignKeywordBaseline && cs.VerticalAlign.Length.Value != 0 && cs.Display.IsInlineLevel() {
 		mod().VerticalAlign = css.VerticalAlign{}
 	}
 	if !images && html && (n.LocalName == "img" || n.LocalName == "input" && n.InputType() == "image") {
+		icon := n.LocalName == "img" && cs.Width.Unit == css.UnitPx && cs.Width.Value <= textIconPx &&
+			(cs.Height.Unit == css.UnitPx && cs.Height.Value <= textIconPx || cs.Height.Unit == css.UnitAuto)
 		c := mod()
 		c.Width, c.Height = css.LengthAuto, css.LengthAuto
 		c.MinWidth, c.MinHeight = css.Px(0), css.Px(0)
-		c.MaxWidth, c.MaxHeight = css.LengthNone, css.LengthNone
+		// the alt text stays inside its container (a product card)
+		c.MaxWidth, c.MaxHeight = css.Pct(100), css.LengthNone
 		c.AspectRatio = css.AspectRatio{}
 		// the frame of a picture that is not shown would box its alt text
 		c.BorderTopWidth, c.BorderRightWidth, c.BorderBottomWidth, c.BorderLeftWidth = 0, 0, 0, 0
 		c.PaddingTop, c.PaddingRight, c.PaddingBottom, c.PaddingLeft = css.Px(0), css.Px(0), css.Px(0), css.Px(0)
+		if icon {
+			// a small icon (a tick before a list item): one blank cell
+			// rather than its alt text squeezing the text beside it (a
+			// link made of icons alone is still labelled by textgrid)
+			c.Width, c.Height = css.Px(textgrid.CellW), css.Px(textgrid.CellH)
+			c.Visibility = css.VisibilityHidden
+		}
+	}
+	if !images && !ctl && (cs.PaddingTop.Unit == css.UnitPercent && cs.PaddingTop.Value >= 20 ||
+		cs.PaddingBottom.Unit == css.UnitPercent && cs.PaddingBottom.Value >= 20) &&
+		(cs.Height.Unit == css.UnitAuto || cs.Height.Unit == css.UnitPx && cs.Height.Value == 0) && holdsImage(n) {
+		// an aspect-ratio box (padding-top: 100%) holding a picture that
+		// is not shown: one row for its alt text, not a screen of blanks
+		c := mod()
+		c.PaddingTop, c.PaddingBottom = css.Px(0), css.Px(0)
+		c.MinHeight = css.Px(textgrid.CellH)
+	}
+	if !images && !ctl && html && n.LocalName != "img" && n.LocalName != "input" {
+		textPictureBox(n, cs, mod) // textgrid_style.go
 	}
 	if html && n.LocalName == "iframe" {
 		// frames are not painted: one row for their link (textgrid)
@@ -189,7 +246,8 @@ func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedSty
 			mod().VerticalAlign = css.VerticalAlign{Keyword: css.VerticalAlignKeywordTop}
 		}
 	}
-	if n.Namespace == dom.NamespaceSVG && n.LocalName == "svg" && n.Parent != nil && n.Parent.Namespace != dom.NamespaceSVG {
+	if n.Namespace == dom.NamespaceSVG && n.LocalName == "svg" && n.Parent != nil && n.Parent.Namespace != dom.NamespaceSVG &&
+		!svgHasText(n) { // a chart with labels is drawn (textgrid_style.go)
 		// icons: one blank cell (a drawing has no characters; its small
 		// shapes would come out as stray bullets)
 		c := mod()
@@ -202,6 +260,94 @@ func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedSty
 		// a bordered table (<table border>): one grid of lines instead of
 		// a box per cell inside the table's box (3 rows per table row)
 		mod().BorderCollapse = css.BorderCollapseCollapse
+	}
+	// effects text cannot show are not computed at all: a filter, a
+	// backdrop filter, a mask or a blend mode would make the painter
+	// rasterise (blur(10rem) card backgrounds cost seconds each)
+	if len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || len(cs.MaskImage) > 0 || cs.MixBlendMode != css.BlendModeNormal {
+		c := mod()
+		c.Filter, c.BackdropFilter, c.MaskImage, c.MixBlendMode = nil, nil, nil, css.BlendModeNormal
+	}
+	if html && (n.LocalName == "html" || n.LocalName == "body") && n.Parent != nil &&
+		(n.LocalName == "html" && n.Parent.Type == dom.DocumentNode || n.Parent.IsHTMLElement("html")) {
+		// scroll locks (consent walls, open menus) would cut the
+		// document to one screen: the root and body always scroll
+		if cs.OverflowX == css.OverflowHidden || cs.OverflowX == css.OverflowClip ||
+			cs.OverflowY == css.OverflowHidden || cs.OverflowY == css.OverflowClip || cs.Position == css.PositionFixed {
+			c := mod()
+			c.OverflowX, c.OverflowY = css.OverflowVisible, css.OverflowVisible
+			if c.Position == css.PositionFixed {
+				c.Position = css.PositionStatic
+			}
+		}
+	} else if !ctl && !(html && n.LocalName == "textarea") && (cs.OverflowY == css.OverflowAuto || cs.OverflowY == css.OverflowScroll ||
+		cs.OverflowX == css.OverflowAuto || cs.OverflowX == css.OverflowScroll) {
+		// text has no scroll bars: a scroll box shows all of its
+		// content (code blocks), wide content reaching to the right
+		// (the interactive grid scrolls sideways)
+		c := mod()
+		if cs.OverflowY == css.OverflowAuto || cs.OverflowY == css.OverflowScroll {
+			c.Height, c.MaxHeight = css.LengthAuto, css.LengthNone
+		}
+		c.OverflowX, c.OverflowY = css.OverflowVisible, css.OverflowVisible
+	}
+	// a little padding before the content (a chip, badge or code
+	// background: under a cell) would round to a whole blank cell and push
+	// the text out of line with its neighbours (about:version values).
+	// Next to a border it stays (text off the line); the padding after
+	// the content stays in other than plain inline boxes (it may be all
+	// that separates siblings).
+	if !ctl {
+		start, border := &cs.PaddingLeft, left
+		if cs.Direction == css.DirectionRtl {
+			start, border = &cs.PaddingRight, right
+		}
+		if c != nil {
+			if cs.Direction == css.DirectionRtl {
+				start = &c.PaddingRight
+			} else {
+				start = &c.PaddingLeft
+			}
+		}
+		if start.Unit == css.UnitPx && start.Value > 0 && start.Value < textgrid.CellW && border == 0 {
+			if cs.Direction == css.DirectionRtl {
+				mod().PaddingRight = css.Px(0)
+			} else {
+				mod().PaddingLeft = css.Px(0)
+			}
+		}
+		// in a plain inline box (inline code) the little padding after
+		// the content goes too: a blank before the next comma or period
+		end, border := &cs.PaddingRight, right
+		if cs.Direction == css.DirectionRtl {
+			end, border = &cs.PaddingLeft, left
+		}
+		if c != nil {
+			if cs.Direction == css.DirectionRtl {
+				end = &c.PaddingLeft
+			} else {
+				end = &c.PaddingRight
+			}
+		}
+		if cs.Display.IsInlineFlow() && end.Unit == css.UnitPx && end.Value > 0 && end.Value < textgrid.CellW && border == 0 {
+			if cs.Direction == css.DirectionRtl {
+				mod().PaddingLeft = css.Px(0)
+			} else {
+				mod().PaddingRight = css.Px(0)
+			}
+		}
+	}
+	if cs.Position == css.PositionRelative {
+		// a nudge of less than a row (a raised price fraction, an icon
+		// set on the text) would round to a whole row and overwrite the
+		// line above or below; raised inline boxes stay on their line
+		inline := cs.Display.IsInlineLevel()
+		if t := cs.Top; t.Unit == css.UnitPx && t.Value != 0 && (inline || math.Abs(t.Value) < textgrid.CellH) {
+			mod().Top = css.LengthAuto
+		}
+		if b := cs.Bottom; b.Unit == css.UnitPx && b.Value != 0 && (inline || math.Abs(b.Value) < textgrid.CellH) {
+			mod().Bottom = css.LengthAuto
+		}
 	}
 	// lengths in whole cells, so that boxes, borders and lines fall on
 	// the grid together
@@ -230,6 +376,34 @@ func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedSty
 		return c
 	}
 	return cs
+}
+
+// textIconPx is the largest width and height (CSS px) of an image that
+// text mode treats as an icon when images are not shown.
+const textIconPx = 24
+
+// holdsImage reports whether an <img> is among the first descendants of
+// n (an aspect-ratio box around a picture).
+func holdsImage(n *dom.Node) bool {
+	k, found := 0, false
+	n.Descendants(func(c *dom.Node) bool {
+		k++
+		found = c.IsHTMLElement("img")
+		return !found && k < 24
+	})
+	return found
+}
+
+// holdsText reports text among the first descendants of n (or more of
+// them than it looks at).
+func holdsText(n *dom.Node) bool {
+	k, found := 0, false
+	n.Descendants(func(c *dom.Node) bool {
+		k++
+		found = k >= 64 || c.Type == dom.TextNode && strings.TrimSpace(c.Data) != ""
+		return !found
+	})
+	return found
 }
 
 // textLengths are the lengths textStyle rounds to whole cells.
@@ -267,8 +441,8 @@ func (d *Doc) TextGrid() *textgrid.Grid {
 	if ds == nil || ds.doc == nil || ds.res == nil || !ds.textMode {
 		return &textgrid.Grid{Focus: -1}
 	}
-	tree := ds.layoutTree()
-	return textgrid.Render(tree, ds.doc, ds.res, textgrid.Options{Images: ds.p.cfg.TextImages})
+	tree := ds.textTallCheck(ds.layoutTree()) // textgrid_fixed.go
+	return textgrid.Render(tree, ds.doc, ds.res, textgrid.Options{Images: !ds.noImages})
 }
 
 // textNode returns the document state of n if n is an element of the
@@ -355,15 +529,32 @@ func (d *Doc) TextSetValue(n *dom.Node, v string) bool {
 	return true
 }
 
-// TextSubmit submits the form of text field n as Enter in the field
-// would (implicit submission).
+// TextSubmit presses Enter in text field n as the GUI's key handling
+// does: keydown and keypress for Enter on the field (search boxes of
+// script-driven sites act on them), then implicit submission unless the
+// page cancelled one of them, then keyup.
 func (d *Doc) TextSubmit(n *dom.Node) {
 	ds := d.textNode(n)
 	if ds == nil {
 		return
 	}
 	ds.notifyActivation()
-	ds.implicitSubmit(n)
+	if ds.doc.Focused() != n && n.IsFocusable() {
+		ds.focus(n, true)
+	}
+	live := func() bool { return ds.current() && n.IsConnected() && n.OwnerDocument == ds.doc }
+	k := platform.KeyEvent{Key: "Enter", Code: "Enter", Down: true}
+	ok := live() && ds.dispatch(n, keyEvent("keydown", k))
+	if ok && live() {
+		ok = ds.dispatch(n, keyEvent("keypress", k))
+	}
+	if ok && live() {
+		ds.implicitSubmit(n)
+	}
+	if live() {
+		k.Down = false
+		ds.dispatch(n, keyEvent("keyup", k))
+	}
 	ds.p.dirty = true
 }
 

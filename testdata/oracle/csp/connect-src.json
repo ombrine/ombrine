@@ -1,0 +1,25 @@
+{
+  "title": "CSP connect-src 'self': same-origin fetch works; cross-origin fetch (no-cors), XHR, EventSource, WebSocket and sendBeacon are blocked",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "[R.self,R.cross]"
+    },
+    {
+      "js": "R.xhr"
+    },
+    {
+      "js": "R.es"
+    },
+    {
+      "js": "R.ws"
+    },
+    {
+      "js": "R.beacon"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

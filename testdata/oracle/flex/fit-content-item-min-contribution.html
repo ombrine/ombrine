@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>width: fit-content items contribute their min-content size to a flex container's min-content width</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}p{margin:0}.o{display:flex;width:200px;margin-bottom:8px;background:#eee}.c{background:#9cf}</style>
+</head><body>
+<!-- a centered banner (Wikipedia's CentralNotice app banner, reduced): the
+     row must shrink to the container and the text wrap -->
+<div id=main style="display:flex;width:300px;flex-wrap:wrap;justify-content:center;align-items:center;background:#fe9;margin-bottom:8px">
+ <div id=row style="display:flex;align-items:center;flex-grow:1;flex-basis:100%">
+  <div id=logo style="flex-shrink:0;width:80px;height:80px;background:#c00"></div>
+  <div id=tc style="flex-grow:1;display:flex;flex-direction:column;justify-content:center;margin-left:10px;margin-right:40px">
+   <p id=p1 style="width:fit-content">Most people still do not know that this site has an app!</p>
+  </div>
+ </div>
+</div>
+<div class=o><div id=a1 class=c style="display:flex;flex-direction:column"><p id=q1 style="width:fit-content">aaa bbb ccc ddd eee fff ggg hhh iii</p></div></div>
+<div class=o><div id=a2 class=c style="display:flex"><p id=q2 style="width:fit-content">aaa bbb ccc ddd eee fff ggg hhh iii</p></div></div>
+<div class=o style="flex-direction:column;align-items:flex-start"><div id=a3 class=c style="display:flex;flex-direction:column"><p id=q3 style="width:fit-content">aaa bbb ccc ddd eee fff ggg hhh iii</p></div></div>
+<div class=o><div id=a4 class=c style="display:flex;flex-direction:column"><p id=q4 style="width:min-content">aaa bbb ccc</p></div></div>
+<div class=o><div id=a5 class=c style="display:flex;flex-direction:column"><p id=q5 style="width:max-content">aaa bbb ccc ddd eee fff ggg</p></div></div>
+</body></html>

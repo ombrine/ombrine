@@ -367,20 +367,46 @@ func TestHTTPApproval(t *testing.T) {
 	_, err = httpClient(url, "deny").ListTools(ctx) // within the cooldown: no second prompt
 	wantRPCError(t, err, CodeNotApproved)
 
-	// Concurrent requests of a new label share one prompt.
+	// Concurrent requests of a new label: one prompt; its approval goes
+	// to the asking request only (the label is self-reported, the
+	// others may be other clients): they are told to retry.
 	var wg sync.WaitGroup
+	var okN, busyN atomic.Int32
+	grants := make(chan string, 3)
 	for i := 0; i < 3; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := httpClient(url, "slow").ListTools(ctx); err != nil {
+			c := httpClient(url, "slow")
+			_, err := c.ListTools(ctx)
+			var re *RPCError
+			switch {
+			case err == nil:
+				okN.Add(1)
+			case errors.As(err, &re) && re.Code == CodeBusy:
+				busyN.Add(1)
+			default:
 				t.Errorf("slow: %v", err)
 			}
+			grants <- c.Grant()
 		}()
 	}
 	time.Sleep(100 * time.Millisecond)
 	close(gate)
 	wg.Wait()
+	close(grants)
+	if okN.Load() != 1 || busyN.Load() != 2 {
+		t.Errorf("concurrent first requests: %d approved, %d busy", okN.Load(), busyN.Load())
+	}
+	nGrants := 0
+	for g := range grants {
+		if g != "" {
+			nGrants++
+		}
+	}
+	if nGrants != 1 {
+		t.Errorf("%d clients hold a grant after one approval", nGrants)
+	}
 
 	mu.Lock()
 	if counts["a"] != 1 || counts["deny"] != 1 || counts["slow"] != 1 {
@@ -402,6 +428,12 @@ func TestHTTPApproval(t *testing.T) {
 	if len(h.Sessions()) != 0 {
 		t.Errorf("sessions after CloseAll: %d", len(h.Sessions()))
 	}
+	// the stopped grant is revoked: a clear error, no new prompt
+	_, err = a.ListTools(ctx)
+	if re := wantRPCError(t, err, CodeNotApproved); !strings.Contains(re.Message, "ended this agent session") {
+		t.Errorf("revoked grant message: %q", re.Message)
+	}
+	a.SetGrant("") // reconnecting as a new client asks the user again
 	if _, err := a.ListTools(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -415,6 +447,94 @@ func TestHTTPApproval(t *testing.T) {
 	h.Close(s.ID)
 	if !s.Closed() || len(h.Sessions()) != 0 {
 		t.Errorf("Close(id) did not end the grant")
+	}
+}
+
+// Grants are bound to the secret the server issues at approval, not to
+// the self-reported client name (beta test: a second client with the
+// same token and name got in without a prompt).
+func TestHTTPGrantBinding(t *testing.T) {
+	f := newFixture(t, Options{})
+	var mu sync.Mutex
+	prompts := 0
+	url, h := startHTTP(t, f.srv, HTTPOptions{Approve: func(ctx context.Context, ci ClientInfo) (*Session, error) {
+		mu.Lock()
+		prompts++
+		mu.Unlock()
+		return NewSession("http", ci.Client.Name), nil
+	}})
+	ctx := ctxT(t)
+	a := httpClient(url, "same")
+	if _, err := a.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a.Grant() == "" {
+		t.Fatal("no grant secret returned after approval")
+	}
+	if _, err := a.ListTools(ctx); err != nil { // the secret is reused: no prompt
+		t.Fatal(err)
+	}
+	b := httpClient(url, "same") // same token, same name, no secret
+	if _, err := b.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if prompts != 2 {
+		t.Errorf("prompts = %d, want 2 (one per client)", prompts)
+	}
+	mu.Unlock()
+	if a.Grant() == b.Grant() {
+		t.Fatal("two clients share a grant")
+	}
+	if n := len(h.Sessions()); n != 2 {
+		t.Fatalf("sessions = %d, want 2", n)
+	}
+	var sa *Session
+	for _, s := range h.Sessions() {
+		sa = s
+		break
+	}
+	h.Close(sa.ID)
+	// exactly one of the clients is now refused with the stop message
+	_, ea := a.ListTools(ctx)
+	_, eb := b.ListTools(ctx)
+	if (ea == nil) == (eb == nil) {
+		t.Fatalf("after Close: a err=%v b err=%v", ea, eb)
+	}
+	bad := ea
+	if bad == nil {
+		bad = eb
+	}
+	if re := wantRPCError(t, bad, CodeNotApproved); re.HTTPStatus != 403 || !strings.Contains(re.Message, "ended") {
+		t.Errorf("stopped grant: %d %q", re.HTTPStatus, re.Message)
+	}
+	// a forged or unknown grant gets no session
+	c := httpClient(url, "same")
+	c.SetGrant("g1.forged")
+	_, err := c.ListTools(ctx)
+	wantRPCError(t, err, CodeNotApproved)
+	mu.Lock()
+	if prompts != 2 {
+		t.Errorf("unknown/stopped grants prompted the user: %d", prompts)
+	}
+	mu.Unlock()
+}
+
+// Legacy sessions ended with Stop are refused with 403 and a clear
+// message (a 404 would make clients re-initialize and prompt again).
+func TestHTTPLegacyStopped(t *testing.T) {
+	f := newFixture(t, Options{})
+	url, h := startHTTP(t, f.srv, HTTPOptions{})
+	ctx := ctxT(t)
+	c := httpClient(url, "legacy")
+	c.SetLegacy("2025-11-25")
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.CloseAll()
+	_, err := c.ListTools(ctx)
+	if re := wantRPCError(t, err, CodeNotApproved); re.HTTPStatus != 403 || !strings.Contains(re.Message, "ended this agent session") {
+		t.Errorf("stopped legacy session: %d %q", re.HTTPStatus, re.Message)
 	}
 }
 
@@ -533,4 +653,93 @@ func TestHeaderValue(t *testing.T) {
 	if encodeHeaderValue("Hello, 世界") != "=?base64?SGVsbG8sIOS4lueVjA==?=" {
 		t.Error("spec example encoding differs")
 	}
+}
+
+// TestHTTPStopDuringApproval: Stop (CloseAll) while the prompt is open or
+// right after the answer voids the approval: no grant secret, no
+// session, the stop message (not a reconnect hint).
+func TestHTTPStopDuringApproval(t *testing.T) {
+	f := newFixture(t, Options{})
+	var h *HTTPHandler
+	var made []*Session
+	var mu sync.Mutex
+	url, hh := startHTTP(t, f.srv, HTTPOptions{Approve: func(ctx context.Context, ci ClientInfo) (*Session, error) {
+		s := NewSession("http", ci.Client.Name)
+		mu.Lock()
+		made = append(made, s)
+		mu.Unlock()
+		h.CloseAll() // the user pressed Stop while the prompt was open
+		return s, nil
+	}})
+	h = hh
+	ctx := ctxT(t)
+	for _, legacy := range []bool{false, true} {
+		c := httpClient(url, "racer")
+		if legacy {
+			c.SetLegacy("2025-06-18")
+		}
+		_, err := c.ListTools(ctx)
+		if re := wantRPCError(t, err, CodeNotApproved); re.HTTPStatus != 403 || !strings.Contains(re.Message, "ended this agent session") {
+			t.Errorf("legacy=%v: %d %q", legacy, re.HTTPStatus, re.Message)
+		}
+		if c.Grant() != "" || c.SessionID() != "" {
+			t.Errorf("legacy=%v: a stopped approval returned grant %q / session %q", legacy, c.Grant(), c.SessionID())
+		}
+	}
+	if n := len(h.Sessions()); n != 0 {
+		t.Errorf("sessions after a stopped approval: %d", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, s := range made {
+		if !s.Closed() {
+			t.Errorf("session %s of a stopped approval is open", s.ID)
+		}
+	}
+}
+
+// TestHTTPLegacyReinitialize: initialize naming a live session is
+// refused (no second session, no prompt).
+func TestHTTPLegacyReinitialize(t *testing.T) {
+	f := newFixture(t, Options{})
+	var prompts atomic.Int32
+	url, h := startHTTP(t, f.srv, HTTPOptions{Approve: func(ctx context.Context, ci ClientInfo) (*Session, error) {
+		prompts.Add(1)
+		return NewSession("http", ci.Client.Name), nil
+	}})
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"old","version":"1"}}}`
+	init := post(t, url, body, map[string]string{"Mcp-Protocol-Version": "", "Mcp-Method": ""})
+	init.check(t, "initialize", 200, 0)
+	sid := init.header.Get("Mcp-Session-Id")
+	again := post(t, url, body, map[string]string{"Mcp-Session-Id": sid, "Mcp-Protocol-Version": "", "Mcp-Method": ""})
+	again.check(t, "second initialize", 400, CodeInvalidRequest)
+	if n := len(h.Sessions()); n != 1 || prompts.Load() != 1 {
+		t.Errorf("%d sessions, %d prompts after re-initialize", n, prompts.Load())
+	}
+}
+
+// TestClientConcurrentLegacy: a legacy HTTP client used from several
+// goroutines while it is closed (run with -race).
+func TestClientConcurrentLegacy(t *testing.T) {
+	f := newFixture(t, Options{})
+	url, _ := startHTTP(t, f.srv, HTTPOptions{})
+	ctx := ctxT(t)
+	c := httpClient(url, "concurrent")
+	c.SetLegacy("2025-11-25")
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 5; j++ {
+				_, _ = c.ListTools(ctx)
+				_ = c.SessionID()
+				_ = c.NegotiatedVersion()
+			}
+		}()
+	}
+	time.Sleep(5 * time.Millisecond)
+	_ = c.Close()
+	wg.Wait()
+	_ = c.Close()
 }

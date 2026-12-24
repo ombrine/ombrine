@@ -9,7 +9,7 @@ var R = {}, pending = 0;
   var log = mediaLog(v, []);
   R[f] = {log: log};
   pending++;
-  function done() { R[f].state = snapshot(v); pending--; }
+  function done() { R[f].state = snapshot(v); R[f].log = metaSettled(log); pending--; }
   v.addEventListener('canplaythrough', done, {once: true});
   v.addEventListener('error', done, {once: true});
   v.preload = 'auto';

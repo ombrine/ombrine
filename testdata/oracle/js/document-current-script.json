@@ -1,0 +1,11 @@
+{
+  "title": "document.currentScript: parser, external, async, defer, script-inserted, document.write, nested, module, shadow tree, microtasks",
+  "source": "original (Next.js/Turbopack read document.currentScript in promise reactions of a chunk's top-level code)",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.slice().sort()"
+    }
+  ],
+  "allow_errors": true
+}

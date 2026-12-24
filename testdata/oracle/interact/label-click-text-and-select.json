@@ -15,6 +15,5 @@
     {
       "js": "document.activeElement.id"
     }
-  ],
-  "known_failure": "engine: clicking a <label> focuses its text control but does not dispatch the synthetic click on it"
+  ]
 }

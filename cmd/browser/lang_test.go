@@ -27,3 +27,15 @@ func TestPreferredLanguages(t *testing.T) {
 		}
 	}
 }
+
+// The UI language follows the platform's list when it has one (macOS,
+// Android), else the locale environment / Windows UI language.
+func TestOSUILanguages(t *testing.T) {
+	env := func() []string { return []string{"es-ES", "es", "en-US", "en"} }
+	if got := osUILanguages(func() []string { return []string{"fr-CA"} }, env); !reflect.DeepEqual(got, []string{"fr-CA"}) {
+		t.Errorf("platform list: %v", got)
+	}
+	if got := osUILanguages(func() []string { return nil }, env); got[0] != "es-ES" {
+		t.Errorf("env fallback: %v", got)
+	}
+}

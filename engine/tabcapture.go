@@ -230,7 +230,16 @@ func newTabCaptureSource(p *Page, c mstream.Constraints) *tabCaptureSource {
 	s := &tabCaptureSource{p: p, stop: make(chan struct{})}
 	s.kind = mstream.Video
 	s.label = "web-contents-media-stream://" + newToken()
-	s.set = mstream.Settings{FrameRate: fps, DisplaySurface: "browser", ResizeMode: "none"}
+	s.set = mstream.Settings{DeviceID: s.label, FrameRate: fps, DisplaySurface: "browser", ResizeMode: "none"}
+	// the size is known before the first frame (getSettings right after
+	// getDisplayMedia resolves): the last frame's, else the viewport's
+	w, h := p.devW, p.devH
+	if fr := p.frame; fr != nil {
+		w, h = fr.Bounds().Dx(), fr.Bounds().Dy()
+	}
+	if w > 0 && h > 0 && w <= tabCaptureMaxDim && h <= tabCaptureMaxDim {
+		s.set.Width, s.set.Height, s.set.AspectRatio = w, h, float64(w)/float64(h)
+	}
 	go s.run(time.Duration(float64(time.Second) / fps))
 	return s
 }

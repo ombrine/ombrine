@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<title>WebCodecs isConfigSupported answers and config cloning</title>
+<body>
+<script>
+var R = {};
+function sup(cls, cfg) {
+  return cls.isConfigSupported(cfg).then(function (s) { return s.supported; }, function (e) { return e.name; });
+}
+var vdec = ['vp8', 'vp09.00.10.08', 'vp09.00.51.08', 'vp09.01.20.08.02', 'vp09.02.10.10', 'vp09.00.10.08.01.01.01.01.00',
+  'av01.0.04M.08', 'av01.0.08M.10', 'av01.0.04M.08.0.110.01.01.01.0',
+  'vp9', 'Vp09.00.10.08', 'vp08.00.10.08', 'vP8', 'vp09.99.99.08', 'vp09.00.10',
+  'av01.9.99M.08', 'av01.0.04X.08', 'avc1.FF000b', 'avc1.4D401D', 'hvc1.C99.6FFFFFF.L93',
+  '  vp09.00.10.08  ', 'video/webm; codecs="vp8"', 'bogus', 'opus', ''];
+var adec = [['opus', 48000, 2], ['opus', 48000, 1], ['opus', 48000, 6], ['vorbis', 48000, 2], ['flac', 48000, 2],
+  ['mp3', 44100, 2], ['mp4a.40.2', 44100, 2], ['mp4a.69', 44100, 2], ['ulaw', 8000, 1], ['alaw', 8000, 1],
+  ['pcm-s16', 48000, 2], ['pcm-f32', 48000, 2], ['pcm-u8', 8000, 1], ['opus.123', 48000, 2], ['mp4a.FF.9', 48000, 2],
+  ['vp8', 48000, 2], ['opus', 0, 2], ['opus', 48000, 0], ['opus', 1000, 2]];
+var venc = [
+  {codec: 'vp8', width: 640, height: 480},
+  {codec: 'vp8', width: 640, height: 480, scalabilityMode: 'L1T2'},
+  {codec: 'vp8', width: 640, height: 480, scalabilityMode: 'L1T3'},
+  {codec: 'vp8', width: 640, height: 480, scalabilityMode: 'ABC'},
+  {codec: 'vp8', width: 1000000, height: 480},
+  {codec: 'vp8', width: 0, height: 480},
+  {codec: 'vp8', width: 640, height: 480, bitrate: 0},
+  {codec: 'vp8', width: 640, height: 480, displayWidth: 0},
+  {codec: 'vP8', width: 640, height: 480},
+  {codec: '', width: 640, height: 480},
+  {codec: 'bogus', width: 640, height: 480}];
+var aenc = [
+  {codec: 'opus', sampleRate: 48000, numberOfChannels: 2},
+  {codec: 'opus', sampleRate: 44100, numberOfChannels: 1},
+  {codec: 'opus', sampleRate: 48000, numberOfChannels: 2, opus: {frameDuration: 7500}},
+  {codec: 'opus', sampleRate: 48000, numberOfChannels: 2, opus: {frameDuration: 2501}},
+  {codec: 'opus', sampleRate: 48000, numberOfChannels: 2, opus: {complexity: 11}},
+  {codec: 'opus', sampleRate: 8000, numberOfChannels: 2, bitrate: 6e9},
+  {codec: 'opus', sampleRate: 48000, numberOfChannels: 9},
+  {codec: 'opus.123', sampleRate: 48000, numberOfChannels: 2},
+  {codec: 'opus', sampleRate: 0, numberOfChannels: 2}];
+Promise.all([
+  Promise.all(vdec.map(function (c) { return sup(VideoDecoder, {codec: c}); })),
+  Promise.all(vdec.slice(0, 3).map(function (c) { return sup(VideoDecoder, {codec: c, codedWidth: 640, codedHeight: 480}); })),
+  Promise.all([sup(VideoDecoder, {codec: 'vp8', codedWidth: 640}), sup(VideoDecoder, {codec: 'vp8', codedWidth: 0, codedHeight: 4}),
+    sup(VideoDecoder, {codec: 'vp8', displayAspectWidth: 4}), sup(VideoDecoder, {})]),
+  Promise.all(adec.map(function (a) { return sup(AudioDecoder, {codec: a[0], sampleRate: a[1], numberOfChannels: a[2]}); })),
+  Promise.all(venc.map(function (c) { return sup(VideoEncoder, c); })),
+  Promise.all(aenc.map(function (c) { return sup(AudioEncoder, c); })),
+  VideoDecoder.isConfigSupported({codec: 'vp8', codedWidth: 8, codedHeight: 6, displayAspectWidth: 4, displayAspectHeight: 3,
+    colorSpace: {matrix: 'bt709'}, hardwareAcceleration: 'prefer-software', optimizeForLatency: true, future: 1, description: new Uint8Array([1, 2])}),
+  VideoEncoder.isConfigSupported({codec: 'vp8', width: 64, height: 48, bitrate: 1e6, framerate: 30, scalabilityMode: 'L1T2', latencyMode: 'realtime', future: 1}),
+  AudioEncoder.isConfigSupported({codec: 'opus', sampleRate: 48000, numberOfChannels: 2, opus: {frameDuration: 60000, useinbandfec: true, bogus: 1}})
+]).then(function (r) {
+  R.vdec = r[0]; R.vdecSized = r[1]; R.vdecInvalid = r[2]; R.adec = r[3]; R.venc = r[4]; R.aenc = r[5];
+  var d = r[6].config;
+  R.vdecClone = [r[6].supported, Object.keys(d).sort().join(), d.codec, d.codedWidth, d.displayAspectWidth, d.hardwareAcceleration,
+    d.optimizeForLatency, d.description instanceof ArrayBuffer, d.description && d.description.byteLength, d.colorSpace && d.colorSpace.matrix];
+  var e = r[7].config;
+  R.vencClone = [r[7].supported, 'future' in e, e.codec, e.width, e.bitrate, e.framerate, e.scalabilityMode, e.latencyMode, e.bitrateMode, e.alpha];
+  var o = r[8].config.opus;
+  R.aencClone = [r[8].supported, o.format, o.frameDuration, o.useinbandfec, o.usedtx, o.packetlossperc, 'bogus' in o, typeof o.complexity];
+  window.done = true;
+});
+</script>

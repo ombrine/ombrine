@@ -20,6 +20,5 @@
     {
       "js": "[L, document.getElementById('d').open]"
     }
-  ],
-  "known_failure": "engine: Escape on a modal dialog fires no cancel event and does not close it"
+  ]
 }

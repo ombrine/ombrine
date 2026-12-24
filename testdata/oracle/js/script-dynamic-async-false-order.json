@@ -1,0 +1,11 @@
+{
+  "title": "Script-inserted scripts with async=false run in insertion order",
+  "source": "dogfood reduction (Google Translate loader)",
+  "wait": "window.__log && window.__log.length>=2",
+  "probes": [
+    {
+      "js": "window.__log.join(\",\")"
+    }
+  ],
+  "allow_errors": true
+}

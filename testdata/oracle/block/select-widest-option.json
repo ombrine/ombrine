@@ -1,0 +1,14 @@
+{
+  "title": "a closed drop-down <select> sizes to its widest option label plus Blink's internal padding (4 px start, 16 px arrow area), whichever option is selected, so the widest label is not clipped",
+  "source": "Android M2 dogfood: a closed select clipped \"Option17\"",
+  "tolerance": 2,
+  "wait": "document.fonts.status == 'loaded'",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c"},
+    {"layout": "#p"},
+    {"layout": "#e"},
+    {"paint": "#ff00ff", "note": "the selected labels are painted whole (WF Box glyphs are solid boxes); tolerance 2 for the vertical centring of the text (Chromium differs by 1-2 px between hosts)"}
+  ]
+}

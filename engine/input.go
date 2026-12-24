@@ -37,6 +37,8 @@ type inputState struct {
 	lastClickX float64
 	lastClickY float64
 	mods       platform.Mods
+	lb         listBoxState // <select multiple> list boxes (listbox.go)
+	ta         selTypeahead // <select> type-ahead prefix (selectkeys.go)
 
 	// text editing of the focused input/textarea
 	editNode     *dom.Node
@@ -162,6 +164,8 @@ func (p *Page) handleInput(ev platform.Event) {
 		kd := p.keyTarget()
 		kd.in.mods = e.Mods
 		kd.handleKey(e)
+	case platform.TouchEvent:
+		p.handleTouch(e) // touch.go
 	case platform.FocusEvent:
 		for _, d := range p.allDocs() {
 			d.in.winFocused = e.Focused
@@ -173,6 +177,10 @@ func (p *Page) handleInput(ev platform.Event) {
 
 func (p *Page) resize(w, h int) {
 	if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
+		return
+	}
+	if p.vv.on {
+		p.vvResize(w, h) // viewport.go
 		return
 	}
 	if w == p.devW && h == p.devH {
@@ -193,6 +201,9 @@ func (ds *docState) hit(vx, vy float64) (*dom.Node, geom.Point) {
 	var local geom.Point
 	if t != nil {
 		n, local = ds.hitNode(t, vx, vy)
+		if n != nil && n.IsHTMLElement("select") {
+			n = listBoxHit(t, n, local) // the option row of a list box (listbox.go)
+		}
 	}
 	for n != nil && n.Type != dom.ElementNode {
 		n = n.Parent
@@ -215,6 +226,7 @@ func (ds *docState) mouseDetail(button int, local geom.Point) *MouseDetail {
 		Button: button, Buttons: in.buttons, PointerType: "mouse", PointerID: 1, IsPrimary: true,
 	}
 	d.Ctrl, d.Shift, d.Alt, d.Meta = modsDetail(in.mods)
+	ds.p.touchCompatDetail(d) // a tap's compatibility events (touch.go)
 	return d
 }
 
@@ -225,7 +237,7 @@ func setRelated(ev *dom.Event, n *dom.Node) {
 }
 
 func (ds *docState) fireMouse(target *dom.Node, typ string, bubbles, cancelable bool, d *MouseDetail, related *dom.Node) bool {
-	if target == nil {
+	if target == nil || ds.p.touchCompatSkip(typ) { // touch.go
 		return true
 	}
 	iface := "MouseEvent"
@@ -383,8 +395,17 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 			in.pressDragged = true
 		}
 		ds.updateHover(target, d)
+		ds.mediaPointerMove(target, d) // media controls: idle hide, seek bar drag (media_ui.go)
 		ds.fireMouse(target, "pointermove", true, true, d, nil)
 		ds.fireMouse(target, "mousemove", true, true, d, nil)
+		ds.rangeMouseMove(e.Buttons&1 != 0) // rangeinput.go
+		if in.lb.drag != nil && ds.current() {
+			if e.Buttons&1 != 0 {
+				ds.listBoxDragMove() // listbox.go
+			} else {
+				ds.listBoxMouseUp() // the button was released elsewhere
+			}
+		}
 		if in.selecting && in.editNode != nil && e.Buttons&1 != 0 {
 			if idx, ok := ds.caretFromPoint(in.editNode); ok {
 				in.caret = idx
@@ -415,9 +436,15 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 		if !ds.current() {
 			return
 		}
-		if ok && ok2 && e.Button == platform.ButtonLeft {
+		if ok && ok2 && e.Button == platform.ButtonLeft && ds.mediaPress(target, d) {
+			// a seek bar or volume drag starts (media_ui.go): no selection
+		} else if ok && ok2 && e.Button == platform.ButtonLeft && ds.rangePress(target) {
+			// a range input's thumb follows the pointer (rangeinput.go)
+		} else if ok && ok2 && e.Button == platform.ButtonLeft {
 			ds.mouseDownDefault(target)
-			if ds.current() && !ds.dndCandidate(target) {
+			if ds.current() && ds.listBoxMouseDown(target) { // listbox.go
+				// a list box selects options: no text selection, no drag
+			} else if ds.current() && !ds.dndCandidate(target) {
 				ds.selectionMouseDown(target)
 				if in.dragCand != nil {
 					in.selDragging = false // a draggable element drags, it does not select
@@ -428,6 +455,10 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 			ds.doc.SetActive(target)
 		}
 	case platform.MouseUp:
+		ds.mediaRelease(e.Button == platform.ButtonLeft) // media_ui.go
+		if e.Button == platform.ButtonLeft {
+			ds.rangeRelease() // rangeinput.go
+		}
 		if in.dnd != nil {
 			ds.dndFinish(d, true)
 			return
@@ -446,6 +477,12 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 		ds.fireMouse(target, "mouseup", true, true, d, nil)
 		if !ds.current() {
 			return
+		}
+		if e.Button == platform.ButtonLeft && in.lb.drag != nil {
+			ds.listBoxMouseUp() // input and change before click (listbox.go)
+			if !ds.current() {
+				return
+			}
 		}
 		if in.buttons == 0 && (in.pendingCapture != nil || in.captureTarget != nil) {
 			// implicit release after pointerup
@@ -518,6 +555,8 @@ func (ds *docState) click(target *dom.Node, d *MouseDetail) {
 		}
 		if sel := selectAncestor(target); sel != nil && !sel.IsDisabled() {
 			ds.openSelectPopup(sel)
+		} else {
+			ds.touchPickerSheet(target) // touchforms.go: date, time and color pickers on touch screens
 		}
 	}
 }
@@ -585,7 +624,7 @@ func linkAncestor(n *dom.Node) *dom.Node {
 func selectAncestor(n *dom.Node) *dom.Node {
 	for ; n != nil; n = n.Parent {
 		if n.IsHTMLElement("select") {
-			if n.IsMultipleSelect() {
+			if isListBox(n) { // listbox.go
 				return nil
 			}
 			return n
@@ -702,6 +741,7 @@ func (ds *docState) focus(n *dom.Node, keyboard bool) {
 		return
 	}
 	if old != nil {
+		ds.p.confirmComposition(ds, old) // compositionend before blur (ime.go)
 		if isTextControl(old) && old.Value() != ds.in.focusValue {
 			ch := dom.NewEvent("change", true, false)
 			ds.dispatch(old, ch)
@@ -946,6 +986,12 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 	if ds.mediaKey(f, k.Key, k.Mods.Ctrl(), k.Mods.Alt(), k.Mods.Meta()) { // media.go
 		return
 	}
+	if ds.listBoxKey(f, k) { // listbox.go
+		return
+	}
+	if ds.selectNavKey(f, k) { // selectkeys.go: Home/End/PageUp/PageDown, type-ahead
+		return
+	}
 	switch k.Key {
 	case "Tab":
 		if !k.Mods.Ctrl() && !k.Mods.Alt() {
@@ -967,7 +1013,7 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 		if f != nil && isButtonLike(f) {
 			return // click on keyup
 		}
-		if f != nil && f.IsHTMLElement("select") {
+		if f != nil && f.IsHTMLElement("select") && !isListBox(f) {
 			ds.openSelectPopup(f)
 			return
 		}
@@ -981,6 +1027,7 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 			return
 		}
 	case "Escape":
+		ds.dialogEscape()
 		return
 	case "c", "C", "Insert":
 		if ds.p.accel(k.Mods) && (k.Key != "Insert" || !ds.p.macKeys()) && (f == nil || !isTextControl(f)) {

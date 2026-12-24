@@ -1,0 +1,11 @@
+{
+  "title": "SRI on fetch(): matching and mismatching integrity, opaque responses",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "[R.good,R.bad,R.strong,R.invalid,R.opaque,R.opaqueEmpty]"
+    }
+  ]
+}

@@ -37,8 +37,9 @@ func jsServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// guiProfile is an in-memory profile with the GUI's default (scripts
-// blocked unless allowed).
+// guiProfile is an in-memory profile whose unset default blocks scripts
+// (the GUI's default until 2026-12-23; the GUI now allows them), for the
+// tests of the blocked tier.
 func guiProfile() *profile.Profile {
 	p := profile.OpenInMemory()
 	p.Prefs().SetJavaScriptDefault(false)
@@ -125,7 +126,7 @@ func TestJSButtonStates(t *testing.T) {
 	saveShot(t, win, "js-light-blocked-tooltip.png")
 
 	// temporary allow: reload, scripts run, the pin can save
-	clickJS(t, b, win, "js")
+	pickJSTier(t, b, win, "js-allow") // jstier_test.go: the tier popup
 	waitUntil(t, "scripts ran", func() bool { return strings.HasPrefix(win.Title(), "JS-RAN") })
 	v = jsState(t, b)
 	if !v.on || !v.temp || v.remembered || !v.pinEnabled() || v.scripts != 0 {
@@ -195,7 +196,7 @@ func TestJSButtonStates(t *testing.T) {
 		win.Inject(platform.MouseEvent{X: 5, Y: 300, Kind: platform.MouseMove})
 		time.Sleep(250 * time.Millisecond)
 		saveShot(t, win, "js-dark-blocked.png")
-		clickJS(t, b, win, "js")
+		pickJSTier(t, b, win, "js-allow") // jstier_test.go: the tier popup
 		waitUntil(t, "dark temp", func() bool { return strings.HasPrefix(win.Title(), "JS-RAN") })
 		win.Inject(platform.MouseEvent{X: 5, Y: 300, Kind: platform.MouseMove})
 		time.Sleep(250 * time.Millisecond)
@@ -232,7 +233,7 @@ func TestJSButtonPrivateWindow(t *testing.T) {
 	if v.on || v.canSave || v.pinEnabled() {
 		t.Fatalf("private initial %+v", v)
 	}
-	clickJS(t, b, win, "js")
+	pickJSTier(t, b, win, "js-allow") // jstier_test.go: the tier popup
 	waitUntil(t, "scripts ran", func() bool { return strings.HasPrefix(win.Title(), "JS-RAN") })
 	clickJS(t, b, win, "jspin") // disabled: nothing happens
 	time.Sleep(150 * time.Millisecond)

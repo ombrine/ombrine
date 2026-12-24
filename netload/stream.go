@@ -55,6 +55,10 @@ type Stream struct {
 	ft        *fetchTimer
 	strictEOF bool
 
+	// tap is the Observer's view of the body (observer.go): chunks,
+	// then the end once
+	tap func(chunk []byte, err error)
+
 	// cache store at the end (nil: not cached)
 	store func(body []byte)
 	acc   []byte
@@ -161,6 +165,9 @@ func (s *Stream) read(p []byte) (int, error) {
 
 // readPrefix reads at least n decoded bytes, or up to the end.
 func (s *Stream) readPrefix(n int) ([]byte, error) {
+	if n <= 0 {
+		return nil, nil // a live body (live.go): nothing is awaited
+	}
 	// at least n bytes, and whatever else is already there (up to
 	// streamPrefixMax): a small document that arrived in one piece is
 	// handed over whole
@@ -206,6 +213,9 @@ func (s *Stream) Next() ([]byte, error) {
 	k, err := s.read(s.buf)
 	if k > 0 {
 		s.account(s.buf[:k])
+		if s.tap != nil {
+			s.tap(s.buf[:k], nil)
+		}
 	}
 	if err != nil {
 		truncated := errors.Is(err, io.ErrUnexpectedEOF)
@@ -252,6 +262,10 @@ func (s *Stream) Close() {
 	if s.err == nil {
 		s.err = io.ErrClosedPipe
 	}
+	if tap := s.tap; tap != nil {
+		s.tap = nil
+		tap(nil, s.err) // observer.go
+	}
 	if s.body != nil {
 		s.body.Close()
 		s.body = nil
@@ -296,12 +310,16 @@ func streamPrefixLen(contentType string) int {
 // reads the prefix and, if the body continues, hands the body (and the
 // fetch's cancel function, taken by Fetch) to a Stream. It returns nil,
 // nil if the response is not streamed (the caller reads it whole).
-func (l *Loader) streamHop(hresp *http.Response, codings []string, limit int64, store func([]byte), maxStore int64) (body []byte, s *Stream, err error) {
+func (l *Loader) streamHop(hresp *http.Response, codings []string, limit int64, store func([]byte), maxStore int64, live bool) (body []byte, s *Stream, err error) {
 	s = newStream(hresp.Body, codings, limit)
 	if store != nil {
 		s.store, s.accOK, s.max = store, true, maxStore
 	}
-	pre, err := s.readPrefix(streamPrefixLen(hresp.Header.Get("Content-Type")))
+	prefix := streamPrefixLen(hresp.Header.Get("Content-Type"))
+	if live {
+		prefix = 0 // returns at the headers (live.go)
+	}
+	pre, err := s.readPrefix(prefix)
 	switch {
 	case err == nil:
 		return pre, s, nil

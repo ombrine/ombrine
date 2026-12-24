@@ -1,0 +1,16 @@
+{
+  "title": "text-emphasis marks at half the font size centred on each character: filled/open dot, circle, double-circle and triangle shapes, over and under, string marks (first grapheme only), no marks on spaces and punctuation, text-emphasis-color, currentcolor and inheritance",
+  "tolerance": 1,
+  "probes": [
+    {"paint": "#c00000", "note": "filled dot over a, b, c (not the comma, space and period)"},
+    {"paint": "#0000c0", "note": "filled circle under a and b"},
+    {"paint": "#00a000", "note": "open circle"},
+    {"paint": "#c000c0", "note": "-webkit-text-emphasis alias, double circle"},
+    {"paint": "#c06000", "note": "triangle under (left only matters in vertical writing modes)"},
+    {"paint": "#008080", "note": "string mark over each character"},
+    {"paint": "#0060c0", "note": "currentcolor is color (not -webkit-text-fill-color); filled alone is a dot"},
+    {"paint": "#ff0000", "note": "inherited marks keep their own color where an inner span sets text-emphasis-color"},
+    {"paint": "#00c0c0"},
+    {"pixels": true, "clip": [0, 0, 600, 480]}
+  ]
+}

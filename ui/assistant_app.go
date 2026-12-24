@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"browser/assistant"
+	"browser/internal/i18n"
 	"browser/platform/keyring"
 	"browser/profile"
 )
@@ -31,6 +32,8 @@ type assistApp struct {
 	keys   *assistant.KeyStore // nil until loaded
 	keysCh chan struct{}       // closed when keys is set
 	opened bool
+	chats  *assistant.ChatStore // saved chats (assistant_extras.go)
+	chatN  int                  // cached count (-1: unknown)
 }
 
 var assistReg struct {
@@ -58,6 +61,17 @@ func assistAppFor(a *app, prof *profile.Profile) *assistApp {
 	x := &assistApp{a: a, prof: prof, keysCh: make(chan struct{})}
 	assistReg.byProf[prof] = x
 	return x
+}
+
+// releaseAssistApp drops the assistant state of prof when the run of a
+// ends (or its private windows' profile goes away): the entry holds the
+// run, its windows and their pages.
+func releaseAssistApp(a *app, prof *profile.Profile) {
+	assistReg.mu.Lock()
+	if x := assistReg.byProf[prof]; x != nil && x.a == a {
+		delete(assistReg.byProf, prof)
+	}
+	assistReg.mu.Unlock()
 }
 
 // lookupAssistApp returns the assistant state of a regular profile
@@ -182,8 +196,9 @@ func (x *assistApp) refreshModels(ctx context.Context, id string) (int, error) {
 	s := x.settings()
 	pc, ok := s.Provider(id)
 	if !ok {
-		return 0, errors.New("unknown provider")
+		return 0, errors.New(i18n.T("assistant_app.unknown_provider", "unknown provider"))
 	}
+	pc = x.withHeaders(pc)
 	lister, err := assistant.ModelLister(pc, x.key(id))
 	if err != nil {
 		return 0, err
@@ -197,8 +212,9 @@ func (x *assistApp) refreshModels(ctx context.Context, id string) (int, error) {
 		ids = append(ids, m.ID)
 	}
 	if len(ids) == 0 {
-		return 0, errors.New("the provider returned no models")
+		return 0, errors.New(i18n.T("assistant_app.no_models", "the provider returned no chat models"))
 	}
+	ids = pc.OrderModels(ids)
 	// re-read: the settings may have changed meanwhile
 	s = x.settings()
 	for i := range s.Providers {
@@ -267,4 +283,13 @@ func providerHost(s assistant.Settings, id string) string {
 		b = b[:i]
 	}
 	return b
+}
+
+// withHeaders fills in a custom provider's secret header values (stored
+// like its key).
+func (x *assistApp) withHeaders(pc assistant.ProviderConfig) assistant.ProviderConfig {
+	if len(pc.SecretHeaders) > 0 {
+		pc.HeaderValues = assistant.ParseHeaderValues(x.key(assistant.HeaderKeyID(pc.ID)))
+	}
+	return pc
 }

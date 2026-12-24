@@ -20,11 +20,13 @@ import (
 // over the page and sends the pointer here instead of to the page, so no
 // DOM event is dispatched and nothing in the document changes while
 // picking (the page cannot observe or spoof it). The engine only
-// hit-tests the top-level document, proposes cosmetic filters for the
-// picked element (most specific first), previews one (a user-origin
-// hiding sheet, like the filter once created), and zaps: hides the
-// element until the page is left (cbHiddenZapped, no DOM change).
-// Callbacks run on the page's event loop goroutine.
+// hit-tests the page (descending into frames, same-origin or not: each
+// is a document of this page), proposes cosmetic filters for the picked
+// element scoped to its document's host (most specific first), previews
+// one (a user-origin hiding sheet, like the filter once created), and
+// zaps: hides the element until the page is left (cbHiddenZapped, no DOM
+// change; PickerUnzap takes the latest zap back). Callbacks run on the
+// page's event loop goroutine.
 
 // PickInfo describes the element under the picker.
 type PickInfo struct {
@@ -41,6 +43,77 @@ type PickInfo struct {
 	// maxPickRects, and their number.
 	Matches []image.Rectangle
 	Count   int
+	// Modal: the picked element is (inside) a fixed box covering more
+	// than half of the viewport, such as a consent wall, which usually
+	// comes with a scroll lock on html/body. Unlock are the filters that
+	// undo it on the page's site (`host##html:style(overflow: auto
+	// !important)`, same for body); zapping a modal undoes it at once,
+	// PickerUnlockScroll on request.
+	Modal  bool
+	Unlock []string
+}
+
+// scrollUnlockCSS undoes html/body scroll locks (user origin, so it
+// beats the page's !important).
+const scrollUnlockCSS = "html,body{overflow:auto!important}"
+
+// pickModal reports whether n is (inside) a position: fixed box and
+// covers more than half of the top-level viewport.
+func (ds *docState) pickModal(n *dom.Node) bool {
+	t := ds.layoutTree()
+	if t == nil || ds.res == nil {
+		return false
+	}
+	bb, ok := t.BorderBox(n)
+	if !ok {
+		return false
+	}
+	r := agentToViewport(ds, bb)
+	top := ds
+	for top.parent != nil {
+		top = top.parent
+	}
+	vp := top.viewport()
+	r = r.Intersect(geom.RectXYWH(0, 0, vp.W, vp.H))
+	if vp.W <= 0 || vp.H <= 0 || r.Empty() || r.W()*r.H() < 0.5*vp.W*vp.H {
+		return false
+	}
+	for d, e, i := ds, n, 0; e != nil && i < 32; i++ {
+		if e.Type == dom.ElementNode {
+			if cs := d.res.Style(e); cs != nil && cs.GetPropertyValue("position") == "fixed" {
+				return true
+			}
+		}
+		if e.Parent == nil || e.Parent.Type != dom.ElementNode {
+			// a frame's document: continue with the frame element
+			if d.parent == nil || d.frameEl == nil || d.parent.res == nil {
+				break
+			}
+			d, e = d.parent, d.frameEl
+			continue
+		}
+		e = e.Parent
+	}
+	return false
+}
+
+// pickUnlock undoes the scroll lock of the top-level document.
+func (p *Page) pickUnlock() {
+	ds := p.cur
+	if ds == nil || ds.cb.scrollUnlocked || len(ds.cb.pickSheets) >= 256 {
+		return
+	}
+	ds.cb.scrollUnlocked = true
+	ds.cb.pickSheets = append(ds.cb.pickSheets, css.ParseStylesheet(scrollUnlockCSS, "", css.OriginUser))
+	ds.applyUserSheets()
+	ds.cbRestyle()
+	p.dirty = true
+}
+
+// PickerUnlockScroll undoes html/body scroll locks on the page now (with
+// PickInfo.Unlock saved as filters, for later visits too).
+func (p *Page) PickerUnlockScroll() {
+	p.post("contentblock", p.pickUnlock)
 }
 
 // pickState is the picker's state on the page (pageCB.pick).
@@ -48,7 +121,20 @@ type pickState struct {
 	ds    *docState
 	node  *dom.Node   // the picked element
 	chain []*dom.Node // node and the elements PickerParent went up from (chain[0]: deepest)
+	// zaps are the elements zapped since the picker started, latest
+	// last (PickerUnzap)
+	zaps []pickZap
+	// preview is the document showing the preview sheet
+	preview *docState
 }
+
+type pickZap struct {
+	ds *docState
+	n  *dom.Node
+}
+
+// maxPickZaps bounds the zaps PickerUnzap can take back.
+const maxPickZaps = 256
 
 const (
 	maxPickRects   = 200
@@ -69,9 +155,10 @@ func (p *Page) PickerHover(x, y int, fn func(PickInfo)) {
 func (p *Page) PickerSelect(x, y int, fn func(PickInfo)) {
 	p.pickPost(fn, func() {
 		ds, n := p.pickAt(x, y)
-		p.cb.pick = pickState{}
+		old := p.cb.pick
+		p.cb.pick = pickState{zaps: old.zaps, preview: old.preview}
 		if n != nil {
-			p.cb.pick = pickState{ds: ds, node: n, chain: []*dom.Node{n}}
+			p.cb.pick.ds, p.cb.pick.node, p.cb.pick.chain = ds, n, []*dom.Node{n}
 		}
 		fn(p.pickInfo(ds, n, true))
 	})
@@ -82,7 +169,7 @@ func (p *Page) PickerSelect(x, y int, fn func(PickInfo)) {
 func (p *Page) PickerParent(delta int, fn func(PickInfo)) {
 	p.pickPost(fn, func() {
 		st := &p.cb.pick
-		if st.node == nil || st.ds != p.cur || !st.node.IsConnected() {
+		if st.node == nil || st.ds == nil || !st.ds.current() || !st.node.IsConnected() {
 			fn(PickInfo{})
 			return
 		}
@@ -106,11 +193,17 @@ func (p *Page) PickerParent(delta int, fn func(PickInfo)) {
 func (p *Page) PickerPreview(filter string, hide bool, fn func(PickInfo)) {
 	p.pickPost(fn, func() {
 		ds := p.cur
+		if st := &p.cb.pick; st.ds != nil && st.ds.current() {
+			ds = st.ds // the picked element's document (a frame's)
+		}
 		if ds == nil || ds.doc == nil {
 			if fn != nil {
 				fn(PickInfo{})
 			}
 			return
+		}
+		if prev := p.cb.pick.preview; prev != nil && prev != ds {
+			prev.pickSetPreview(nil)
 		}
 		var info PickInfo
 		sheet := (*css.Stylesheet)(nil)
@@ -123,11 +216,10 @@ func (p *Page) PickerPreview(filter string, hide bool, fn func(PickInfo)) {
 				sheet = css.ParseStylesheet(sel+"{display:none!important}", "", css.OriginUser)
 			}
 		}
-		if sheet != ds.cb.previewSheet {
-			ds.cb.previewSheet = sheet
-			ds.applyUserSheets()
-			ds.cbRestyle()
-			p.dirty = true
+		ds.pickSetPreview(sheet)
+		p.cb.pick.preview = nil
+		if sheet != nil {
+			p.cb.pick.preview = ds
 		}
 		if fn != nil {
 			fn(info)
@@ -135,18 +227,44 @@ func (p *Page) PickerPreview(filter string, hide bool, fn func(PickInfo)) {
 	})
 }
 
+// pickSetPreview installs (or with nil removes) the picker's preview
+// sheet in ds.
+func (ds *docState) pickSetPreview(sheet *css.Stylesheet) {
+	if ds == nil || ds.unloaded || sheet == ds.cb.previewSheet {
+		return
+	}
+	ds.cb.previewSheet = sheet
+	ds.applyUserSheets()
+	ds.cbRestyle()
+	ds.p.dirty = true
+}
+
+// pickEndPreview removes the preview wherever it is.
+func (p *Page) pickEndPreview() {
+	if prev := p.cb.pick.preview; prev != nil {
+		prev.pickSetPreview(nil)
+	}
+	if ds := p.cur; ds != nil {
+		ds.pickSetPreview(nil)
+	}
+	p.cb.pick.preview = nil
+}
+
 // PickerCommit keeps filter applied to the current page (the UI adds it
 // to the user's filters: "Create") and ends the preview.
 func (p *Page) PickerCommit(filter string) {
 	p.post("contentblock", func() {
 		ds := p.cur
+		if st := &p.cb.pick; st.ds != nil && st.ds.current() {
+			ds = st.ds
+		}
 		if ds == nil {
 			return
 		}
+		p.pickEndPreview()
 		if _, sel, ok := contentblock.CosmeticSelector(filter); ok && len(ds.cb.pickSheets) < 256 {
 			ds.cb.pickSheets = append(ds.cb.pickSheets, css.ParseStylesheet(sel+"{display:none!important}", "", css.OriginUser))
 		}
-		ds.cb.previewSheet = nil
 		p.cb.pick = pickState{}
 		ds.applyUserSheets()
 		ds.cbRestyle()
@@ -160,36 +278,61 @@ func (p *Page) PickerZap(x, y int, fn func(bool)) {
 	p.post("contentblock", func() {
 		st := &p.cb.pick
 		ds, n := st.ds, st.node
-		if n == nil || ds != p.cur || !n.IsConnected() {
+		if n == nil || ds == nil || !ds.current() || !n.IsConnected() {
 			ds, n = p.pickAt(x, y)
 		}
 		ok := false
 		if ds != nil && n != nil {
+			modal := ds.pickModal(n)
 			ds.cbHide(n, cbHiddenZapped, true)
 			ok = ds.cb.hidden[n]&cbHiddenZapped != 0
+			if ok && modal {
+				p.pickUnlock() // a consent wall's scroll lock goes with it
+			}
 		}
-		if ds != nil && ds.cb.previewSheet != nil {
-			ds.cb.previewSheet = nil
-			ds.applyUserSheets()
-			ds.cbRestyle()
+		p.pickEndPreview()
+		zaps := st.zaps
+		if ok {
+			if len(zaps) >= maxPickZaps {
+				zaps = append(zaps[:0], zaps[1:]...)
+			}
+			zaps = append(zaps, pickZap{ds, n})
 		}
-		p.cb.pick = pickState{}
+		p.cb.pick = pickState{zaps: zaps}
 		if fn != nil {
 			fn(ok)
 		}
 	})
 }
 
-// PickerEnd leaves the picker: the preview goes, created filters stay.
+// PickerUnzap shows the latest zapped element again (zap mode's undo);
+// fn (optional) gets whether there was one.
+func (p *Page) PickerUnzap(fn func(bool)) {
+	if !p.post("contentblock", func() {
+		st := &p.cb.pick
+		ok := false
+		for len(st.zaps) > 0 && !ok {
+			z := st.zaps[len(st.zaps)-1]
+			st.zaps = st.zaps[:len(st.zaps)-1]
+			if z.ds != nil && z.ds.current() && z.ds.cb.hidden[z.n]&cbHiddenZapped != 0 {
+				z.ds.cbHide(z.n, cbHiddenZapped, false)
+				ok = true
+			}
+		}
+		if fn != nil {
+			fn(ok)
+		}
+	}) && fn != nil {
+		fn(false)
+	}
+}
+
+// PickerEnd leaves the picker: the preview goes, created filters and
+// zapped elements stay.
 func (p *Page) PickerEnd() {
 	p.post("contentblock", func() {
+		p.pickEndPreview()
 		p.cb.pick = pickState{}
-		if ds := p.cur; ds != nil && ds.cb.previewSheet != nil {
-			ds.cb.previewSheet = nil
-			ds.applyUserSheets()
-			ds.cbRestyle()
-			p.dirty = true
-		}
 	})
 }
 
@@ -202,11 +345,17 @@ func (p *Page) pickPost(fn func(PickInfo), task func()) {
 	}
 }
 
-// pickAt hit-tests the top-level document at a page frame point.
+// maxPickFrameDepth bounds the frames pickAt descends into.
+const maxPickFrameDepth = 16
+
+// pickAt hit-tests the page at a page frame point: the top-level
+// document, or the frame (at any depth, same-origin or cross-origin)
+// under the point. A point on a frame document's root or body picks
+// the frame element in its parent.
 func (p *Page) pickAt(x, y int) (*docState, *dom.Node) {
 	ds := p.cur
-	if ds == nil || ds.doc == nil || ds.unloaded || ds.ipage != nil || p.dpr <= 0 {
-		return nil, nil
+	if ds == nil || ds.doc == nil || ds.unloaded || ds.ipage != nil || p.dpr <= 0 || p.cb.blockShown.Load() == ds {
+		return nil, nil // (the block page shows the blocked URL: still ours)
 	}
 	switch strings.ToLower(ds.url.Scheme) {
 	case "http", "https":
@@ -218,6 +367,19 @@ func (p *Page) pickAt(x, y int) (*docState, *dom.Node) {
 	if vx < 0 || vy < 0 || vx >= vp.W || vy >= vp.H || math.IsNaN(vx) {
 		return nil, nil
 	}
+	for i := 0; i < maxPickFrameDepth; i++ {
+		child, r := ds.frameAt(vx, vy)
+		if child == nil || child.doc == nil || child.unloaded || child.url == nil {
+			break
+		}
+		switch strings.ToLower(child.url.Scheme) {
+		case "http", "https", "about", "data", "blob":
+		default:
+			i = maxPickFrameDepth // a frame we do not filter: pick its element
+			continue
+		}
+		vx, vy, ds = vx-r.Min.X, vy-r.Min.Y, child
+	}
 	t := ds.layoutTree()
 	if t == nil {
 		return nil, nil
@@ -227,6 +389,9 @@ func (p *Page) pickAt(x, y int) (*docState, *dom.Node) {
 		n = n.Parent
 	}
 	if n == nil || n == ds.doc.DocumentElement() || n == ds.doc.Body() {
+		if ds.parent != nil && ds.frameEl != nil && ds.parent.current() {
+			return ds.parent, ds.frameEl // the frame as a whole
+		}
 		return ds, nil
 	}
 	return ds, n
@@ -256,6 +421,12 @@ func (p *Page) pickInfo(ds *docState, n *dom.Node, filters bool) PickInfo {
 		st := &p.cb.pick
 		info.Up = pickParent(ds, n) != nil
 		info.Down = len(st.chain) > 1 && st.node == n
+		if ds.pickModal(n) && p.cur != nil && p.cur.url != nil {
+			if h := pickHost(p.cur); h != "" {
+				info.Modal = true
+				info.Unlock = []string{h + "##html:style(overflow: auto !important)", h + "##body:style(overflow: auto !important)"}
+			}
+		}
 	}
 	return info
 }
@@ -294,10 +465,20 @@ func (ds *docState) pickMatches(sl css.SelectorList) ([]image.Rectangle, int) {
 	return rects, count
 }
 
-// pickHost is the host filters are scoped to (without "www.").
+// pickHost is the host filters are scoped to (without "www."): the
+// document's, or for about:blank, srcdoc, data: and blob: frames their
+// nearest ancestor's with a web URL (whose rules apply to them).
 func pickHost(ds *docState) string {
-	h := strings.ToLower(strings.TrimSuffix(ds.url.Hostname(), "."))
-	return strings.TrimPrefix(h, "www.")
+	u := ds.url
+	for a := ds.parent; cbOpaqueScheme(u) && a != nil; a = a.parent {
+		u = a.url
+	}
+	if u == nil {
+		return ""
+	}
+	// "www.com" stays (a rule for "com" would apply to every .com site);
+	// IPv6 literals cannot be named in a rule: no filters
+	return contentblock.RuleHost(u.Hostname())
 }
 
 // cssIdent reports whether s can be written as a CSS identifier as is
@@ -330,13 +511,47 @@ func pickTag(n *dom.Node) string {
 	return n.LocalName
 }
 
-// pickClasses are n's classes usable in a selector (at most a few).
+// pickFragile reports names that look generated and change between
+// page loads or deployments (`sp_message_iframe_1533641`, `css-1x2y3z`
+// with a run of 3+ digits).
+func pickFragile(s string) bool {
+	run := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			if run++; run >= 3 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
+// pickID is n's id if it is usable and stable ("" otherwise).
+func pickID(n *dom.Node) string {
+	if id := n.ID(); cssIdent(id) && !pickFragile(id) {
+		return id
+	}
+	return ""
+}
+
+// pickClasses are n's classes usable in a selector (at most a few),
+// stable ones only unless all look generated.
 func pickClasses(n *dom.Node) []string {
-	var out []string
+	var out, fragile []string
 	for _, c := range n.ClassList() {
-		if cssIdent(c) && len(out) < maxPickClasses {
+		if !cssIdent(c) {
+			continue
+		}
+		if pickFragile(c) {
+			fragile = append(fragile, c)
+		} else if len(out) < maxPickClasses {
 			out = append(out, c)
 		}
+	}
+	if len(out) == 0 && len(fragile) > 0 {
+		out = fragile[:min(len(fragile), maxPickClasses)]
 	}
 	return out
 }
@@ -359,7 +574,7 @@ func pickLabel(n *dom.Node) string {
 // with nth its position among siblings of the same tag.
 func pickCompound(n *dom.Node, nth bool) string {
 	s := pickTag(n)
-	if id := n.ID(); cssIdent(id) {
+	if id := pickID(n); id != "" {
 		return s + "#" + id
 	}
 	for _, c := range pickClasses(n) {
@@ -420,6 +635,9 @@ func pickAttrPrefix(n *dom.Node) string {
 // first: the full path, the element with its parent, its id or classes,
 // what it loads, its most telling class.
 func pickFilters(host string, n *dom.Node) []string {
+	if host == "" {
+		return nil // a host no rule can name (IPv6): never a rule for every site
+	}
 	var sels []string
 	add := func(s string) {
 		if s == "" || s == "*" {
@@ -442,9 +660,16 @@ func pickFilters(host string, n *dom.Node) []string {
 			break
 		}
 		parts = append([]string{pickCompound(e, true)}, parts...)
-		if cssIdent(e.ID()) {
+		if pickID(e) != "" {
 			break
 		}
+	}
+	// what it loads first: stable where ids and classes are generated
+	// (`iframe[src^="https://cmp.example/"]`)
+	tag := pickTag(n)
+	attr := pickAttrPrefix(n)
+	if attr != "" {
+		add(tag + attr)
 	}
 	add(strings.Join(parts, " > "))
 	own := pickCompound(n, false)
@@ -453,17 +678,13 @@ func pickFilters(host string, n *dom.Node) []string {
 			add(pc + " > " + own)
 		}
 	}
-	tag := pickTag(n)
-	if id := n.ID(); cssIdent(id) {
+	if id := pickID(n); id != "" {
 		add(tag + "#" + id)
 		add("#" + id)
 	}
 	cls := pickClasses(n)
 	if len(cls) > 0 {
 		add(tag + "." + strings.Join(cls, "."))
-	}
-	if a := pickAttrPrefix(n); a != "" {
-		add(tag + a)
 	}
 	if len(cls) > 1 {
 		add("." + strings.Join(cls, "."))

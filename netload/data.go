@@ -1,7 +1,7 @@
 package netload
 
 import (
-	"encoding/base64"
+	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -94,21 +94,6 @@ func trimASCIIWS(s string) string {
 	return s[i:j]
 }
 
-// percentDecode decodes %XX sequences, leaving invalid ones verbatim.
-func percentDecode(s string) []byte {
-	out := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]) {
-			out = append(out, unhex(s[i+1])<<4|unhex(s[i+2]))
-			i += 2
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
 func unhex(c byte) byte {
 	switch {
 	case c >= '0' && c <= '9':
@@ -122,33 +107,143 @@ func unhex(c byte) byte {
 
 // ForgivingBase64Decode implements the Infra "forgiving-base64 decode".
 func ForgivingBase64Decode(b []byte) ([]byte, error) {
-	clean := make([]byte, 0, len(b))
+	out := make([]byte, 0, len(b)/4*3+3)
+	var d b64Decoder
 	for _, c := range b {
-		if !isASCIIWS(c) {
-			clean = append(clean, c)
-		}
-	}
-	if len(clean)%4 == 0 {
-		if len(clean) >= 2 && clean[len(clean)-1] == '=' && clean[len(clean)-2] == '=' {
-			clean = clean[:len(clean)-2]
-		} else if len(clean) >= 1 && clean[len(clean)-1] == '=' {
-			clean = clean[:len(clean)-1]
-		}
-	}
-	if len(clean)%4 == 1 {
-		return nil, ErrBadDataURL
-	}
-	for _, c := range clean {
-		if !(isASCIIAlpha(c) || c >= '0' && c <= '9' || c == '+' || c == '/') {
+		var ok bool
+		if out, ok = d.feed(out, c); !ok {
 			return nil, ErrBadDataURL
 		}
 	}
-	out := make([]byte, base64.RawStdEncoding.DecodedLen(len(clean)))
-	n, err := base64.RawStdEncoding.Decode(out, clean)
-	if err != nil {
+	out, ok := d.finish(out)
+	if !ok {
 		return nil, ErrBadDataURL
 	}
-	return out[:n], nil
+	return out, nil
+}
+
+// b64Decoder is an incremental forgiving-base64 decoder (Infra): ASCII
+// whitespace is skipped anywhere, one or two '=' may end input whose
+// non-whitespace length is a multiple of four, and the trailing bits of
+// a partial group are discarded. It decodes in one pass without the
+// whitespace-stripped copy, so a caller can stop at its output limit.
+type b64Decoder struct {
+	acc   uint32
+	n     int // alphabet symbols in acc (0-3)
+	count int // non-whitespace bytes seen, padding included
+	pad   int // '=' seen
+}
+
+func b64Value(c byte) (uint32, bool) {
+	switch {
+	case c >= 'A' && c <= 'Z':
+		return uint32(c - 'A'), true
+	case c >= 'a' && c <= 'z':
+		return uint32(c-'a') + 26, true
+	case c >= '0' && c <= '9':
+		return uint32(c-'0') + 52, true
+	case c == '+':
+		return 62, true
+	case c == '/':
+		return 63, true
+	}
+	return 0, false
+}
+
+// feed consumes one input byte, appending any completed bytes to out; ok
+// is false once the input cannot be valid.
+func (d *b64Decoder) feed(out []byte, c byte) ([]byte, bool) {
+	if isASCIIWS(c) {
+		return out, true
+	}
+	d.count++
+	if c == '=' {
+		d.pad++
+		return out, d.pad <= 2
+	}
+	v, ok := b64Value(c)
+	if !ok || d.pad > 0 {
+		return out, false
+	}
+	d.acc = d.acc<<6 | v
+	if d.n++; d.n == 4 {
+		out = append(out, byte(d.acc>>16), byte(d.acc>>8), byte(d.acc))
+		d.acc, d.n = 0, 0
+	}
+	return out, true
+}
+
+// finish appends the bytes of a final partial group; ok is false if the
+// input as a whole is invalid.
+func (d *b64Decoder) finish(out []byte) ([]byte, bool) {
+	if d.pad > 0 && d.count%4 != 0 {
+		return out, false
+	}
+	switch d.n {
+	case 1:
+		return out, false
+	case 2:
+		out = append(out, byte(d.acc>>4))
+	case 3:
+		out = append(out, byte(d.acc>>10), byte(d.acc>>2))
+	}
+	return out, true
+}
+
+// dataPollEvery is how many input bytes decodeDataBody handles between
+// two polls of its context.
+const dataPollEvery = 1 << 20
+
+// decodeDataBody percent-decodes encoded and, if b64, forgiving-base64
+// decodes the result, in one pass. It stops with ErrTooLarge as soon as
+// the output passes maxSize (never reserving more than maxSize bytes, nor
+// more than the input can produce) and with ctx's error once ctx is done
+// (polled every dataPollEvery input bytes).
+func decodeDataBody(ctx context.Context, encoded string, b64 bool, maxSize int64) ([]byte, error) {
+	// Every output byte of plain percent-decoding takes one to three input
+	// bytes: input that must decode to more than maxSize fails unread.
+	if !b64 && int64(len(encoded)) > 3*maxSize {
+		return nil, ErrTooLarge
+	}
+	est := int64(len(encoded))
+	if b64 {
+		est = est/4*3 + 3
+	}
+	out := make([]byte, 0, min(est, maxSize))
+	var d b64Decoder
+	for i := 0; i < len(encoded); i++ {
+		if i&(dataPollEvery-1) == dataPollEvery-1 && ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		c := encoded[i]
+		if c == '%' && i+2 < len(encoded) && isHex(encoded[i+1]) && isHex(encoded[i+2]) {
+			c = unhex(encoded[i+1])<<4 | unhex(encoded[i+2])
+			i += 2
+		}
+		if b64 {
+			var ok bool
+			if out, ok = d.feed(out, c); !ok {
+				return nil, ErrBadDataURL
+			}
+		} else {
+			out = append(out, c)
+		}
+		if int64(len(out)) > maxSize {
+			return nil, ErrTooLarge
+		}
+	}
+	if b64 {
+		var ok bool
+		if out, ok = d.finish(out); !ok {
+			return nil, ErrBadDataURL
+		}
+		if int64(len(out)) > maxSize {
+			return nil, ErrTooLarge
+		}
+	}
+	return out, nil
 }
 
 // ParseDataURL decodes a serialized data: URL. maxSize caps the decoded
@@ -165,6 +260,12 @@ func ParseDataURL(raw string, maxSize int64) (*DataURL, error) {
 }
 
 func decodeDataURL(u *url.URL, maxSize int64) (*DataURL, error) {
+	return decodeDataURLContext(context.Background(), u, maxSize)
+}
+
+// decodeDataURLContext is decodeDataURL that stops with ctx's error once
+// ctx is done.
+func decodeDataURLContext(ctx context.Context, u *url.URL, maxSize int64) (*DataURL, error) {
 	if maxSize <= 0 {
 		maxSize = DefaultMaxBodySize
 	}
@@ -183,22 +284,19 @@ func decodeDataURL(u *url.URL, maxSize int64) (*DataURL, error) {
 	}
 	mimeStr := trimASCIIWS(input[:comma])
 	encodedBody := input[comma+1:]
-	// Percent-decoding never grows the data; base64 shrinks it.
-	body := percentDecode(encodedBody)
 	// ";base64" suffix (ASCII case-insensitive, optional spaces before it).
+	b64 := false
 	if len(mimeStr) >= 6 && strings.EqualFold(mimeStr[len(mimeStr)-6:], "base64") {
 		head := strings.TrimRight(mimeStr[:len(mimeStr)-6], " ")
 		if strings.HasSuffix(head, ";") {
-			decoded, err := ForgivingBase64Decode(body)
-			if err != nil {
-				return nil, err
-			}
-			body = decoded
+			b64 = true
 			mimeStr = head[:len(head)-1]
 		}
 	}
-	if int64(len(body)) > maxSize {
-		return nil, ErrTooLarge
+	// Percent-decoding and base64 run in one pass that stops at maxSize.
+	body, err := decodeDataBody(ctx, encodedBody, b64, maxSize)
+	if err != nil {
+		return nil, err
 	}
 	if strings.HasPrefix(mimeStr, ";") {
 		mimeStr = "text/plain" + mimeStr

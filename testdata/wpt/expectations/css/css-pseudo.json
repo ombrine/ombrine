@@ -88,11 +88,7 @@
     "Property list-style-position value 'inside' in ::marker",
     "Property list-style-type value 'decimal' in ::marker",
     "Property position value 'absolute' in ::marker",
-    "Property text-combine-upright value 'all' in ::marker",
-    "Property text-emphasis value 'dot rgb(0, 255, 0)' in ::marker",
-    "Property text-emphasis-color value 'rgb(0, 255, 0)' in ::marker",
-    "Property text-emphasis-position value 'under left' in ::marker",
-    "Property text-emphasis-style value 'dot' in ::marker"
+    "Property text-combine-upright value 'all' in ::marker"
    ]
   },
   "/css/css-pseudo/parsing/tree-abiding-pseudo-elements.html": {

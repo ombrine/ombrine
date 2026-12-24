@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>webfont-display-timeout</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+@font-face{font-family:"WF Box";src:url(wfbox.ttf)}
+@font-face{font-family:SAuto;src:url(/oracle/delay/6000/fonts/wfwide.ttf?webfont-display-timeout-6000);font-display:auto}
+@font-face{font-family:SBlock;src:url(/oracle/delay/6000/fonts/wfwide.ttf?webfont-display-timeout-6000);font-display:block}
+@font-face{font-family:SSwap;src:url(/oracle/delay/6000/fonts/wfwide.ttf?webfont-display-timeout-6000);font-display:swap}
+@font-face{font-family:SFallback;src:url(/oracle/delay/6000/fonts/wfwide.ttf?webfont-display-timeout-6000);font-display:fallback}
+@font-face{font-family:SOptional;src:url(/oracle/delay/6000/fonts/wfwide.ttf?webfont-display-timeout-6000);font-display:optional}
+#pre{font:10px/10px "WF Box";color:#fff;margin:0}
+.t{display:none;margin:0;font-size:50px;line-height:50px}
+#a{font-family:SAuto,"WF Box";color:#ff0000}
+#b{font-family:SBlock,"WF Box";color:#00ff00}
+#c{font-family:SSwap,"WF Box";color:#0000ff}
+#d{font-family:SFallback,"WF Box";color:#ff00ff}
+#e{font-family:SOptional,"WF Box";color:#00ffff}
+</style></head><body>
+<p id=pre>x</p>
+<p class=t id=a>AAA</p>
+<p class=t id=b>AAA</p>
+<p class=t id=c>AAA</p>
+<p class=t id=d>AAA</p>
+<p class=t id=e>AAA</p>
+<script>
+// Faces with the same delay share one URL (one connection: Chromium
+// limits connections per host).
+// The text starts using the slow faces when the wait condition first runs
+// (after load and settling, so the slow fetches never delay them); the
+// forced layout is the first use that starts their loads and periods.
+function startFonts() {
+  if (!window.t0) {
+    window.t0 = performance.now();
+    for (var e of document.querySelectorAll('.t')) e.style.display = 'block';
+    document.body.offsetWidth;
+  }
+  return performance.now() - window.t0;
+}
+</script>
+</body></html>

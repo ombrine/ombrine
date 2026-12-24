@@ -8,7 +8,14 @@ var R = {}, pending = 0;
   var log = mediaLog(a, []);
   R[f] = {log: log};
   pending++;
-  function done() { R[f].state = snapshot(a); pending--; }
+  function done() {
+    R[f].state = snapshot(a);
+    R[f].log = metaSettled(log);
+    // one decimal: under load, Chromium 156 sometimes reports the buffered
+    // end of this 1 s MP3 as 1.01 instead of 1.00 at canplaythrough
+    R[f].state.buffered = ranges(a.buffered).replace(/(\d+\.\d)\d/g, '$1');
+    pending--;
+  }
   a.addEventListener('canplaythrough', done, {once: true});
   a.addEventListener('error', done, {once: true});
   a.preload = 'auto';

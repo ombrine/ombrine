@@ -1,0 +1,13 @@
+{
+  "title": "position: fixed with top, bottom and height: max-content / -webkit-max-content takes its content height",
+  "source": "dogfood reduction (easyjet cookie modal stretched to the bottom)",
+  "probes": [
+    {
+      "layout": "#modal-webkit"
+    },
+    {
+      "layout": "#modal-std"
+    }
+  ],
+  "allow_errors": true
+}

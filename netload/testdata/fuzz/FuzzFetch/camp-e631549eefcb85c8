@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("\nContent-TYpe:0/AAAAAAAAAAAAAAAAAAAAAAAAAA")
+string("0")
+byte('\x06')
+byte('\x06')

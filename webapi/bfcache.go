@@ -86,7 +86,8 @@ func (w *Window) SetFrozen(frozen bool) {
 	if !frozen {
 		w.bf.evicted.Store(false)
 	}
-	w.mediaFreeze(frozen) // media.go: pause playback, stop decoding
+	w.swClient.SetFrozen(frozen) // frozen clients are hidden from service workers (sw_registry.go)
+	w.mediaFreeze(frozen)        // media.go: pause playback, stop decoding
 	if w.msg != nil && w.msg.grp != nil {
 		g := w.msg.grp
 		gen := g.setFrozen(frozen)
@@ -145,6 +146,9 @@ func (w *Window) BFCacheBlockers() []string {
 	}
 	if w.bf.xhrs.Load() > 0 {
 		r = append(r, "outstanding-network-request-xhr")
+	}
+	if w.eventSourcesOpen() { // eventsource.go
+		r = append(r, "outstanding-network-request-others")
 	}
 	if w.idbBusy() {
 		r = append(r, "indexeddb-event")

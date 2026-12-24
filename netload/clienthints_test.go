@@ -32,7 +32,7 @@ func TestClientHintHeaders(t *testing.T) {
 	}
 	h := hdr()
 	want := map[string]string{
-		"Sec-Ch-Ua":                 `"Chromium";v="` + ChromeMajor + `", "Not_A Brand";v="24", "browser-go";v="` + BrowserGoMajor + `"`,
+		"Sec-Ch-Ua":                 `"Chromium";v="` + ChromeMajor + `", "Not_A Brand";v="24", "Ombrine";v="` + ProductMajor + `"`,
 		"Sec-Ch-Ua-Mobile":          "?0",
 		"Sec-Ch-Ua-Platform":        `"` + UAPlatform + `"`,
 		"Sec-Fetch-Site":            "none",

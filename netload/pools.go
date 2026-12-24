@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,7 +75,16 @@ type retiredPool struct {
 }
 
 // poolSet holds a loader's connection pools.
+//
+// Generation stamps: clear bumps gen (under mu) before anything is
+// closed, and NetworkState bumps its connGen on every change of trust,
+// resolver or clearing. A pool's dialer remembers both as they were when
+// the pool was made: a connection it finishes setting up after either
+// changed (a preconnect or a dial under way across SetExtraRoots or
+// Clear) is closed and fails with ErrNetworkChanged, its TLS session is
+// not stored, and the warm pool never parks or hands it out.
 type poolSet struct {
+	gen     atomic.Uint64
 	mu      sync.Mutex
 	m       map[poolKey]*connPool
 	retired []retiredPool
@@ -177,6 +187,7 @@ func (ps *poolSet) relieve() {
 // before is used again; the ones in use finish their requests.
 func (ps *poolSet) clear() {
 	ps.mu.Lock()
+	ps.gen.Add(1)
 	now := ps.clock()
 	for k, p := range ps.m {
 		delete(ps.m, k)
@@ -295,7 +306,20 @@ func (l *Loader) newPool(k poolKey) *connPool {
 	g.key = k
 	g.warm = &l.pools.warm
 	g.limits = &l.pools.limits
+	// generation stamps, taken before the roots are read (called with
+	// l.pools.mu held, so gen cannot move under us)
+	pgen := l.pools.gen.Load()
+	var sgen uint64
+	if l.Net != nil {
+		sgen = l.Net.connGen.Load()
+	}
+	g.stale = func() bool {
+		return l.pools.gen.Load() != pgen || l.Net != nil && l.Net.connGen.Load() != sgen
+	}
 	tr := newClassTransport(g)
+	if ta := l.Net.anchors(); ta != nil {
+		l.Net.useAnchors(tr.TLSClientConfig, ta) // system + added roots (trust.go)
+	}
 	tr.MaxConnsPerHost = maxConnsPerGroup
 	if k.part == "" {
 		tr.DisableKeepAlives = true // opaque top-level site: nothing is reused

@@ -1,0 +1,26 @@
+{
+  "title": "securitypolicyviolation event fields for an inline script, an eval call and an image (blockedURI, directives, originalPolicy, sample with 'report-sample', statusCode, sourceFile, line/column, target, flags)",
+  "source": "original",
+  "known_failure": "webapi/engine: inline-script violations report lineNumber 0 and eval violations a line counted inside the script; Chromium counts lines in the document (needs the script element's source line from the parser)",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.evalErr"
+    },
+    {
+      "js": "EV.filter(function(e){return e.blockedURI==='inline'})"
+    },
+    {
+      "js": "EV.filter(function(e){return e.blockedURI==='eval'}).map(function(e){delete e.columnNumber;return e})"
+    },
+    {
+      "js": "EV.filter(function(e){return e.effectiveDirective==='img-src'}).map(function(e){e.blockedURI=e.blockedURI.replace(/:\\d+\\//,':PORT/');delete e.lineNumber;delete e.columnNumber;return e})"
+    },
+    {
+      "js": "(function(){var e=new SecurityPolicyViolationEvent('securitypolicyviolation',{blockedURI:'x',violatedDirective:'v',effectiveDirective:'e',originalPolicy:'p',disposition:'report',statusCode:5});return [e.blockedURI,e.violatedDirective,e.effectiveDirective,e.originalPolicy,e.disposition,e.statusCode,e.sample,e.lineNumber,e.columnNumber,e.documentURI,e.sourceFile,e.referrer]})()"
+    },
+    {
+      "js": "(function(){try{new SecurityPolicyViolationEvent('x',{});return 'no throw'}catch(e){return e.name}})()"
+    }
+  ]
+}

@@ -3,6 +3,8 @@ package assistant
 import (
 	"strings"
 	"time"
+
+	"browser/internal/brand"
 )
 
 // SystemPromptOptions are the facts the system prompt states.
@@ -16,13 +18,13 @@ type SystemPromptOptions struct {
 // SystemPrompt returns the assistant's system prompt.
 func SystemPrompt(o SystemPromptOptions) string {
 	var b strings.Builder
-	b.WriteString("You are the AI assistant built into the browser-go web browser. You appear in a side panel next to the user's tabs. Answer concisely and helpfully. Format answers with simple Markdown (paragraphs, lists, **bold**, `code`, code blocks, links); no HTML, no tables wider than the panel.\n")
+	b.WriteString("You are the AI assistant built into the " + brand.Name + " web browser. You appear in a side panel next to the user's tabs. Answer concisely and helpfully. Format answers with simple Markdown (paragraphs, lists, **bold**, `code`, code blocks, links); no HTML, no tables wider than the panel.\n")
 	if !o.Now.IsZero() {
 		b.WriteString("Today's date is " + o.Now.Format("Monday 2 January 2006") + ".\n")
 	}
 	if o.BrowserTools {
 		b.WriteString(`
-You can read and operate the user's browser with the browser_* tools. Typical flow: browser_snapshot (or page_find) to see the page as an accessibility outline where elements have refs like [ref=e12], then act on refs with browser_click, browser_type, browser_fill_form, browser_select_option, browser_press_key; take a new snapshot after the page changes. browser_text reads the page's text. Without a tab argument, tools act on the tab the user is looking at. Use browser_tabs to list or open tabs. Work step by step and stop when the task is done; do not browse beyond what the task needs.
+You can read and operate the user's browser with the browser_* tools. Typical flow: browser_snapshot (or page_find) to see the page as an accessibility outline where elements have refs like [ref=e12], then act on refs with browser_click, browser_type, browser_fill_form, browser_select_option, browser_press_key; take a new snapshot after the page changes. browser_text reads the page's text; browser_read_article reads just the main article (fewer tokens on articles and docs). Without a tab argument, tools act on the tab the user is looking at. Use browser_tabs to list or open tabs. Work step by step and stop when the task is done; do not browse beyond what the task needs.
 `)
 		if o.AskBeforeActing {
 			b.WriteString("The user confirms each action that changes something (clicks, typing, navigation). ")

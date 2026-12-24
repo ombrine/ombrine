@@ -234,7 +234,7 @@ func TestPreflightAndCache(t *testing.T) {
 	})
 	a := newSite(t, func(s *site, w http.ResponseWriter, r *http.Request) {})
 	aURL = a.URL
-	ClearPreflightCache()
+	// a fresh loader: a fresh preflight cache (netload.Loader.Preflights)
 	l := netload.NewLoader()
 	ao := originOf(t, a.URL)
 	req := Request{URL: mustURL(t, b.URL+"/res"), Method: "PUT", Mode: CORS, Origin: ao,
@@ -321,7 +321,10 @@ func TestCredentialsSameOriginPerHop(t *testing.T) {
 
 func TestScriptMIME(t *testing.T) {
 	ok := map[string]bool{"text/javascript": true, "application/javascript; charset=utf-8": true,
-		"text/plain": false, "": false, "text/html": false, "application/json": false}
+		"text/plain": false, "": false, "text/html": false, "application/json": false,
+		// combined header values: the last valid type counts
+		"application/javascript, text/javascript; charset=utf-8": true, "text/javascript, text/html": false,
+		"text/html, text/javascript": true, "text/javascript, */*": true}
 	for ct, want := range ok {
 		r := &netload.Response{URL: &url.URL{Scheme: "https", Host: "x"}, Header: http.Header{}}
 		if ct != "" {

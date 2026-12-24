@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<title>MediaRecorder recording a canvas stream: event order, mimeType, blobs</title>
+<script src="reclog.js"></script>
+<body>
+<script>
+var R = {};
+var vs = animatedCanvasStream(30);
+(async function () {
+  await sleep(200);
+  var m = new MediaRecorder(vs);
+  var log = recLog(m);
+  m.start();
+  log.push('sync:' + m.state + ':' + m.mimeType);
+  await sleep(0);
+  log.push('t0:' + m.mimeType);
+  await sleep(500);
+  m.requestData();
+  log.push('afterRequestData');
+  await sleep(200);
+  m.pause();
+  log.push('afterPause');
+  m.resume();
+  log.push('afterResume');
+  await sleep(200);
+  m.pause();
+  await sleep(100);
+  m.stop();
+  log.push('afterStop:' + m.state);
+  await waitLog(log, 'stop:');
+  R.log = log;
+  R.blobs = m.blobs.length;
+  R.head = await head(m.blobs[0], 4);
+  R.mime = m.mimeType;
+  R.state = m.state;
+  var all = new Blob(m.blobs);
+  R.big = all.size > 1000;
+  // a second recording with an explicit type and a timeslice
+  var m2 = new MediaRecorder(vs, {mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 300000});
+  var log2 = recLog(m2);
+  m2.start(150);
+  await sleep(1000);
+  m2.stop();
+  await waitLog(log2, 'stop:');
+  R.slices = m2.blobs.length >= 4;
+  R.log2 = [log2[0], log2[log2.length - 1]];
+  R.head2 = await head(m2.blobs[0], 4);
+  // the same recorder again
+  var log3 = recLog(m2);
+  m2.start();
+  await sleep(300);
+  m2.stop();
+  await waitLog(log3, 'stop:');
+  R.log3 = log3;
+  R.done = true;
+})().catch(function (e) { R.err = String(e); R.done = true; });
+</script>

@@ -1,0 +1,10 @@
+{
+  "title": "Referrer policy: <meta name=referrer> (last processed wins, legacy keywords, removal and invalid values change nothing, content changes apply)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ]
+}

@@ -21,18 +21,42 @@
 //   - $removeparam= (a name or a /regex/) on subresources and, for named
 //     parameters or with an explicit $doc, navigations (params.go). A
 //     rule stripping every parameter needs an explicit type option.
-//     Authentication parameters (OAuth, OpenID Connect, PKCE, SAML,
-//     CSRF tokens: protectedParams) are never removed;
+//     Authentication parameters (OAuth 1.0a/2.0, OpenID Connect, PKCE,
+//     SAML, signed-URL fields, CSRF tokens: protectedParams) are never
+//     removed, and a URL carrying a signature over its query or an
+//     OAuth response (code + state) is left alone entirely (signedQuery);
 //   - cosmetic rules: `##selector` (generic and domain-specific), `#@#`
-//     exceptions and `~domain` negations. Every cosmetic rule only hides
-//     (`selector{display:none!important}`): a rule carrying CSS of its
-//     own is refused.
+//     exceptions and `~domain` negations (per rule: `~a.example` exempts
+//     that host and its subdomains from that rule only, unless a more
+//     specific included host names one of them again). Every plain
+//     cosmetic rule only hides (`selector{display:none!important}`): a
+//     rule carrying CSS of its own is refused;
+//   - procedural cosmetic rules (procedural.go; `##` or `#?#`, scoped to
+//     named domains: generic ones are dropped, by design, since each
+//     would cost a budgeted pass on every page of every site; My filters
+//     says "procedural rules must name a site"): a plain CSS start
+//     followed by :has-text(text or /regex/flags) (alias
+//     :-abp-contains, :contains), :upward(n or selector) (alias
+//     :nth-ancestor), :matches-css(prop: value or /regex/),
+//     :min-text-length(n), :has() and :not() with procedural arguments,
+//     :remove() (hides, like uBO's cosmetic fallback; nothing is
+//     removed from the DOM) and, after a plain selector only,
+//     :style(declarations) (no url(), image functions or unknown
+//     properties). The engine evaluates them against the document after
+//     it changes, at most every 250 ms, within ProcBudget (node visits
+//     and text read per pass); each rule is bounded in nesting
+//     (maxProcDepth), steps (maxProcSteps), argument length and regex
+//     size. :xpath() and the uBO operators that alter the DOM or watch
+//     properties are not supported (the rule is dropped). ABP's plain
+//     :-abp-has(.x) becomes the CSS rule it spells.
 //
 // A rule with an option the engine does not implement (csp, header=,
 // popup-only, method=, ...) is dropped, never applied in a weaker form;
-// so are procedural and scriptlet cosmetic rules (`##+js(...)`,
-// `:has-text()`, `#?#`, `#$#`, HTML filters) and selectors our CSS
-// parser rejects.
+// so are scriptlet rules (`##+js(...)`, `#$#`), HTML filters,
+// unsupported procedural operators and selectors our CSS parser
+// rejects. Scriptlets are deliberately out of scope: they inject script
+// into the page (which must not depend on the user's JavaScript
+// setting), and the cosmetic and network rules cover most of their uses.
 //
 // Matching follows uBlock Origin and adblock-rust: every network rule is
 // indexed by its rarest token (a run of [a-z0-9] the URL must contain as a
@@ -77,14 +101,40 @@
 // as one more list; SetUserRules applies them to open pages
 // (OnEngineChange). Each Page keeps a bounded log of its requests with the
 // deciding rule and its list (pagelog.go, RuleText, RuleList), which
-// about:blocked shows. The element picker (engine and ui) proposes
-// cosmetic rules validated by ValidSelector. A private window gets its
+// about:blocked shows, with fixes for a broken site that go to My
+// filters: AllowRuleFor (an exception for that request's host and path on
+// that site, or frame: RuleHost keeps "www.com" whole) and DisableRule (a
+// $badfilter for the deciding list rule; none for the threat lists' and
+// JavaScript tiers' entries); FixRule limits what the page may add to
+// exceptions and $badfilter rules cancelling a blocking rule. The element picker
+// (engine and ui) proposes cosmetic rules validated by ValidSelector
+// (stable classes and attributes before generated ids), and for a
+// page-covering fixed dialog the `html` / `body` :style(overflow: auto)
+// rules that undo its scroll lock. The starter list (starter.go) also
+// answers blocked Google Analytics, Tag Manager, GPT and AdSense scripts
+// with the local stand-ins, answers the logging requests of Google's
+// consent pages (consent.google.*, consent.youtube.com), which
+// EasyPrivacy blocks and whose failure makes the consent choice loop,
+// with an empty response (netload grants their CORS preflight), and
+// strips common click-tracking parameters. A private window gets its
 // own Service (NewPrivate): its own policy, exceptions and pages, the
 // regular profile's lists and filters read-only.
 //
+// Pause (pause.go) turns blocking off everywhere for a while (at most
+// MaxPause) or until Resume or the end of the session; nothing is saved.
+// Pages created while paused are not filtered, and cached per-page state
+// is dropped when the policy or the pause changes (pages are looked up
+// again for their policy generation). CosmeticFor computes a frame's
+// cosmetic state from its own page flags, its embedder's and the top
+// document's ($elemhide on a page covers its frames); Page.Close drops a
+// page from the live set.
+//
 // Service (service.go) owns the subscriptions (lists.go: EasyList and
-// EasyPrivacy by default, Peter Lowe's list and uBlock filters opt-in, a
-// small built-in starter list) and implements netload.Blocker: the loader
+// EasyPrivacy by default, Peter Lowe's list and uBlock filters opt-in,
+// the cookie-banner lists EasyList Cookie and uBlock's Annoyances
+// cookie notices opt-in and switched together (CookieLists,
+// WithCookieLists: the "Hide cookie banners" switch), a small built-in
+// starter list) and implements netload.Blocker: the loader
 // asks it before every request is dialled (netload.Decider: block,
 // answer locally with a redirect resource, or rewrite the URL), and a
 // blocked request fails with a netload.BlockedError (errors.Is
@@ -93,4 +143,30 @@
 // decisions (site allowed by the user, $document/$elemhide exceptions)
 // and the blocked-request count shown on the toolbar badge; Cosmetic
 // (cosmetic.go) builds the hiding style sheet of one document.
+//
+// # Phishing and malware protection
+//
+// Threat lists (threat_lists.go: uBlock's Badware risks, URLhaus online
+// hosts and the Phishing URL Blocklist of the malware-filter project,
+// Phishing.Database) are catalog entries with a Threat category, none on
+// by default: nothing is fetched until the user turns one on or a
+// posture does (RecommendedThreatLists, WithThreatLists). They are not
+// compiled into the Engine but into a ThreatIndex (threat.go): sorted
+// 64-bit hashes of hosts (a host covers its subdomains, hashed from the
+// right so a request's suffixes are one pass) and of host+path prefixes
+// cut at `^` separators, about 11 bytes per entry (400k hosts: under
+// 5 MB) and a few hundred nanoseconds per request. Matching is local; no
+// address is sent anywhere. A match blocks top-level navigations (the
+// engine shows a full-page "Deceptive site ahead" / "Dangerous site"
+// warning naming the list) and frames, downloads (also after the user
+// went past the warning: AllowThreat lets the matched entry's pages
+// through, never downloads), and for entries not limited to $doc every
+// request to the host, whatever the ad-blocking switches say. Entries
+// and requests are compared canonicalized (IPv4 forms and IPv4-mapped
+// IPv6, default ports, fragments, repeated slashes); a path entry
+// without a port matches any port. Entries that would block a popular site or a public suffix as a
+// whole are dropped (popular.go); lists and lines are size-capped and
+// the parser is fuzzed. Lookalike (lookalike.go) flags internationalized
+// names that imitate a popular domain (skeleton comparison), for the
+// site information popup.
 package contentblock

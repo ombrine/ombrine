@@ -1,0 +1,9 @@
+{
+  "title": "-a11y keys our nodes by main-document DOM path: an iframe document's nodes (whose paths start /1/1/... too) must not shadow main-document nodes",
+  "source": "top-site pattern reduction (accessibility site with an embedded video player iframe), rewritten as original markup",
+  "probes": [
+    {
+      "js": "document.querySelector('iframe').title"
+    }
+  ]
+}

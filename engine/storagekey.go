@@ -4,11 +4,13 @@ import (
 	"sync"
 
 	"browser/profile"
+	"browser/profile/cachestore"
 	"browser/profile/idb"
 )
 
 // Storage partitioning: like Chrome, a document's storage (localStorage,
-// sessionStorage, IndexedDB) is keyed by (top-level site, origin), so a
+// sessionStorage, IndexedDB, Cache API) is keyed by (top-level site,
+// origin), so a
 // third-party frame cannot recognize the user across the sites that
 // embed it.
 
@@ -30,6 +32,11 @@ func (h *host) storageKey() (key profile.StorageKey, memKey string, ok bool) {
 	if key.TopSite == "" || !key.Valid() {
 		key.TopSite = ""
 		return key, "opaque-top:" + top.Key() + "\x00" + org.Key(), true
+	}
+	if h.ds.sameSiteFrameUnderCrossSite() { // isolation.go
+		site := key.TopSite
+		key.TopSite = ""
+		return key, "cross-site-ancestor:" + site + "\x00" + org.Key(), true
 	}
 	return key, key.TopSite + "\x00" + org.Key(), true
 }
@@ -91,6 +98,7 @@ func (s *memBuckets) get(key string) *memBucket {
 	if b == nil && len(s.m) < maxMemBuckets {
 		b = &memBucket{set: s}
 		b.f = idb.NewFactory(idb.Options{Quota: b.quota, OnChange: b.changed})
+		b.cs = cachestore.New(cachestore.Options{Quota: b.cacheQuota, OnChange: b.changed})
 		s.m[key] = b
 	}
 	return b
@@ -100,12 +108,15 @@ func (s *memBuckets) get(key string) *memBucket {
 type memBucket struct {
 	set   *memBuckets
 	f     *idb.Factory
-	usage int64 // guarded by set.mu
+	cs    *cachestore.Storage // Cache API (webapi/cachestorage.go)
+	usage int64               // IndexedDB + Cache API, guarded by set.mu
 }
 
-func (b *memBucket) IndexedDB() *idb.Factory { return b.f }
-func (b *memBucket) Persisted() bool         { return false }
-func (b *memBucket) Persist() bool           { return false }
+func (b *memBucket) IndexedDB() *idb.Factory           { return b.f }
+func (b *memBucket) CacheStorage() *cachestore.Storage { return b.cs }
+func (b *memBucket) CacheUsage() int64                 { return b.cs.Usage() }
+func (b *memBucket) Persisted() bool                   { return false }
+func (b *memBucket) Persist() bool                     { return false }
 
 func (b *memBucket) Estimate() (usage, quota int64) {
 	b.changed()
@@ -115,11 +126,21 @@ func (b *memBucket) Estimate() (usage, quota int64) {
 }
 
 // quota is the backend's Quota callback (backend lock held: it must not
-// call into the factory).
+// call into the factory). IndexedDB gets what the Cache API leaves.
 func (b *memBucket) quota() int64 {
+	cu, _ := b.cs.LoadedUsage()
 	b.set.mu.Lock()
 	defer b.set.mu.Unlock()
-	return b.quotaLocked()
+	return max(b.quotaLocked()-cu, 1)
+}
+
+// cacheQuota is the Cache API's Quota callback (no lock held): what
+// IndexedDB leaves of the bucket's quota.
+func (b *memBucket) cacheQuota() int64 {
+	u := b.f.Usage()
+	b.set.mu.Lock()
+	defer b.set.mu.Unlock()
+	return max(b.quotaLocked()-u, 1)
 }
 
 func (b *memBucket) quotaLocked() int64 {
@@ -133,9 +154,10 @@ func (b *memBucket) quotaLocked() int64 {
 	return q
 }
 
-// changed is the backend's OnChange callback (no backend lock held).
+// changed is the backends' OnChange callback (no backend lock held).
 func (b *memBucket) changed() {
-	u := b.f.Usage()
+	cu, _ := b.cs.LoadedUsage()
+	u := b.f.Usage() + cu
 	b.set.mu.Lock()
 	b.set.total += u - b.usage
 	b.usage = u

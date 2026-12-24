@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP script-src nonces on external scripts: a nonce'd src script loads, one without nonce (same origin) fires error</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n1'">
+</head>
+<body>
+<script nonce="n1" src="res-log.js" data-n="ext-nonce" id="e1"></script>
+<script src="res-log.js" data-n="ext-no-nonce" id="e2"></script>
+<script nonce="n1">
+var s=document.createElement("script");s.src="res-log.js";s.setAttribute("data-n","dyn-nonce");s.nonce="n1";
+s.addEventListener("load",function(){L("ev","dyn-nonce:load")});s.addEventListener("error",function(){L("ev","dyn-nonce:error")});document.head.appendChild(s);
+var t=document.createElement("script");t.src="res-log.js";t.setAttribute("data-n","dyn-no-nonce");
+t.addEventListener("load",function(){L("ev","dyn-no-nonce:load")});t.addEventListener("error",function(){L("ev","dyn-no-nonce:error")});document.head.appendChild(t);
+</script>
+</body></html>

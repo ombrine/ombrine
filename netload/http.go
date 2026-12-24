@@ -96,6 +96,9 @@ func siteURL(u *url.URL) *url.URL {
 // origin from their creator, so the engine-supplied TopLevel is trusted
 // for them.
 func initiatorInTopLevelSite(req *Request) bool {
+	if req.CrossSiteAncestor {
+		return false // the engine knows better than the URL (isolation.go)
+	}
 	ini := siteURL(req.Initiator)
 	if ini == nil || req.TopLevel == nil || strings.EqualFold(ini.Scheme, "about") {
 		return true
@@ -112,13 +115,15 @@ func (l *Loader) cookieContext(req *Request, target *url.URL, method string) Coo
 	// including requests back to the top-level site (RFC 6265bis
 	// section 5.2.1).
 	site := siteURL(req.Initiator)
+	var top *url.URL // the partition key's site (cookiepartition.go)
 	if req.Dest != DestDocument && req.TopLevel != nil {
 		site = siteURL(req.TopLevel)
-		if !initiatorInTopLevelSite(req) {
+		top = site
+		if !initiatorInTopLevelSite(req) || req.crossSiteChain {
 			site = nullSite
 		}
 	}
-	return CookieContext{SiteForCookies: site, TopLevelNav: req.Dest == DestDocument, Method: method}
+	return CookieContext{SiteForCookies: site, TopLevelNav: req.Dest == DestDocument, Method: method, TopLevelSite: top}
 }
 
 // partitionSite serializes the schemeful site of u for cache partitioning.
@@ -160,7 +165,11 @@ func cachePartition(req *Request, target *url.URL) string {
 	if req.Dest == DestIframe {
 		frameSite = self // the response becomes a document of the target's site
 	}
-	return partitionSite(top) + " " + frameSite
+	topSite := partitionSite(top)
+	if req.CrossSiteAncestor && frameSite == topSite {
+		frameSite = crossSiteFrame + frameSite // A>B>A: not the top-level site's own partition (isolation.go)
+	}
+	return topSite + " " + frameSite
 }
 
 // netPartition returns the network partition key of a request to
@@ -201,10 +210,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 	cur.User = nil
 	fragment, rawFragment := req.URL.Fragment, req.URL.RawFragment
 	method, body := req.Method, req.Body
-	header := req.Header.Clone()
-	if header == nil {
-		header = http.Header{}
-	}
+	header := canonicalHeader(req.Header) // httpauth_fetch.go: "authorization" is Authorization
 	referrer := req.Referrer
 	if referrer == nil {
 		referrer = req.Initiator
@@ -213,7 +219,15 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		referrer = nil
 	}
 	var urlList []*url.URL
-	for redirects := 0; ; redirects++ {
+	var upgraded []*url.URL // the http URLs HTTPS-Only upgraded (httpsonly.go)
+	start := 0
+	if r := req.auth.takeResume(); r != nil { // httpauth_fetch.go: go on at the challenged hop
+		cur, method, body, header, referrer = r.url, r.method, r.body, r.header, r.referrer
+		urlList, start, fragment, rawFragment = r.urlList, r.redirects, r.fragment, r.rawFragment
+		req.ReferrerPolicy, req.crossSiteChain = r.policy, r.crossSite
+	}
+	chRetried := false // the Critical-CH retry was made
+	for redirects := start; ; redirects++ {
 		// content blocking (blocker.go): every hop, before anything is
 		// looked up or dialled; a blocked hop may get a local stand-in,
 		// tracking parameters may be removed
@@ -222,7 +236,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			return nil, err
 		}
 		if local != nil {
-			return localResponse(req, next, urlList, fragment, rawFragment, local), nil
+			return localResponse(req, method, header, next, urlList, fragment, rawFragment, local), nil
 		}
 		cur = next
 		// Mixed Content is checked on every hop (a redirect may lead an
@@ -241,15 +255,59 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 				cur = up
 			}
 		}
+		// HTTPS-Only mode (httpsonly.go), after HSTS
+		upgradedFrom := (*url.URL)(nil)
+		if up := httpsOnlyUpgrade(req, cur); up != nil {
+			upgradedFrom, cur = cur, up
+			upgraded = append(upgraded, upgradedFrom)
+		}
 		// Fetch "bad port" check, on every hop (localnet.go).
 		if err := checkPort(cur); err != nil {
 			return nil, err
 		}
 		urlList = append(urlList, cur)
-		h, err := l.httpHop(ctx, req, cur, method, header, body, referrer, limit, redirects > 0)
+		req.crossSiteChain = redirectChainCrossSite(req, urlList[:len(urlList)-1]) // isolation.go
+		// the Referer this hop sends (referrer.go)
+		ref := ""
+		if referrer != nil {
+			ref = ReferrerFor(req.ReferrerPolicy, referrer, cur)
+		}
+		sentCH := l.acceptCH.hintsFor(req, cur) // acceptch.go
+		h, err := l.httpHop(ctx, req, cur, method, header, body, ref, limit, redirects > 0)
 		if err != nil {
+			if upgradedFrom != nil && httpsOnlyFailure(ctx, err) {
+				return nil, &HTTPSOnlyError{URL: upgradedFrom, Err: err}
+			}
 			return nil, err
 		}
+		if l.authAfterHop(req, cur, h) { // httpauth_fetch.go: send again with credentials
+			if h.stream != nil {
+				h.stream.Close()
+			}
+			urlList = urlList[:len(urlList)-1]
+			redirects--
+			continue
+		}
+		// Accept-CH / Critical-CH (acceptch.go): a top-level navigation
+		// whose response marks a hint it did not carry as critical is
+		// sent again, once, with it (GET and HEAD only)
+		if missing := l.acceptCH.noteResponse(req, cur, h.header, sentCH); missing != 0 && !chRetried &&
+			(method == "" || method == "GET" || method == "HEAD") && !isRedirectStatus(h.status) &&
+			strings.Contains(l.userAgentFor(ctx), "Chrome/") {
+			chRetried = true
+			if h.stream != nil {
+				h.stream.Close()
+			}
+			urlList = urlList[:len(urlList)-1]
+			redirects--
+			continue
+		}
+		if err := l.authHold(req, h); err != nil {
+			return nil, err
+		}
+		req.auth.saveResume(authResume{url: cur, method: method, body: body, header: header, referrer: referrer,
+			urlList: urlList[:len(urlList)-1], redirects: redirects, fragment: fragment, rawFragment: rawFragment, policy: req.ReferrerPolicy,
+			crossSite: req.crossSiteChain})
 		loc := h.header.Get("Location")
 		if isRedirectStatus(h.status) && loc != "" && req.Redirect != RedirectManual {
 			if req.Redirect == RedirectError {
@@ -261,6 +319,17 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			next, err := Resolve(cur, loc)
 			if err != nil {
 				return nil, fmt.Errorf("%w: %v", ErrBadRedirect, err)
+			}
+			// a redirect back to http is no HTTPS-Only failure once HSTS
+			// covers the host (an STS header on this very response
+			// included): HSTS upgrades the next hop, and a server that
+			// keeps redirecting fails with ErrTooManyRedirects, never
+			// with an offer to continue over http that HSTS forbids
+			if from := httpsOnlyLoop(upgraded, next); from != nil && !l.hstsCovers(next) {
+				if h.stream != nil {
+					h.stream.Close()
+				}
+				return nil, &HTTPSOnlyError{URL: from, Err: errHTTPSOnlyLoop}
 			}
 			if s := next.Scheme; s != "http" && s != "https" {
 				// Never redirect to file:, data:, javascript: etc.
@@ -288,8 +357,20 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			if !SameOrigin(cur, next) {
 				header.Del("Authorization")
 			}
-			// The referrer stays the original document; the policy is
-			// re-applied for the new target in httpHop.
+			// Fetch "main fetch" set the request's referrer to the value
+			// this hop sent: the (possibly updated) policy is applied to it
+			// for the next target, so a later hop never carries more than
+			// an earlier one (Chromium: URLRequest::Redirect).
+			referrer = referrerAfterHop(ref)
+			if req.CheckRedirect != nil {
+				if err := req.CheckRedirect(&RedirectHop{From: cur, URL: next, Status: h.status, Header: h.header,
+					Method: method, Index: redirects + 1, ReferrerPolicy: req.ReferrerPolicy}); err != nil {
+					if h.stream != nil {
+						h.stream.Close()
+					}
+					return nil, err
+				}
+			}
 			cur = next
 			continue
 		}
@@ -297,7 +378,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		final.Fragment, final.RawFragment = fragment, rawFragment
 		resp := &Response{URL: &final, URLList: urlList, Status: h.status, StatusText: h.statusText,
 			Header: h.header, Body: h.body, Redirected: redirects > 0, FromCache: h.fromCache, Proto: h.proto, Method: method,
-			AddressSpace: h.space, stream: h.stream}
+			AddressSpace: h.space, stream: h.stream, Referrer: ref}
 		resp.finishType()
 		return resp, nil
 	}
@@ -305,7 +386,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 
 // httpHop performs one request/response exchange, consulting the cache.
 func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method string, extra http.Header,
-	body []byte, referrer *url.URL, limit int64, redirected bool) (*hop, error) {
+	body []byte, referer string, limit int64, redirected bool) (*hop, error) {
 
 	// The network class picks the transport (address rules and
 	// connection pool, localnet.go); the dial info tells its dialer
@@ -318,6 +399,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	ctx, di := withDialInfo(ctx)
 	di.partition = netPartition(req, u)
 	ctx = httptrace.WithClientTrace(ctx, l.muxTrace(di.trace(), u))
+	ctx = l.withProxyAuth(ctx, req) // httpauth_fetch.go
 	hreq, err := httpRequest(ctx, method, u)
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
@@ -328,7 +410,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		hreq.ContentLength = int64(len(body))
 		hreq.Body = readCloser{bytes.NewReader(body)}
 	}
-	hreq.Header.Set("User-Agent", l.userAgent())
+	hreq.Header.Set("User-Agent", l.userAgentFor(ctx)) // (mobileua.go: WithUserAgent)
 	hreq.Header.Set("Accept", acceptFor(req.Dest))
 	hreq.Header.Set("Accept-Language", l.acceptLanguage())
 	for k, vs := range extra {
@@ -346,10 +428,8 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	if l.GPC != nil && l.GPC() {
 		hreq.Header.Set("Sec-GPC", "1")
 	}
-	if referrer != nil {
-		if ref := ReferrerFor(req.ReferrerPolicy, referrer, u); ref != "" {
-			hreq.Header.Set("Referer", ref)
-		}
+	if referer != "" {
+		hreq.Header.Set("Referer", referer)
 	}
 	useCookiesAllowed := l.credentialsAllowed(req, u) // else the uncredentialed pool (pools.go)
 	useCookies := l.Jar != nil && useCookiesAllowed
@@ -369,6 +449,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 			hreq.Header.Set("Cookie", ch)
 		}
 	}
+	l.setAuthorization(req, u, method, extra, hreq.Header) // httpauth_fetch.go
 
 	// Cache lookup.
 	cache := l.Cache
@@ -398,7 +479,11 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	// (a top-level navigation to a host rebound to 127.0.0.1, a typed
 	// URL) is never served to a more restricted one (a public page's
 	// fetch), which could not have fetched it itself.
-	partition := cachePartition(req, u) + class.cacheTag()
+	basePartition := cachePartition(req, u)
+	partition := basePartition + class.cacheTag()
+	if opaquePartition(basePartition) {
+		cache = nil // opaque top-level documents share no cache (isolation.go)
+	}
 	if cache != nil && method == "GET" && mode != CacheNoStore && mode != CacheReload {
 		cached = cache.lookupIn(partition, u, hreq.Header)
 	}
@@ -429,10 +514,20 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 
 	reqTime := now()
+	// net/http keeps contexts made from a request's beyond the request:
+	// it gets one that holds nothing of ctx once the exchange is over
+	// (hopctx.go)
+	hctx, release := newHopContext(ctx, di)
+	hreq = hreq.WithContext(hctx)
 	hresp, err := l.doShared(hreq, class, di.partition, !useCookiesAllowed, u, body)
 	if err != nil {
+		release()
+		if h := l.proxyChallengeHop(req); h != nil {
+			return h, nil // a CONNECT answered 407 (httpauth_fetch.go)
+		}
 		return nil, fmt.Errorf("netload: %w", err)
 	}
+	hresp.Body = &hopBody{ReadCloser: hresp.Body, release: release}
 	handedOff := false // the body belongs to a Stream
 	defer func() {
 		if !handedOff {
@@ -446,7 +541,10 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 
 	// Strict-Transport-Security counts only over https with a verified
 	// certificate chain (RFC 6797 section 8.1).
-	if l.HSTS != nil && hresp.TLS != nil && len(hresp.TLS.VerifiedChains) > 0 {
+	// Only top-level navigations and first-party requests set it, so
+	// that third parties cannot store bits readable on other sites
+	// (isolation.go).
+	if l.HSTS != nil && hresp.TLS != nil && len(hresp.TLS.VerifiedChains) > 0 && hstsHeaderAllowed(req, u) {
 		if v := hresp.Header.Values("Strict-Transport-Security"); len(v) > 0 {
 			l.HSTS.ProcessHeader(u, v)
 		}
@@ -463,7 +561,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 
 	if hresp.StatusCode == http.StatusNotModified && cached != nil {
-		if e := cache.freshen(partition, u, hresp.Header, reqTime, respTime); e != nil {
+		if e := cache.freshenWith(partition, u, hresp.Header, reqTime, respTime, cached); e != nil {
 			return e.toHopLimited(limit)
 		}
 		return cached.toHopLimited(limit)
@@ -474,7 +572,8 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	// a navigation response larger than the limit is still streamed: it
 	// may turn into a download (Stream.ContinueAsDownload); the limit is
 	// enforced as the document reads it
-	if !noBody && req.stream && (hresp.ContentLength <= limit || req.Dest.isNavigation()) {
+	// (a live body is bounded by its consumer, live.go)
+	if !noBody && req.stream && (hresp.ContentLength <= limit || req.Dest.isNavigation() || req.Live) {
 		codings := parseContentEncoding(hresp.Header.Values("Content-Encoding"))
 		redirect := isRedirectStatus(hresp.StatusCode) && hresp.Header.Get("Location") != "" && req.Redirect != RedirectManual
 		if streamable(codings) && !redirect {
@@ -487,7 +586,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 			if method == "GET" && mode != CacheNoStore {
 				store, maxStore = l.cacheStoreFunc(cache, partition, u, hreq.Header, hresp.StatusCode, hresp.Header, reqTime, respTime, di.space())
 			}
-			pre, st, err := l.streamHop(hresp, codings, limit, store, maxStore)
+			pre, st, err := l.streamHop(hresp, codings, liveStreamLimit(req, limit), store, maxStore, req.Live)
 			if err != nil {
 				if errors.Is(err, ErrTooLarge) || errors.Is(err, ErrDecompressionBomb) {
 					return nil, err
@@ -495,7 +594,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 				return nil, fmt.Errorf("netload: %s: %w", u.Redacted(), err)
 			}
 			if cache != nil && method != "GET" && method != "HEAD" && hresp.StatusCode < 400 {
-				cache.Invalidate(u)
+				cache.invalidateIn(basePartition, u)
 			}
 			h := &hop{status: hresp.StatusCode, statusText: http.StatusText(hresp.StatusCode), header: hresp.Header, body: pre, proto: hresp.Proto,
 				space: di.space(), stream: st}
@@ -531,7 +630,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		case method == "GET" && mode != CacheNoStore:
 			cache.storeSpace(partition, u, hreq.Header, h.status, h.header, h.body, reqTime, respTime, h.space)
 		case method != "GET" && method != "HEAD" && h.status < 400:
-			cache.Invalidate(u)
+			cache.invalidateIn(basePartition, u)
 		}
 	}
 	return h, nil
@@ -555,6 +654,19 @@ func (l *Loader) doShared(hreq *http.Request, class netClass, part string, anon 
 			}
 		}
 		resp, err := l.pool(part, c, anon).client.Do(r)
+		resend := body != nil || hreq.Body == nil || hreq.Body == http.NoBody
+		for n := 0; resend && n < 2 && err != nil && errors.Is(err, ErrNetworkChanged) && hreq.Context().Err() == nil; n++ {
+			// the connection was set up on a network state that changed
+			// meanwhile (pools.go stale): the request never went out, so it
+			// is sent again on the new state, as Chrome does for
+			// ERR_NETWORK_CHANGED (e.g. Android's first network report
+			// arriving while start-up downloads connect)
+			r = hreq.Clone(hreq.Context())
+			if body != nil {
+				r.Body = readCloser{bytes.NewReader(body)}
+			}
+			resp, err = l.pool(part, c, anon).client.Do(r)
+		}
 		if err != nil && i < len(classes)-1 && refusedByClass(err) && hreq.Context().Err() == nil {
 			continue
 		}

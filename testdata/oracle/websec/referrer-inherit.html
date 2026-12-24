@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Referrer policy: srcdoc, about:blank and data: frames inherit the parent document policy; their document.referrer</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost"),E="/oracle/echo-referer";
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS")}
+addEventListener("message",function(e){var d=e.data;if(d&&d.k)R[d.k]=N(d.hdr)+" | "+N(d.doc)});
+function S(k,b,p){return new Promise(function(res){var s=document.createElement("script");if(p!=null)s.setAttribute("referrerpolicy",p);s.src=(b||"")+E+"?k="+k;s.onload=s.onerror=function(){res()};document.head.appendChild(s)})}
+function F(k,u,o){return fetch(u,o).then(function(r){return r.text()}).then(function(t){R[k]=N(t)},function(e){R[k]="rejected:"+e.name})}
+function I(k,b,p){return new Promise(function(res){var i=new Image();if(p!=null)i.setAttribute("referrerpolicy",p);i.onload=function(){R[k]="w"+i.naturalWidth;res()};i.onerror=function(){R[k]="error";res()};i.src=(b||"")+E+"?fmt=img&k="+k})}
+function FR(k,u,p,name){return new Promise(function(res){var f=document.createElement("iframe");if(p!=null)f.setAttribute("referrerpolicy",p);if(name)f.name=name;var t=setTimeout(res,4000);addEventListener("message",function h(e){if(e.data&&e.data.k===k){removeEventListener("message",h);clearTimeout(t);res()}});if(u)f.src=u;document.body.appendChild(f)})}
+function M(k){return new Promise(function(res){var t=setTimeout(res,4000);addEventListener("message",function h(e){if(e.data&&e.data.k===k){removeEventListener("message",h);clearTimeout(t);res()}})})}
+function XH(k,u){return new Promise(function(res){var x=new XMLHttpRequest();x.open("GET",u);x.onload=function(){R[k]=N(x.responseText);res()};x.onerror=function(){R[k]="error";res()};x.send()})}
+function H(u){return E+"?fmt=html&k="+u}
+function K(){var r=self.REF||{};for(var k in r)R["script:"+k]=N(r[k]);return Object.keys(R).sort().map(function(k){return k+" = "+R[k]})}
+function FIN(p){p.then(function(){},function(e){R.err=String(e)}).then(function(){done=true})}
+</script>
+</head>
+<body>
+<iframe id="sd" srcdoc="<script>parent.FR2=fetch(parent.O+parent.E+'?fmt=text').then(function(r){return r.text()}).then(function(t){parent.R['srcdoc-fetch']=parent.N(t);parent.R['srcdoc-docref']=parent.N(document.referrer)})</script>"></iframe>
+<iframe id="ab"></iframe><iframe id="ab2" src="about:blank"></iframe>
+<script>
+FIN(new Promise(function(r){setTimeout(r,300)}).then(function(){
+ var ab=document.getElementById("ab"),ab2=document.getElementById("ab2");
+ R["blank-docref"]=N(ab.contentDocument.referrer);R["blank2-docref"]=N(ab2.contentDocument.referrer);
+ return Promise.all([window.FR2||null,
+  ab.contentWindow.fetch(O+E+"?fmt=text").then(function(r){return r.text()}).then(function(t){R["blank-fetch"]=N(t)}),
+  FR("data-frame","data:text/html,<script>parent.postMessage({k:'data-frame',hdr:'',doc:document.referrer},'*')<\/script>")
+ ])}));
+</script>
+</body></html>

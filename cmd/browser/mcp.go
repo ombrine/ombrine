@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -19,13 +20,15 @@ import (
 	"browser/ui"
 )
 
-// MCP server mode (see MCP.md): `browser -mcp` speaks the Model Context
+// MCP server mode (see docs/mcp.md): `browser -mcp` speaks the Model Context
 // Protocol on stdin/stdout so an AI agent that launched the browser can
 // drive it. Headless by default; -headed shows a window.
 var (
-	mcpMode      = flag.Bool("mcp", false, "run as an MCP server on stdin/stdout for AI agents (see MCP.md); headless unless -headed")
+	mcpMode      = flag.Bool("mcp", false, "run as an MCP server on stdin/stdout for AI agents (see docs/mcp.md); headless unless -headed")
 	mcpHeaded    = flag.Bool("headed", false, "-mcp: show a browser window")
-	mcpScopes    = flag.String("mcp-scopes", "default", "-mcp: permissions of the agent, comma-separated: default (inspect,interact,eval,storage,storage.write), all, or names: inspect, interact, eval, storage, storage.write, upload, browser_data, all_tabs; -name removes one")
+	mcpScopes    = flag.String("mcp-scopes", "default", "-mcp: permissions of the agent, comma-separated: default (inspect,interact; plus storage on a temporary profile), all, or names: inspect, interact, eval, storage, storage.write, upload, browser_data, all_tabs; -name removes one")
+	mcpEval      = flag.Bool("mcp-eval", false, "-mcp: let the agent run JavaScript in pages (the eval permission)")
+	mcpStoreW    = flag.Bool("mcp-storage-write", false, "-mcp: let the agent change cookies and site storage (the storage.write permission)")
 	mcpUploadDir = flag.String("mcp-upload-dir", "", "-mcp: the only folder the agent may upload files from (default: uploads disabled)")
 	mcpAllowFile = flag.Bool("mcp-allow-file", false, "-mcp: let the agent open and read file: URLs")
 	mcpLog       = flag.String("mcp-log", "", "-mcp: also append the audit log of agent actions to this file")
@@ -45,23 +48,32 @@ func runMCP(profileDir string, w, h int, dpr float64, scripting bool, target str
 
 	scopes, bad := agent.ParseScopes(*mcpScopes)
 	if len(bad) > 0 {
-		fmt.Fprintf(os.Stderr, "browser: unknown -mcp-scopes entries: %v\n", bad)
+		warnf("unknown -mcp-scopes entries: %v\n", bad)
 		return 2, true
+	}
+	if *mcpEval {
+		scopes[agent.ScopeEval] = true
+	}
+	if *mcpStoreW {
+		scopes[agent.ScopeStorageWrite] = true
 	}
 	if *mcpUploadDir != "" {
 		abs, err := filepath.Abs(*mcpUploadDir)
 		if st, serr := os.Stat(abs); err != nil || serr != nil || !st.IsDir() {
-			fmt.Fprintln(os.Stderr, "browser: -mcp-upload-dir must be an existing folder")
+			warn("-mcp-upload-dir must be an existing folder")
 			return 2, true
 		}
 		*mcpUploadDir = abs
 		scopes[agent.ScopeUpload] = true
 	} else {
+		if scopes[agent.ScopeUpload] {
+			warn("-mcp-scopes: upload ignored: give the folder agents may upload from with -mcp-upload-dir DIR")
+		}
 		delete(scopes, agent.ScopeUpload)
 	}
 	if *mcpOut != "" {
 		if st, err := os.Stat(*mcpOut); err != nil || !st.IsDir() {
-			fmt.Fprintln(os.Stderr, "browser: -mcp-out must be an existing folder")
+			warn("-mcp-out must be an existing folder")
 			return 2, true
 		}
 	}
@@ -72,19 +84,26 @@ func runMCP(profileDir string, w, h int, dpr float64, scripting bool, target str
 	// that profile explicitly (cookies, history, ...)
 	var prof *profile.Profile
 	if profileDir != "" {
-		p, err := profile.Open(profile.Options{Dir: profileDir})
+		p, err := openRunProfile(profileDir) // locked by another instance: an error (profilerun.go)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "browser: cannot open profile:", err)
+			warn(err)
 			return 1, true
 		}
 		prof = p
 	} else {
 		prof = profile.OpenInMemory()
-		delete(scopes, agent.ScopeBrowserData) // nothing to search in a fresh profile
+		if scopes[agent.ScopeBrowserData] {
+			// nothing to search in a fresh profile (the tools say so too)
+			warn("-mcp-scopes: browser_data ignored: the temporary profile has no history, bookmarks or downloads (use -profile DIR)")
+		}
+		delete(scopes, agent.ScopeBrowserData)
+		if tempProfileStorage(*mcpScopes) {
+			scopes[agent.ScopeStorage] = true // reading the cookies of a fresh profile reveals nothing of the user's
+		}
 	}
 	defer func() {
 		if err := prof.Close(); err != nil {
-			fmt.Fprintln(os.Stderr, "browser: saving profile:", err)
+			warn("saving profile:", err)
 		}
 	}()
 	engine.Verbose = false
@@ -98,9 +117,11 @@ func runMCP(profileDir string, w, h int, dpr float64, scripting bool, target str
 			},
 		}
 		var err error
+		stopSig := quitOnSignal(prof) // kill or Ctrl+C: windows closed, the profile saved (profilerun.go)
 		platform.RunMain(func() { err = ui.Run(cfg) })
+		stopSig()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "browser:", err)
+			warn(err)
 			return 1, true
 		}
 		return 0, true
@@ -110,7 +131,7 @@ func runMCP(profileDir string, w, h int, dpr float64, scripting bool, target str
 	defer closeHostBounded(host)
 	ctl := agent.NewController(agent.ControllerConfig{
 		Host: host, Mode: agent.Isolated, UploadDir: *mcpUploadDir, AllowFile: *mcpAllowFile,
-		OutputDir: *mcpOut, OnAudit: audit.write,
+		OutputDir: *mcpOut, OnAudit: audit.write, TemporaryProfile: profileDir == "",
 	})
 	if target != "" {
 		if tabs := host.Tabs(); len(tabs) > 0 {
@@ -131,13 +152,29 @@ func runMCP(profileDir string, w, h int, dpr float64, scripting bool, target str
 		case <-ctx.Done():
 		}
 	}()
-	fmt.Fprintf(os.Stderr, "browser: MCP server on stdio (protocol %s; scopes %s; isolated %s profile)\n", mcp.LatestVersion, scopes,
+	warnf("MCP server on stdio (protocol %s; scopes %s; isolated %s profile)\n", mcp.LatestVersion, scopes,
 		map[bool]string{true: "in-memory", false: "on-disk"}[profileDir == ""])
 	if err := ctl.Server().ServeStdio(ctx, os.Stdin, protoOut, sess); err != nil && ctx.Err() == nil {
-		fmt.Fprintln(os.Stderr, "browser: mcp:", err)
+		warn("mcp:", err)
 		return 1, true
 	}
 	return 0, true
+}
+
+// hasScopeEntry reports whether the -mcp-scopes list has entry e.
+// tempProfileStorage: the default scopes on a temporary profile include
+// storage reads (an explicit list without "default" is taken as is).
+func tempProfileStorage(list string) bool {
+	return hasScopeEntry(list, "default") && !hasScopeEntry(list, "-storage")
+}
+
+func hasScopeEntry(list, e string) bool {
+	for _, f := range strings.Split(list, ",") {
+		if strings.TrimSpace(f) == e {
+			return true
+		}
+	}
+	return false
 }
 
 func closeHostBounded(h *agent.Headless) {
@@ -164,7 +201,7 @@ func newAuditSink(path string, quiet bool) *auditSink {
 	if path != "" {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "browser: -mcp-log:", err)
+			warn("-mcp-log:", err)
 		} else {
 			s.f = f
 		}

@@ -15,7 +15,7 @@ import (
 
 // Browser-UI integrity (navui.go): address bar, page-opened tabs, form
 // resubmission, JavaScript dialogs, fullscreen activation and terminal
-// output escaping. SECURITY_STATUS.md items 3 and 8 and the next tier.
+// output escaping. docs/security-status.md items 3 and 8 and the next tier.
 
 // urlRecorder records Config.OnURL.
 type urlRecorder struct {
@@ -49,7 +49,7 @@ func shownState(tp *testPage) (committed, pending string) {
 		p := d.ds.p
 		committed = p.urlStr
 		p.mu.Lock()
-		if p.nav.shownWhilePending() {
+		if p.nav.shownWhilePending(p.rel.snap.Load() != nil) {
 			pending = p.nav.displayURL()
 		}
 		p.mu.Unlock()
@@ -574,7 +574,9 @@ func TestTerminalSafe(t *testing.T) {
 		"héllo 世界":              "héllo 世界",
 	}
 	for in, want := range cases {
-		if got := TerminalSafe(in); got != want {
+		// a UTF-8 terminal (TerminalSafe follows the test's locale: an
+		// ssh session to a Mac has none)
+		if got := terminalSafe(in, false); got != want {
 			t.Errorf("TerminalSafe(%q) = %q, want %q", in, got, want)
 		}
 	}

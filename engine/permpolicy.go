@@ -53,10 +53,20 @@ const (
 	// AudioContext (engine/media.go HasStickyActivation; security review
 	// 3, M5). It is never requested through capture.
 	featAutoplay
+	// featPKCreate and featPKGet ("publickey-credentials-create" and
+	// "-get", default allowlist 'self') gate WebAuthn in cross-origin
+	// frames (passkey.go). They are never requested through capture.
+	featPKCreate
+	featPKGet
+	// featCrossOriginIsolated ("cross-origin-isolated", default
+	// allowlist 'self') gates a document's crossOriginIsolated in a
+	// cross-origin isolated page (coi.go). Never requested through
+	// capture.
+	featCrossOriginIsolated
 	numPermFeatures
 )
 
-var permFeatureNames = [numPermFeatures]string{"camera", "microphone", "display-capture", "autoplay"}
+var permFeatureNames = [numPermFeatures]string{"camera", "microphone", "display-capture", "autoplay", "publickey-credentials-create", "publickey-credentials-get", "cross-origin-isolated"}
 
 func (f permFeature) String() string {
 	if f < numPermFeatures {

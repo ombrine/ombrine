@@ -3,7 +3,6 @@
   "source": "original",
   "wait": "window.done===true",
   "allow_errors": true,
-  "known_failure": "engine: no CSP fetch/inline directives are enforced (SECURITY_STATUS PARSE-03), so nothing is blocked and no securitypolicyviolation event fires; webapi Window.ReportCSPViolation is the dispatch hook for when enforcement lands (engine/TODO.md)",
   "probes": [
     {"js": "R.ran"},
     {"js": "R.log"}

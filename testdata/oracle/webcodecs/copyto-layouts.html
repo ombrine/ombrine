@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<title>WebCodecs VideoFrame buffer construction, allocationSize and copyTo layouts</title>
+<body>
+<script>
+var R = {};
+function ex(f) { try { var v = f(); return v === undefined ? 'ok' : v; } catch (e) { return e.name; } }
+function attrs(f) {
+  return [f.format, f.codedWidth, f.codedHeight, f.displayWidth, f.displayHeight, f.timestamp, f.duration, f.rotation, f.flip,
+    [f.visibleRect.x, f.visibleRect.y, f.visibleRect.width, f.visibleRect.height].join(' '),
+    [f.codedRect.width, f.codedRect.height].join(' '),
+    [f.colorSpace.primaries, f.colorSpace.transfer, f.colorSpace.matrix, f.colorSpace.fullRange].join(' ')].join();
+}
+// 4x2 I420, Y 0..7, U 100 101, V 200 201
+var yuv = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 100, 101, 200, 201]);
+var f = new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 42, duration: 7});
+var padded = new Uint8Array([0, 1, 2, 3, 9, 9, 4, 5, 6, 7, 9, 9, 100, 101, 9, 200, 201, 9]);
+var fp = new VideoFrame(padded, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 0, layout: [{offset: 0, stride: 6}, {offset: 12, stride: 3}, {offset: 15, stride: 3}]});
+var nv = new VideoFrame(new Uint8Array([10, 11, 12, 13, 14, 15, 16, 17, 50, 60, 51, 61]), {format: 'NV12', codedWidth: 4, codedHeight: 2, timestamp: 1});
+var rgba = new VideoFrame(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), {format: 'RGBA', codedWidth: 2, codedHeight: 1, timestamp: 2});
+var rot = new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 3, rotation: 90, flip: true});
+var vis = new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 4, visibleRect: {x: 2, y: 0, width: 2, height: 2}, displayWidth: 6, displayHeight: 3});
+var bw = new VideoFrame(new Uint8Array([235, 235, 16, 16, 128, 128]), {format: 'I420', codedWidth: 2, codedHeight: 2, timestamp: 0});
+R.attrs = [attrs(f), attrs(fp), attrs(nv), attrs(rgba), attrs(rot), attrs(vis)];
+R.sizes = [f.allocationSize(), f.allocationSize({rect: {x: 2, y: 0, width: 2, height: 2}}), f.allocationSize({format: 'RGBA'}),
+  f.allocationSize({format: 'BGRX', rect: {x: 0, y: 0, width: 2, height: 2}}), nv.allocationSize(), rgba.allocationSize(),
+  f.allocationSize({layout: [{offset: 0, stride: 8}, {offset: 16, stride: 4}, {offset: 24, stride: 4}]}),
+  ex(function () { return f.allocationSize({rect: {x: 1, y: 0, width: 2, height: 2}}); }),
+  ex(function () { return f.allocationSize({layout: [{offset: 0, stride: 2}, {offset: 8, stride: 2}, {offset: 10, stride: 2}]}); }),
+  ex(function () { return f.allocationSize({format: 'NV12'}); }),
+  ex(function () { return f.allocationSize({rect: {x: 0, y: 0, width: 6, height: 2}}); })];
+R.ctorErrors = [
+  ex(function () { new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 4, timestamp: 0}); }),
+  ex(function () { new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2}); }),
+  ex(function () { new VideoFrame(yuv, {format: 'I420', codedWidth: 0, codedHeight: 2, timestamp: 0}); }),
+  ex(function () { new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 0, visibleRect: {x: 1, y: 0, width: 2, height: 2}}); }),
+  ex(function () { new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 0, displayWidth: 4}); }),
+  ex(function () { new VideoFrame(yuv, {format: 'X420', codedWidth: 4, codedHeight: 2, timestamp: 0}); }),
+  ex(function () { new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 0, layout: [{offset: 0, stride: 4}]}); }),
+  ex(function () { new VideoFrame(yuv, {format: 'I420', codedWidth: 4, codedHeight: 2, timestamp: 0, layout: [{offset: 0, stride: 4}, {offset: 4, stride: 2}, {offset: 10, stride: 2}]}); })];
+function copy(fr, opts) {
+  var d = new Uint8Array(fr.allocationSize(opts));
+  return fr.copyTo(d, opts).then(function (l) { return Array.from(d).join(' ') + '|' + l.map(function (p) { return p.offset + '/' + p.stride; }).join(' '); },
+    function (e) { return e.name; });
+}
+Promise.all([
+  copy(f), copy(fp), copy(f, {rect: {x: 2, y: 0, width: 2, height: 2}}),
+  copy(f, {rect: {x: 2, y: 0, width: 2, height: 2}, layout: [{offset: 0, stride: 3}, {offset: 10, stride: 1}, {offset: 15, stride: 1}]}),
+  copy(nv), copy(rgba),
+  copy(bw, {format: 'RGBA'}), copy(bw, {format: 'BGRX'}), copy(vis),
+  f.copyTo(new Uint8Array(4)).then(function () { return 'ok'; }, function (e) { return e.name; })
+]).then(function (r) {
+  R.copies = r.slice(0, 6);
+  R.rgb = r.slice(6);
+  var c = f.clone(); f.close();
+  R.closed = [f.format, f.codedWidth, f.displayWidth, f.visibleRect, f.codedRect, f.timestamp, f.duration, c.format, c.timestamp,
+    ex(function () { f.clone(); }), ex(function () { return f.allocationSize(); }), ex(function () { f.metadata(); })];
+  return f.copyTo(new Uint8Array(12)).then(function () { return 'ok'; }, function (e) { return e.name; });
+}).then(function (x) {
+  R.closed.push(x);
+  window.done = true;
+});
+</script>

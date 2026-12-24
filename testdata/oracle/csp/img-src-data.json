@@ -1,0 +1,16 @@
+{
+  "title": "CSP img-src 'self' data:: data: images load, blob: images are blocked",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "(R.ev||[]).slice().sort()"
+    },
+    {
+      "js": "[document.getElementById('data').naturalWidth,IM.naturalWidth]"
+    },
+    {
+      "js": "V.map(function(v){return v.replace(/blob:[^ ]*/,'blob:URL')})"
+    }
+  ]
+}

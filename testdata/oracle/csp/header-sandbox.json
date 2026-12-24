@@ -1,0 +1,19 @@
+{
+  "title": "CSP sandbox directive (header) with allow-scripts: the document gets an opaque origin, storage and cookies throw, popups and form submission are blocked",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "headers": {
+    "Content-Security-Policy": "sandbox allow-scripts"
+  },
+  "probes": [
+    {
+      "js": "[R.origin,R.cookie,R.storage,R.open]"
+    },
+    {
+      "js": "[R.child||null,R.msg||null]"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

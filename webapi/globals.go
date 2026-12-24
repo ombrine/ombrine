@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"browser/dom"
+	"browser/internal/csp"
 	"browser/internal/whatwgurl"
 	"browser/js"
 	"browser/netload"
@@ -71,7 +72,7 @@ func (w *Window) installWindow() {
 		}
 		return w.global.Value()
 	})
-	replaceable("opener", func(c *Call) js.Value { return js.Null })
+	replaceable("opener", func(c *Call) js.Value { return w.openerValue() }) // winproxy.go
 	replaceable("length", func(c *Call) js.Value { return Int(len(w.frameElements())) })
 	win.Getter("frameElement", func(c *Call) js.Value { return w.frameElementValue() })
 	win.Getter("closed", func(c *Call) js.Value { return Bool(w.closed) })
@@ -79,16 +80,36 @@ func (w *Window) installWindow() {
 	win.Prop("status", func(c *Call) js.Value { return Str(w.status) }, func(c *Call, v js.Value) { w.status = w.toStr(v) })
 	replaceable("origin", func(c *Call) js.Value { return Str(w.origin()) })
 	win.Getter("isSecureContext", func(c *Call) js.Value { return Bool(w.secureContext()) })
-	win.Getter("crossOriginIsolated", func(c *Call) js.Value { return Bool(false) })
+	win.Getter("crossOriginIsolated", func(c *Call) js.Value { return Bool(w.CrossOriginIsolated()) }) // coi.go
 	replaceable("event", func(c *Call) js.Value { return w.curEvent })
 
 	vp := func() (float64, float64) { return w.host.Viewport() }
-	replaceable("innerWidth", func(c *Call) js.Value { x, _ := vp(); return Num(math.Floor(x)) })
-	replaceable("innerHeight", func(c *Call) js.Value { _, y := vp(); return Num(math.Floor(y)) })
-	replaceable("outerWidth", func(c *Call) js.Value { x, _ := vp(); return Num(math.Floor(x)) })
-	replaceable("outerHeight", func(c *Call) js.Value { _, y := vp(); return Num(math.Floor(y)) })
-	for _, k := range []string{"screenX", "screenY", "screenLeft", "screenTop"} {
-		replaceable(k, func(c *Call) js.Value { return Int(0) })
+	// innerWidth/innerHeight follow the visual viewport (pinch zoom on a
+	// mobile viewport: visualviewport.go)
+	replaceable("innerWidth", func(c *Call) js.Value { return Num(math.Floor(w.visualViewportInfo().width)) })
+	replaceable("innerHeight", func(c *Call) js.Value { return Num(math.Floor(w.visualViewportInfo().height)) })
+	// outer size and position: the window with its frame and the
+	// browser chrome when the host knows it (ScreenHost), else the
+	// viewport at 0,0
+	replaceable("outerWidth", func(c *Call) js.Value {
+		if si := w.screenInfo(); si.HasFrame {
+			return Int(si.OuterWidth)
+		}
+		x, _ := vp()
+		return Num(math.Floor(x))
+	})
+	replaceable("outerHeight", func(c *Call) js.Value {
+		if si := w.screenInfo(); si.HasFrame {
+			return Int(si.OuterHeight)
+		}
+		_, y := vp()
+		return Num(math.Floor(y))
+	})
+	for _, k := range []string{"screenX", "screenLeft"} {
+		replaceable(k, func(c *Call) js.Value { return Int(w.screenInfo().ScreenX) })
+	}
+	for _, k := range []string{"screenY", "screenTop"} {
+		replaceable(k, func(c *Call) js.Value { return Int(w.screenInfo().ScreenY) })
 	}
 	replaceable("devicePixelRatio", func(c *Call) js.Value { return Num(w.dpr()) })
 	sx := func(c *Call) js.Value { x, _ := w.host.Scroll(); return Num(x) }
@@ -159,11 +180,24 @@ func (w *Window) installWindow() {
 			}
 		}
 		if wo, ok := w.host.(WindowOpener); ok {
-			wo.OpenWindow(u, target)
+			noopener, _ := openFeatures(c.StrOr(2, "")) // winproxy.go
+			r := wo.OpenWindow(u, target, noopener)
+			switch {
+			case noopener:
+			case r.Remote != nil:
+				return w.remoteValue(r.Remote)
+			case r.Local != nil:
+				return w.windowValue(r.Local)
+			}
 		}
 		return js.Null
 	})
-	win.Method("close", 0, func(c *Call) js.Value { return js.Undefined })
+	win.Method("close", 0, func(c *Call) js.Value {
+		if oh, ok := w.host.(OpenerHost); ok {
+			oh.CloseSelf() // winproxy.go: script-opened top-level windows only
+		}
+		return js.Undefined
+	})
 	win.Method("stop", 0, func(c *Call) js.Value { return js.Undefined })
 	win.Method("focus", 0, func(c *Call) js.Value { return js.Undefined })
 	win.Method("blur", 0, func(c *Call) js.Value { return js.Undefined })
@@ -384,9 +418,27 @@ func (w *Window) setLocationPart(c *Call, part, v string) {
 // navigate performs a navigation; fragment-only changes are handled
 // without a new document (hashchange).
 func (w *Window) navigate(u *url.URL, replace bool) {
+	w.navigateFromWindow(u, replace, w)
+}
+
+// navigateFromWindow is navigate with the window whose script initiated
+// the navigation: a javascript: URL is checked against the initiator's
+// CSP list (script-src-elem inline check, reported at the initiator),
+// then runs in w.
+func (w *Window) navigateFromWindow(u *url.URL, replace bool, initiator *Window) {
 	cur := w.docURL()
-	if u.Scheme == "javascript" {
-		src, _ := url.PathUnescape(strings.TrimPrefix(u.String(), "javascript:"))
+	if strings.EqualFold(u.Scheme, "javascript") {
+		if initiator == nil {
+			initiator = w
+		}
+		if !initiator.cspAllowsInline(csp.InlineNavigation, nil, u.String()) {
+			return
+		}
+		src, _ := url.PathUnescape(u.String()[len("javascript:"):])
+		src, ok := w.TrustedJavaScriptURL(src) // trustedtypes.go
+		if !ok {
+			return
+		}
 		w.Post("javascript-url", func() { w.ExecuteScript(nil, src, cur.String()) })
 		return
 	}
@@ -433,6 +485,7 @@ func (w *Window) fragmentNavigateTo(u *url.URL, nu string, replace bool) {
 	}
 	old := w.doc.URL
 	w.doc.URL = nu
+	w.swNoteURL() // Client.url (sw_container.go)
 	w.historyState = nil
 	w.historyStateJS = js.Undefined
 	w.host.PushState(nil, "", nu, replace)
@@ -483,6 +536,7 @@ func (w *Window) PopState(state any, newURL string) {
 	}
 	old := w.doc.URL
 	w.doc.URL = newURL
+	w.swNoteURL() // Client.url (sw_container.go)
 	w.historyState = state
 	w.historyStateJS = js.Undefined
 	sv := w.historyStateValue()
@@ -537,7 +591,7 @@ func (w *Window) installHistory(win *Class) {
 	push := func(replace bool) Fn {
 		return func(c *Call) js.Value {
 			c.Need(2)
-			s, err := w.serialize(c.Arg(0))
+			s, err := w.serializeForStorage(c.Arg(0))
 			c.Check(err)
 			nu := w.docURL()
 			if c.Has(2) && !c.Arg(2).IsNull() {
@@ -551,6 +605,7 @@ func (w *Window) installHistory(win *Class) {
 				nu = u
 			}
 			w.doc.URL = nu.String()
+			w.swNoteURL() // Client.url (sw_container.go)
 			w.historyState = s
 			w.historyStateJS = js.Undefined
 			w.host.PushState(s, c.StrOr(1, ""), nu.String(), replace)
@@ -646,6 +701,7 @@ func (w *Window) installNavigator(win *Class) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			c.TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S).")
 		}
+		u = w.cspUpgrade(u) // upgrade-insecure-requests (csp.go)
 		var body []byte
 		ctype := ""
 		if d := c.Arg(1); !d.IsNullish() {
@@ -675,19 +731,26 @@ func (w *Window) installNavigator(win *Class) {
 				mode = "cors"
 			}
 		}
+		if !w.cspAllowsRequest(csp.ConnectSrc, u) {
+			return Bool(true) // blocked by connect-src: reported, not sent (Chromium still returns true)
+		}
 		docURL, org := w.netContext()
 		nr := &netRequest{url: u, method: "POST", header: hdr, body: body, mode: mode, credentials: "include",
-			cache: "no-store", redirect: "follow", referrer: "client", docURL: docURL, origin: org.Serialize(), org: org,
-			topURL: w.topDocURL(), loader: ld, space: w.addrSpace()}
+			cache: "no-store", redirect: "follow", referrer: w.clientReferrer("client"), docURL: docURL, origin: org.Serialize(), org: org,
+			topURL: w.topDocURL(), loader: ld, space: w.addrSpace(), refPolicy: w.docReferrerPolicy()} // referrer.go
+		w.cspNetRequest(nr)
 		// through the page's request scheduler (netbudget.go): a beacon
 		// flood queues instead of opening a socket per call, and fails
 		// once the queue is full
-		tctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+		// a beacon outlives its document (it is sent from pagehide and
+		// unload, then the window closes): not cancelled with w.ctx
+		tctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), 30*time.Second)
 		w.fetchScheduled(tctx, nr, "beacon", func(fn func()) { fn() }, func(*netResponse, error) { cancel() })
 		return Bool(true)
 	})
 	n.Method("vibrate", 1, func(c *Call) js.Value { return Bool(false) })
 	n.Method("registerProtocolHandler", 2, func(c *Call) js.Value { return js.Undefined })
+	w.installUserActivation(n) // useractivation.go
 	obj := w.rt.NewHostObject(n.JS, &struct{ nav bool }{true})
 	w.navigatorObj = obj
 	win.Getter("navigator", func(c *Call) js.Value { return w.navigatorObj.Value() })
@@ -699,26 +762,27 @@ func (w *Window) installNavigator(win *Class) {
 
 func (w *Window) installScreen(win *Class) {
 	s := w.DefineClass("Screen", "EventTarget", nil, 0)
-	sw, sh := w.opts.ScreenWidth, w.opts.ScreenHeight
-	if sw <= 0 || sh <= 0 {
-		sw, sh = 1920, 1080
-	}
 	num := func(name string, v int) { s.Getter(name, func(c *Call) js.Value { return Int(v) }) }
-	num("width", sw)
-	num("height", sh)
-	num("availWidth", sw)
-	num("availHeight", sh)
-	num("availLeft", 0)
-	num("availTop", 0)
+	live := func(name string, f func(si ScreenInfo) int) {
+		s.Getter(name, func(c *Call) js.Value { return Int(f(w.screenInfo())) })
+	}
+	live("width", func(si ScreenInfo) int { return si.Width })
+	live("height", func(si ScreenInfo) int { return si.Height })
+	live("availWidth", func(si ScreenInfo) int { return si.AvailWidth })
+	live("availHeight", func(si ScreenInfo) int { return si.AvailHeight })
+	live("availLeft", func(si ScreenInfo) int { return si.AvailLeft })
+	live("availTop", func(si ScreenInfo) int { return si.AvailTop })
 	num("colorDepth", 24)
 	num("pixelDepth", 24)
 	s.Getter("isExtended", func(c *Call) js.Value { return Bool(false) })
+	s.Handlers("change")
 	so := w.rt.NewObject()
-	typ := "landscape-primary"
-	if sh > sw {
-		typ = "portrait-primary"
-	}
-	so.DefineDataProperty("type", Str(typ), false, true, true)
+	so.DefineAccessor("type", w.Func("get type", 0, func(c *Call) js.Value {
+		if si := w.screenInfo(); si.Height > si.Width {
+			return Str("portrait-primary")
+		}
+		return Str("landscape-primary")
+	}), nil, true, true)
 	so.DefineDataProperty("angle", Int(0), false, true, true)
 	so.DefineDataProperty("onchange", js.Null, true, true, true)
 	for _, m := range []string{"addEventListener", "removeEventListener"} {
@@ -732,17 +796,20 @@ func (w *Window) installScreen(win *Class) {
 	t := &Target{}
 	w.screenObj = w.rt.NewHostObject(s.JS, t)
 	t.obj = w.screenObj
+	w.screenTarget = t
+	w.lastScreen = w.screenInfo()
 	win.Replaceable("screen", func(c *Call) js.Value { return w.screenObj.Value() })
 
 	// visualViewport
 	vv := w.DefineClass("VisualViewport", "EventTarget", nil, 0)
-	vv.Getter("width", func(c *Call) js.Value { x, _ := w.host.Viewport(); return Num(x) })
-	vv.Getter("height", func(c *Call) js.Value { _, y := w.host.Viewport(); return Num(y) })
-	vv.Getter("offsetLeft", func(c *Call) js.Value { return Int(0) })
-	vv.Getter("offsetTop", func(c *Call) js.Value { return Int(0) })
-	vv.Getter("pageLeft", func(c *Call) js.Value { x, _ := w.host.Scroll(); return Num(x) })
-	vv.Getter("pageTop", func(c *Call) js.Value { _, y := w.host.Scroll(); return Num(y) })
-	vv.Getter("scale", func(c *Call) js.Value { return Int(1) })
+	vvi := w.visualViewportInfo // visualviewport.go
+	vv.Getter("width", func(c *Call) js.Value { return Num(vvi().width) })
+	vv.Getter("height", func(c *Call) js.Value { return Num(vvi().height) })
+	vv.Getter("offsetLeft", func(c *Call) js.Value { return Num(vvi().offsetLeft) })
+	vv.Getter("offsetTop", func(c *Call) js.Value { return Num(vvi().offsetTop) })
+	vv.Getter("pageLeft", func(c *Call) js.Value { return Num(vvi().pageLeft) })
+	vv.Getter("pageTop", func(c *Call) js.Value { return Num(vvi().pageTop) })
+	vv.Getter("scale", func(c *Call) js.Value { return Num(vvi().scale) })
 	vv.Handlers("resize", "scroll", "scrollend")
 	vt := &Target{}
 	w.visualViewport = w.rt.NewHostObject(vv.JS, vt)

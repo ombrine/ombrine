@@ -6,6 +6,8 @@ import (
 	"runtime/metrics"
 	"testing"
 	"time"
+
+	"browser/js"
 )
 
 // peakHeapDuring returns how far the live heap grew above its starting
@@ -63,6 +65,10 @@ for (var i = 0; i < %d; i++) { var s = document.createElement('script'); s.type 
 		})
 		tp := newWebPage(t)
 		defer tp.Close()
+		// start cold: with the script already in the code cache (an
+		// earlier run of this test in the process), the classic half
+		// compiles nothing and the comparison below means nothing
+		js.ClearCodeCache()
 		return peakHeapDuring(func() {
 			tp.load(s.URL + "/p")
 			tp.waitFor(typ+" scripts", func(d *Doc) bool { return tp.logs.has("log allran") })

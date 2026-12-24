@@ -1,0 +1,2207 @@
+{
+ "comment": "WPT expectations for html/canvas/ (cmd/wpt -update). Recorded for html/canvas/offscreen and html/canvas/element/canvas-context only (2026-12-24); the other html/canvas directories have no baseline yet. Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/html/canvas/element/canvas-context/getContext-options-reentrancy.window.html": {
+   "fail_others": true,
+   "pass": [
+    "getContext(\"2d\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"2d\") whose options getter throws leaves the context mode as none",
+    "getContext(\"bitmaprenderer\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"bitmaprenderer\") whose options getter throws leaves the context mode as none",
+    "getContext(\"webgl\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"webgl\") returns null after getContext(\"webgl2\") and an earlier throwing getContext(\"webgl\") call",
+    "getContext(\"webgl\") whose options getter throws leaves the context mode as none",
+    "getContext(\"webgl2\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"webgl2\") returns null after getContext(\"webgl\") and an earlier throwing getContext(\"webgl2\") call",
+    "getContext(\"webgl2\") whose options getter throws leaves the context mode as none"
+   ]
+  },
+  "/html/canvas/offscreen/OffscreenCanvas-ctx-font-sibling-index-invalid.tentative.html": {
+   "fail": [
+    "OffscreenCanvas ctx.font should ignore element-dependent calc and preserve previous value"
+   ]
+  },
+  "/html/canvas/offscreen/canvas-context/getContext-options-reentrancy.any.html": {
+   "fail_others": true,
+   "pass": [
+    "getContext(\"2d\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"2d\") whose options getter throws leaves the context mode as none",
+    "getContext(\"bitmaprenderer\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"bitmaprenderer\") whose options getter throws leaves the context mode as none",
+    "getContext(\"webgl\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"webgl\") returns null after getContext(\"webgl2\") and an earlier throwing getContext(\"webgl\") call",
+    "getContext(\"webgl\") whose options getter throws leaves the context mode as none",
+    "getContext(\"webgl2\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"webgl2\") returns null after getContext(\"webgl\") and an earlier throwing getContext(\"webgl2\") call",
+    "getContext(\"webgl2\") whose options getter throws leaves the context mode as none"
+   ]
+  },
+  "/html/canvas/offscreen/canvas-context/getContext-options-reentrancy.any.worker.html": {
+   "fail_others": true,
+   "pass": [
+    "getContext(\"2d\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"2d\") whose options getter throws leaves the context mode as none",
+    "getContext(\"bitmaprenderer\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"bitmaprenderer\") whose options getter throws leaves the context mode as none",
+    "getContext(\"webgl\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"webgl\") returns null after getContext(\"webgl2\") and an earlier throwing getContext(\"webgl\") call",
+    "getContext(\"webgl\") whose options getter throws leaves the context mode as none",
+    "getContext(\"webgl2\") forwards converted options once when getter leaves context mode as none",
+    "getContext(\"webgl2\") returns null after getContext(\"webgl\") and an earlier throwing getContext(\"webgl2\") call",
+    "getContext(\"webgl2\") whose options getter throws leaves the context mode as none"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.clearRect.html": {
+   "fail": [
+    "clearRect() clears pixels of a display-p3 float16 canvas",
+    "clearRect() clears pixels of a display-p3-linear float16 canvas",
+    "clearRect() clears pixels of a srgb float16 canvas",
+    "clearRect() clears pixels of a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.clearRect.worker.html": {
+   "fail": [
+    "clearRect() clears pixels of a display-p3 float16 canvas",
+    "clearRect() clears pixels of a display-p3-linear float16 canvas",
+    "clearRect() clears pixels of a srgb float16 canvas",
+    "clearRect() clears pixels of a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.clip.html": {
+   "fail": [
+    "Drawing through a clip keeps float16 precision in a display-p3 canvas",
+    "Drawing through a clip keeps float16 precision in a display-p3-linear canvas",
+    "Drawing through a clip keeps float16 precision in a srgb canvas",
+    "Drawing through a clip keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.clip.worker.html": {
+   "fail": [
+    "Drawing through a clip keeps float16 precision in a display-p3 canvas",
+    "Drawing through a clip keeps float16 precision in a display-p3-linear canvas",
+    "Drawing through a clip keeps float16 precision in a srgb canvas",
+    "Drawing through a clip keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.createImageBitmap.html": {
+   "fail": [
+    "Drawing an ImageBitmap of float16 data keeps its precision in a display-p3 canvas",
+    "Drawing an ImageBitmap of float16 data keeps its precision in a display-p3-linear canvas",
+    "Drawing an ImageBitmap of float16 data keeps its precision in a srgb canvas",
+    "Drawing an ImageBitmap of float16 data keeps its precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.createImageBitmap.worker.html": {
+   "fail": [
+    "Drawing an ImageBitmap of float16 data keeps its precision in a display-p3 canvas",
+    "Drawing an ImageBitmap of float16 data keeps its precision in a display-p3-linear canvas",
+    "Drawing an ImageBitmap of float16 data keeps its precision in a srgb canvas",
+    "Drawing an ImageBitmap of float16 data keeps its precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.drawImage.canvas.html": {
+   "fail": [
+    "drawImage() of a float16 canvas keeps its precision and range in a display-p3 canvas",
+    "drawImage() of a float16 canvas keeps its precision and range in a display-p3-linear canvas",
+    "drawImage() of a float16 canvas keeps its precision and range in a srgb canvas",
+    "drawImage() of a float16 canvas keeps its precision and range in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.drawImage.canvas.worker.html": {
+   "fail": [
+    "drawImage() of a float16 canvas keeps its precision and range in a display-p3 canvas",
+    "drawImage() of a float16 canvas keeps its precision and range in a display-p3-linear canvas",
+    "drawImage() of a float16 canvas keeps its precision and range in a srgb canvas",
+    "drawImage() of a float16 canvas keeps its precision and range in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.fillRect.html": {
+   "fail": [
+    "fillRect() keeps float16 precision in a display-p3 canvas",
+    "fillRect() keeps float16 precision in a display-p3-linear canvas",
+    "fillRect() keeps float16 precision in a srgb canvas",
+    "fillRect() keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.fillRect.worker.html": {
+   "fail": [
+    "fillRect() keeps float16 precision in a display-p3 canvas",
+    "fillRect() keeps float16 precision in a display-p3-linear canvas",
+    "fillRect() keeps float16 precision in a srgb canvas",
+    "fillRect() keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.globalAlpha.html": {
+   "fail": [
+    "globalAlpha keeps float16 precision in a display-p3 canvas",
+    "globalAlpha keeps float16 precision in a display-p3-linear canvas",
+    "globalAlpha keeps float16 precision in a srgb canvas",
+    "globalAlpha keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.globalAlpha.worker.html": {
+   "fail": [
+    "globalAlpha keeps float16 precision in a display-p3 canvas",
+    "globalAlpha keeps float16 precision in a display-p3-linear canvas",
+    "globalAlpha keeps float16 precision in a srgb canvas",
+    "globalAlpha keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.globalCompositeOperation.html": {
+   "fail": [
+    "Compositing and blending keep float16 precision in a display-p3 canvas",
+    "Compositing and blending keep float16 precision in a display-p3-linear canvas",
+    "Compositing and blending keep float16 precision in a srgb canvas",
+    "Compositing and blending keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.globalCompositeOperation.worker.html": {
+   "fail": [
+    "Compositing and blending keep float16 precision in a display-p3 canvas",
+    "Compositing and blending keep float16 precision in a display-p3-linear canvas",
+    "Compositing and blending keep float16 precision in a srgb canvas",
+    "Compositing and blending keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.gradient.html": {
+   "fail": [
+    "Gradients keep float16 precision in a display-p3 canvas",
+    "Gradients keep float16 precision in a display-p3-linear canvas",
+    "Gradients keep float16 precision in a srgb canvas",
+    "Gradients keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.gradient.worker.html": {
+   "fail": [
+    "Gradients keep float16 precision in a display-p3 canvas",
+    "Gradients keep float16 precision in a display-p3-linear canvas",
+    "Gradients keep float16 precision in a srgb canvas",
+    "Gradients keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.defaultPixelFormat.html": {
+   "fail": [
+    "createImageData() and getImageData() default to rgba-unorm8 in a display-p3 float16 canvas",
+    "createImageData() and getImageData() default to rgba-unorm8 in a display-p3-linear float16 canvas",
+    "createImageData() and getImageData() default to rgba-unorm8 in a srgb float16 canvas",
+    "createImageData() and getImageData() default to rgba-unorm8 in a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.defaultPixelFormat.worker.html": {
+   "fail": [
+    "createImageData() and getImageData() default to rgba-unorm8 in a display-p3 float16 canvas",
+    "createImageData() and getImageData() default to rgba-unorm8 in a display-p3-linear float16 canvas",
+    "createImageData() and getImageData() default to rgba-unorm8 in a srgb float16 canvas",
+    "createImageData() and getImageData() default to rgba-unorm8 in a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.float16.html": {
+   "fail": [
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a display-p3 canvas",
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a display-p3-linear canvas",
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a srgb canvas",
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.float16.worker.html": {
+   "fail": [
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a display-p3 canvas",
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a display-p3-linear canvas",
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a srgb canvas",
+    "putImageData() and getImageData() with rgba-float16 data keep float16 precision and range in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.serialize.html": {
+   "fail": [
+    "Structured cloning keeps the pixelFormat and data of display-p3 rgba-float16 ImageData",
+    "Structured cloning keeps the pixelFormat and data of display-p3-linear rgba-float16 ImageData",
+    "Structured cloning keeps the pixelFormat and data of srgb rgba-float16 ImageData",
+    "Structured cloning keeps the pixelFormat and data of srgb-linear rgba-float16 ImageData"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.serialize.worker.html": {
+   "fail": [
+    "Structured cloning keeps the pixelFormat and data of display-p3 rgba-float16 ImageData",
+    "Structured cloning keeps the pixelFormat and data of display-p3-linear rgba-float16 ImageData",
+    "Structured cloning keeps the pixelFormat and data of srgb rgba-float16 ImageData",
+    "Structured cloning keeps the pixelFormat and data of srgb-linear rgba-float16 ImageData"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.unorm8.html": {
+   "fail": [
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a display-p3 float16 canvas",
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a display-p3-linear float16 canvas",
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a srgb float16 canvas",
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.imageData.unorm8.worker.html": {
+   "fail": [
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a display-p3 float16 canvas",
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a display-p3-linear float16 canvas",
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a srgb float16 canvas",
+    "putImageData() and getImageData() with rgba-unorm8 data convert to and from a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.path.fill.html": {
+   "fail": [
+    "fill() of each kind of path segment keeps float16 precision in a display-p3 canvas",
+    "fill() of each kind of path segment keeps float16 precision in a display-p3-linear canvas",
+    "fill() of each kind of path segment keeps float16 precision in a srgb canvas",
+    "fill() of each kind of path segment keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.path.fill.worker.html": {
+   "fail": [
+    "fill() of each kind of path segment keeps float16 precision in a display-p3 canvas",
+    "fill() of each kind of path segment keeps float16 precision in a display-p3-linear canvas",
+    "fill() of each kind of path segment keeps float16 precision in a srgb canvas",
+    "fill() of each kind of path segment keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.path.stroke.html": {
+   "fail": [
+    "stroke() keeps float16 precision in a display-p3 canvas",
+    "stroke() keeps float16 precision in a display-p3-linear canvas",
+    "stroke() keeps float16 precision in a srgb canvas",
+    "stroke() keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.path.stroke.worker.html": {
+   "fail": [
+    "stroke() keeps float16 precision in a display-p3 canvas",
+    "stroke() keeps float16 precision in a display-p3-linear canvas",
+    "stroke() keeps float16 precision in a srgb canvas",
+    "stroke() keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.path2d.html": {
+   "fail": [
+    "Filling and stroking a Path2D keeps float16 precision in a display-p3 canvas",
+    "Filling and stroking a Path2D keeps float16 precision in a display-p3-linear canvas",
+    "Filling and stroking a Path2D keeps float16 precision in a srgb canvas",
+    "Filling and stroking a Path2D keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.path2d.worker.html": {
+   "fail": [
+    "Filling and stroking a Path2D keeps float16 precision in a display-p3 canvas",
+    "Filling and stroking a Path2D keeps float16 precision in a display-p3-linear canvas",
+    "Filling and stroking a Path2D keeps float16 precision in a srgb canvas",
+    "Filling and stroking a Path2D keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.pattern.html": {
+   "fail": [
+    "A pattern from a float16 canvas keeps float16 precision in a display-p3 canvas",
+    "A pattern from a float16 canvas keeps float16 precision in a display-p3-linear canvas",
+    "A pattern from a float16 canvas keeps float16 precision in a srgb canvas",
+    "A pattern from a float16 canvas keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.pattern.worker.html": {
+   "fail": [
+    "A pattern from a float16 canvas keeps float16 precision in a display-p3 canvas",
+    "A pattern from a float16 canvas keeps float16 precision in a display-p3-linear canvas",
+    "A pattern from a float16 canvas keeps float16 precision in a srgb canvas",
+    "A pattern from a float16 canvas keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.reset.html": {
+   "fail": [
+    "reset() keeps the color type of a display-p3 float16 canvas",
+    "reset() keeps the color type of a display-p3-linear float16 canvas",
+    "reset() keeps the color type of a srgb float16 canvas",
+    "reset() keeps the color type of a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.reset.worker.html": {
+   "fail": [
+    "reset() keeps the color type of a display-p3 float16 canvas",
+    "reset() keeps the color type of a display-p3-linear float16 canvas",
+    "reset() keeps the color type of a srgb float16 canvas",
+    "reset() keeps the color type of a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.resize.html": {
+   "fail": [
+    "Resizing a display-p3 float16 canvas keeps its color type",
+    "Resizing a display-p3-linear float16 canvas keeps its color type",
+    "Resizing a srgb float16 canvas keeps its color type",
+    "Resizing a srgb-linear float16 canvas keeps its color type"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.resize.worker.html": {
+   "fail": [
+    "Resizing a display-p3 float16 canvas keeps its color type",
+    "Resizing a display-p3-linear float16 canvas keeps its color type",
+    "Resizing a srgb float16 canvas keeps its color type",
+    "Resizing a srgb-linear float16 canvas keeps its color type"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.shadow.html": {
+   "fail": [
+    "Shadows keep float16 precision in a display-p3 canvas",
+    "Shadows keep float16 precision in a display-p3-linear canvas",
+    "Shadows keep float16 precision in a srgb canvas",
+    "Shadows keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.shadow.worker.html": {
+   "fail": [
+    "Shadows keep float16 precision in a display-p3 canvas",
+    "Shadows keep float16 precision in a display-p3-linear canvas",
+    "Shadows keep float16 precision in a srgb canvas",
+    "Shadows keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.strokeRect.html": {
+   "fail": [
+    "strokeRect() keeps float16 precision in a display-p3 canvas",
+    "strokeRect() keeps float16 precision in a display-p3-linear canvas",
+    "strokeRect() keeps float16 precision in a srgb canvas",
+    "strokeRect() keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.strokeRect.worker.html": {
+   "fail": [
+    "strokeRect() keeps float16 precision in a display-p3 canvas",
+    "strokeRect() keeps float16 precision in a display-p3-linear canvas",
+    "strokeRect() keeps float16 precision in a srgb canvas",
+    "strokeRect() keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.text.html": {
+   "fail": [
+    "fillText() and strokeText() keep float16 precision in a display-p3 canvas",
+    "fillText() and strokeText() keep float16 precision in a display-p3-linear canvas",
+    "fillText() and strokeText() keep float16 precision in a srgb canvas",
+    "fillText() and strokeText() keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.text.worker.html": {
+   "fail": [
+    "fillText() and strokeText() keep float16 precision in a display-p3 canvas",
+    "fillText() and strokeText() keep float16 precision in a display-p3-linear canvas",
+    "fillText() and strokeText() keep float16 precision in a srgb canvas",
+    "fillText() and strokeText() keep float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.toneMapping.extended.html": {
+   "fail": [
+    "The extended tone mapping mode does not change the color values of a display-p3 float16 canvas",
+    "The extended tone mapping mode does not change the color values of a display-p3-linear float16 canvas",
+    "The extended tone mapping mode does not change the color values of a srgb float16 canvas",
+    "The extended tone mapping mode does not change the color values of a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.toneMapping.extended.worker.html": {
+   "fail": [
+    "The extended tone mapping mode does not change the color values of a display-p3 float16 canvas",
+    "The extended tone mapping mode does not change the color values of a display-p3-linear float16 canvas",
+    "The extended tone mapping mode does not change the color values of a srgb float16 canvas",
+    "The extended tone mapping mode does not change the color values of a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.transferToImageBitmap.html": {
+   "fail": [
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a display-p3 canvas",
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a display-p3-linear canvas",
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a srgb canvas",
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.transferToImageBitmap.worker.html": {
+   "fail": [
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a display-p3 canvas",
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a display-p3-linear canvas",
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a srgb canvas",
+    "Drawing the ImageBitmap transferred from a float16 OffscreenCanvas keeps its precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.transform.html": {
+   "fail": [
+    "Drawing with a transformation keeps float16 precision in a display-p3 canvas",
+    "Drawing with a transformation keeps float16 precision in a display-p3-linear canvas",
+    "Drawing with a transformation keeps float16 precision in a srgb canvas",
+    "Drawing with a transformation keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.float16.transform.worker.html": {
+   "fail": [
+    "Drawing with a transformation keeps float16 precision in a display-p3 canvas",
+    "Drawing with a transformation keeps float16 precision in a display-p3-linear canvas",
+    "Drawing with a transformation keeps float16 precision in a srgb canvas",
+    "Drawing with a transformation keeps float16 precision in a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.u8p3.to.u8srgb.to.u8p3.html": {
+   "fail": [
+    "test srgb unorm8 canvas storing 8-bit display-p3 data accurately"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.u8p3.to.u8srgb.to.u8p3.worker.html": {
+   "fail": [
+    "test srgb unorm8 canvas storing 8-bit display-p3 data accurately"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.u8srgb.to.u8p3.to.u8srgb.html": {
+   "fail": [
+    "test display-p3 unorm8 canvas not storing 8-bit srgb data accurately"
+   ]
+  },
+  "/html/canvas/offscreen/color-type/2d.color.type.u8srgb.to.u8p3.to.u8srgb.worker.html": {
+   "fail": [
+    "test display-p3 unorm8 canvas not storing 8-bit srgb data accurately"
+   ]
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.drawImage.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.drawImage.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.fillRect.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.fillRect.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.pattern.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.no_shadow.pattern.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.drawImage.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.drawImage.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.fillRect.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.fillRect.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.pattern.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.pattern.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.drawImage.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.drawImage.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.fillRect.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.pattern.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.pattern.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.drawImage.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.drawImage.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.fillRect.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.fillRect.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.pattern.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.pattern.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/drawing-images-to-the-canvas/2d.drawImage.zerosource.image.html": {
+   "fail": [
+    "drawImage with zero-sized source rectangle from image draws nothing without exception"
+   ]
+  },
+  "/html/canvas/offscreen/drawing-rectangles-to-the-canvas/2d.strokeRect.zero.4.html": {
+   "fail": [
+    "strokeRect of Nx0 pixels draws a closed line with no caps"
+   ]
+  },
+  "/html/canvas/offscreen/drawing-rectangles-to-the-canvas/2d.strokeRect.zero.4.worker.html": {
+   "fail": [
+    "strokeRect of Nx0 pixels draws a closed line with no caps"
+   ]
+  },
+  "/html/canvas/offscreen/drawing-rectangles-to-the-canvas/2d.strokeRect.zero.5.html": {
+   "fail": [
+    "strokeRect of Nx0 pixels draws a closed line with joins"
+   ]
+  },
+  "/html/canvas/offscreen/drawing-rectangles-to-the-canvas/2d.strokeRect.zero.5.worker.html": {
+   "fail": [
+    "strokeRect of Nx0 pixels draws a closed line with joins"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.CSSHSL.html": {
+   "fail": [
+    "CSSHSL works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.CSSRGB.html": {
+   "fail": [
+    "CSSRGB works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.colormix.html": {
+   "fail": [
+    "color-mix works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.colormix.worker.html": {
+   "fail": [
+    "color-mix works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.lightdark.dependent.html": {
+   "fail": [
+    "Computationally dependent light-dark() is rejected without a style context"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.lightdark.dependent.worker.html": {
+   "fail": [
+    "Computationally dependent light-dark() is rejected without a style context"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.hsl-clamp-1.html": {
+   "fail": [
+    "OffscreenCanvas test: 2d.fillStyle.parse.hsl-clamp-1"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.hsl-clamp-1.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.hsla-clamp-1.html": {
+   "fail": [
+    "OffscreenCanvas test: 2d.fillStyle.parse.hsla-clamp-1"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.hsla-clamp-1.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-1.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-1.worker.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-2.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-2.worker.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-3.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-3.worker.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-4.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.parse.invalid.no-context.em-4.worker.html": {
+   "fail": [
+    "Colors depending on a style context are invalid in OffscreenCanvas"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.relativecolor.html": {
+   "fail": [
+    "Relative color works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.fillStyle.relativecolor.worker.html": {
+   "fail": [
+    "Relative color works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.interpolate.overlap.html": {
+   "fail": [
+    "OffscreenCanvas test: 2d.gradient.interpolate.overlap"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.interpolate.overlap.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.object.update.html": {
+   "fail": [
+    "OffscreenCanvas test: 2d.gradient.object.update"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.object.update.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.relativecolor.html": {
+   "fail": [
+    "Relative color works as CanvasGradient color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.relativecolor.worker.html": {
+   "fail": [
+    "Relative color works as CanvasGradient color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.strokeStyle.colormix.html": {
+   "fail": [
+    "color-mix works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.strokeStyle.relativecolor.html": {
+   "fail": [
+    "Relative color works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/fill-and-stroke-styles/2d.strokeStyle.relativecolor.worker.html": {
+   "fail": [
+    "Relative color works as color input"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.blur.exceptions.tentative.html": {
+   "fail": [
+    "Test exceptions on gaussianBlur filter"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.blur.exceptions.tentative.worker.html": {
+   "fail": [
+    "Test exceptions on gaussianBlur filter"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.colorMatrix.tentative.html": {
+   "fail": [
+    "Test the functionality of ColorMatrix filters"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.colorMatrix.tentative.worker.html": {
+   "fail": [
+    "Test the functionality of ColorMatrix filters"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.gamma.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.identity.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.linear.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.componentTransfer.table.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.convolveMatrix.exceptions.tentative.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() convolveMatrix"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.convolveMatrix.exceptions.tentative.worker.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() convolveMatrix"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.exceptions.tentative.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() dropShadow object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.exceptions.tentative.worker.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() dropShadow object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.dropShadow.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.tentative.html": {
+   "fail": [
+    "Test CanvasFilter() object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.tentative.worker.html": {
+   "fail": [
+    "Test CanvasFilter() object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.turbulence.inputTypes.tentative.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() turbulence object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.canvasFilterObject.turbulence.inputTypes.tentative.worker.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() turbulence object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.drop-shadow-globalAlpha.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.drop-shadow-globalAlpha.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.colorMatrix.tentative.html": {
+   "fail": [
+    "Test the functionality of ColorMatrix filters"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.colorMatrix.tentative.worker.html": {
+   "fail": [
+    "Test the functionality of ColorMatrix filters"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.discrete.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.discrete.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.gamma.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.gamma.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.identity.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.identity.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.linear.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.linear.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.table.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.componentTransfer.table.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.convolveMatrix.exceptions.tentative.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() convolveMatrix"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.convolveMatrix.exceptions.tentative.worker.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() convolveMatrix"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.dropShadow.exceptions.tentative.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() dropShadow object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.dropShadow.exceptions.tentative.worker.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() dropShadow object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.dropShadow.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.dropShadow.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.gaussianBlur.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.gaussianBlur.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.turbulence.inputTypes.tentative.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() turbulence object"
+   ]
+  },
+  "/html/canvas/offscreen/filters/2d.filter.layers.turbulence.inputTypes.tentative.worker.html": {
+   "fail": [
+    "Test exceptions on CanvasFilter() turbulence object"
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.isotropic.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.isotropic.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-x.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-x.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-y.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.mostly-y.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.x-only.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.x-only.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.y-only.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.anisotropic-blur.y-only.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.beginLayer-options.tentative.html": {
+   "fail": [
+    "Checks beginLayer works for different option parameter values"
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.beginLayer-options.tentative.worker.html": {
+   "fail": [
+    "Checks beginLayer works for different option parameter values"
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.no-clipping.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.no-clipping.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.no-clipping.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.no-clipping.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.with-clipping.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.with-clipping.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.with-clipping.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.blur-from-outside-canvas.with-clipping.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clearRect.full.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clearRect.full.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clearRect.partial.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clearRect.partial.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clip-inside-and-outside.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clip-inside-and-outside.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clip-inside.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clip-inside.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clip-outside.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.clip-outside.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.cross-layer-paths.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.cross-layer-paths.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.css-filters.blur-and-shadow.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.css-filters.blur-and-shadow.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.css-filters.blur.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.css-filters.blur.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.css-filters.shadow.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.css-filters.shadow.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.getTransform.html": {
+   "fail": [
+    "Tests getTransform inside layers."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.getTransform.worker.html": {
+   "fail": [
+    "Tests getTransform inside layers."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.resetTransform.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.resetTransform.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.setTransform.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.setTransform.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.shadow-in-transformed-layer.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.ctm.shadow-in-transformed-layer.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.draw-in-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.draw-in-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.drawImage.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.drawImage.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.drawImage.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.drawImage.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.exceptions-are-no-op.tentative.html": {
+   "fail": [
+    "Checks that the context state is left unchanged if beginLayer throws."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.exceptions-are-no-op.tentative.worker.html": {
+   "fail": [
+    "Checks that the context state is left unchanged if beginLayer throws."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.no-transform.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.no-transform.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.rotation.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.ctx-filter.rotation.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.no-transform.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.ctx-filter.rotation.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.no-transform.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.filter.no-cxt-filter.rotation.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.no-transform.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.no-transform.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.rotation.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.global-states.no-cxt-filter.rotation.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.globalCompositeOperation.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.globalCompositeOperation.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-reset-endLayer.html": {
+   "fail": [
+    "Raises exception on beginLayer() + reset() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-reset-endLayer.worker.html": {
+   "fail": [
+    "Raises exception on beginLayer() + reset() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-restore.html": {
+   "fail": [
+    "Raises exception on beginLayer() + restore()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-restore.worker.html": {
+   "fail": [
+    "Raises exception on beginLayer() + restore()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-save-endLayer.html": {
+   "fail": [
+    "Raises exception on beginLayer() + save() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.beginLayer-save-endLayer.worker.html": {
+   "fail": [
+    "Raises exception on beginLayer() + save() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.endLayer.html": {
+   "fail": [
+    "Raises exception on lone endLayer calls."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.endLayer.worker.html": {
+   "fail": [
+    "Raises exception on lone endLayer calls."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.save-beginLayer-restore.html": {
+   "fail": [
+    "Raises exception on save() + beginLayer() + restore()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.save-beginLayer-restore.worker.html": {
+   "fail": [
+    "Raises exception on save() + beginLayer() + restore()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.save-endLayer.html": {
+   "fail": [
+    "Raises exception on save() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.invalid-calls.save-endLayer.worker.html": {
+   "fail": [
+    "Raises exception on save() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.layer-rendering-state-reset-in-layer.html": {
+   "fail": [
+    "Tests that rendering states are reset in layers and restored after."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.layer-rendering-state-reset-in-layer.worker.html": {
+   "fail": [
+    "Tests that rendering states are reset in layers and restored after."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.malformed-operations-with-promises.html": {
+   "fail": [
+    "Throws if convertToBlob is called while layers are open.",
+    "Throws if createImageBitmap is called while layers are open."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.malformed-operations-with-promises.worker.html": {
+   "fail": [
+    "Throws if convertToBlob is called while layers are open.",
+    "Throws if createImageBitmap is called while layers are open."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.malformed-operations.html": {
+   "fail": [
+    "Throws if createPattern is called while layers are open.",
+    "Throws if drawImage is called while layers are open.",
+    "Throws if getImageData is called while layers are open.",
+    "Throws if putImageData is called while layers are open.",
+    "Throws if transferToImageBitmap is called while layers are open."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.malformed-operations.worker.html": {
+   "fail": [
+    "Throws if createPattern is called while layers are open.",
+    "Throws if drawImage is called while layers are open.",
+    "Throws if getImageData is called while layers are open.",
+    "Throws if putImageData is called while layers are open.",
+    "Throws if transferToImageBitmap is called while layers are open."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.nested-ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.nested-ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.nested-filters.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.nested-filters.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.nested.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.nested.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.shadow.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.shadow.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.filtered-layer.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.filtered-layer.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.plain-layer.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.non-invertible-matrix.with-render-states.plain-layer.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.opaque-canvas.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.opaque-canvas.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.opaque-canvas.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.opaque-canvas.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.reset.filtered_layer.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.reset.filtered_layer.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.reset.plain_layer.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.reset.plain_layer.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.resize-canvas-in-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.restore-style.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.restore-style.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.several-complex.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.several-complex.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance-with-clipping.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.long-distance.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance-with-clipping.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.ctx-filter.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.shadow-from-outside-canvas.short-distance.layer-filter.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-endLayer.html": {
+   "fail": [
+    "No exception raised on beginLayer() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-endLayer.worker.html": {
+   "fail": [
+    "No exception raised on beginLayer() + endLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-save.html": {
+   "fail": [
+    "No exception raised on beginLayer() + save()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer-save.worker.html": {
+   "fail": [
+    "No exception raised on beginLayer() + save()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer.html": {
+   "fail": [
+    "No exception raised on lone beginLayer() calls."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.beginLayer.worker.html": {
+   "fail": [
+    "No exception raised on lone beginLayer() calls."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.save-beginLayer.html": {
+   "fail": [
+    "No exception raised on save() + beginLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/layers/2d.layer.valid-calls.save-beginLayer.worker.html": {
+   "fail": [
+    "No exception raised on save() + beginLayer()."
+   ]
+  },
+  "/html/canvas/offscreen/line-styles/2d.line.join.parallel.html": {
+   "fail": [
+    "Line joins are drawn at 180-degree joins"
+   ]
+  },
+  "/html/canvas/offscreen/line-styles/2d.line.join.parallel.worker.html": {
+   "fail": [
+    "Line joins are drawn at 180-degree joins"
+   ]
+  },
+  "/html/canvas/offscreen/line-styles/2d.line.join.round.html": {
+   "fail": [
+    "lineJoin 'round' is rendered correctly"
+   ]
+  },
+  "/html/canvas/offscreen/line-styles/2d.line.join.round.worker.html": {
+   "fail": [
+    "lineJoin 'round' is rendered correctly"
+   ]
+  },
+  "/html/canvas/offscreen/manual/context-attributes/getContextAttributes.html": {
+   "fail": [
+    "Test context creation attributes colorType: float16",
+    "Test context creation attributes colorType: unorm8",
+    "Test default offscreen context creation attributes",
+    "Test offscreen context creation attributes colorSpace: 'display-p3-linear'",
+    "Test offscreen context creation attributes colorSpace: 'srgb-linear'",
+    "Test offscreen context creation attributes toneMapping: {mode: 'extended'}",
+    "Test offscreen context creation attributes toneMapping: {mode: 'standard'}",
+    "Test offscreen context creation attributes toneMapping: {}"
+   ]
+  },
+  "/html/canvas/offscreen/manual/context-attributes/getContextAttributes.worker.html": {
+   "fail": [
+    "Test default offscreen context creation attributes in a worker",
+    "Test offscreen context creation attributes colorSpace: 'display-p3-linear' in a worker",
+    "Test offscreen context creation attributes colorSpace: 'srgb-linear' in a worker",
+    "Test offscreen context creation attributes colorType: float16 in a worker",
+    "Test offscreen context creation attributes colorType: unorm8 in a worker",
+    "Test offscreen context creation attributes toneMapping: {mode: 'extended'} in a worker",
+    "Test offscreen context creation attributes toneMapping: {mode: 'standard'} in a worker",
+    "Test offscreen context creation attributes toneMapping: {} in a worker"
+   ]
+  },
+  "/html/canvas/offscreen/manual/draw-element-image/animated-gif-worker.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/draw-element-image/canvas-transform-update-worker.tentative.html": {
+   "status": "ERROR",
+   "fail": [
+    "drawElementImage on worker dispatches elementgeometryupdate and updates element transform by default"
+   ]
+  },
+  "/html/canvas/offscreen/manual/draw-element-image/ink-overflow-worker.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/draw-element-image/offscreenCanvas-drawElementImage-worker.tentative.html": {
+   "fail": [
+    "OffscreenCanvas.drawElementImage should work in a worker thread"
+   ]
+  },
+  "/html/canvas/offscreen/manual/draw-element-image/offscreenCanvas-drawElementImage.tentative.html": {
+   "fail": [
+    "OffscreenCanvas.drawElementImage should draw an ElementImage",
+    "Passing an Element to OffscreenCanvas methods on the main thread throws InvalidStateError"
+   ]
+  },
+  "/html/canvas/offscreen/manual/draw-element-image/scale-worker.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/manual/draw-element-image/video-worker.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/layers/unclosed-layers.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/layers/unclosed-layers.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/layers/unclosed-nested-layers.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/layers/unclosed-nested-layers.w.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/text/canvas.2d.offscreen.transferred.direction.inherit.document.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/manual/text/canvas.2d.offscreen.transferred.direction.inherit.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.direction.inherit.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.lang.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/text/canvas.2d.offscreen.worker.lang.inherit.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.placeholder.size.html": {
+   "fail": [
+    "The width and height content attributes do not change the aspect ratio of a placeholder canvas",
+    "The width and height content attributes do not resize a placeholder canvas",
+    "Transferring the OffscreenCanvas preserves the placeholder size"
+   ]
+  },
+  "/html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transferrable.agent-cluster.https.html": {
+   "fail": [
+    "OffscreenCanvas with a placeholder canvas element transferred to a dedicated worker created by a shared worker",
+    "OffscreenCanvas with a placeholder canvas element transferred to a same-origin popup opened with noopener",
+    "OffscreenCanvas with a placeholder canvas element transferred to a same-site iframe with Origin-Agent-Cluster: ?1",
+    "OffscreenCanvas with a placeholder canvas element transferred to a shared worker",
+    "OffscreenCanvas without a placeholder canvas element transferred to a dedicated worker created by a shared worker",
+    "OffscreenCanvas without a placeholder canvas element transferred to a same-origin popup opened with noopener",
+    "OffscreenCanvas without a placeholder canvas element transferred to a same-site iframe with Origin-Agent-Cluster: ?1",
+    "OffscreenCanvas without a placeholder canvas element transferred to a shared worker"
+   ]
+  },
+  "/html/canvas/offscreen/manual/transformations/2d.transformation.getTransform.html": {
+   "fail": [
+    "This test ensures that getTransform works correctly."
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.angle.8.html": {
+   "fail": [
+    "arc() draws a full circle when anticlockwise and start - end is very large"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.angle.8.worker.html": {
+   "fail": [
+    "arc() draws a full circle when anticlockwise and start - end is very large"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.scale.2.html": {
+   "fail": [
+    "Highly scaled arcs are the right shape"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.scale.2.worker.html": {
+   "fail": [
+    "Highly scaled arcs are the right shape"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.selfintersect.1.html": {
+   "fail": [
+    "arc() with lineWidth \u003e 2*radius is drawn sensibly"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.selfintersect.1.worker.html": {
+   "fail": [
+    "arc() with lineWidth \u003e 2*radius is drawn sensibly"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.selfintersect.2.html": {
+   "fail": [
+    "arc() with lineWidth \u003e 2*radius is drawn sensibly"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.selfintersect.2.worker.html": {
+   "fail": [
+    "arc() with lineWidth \u003e 2*radius is drawn sensibly"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.shape.3.html": {
+   "fail": [
+    "arc() from 0 to -pi/2 does not draw anything in the wrong quadrant"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.shape.3.worker.html": {
+   "fail": [
+    "arc() from 0 to -pi/2 does not draw anything in the wrong quadrant"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.shape.4.html": {
+   "fail": [
+    "arc() from 0 to -pi/2 draws stuff in the right quadrant"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.arc.shape.4.worker.html": {
+   "fail": [
+    "arc() from 0 to -pi/2 draws stuff in the right quadrant"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.isPointInPath.basic.html": {
+   "fail": [
+    "Verify the winding rule in isPointInPath works for for rect path."
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.isPointInPath.basic.worker.html": {
+   "fail": [
+    "Verify the winding rule in isPointInPath works for for rect path."
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.isPointInStroke.scaleddashes.html": {
+   "fail": [
+    "isPointInStroke() should return correct results on dashed paths at high scale factors"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.isPointInStroke.scaleddashes.worker.html": {
+   "fail": [
+    "isPointInStroke() should return correct results on dashed paths at high scale factors"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.empty.html": {
+   "fail": [
+    "Empty subpaths are not stroked"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.empty.worker.html": {
+   "fail": [
+    "Empty subpaths are not stroked"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.arc.html": {
+   "fail": [
+    "Zero-length line segments from arcTo and arc are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.arc.worker.html": {
+   "fail": [
+    "Zero-length line segments from arcTo and arc are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.closed.html": {
+   "fail": [
+    "Zero-length line segments from closed paths are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.closed.worker.html": {
+   "fail": [
+    "Zero-length line segments from closed paths are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.curve.html": {
+   "fail": [
+    "Zero-length line segments from quadraticCurveTo and bezierCurveTo are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.curve.worker.html": {
+   "fail": [
+    "Zero-length line segments from quadraticCurveTo and bezierCurveTo are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.line.html": {
+   "fail": [
+    "Zero-length line segments from lineTo are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.line.worker.html": {
+   "fail": [
+    "Zero-length line segments from lineTo are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.rect.html": {
+   "fail": [
+    "Zero-length line segments from rect and strokeRect are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/path-objects/2d.path.stroke.prune.rect.worker.html": {
+   "fail": [
+    "Zero-length line segments from rect and strokeRect are removed before stroking"
+   ]
+  },
+  "/html/canvas/offscreen/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.float16.html": {
+   "fail": [
+    "Verify round-trip of 16-bit float sRGB data ImageData through ImageBitmap"
+   ]
+  },
+  "/html/canvas/offscreen/pixel-manipulation/2d.imageData.createImageBitmap.srgb.rgba.float16.worker.html": {
+   "fail": [
+    "Verify round-trip of 16-bit float sRGB data ImageData through ImageBitmap"
+   ]
+  },
+  "/html/canvas/offscreen/pixel-manipulation/2d.imageData.object.properties.html": {
+   "fail": [
+    "ImageData objects have the right properties"
+   ]
+  },
+  "/html/canvas/offscreen/pixel-manipulation/2d.imageData.object.properties.worker.html": {
+   "fail": [
+    "ImageData objects have the right properties"
+   ]
+  },
+  "/html/canvas/offscreen/pixel-manipulation/2d.imageData.put.basic.rgba.float16.html": {
+   "fail": [
+    "putImageData() puts 16-bit floating point image data from getImageData() onto the canvas"
+   ]
+  },
+  "/html/canvas/offscreen/pixel-manipulation/2d.imageData.put.basic.rgba.float16.worker.html": {
+   "fail": [
+    "putImageData() puts 16-bit floating point image data from getImageData() onto the canvas"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.align.center.worker.html": {
+   "fail": [
+    "textAlign center is the center of the em squares (not the bounding box)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.align.end.ltr.worker.html": {
+   "fail": [
+    "textAlign end with ltr is the right edge"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.align.end.rtl.worker.html": {
+   "fail": [
+    "textAlign end with rtl is the left edge"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.align.left.worker.html": {
+   "fail": [
+    "textAlign left is the left of the first em square (not the bounding box)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.align.right.worker.html": {
+   "fail": [
+    "textAlign right is the right of the last em square (not the bounding box)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.align.start.ltr.worker.html": {
+   "fail": [
+    "textAlign start with ltr is the left edge"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.align.start.rtl.worker.html": {
+   "fail": [
+    "textAlign start with rtl is the right edge"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.alphabetic.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.bottom.worker.html": {
+   "fail": [
+    "textBaseline bottom is the bottom of the em square (not the bounding box)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.hanging.html": {
+   "fail": [
+    "OffscreenCanvas test: 2d.text.draw.baseline.hanging"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.hanging.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.ideographic.html": {
+   "fail": [
+    "OffscreenCanvas test: 2d.text.draw.baseline.ideographic"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.ideographic.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.middle.worker.html": {
+   "fail": [
+    "textBaseline middle is the middle of the em square (not the bounding box)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.baseline.top.worker.html": {
+   "fail": [
+    "textBaseline top is the top of the em square (not the bounding box)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.fill.maxWidth.bound.worker.html": {
+   "fail": [
+    "fillText handles maxWidth based on line size, not bounding box size"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.fill.maxWidth.fontface.worker.html": {
+   "fail": [
+    "fillText works on @font-face fonts"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.fontface.notinpage.worker.html": {
+   "fail": [
+    "@font-face fonts should work even if they are not used in the page"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.fontface.repeat.worker.html": {
+   "fail": [
+    "Draw with the font immediately, then wait a bit until and draw again. (This crashes some version of WebKit.)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.fontface.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.space.basic.worker.html": {
+   "fail": [
+    "U+0020 is rendered the correct size (1em wide)"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.space.collapse.end.worker.html": {
+   "fail": [
+    "Space characters at the end of a line are NOT collapsed"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.space.collapse.nonspace.html": {
+   "fail": [
+    "Non-space characters are not converted to U+0020 and collapsed"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.space.collapse.nonspace.worker.html": {
+   "fail": [
+    "Non-space characters are not converted to U+0020 and collapsed"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.space.collapse.other.worker.html": {
+   "fail": [
+    "Space characters are converted to U+0020, and are NOT collapsed"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.space.collapse.space.worker.html": {
+   "fail": [
+    "Space characters are converted to U+0020, and are NOT collapsed"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.draw.space.collapse.start.worker.html": {
+   "fail": [
+    "Space characters at the start of a line are NOT collapsed"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.font.parse.invalid.html": {
+   "fail": [
+    "OffscreenCanvas test: 2d.text.font.parse.invalid"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.font.parse.invalid.worker.html": {
+   "fail": [
+    "2d"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.fontVariantCaps2.html": {
+   "fail": [
+    "Testing small caps setting in fontVariant"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.fontVariantCaps2.worker.html": {
+   "fail": [
+    "Testing small caps setting in fontVariant"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.actualBoundingBox.small-font.worker.html": {
+   "fail": [
+    "Testing that actualBoundingBox metrics are precise at small font sizes"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.actualBoundingBox.whitespace.worker.html": {
+   "fail": [
+    "Testing actualBoundingBox with leading/trailing whitespace"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.actualBoundingBox.worker.html": {
+   "fail": [
+    "Testing actualBoundingBox"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.baselines.html": {
+   "fail": [
+    "Testing baselines"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.baselines.worker.html": {
+   "fail": [
+    "Testing baselines"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.emHeights-low-ascent.worker.html": {
+   "fail": [
+    "Testing emHeights with reduced ascent metric"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.emHeights-zero-descent.worker.html": {
+   "fail": [
+    "Testing emHeights with zero descent metric"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.emHeights.worker.html": {
+   "fail": [
+    "Testing emHeights"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.fontBoundingBox-reduced-ascent.worker.html": {
+   "fail": [
+    "Testing fontBoundingBox for OffscreenCanvas with reduced ascent metric"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.fontBoundingBox-zero-descent.worker.html": {
+   "fail": [
+    "Testing fontBoundingBox for OffscreenCanvas with zero descent metric"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.fontBoundingBox.ahem.html": {
+   "fail": [
+    "Testing fontBoundingBox for font ahem"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.fontBoundingBox.ahem.worker.html": {
+   "fail": [
+    "Testing fontBoundingBox for font ahem"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.fontBoundingBox.worker.html": {
+   "fail": [
+    "Testing fontBoundingBox measurements"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.lang.html": {
+   "fail": [
+    "Testing the lang attribute"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.lang.inherit.html": {
+   "fail": [
+    "Testing the lang attribute"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.lang.worker.html": {
+   "fail": [
+    "Testing the lang attribute"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.width.basic.worker.html": {
+   "fail": [
+    "The width of character is same as font used"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.width.empty.worker.html": {
+   "fail": [
+    "The empty string has zero width"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.width.nullCharacter.worker.html": {
+   "fail": [
+    "Null character does not take up space"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.measure.width.space.worker.html": {
+   "fail": [
+    "Space characters are converted to U+0020 and NOT collapsed"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.actualBoundingBox-exceptions.tentative.html": {
+   "fail": [
+    "Check that ShapedText::actualBoundingBox() throws when using invalid indexes."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.actualBoundingBox-exceptions.tentative.worker.html": {
+   "fail": [
+    "Check that ShapedText::actualBoundingBox() throws when using invalid indexes."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.actualBoundingBox-full-text.tentative.html": {
+   "fail": [
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction ltr and directional-override",
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction ltr and no-directional-override",
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction rtl and directional-override",
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction rtl and no-directional-override"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.actualBoundingBox-full-text.tentative.worker.html": {
+   "fail": [
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction ltr and directional-override",
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction ltr and no-directional-override",
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction rtl and directional-override",
+    "Test ShapedText::actualBoundingBox() for the full length of the string for some edge cases, with direction rtl and no-directional-override"
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.actualBoundingBox.tentative.html": {
+   "fail": [
+    "Test ShapedText::actualBoundingBox(), with text align center , and 0px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align center , and 10px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align left , and 0px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align left , and 10px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align right , and 0px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align right , and 10px letter spacing."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.actualBoundingBox.tentative.worker.html": {
+   "fail": [
+    "Test ShapedText::actualBoundingBox(), with text align center , and 0px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align center , and 10px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align left , and 0px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align left , and 10px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align right , and 0px letter spacing.",
+    "Test ShapedText::actualBoundingBox(), with text align right , and 10px letter spacing."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.advance-to-position-edge-cases.tentative.html": {
+   "fail": [
+    "Test the edge cases for advanceToPosition, where the point is at the edge of glyph and at the midpoint."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.advance-to-position-edge-cases.tentative.worker.html": {
+   "fail": [
+    "Test the edge cases for advanceToPosition, where the point is at the edge of glyph and at the midpoint."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.advance-to-position-edges.tentative.html": {
+   "fail_others": true
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.advance-to-position-edges.tentative.worker.html": {
+   "fail_others": true
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.advance-to-position.tentative.html": {
+   "fail_others": true
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-align.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-align.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-baseline.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-baseline.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-direction-change.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-direction-change.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-drawing-styles-change.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-font-change.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-font-change.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-leading-spaces.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-leading-spaces.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-range.tentative.html": {
+   "fail": [
+    "Test that glyphClusters(start, end) and fillGlyphRuns() correctly render different ranges of the input text."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRun-range.tentative.worker.html": {
+   "fail": [
+    "Test that glyphClusters(start, end) and fillGlyphRuns() correctly render different ranges of the input text."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-and-strokeGlyphRuns.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-shadow.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.fillGlyphRuns-shadow.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.glyph-clusters-exceptions.tentative.html": {
+   "fail": [
+    "Check that ShapedText::glyphClusters() throws when using invalid indexes."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.glyph-clusters-exceptions.tentative.worker.html": {
+   "fail": [
+    "Check that ShapedText::glyphClusters() throws when using invalid indexes."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.glyph-clusters-position.tentative.html": {
+   "fail": [
+    "Test that ShapedText::glyphClusters() and ShapedText::glyphRuns() return GlyphRun objects positioned according to the context textAlign and textBaseline at shapeText() time, and expose per-run TextMetrics."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.glyph-clusters-position.tentative.worker.html": {
+   "fail": [
+    "Test that ShapedText::glyphClusters() and ShapedText::glyphRuns() return GlyphRun objects positioned according to the context textAlign and textBaseline at shapeText() time, and expose per-run TextMetrics."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.glyph-clusters-split.tentative.html": {
+   "fail": [
+    "Test that glyphClusters() splits the input correctly into the minimal clusters, keeping emojis together."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.glyph-clusters-split.tentative.worker.html": {
+   "fail": [
+    "Test that glyphClusters() splits the input correctly into the minimal clusters, keeping emojis together."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.position-to-advance.tentative.html": {
+   "fail": [
+    "Test ShapedText::positionToAdvance() and its symmetry with advanceToPosition() and glyphClusters()."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.position-to-advance.tentative.worker.html": {
+   "fail": [
+    "Test ShapedText::positionToAdvance() and its symmetry with advanceToPosition() and glyphClusters()."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.selection-rects-baselines.tentative.html": {
+   "fail": [
+    "Check that ShapedText::selectionRects() works correctly with textBaseline."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.selection-rects-baselines.tentative.worker.html": {
+   "fail": [
+    "Check that ShapedText::selectionRects() works correctly with textBaseline."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.selection-rects-exceptions.tentative.html": {
+   "fail": [
+    "Check that ShapedText::selectionRects() throws when using invalid indexes."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.selection-rects-exceptions.tentative.worker.html": {
+   "fail": [
+    "Check that ShapedText::selectionRects() throws when using invalid indexes."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.selection-rects.tentative.html": {
+   "fail_others": true
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-align.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-align.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-baseline.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-baseline.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.w.html": {
+   "status": "FAIL"
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-range.tentative.html": {
+   "fail": [
+    "Test that glyphClusters(start, end) and strokeGlyphRuns() correctly render different ranges of the input text."
+   ]
+  },
+  "/html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-range.tentative.worker.html": {
+   "fail": [
+    "Test that glyphClusters(start, end) and strokeGlyphRuns() correctly render different ranges of the input text."
+   ]
+  },
+  "/html/canvas/offscreen/wide-gamut-canvas/2d.color.space.getImageData.convert.html": {
+   "fail": [
+    "Test getImageData color conversions from a display-p3 canvas",
+    "Test getImageData color conversions from a display-p3-linear canvas",
+    "Test getImageData color conversions from a srgb canvas",
+    "Test getImageData color conversions from a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/wide-gamut-canvas/2d.color.space.getImageData.convert.worker.html": {
+   "fail": [
+    "Test getImageData color conversions from a display-p3 canvas",
+    "Test getImageData color conversions from a display-p3-linear canvas",
+    "Test getImageData color conversions from a srgb canvas",
+    "Test getImageData color conversions from a srgb-linear canvas"
+   ]
+  },
+  "/html/canvas/offscreen/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.jpeg.linear.float.html": {
+   "fail": [
+    "Test convertToBlob creates a jpeg image using an appropriate encoding to not lose precision from a display-p3-linear float16 canvas",
+    "Test convertToBlob creates a jpeg image using an appropriate encoding to not lose precision from a srgb-linear float16 canvas"
+   ]
+  },
+  "/html/canvas/offscreen/wide-gamut-canvas/2d.color.space.toBlob.toDataURL.png.linear.float.html": {
+   "fail": [
+    "Test convertToBlob creates a png image using an appropriate encoding to not lose precision from a display-p3-linear float16 canvas",
+    "Test convertToBlob creates a png image using an appropriate encoding to not lose precision from a srgb-linear float16 canvas"
+   ]
+  }
+ }
+}

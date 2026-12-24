@@ -1,0 +1,16 @@
+{
+  "title": "CSP form-action 'self': a same-origin form submission into an iframe proceeds",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "R.child||null"
+    },
+    {
+      "js": "R.frameURL"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

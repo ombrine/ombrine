@@ -118,12 +118,18 @@ func (netObserver) ObserveFetch(ctx context.Context, req *netload.Request) (func
 	if req.Initiator != nil {
 		e.Initiator = clipString(req.Initiator.String(), 1024)
 	}
+	e.ReqBodySize = int64(len(req.Body))
+	e.curl = curlInfoFor(req)
 	r.addNet(e)
 	return func(resp *netload.Response, err error) {
+		if resp != nil {
+			streamEntries.Store(resp, streamEntry{r, e}) // taken by ObserveStream right after
+		}
 		r.finishNet(e, func(e *NetEntry) {
 			e.Duration = time.Since(e.Start)
 			if err != nil {
 				e.Err = clipString(err.Error(), 512)
+				e.Blocked = errors.Is(err, netload.ErrBlockedByClient)
 			}
 			if resp == nil {
 				return
@@ -149,6 +155,77 @@ func (netObserver) ObserveFetch(ctx context.Context, req *netload.Request) (func
 				resp.Header.Get("Content-Length") != itoa(len(resp.Body))
 		})
 	}, fail
+}
+
+// streamEntries hands a fetch's entry from its done function to
+// ObserveStream, which netload calls right after it for every response
+// (so nothing stays behind).
+var streamEntries sync.Map // *netload.Response → streamEntry
+
+type streamEntry struct {
+	r *Recorder
+	e *NetEntry
+}
+
+// ObserveStream follows a streamed body (FetchStream; live fetch() and
+// EventSource bodies) after the response: its size, its end and, for
+// text types, the body itself within maxBodyBytes (netload.StreamObserver).
+func (netObserver) ObserveStream(resp *netload.Response, streamed bool) func([]byte, error) {
+	v, ok := streamEntries.LoadAndDelete(resp)
+	if !ok || !streamed {
+		return nil
+	}
+	se := v.(streamEntry)
+	se.r.mu.Lock()
+	se.e.Streamed, se.e.streaming = true, true
+	se.e.bodyGrow = textLike(resp.ContentType, resp.Header) && len(resp.Body) <= maxBodyBytes
+	if se.e.bodyGrow && se.e.body == nil {
+		se.e.body = []byte{} // kept, even before the first chunk
+	}
+	se.r.mu.Unlock()
+	return func(b []byte, err error) { se.r.streamNet(se.e, b, err) }
+}
+
+// curlInfoFor copies what "Copy as cURL" needs of req (recorder.go).
+func curlInfoFor(req *netload.Request) *curlInfo {
+	c := &curlInfo{topNav: req.Dest == netload.DestDocument}
+	if len(req.Body) <= maxReqBodyBytes {
+		c.body = append([]byte(nil), req.Body...)
+	}
+	if s := req.URL.String(); len(s) > 4096 {
+		c.urlClipped = true
+		if len(s) <= maxCurlURLBytes {
+			c.fullURL = s
+		}
+	}
+	n := 0
+	for k, vs := range req.Header {
+		for _, v := range vs {
+			n += len(k) + len(v)
+		}
+	}
+	c.hdrClipped = n > maxHeaderBytes
+	ref := req.Referrer
+	if ref == nil {
+		ref = req.Initiator
+	}
+	if ref != nil && !req.NoReferrer {
+		c.referer = clipString(netload.ReferrerFor(req.ReferrerPolicy, ref, req.URL), 4096)
+	}
+	site := req.TopLevel
+	if site == nil || c.topNav {
+		site = req.Initiator
+	}
+	if site != nil {
+		c.cookieSite = clipString(site.String(), 4096)
+	}
+	switch req.Credentials {
+	case netload.CredentialsOmit:
+		c.noCookies = true
+	case netload.CredentialsSameOrigin:
+		c.noCookies = req.Initiator != nil && !netload.SameOrigin(req.Initiator, req.URL)
+	}
+	return c
 }
 
 func itoa(n int) string {

@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>storage frame</title>
+<script>
+var log = [];
+function show(v) { return v === null ? 'null' : v; }
+addEventListener('storage', function(e) {
+  var local = e.storageArea === localStorage;
+  if (local && (e.key === null || e.key.indexOf(parent.prefix) !== 0)) return; // another case's change
+  log.push([local ? 'L' : e.storageArea === sessionStorage ? 'S' : '?', show(e.key && e.key.replace(parent.prefix, 'P')),
+    show(e.oldValue), show(e.newValue), e.url.replace(location.origin, ''), e.isTrusted, e.bubbles, e.cancelable,
+    e instanceof StorageEvent, e.target === window].join('|'));
+  parent.frameEvents(log);
+});
+</script>

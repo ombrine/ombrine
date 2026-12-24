@@ -56,6 +56,16 @@ func (p *Window) joinAgent(w *Window) {
 	}
 }
 
+// forget drops closed window w from the WindowProxy caches of the other
+// members (frames.go forgetWindow).
+func (a *agentState) forget(w *Window) {
+	for _, x := range a.windows {
+		if x != w && x.fr != nil {
+			x.fr.forgetWindow(w)
+		}
+	}
+}
+
 // prune drops closed windows that run no script.
 func (a *agentState) prune() {
 	keep := a.windows[:0]
@@ -118,6 +128,9 @@ func (a *agentState) earlierTimer(w *Window, t *timer, now time.Time) *timer {
 		h := x.timers.heap[0]
 		if h.when.After(now) || !timerBefore(h, t) {
 			continue
+		}
+		if m := x.throttleModeAt(now); m.on && x.timerWake(h, m).After(now) {
+			continue // held back by throttling (timerthrottle.go)
 		}
 		if best == nil || timerBefore(h, best) {
 			best = h

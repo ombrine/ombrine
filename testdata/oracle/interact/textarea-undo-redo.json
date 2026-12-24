@@ -1,0 +1,21 @@
+{
+  "title": "Ctrl+Z, Ctrl+Y and execCommand('undo'/'redo') undo and redo typing in a textarea with historyUndo/historyRedo input events",
+  "source": "original (web-app blockers: editor undo)",
+  "kind": "interact",
+  "steps": [
+    {"do": "click", "sel": "#ta", "at": [200, 12]},
+    {"do": "key", "key": "End"},
+    {"do": "type", "text": "abc"},
+    {"do": "key", "key": "z", "mods": ["Control"]},
+    {"do": "key", "key": "y", "mods": ["Control"]},
+    {"do": "click", "sel": "#u"},
+    {"do": "click", "sel": "#r"},
+    {"do": "click", "sel": "#u"},
+    {"do": "click", "sel": "#u"}
+  ],
+  "probes": [
+    {"js": "L"},
+    {"js": "ta.value"},
+    {"js": "document.activeElement.id"}
+  ]
+}

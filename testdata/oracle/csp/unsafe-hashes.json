@@ -1,0 +1,13 @@
+{
+  "title": "CSP 'unsafe-hashes' with the handler's hash allows that inline handler; other handlers stay blocked",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

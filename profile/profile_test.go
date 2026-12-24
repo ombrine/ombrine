@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -112,6 +113,9 @@ func TestPersistenceRoundTrip(t *testing.T) {
 }
 
 func TestPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no POSIX modes: the profile directory's ACL (user-only under %LOCALAPPDATA%) protects it")
+	}
 	dir := filepath.Join(t.TempDir(), "a", "prof")
 	p := open(t, dir)
 	p.Cookies().SetCookies(mustURL(t, "https://example.com/"), []*http.Cookie{{Name: "x", Value: "1", MaxAge: 60}})
@@ -300,7 +304,7 @@ func TestHistoryOps(t *testing.T) {
 func TestStorageQuota(t *testing.T) {
 	p := OpenInMemory()
 	s := p.LocalStorage("https://q.example")
-	big := strings.Repeat("v", MaxStorageBytes/2)
+	big := strings.Repeat("v", StorageQuotaUnits/2) // with the keys: past the 5 Mi code unit quota
 	if err := s.Set("a", big); err != nil {
 		t.Fatal(err)
 	}
@@ -461,13 +465,30 @@ func TestDiskCacheBudgetAndCorruption(t *testing.T) {
 }
 
 func TestDefaultDir(t *testing.T) {
+	switch runtime.GOOS {
+	case "windows":
+		t.Setenv("LOCALAPPDATA", `C:\u\AppData\Local`)
+		if d, _ := DefaultDir(); d != `C:\u\AppData\Local\Ombrine\User Data` {
+			t.Errorf("default dir %q", d)
+		}
+		return
+	case "darwin": // XDG_DATA_HOME does not apply
+		t.Setenv("HOME", "/Users/u")
+		for _, x := range []string{"", "/data"} {
+			t.Setenv("XDG_DATA_HOME", x)
+			if d, _ := DefaultDir(); d != "/Users/u/Library/Application Support/Ombrine/profile" {
+				t.Errorf("XDG_DATA_HOME=%q: default dir %q", x, d)
+			}
+		}
+		return
+	}
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("HOME", "/home/u")
-	if d, _ := DefaultDir(); d != "/home/u/.local/share/browser-go/profile" {
+	if d, _ := DefaultDir(); d != "/home/u/.local/share/ombrine/profile" {
 		t.Errorf("default dir %q", d)
 	}
 	t.Setenv("XDG_DATA_HOME", "/data")
-	if d, _ := DefaultDir(); d != "/data/browser-go/profile" {
+	if d, _ := DefaultDir(); d != "/data/ombrine/profile" {
 		t.Errorf("XDG dir %q", d)
 	}
 }

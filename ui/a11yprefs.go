@@ -6,6 +6,7 @@ import (
 
 	"browser/css"
 	"browser/engine"
+	"browser/internal/i18n"
 	"browser/platform"
 	"browser/profile"
 )
@@ -62,16 +63,12 @@ type caretPrefs struct {
 	NoAsk bool `json:"noAsk,omitempty"`
 }
 
-const (
-	caretDialogTitle = "Turn on caret browsing?"
-	caretDialogText  = "Pressing F7 turns caret browsing on or off. Caret browsing places a movable cursor in web pages, allowing you to select text with the keyboard."
-)
+// caretDialogTitle is the dialog's English title (tests);
+// toggleCaretBrowsing shows it translated.
+const caretDialogTitle = "Turn on caret browsing?" // i18n:ignore (tests)
 
 func (b *Browser) caretPrefStore() *profile.PrefStore {
-	if b.prof == nil {
-		return nil
-	}
-	return b.prof.Prefs()
+	return b.mainPrefs() // jsbutton.go: the regular profile's, private windows follow it
 }
 
 // caretNoAsk reports whether F7 turns caret browsing on without asking.
@@ -105,11 +102,13 @@ func (b *Browser) toggleCaretBrowsing() {
 	}
 	b.acc.kfocus = "" // keys go to the dialog, not a focused chrome button (focus.go)
 	d := &dialogState{
-		req:       engine.DialogRequest{Kind: "confirm", Message: caretDialogText, OfferSuppress: true},
+		req: engine.DialogRequest{Kind: "confirm", Message: i18n.T("a11yprefs.caret_text",
+			"Pressing F7 turns caret browsing on or off. Caret browsing places a movable cursor in web pages, allowing you to select text with the keyboard."),
+			OfferSuppress: true},
 		reply:     make(chan engine.DialogResult, 1),
-		title:     caretDialogTitle,
-		checkText: "Don't ask again",
-		okText:    "Turn on",
+		title:     i18n.T("a11yprefs.caret_title", "Turn on caret browsing?"),
+		checkText: i18n.T("a11yprefs.dont_ask", "Don't ask again"),
+		okText:    i18n.T("a11yprefs.turn_on", "Turn on"),
 	}
 	d.onAnswer = func(r engine.DialogResult) {
 		if !r.OK || r.Abort {

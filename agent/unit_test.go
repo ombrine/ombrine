@@ -42,8 +42,13 @@ func TestParseScopes(t *testing.T) {
 	if len(bad) != 1 || bad[0] != "bogus" {
 		t.Fatalf("bad = %v", bad)
 	}
-	if s[ScopeEval] || !s[ScopeUpload] || !s[ScopeInspect] || !s[ScopeStorageWrite] {
+	if s[ScopeEval] || !s[ScopeUpload] || !s[ScopeInspect] || !s[ScopeInteract] || s[ScopeStorageWrite] {
 		t.Fatalf("scopes = %v", s)
+	}
+	// eval and storage.write are opt-in (beta test: stdio defaults granted them)
+	d := DefaultIsolatedScopes()
+	if d[ScopeEval] || d[ScopeStorageWrite] || !d[ScopeInspect] || !d[ScopeInteract] {
+		t.Fatalf("default scopes = %v", d)
 	}
 	all, _ := ParseScopes("all")
 	if len(all) != len(AllScopes) {

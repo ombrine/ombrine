@@ -39,10 +39,16 @@ func (timeoutError) Timeout() bool { return true }
 type fetchTimer struct {
 	t     *time.Timer
 	state atomic.Int32 // 0 running, 1 fired, 2 stopped
+	// cancel is the context's cancel function until the timer is
+	// stopped. The timer's closure reaches it only through ft: a stopped
+	// timer stays in the runtime's timer heap until its deadline, and
+	// must not keep the request context (and a closed page's document
+	// behind it) alive that long.
+	cancel atomic.Pointer[context.CancelFunc]
 }
 
-// deadlineCtx reports the timer's deadline to code that splits it up
-// (dialSerial); cancellation comes from the embedded context.
+// deadlineCtx reports the timer's deadline to code that plans with it
+// (a dialer); cancellation comes from the embedded context.
 type deadlineCtx struct {
 	context.Context
 	dl time.Time
@@ -60,12 +66,15 @@ func (c deadlineCtx) Deadline() (time.Time, bool) {
 func newFetchTimer(parent context.Context, d time.Duration) (context.Context, context.CancelFunc, *fetchTimer) {
 	ctx, cancel := context.WithCancel(parent)
 	ft := &fetchTimer{}
+	ft.cancel.Store(&cancel)
 	ft.t = time.AfterFunc(d, func() {
 		if ft.state.CompareAndSwap(0, 1) {
-			cancel()
+			if c := ft.cancel.Load(); c != nil {
+				(*c)()
+			}
 		}
 	})
-	return deadlineCtx{ctx, time.Now().Add(d)}, func() { ft.t.Stop(); cancel() }, ft
+	return deadlineCtx{ctx, time.Now().Add(d)}, func() { ft.t.Stop(); ft.cancel.Store(nil); cancel() }, ft
 }
 
 // fired reports whether the timeout expired.
@@ -78,7 +87,11 @@ func (ft *fetchTimer) stop() bool {
 	}
 	ft.state.CompareAndSwap(0, 2)
 	ft.t.Stop()
-	return ft.state.Load() == 2
+	if ft.state.Load() != 2 {
+		return false
+	}
+	ft.cancel.Store(nil) // the stream keeps its own reference
+	return true
 }
 
 // timeoutErr turns the cancellation caused by an expired fetch timer into

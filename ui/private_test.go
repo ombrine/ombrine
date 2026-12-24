@@ -43,7 +43,7 @@ func TestPrivateWindow(t *testing.T) {
 		t.Fatalf("menu item: %+v", item)
 	}
 
-	h.key("n", "n", platform.ModCtrl|platform.ModShift)
+	h.key("n", "n", accelMod()|platform.ModShift)
 	var pw *Browser
 	waitUntil(t, "private window", func() bool {
 		for _, w := range h.b.app.windows() {

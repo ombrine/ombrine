@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<stYle>.i{displAY:inline-BloCk}#B{width:mAX-Content </stYle><div id=B ><spAn ClAss=i ></spAn>\x020")

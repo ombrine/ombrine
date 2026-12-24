@@ -1,0 +1,24 @@
+<!doctype html><style>
+body{margin:0;background:#313338}
+:root{--thumb:#1a1b1e;--track:#2b2d31}
+.s{position:absolute;top:10px;width:72px;height:160px;overflow:hidden scroll;background:#1e1f22}
+.s>i{display:block;height:480px;background:#5865f2}
+.thin::-webkit-scrollbar{height:8px;width:8px}
+.thin::-webkit-scrollbar-track{background-color:var(--track);border:2px solid var(--track)}
+.thin::-webkit-scrollbar-thumb{background-clip:padding-box;background-color:var(--thumb);border:2px solid transparent;min-height:40px}
+.fade::-webkit-scrollbar-thumb,.fade::-webkit-scrollbar-track{visibility:hidden}
+.bare::-webkit-scrollbar{width:8px}
+.box::-webkit-scrollbar{width:12px;background:#ff0}
+.box::-webkit-scrollbar-track{background:#080;margin:10px 0}
+.box::-webkit-scrollbar-thumb{background:#00f}
+.box::-webkit-scrollbar-corner{background:#f0f}
+.both{overflow:scroll}
+.both>i{width:300px}
+.color{scrollbar-color:#f0f #ff0}
+</style>
+<div class="s thin" style="left:10px"><i></i></div>
+<div class="s thin fade" style="left:100px"><i></i></div>
+<div class="s bare" style="left:190px"><i></i></div>
+<div class="s box" style="left:280px"><i></i></div>
+<div class="s box both" style="left:370px"><i></i></div>
+<div class="s color" style="left:460px"><i></i></div>

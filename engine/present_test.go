@@ -76,8 +76,8 @@ func TestPartialPresent(t *testing.T) {
 			t.Run(fmt.Sprintf("direct=%v%s", direct, pg), func(t *testing.T) {
 				m := &presentMirror{}
 				// (reset after the page is closed: cleanups run last in, first out)
-				forceDirectPaint = direct
-				t.Cleanup(func() { forceDirectPaint = false })
+				forceDirectPaint.Store(direct)
+				t.Cleanup(func() { forceDirectPaint.Store(false) })
 				tp := newTestPage(t, false, func(c *Config) { c.OnFrame = m.onFrame })
 				tp.load(s.URL + pg)
 				var st0 compStats

@@ -1,0 +1,13 @@
+{
+  "title": "Referrer policy: srcdoc, about:blank and data: frames inherit the parent document policy; their document.referrer",
+  "source": "original",
+  "wait": "window.done===true",
+  "headers": {
+    "Referrer-Policy": "origin"
+  },
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ]
+}

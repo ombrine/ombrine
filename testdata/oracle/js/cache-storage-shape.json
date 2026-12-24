@@ -1,0 +1,12 @@
+{
+  "title": "Cache API: CacheStorage and Cache interface shape, open/has/delete/keys of CacheStorage",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.ifaces"},
+    {"js": "R.ctors"},
+    {"js": "R.methods"},
+    {"js": "R.brand"},
+    {"js": "R.ops"}
+  ]
+}

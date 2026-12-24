@@ -149,6 +149,7 @@ type reqCtx struct {
 	entDone    bool
 	hostHashes [16]uint64
 	nHost      int
+	budget     int // pattern verification work left (matchBudget)
 }
 
 // prepare fills c for r; false if the URL has no host.
@@ -163,6 +164,7 @@ func (c *reqCtx) tokens() []uint32 {
 
 func (c *reqCtx) prepare(r *Request) bool {
 	c.r = r
+	c.budget = matchBudget
 	c.orig = r.URL
 	c.url = toLowerASCII(r.URL)
 	hs, he, ok := hostSpan(c.url)
@@ -211,12 +213,32 @@ func (e *Engine) Check(r *Request) Decision {
 	if !ok {
 		return Decision{}
 	}
-	if x, ok := e.find(&c, idxException); ok {
+	if x, ok := e.findException(&c); ok {
 		return Decision{Exception: true, Filter: e.pattern(&e.filters[x]), rule: x + 1}
 	}
 	d := Decision{Blocked: true, Filter: e.pattern(&e.filters[id]), rule: id + 1}
 	e.redirectFor(&c, &d)
 	return d
+}
+
+// findException returns the first exception allowing the request. The
+// page-only exceptions ($elemhide, $generichide, $specifichide alone)
+// are indexed as document exceptions for CheckPage but never let a
+// blocked document through.
+func (e *Engine) findException(c *reqCtx) (uint32, bool) {
+	if c.r.Type != TypeDocument {
+		return e.find(c, idxException)
+	}
+	var id uint32
+	found := false
+	e.each(c, idxException, func(x uint32, f *netFilter) bool {
+		if f.flags&fPageOnly != 0 {
+			return true
+		}
+		id, found = x, true
+		return false
+	})
+	return id, found
 }
 
 // redirectFor picks the resource answering a blocked request: the
@@ -253,9 +275,10 @@ func (e *Engine) redirectFor(c *reqCtx, d *Decision) {
 }
 
 // matches appends the filters of index k matching the request to out
-// (at most 64).
+// (at most 1024: lists have hundreds of $removeparam rules that may all
+// apply; buckets are bounded by maxBucketRules).
 func (e *Engine) matches(c *reqCtx, k int, out []uint32) []uint32 {
-	const max = 64
+	const max = 1024
 	ix := &e.idx[k]
 	for i := 0; i < c.nHost && len(out) < max; i++ {
 		h := c.hostHashes[i]
@@ -471,15 +494,10 @@ func entityHashes(host string, out []uint64) int {
 		return 0
 	}
 	rest := host[:len(host)-len(ps)-1]
-	n := 0
-	for rest != "" && n < len(out) && n < maxEntityLevels {
-		out[n] = hash64of2(rest, ".*")
-		n++
-		i := strings.IndexByte(rest, '.')
-		if i < 0 {
-			break
-		}
-		rest = rest[i+1:]
+	var sfx [maxEntityLevels]string
+	n := hostSuffixes(rest, sfx[:min(len(out), maxEntityLevels)])
+	for i := 0; i < n; i++ {
+		out[i] = hash64of2(sfx[i], ".*")
 	}
 	return n
 }
@@ -498,17 +516,13 @@ func hash64of2(a, b string) uint64 {
 	return h
 }
 
-// hashSuffixes stores the hashes of host and its parent domains.
+// hashSuffixes stores the hashes of host and its parent domains
+// (hostSuffixes).
 func hashSuffixes(host string, out *[16]uint64) int {
-	n := 0
-	for host != "" && n < len(out) {
-		out[n] = hash64(host)
-		n++
-		i := strings.IndexByte(host, '.')
-		if i < 0 {
-			break
-		}
-		host = host[i+1:]
+	var sfx [maxSuffixes]string
+	n := hostSuffixes(host, sfx[:])
+	for i := 0; i < n; i++ {
+		out[i] = hash64(sfx[i])
 	}
 	return n
 }
@@ -523,7 +537,7 @@ func (e *Engine) patternMatch(id uint32, f *netFilter, c *reqCtx) bool {
 		re := e.regex(id, f)
 		return re != nil && re.MatchString(u)
 	}
-	return matchPattern(e.pattern(f), f.flags, u, c.hostStart, c.hostEnd)
+	return matchPatternB(e.pattern(f), f.flags, u, c.hostStart, c.hostEnd, &c.budget)
 }
 
 // regex compiles filter id's regex on first use.

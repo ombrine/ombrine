@@ -13,16 +13,20 @@ import (
 	"browser/css"
 	"browser/dom"
 	htmlp "browser/html"
+	"browser/internal/csp"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/internal/origin"
 	"browser/layout"
 	"browser/netload"
+	"browser/profile"
 	"browser/style"
 )
 
 // docState is everything the engine keeps for one loaded document.
 type docState struct {
-	consoleCount   int // console messages delivered (top-level document: page-wide)
+	sw             swDocState // the document's service worker client (serviceworker.go)
+	consoleCount   int        // console messages delivered (top-level document: page-wide)
 	consoleDropped bool
 	p              *Page
 	gen            uint64
@@ -40,20 +44,25 @@ type docState struct {
 	spell     spellState     // spell-checked fields (spellcheck.go)
 	ctxMenu   ctxMenuState   // target of the open context menu (contextmenu.go)
 	textMode  bool           // text-mode user sheet installed (textgrid.go)
+	textTall  *textTall      // text mode: fixed boxes (textgrid_fixed.go)
 	cb        docCB          // content blocking (contentblock.go)
 	win       scriptWindow
 	h         *host
 	scripting bool
 	// noImages: the user turned images off for this page (sitesettings.go)
 	noImages bool
-	// jsBlocked: the user's JavaScript setting blocks this page's
-	// scripts; siteJS is that setting when the document was made (a
-	// cached document made under another one is not restored); a
-	// top-level document counts the script elements its page did not run
+	// jsBlocked: the user's JavaScript tier blocks this document's
+	// scripts (blocked, or a third-party frame of a first-party-only
+	// page); jsTier is the page's tier when the document was made (a
+	// cached document made under another one is not restored); fpOnly:
+	// the tier is first-party only, jsSite is this document's site for
+	// it; a top-level document counts the scripts its page did not run
 	// in scriptsBlocked (sitesettings.go)
 	jsBlocked      bool
 	jsKnown        bool // scripts can run here unless the setting blocks them
-	siteJS         bool
+	jsTier         profile.JSTier
+	fpOnly         bool
+	jsSite         string
 	scriptsBlocked atomic.Int32
 	scriptsNotify  bool // an OnScriptsBlocked task is queued (loop goroutine)
 	removeObs      func()
@@ -73,6 +82,7 @@ type docState struct {
 	aborted      bool
 	scriptDepth  int
 	deferred     []*pendingScript
+	inOrder      []*pendingScript // scripts.go: script-inserted, async=false
 	asyncCount   int
 	viewSource   bool
 	scriptParser bool // parser created by document.open()
@@ -96,6 +106,9 @@ type docState struct {
 	// linkPreloads: the request each <link rel=preload/modulepreload>
 	// started (preloadlink.go)
 	linkPreloads map[*dom.Node]linkPreloadState
+	// preloadTakenInteg: the integrity metadata of the preload the last
+	// consumer without metadata took (sri.go takePreloadInteg)
+	preloadTakenInteg string
 	// hints: origins of <link rel=preconnect/dns-prefetch> and Link
 	// header hints already started (hints.go), with their kind
 	hints map[string]bool
@@ -143,6 +156,8 @@ type docState struct {
 	treeFont     uint64
 
 	pdf *pdfViewer // the built-in PDF viewer of this document (pdfview.go)
+	rd  docReader  // reader view: article probe, reader document (reader.go)
+	xl  xlDoc      // in-page translation (translate.go)
 
 	// animated images
 	anims       []*imgEntry
@@ -165,6 +180,7 @@ type docState struct {
 	// a Version change that leaves both unchanged (an element state
 	// change no style depends on) keeps the tree
 	treeStyleL, treeStyleP uint64
+	layouts                int // layout passes (layout.Relayout calls; tests)
 	// sheetGen counts changes of the style sheet set (sheetsChanged); it is
 	// part of the layout cache key (SetLinkedSheet does not bump
 	// doc.Version or resGen)
@@ -196,6 +212,10 @@ type docState struct {
 	autofocusDone    bool
 	titleVer         uint64
 	histTitle        string // title last recorded in the profile history
+	// browserPage: the browser's own text stands in for the response
+	// (an archive or file it cannot display): its title is never
+	// recorded in the profile history (render.go historyTitled)
+	browserPage bool
 
 	// nested browsing contexts
 	parent           *docState               // containing document (frames only)
@@ -204,15 +224,19 @@ type docState struct {
 	frameNavs        map[*dom.Node]*frameNav // pending frame navigations
 	framesPainted    map[*dom.Node]bool      // frames painted by layout this paint
 	frameW, frameH   float64                 // viewport of a frame (CSS px)
+	renderThrottled  bool                    // hidden cross-origin frame: no animation frames (framethrottle.go)
 	blockingParent   bool                    // holds a load blocker of parent
 	srcdocText       *string                 // srcdoc source (reload)
 	sandbox          sandboxFlags            // active sandboxing flags (frame attribute + inherited)
 	org              origin.Origin           // effective origin, fixed at creation (see newDocIn)
 	addrSpace        netload.AddressSpace    // IP address space, fixed at creation/commit (addrspace.go)
 	lastActivation   time.Time               // last activation notification (user activation, engine/activation.go)
+	closeActivation  time.Time               // lastActivation consumed by a cancelable dialog cancel (dialogEscape)
 	stickyActivation bool                    // the document ever had user activation (autoplay policy, media.go)
+	stickyBeforeNav  bool                    // it replaced a same-origin document that had (activation.go carryActivation)
 	shownAt          time.Time               // end of the first rendering step that laid it out as the top-level document (interstitial input delay, navui.go)
 	lastMedia        *dom.Node               // media element whose controls were used last (keyboard shortcuts, media.go)
+	mediaDrag        *dom.Node               // media element whose seek bar or volume slider is dragged (media_ui.go)
 	opaque           bool                    // org.IsOpaque() (kept for tests and logging)
 	unloading        bool                    // in beforeunload, pagehide or unload: no dialogs (navui.go jsDialog)
 	bf               docBF                   // main resource facts for the back/forward cache (bfcache.go)
@@ -221,6 +245,20 @@ type docState struct {
 	lastPrintReq     time.Time               // last window.print() request (printjob.go)
 	printPrev        *printPreviewJob        // the laid-out job of the session's last preview (printjob.go)
 	ipage            *internalDoc            // action channel of a top-level internal page (internalchannel.go)
+
+	// jsoff: script-free page fix-ups (jsoff.go)
+	jsoff jsoffState
+
+	csp docCSP // Content Security Policy (csp.go)
+	coi docCOI // COOP/COEP and crossOriginIsolated, fixed at creation (coi.go)
+	// cspNextReq: CSP request information for the next fetchSubPrio /
+	// fetchCORSPolicy call (withFetchCSP)
+	cspNextReq *cspReq
+	// evalPrivileged: the next runScriptWith is Page.Eval's (csp.go
+	// privilegedRunner)
+	evalPrivileged bool
+	// ref is the referrer policy and document.referrer (referrer.go)
+	ref refState
 }
 
 func (p *Page) newDoc(u *url.URL) *docState {
@@ -249,6 +287,37 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		// sandboxing flags it inherited from its creator
 		sb = parseSandboxTokens(p.cfg.Sandbox.Allow)
 	}
+	// CSP (csp.go): the response's policies, or a copy of the creator's
+	// for local-scheme documents; the sandbox directive of enforced
+	// header policies adds to the sandboxing flags
+	cspl := p.cspNext
+	p.cspNext = nil
+	coiNext := p.coiNext // coi.go
+	p.coiNext = nil
+	var cspPrecursor csp.Self // 'self' of an opaque local document (csp.go cspSelf)
+	if !failed && cspInherits(u) {
+		src := creator
+		if src == nil {
+			src = parent
+		}
+		if src != nil {
+			if cspl == nil {
+				cspl = src.cspList()
+			}
+			cspPrecursor = src.cspSelf()
+		} else if parent == nil {
+			// a window.open popup's first document (about:blank, the
+			// initial empty document, blob:) has the opener's policy
+			// container (csp.go cspPopupInit)
+			if l, self, ok := p.cspPopupInit(); ok {
+				if cspl == nil {
+					cspl = l
+				}
+				cspPrecursor = self
+			}
+		}
+	}
+	sb = cspSandbox(sb, cspl)
 	p.gen++
 	base := agentContext(p) // agentapi.go: PageFromContext
 	if parent != nil {
@@ -256,6 +325,13 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	}
 	ctx, cancel := context.WithCancel(base)
 	ctx = withDocBytes(ctx, &docBytes{}) // fetch.go: this document's own byte cap
+	arc := archiveOf(base)               // a frame of an opened archive (mhtmlview.go)
+	if parent == nil {
+		arc, p.archiveNext = p.archiveNext, nil
+	}
+	if arc != nil {
+		ctx = withArchive(ctx, arc)
+	}
 	scripting := p.cfg.ScriptingEnabled && windowFactory != nil
 	// realm: the document gets a script window. A sandboxed frame without
 	// allow-scripts still has one (as in browsers: a same-origin parent
@@ -267,11 +343,15 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		scripting = false // sandboxed frame without allow-scripts
 	}
 	realm0 := realm
-	site := p.siteSettings(u, parent) // user's JavaScript/images settings (sitesettings.go)
-	if !site.JavaScript {
+	site := p.siteSettings(u, parent)                         // user's JavaScript/images settings (sitesettings.go)
+	jsSite, thirdFrame := docJSTier(site, u, parent, creator) // first-party only: a third-party frame runs nothing
+	if !site.JavaScript || thirdFrame {
 		scripting, realm = false, false
 	}
 	internal := isInternalPage(u)
+	if arc != nil {
+		scripting, realm = false, false // a saved snapshot never runs anything
+	}
 	if internal || failed {
 		// internal pages (about:search, about:error), error pages and the
 		// form resubmission interstitial (committed at the target URL)
@@ -287,9 +367,11 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		frameNavs:  map[*dom.Node]*frameNav{},
 		scripting:  scripting,
 		noImages:   !site.Images,
-		jsBlocked:  !site.JavaScript && realm0 && !internal && !failed,
+		jsBlocked:  (!site.JavaScript || thirdFrame) && realm0 && !internal && !failed,
 		jsKnown:    realm0 && !internal && !failed,
-		siteJS:     site.JavaScript,
+		jsTier:     site.JSTier,
+		fpOnly:     site.JSTier == profile.JSFirstParty,
+		jsSite:     jsSite,
 		preloads:   map[preloadKey]*future{},
 		sheets:     map[*dom.Node]*sheetLoad{},
 		imports:    map[*css.ImportRule]*sheetLoad{},
@@ -298,13 +380,22 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		imgNodes:   map[*dom.Node]string{},
 		elemScroll: map[*dom.Node][2]float64{},
 	}
+	trackDoc(ds) // livecount.go
 	ds.perf = p.takePerf()
+	if !internal && !failed {
+		ds.cspSet(cspl)
+		ds.csp.precursor = cspPrecursor
+	}
+	ds.ctx = withCSPDoc(ds.ctx, ds) // the fetch gate's document (csp.go)
+	ds.jsoffInit()                  // script-free page fix-ups (jsoff.go)
 	ds.in.cb = p.caretBrowse
 	doc := dom.NewDocument()
 	doc.URL = u.String()
 	doc.ContentType = "text/html"
 	doc.ScriptingEnabled = ds.scripting
+	doc.BaseAllowed = ds.cspBaseAllowed // CSP base-uri (csp.go)
 	doc.ReadyState = "loading"
+	doc.SetBudget(p.domBudget) // the page's DOM budget (membudget.go)
 	ds.doc = doc
 	if creator == nil {
 		creator = parent
@@ -330,20 +421,31 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		ds.org = origin.NewOpaque()
 	}
 	ds.addrSpace = docAddrSpace(p.loader, u, creator, internal || failed)
+	ds.refInherit(u, creator, internal || failed) // referrer policy (referrer.go)
 	ds.opaque = ds.org.IsOpaque()
+	ds.coiInit(coiNext, creator, failed) // COOP/COEP, crossOriginIsolated (coi.go)
 	if p.docs == nil {
 		p.docs = map[uint64]*docState{}
 	}
 	p.docs[ds.gen] = ds
 	ds.res = style.NewResolver(doc)
+	ds.cspInstallStyleHooks() // style-src for <style> and style attributes (csp.go)
 	// ex/ch/cap/ic units from the document's fonts
 	ds.res.Engine.FontRatios = layout.FontRatios(ds.fontDB)
+	// style dropped at a resource limit (css customcap.go): console warning
+	ds.res.Engine.Warn = func(msg string) {
+		if ds.h != nil {
+			ds.h.Console("warn", msg)
+		}
+	}
 	ds.chainStyleInterrupt() // Abandon (hang.go)
 	ds.res.ForcedDark = p.dark
 	ds.applyForcedColors() // mediaprefs.go
 	ds.res.SetMedia(ds.mediaEnv())
 	ds.installTimeline() // before any style is computed (animations.go)
 	ds.cb.page = cbPage
+	// sitesettings.go: the first-party tier, at the network
+	ds.limitPageScripts()
 	ds.cbInit(parent) // content-blocking hiding sheets (contentblock.go)
 	ds.textModeInit() // text mode (textgrid.go)
 	doc.ActivationHook = ds.activation
@@ -524,8 +626,16 @@ func (ds *docState) destroy() {
 		return
 	}
 	ds.unloaded = true
+	docGone(ds)             // livecount.go
 	ds.pdf.close()          // pdfview.go (nil-safe)
 	ds.p.captureDocGone(ds) // capture.go: end its captures and prompts
+	// storageaccess.go: withdraw its Storage Access prompt
+	ds.p.storageAccessDocGone(ds)
+	ds.p.clipboardReadDocGone(ds) // clipboard_perm.go
+	ds.p.notificationsDocGone(ds) // notifications.go
+	ds.p.gpuDocGone(ds)           // gpupolicy.go
+	ds.p.hwvDocGone(ds)           // hwvpolicy.go
+	ds.p.paintDocGone(ds)         // paintgone.go
 	for _, c := range ds.frames {
 		if c != nil {
 			c.destroy()
@@ -547,19 +657,11 @@ func (ds *docState) destroy() {
 		ds.removeObs()
 	}
 	ds.smilDestroy()
+	ds.cbDestroy() // contentblock_proc.go
 	ds.releaseMemBudgets()
 	ds.p.safely("window close", ds.win.Close)
 	ds.win = nullWindow{doc: ds.doc}
 	ds.tree = nil
-}
-
-func (ds *docState) fireBeforeUnload() {
-	ds.unloading = true
-	defer func() { ds.unloading = false }()
-	ds.p.safely("beforeunload", func() {
-		ds.win.FireLifecycle("beforeunload")
-		ds.checkpoint()
-	})
 }
 
 // ---------------------------------------------------------------------------
@@ -576,7 +678,19 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 	header := resp.Header.Get("Content-Type")
 	ds.linkHeaderHints(resp)              // Link: rel=preconnect / dns-prefetch (hints.go)
 	ds.notePermissionsPolicy(resp.Header) // permpolicy.go
+	ds.xlNoteResponse(resp)               // translate_lang.go: Content-Language
 	switch {
+	case ds.parent == nil && isMHTMLFile(resp):
+		if da := archiveOf(ds.ctx); da != nil {
+			ds.loadArchiveMain(da) // mhtmlview.go
+		} else {
+			ds.browserPage = true
+			ds.loadString(`<!DOCTYPE html><html lang="`+html.EscapeString(i18n.Current().Tag())+`"><title>`+html.EscapeString(i18n.T("doc.archive_title", "Cannot open archive"))+`</title><body style="font-family:sans-serif;padding:2em"><h1>`+html.EscapeString(i18n.T("doc.archive_heading", "This saved page cannot be opened"))+`</h1><p>`+html.EscapeString(i18n.T("doc.archive_body", "The file is not a valid MHTML archive, or it is too large."))+`</p></body>`, ds.url)
+		}
+	case isMHTMLFile(resp):
+		// an archive in a frame is not opened (nor read as HTML: sniffing
+		// could find markup in it): archives open as top-level documents
+		ds.loadString(`<!DOCTYPE html><title>Saved page</title>`, ds.url)
 	case isXMLDocMIME(ct):
 		ds.loadXML(resp, ct) // xmldoc.go
 	case (ct == "" || ct == "text/html") && ds.navStream != nil:
@@ -607,8 +721,9 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 		}
 		ds.loadString(plainTextPage(lastPathSegment(ds.url), src), ds.url)
 	default:
-		ds.loadString(`<!DOCTYPE html><title>Cannot display</title><body style="font-family:sans-serif;padding:2em"><h1>Cannot display this file</h1><p>`+
-			html.EscapeString(ct)+`, `+itoa(len(resp.Body))+` bytes.</p></body>`, ds.url)
+		ds.browserPage = true
+		ds.loadString(`<!DOCTYPE html><html lang="`+html.EscapeString(i18n.Current().Tag())+`"><title>`+html.EscapeString(i18n.T("doc.cannot_display_title", "Cannot display"))+`</title><body style="font-family:sans-serif;padding:2em"><h1>`+html.EscapeString(i18n.T("doc.cannot_display", "Cannot display this file"))+`</h1><p>`+
+			html.EscapeString(i18n.T("doc.cannot_display_body", "{type}, {size}.", "type", ct, "size", i18n.Bytes(len(resp.Body))))+`</p></body>`, ds.url)
 	}
 }
 
@@ -696,6 +811,7 @@ func (ds *docState) parseStep() {
 		if ds.unloaded || ds.aborted {
 			return
 		}
+		ds.jsoffFlush(false) // jsoff.go
 	}
 	if ds.parsePos < len(ds.parseSrc) {
 		if ds.stream != nil {
@@ -746,6 +862,7 @@ func (ds *docState) abortParsing() {
 	ds.parseSrc = ""
 	if ds.stream != nil {
 		ds.stream.done = true // the fetch ends with ds.ctx (streamparse.go)
+		ds.stream.releaseScanText(true)
 	}
 	ds.doc.SetReadyState("complete")
 	ds.loadFired = true
@@ -762,6 +879,8 @@ func (ds *docState) finishParsing() {
 	}
 	ds.parseDone = true
 	ds.parsing = false
+	ds.cspFlushStyles()
+	ds.jsoffParsed() // jsoff.go
 	ds.setReadyState("interactive")
 	ds.runDeferred()
 }
@@ -785,6 +904,7 @@ func (ds *docState) afterDeferred() {
 	} else if ds.fragmentPending || ds.url.Fragment != "" {
 		ds.scrollToFragment()
 	}
+	ds.readerProbe() // reader.go: article detection
 	ds.checkLoad()
 }
 
@@ -820,6 +940,8 @@ func (ds *docState) checkLoad() {
 	ds.schedulePreloadSweep() // unconsumed preloads expire (preloadbudget.go)
 	ds.win.FireLifecycle("pageshow")
 	ds.checkpoint()
+	ds.readerProbe() // reader.go: content built by script
+	ds.jsoffLoaded() // jsoff.go: empty-shell check with styles
 	if ds.restoreScroll != nil {
 		// not restored while loading (the document was too short): now,
 		// clamped
@@ -846,6 +968,9 @@ func (ds *docState) checkLoad() {
 // an external event (none currently; timers come from the window).
 func (ds *docState) nextWake() (time.Duration, bool) {
 	d, ok := ds.smilWake()
+	if f, fok := ds.fontWake(); fok && (!ok || f < d) {
+		d, ok = f, true // a font-display period ends (webfonts.go)
+	}
 	if ds.in.caretVisible() {
 		if c := caretBlink - time.Since(ds.in.blinkStart)%caretBlink; !ok || c < d {
 			d, ok = c, true
@@ -1079,6 +1204,9 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 	if root == nil || !root.IsConnected() {
 		return
 	}
+	if root.Type == dom.ElementNode && len(ds.csp.stylePending) > 0 {
+		ds.cspFlushStyles() // the parser moved past a <style> (csp.go)
+	}
 	count := 0
 	// shadow-including: a host connected with an existing shadow tree
 	// brings its <link rel=stylesheet>, <style>, scripts and frames along
@@ -1086,6 +1214,9 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 		count++
 		if count > 200000 || n.Type != dom.ElementNode {
 			return n.Type == dom.DocumentFragmentNode && count <= 200000
+		}
+		if ds.jsoff.lazy {
+			ds.jsoffNote(n) // lazy images with scripts blocked (jsoff.go)
 		}
 		if !ds.autofocusDone {
 			ds.noteAutofocus(n)
@@ -1102,10 +1233,14 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 				ds.updateImage(n)
 			case "style":
 				ds.styleChanged()
+				ds.cspStyleNoted(n) // csp.go
 			case "meta":
 				if v, _ := n.GetAttribute("http-equiv"); strings.EqualFold(v, "refresh") {
 					ds.metaRefresh(n)
+				} else if strings.EqualFold(strings.TrimSpace(v), "content-security-policy") {
+					ds.cspMeta(n) // csp.go
 				}
+				ds.refMeta(n) // <meta name=referrer> (referrer.go)
 			case "template":
 				return false
 			case "iframe", "frame":
@@ -1119,6 +1254,7 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 			switch n.LocalName {
 			case "style":
 				ds.styleChanged()
+				ds.cspStyleNoted(n) // csp.go
 			case "script":
 				if !n.ParserInserted() {
 					ds.prepareScript(n, false)
@@ -1182,6 +1318,7 @@ func (ds *docState) childrenChanged(t *dom.Node) {
 	switch {
 	case t.IsHTMLElement("style") || t.Namespace == dom.NamespaceSVG && t.LocalName == "style":
 		ds.styleChanged()
+		ds.cspStyleNoted(t) // csp.go
 	case t.IsHTMLElement("script") && !t.ParserInserted() && !t.ScriptAlreadyStarted() && t.IsConnected():
 		ds.prepareScript(t, false)
 	}
@@ -1192,8 +1329,10 @@ func (ds *docState) attrChanged(n *dom.Node, name string) {
 		return
 	}
 	switch {
-	case n.IsHTMLElement("img") && (name == "src" || name == "srcset" || name == "sizes"):
+	case n.IsHTMLElement("img") && (name == "src" || name == "srcset" || name == "sizes" || name == "referrerpolicy"):
 		ds.updateImage(n)
+	case n.IsHTMLElement("meta") && (name == "name" || name == "content"):
+		ds.refMeta(n) // <meta name=referrer> (referrer.go)
 	case n.IsHTMLElement("source") && pictureSourceAttr(name) && n.Parent != nil && n.Parent.IsHTMLElement("picture"):
 		ds.pictureSourcesChanged(n.NextSibling) // relevant mutation of the imgs after it
 	case n.IsHTMLElement("img") && name == "loading" && ds.lazyDeferred(n):
@@ -1225,7 +1364,7 @@ func (ds *docState) attrChanged(n *dom.Node, name string) {
 func (ds *docState) viewport() layout.Viewport {
 	p := ds.p
 	if ds.parent != nil {
-		vp := layout.Viewport{W: ds.frameW, H: ds.frameH, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars}
+		vp := layout.Viewport{W: ds.frameW, H: ds.frameH, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars, OverlayScrollbars: p.vv.on}
 		if ds.frameEl != nil {
 			// <iframe scrolling=no>: no scrollbars (user scrolling is
 			// disabled in viewportUserScrollable)
@@ -1234,7 +1373,10 @@ func (ds *docState) viewport() layout.Viewport {
 		}
 		return vp
 	}
-	return layout.Viewport{W: float64(p.devW) / p.dpr, H: float64(p.devH) / p.dpr, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars}
+	// a mobile viewport has overlay scrollbars, as in mobile browsers:
+	// none drawn and no space taken (viewport.go), on the viewport and
+	// on scroll containers (and in frames, above)
+	return layout.Viewport{W: float64(p.devW) / p.dpr, H: float64(p.devH) / p.dpr, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars, NoScrollbars: p.vv.on, OverlayScrollbars: p.vv.on}
 }
 
 func (ds *docState) mediaEnv() css.MediaEnv {
@@ -1244,8 +1386,12 @@ func (ds *docState) mediaEnv() css.MediaEnv {
 	vp := ds.viewport()
 	// prefers-color-scheme: the user's theme, or dark in forced dark mode
 	// (colorscheme.go)
-	env := css.MediaEnv{Width: vp.W, Height: vp.H, DPR: vp.DPR, NoScripting: !ds.scripting, PrefersDark: ds.p.prefersDarkScheme()}
+	env := css.MediaEnv{Width: vp.W, Height: vp.H, DPR: ds.p.cssDPR(), NoScripting: !ds.scripting, PrefersDark: ds.p.prefersDarkScheme()}
+	if si, ok := ds.p.screenCSS(); ok { // screen.go: device-width/height
+		env.ScreenWidth, env.ScreenHeight = float64(si.Width), float64(si.Height)
+	}
 	ds.p.mediaPrefs.apply(&env) // mediaprefs.go
+	ds.touchMedia(&env)         // touch.go
 	return env
 }
 

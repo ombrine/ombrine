@@ -4,7 +4,6 @@ import (
 	"context"
 	"image"
 	"math"
-	"syscall"
 	"testing"
 	"time"
 
@@ -96,17 +95,6 @@ func TestStressPageSize(t *testing.T) {
 		t.Fatalf("document height %v", h)
 	}
 	t.Logf("%d bytes, %d elements", len(src), n)
-}
-
-// cpuTime returns the process CPU time (user+system). Benchmarks report
-// it per op as "cpu-ns/op" next to wall time, which is more stable on a
-// loaded machine (it includes the GC's background workers).
-func cpuTime() time.Duration {
-	var ru syscall.Rusage
-	if syscall.Getrusage(syscall.RUSAGE_SELF, &ru) != nil {
-		return 0
-	}
-	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
 
 // measured runs fn b.N times after setup, reporting cpu-ns/op.

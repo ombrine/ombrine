@@ -1,0 +1,16 @@
+{
+  "title": "CSP img-src 'self': same-origin image loads; cross-origin, data: and script-created cross-origin images fail (error event, naturalWidth 0)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "(R.ev||[]).slice().sort()"
+    },
+    {
+      "js": "['self','data','cross'].map(function(i){var e=document.getElementById(i);return [i,e.complete,e.naturalWidth]}).concat([[IM.complete,IM.naturalWidth]])"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

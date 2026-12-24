@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"browser/internal/brand"
+	"browser/netload"
 )
 
 // HTTP plumbing shared by the adapters: one client per endpoint without
@@ -23,7 +26,7 @@ import (
 // or overloaded calls before any output was streamed.
 
 // UserAgent is sent with every request.
-const UserAgent = "browser-go-assistant/1.0"
+const UserAgent = brand.ID + "-assistant/1.0"
 
 // Retry policy.
 var (
@@ -49,8 +52,11 @@ type Endpoint struct {
 	Key     string            // API key ("" for local servers)
 	Auth    AuthStyle         // "" = the API's native style
 	Headers map[string]string // extra headers (OpenRouter attribution, ...)
-	Client  *http.Client      // nil: NewHTTPClient()
-	Limits  Limits            // zero: DefaultLimits
+	// Secrets are other values redacted like Key from every error text
+	// (secret extra-header values: a gateway may echo them).
+	Secrets []string
+	Client  *http.Client // nil: NewHTTPClient()
+	Limits  Limits       // zero: DefaultLimits
 }
 
 func (e *Endpoint) limits() Limits {
@@ -79,11 +85,13 @@ func (e *Endpoint) setAuth(h http.Header, st AuthStyle) {
 }
 
 func (e *Endpoint) client() *http.Client {
-	if e.Client == nil {
-		e.Client = NewHTTPClient()
+	if e.Client != nil {
+		return e.Client
 	}
-	return e.Client
+	return defaultHTTPClient() // shared, not stored: e may be in use by several goroutines
 }
+
+var defaultHTTPClient = sync.OnceValue(NewHTTPClient)
 
 // NewHTTPClient returns the client the assistant uses: no cookie jar, no
 // redirects, bounded connection and header timeouts. The stream itself is
@@ -91,7 +99,7 @@ func (e *Endpoint) client() *http.Client {
 func NewHTTPClient() *http.Client {
 	tr := &http.Transport{
 		Proxy:                  http.ProxyFromEnvironment,
-		DialContext:            (&net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:            netload.DialContext, // the browser's secure DNS policy, as for pages
 		TLSHandshakeTimeout:    20 * time.Second,
 		ResponseHeaderTimeout:  5 * time.Minute, // local servers load the model first
 		ExpectContinueTimeout:  time.Second,
@@ -119,7 +127,12 @@ func (e *Endpoint) post(ctx context.Context, url string, body any, auth func(h h
 	return e.do(ctx, http.MethodPost, url, b, auth, emit)
 }
 
+// netRetryWait is the base wait before retrying a network failure (a
+// var for tests).
+var netRetryWait = time.Second
+
 func (e *Endpoint) do(ctx context.Context, method, url string, body []byte, auth func(h http.Header), emit func(Event)) (*http.Response, error) {
+	netTries := 0
 	for attempt := 0; ; attempt++ {
 		var rd io.Reader
 		if body != nil {
@@ -145,7 +158,28 @@ func (e *Endpoint) do(ctx context.Context, method, url string, body []byte, auth
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, e.scrub(err)
+			err = classifyNetErr(e.scrub(err))
+			if !retryableNet(err) || netTries >= maxNetRetries {
+				var ne *NetworkError
+				if errors.As(err, &ne) {
+					ne.retried = true
+				}
+				return nil, err
+			}
+			netTries++
+			attempt-- // network retries have their own budget
+			wait := time.Duration(netTries) * netRetryWait
+			if emit != nil {
+				emit(Event{Kind: EvRetry, Wait: wait, Text: err.Error(), Network: true})
+			}
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return nil, ctx.Err()
+			case <-t.C:
+			}
+			continue
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return resp, nil
@@ -197,7 +231,7 @@ func (e *Endpoint) get(ctx context.Context, url string, auth func(h http.Header)
 		return ErrTooLarge
 	}
 	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("%w: %v", ErrMalformed, err)
+		return fmt.Errorf("%w: %v", ErrMalformed, e.redact(err.Error()))
 	}
 	return nil
 }
@@ -211,7 +245,7 @@ func (e *Endpoint) readError(resp *http.Response) *APIError {
 		ae.Message = http.StatusText(resp.StatusCode)
 	}
 	ae.Message = e.clean(ae.Message)
-	ae.Type = e.clean(oneLineCut(ae.Type, 60))
+	ae.Type = oneLineCut(e.clean(ae.Type), 60)
 	ae.RetryAfter = retryAfter(resp.Header, time.Now())
 	switch resp.StatusCode {
 	case 408, 409, 429, 500, 502, 503, 504, 529:
@@ -315,22 +349,67 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 	return 0
 }
 
-// clean makes provider text safe to show: the key redacted, control and
-// bidi characters removed, one line, at most 600 runes.
+// clean makes provider text safe to show: the key and the secret
+// header values redacted (before cutting), control and bidi characters
+// removed, one line, at most 600 runes.
 func (e *Endpoint) clean(s string) string {
-	if e.Key != "" && len(e.Key) >= 4 {
-		s = strings.ReplaceAll(s, e.Key, "[redacted]")
-	}
-	return oneLineCut(s, 600)
+	return oneLineCut(e.redact(s), 600)
 }
 
-// scrub removes the key from a transport error (URLs with ?key= are
-// never built, but be safe).
+// redact replaces the endpoint's secrets in s: the key and Secrets
+// (the central redaction set of every error text: API errors, stream
+// errors, model lists, transport errors).
+func (e *Endpoint) redact(s string) string {
+	s = redactSecret(s, e.Key)
+	for _, v := range e.Secrets {
+		s = redactSecret(s, v)
+	}
+	return s
+}
+
+// scrub removes the secrets from a transport error (URLs with ?key=
+// are never built, but be safe).
 func (e *Endpoint) scrub(err error) error {
-	if err == nil || e.Key == "" || len(e.Key) < 4 || !strings.Contains(err.Error(), e.Key) {
+	if err == nil {
 		return err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), e.Key, "[redacted]"))
+	if s := e.redact(err.Error()); s != err.Error() {
+		return errors.New(s)
+	}
+	return err
+}
+
+// redactSecret replaces secret in s, and also a cut-off copy of it: a
+// run of at least 12 of its first characters (a server or a length cap
+// may have truncated the echoed secret). Redact before cutting text.
+func redactSecret(s, secret string) string {
+	if len(secret) < 4 || s == "" {
+		return s
+	}
+	s = strings.ReplaceAll(s, secret, "[redacted]")
+	const minPrefix = 12
+	if len(secret) < 2*minPrefix {
+		return s
+	}
+	pre := secret[:minPrefix]
+	var b strings.Builder
+	for {
+		i := strings.Index(s, pre)
+		if i < 0 {
+			if b.Len() == 0 {
+				return s
+			}
+			b.WriteString(s)
+			return b.String()
+		}
+		j := i + minPrefix
+		for j < len(s) && j-i < len(secret) && s[j] == secret[j-i] {
+			j++
+		}
+		b.WriteString(s[:i])
+		b.WriteString("[redacted]")
+		s = s[j:]
+	}
 }
 
 // oneLineCut collapses whitespace, drops control/bidi characters and cuts

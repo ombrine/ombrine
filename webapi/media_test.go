@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -144,6 +146,8 @@ func TestMediaSourceExtensions(t *testing.T) {
 		}
 	}
 	e.Expect("[v.duration, ms.duration, v.buffered.end(0), ms.sourceBuffers.length, ms.activeSourceBuffers.length].join()", "2,2,2,1,1")
+	// SourceBufferList is iterable (indexed getter + length, WebIDL)
+	e.Expect("[[...ms.sourceBuffers].length, [...ms.sourceBuffers][0] === sb, [...ms.activeSourceBuffers][0] === sb].join()", "1,true,true")
 	// errors
 	e.Expect("(() => { try { ms.addSourceBuffer('video/x-nope'); } catch (e) { return e.name; } })()", "NotSupportedError")
 	e.Expect("(() => { try { sb.remove(1, 0.5); } catch (e) { return e.name; } })()", "TypeError")
@@ -382,5 +386,49 @@ func TestMediaRequestContext(t *testing.T) {
 	}
 	if c := seen["/cors.vtt"]; c == nil || c.Get("Origin") != self {
 		t.Errorf("CORS track Origin header %q, want %q", c.Get("Origin"), self)
+	}
+}
+
+// TestMediaSmallFileWhole: a small file (size known, up to 32 KiB) reaches
+// the pipeline whole, as Chromium's 32 KiB media blocks do: when its bytes
+// arrive in two reads, canplaythrough still comes after the download
+// ended (networkState NETWORK_IDLE), as in Chromium (oracle case
+// media/audio-load-events).
+func TestMediaSmallFileWhole(t *testing.T) {
+	wav, err := os.ReadFile("../testdata/oracle/media/tone.wav") // 8 kHz 16-bit mono: 4 KiB is 256 ms
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	var once sync.Once
+	rel := func() { once.Do(func() { close(release) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("Content-Length", strconv.Itoa(len(wav)))
+		w.Write(wav[:4096])
+		w.(http.Flusher).Flush()
+		<-release
+		w.Write(wav[4096:])
+	}))
+	defer srv.Close()
+	defer rel() // before Close, which waits for the handler
+	e := webapitest.New(t, `<body></body>`, webapitest.Options{URL: srv.URL + "/"})
+	e.Run(`
+	  var R = '';
+	  var a = new Audio();
+	  a.addEventListener('canplaythrough', () => R = a.readyState + ',' + a.networkState, {once: true});
+	  a.addEventListener('error', () => R = 'error', {once: true});
+	  a.preload = 'auto';
+	  a.src = 'tone.wav';
+	`)
+	for i := 0; i < 500 && e.String("R") == ""; i++ {
+		if i == 30 { // the first 4 KiB had time to be decoded
+			rel()
+		}
+		e.Advance(10 * time.Millisecond)
+		e.Wait(10*time.Millisecond, func() bool { return false })
+	}
+	if got := e.String("R"); got != "4,1" {
+		t.Errorf("readyState,networkState at canplaythrough %q, want 4,1", got)
 	}
 }

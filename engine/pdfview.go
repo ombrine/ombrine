@@ -15,12 +15,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"browser/dom"
 	"browser/download"
 	"browser/gfx/text"
 	htmlp "browser/html"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/layout"
 	"browser/netload"
 	"browser/pdfread"
@@ -85,7 +87,7 @@ const (
 	// bitmaps whatever the zoom its embedder asks for with #zoom=
 	pdfViewportBitmapFactor = 8
 	pdfMinBitmapPixels      = 1 << 20
-	pdfFirstPageWait   = 5 * time.Second
+	pdfFirstPageWait        = 5 * time.Second
 	// per-render budgets, below pdfread's defaults: up to three renders
 	// (two workers and the text worker) run at once per viewer
 	pdfMaxDecoded     = 256 << 20 // decoded stream bytes
@@ -166,6 +168,8 @@ type pdfViewer struct {
 	deniedRel uint64
 	blocking  bool // holds a load blocker until the first page is rendered
 	firstPage int  // the page shown first (#page=, #nameddest=)
+
+	fm *pdfForm // the document's form, nil without one (pdfform.go)
 }
 
 type pdfBitmap struct {
@@ -173,6 +177,7 @@ type pdfBitmap struct {
 	scale  float64
 	rotate int
 	used   uint64
+	fgen   uint64 // form generation of the page when rendered (pdfform.go)
 }
 
 type pdfJob struct {
@@ -182,6 +187,7 @@ type pdfJob struct {
 	thumb  bool        // a sidebar thumbnail
 	src    *image.RGBA // thumbnail: downscale this page bitmap (immutable) instead of rendering
 	srcSc  float64     // src's pixels per point
+	fgen   uint64      // form generation of the page at request time
 	cancel atomic.Bool
 }
 
@@ -198,13 +204,16 @@ func (ds *docState) loadPDF(resp *netload.Response) {
 	ds.scripting = false
 	ds.doc.ScriptingEnabled = false
 	if _, ok := ds.win.(nullWindow); !ok {
-		ds.p.safely("window close", ds.win.Close)
+		ds.p.safely("window close", ds.win.Close) // i18n:ignore (task name)
 		ds.win = nullWindow{doc: ds.doc}
 	}
 	v := &pdfViewer{ds: ds, data: resp.Body, url: ds.url, canvases: map[*dom.Node]int{}, bitmaps: map[int]*pdfBitmap{},
 		thumbs: map[int]*pdfBitmap{}, pending: map[int]*pdfJob{}, thumbPend: map[int]*pdfJob{}, fit: "auto", zoom: 1, curThumb: -1}
 	v.jobsCond = sync.NewCond(&v.jobsMu)
 	ds.pdf = v
+	if ds.parent == nil {
+		pdfTopViewers.Store(ds.p, v) // Ctrl+S (pdfform.go)
+	}
 	if html, ok := v.open(""); ok {
 		ds.loadString(html, ds.url)
 	}
@@ -239,17 +248,18 @@ func (v *pdfViewer) open(password string) (string, bool) {
 		return v.passwordHTML(), true
 	}
 	if err != nil || doc.NumPages() == 0 {
-		msg := "This PDF document could not be displayed."
-		if err != nil {
+		msg := i18n.T("pdfview.load_failed", "This PDF document could not be displayed.")
+		if err != nil { // the parser's detail stays English
 			msg += " (" + err.Error() + ")"
 		}
 		v.close()
-		return `<!DOCTYPE html><title>` + html.EscapeString(lastPathSegment(ds.url)) + `</title><body style="font-family:sans-serif;padding:2em;background:#525659;color:#fff">` +
+		return `<!DOCTYPE html><html lang="` + i18n.Current().Tag() + `"><title>` + html.EscapeString(lastPathSegment(ds.url)) + `</title><body style="font-family:sans-serif;padding:2em;background:#525659;color:#fff">` +
 			html.EscapeString(msg) + `</body>`, true
 	}
 	v.needPW = false
 	v.doc = doc
 	v.r = pdfrender.New(doc, pdfrender.Options{Fonts: ds.fontDB(), Memory: pdfMemory{ds}})
+	v.fm = newPDFForm(v) // fillable form fields (pdfform.go)
 	v.title = doc.Title()
 	if v.title == "" {
 		v.title = lastPathSegment(ds.url)
@@ -285,6 +295,7 @@ func (v *pdfViewer) close() {
 	if v == nil || v.closed.Swap(true) {
 		return
 	}
+	pdfTopViewers.CompareAndDelete(v.ds.p, v)
 	v.jobsMu.Lock()
 	for _, j := range v.jobs {
 		j.cancel.Store(true)
@@ -329,10 +340,14 @@ const pdfViewerCSS = `
 html,body{margin:0;padding:0;background:#525659;color:#fff;font-family:sans-serif}
 #tb{position:fixed;top:0;left:0;right:0;height:48px;background:#323639;color:#f1f1f1;display:flex;align-items:center;
  box-shadow:0 1px 4px rgba(0,0,0,.5);z-index:10;font-size:13px;white-space:nowrap;overflow:hidden;user-select:none}
-#tb .grp{display:flex;align-items:center;margin:0 6px}
-#tb .ttl{flex:1 1 0;overflow:hidden;text-overflow:ellipsis;margin-left:6px;font-size:14px}
+#tb .grp{display:flex;align-items:center;margin:0 6px;flex:none}
+#tb .lft{flex:1 1 0;min-width:48px;display:flex;align-items:center;overflow:hidden}
+#tb .grp.end{flex:1 1 0;justify-content:flex-end}
+#tb .ttl{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;margin-left:6px;font-size:14px}
 #tb .ttl::before,#pdfv-count::before{content:attr(data-t)}
 #tb .sep{width:1px;height:20px;background:#5f6368;margin:0 8px}
+#tb .opt{display:flex;align-items:center}
+#tb span.sep{display:block}
 #tb button{background:transparent;border:0;color:#f1f1f1;width:34px;height:34px;border-radius:17px;padding:7px;margin:0 1px;cursor:pointer}
 #tb button:hover{background:#4a4d51}
 #tb button svg{width:20px;height:20px;fill:#f1f1f1;display:block}
@@ -340,6 +355,9 @@ html,body{margin:0;padding:0;background:#525659;color:#fff;font-family:sans-seri
 #tb input{background:#191b1c;color:#f1f1f1;border:0;border-radius:2px;height:22px;text-align:center;font-size:13px;padding:0 2px;margin:0 4px}
 #tb input.pg{width:36px}
 #tb input.zm{width:48px}
+#tb button:focus-visible,#tb input:focus-visible,#sbt button:focus-visible,#ol a:focus-visible,#th a:focus-visible{outline:2px solid #8ab4f8;outline-offset:-2px}
+@media (max-width:560px){#tb .ttl,#tb .opt{display:none}}
+@media (max-width:400px){#tb .zm,#pdfv-count,#tb .sep{display:none}}
 #sb{position:fixed;top:48px;left:0;bottom:0;width:260px;background:#323639;color-scheme:dark;overflow:hidden;display:none;flex-direction:column;z-index:9;font-size:13px;user-select:none}
 body.side #sb{display:flex}
 #th,#ol{flex:1 1 0;min-height:0;overflow:auto}
@@ -391,45 +409,60 @@ const (
 )
 
 func pdfButton(act, title, icon string) string {
+	title = html.EscapeString(title) // translated
 	return `<button type="button" data-pdfv="` + act + `" title="` + title + `" aria-label="` + title + `">` + icon + `</button>`
 }
 
 func (v *pdfViewer) viewerHTML() string {
 	var b strings.Builder
 	b.Grow(4096 + 256*len(v.geom))
-	b.WriteString(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>`)
+	b.WriteString(`<!DOCTYPE html><html lang="` + i18n.Current().Tag() + `"><head><meta charset="utf-8"><title>`)
 	b.WriteString(html.EscapeString(v.title))
 	b.WriteString(`</title><style>`)
 	b.WriteString(pdfViewerCSS)
+	if v.fm != nil {
+		b.WriteString(pdfFormCSS)
+	}
 	b.WriteString(`</style></head><body`)
 	outline := v.doc.Outline()
 	if v.side {
 		b.WriteString(` class="side"`)
 	}
-	b.WriteString(`><div id="tb" role="toolbar"><div class="grp">`)
-	b.WriteString(pdfButton("sidebar", "Toggle sidebar", icoMenu))
+	// toolbar: [sidebar, title] [page, zoom, fit, rotate] [download,
+	// print]; the two sides share the free width so the middle group is
+	// centered, and narrow windows drop the title, then fit/rotate, then
+	// the zoom field and page count (pdfViewerCSS)
+	b.WriteString(`><div id="tb" role="toolbar"><div class="lft"><div class="grp">`)
+	b.WriteString(pdfButton("sidebar", i18n.T("pdfview.toggle_sidebar", "Toggle sidebar"), icoMenu))
 	// the title and page count are generated content: not found by find
 	// in page, not selected with the document text
-	b.WriteString(`</div><div class="ttl" role="heading" aria-label="` + html.EscapeString(v.title) + `" data-t="` + html.EscapeString(v.title) + `"></div>`)
-	b.WriteString(`<div class="grp"><form data-pdfv="page"><input class="pg" id="pdfv-page" name="page" value="1" aria-label="Page number"></form><span id="pdfv-count" data-t="/ `)
-	b.WriteString(strconv.Itoa(len(v.geom)))
+	b.WriteString(`</div><div class="ttl" role="heading" aria-label="` + html.EscapeString(v.title) + `" data-t="` + html.EscapeString(v.title) + `"></div></div>`)
+	// the page box holds plain digits (onEnter parses it); the count is
+	// "/ N" in the UI language
+	b.WriteString(`<div class="grp mid"><form data-pdfv="page"><input class="pg" id="pdfv-page" name="page" value="1" aria-label="` + html.EscapeString(i18n.T("pdfview.page_number", "Page number")) + `"></form><span id="pdfv-count" data-t="`)
+	b.WriteString(html.EscapeString(i18n.T("pdfview.page_count", "/ {count}", "count", i18n.Raw(strconv.Itoa(len(v.geom))))))
 	b.WriteString(`"></span><div class="sep"></div>`)
-	b.WriteString(pdfButton("zoom-out", "Zoom out", icoMinus))
-	b.WriteString(`<form data-pdfv="zoom"><input class="zm" id="pdfv-zoom" name="zoom" value="` + zoomLabel(v.zoom) + `" aria-label="Zoom level"></form>`)
-	b.WriteString(pdfButton("zoom-in", "Zoom in", icoPlus))
-	b.WriteString(`<div class="sep"></div>`)
-	b.WriteString(pdfButton("fit", "Fit to page / width", icoFit))
-	b.WriteString(pdfButton("rotate", "Rotate counterclockwise", icoRotate))
-	b.WriteString(`</div><div class="grp">`)
-	b.WriteString(pdfButton("download", "Download", icoSave))
-	b.WriteString(pdfButton("print", "Print", icoPrint))
+	b.WriteString(pdfButton("zoom-out", i18n.T("pdfview.zoom_out", "Zoom out"), icoMinus))
+	b.WriteString(`<form data-pdfv="zoom"><input class="zm" id="pdfv-zoom" name="zoom" value="` + html.EscapeString(zoomLabel(v.zoom)) + `" aria-label="` + html.EscapeString(i18n.T("pdfview.zoom_level", "Zoom level")) + `"></form>`)
+	b.WriteString(pdfButton("zoom-in", i18n.T("pdfview.zoom_in", "Zoom in"), icoPlus))
+	b.WriteString(`<span class="opt"><span class="sep"></span>`)
+	b.WriteString(pdfButton("fit", i18n.T("pdfview.fit", "Fit to page / width"), icoFit))
+	b.WriteString(pdfButton("rotate", i18n.T("pdfview.rotate", "Rotate counterclockwise"), icoRotate))
+	b.WriteString(`</span></div><div class="grp end">`)
+	b.WriteString(pdfButton("download", i18n.T("pdfview.download", "Download"), icoSave))
+	b.WriteString(pdfButton("print", i18n.T("pdfview.print", "Print"), icoPrint))
 	b.WriteString(`</div></div>`)
+	b.WriteString(v.fm.noticeHTML())
 	v.writeSidebar(&b, outline)
 	b.WriteString(`<div id="pages">`)
 	for i, g := range v.geom {
 		w, h := g.W*pdfPt*v.zoom, g.H*pdfPt*v.zoom
-		fmt.Fprintf(&b, `<div class="page" id="page%d" data-page-number="%d" style="%s"><canvas aria-hidden="true"></canvas><div class="tl" style="width:%.2fpx;height:%.2fpx;transform:scale(%.4f)"></div><div class="al" style="width:%.2fpx;height:%.2fpx;transform:scale(%.4f)"></div></div>`,
+		fmt.Fprintf(&b, `<div class="page" id="page%d" data-page-number="%d" style="%s"><canvas aria-hidden="true"></canvas><div class="tl" style="width:%.2fpx;height:%.2fpx;transform:scale(%.4f)"></div><div class="al" style="width:%.2fpx;height:%.2fpx;transform:scale(%.4f)"></div>`,
 			i+1, i+1, pageStyle(g, w, h), g.W*pdfPt, g.H*pdfPt, v.zoom, g.W*pdfPt, g.H*pdfPt, v.zoom)
+		if v.fm != nil {
+			v.fm.layerHTML(&b, i)
+		}
+		b.WriteString(`</div>`)
 	}
 	b.WriteString(`</div></body></html>`)
 	return b.String()
@@ -454,24 +487,27 @@ func (v *pdfViewer) writeSidebar(b *strings.Builder, outline []*pdfread.OutlineI
 	case len(outline) > 0:
 		cls = ` class="ol"` // outline only
 	}
-	b.WriteString(`<nav id="sb" aria-label="Sidebar"` + cls + `>`)
+	thumbsLabel := html.EscapeString(i18n.T("pdfview.thumbnails", "Thumbnails"))
+	outlineLabel := html.EscapeString(i18n.T("pdfview.outline", "Document outline"))
+	b.WriteString(`<nav id="sb" aria-label="` + html.EscapeString(i18n.T("pdfview.sidebar", "Sidebar")) + `"` + cls + `>`)
 	if len(outline) > 0 && thumbs {
 		b.WriteString(`<div id="sbt" role="toolbar">`)
-		b.WriteString(`<button type="button" data-pdfv="sb-thumbs" title="Thumbnails" aria-label="Thumbnails" aria-pressed="true">` + icoThumbs + `</button>`)
-		b.WriteString(`<button type="button" data-pdfv="sb-outline" title="Document outline" aria-label="Document outline" aria-pressed="false">` + icoOutline + `</button>`)
+		b.WriteString(`<button type="button" data-pdfv="sb-thumbs" title="` + thumbsLabel + `" aria-label="` + thumbsLabel + `" aria-pressed="true">` + icoThumbs + `</button>`)
+		b.WriteString(`<button type="button" data-pdfv="sb-outline" title="` + outlineLabel + `" aria-label="` + outlineLabel + `" aria-pressed="false">` + icoOutline + `</button>`)
 		b.WriteString(`</div>`)
 	}
 	if thumbs {
-		b.WriteString(`<div id="th" aria-label="Thumbnails">`)
+		b.WriteString(`<div id="th" aria-label="` + thumbsLabel + `">`)
 		for i, g := range v.geom {
 			w, h := thumbSize(g)
 			n := strconv.Itoa(i + 1)
-			fmt.Fprintf(b, `<a class="th" href="#page=%s" aria-label="Page %s"><span class="tc" style="width:%.0fpx;height:%.0fpx"><canvas aria-hidden="true"></canvas></span><span class="tn" data-t="%s"></span></a>`, n, n, w, h, n)
+			label := html.EscapeString(i18n.T("pdfview.page_n", "Page {n}", "n", i18n.Raw(n)))
+			fmt.Fprintf(b, `<a class="th" href="#page=%s" aria-label="%s"><span class="tc" style="width:%.0fpx;height:%.0fpx"><canvas aria-hidden="true"></canvas></span><span class="tn" data-t="%s"></span></a>`, n, label, w, h, n)
 		}
 		b.WriteString(`</div>`)
 	}
 	if len(outline) > 0 {
-		b.WriteString(`<div id="ol" aria-label="Document outline">`)
+		b.WriteString(`<div id="ol" aria-label="` + outlineLabel + `">`)
 		writeOutline(b, outline, 0)
 		b.WriteString(`</div>`)
 	}
@@ -507,7 +543,7 @@ func writeOutline(b *strings.Builder, items []*pdfread.OutlineItem, depth int) {
 		}
 		title := strings.TrimSpace(it.Title)
 		if title == "" {
-			title = "(untitled)"
+			title = i18n.T("pdfview.untitled", "(untitled)")
 		}
 		// the title is generated content (not found by find in page)
 		t := html.EscapeString(title)
@@ -569,18 +605,50 @@ func safeLinkURI(uri string) string {
 	return ""
 }
 
-func zoomLabel(z float64) string { return strconv.Itoa(int(math.Round(z*100))) + "%" }
+// zoomLabel is the zoom box's text: a whole percentage in the UI
+// language ("125%", French "125 %"), read back by parsePDFZoom.
+func zoomLabel(z float64) string {
+	return i18n.FormatPercent(i18n.Current(), math.Round(z*100))
+}
+
+// parsePDFZoom reads a zoom box percentage: digits with an optional
+// decimal point or comma, a percent sign and spaces (no-break ones too),
+// so that zoomLabel's text in any UI language parses.
+func parsePDFZoom(s string) (float64, bool) {
+	if len(s) > 64 {
+		return 0, false
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r >= '０' && r <= '９': // full-width digits (CJK input)
+			b.WriteRune('0' + r - '０')
+		case r == '.' || r == ',':
+			b.WriteByte('.')
+		case r == '%' || r == '％' || unicode.IsSpace(r):
+		default:
+			return 0, false
+		}
+	}
+	f, err := strconv.ParseFloat(b.String(), 64)
+	if err != nil || !(f > 0) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
 
 func (v *pdfViewer) passwordHTML() string {
-	msg := "This document is password protected. Please enter a password."
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>` + html.EscapeString(lastPathSegment(v.ds.url)) + `</title><style>
+	msg := i18n.T("pdfview.password_prompt", "This document is password protected. Please enter a password.")
+	return `<!DOCTYPE html><html lang="` + i18n.Current().Tag() + `"><head><meta charset="utf-8"><title>` + html.EscapeString(lastPathSegment(v.ds.url)) + `</title><style>
 body{margin:0;background:#525659;font-family:sans-serif;color:#202124}
 .box{width:360px;margin:20vh auto;background:#fff;border-radius:8px;padding:24px;box-shadow:0 2px 10px rgba(0,0,0,.4)}
 h1{font-size:16px;margin:0 0 16px} p{font-size:13px;color:#5f6368;margin:0 0 12px}
 input{width:100%;box-sizing:border-box;padding:6px 8px;font-size:14px;border:1px solid #dadce0;border-radius:4px}
 button{margin-top:16px;background:#1a73e8;color:#fff;border:0;border-radius:4px;padding:8px 20px;font-size:14px;cursor:pointer;float:right}
-</style></head><body><div class="box"><h1>Password required</h1><p id="pdfv-msg">` + html.EscapeString(msg) + `</p>
-<form data-pdfv="password"><input type="password" name="password" id="pdfv-password" autofocus aria-label="Password"><button type="button" data-pdfv="submit-password">Submit</button></form><div style="clear:both"></div></div></body></html>`
+</style></head><body><div class="box"><h1>` + html.EscapeString(i18n.T("pdfview.password_title", "Password required")) + `</h1><p id="pdfv-msg">` + html.EscapeString(msg) + `</p>
+<form data-pdfv="password"><input type="password" name="password" id="pdfv-password" autofocus aria-label="` + html.EscapeString(i18n.T("pdfview.password_label", "Password")) + `"><button type="button" data-pdfv="submit-password">` + html.EscapeString(i18n.T("pdfview.submit", "Submit")) + `</button></form><div style="clear:both"></div></div></body></html>`
 }
 
 // ---- after parsing: element lookup ----
@@ -627,6 +695,7 @@ func (v *pdfViewer) bind() bool {
 		return false // still parsing
 	}
 	v.pageDivs, v.textDivs, v.linkDivs, v.canvases = pageDivs, textDivs, linkDivs, canvases
+	v.fm.bind(pageDivs)
 	v.pageBox = d.GetElementByID("pdfv-page")
 	v.zoomBox = d.GetElementByID("pdfv-zoom")
 	v.thumbCanvases = map[*dom.Node]int{}
@@ -678,7 +747,7 @@ func (v *pdfViewer) canvas(n *dom.Node) (*image.RGBA, bool) {
 	v.printBM, v.printUse = nil, 0
 	want := v.pageScale(i)
 	bm := v.bitmaps[i]
-	if (bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate) && (bm != nil || v.mayRequest()) {
+	if (bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate || bm.fgen < v.fm.gen(i)) && (bm != nil || v.mayRequest()) {
 		v.request(i, want)
 	}
 	if bm != nil && bm.rotate == v.rotate {
@@ -713,10 +782,10 @@ func (v *pdfViewer) thumbBitmap(i int) *image.RGBA {
 	}
 	want := v.thumbScale(i)
 	bm := v.thumbs[i]
-	if bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate {
+	if bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate || bm.fgen < v.fm.gen(i) {
 		var src *image.RGBA
 		srcSc := 0.0
-		if pb := v.bitmaps[i]; pb != nil && pb.rotate == v.rotate && pb.scale >= want {
+		if pb := v.bitmaps[i]; pb != nil && pb.rotate == v.rotate && pb.scale >= want && pb.fgen >= v.fm.gen(i) {
 			src, srcSc = pb.img, pb.scale
 		}
 		if bm != nil || v.mayRequest() {
@@ -781,8 +850,9 @@ func (v *pdfViewer) requestJob(i int, scale float64, thumb bool, src *image.RGBA
 	if thumb {
 		pending, jobs = v.thumbPend, &v.thumbJobs
 	}
+	fgen := v.fm.gen(i)
 	if j := pending[i]; j != nil {
-		if j.scale == scale && j.rotate == v.rotate {
+		if j.scale == scale && j.rotate == v.rotate && j.fgen == fgen {
 			// move to the front of the stack
 			for k, q := range *jobs {
 				if q == j {
@@ -795,7 +865,7 @@ func (v *pdfViewer) requestJob(i int, scale float64, thumb bool, src *image.RGBA
 		}
 		j.cancel.Store(true)
 	}
-	j := &pdfJob{page: i, scale: scale, rotate: v.rotate, thumb: thumb, src: src, srcSc: srcSc}
+	j := &pdfJob{page: i, scale: scale, rotate: v.rotate, thumb: thumb, src: src, srcSc: srcSc, fgen: fgen}
 	pending[i] = j
 	*jobs = append(*jobs, j)
 	// drop requests far down the stack (pages scrolled past quickly)
@@ -875,12 +945,12 @@ func (v *pdfViewer) render(j *pdfJob) {
 	}
 	b := &pdfread.Budget{MaxDecoded: pdfMaxDecoded, MaxPixels: pdfMaxImagePixels,
 		Interrupt: func() bool { return j.cancel.Load() || v.closed.Load() }, Deadline: time.Now().Add(pdfRenderDeadline)}
-	img, err := v.r.RenderPage(j.page, pdfrender.RenderOptions{Scale: j.scale, Rotate: j.rotate, Budget: b})
+	img, err := v.r.RenderPage(j.page, pdfrender.RenderOptions{Scale: j.scale, Rotate: j.rotate, Budget: b, Appearance: v.fm.appearance()})
 	if j.cancel.Load() || v.closed.Load() {
 		return
 	}
 	if err != nil && img == nil {
-		msg := "PDF page " + strconv.Itoa(j.page+1) + ": " + err.Error()
+		msg := "PDF page " + strconv.Itoa(j.page+1) + ": " + err.Error() // i18n:ignore (developer-facing)
 		v.ds.post("rendering", func() { v.ds.p.console("warning", msg) })
 	}
 	v.finish(j, img)
@@ -920,8 +990,11 @@ func (v *pdfViewer) finish(j *pdfJob, img *image.RGBA) {
 		}
 		v.denied = false
 		v.useClock++
-		bitmaps[j.page] = &pdfBitmap{img: img, scale: j.scale, rotate: j.rotate, used: v.useClock}
+		bitmaps[j.page] = &pdfBitmap{img: img, scale: j.scale, rotate: j.rotate, used: v.useClock, fgen: j.fgen}
 		v.cacheUse += len(img.Pix)
+		if !j.thumb {
+			v.fm.installed(j.page, j.fgen)
+		}
 		v.evict()
 		v.ds.loadGen++ // canvases are not damage-tracked: repaint the frame
 		v.ds.p.dirty = true
@@ -1225,7 +1298,7 @@ func (v *pdfViewer) buildTextLayer(i, rot int, ptx *pdfPageText) {
 			a.SetAttribute("href", l.href)
 			a.SetAttribute("style", fmt.Sprintf("left:%.2fpx;top:%.2fpx;width:%.2fpx;height:%.2fpx", l.x*pdfPt, l.y*pdfPt, l.w*pdfPt, l.h*pdfPt))
 			if strings.HasPrefix(l.href, "#") {
-				a.SetAttribute("aria-label", "Go to page")
+				a.SetAttribute("aria-label", i18n.T("pdfview.go_to_page", "Go to page"))
 			} else {
 				a.SetAttribute("title", l.href)
 				a.SetAttribute("rel", "noopener noreferrer")
@@ -1352,6 +1425,7 @@ func (v *pdfViewer) setZoom(z float64, fit string, keepAnchor bool) {
 			a.SetAttribute("style", layer)
 		}
 	}
+	v.fm.relayout()
 	if v.zoomBox != nil {
 		v.zoomBox.SetValue(zoomLabel(z))
 	}
@@ -1644,6 +1718,8 @@ func (v *pdfViewer) onClick(target *dom.Node) bool {
 		if pw := v.ds.doc.GetElementByID("pdfv-password"); pw != nil {
 			v.submitPassword(pw.Value())
 		}
+	case "field":
+		v.fm.push(el) // a form push button (pdfform.go)
 	default:
 		return false
 	}
@@ -1679,8 +1755,7 @@ func (v *pdfViewer) onEnter(field *dom.Node) bool {
 			v.pageBox.SetValue(strconv.Itoa(v.currentPage() + 1))
 		}
 	case "zoom":
-		val = strings.TrimSuffix(val, "%")
-		if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && f > 0 {
+		if f, ok := parsePDFZoom(val); ok {
 			v.setZoom(f/100, "", true)
 		} else if v.zoomBox != nil {
 			v.zoomBox.SetValue(zoomLabel(v.zoom))
@@ -1703,7 +1778,7 @@ func (v *pdfViewer) submitPassword(pw string) {
 			el.SetValue("")
 		}
 		if msg := v.ds.doc.GetElementByID("pdfv-msg"); msg != nil {
-			msg.SetTextContent("Incorrect password. Try again.")
+			msg.SetTextContent(i18n.T("pdfview.password_wrong", "Incorrect password. Try again."))
 		}
 		return
 	}
@@ -1782,7 +1857,7 @@ func (v *pdfViewer) download() {
 	p := v.ds.p
 	dm := p.cfg.Downloads
 	if dm == nil {
-		p.console("warning", "PDF viewer: downloads are not available")
+		p.console("warning", "PDF viewer: downloads are not available") // i18n:ignore (developer-facing)
 		return
 	}
 	name := lastPathSegment(v.url)
@@ -1802,7 +1877,11 @@ func (v *pdfViewer) download() {
 		p.console("error", sandboxDownloadMsg)
 		return
 	}
-	resp := &netload.Response{URL: v.url, Status: 200, ContentType: "application/pdf", Body: v.data,
+	body := v.data
+	if v.fm != nil {
+		body = v.fm.saveBytes() // the filled form (an incremental update)
+	}
+	resp := &netload.Response{URL: v.url, Status: 200, ContentType: "application/pdf", Body: body,
 		Header: http.Header{"Content-Type": {"application/pdf"}}}
 	req := download.Request{URL: v.url, Suggested: name, UserInitiated: true, Tab: p}
 	if v.ds.parent != nil {
@@ -1813,7 +1892,7 @@ func (v *pdfViewer) download() {
 		req.Activation = top.lastActivation
 	}
 	if err := dm.StartResponse(req, resp, nil, nil); err != nil {
-		p.console("error", "PDF download refused: "+err.Error())
+		p.console("error", "PDF download refused: "+err.Error()) // i18n:ignore (developer-facing)
 	}
 }
 
@@ -1835,8 +1914,8 @@ func (v *pdfViewer) printBitmap(i int) *image.RGBA {
 	}
 	b := &pdfread.Budget{MaxDecoded: pdfMaxDecoded, MaxPixels: pdfMaxImagePixels, Interrupt: v.closed.Load, Deadline: time.Now().Add(20 * time.Second)}
 	var img *image.RGBA
-	v.ds.p.safely("pdf print", func() {
-		img, _ = v.r.RenderPage(i, pdfrender.RenderOptions{Scale: scale, Rotate: v.rotate, Budget: b, Print: true})
+	v.ds.p.safely("pdf print", func() { // i18n:ignore (task name)
+		img, _ = v.r.RenderPage(i, pdfrender.RenderOptions{Scale: scale, Rotate: v.rotate, Budget: b, Print: true, Appearance: v.fm.appearance()})
 	})
 	v.printBM[i] = img
 	if img != nil {

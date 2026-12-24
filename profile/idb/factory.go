@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -54,8 +55,12 @@ type Options struct {
 type Factory struct {
 	opts Options
 
-	mu      sync.Mutex
-	dbs     map[string]*database
+	mu  sync.Mutex
+	dbs map[string]*database
+	// broken holds the database files scan could not load (unreadable,
+	// or past MaxDatabases): a database of that name stays in memory,
+	// so its file is never written over
+	broken  map[string]bool
 	scanned bool
 	closed  bool
 	effects []func() // run after mu is released (see unlock)
@@ -124,12 +129,14 @@ func (f *Factory) scan() {
 		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".idb") || len(e.Name()) != 36 {
 			continue
 		}
-		if n++; n > f.opts.MaxDatabases {
-			break
-		}
 		path := filepath.Join(f.opts.Dir, e.Name())
+		if n++; n > f.opts.MaxDatabases {
+			f.markBroken(e.Name(), path, "too many databases")
+			continue
+		}
 		st, err := kv.Open(path, f.opts.KV)
 		if err != nil {
+			f.markBroken(e.Name(), path, err.Error())
 			continue
 		}
 		raw, ok, _ := st.Get(metaKey)
@@ -138,20 +145,37 @@ func (f *Factory) scan() {
 			sc, ok = unmarshalSchema(raw)
 		}
 		if !ok || sc.Version == 0 || fileName(sc.Name) != e.Name() || f.dbs[sc.Name] != nil {
-			// empty (crash before the first commit), corrupt or foreign
+			empty := st.Len() == 0
 			st.Close()
-			os.Remove(path)
+			if empty {
+				os.Remove(path) // a crash before the first commit
+			} else if !kv.SetAside(path, "unreadable database schema", false) {
+				// corrupt or foreign: kept aside, or never written
+				f.markBroken(e.Name(), path, "unreadable database schema")
+			}
 			continue
 		}
 		f.dbs[sc.Name] = &database{f: f, name: sc.Name, path: path, store: st, schema: sc, conns: map[*Conn]bool{}}
 	}
 }
 
+// markBroken records a database file scan could not load (mu held).
+func (f *Factory) markBroken(file, path, why string) {
+	if f.broken == nil {
+		f.broken = map[string]bool{}
+	}
+	f.broken[file] = true
+	if len(f.broken) > 8 {
+		return // (past MaxDatabases: one line per file would flood)
+	}
+	kv.Logf("%s: not loaded (%s): this database stays in memory and its file is left as it is", path, why)
+}
+
 func (f *Factory) db(name string) *database {
 	d := f.dbs[name]
 	if d == nil {
 		d = &database{f: f, name: name, conns: map[*Conn]bool{}}
-		if f.opts.Dir != "" {
+		if f.opts.Dir != "" && !f.broken[fileName(name)] {
 			d.path = filepath.Join(f.opts.Dir, fileName(name))
 		}
 		f.dbs[name] = d
@@ -248,11 +272,12 @@ func (f *Factory) DeleteAll() {
 			delete(f.dbs, name)
 		}
 	}
+	f.broken = nil // their files are removed below
 	if f.opts.Dir != "" {
 		// stray files (corrupt databases skipped by scan)
 		if ents, err := os.ReadDir(f.opts.Dir); err == nil {
 			for _, e := range ents {
-				if strings.HasSuffix(e.Name(), ".idb") || strings.Contains(e.Name(), ".tmp") {
+				if strings.HasSuffix(e.Name(), ".idb") || strings.Contains(e.Name(), ".tmp") || strings.Contains(e.Name(), ".corrupt-") {
 					os.Remove(filepath.Join(f.opts.Dir, e.Name()))
 				}
 			}
@@ -449,15 +474,20 @@ func (r *Request) Done() {
 
 func (d *database) finishRequest(r *Request) {
 	r.state = reqDone
+	// (slices.Delete and the nil below clear the vacated slots: the
+	// database outlives its windows, and a finished request left in the
+	// queue's backing array kept its callbacks, and through them a
+	// closed page, alive)
 	if len(d.queue) == 0 || d.queue[0] != r {
 		for i, x := range d.queue {
 			if x == r {
-				d.queue = append(d.queue[:i], d.queue[i+1:]...)
+				d.queue = slices.Delete(d.queue, i, i+1)
 				break
 			}
 		}
 		return
 	}
+	d.queue[0] = nil
 	d.queue = d.queue[1:]
 	if len(d.queue) > 0 {
 		d.process()

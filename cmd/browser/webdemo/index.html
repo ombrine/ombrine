@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ombrine in your browser</title>
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<header>
+  <svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00add8"/><stop offset="1" stop-color="#5dc9e2"/></linearGradient></defs>
+    <circle cx="36" cy="36" r="32" fill="url(#g)"/>
+    <circle cx="36" cy="36" r="20" fill="none" stroke="#fff" stroke-width="6"/>
+    <circle cx="36" cy="36" r="8" fill="#fff"/>
+  </svg>
+  <div>
+    <h1>Ombrine, inside a browser</h1>
+    <p class="sub">A pure-Go web engine compiled to WebAssembly, drawing into one &lt;canvas&gt;.</p>
+  </div>
+</header>
+<main>
+  <section class="cards">
+    <article><h2>Parsing</h2><p>HTML5 tree builder, CSS cascade and selectors level 4, all in Go.</p></article>
+    <article><h2>Layout</h2><p>Block, inline, flex, grid and tables, painted by our own rasterizer.</p></article>
+    <article><h2>Network</h2><p>HTTP/1.1, HTTP/2 and TLS run in the module; a WebSocket relay carries the bytes.</p></article>
+  </section>
+  <section class="grid">
+    <div style="--h:10">A</div><div style="--h:60">B</div><div style="--h:120">C</div>
+    <div style="--h:180">D</div><div style="--h:240">E</div><div style="--h:300">F</div>
+  </section>
+  <h2>Try</h2>
+  <ul>
+    <li><a href="page2.html">A second built-in page</a> (tables, transforms, text)</li>
+    <li><a href="about:version">about:version</a></li>
+    <li><a href="https://example.org/">example.org</a> and <a href="https://en.wikipedia.org/wiki/WebAssembly">Wikipedia</a> (needs the relay)</li>
+  </ul>
+</main>
+<footer>Served from inside the wasm module at http://demo.test/</footer>
+</body>
+</html>

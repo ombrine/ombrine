@@ -1,0 +1,66 @@
+{
+  "title": "Geometry of HTML inside SVG foreignObject: rects through viewBox, SVG and CSS transforms, nesting; offsets, client sizes, hit testing, computed display",
+  "probes": [
+    {
+      "js": "window.res"
+    },
+    {
+      "layout": "#Aw",
+      "marker": "#1020c0"
+    },
+    {
+      "layout": "#Ai"
+    },
+    {
+      "layout": "#Bw",
+      "marker": "#c01010"
+    },
+    {
+      "layout": "#Bs"
+    },
+    {
+      "layout": "#Cw",
+      "marker": "#10a010"
+    },
+    {
+      "layout": "#Dw",
+      "marker": "#a010a0"
+    },
+    {
+      "layout": "#Ew",
+      "marker": "#c0a010"
+    },
+    {
+      "layout": "#Ga",
+      "marker": "#10a0a0"
+    },
+    {
+      "layout": "#Iw",
+      "marker": "#606010"
+    },
+    {
+      "layout": "#Fw"
+    },
+    {
+      "hit": [44, 44]
+    },
+    {
+      "hit": [175, 15]
+    },
+    {
+      "hit": [400, 30]
+    },
+    {
+      "hit": [572, 13]
+    },
+    {
+      "hit": [35, 255]
+    },
+    {
+      "hit": [419, 241]
+    },
+    {
+      "hit": [30, 455]
+    }
+  ]
+}

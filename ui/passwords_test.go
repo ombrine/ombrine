@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"browser/engine"
-	"browser/platform"
 	"browser/profile"
 	"browser/profile/vault"
 )
@@ -145,11 +144,11 @@ func TestUIPasswordSaveBubble(t *testing.T) {
 	h.browseShot("autofill-dropdown.png")
 	h.key("Escape", "", 0)
 	// about:passwords lists the login with the password masked
-	h.key("t", "t", platform.ModCtrl)
+	h.key("t", "t", accelMod())
 	h.typeURL("about:passwords")
 	waitUntil(t, "passwords page", func() bool { _, ti := h.shown(); return ti == "Passwords" })
 	h.browseShot("about-passwords.png")
-	h.key("w", "w", platform.ModCtrl)
+	h.key("w", "w", accelMod())
 	// a different password for neo: Update
 	h.signIn("neo", "blue-pill-7")
 	h.waitTitle("Welcome")

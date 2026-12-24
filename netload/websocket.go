@@ -162,7 +162,7 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	addr := net.JoinHostPort(hostname, port)
 	class := l.netClassFor(freq, u, "GET", false)
 
-	conn, err := l.wsConnect(ctx, class, netPartition(freq, &httpURL), &httpURL, addr)
+	conn, tlsDone, err := l.wsConnectTLS(ctx, class, netPartition(freq, &httpURL), &httpURL, addr, secure)
 	if err != nil {
 		return nil, err
 	}
@@ -181,10 +181,15 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	if dl, has := ctx.Deadline(); has {
 		conn.SetDeadline(dl)
 	}
-	if secure {
+	if secure && !tlsDone {
+		// through a proxy tunnel (never ECH, as for http requests) or a
+		// supplied client: the same handshake bound as the dialer's
 		tc := tls.Client(conn, l.wsTLSConfig(hostname))
-		if err := tc.HandshakeContext(ctx); err != nil {
-			return nil, fmt.Errorf("netload: %w", err)
+		hctx, cancel := context.WithTimeout(ctx, tlsHandshakeLimit)
+		err := tc.HandshakeContext(hctx)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("netload: %w", tlsHandshakeError(err))
 		}
 		conn = tc
 	}
@@ -373,6 +378,9 @@ func (l *Loader) wsTLSConfig(host string) *tls.Config {
 	}
 	c.ServerName = host
 	c.NextProtos = []string{"http/1.1"}
+	if ta := l.Net.anchors(); ta != nil && c.RootCAs == nil && l.client == nil {
+		l.Net.useAnchors(c, ta) // added roots (trust.go)
+	}
 	if c.MinVersion < tls.VersionTLS12 {
 		c.MinVersion = tls.VersionTLS12
 	}
@@ -383,6 +391,23 @@ func (l *Loader) wsTLSConfig(host string) *tls.Config {
 // directly or tunnelled through the HTTP(S) proxy the loader's transport
 // would use for target.
 func (l *Loader) wsConnect(ctx context.Context, class netClass, part string, target *url.URL, addr string) (net.Conn, error) {
+	c, _, err := l.wsConnectTLS(ctx, class, part, target, addr, false)
+	return c, err
+}
+
+// wsConnectTLS is wsConnect for a wss: URL when secure: a direct
+// connection of the loader's own pools then comes back with TLS done
+// (tlsDone) by the partition's dialer, exactly as for an https request:
+// ECH from the host's HTTPS record (port 443), the TLS handshake timeout,
+// partitioned session resumption, added roots and the generation checks
+// (localnet.go dialTLSProtos), offering http/1.1 only.
+func (l *Loader) wsConnectTLS(ctx context.Context, class netClass, part string, target *url.URL, addr string, secure bool) (net.Conn, bool, error) {
+	// DialWebSocket checks these too; checked again here so no caller can
+	// connect for a URL that would inject into the request line
+	if target == nil || !netHostOK(target.Host) || !requestLineSafe(target.Host) ||
+		!requestLineSafe(target.EscapedPath()) || !requestLineSafe(target.RawQuery) || !requestLineSafe(addr) {
+		return nil, false, ErrInvalidURL
+	}
 	proxy := http.ProxyFromEnvironment
 	dial := func(ctx context.Context, network, a string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, network, a)
@@ -407,18 +432,25 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, part string, tar
 	if proxy != nil {
 		preq, err := httpRequest(ctx, "GET", target)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
+			return nil, false, fmt.Errorf("%w: %v", ErrInvalidURL, err)
 		}
 		if pu, err = proxy(preq); err != nil {
-			return nil, fmt.Errorf("netload: %w", err)
+			return nil, false, fmt.Errorf("netload: %w", err)
 		}
 	}
 	if pu == nil {
+		if secure && g != nil {
+			c, err := g.dialTLSProtos(ctx, "tcp", addr, []string{"http/1.1"})
+			if err != nil {
+				return nil, false, fmt.Errorf("netload: %w", err)
+			}
+			return c, true, nil
+		}
 		c, err := dial(ctx, "tcp", addr)
 		if err != nil {
-			return nil, fmt.Errorf("netload: %w", err)
+			return nil, false, fmt.Errorf("netload: %w", err)
 		}
-		return c, nil
+		return c, false, nil
 	}
 	// Through the proxy: CONNECT tunnel (ws: as well, as browsers do).
 	var c net.Conn
@@ -427,7 +459,7 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, part string, tar
 	default:
 		// never fall back to a direct connection (it would bypass the
 		// user's proxy and reveal their address)
-		return nil, fmt.Errorf("netload: unsupported proxy scheme %q for WebSocket", pu.Scheme)
+		return nil, false, fmt.Errorf("netload: unsupported proxy scheme %q for WebSocket", pu.Scheme)
 	}
 	pport := pu.Port()
 	if pport == "" {
@@ -438,7 +470,7 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, part string, tar
 	}
 	c, err := dial(ctx, "tcp", net.JoinHostPort(pu.Hostname(), pport))
 	if err != nil {
-		return nil, fmt.Errorf("netload: proxy: %w", err)
+		return nil, false, fmt.Errorf("netload: proxy: %w", err)
 	}
 	ok := false
 	defer func() {
@@ -453,14 +485,21 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, part string, tar
 		c.SetDeadline(dl)
 	}
 	if strings.EqualFold(pu.Scheme, "https") {
-		tc := tls.Client(c, &tls.Config{ServerName: pu.Hostname(), MinVersion: tls.VersionTLS12})
-		if err := tc.HandshakeContext(ctx); err != nil {
-			return nil, fmt.Errorf("netload: proxy: %w", err)
+		pcfg := &tls.Config{ServerName: pu.Hostname(), MinVersion: tls.VersionTLS12}
+		if ta := l.Net.anchors(); ta != nil && l.client == nil {
+			l.Net.useAnchors(pcfg, ta) // added roots (trust.go)
+		}
+		tc := tls.Client(c, pcfg)
+		hctx, cancel := context.WithTimeout(ctx, tlsHandshakeLimit)
+		err := tc.HandshakeContext(hctx)
+		cancel()
+		if err != nil {
+			return nil, false, fmt.Errorf("netload: proxy: %w", tlsHandshakeError(err))
 		}
 		c = tc
 	}
 	if !requestLineSafe(addr) {
-		return nil, ErrInvalidURL
+		return nil, false, ErrInvalidURL
 	}
 	var b strings.Builder
 	b.WriteString("CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n")
@@ -470,28 +509,28 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, part string, tar
 	}
 	b.WriteString("\r\n")
 	if _, err := io.WriteString(c, b.String()); err != nil {
-		return nil, fmt.Errorf("netload: proxy: %w", err)
+		return nil, false, fmt.Errorf("netload: proxy: %w", err)
 	}
 	// Read the CONNECT response byte-exactly: a buffered reader could
 	// swallow the start of the TLS or WebSocket stream.
 	head, err := readHeadUnbuffered(c, maxWSProxyHead)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(head)), nil)
 	if err != nil {
-		return nil, fmt.Errorf("netload: proxy: %w", err)
+		return nil, false, fmt.Errorf("netload: proxy: %w", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("netload: proxy CONNECT: %s", resp.Status)
+		return nil, false, fmt.Errorf("netload: proxy CONNECT: %s", resp.Status)
 	}
 	if !stop() {
-		return nil, fmt.Errorf("netload: %w", context.Cause(ctx))
+		return nil, false, fmt.Errorf("netload: %w", context.Cause(ctx))
 	}
 	c.SetDeadline(time.Time{})
 	ok = true
-	return c, nil
+	return c, false, nil
 }
 
 // readHeadUnbuffered reads a response head one byte at a time up to the

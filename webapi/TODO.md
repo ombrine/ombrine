@@ -75,6 +75,24 @@
 
 ## Known gaps in webapi
 
+- WebAssembly JS API (wasm.go, wasm_classes.go, wasm_stream.go; 2026-12-23):
+  open items. (1) CSP: enforced through CSPHost (csp.go; windows and
+  workers); audio worklet realms have no CSP list yet. (2) compile/instantiate/streaming compile on
+  a goroutine (compileLater: at most min(4, GOMAXPROCS/2) at a time,
+  512 MiB of pending bytes per realm); the Module constructor and
+  validate() are synchronous, as specified. (3) History state, IndexedDB and
+  Notification data serialize "for storage" (serializeForStorage,
+  cloneDirectForStorage): a WebAssembly.Module there throws
+  DataCloneError. (4) Not
+  implemented: WebAssembly.Function and the type() reflection methods
+  (Chromium has neither without flags), JS string builtins and
+  importedStringConstants (compile options; Chromium has them), JSPI,
+  ESM integration. Exception handling, GC values, v128/exnref TypeErrors,
+  table64/memory64 descriptors follow V8 15.6 (wasm_refs.go, 2026-12-24).
+  (5) An exported function of another same-origin
+  window imported into this realm is called through JS (one store per
+  realm), not directly.
+
 - Window operations called with another window as `this`
   (binding.go forwardWindow): a same-origin Window runs the operation on
   that Window; a cross-origin one still throws TypeError (Illegal
@@ -141,7 +159,8 @@
 - Selection: a single range (dom.Selection). The engine renders it and
   copies it. `Selection.modify` is a no-op, `execCommand` implements
   copy/cut (clipboard.go) and, through EditCommandHost (editcmd.go, the
-  engine), insertText/insertHTML/delete/forwardDelete; the other editing
+  engine), insertText/insertHTML/delete/forwardDelete/undo/redo
+  (queryCommandEnabled('undo'/'redo') asks EditCommandQuerier); the other editing
   commands and `designMode` are stubs,
   and selections inside text controls are not reflected in
   `getSelection()`.
@@ -150,9 +169,19 @@
   objects are forwarded, DOM nodes are wrapped by the accessing window, and
   identity holds per accessing window only (`frames[0].Object !==
   Object`, as in browsers). Cross-origin access allows only the
-  cross-origin properties. Exceptions are copied as values. `window.open`
-  and `opener` are not supported. `storage` events still don't cross
-  windows.
+  cross-origin properties. Exceptions are copied as values. `storage`
+  events still don't cross windows.
+- window.open / window.opener (winproxy.go, engine/popup.go): windows of
+  other pages (the popup tab, the opener) are always seen through a
+  cross-origin WindowProxy, even when same-origin. Leftovers: no
+  `popup.document` or other same-origin access (only Location reads from
+  the host's snapshot); `length` is 0 and `frames[i]` undefined for them;
+  `window.name` is not set to the window.open target name; `noreferrer`
+  severs the opener but the first request still carries the Referer;
+  `window.opener = null` only shadows the property (the relationship
+  stays); `opener.location = ...` is ignored when the opener is a frame;
+  `window.closed` of the closing window itself stays false until its
+  page closes.
 - `innerText` (innertext.go) follows the rendered-text collection steps
   over computed styles, not layout boxes: white space is collapsed per
   formatting context (no line-wrapping knowledge, no bidi, no
@@ -185,10 +214,15 @@
   depends on the duration) while we compute in milliseconds.
 - `document.fonts`/`FontFace` are inert (fonts come from `@font-face` via
   the engine).
-- Networking: fetch bodies are buffered (`Response.body` is a byte
-  ReadableStream over the received bytes, not a live network stream), and
-  a stream request body is read fully before the request is sent. No
-  EventSource, no preflight cache, no SRI, and `keepalive` is
+- Networking: fetch() bodies stream from the network (fetch_live.go,
+  netload `Request.Live`); XMLHttpRequest, sendBeacon and FontFace still
+  buffer whole bodies (XHR progress events fire from the buffered body),
+  and a stream request body is read fully before the request is sent.
+  EventSource (eventsource.go): no resource timing entry, blob: URLs are not supported,
+  no reconnection backoff beyond the retry time (minimum 200 ms). A
+  fetch() body nobody reads keeps its connection and scheduler slot until
+  the Response is garbage-collected (as in Chromium), which can hold up
+  later requests to that host (netMaxPerHost). No preflight cache (SRI is checked: sri.go), and `keepalive` is
   ignored. CORS after a cross-origin redirect uses the document origin
   instead of `null`. XHR upload progress is simulated. Sync XHR and module
   loading (`import`, `<script type=module src>` via the module loader)
@@ -207,7 +241,11 @@
   errors), 2^18 pending read/write requests (the extra request rejects
   with RangeError), MaxBlobSize for body consumers reading a stream. Uses `%Promise.prototype.then%` via rt.Call
   (one SpeciesConstructor lookup per reaction; see js/TODO.md request).
-- Forms: file inputs never have files (`files` is an empty FileList),
+- Forms: file inputs get files only from Go (`SetInputFiles`: the agent
+  API, the engine's file chooser and drops; `FileChooserHost` for
+  showPicker); DataTransfer has file items (`DragData.SetFiles`/
+  `SetHasFiles`, `items.add(file)`, files/getAsFile only outside protected
+  mode); type changes keep the selection,
   image-button coordinates are (0,0), validation has no UI, and changing
   an input's `type` does not carry the value across value modes. Media
   elements cannot play: `play()` rejects with NotSupportedError.
@@ -376,6 +414,14 @@ One headless load each (30 s budget) after the UA/client-hints change
 - apnews.com: passes Cloudflare now and the real page loads, but the
   event loop stays busy (WaitIdle and the snapshot time out after 30 s);
   an engine/layout performance issue, not a challenge.
+  Retest 2026-12-23 (live, 4 loads): idle after 14-19 s and the loop
+  answers Page.Do/AgentEval at once afterwards. The "eval never answers"
+  symptom in the dogfood report came from the page replacing console.log
+  with a no-op (drivers that report through console.log see nothing). A
+  site observer that rewrites a button's style on every style mutation
+  queued ~8000 records during load: setting an inline style property to
+  its current value no longer queues a mutation record (cssom.go, as in
+  Blink).
 - www.imdb.com: the AWS WAF challenge no longer blocks; the Next.js app
   then crashes with `TypeError: e.has is not a function` (React error
   #423, "Application error: a client-side exception"). Unknown which
@@ -426,8 +472,9 @@ Not fixed (left for their owners):
   (enumerateDevices), `speechSynthesis`, `navigator.credentials`,
   `HTMLVideoElement.getVideoPlaybackQuality`, `AudioContext` /
   `OfflineAudioContext`, `MediaSource`. Chrome-only probes (window.chrome,
-  performance.memory, navigator.getBattery, userActivation) are a UA
-  consistency question: the UA claims Chrome.
+  performance.memory, navigator.getBattery) are a UA consistency
+  question: the UA claims Chrome. navigator.userActivation exists since
+  2026-12-24 (useractivation.go; it is in HTML, Firefox and Safari too).
 - Sites still walled are flagged on the first request, before any script
   runs (HTTP 401/403 + interstitial for us, no challenge at all for a
   headful Chromium on the same IP; curl gets the same 401/403): DataDome
@@ -544,14 +591,14 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
 
 
 ---
-## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+## Security review requests (2026-12-22, from docs/security-status.md top 10)
 - (done, netbudget.go; see README "Network and timer limits") [Top 2] Script fetch/XHR/WebSocket fan-out is unbounded (5000 connections, 25k goroutines; 80 unread fetch bodies = 5.1 GB not counted by the JS heap). Queue requests through a per-page scheduler, cap WebSockets (about 255 per profile, 30 pending per host), stop reading a socket above N MiB of undelivered data (no backpressure today), charge buffered bodies to the runtime, and add recover() to the network goroutines (network_fetch.go, network_xhr.go, network_ws.go, fontface.go).
 - (done: bounded passes, missed ticks dropped, Interrupt ends the pass) [Top 5] `RunDueTimers` re-arms repeating timers at when+=interval against a fixed now, so a slow setInterval builds a backlog of up to 100k callbacks in one task; Stop and Close cannot end it (Close waited >60 s). Re-arm from the current time (drop missed ticks), give the pass a time budget, and check closed/interrupt between callbacks.
 - (done: hook called in the constructor, worker policy, `wsConnect` dials
   through `netload.(*Loader).DialWebSocket` (proxy, bad ports, local
   network access, bounded handshake), pong queue bounded) [Top 10] WebSocket: call host `WebSocketURL` (engine/profilewire.go; mixed content + HSTS) in `wsConnect` and in the worker host; use a proxy-aware dialer (honour HTTP(S)_PROXY like netload); cap handshake headers at 256 KiB; bound the pong queue.
 
-## Request from netload: WebSocket transport (SECURITY_STATUS.md top 10)
+## Request from netload: WebSocket transport (docs/security-status.md top 10)
 - (done 2026-12-22: `wsConnect` uses it, for windows and workers alike;
   worker WebSockets pass the worker URL as Initiator via `w.docURL()`)
   `wsConnect` dialed with its own `net.Dialer`. netload now has
@@ -576,12 +623,10 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
   storage checks (misc.go) were adjusted to keep file: localStorage.
 
 ## Network budget: left (2026-12-22)
-- Precise accounting needs a streaming body from netload (a reader, or a
-  per-request byte callback that can fail the read): today a request
-  reserves its whole body limit up front because the bytes are invisible
-  until netload returns, so under heavy concurrency later requests get
-  smaller limits (the GET retry hides most of it). Requested in
-  netload/TODO.md.
+- (done for fetch() bodies, 2026-12-23: fetch_live.go returns the
+  reservation at the headers and charges read-ahead chunks; XHR still
+  reserves its whole body limit up front, so under heavy concurrency later
+  XHRs get smaller limits; the GET retry hides most of it.)
 - Buffered bytes are a separate per-page budget, not part of the JS
   heap limit: js has no external-memory charge (requested in
   js/TODO.md). Blob/ArrayBuffer copies made from a consumed body are
@@ -604,7 +649,8 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
 - Not scheduled yet: webapi's own dynamic-script fetches (only when the
   engine sets no `OnScriptInserted`), worker script/importScripts/module
   fetches (synchronous on the worker goroutine, one at a time), and
-  EventSource does not exist.
+  EventSource connections (own caps instead: esMaxPerPage/esMaxPerHost/
+  esMaxProcess, queued events charged to the budget; eventsource.go).
 - Charges include allocator slack (`cap` of the body buffer, up to about
   2x the length while a buffer grows); decompression holds the raw and
   decoded bodies at once, so a request's transient peak can exceed its
@@ -712,9 +758,9 @@ Regression tests: `webapi/neon_review_test.go` (each fails before the fix).
   mutates attributes must do the same.
 - navigator.clipboard (clipboard.go): writeText/write need transient user
   activation (UserActivationHost; the engine's activation model), reads
-  need the clipboard-read permission, which the engine never grants (no
-  permission prompt UI yet: engine/TODO.md), so readText/read reject with
-  NotAllowedError. Only text/plain is supported for write/read;
+  need the clipboard-read permission; in state "prompt" readText/read ask
+  the host (ClipboardReadRequester; engine/clipboard_perm.go) and wait for
+  the answer, NotAllowedError when refused. Only text/plain is supported for write/read;
   ClipboardItem accepts other types but write() rejects them. execCommand
   copy/cut fire a ClipboardEvent with a DataTransfer (string items only, no
   files); execCommand('paste') is never enabled. The engine's user
@@ -738,19 +784,53 @@ Regression tests: `webapi/neon_review_test.go` (each fails before the fix).
   scrollBy and Element.scroll/scrollTo/scrollBy still return undefined
   (Chromium 156 returns promises from all of them). focus() scrolls the
   element into view (center-if-needed) unless preventScroll.
+- CSP in the script window (csp.go, 2026-12-23; lists from the host's
+  CSPHost, workers from their script response or, for blob:/data:, the
+  creator). Enforced and reported (Window.ReportCSP, Chromium 150
+  behaviour): connect-src for fetch (incl. cache.add), XHR, WebSocket,
+  EventSource, sendBeacon; upgrade-insecure-requests for those (ws:
+  becomes wss:); eval/Function (EvalError) and string timers (return 0);
+  Wasm compilation; event handler content attributes (script-src-attr,
+  at first compile); javascript: URLs webapi runs (initiator's list);
+  worker-src at new Worker; importScripts, import(), static imports and
+  audio worklet addModule (script-src-elem, nonce and parser metadata
+  inherited from the importing script, 'strict-dynamic'); scripts webapi
+  runs itself (runScriptElement, document.open() parsers); font-src
+  (basic FontFace host), media-src (media and track fetches, MediaSource
+  blob: URLs). Open:
+  - The module graph prefetch (PrefetchModuleGraph) does not know the
+    root script element's nonce: a module that only a nonce allows is
+    skipped by the prefetch and fetched by LoadModule at link time.
+    PreloadModule (modulepreload) reports nothing for a blocked module
+    (the engine should check the link element first).
+  - Audio worklet realms have no CSP list of their own (their static
+    imports are unchecked); SharedWorker and service workers do not
+    exist yet.
+  - report-uri / report-to delivery is not implemented (events and
+    console only).
+- Trusted Types (trustedtypes.go, 2026-12-24): API, default policy,
+  trusted-types / require-trusted-types-for, DOM, timer and worker sinks,
+  script [[ScriptText]]. Open items:
+  - eval/Function take TrustedScript and use the default policy since
+    2026-12-24 (js SetCodeLike / SetCompileStringsHook, ttCheckEval).
+    'trusted-types-eval' (script-src) is not supported.
+  - The checks use the current global: the spec uses the element's node
+    document's global for attributes (WPT ...-after-adoption-...) and the
+    document's for document.write.
+  - Parser-created scripts are trusted without comparing [[ScriptText]]:
+    a fragment-parsed script modified through the DOM before insertion
+    runs (Chromium checks it).
+  - script.innerText with newlines stores <br> children, so its
+    [[ScriptText]] no longer matches (the default policy is asked).
+  - SharedWorker / ServiceWorkerContainer.register sinks wait for those
+    APIs; getTypeMapping is not exposed.
 - SecurityPolicyViolationEvent (cspviolation.go): constructor and
   attributes per CSP3 (the EventInit members apply, as in the spec and
   Firefox; Chromium always makes a bubbling composed event and has long
   lineNumber/columnNumber). `Window.ReportCSPViolation` fires the trusted
   event as a task (element target for inline violations while connected,
-  else the document; worker: the global), capped at 100 per window. Gap:
-  nothing calls it yet, because the engine enforces no CSP fetch/inline
-  directives (engine/TODO.md, SECURITY_STATUS PARSE-03); when it does,
-  checks done in webapi (eval/Function via checkCompileStrings, string
-  timers, javascript: URLs, fetch/XHR/WebSocket/EventSource connect-src,
-  worker-src, module imports) must report through it.
-  Report-Only policies are not parsed (disposition "report" is only
-  reachable through the hook). report-uri/report-to: no reporting code
+  else the document; worker: the global), capped at 100 per window.
+  report-uri/report-to: no reporting code
   exists; never send violation reports to the network (no Reporting API,
   no budgets for it) until one is designed with the network budget.
 
@@ -799,7 +879,7 @@ Left:
   (dom/events/EventListener-handleEvent-cross-realm,
   dom/traversal/TreeWalker-acceptNode-filter-cross-realm).
 - idlharness: the rest are missing interfaces, not binding bugs:
-  EventSource, XPathResult/XPathExpression, SVG typed DOM (SVGLength,
+  XPathResult/XPathExpression, SVG typed DOM (SVGLength,
   SVGAngle, SVGTransform, the list and animated types, SVG constants),
   Navigation API, FileReaderSync, CSSMarginRule/CSSPageDescriptors,
   TextTrack and track lists, Sanitizer/setHTML/streamHTML, CloseWatcher,
@@ -951,8 +1031,8 @@ Worker globals vs Chromium (dogfood round 2): workers now get the WebIDL
 @@iterator of item()+length interfaces, DOMRect/DOMPoint/DOMMatrix,
 navigator.userAgentData and no SharedArrayBuffer without isolation. Still
 missing in workers: FileList, FileReaderSync, FontFace/FontFaceSet and
-self.fonts, navigator.locks (locks.go skips workers), ReportingObserver,
-Atomics (also absent on windows: js engine).
+self.fonts, navigator.locks (locks.go skips workers), ReportingObserver.
+(Atomics exists since 2026-12-24, as in Chromium.)
 
 ## Cross-realm brand checks (news dogfix, 2026-12-23)
 
@@ -1038,8 +1118,8 @@ DelayNode allowed, clamped to one quantum), StereoPanner, ChannelSplitter/
 Merger, WaveShaper (no oversampling), DynamicsCompressor (spec gain curve
 with Chromium makeup gain; simpler detector than Chromium's, so the
 FingerprintJS audio hash differs from Chrome's).
-Missing: Panner/AudioListener, Convolver, IIRFilter, AudioWorklet,
-MediaStream nodes, setSinkId.
+Missing: Panner/AudioListener, Convolver, IIRFilter. AudioWorklet,
+MediaStream nodes and setSinkId: see "AudioWorklet" below.
 Wiring (done by the pipeline agent): media.go consults
 `w.mediaAudioRoute(n)` when opening a player's audio; the engine's
 MediaHost.OpenAudio uses platform.OpenAudioOrSilent (AudioContexts reach
@@ -1089,7 +1169,7 @@ belong to containers, see media/TODO.md) and webapi/media_test.go.
   response; Origin is not reset to "null" after a cross-origin redirect);
   tracks are fetched through secfetch in same-origin mode, or CORS when
   the media element has crossorigin (TestMediaRequestContext). CSP
-  media-src is not checked: the browser has no CSP enforcement yet.
+  media-src is checked (csp.go).
 - Security review 3 (2026-12-23): media fetches go through
   secfetch.FetchStream (per-hop CORS/tainting; the CK-2 note above about
   the final response only is superseded); per-load origin-clean state
@@ -1102,9 +1182,15 @@ belong to containers, see media/TODO.md) and webapi/media_test.go.
   progressive ByteSource buffers (up to 512 MiB per element, also with
   preload=metadata) or MSE frames per document; a detached MediaSource
   keeps its frames while script holds the SourceBuffers. When
-  drawImage(video), HTMLMediaElement.captureStream, MediaRecorder or
-  VideoFrame land they must check the element's `mediaProv` (Chromium:
-  captureStream of cross-origin media throws NotSupportedError).
+  drawImage(video), HTMLMediaElement.captureStream or VideoFrame land
+  they must check the element's `mediaProv` (Chromium: captureStream of
+  cross-origin media throws NotSupportedError). MediaRecorder
+  (mediarecorder.go) records MediaStreams only, whose sources are
+  origin-clean already (tainted canvases refused or stopped, Web Audio
+  destinations get zeros for media that is not origin-clean).
+  - WebCodecs (2026-12-24): `new VideoFrame(video)` goes through
+    `imageSource` -> `videoImageSource`, which checks `mediaProv`
+    (SecurityError for media that is not origin-clean).
 - Leftovers: VTT regions (`VTTRegion`, `region` is always null), cue
   rendering uses simple positioning (no line/position snapping avoidance
   between overlapping cues), `audioTracks`/`videoTracks` lists are
@@ -1201,6 +1287,33 @@ The bindings are in webapi/rtc_*.go (owned by seat 13) and are tested through te
   RTCError.prototype for now; accepting `interface{ DOMException() *dom.DOMException }` hosts there
   would let the inherited getters (and structured clone of RTCError) work as they are.
 
+## M2 boot surveys: page-facing gaps (LEAD-PC, 2026-12-23)
+Our binary (-webrtc, fake devices) on meet.jit.si, a public Jitsi instance and whereby.com. No
+accounts; a few joins, left at once. Owners: WebAudio (webaudio*.go) and API-INTEROP (rtc_*.go).
+- DONE 2026-12-23 (webaudio_worklet.go, see "AudioWorklet" below). Was: AudioWorkletNode /
+  audioContext.audioWorklet are missing. Whereby's app bundle dies at boot:
+  "Uncaught ReferenceError: AudioWorkletNode is not defined" at module scope (a class that extends
+  it), so nothing past the room-not-found page can run. Meet and Teams load AudioWorklet processors
+  too (noise suppression, level meters). Defining an AudioWorkletNode whose addModule rejects would
+  not help Whereby: its bundle needs the class at load time. That needs a real AudioWorklet, which
+  is a WebAudio milestone item (render-thread JS realm; see the M2/M3 rows of the videoconf design).
+- PARTLY DONE 2026-12-23 (webaudio_sink.go): AudioContext.sinkId/setSinkId/onsinkchange exist,
+  both setSinkId accept the default output's enumerated id, {type: "none"} mutes; other outputs
+  fail with AbortError until the platform can open them ("Audio output devices" below);
+  selectAudioOutput is still missing. Was: HTMLMediaElement.setSinkId accepts only ""/"default"; the audiooutput ids that enumerateDevices
+  lists get NotFoundError. AudioContext.setSinkId and selectAudioOutput are missing. Jitsi's
+  "Audio output manager" uses the default and works; picking a speaker in any app's settings
+  would fail.
+- WebAssembly is absent. Jitsi says "Failed to initialize Olm, E2EE will be disabled" and goes on;
+  that is out of scope (no Wasm, user decision).
+- Jitsi's chrome-banner probes chrome-extension:// images. They fail with "not allowed to load
+  this URL from a web page", as they do in Chrome without the extension: expected.
+- What works on Jitsi: the prejoin preview (fake camera, devices with labels after the grant,
+  constraint selection to 1280x720), XMPP over WebSocket, the conference request, Jingle
+  session-initiate -> setRemoteDescription/createAnswer/setLocalDescription -> session-accept,
+  ICE connected (TURN/TCP relay from the lab, where UDP is blocked), and the SCTP bridge channel
+  open with colibri messages flowing.
+
 ## Web Audio budget: DelayNode storage (media fuzzing triage, 2026-12-23)
 
 webaudio.(*Context).NewDelay allocates ceil(maxDelayTime x sampleRate) + 257 float32 per channel at
@@ -1209,3 +1322,267 @@ channel up to MaxBufferSamples per node). webapi/webaudio.go's "DelayNode" const
 it to the window/process sample budget (webaudio_budget.go), so a page can create many large delays
 without hitting waWindowBudget. Suggested: waFits/waCharge 4 x (ceil(maxDelayTime*rate)+257) bytes
 (x2 for the stereo ring a typical graph reaches) with a weak pointer to the node, as for AudioBuffers.
+
+## Done for engine (fs-jstiers, JavaScript tiers, 2026-12-23)
+- `Options.ScriptURLAllowed` (window.go, security.go): the engine's
+  "first-party only" gate, checked before the fetch and on every URL of
+  the redirect chain in `scriptFetchCtx.fetch` (module graph, import(),
+  scripts document.write inserts), `importScript` (importScripts) and
+  `fetchWorkletModule`; workers and worklets inherit it through
+  `workerOptions`. The engine also passes its content-blocking page in
+  `Options.NetContext` (contentblock.WithPage), so the blocker no longer
+  finds the window's requests by top-level URL (history.replaceState,
+  long URLs, two tabs on one URL broke that lookup).
+- `documentOpen` keeps the document's scripting flag (it passed
+  ScriptingEnabled: true, which html.NewParser writes to the document:
+  a frame sandboxed without allow-scripts gained scripts), and
+  `runScriptElement`/`runParserScriptElement` refuse to run while
+  scripting is disabled. Owner: please review.
+
+- **Credential Management**: only PublicKeyCredential (credentials.go).
+  PasswordCredential/FederatedCredential are not exposed; get() without
+  publicKey resolves null, store() rejects. Federated identity (FedCM) is
+  not planned.
+
+## Request from contentblock (blocker review, 2026-12-23)
+
+- `navigator.sendBeacon` (globals.go, DestEmpty) and `<a ping>` should send
+  their requests with a ping destination once netload has one (netload/
+  TODO.md: DestPing), so `$ping` / `$beacon` filter rules apply to them.
+- Worker fetch/XHR contexts do not carry Options.NetContext (the HTTP
+  authentication prompter), so a worker's same-origin 401 fails without
+  a prompt (stored credentials still apply). netRequest.loadReq passes
+  TopLevel: docURL instead of topURL (netload's auth prompt policy and
+  SameSite then see a cross-site frame's request as first-party; doFetch
+  through secfetch is right).
+
+## dialog (mcpfix-dialog, 2026-12-23)
+
+showModal/close now use dom's modal dialog list (`Node.SetModal`,
+`IsModal`: `:modal`, top layer, inertness). Gaps vs. Chromium: no
+"previously focused element" restore on close; when the dialog has no
+focusable descendant focus is only dropped (the spec focuses the dialog
+itself); no Escape → `cancel`/close for modal dialogs (needs an engine key
+hook calling requestClose: engine/TODO.md); no `closedby` light dismiss;
+popover/fullscreen interplay with the top layer not modelled.
+
+## AudioWorklet (webaudio_worklet.go, 2026-12-23)
+Done: Worklet/AudioWorklet (addModule: CORS fetch + strict JS MIME, blob: URLs of the same origin,
+credentials option), AudioWorkletGlobalScope as a separate realm per context (registerProcessor,
+currentFrame, currentTime, sampleRate, port, console, MessageChannel, URL, TextEncoder/Decoder,
+WebAssembly without the streaming functions, as in Chromium),
+AudioWorkletProcessor (port, construction data consumed once), AudioWorkletNode (options in WebIDL
+order, processorOptions cloned synchronously, parameterData, port, parameters as AudioParamMap,
+onprocessorerror as ErrorEvent), process() on the render goroutine with reused frozen arrays,
+a-rate/k-rate params (1 value when flat), the active-source keep-alive rule, one microtask
+checkpoint per quantum. Hostile scripts: per-call watchdog (50 ms real-time / 2 s offline),
+slower-than-real-time streak (3 s), per-quantum worklet budget (100 ms), 3 ms wait for a busy realm,
+5 s task limit, 128 MB heap, 16 realms per page, MessagePort/task queue bounds. Also
+OfflineAudioContext.suspend(t)/resume() and MediaStreamAudioDestinationNode audio
+(engine tap -> 10 ms chunks -> track sinks, off the engine lock).
+WPT webaudio/the-audio-api/the-audioworklet-interface: 191/196 subtests (40/42 files OK) with the
+autoplay policy off; see the cmd/wpt item below. Left: WebAssembly.Module clone (3 subtests, no
+Wasm), SharedArrayBuffer (needs cross-origin isolation), renderSizeHint, Chromium's
+param-getter-overridden quirk.
+- DONE 2026-12-23: the WPT runner sets engine.Config.AutoplayWithoutGesture (new per-page
+  field), as Chromium's wptrunner runs with --autoplay-policy=no-user-gesture-required; before,
+  every test rendering through a real-time AudioContext waited on a suspended context.
+
+Review fixes (2026-12-23, independent review C2/C6/C7/C13/C15/S2-S4): runaway microtasks stop
+the realm; slowness is wall-clock debt; finished OfflineAudioContext realms are evicted when a page
+needs a slot (they stay idle until then, so messages after rendering still work); close() and
+window teardown stop worklets before taking the engine lock; MessagePort deliveries refused by a
+full worker loop are retried.
+- engine owner: Host.PostTask can drop a task when the page queue is flooded (engine: "dropped N
+  document task(s)") without telling webapi; a MessagePort delivery dropped that way leaves its
+  message queued until the next message to that port. Implementing webapi.TaskTryPoster
+  (TryPostTask reports refusal) on the engine host lets messaging.go retry it, as for workers.
+
+## Audio output devices (setSinkId), 2026-12-23
+platform.AudioConfig has no device field and only the Windows backend and the headless fakes
+enumerate outputs (Pulse and CoreAudio list none). setSinkId therefore accepts "", "default" and
+the first enumerated audiooutput (taken as the default) and plays on the default device; other
+listed outputs reject with AbortError. Needed (platform owners): AudioConfig.DeviceID (WASAPI
+IMMDeviceEnumerator::GetDevice, Pulse sink name via the stream's device argument, CoreAudio
+kAudioOutputUnitProperty_CurrentDevice) and Pulse/CoreAudio output enumeration; then
+waCheckSink/webaudio.Options can pass the id through and AudioContext.setSinkId can reopen the
+output. selectAudioOutput() also needs a host prompt.
+
+## WebAuthn globals in insecure frames (credentials.go / window.go owner)
+
+`Window.secureContext()` checks only the top-level window, so an `http:`
+iframe inside an `https:` page still gets `navigator.credentials` and
+`PublicKeyCredential` (HTML says a frame is a secure context only if it and
+all its ancestors are). Ceremonies there are refused by the engine
+(`secureContextChain`), so this is an API-shape difference, not a hole; the
+fix belongs in `secureContext()` (it gates other [SecureContext] APIs too).
+
+## Cross-origin isolation (coi-policy, 2026-12-24; webapi/coi.go)
+
+- Service workers (sw_*.go, added the same day) run with the registry's
+  base Options: never cross-origin isolated, default embedder policy. Per
+  spec a service worker's embedder policy is its own script response's
+  COEP (and its agent cluster is isolated when that is compatible with
+  isolation); responses a service worker supplies to an isolated client
+  must still pass the client's CORP check (Fetch runs it on service
+  worker responses too). Neither is wired yet: the SW fetch path
+  (`netRequest.sw`) returns before `coiFetch.check`.
+- No SharedWorker. The spec would base its isolation on its own response
+  COEP, not on the creator.
+- DONE 2026-12-24 (coi): SharedArrayBuffer exposure, structured clone of
+  SABs and shared Wasm memories are gated on `(*Window).CrossOriginIsolated()`
+  (isolation.go). Left: SharedArrayBuffer over BroadcastChannel between
+  same-cluster windows (same-origin frames) is refused at
+  deserialization only if the cluster differs; not tested against
+  Chromium. Service workers are never isolated, so SAB is absent there
+  (Chromium: a service worker's isolation follows its own COEP).
+
+## Web Storage (webstorage, 2026-12-24)
+
+- Lone surrogates in Storage keys and values become U+FFFD: Go strings
+  from `js.Value.StringValue`/`ToString` are valid UTF-8 (needs a js API
+  to get and make strings as WTF-8; the profile's JSON files would also
+  need to keep them). WPT storage_setitem: 6 subtests.
+- internal/wpt: the runner has no popups (no `OnNewTab`), so the
+  window.open webstorage tests time out (sessionStorage copy into an
+  opened window is untested there); webstorage is in no suite yet (run
+  it as a path: `cmd/wpt webstorage`).
+- A storage event queued just before its window is frozen for the
+  back/forward cache runs after the restore (the engine defers the
+  task); Chromium drops it. Events are never queued for a frozen window.
+
+## Service Workers (sw, 2026-12-24)
+
+- netload has no `DestServiceWorker`: worker scripts are fetched as
+  `DestScript` with a `Service-Worker: script` header (Sec-Fetch-Dest is
+  "script", Chromium sends "serviceworker").
+- Dedicated workers of a controlled page are not clients: their fetches
+  go to the network (Chromium routes them through the page's worker).
+  No SharedWorker clients.
+- A redirect inside netload (navigation or frame fetch falling back to
+  the network) is not dispatched again to the service worker of the
+  redirect target; only the first URL and worker-made redirects are.
+- EventSource, sendBeacon and webapi's own script fetches (module
+  imports, importScripts of dedicated workers) are not intercepted.
+- Navigation preload: on fallback the preload response is used; the
+  request is made with engine's loader without the navigation's
+  per-hop CSP/HTTPS-Only hooks (it is a GET of the same URL).
+- `WindowClient.focused` is false unless the host reports focus (no
+  host hook yet); `ancestorOrigins` is empty.
+- Background Sync fires once at registration; no retry on reconnect.
+- profile/idb/kv: a value-length read without the body would let
+  swstore skip reading every body at first load.
+
+## Image orientation and WebGL unpackColorSpace (imgorient, 2026-12-24)
+
+- canvas_orient.go: 2D drawImage/createPattern of an <img> or SVG <image>
+  follow the canvas element's computed image-orientation through the
+  optional ImageDrawHost (engine); createImageBitmap, WebGL and VideoFrame
+  always use the upright image.
+- createImageBitmap imageOrientation "none" is treated as "from-image"
+  (HTML renamed it; the WebGL CTS exif-orientation expects that). WPT
+  html/canvas/element/manual/imagebitmap/createImageBitmap-exif-
+  orientation_none.html still asserts the old meaning (EXIF ignored) and
+  fails 7/8 by design.
+- An ImageBitmap does not keep the source's EXIF orientation separately,
+  so drawImage(bitmap) on an image-orientation:none canvas draws it
+  upright (Chromium draws it unrotated; WPT tentative
+  drawImage-from-bitmap-swap-width-height-orientation-none).
+- ImageBitmapRenderingContext ("bitmaprenderer") is missing: WPT
+  imagebitmap-renderingcontext 1/52, image-orientation-none-cross-origin-
+  canvas-bitmaprenderer times out.
+- webgl_unpackcs.go: TexImageSource uploads convert to
+  gl.unpackColorSpace (sRGB <-> Display P3, 8-bit fast path for RGBA/NRGBA,
+  16-bit otherwise). A canvas whose 2D context was created with colorSpace
+  "display-p3" is still treated as sRGB (the context stores the colour
+  space only).
+
+## OffscreenCanvas in workers (offscreen, 2026-12-24)
+
+Done (offscreen_xfer.go, canvas_bitmaprenderer.go): OffscreenCanvas is
+transferable (structured clone with transfer: windows, dedicated
+workers, worker to worker; same agent cluster only, service workers
+refused), placeholder commits after each worker task/timer pass/rAF,
+async placeholder resize, origin-clean flag carried in frames, page-wide
+canvas budget shared with workers (canvasShared), cleanup on worker
+close/terminate and page close, ImageBitmapRenderingContext.
+Open:
+- GPU WebGL in workers: done (2026-12-24). workerConfig.useGPU captures
+  the creator's webglGPUAllowed() at Worker construction; workerHost
+  implements WebGLGPUPolicy from it; gpue2e test webgl_gpu_e2e_test.go
+  (worker-owned and transferred OffscreenCanvas). Note: engine's
+  WebGLUseGPU records a decision per worker even without WebGL.
+- Compositor path without the page loop: engine/TODO.md "compositor hook
+  for worker canvases" (PlaceholderFeed is ready).
+- Setting the width/height attributes of a placeholder from script
+  resizes its box: layout reads the attributes (layout/replaced.go
+  replCanvas); the spec (WPT offscreencanvas.placeholder.size) wants the
+  OffscreenCanvas size. Needs layout to ask the provider for a
+  placeholder's natural size.
+- getContext option conversion order (WPT
+  getContext-options-reentrancy): options are converted after the
+  placeholder/detached checks and not when the context exists already;
+  glAttributes (webgl.go) still throws a TypeError for a non-object
+  options argument (2d and bitmaprenderer ignore it, per spec).
+- ImageBitmapRenderingContext alpha:false is not applied when the
+  canvas is displayed (pixels read back unchanged, as in Chromium).
+- Origin-keyed agent clusters and SharedWorker do not exist, so those
+  WPT agent-cluster subtests fail.
+
+## WebRTC Encoded Transform (callsx, 2026-12-24; webapi/rtc_transform.go)
+RTCRtpScriptTransform, RTCRtpScriptTransformer, RTCTransformEvent and RTCEncoded{Video,Audio}Frame
+(windows with WebRTC, and dedicated workers). Edits outside the WebRTC files, for their owners:
+- clone.go `message.deliver` and messaging.go `deliverMessage`: a message with `deliver` set runs it
+  in the receiving realm with the deserialized data instead of firing a message event (the
+  transform's options reach the worker through its implicit port, so transferred ports work and
+  the rtctransform event comes after the worker's script ran, as in Chromium).
+- worker_scope.go `installWorkerAPIs`: `w.safeInstall("webrtc encoded transforms", w.installRTCWorker)`.
+- Open: no transferable ReadableStream/WritableStream in clone.go (only needed for the removed
+  createEncodedStreams pattern `worker.postMessage({readable, writable}, [readable, writable])`);
+  no structured clone of RTCEncoded*Frame (Chromium clones them within an agent cluster).
+- Fetch Metadata of worker scripts (2026-12-24, from netload echo-server
+  comparison): new Worker('/w.js') sends Sec-Fetch-Dest: script and
+  Sec-Fetch-Mode: no-cors; Chromium sends Sec-Fetch-Dest: worker (or
+  sharedworker / serviceworker) and Sec-Fetch-Mode: same-origin.
+  worker_scope.go passes Mode secfetch.SameOrigin but internal/secfetch
+  does not forward the mode as Sec-Fetch-Mode, and netload derives
+  Sec-Fetch-Dest from DestScript. Fix: set both headers on the worker
+  script request (netload keeps caller-set Sec-Fetch-* values), or add
+  worker destinations to netload.Destination.
+- (timer throttling, 2026-12-24; timerthrottle.go) Not done from
+  Chromium's policy: (1) a same-origin frame that changes the page title
+  or favicon while intensively throttled gets 1 s wake-ups for 3 s
+  (kTimeToInhibitIntensiveThrottlingOnTitleOrFaviconUpdate); (2) the
+  CPU budget and the last intensive wake-up live on the top window, so
+  a navigation of the top document starts them afresh (Chromium keeps
+  them per page); (3) the intensive grace (1 min loaded, 5 min loading)
+  is chosen when the page is hidden and not revised when it finishes
+  loading while hidden; (4) WebTransport and WebUSB, once implemented,
+  must count in Window.ThrottleOptOut (Chromium's
+  DisableAggressiveThrottling features). Web Locks, IndexedDB and
+  WebSockets do not opt out (Chromium removed the WebSocket opt-out;
+  locks and IndexedDB only affect freezing).
+
+## From css (memcss, 2026-12-24): read rule declarations through the accessor
+- (Done 2026-12-24 by memcss on memlead's decision, and css now keeps the
+  text: never read `.Decls` of a `*css.StyleRule` or
+  `*css.NestedDeclarationsRule`; css TestNoDirectDeclsReaders checks it.)
+  cssom.go reads `(*css.StyleRule).Decls` in two places (`ruleDecls` and the
+  CSSStyleRule selectorText setter). css is about to keep the declarations
+  of author and user sheet rules as source text (`Decls` nil, 40 MB less on
+  an amazon page; css/TODO.md "Parsed sheet memory"): both must become
+  `r.Declarations()` (exists now, same result today) before css switches
+  that on.
+
+## From css (memcss, 2026-12-24): cssText of a style rule is parsed on every read
+
+- css keeps the declarations of author style rules as source text. The
+  `style` object of a rule parses it once (`ruleHost.style` keeps the
+  block), but the `cssText` getter of a rule (cssom.go, `rule.CSSText()`)
+  parses the rule text on every read: 6.4 us per rule against 1.9 before
+  (20 000 rules: 129 ms against 38). A script that walks
+  `document.styleSheets` once does not notice; one that reads cssText of
+  the same rules again and again would. If such a page shows up, keep the
+  serialized text on the rule wrapper (`ruleHost`) and drop it where the
+  wrapper's rule is replaced (`replaceWith`, `setDecls`, `replaceKeyframe`,
+  insertRule/deleteRule inside the rule).

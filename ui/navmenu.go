@@ -3,6 +3,7 @@ package ui
 import (
 	"time"
 
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -73,7 +74,7 @@ func (b *Browser) openHistoryMenu(t *tab, dir int) {
 		delta := i - cur
 		label := titleOr(clipRunes(en.Title, 200), clipRunes(displayURL(en.URL), 300))
 		if label == "" {
-			label = "New Tab"
+			label = newTabTitle() // tabstrip.go
 		}
 		rows = append(rows, menuEntry{label: label, icon: b.iconFor(en.URL), glyph: glyphPage, act: func() {
 			if b.hasTab(t) {
@@ -84,7 +85,7 @@ func (b *Browser) openHistoryMenu(t *tab, dir int) {
 	if len(rows) == 0 {
 		return
 	}
-	rows = append(rows, menuEntry{sep: true}, menuEntry{label: "Show full history", glyph: glyphHistory, hint: accelLabel(false, "H"), act: func() {
+	rows = append(rows, menuEntry{sep: true}, menuEntry{label: i18n.T("navmenu.full_history", "Show full history"), glyph: glyphHistory, hint: historyShortcut(), act: func() { // appmenu.go
 		b.openInternal("about:history")
 	}})
 	b.openMenu(rows, anchor, false, false)

@@ -1,0 +1,602 @@
+{
+ "comment": "WPT expectations for referrer-policy/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/referrer-policy/4K+1/gen/top.http-rp/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.http-rp/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.http-rp/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.http-rp/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.http-rp/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.http-rp/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.meta/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.meta/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.meta/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.meta/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.meta/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K+1/gen/top.meta/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.http-rp/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.http-rp/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.http-rp/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.http-rp/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.http-rp/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.http-rp/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.meta/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.meta/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.meta/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.meta/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.meta/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K-1/gen/top.meta/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.http-rp/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.http-rp/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.http-rp/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.http-rp/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.http-rp/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.http-rp/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.meta/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.meta/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.meta/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.meta/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.meta/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/4K/gen/top.meta/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/css-integration/svg/filter-no-referrer.html": {
+   "status": "FAIL"
+  },
+  "/referrer-policy/gen/req.attr/no-referrer-when-downgrade/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/req.attr/no-referrer/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/req.attr/origin-when-cross-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/req.attr/origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/req.attr/same-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/req.attr/strict-origin-when-cross-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/req.attr/strict-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/req.attr/unsafe-url/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/no-referrer-when-downgrade/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/no-referrer-when-downgrade/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/no-referrer/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/no-referrer/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects omitted for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects omitted for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/no-referrer/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects omitted for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects omitted for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/origin-when-cross-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/origin-when-cross-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/same-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/same-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/strict-origin-when-cross-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/strict-origin-when-cross-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/strict-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/strict-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/strict-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/unsafe-url/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/unsafe-url/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/unset/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.http-rp/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.http-rp/unset/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/always/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/always/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/always/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/default/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/default/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/default/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/never/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/never/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects omitted for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects omitted for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/never/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects omitted for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects omitted for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/no-referrer-when-downgrade/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/no-referrer-when-downgrade/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/no-referrer-when-downgrade/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/no-referrer/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/no-referrer/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects omitted for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects omitted for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/no-referrer/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects omitted for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects omitted for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/origin-when-cross-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/origin-when-cross-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/origin-when-crossorigin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/origin-when-crossorigin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/origin-when-crossorigin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/same-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/same-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/same-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/strict-origin-when-cross-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/strict-origin-when-cross-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/strict-origin-when-cross-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/strict-origin/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/strict-origin/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/strict-origin/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects origin for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/unsafe-url/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/unsafe-url/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/unsafe-url/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/unset/mathml-a-tag.http.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/gen/top.meta/unset/sharedworker-classic.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-classic to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/gen/top.meta/unset/sharedworker-module.http.html": {
+   "fail": [
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and keep-origin redirection from http context.",
+    "Referrer Policy: Expects stripped-referrer for sharedworker-module to same-http origin and no-redirect redirection from http context."
+   ]
+  },
+  "/referrer-policy/generic/inheritance/iframe-inheritance-javascript-child.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/generic/inheritance/iframe-inheritance-javascript.html": {
+   "status": "TIMEOUT"
+  },
+  "/referrer-policy/generic/inheritance/popup-inheritance-about-blank.html": {
+   "status": "ERROR",
+   "fail": [
+    "A subresource fetched from an about:blank popup is fetched with no 'Referer' header",
+    "The fetch() API in an about:blank popup with a custom URL referrer is fetched with a 'Referer` header that uses the outer document's URL along with its referrer policy",
+    "The fetch() API in an about:blank popup with the 'client' referrer is fetched with no 'Referer' header",
+    "The value of document.referrer in an about:blank popup is the outer document's full URL, regardless of referrer policy"
+   ]
+  },
+  "/referrer-policy/generic/inheritance/popup-inheritance-form-submission.html": {
+   "fail": [
+    "A new frame's document.referrer is correct even if its initiator frame is gone"
+   ]
+  },
+  "/referrer-policy/generic/unsupported-elements.html": {
+   "status": "TIMEOUT"
+  }
+ }
+}

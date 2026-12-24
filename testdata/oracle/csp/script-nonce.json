@@ -1,0 +1,19 @@
+{
+  "title": "CSP script-src nonces: matching nonce runs, wrong or missing nonce is blocked (also for script-inserted inline scripts), nonce IDL attribute and violation events",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "[R.nonceProp,R.nonceAttr]"
+    },
+    {
+      "js": "V.length"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

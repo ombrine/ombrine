@@ -635,7 +635,7 @@ func (w *Window) installFormsCollections() {
 }
 
 // formsFileList is the host of FileList objects (files selected by the
-// user; scripts can only observe empty lists here).
+// user, forms_files.go).
 type formsFileList struct{ files []js.Value }
 
 func (w *Window) formsNewFileList(files []js.Value) js.Value {
@@ -845,7 +845,7 @@ func (w *Window) formsResetControl(x *dom.Node) {
 		x.SetUserData(fkRaw, nil)
 		x.SetUserData(fkSel, nil)
 		if x.LocalName == "input" {
-			x.SetUserData(fkFiles, nil)
+			clearInputFiles(x)
 		}
 	case "output":
 		d := formsOutputDefault(x)
@@ -920,7 +920,7 @@ func (w *Window) formsEntryList(form, submitter *dom.Node, charset string) ([]Fo
 			case t == "checkbox" || t == "radio":
 				out = append(out, FormEntry{Name: name, Value: x.Value()})
 			case t == "file":
-				out = append(out, FormEntry{Name: name, File: &FormFile{Type: "application/octet-stream"}})
+				out = appendFileEntries(out, name, x)
 			case t == "hidden" && strings.EqualFold(name, "_charset_"):
 				out = append(out, FormEntry{Name: name, Value: charset})
 			default:
@@ -970,6 +970,9 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 		return
 	}
 	if form.UserData(fkConstructing) != nil {
+		return
+	}
+	if w.formsBlockedBySandbox(form, fromMethod) { // no allow-forms (forms_sandbox.go)
 		return
 	}
 	if submitter == nil {
@@ -1061,6 +1064,9 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "javascript":
+		if !w.formsActionAllowed(u) { // CSP form-action
+			return
+		}
 		w.formsPlan(form, func() { w.navigate(u, false) })
 		return
 	case "mailto":
@@ -1072,7 +1078,16 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 		nu := *u
 		nu.RawQuery = q
 		nu.ForceQuery = q == ""
-		w.formsPlan(form, func() { w.navigateTarget(&nu, target) })
+		if !w.formsActionAllowed(&nu) { // CSP form-action
+			return
+		}
+		w.formsPlan(form, func() {
+			if fs, ok := w.host.(FormGetSubmitter); ok {
+				fs.SubmitFormGet(nu.String(), target)
+				return
+			}
+			w.navigateTarget(&nu, target)
+		})
 		return
 	}
 	var body []byte
@@ -1085,6 +1100,9 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 		ctype = "text/plain;charset=" + charset
 	default:
 		body = []byte(EncodeFormURLEncodedWith(entries, charset))
+	}
+	if !w.formsActionAllowed(u) { // CSP form-action
+		return
 	}
 	sub := FormSubmission{Method: "post", Action: u.String(), Enctype: enctype, Body: body, ContentType: ctype, Target: target}
 	w.formsPlan(form, func() {

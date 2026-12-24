@@ -1,0 +1,14 @@
+{
+  "title": "SRI on link rel=stylesheet and rel=preload: load/error events and whether the sheet applies",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "[\"s1\",\"s2\",\"s3\",\"p1\",\"p2\"].map(function(k){return k+\":\"+(R[k]||[]).join(\",\")})"
+    },
+    {
+      "js": "[\"s1\",\"s2\",\"s3\"].map(function(k){return getComputedStyle(document.getElementById(k)).color})"
+    }
+  ]
+}

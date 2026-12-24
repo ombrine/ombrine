@@ -89,3 +89,57 @@ func BenchmarkDiskCacheParallelSaves(b *testing.B) {
 		c.flush()
 	}
 }
+
+// Holds (netload.CacheStoreHolder) says whether a Save was kept: queued
+// or written yes; dropped (queue full, too large), deleted or closed no,
+// and a dropped save of a key also drops its older version on disk.
+func TestDiskCacheHolds(t *testing.T) {
+	c, err := OpenDiskCache(t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := func(s string) string { return "p\nhttps://x/" + s }
+	c.Save(cachedResp("https://x/a", 1, 1000))
+	if !c.Holds(k("a")) {
+		t.Error("queued save not held")
+	}
+	c.flush()
+	if !c.Holds(k("a")) || c.Holds(k("none")) {
+		t.Error("written save not held, or a missing key held")
+	}
+	// too large (over 1/8 of the budget): dropped, the old version too
+	c.Save(cachedResp("https://x/a", 2, 200<<10))
+	if c.Holds(k("a")) {
+		t.Error("oversized save held")
+	}
+	if _, ok := c.Load(k("a")); ok {
+		t.Error("an older version stands in for a dropped save")
+	}
+	// queue full
+	c.Save(cachedResp("https://x/b", 3, 1000))
+	c.flush()
+	c.mu.Lock()
+	c.queueBytes = maxSaveQueueBytes
+	c.mu.Unlock()
+	c.Save(cachedResp("https://x/b", 4, 1000))
+	c.Save(cachedResp("https://x/c", 5, 1000))
+	c.mu.Lock()
+	c.queueBytes = 0
+	c.mu.Unlock()
+	if c.Holds(k("b")) || c.Holds(k("c")) {
+		t.Error("save dropped by a full queue held")
+	}
+	if r, ok := c.Load(k("b")); ok {
+		t.Errorf("stale version %d served", r.Body[0])
+	}
+	c.Save(cachedResp("https://x/d", 6, 1000))
+	c.Delete(k("d"))
+	if c.Holds(k("d")) {
+		t.Error("deleted entry held")
+	}
+	c.Save(cachedResp("https://x/e", 7, 1000))
+	c.close()
+	if c.Holds(k("e")) {
+		t.Error("closed cache holds entries")
+	}
+}

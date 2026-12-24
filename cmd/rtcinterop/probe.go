@@ -26,7 +26,7 @@ const maxProbeFile = 16 << 20
 // probeFile is the format of testdata/rtc/probes/*.json.
 type probeFile struct {
 	ProbeVersion int            `json:"probeVersion"`
-	Browser      string         `json:"browser"`   // e.g. "HeadlessChrome/156.0.7631.0" or "browser-go"
+	Browser      string         `json:"browser"`   // e.g. "HeadlessChrome/156.0.7631.0" or "Ombrine"
 	UserAgent    string         `json:"userAgent"` // navigator.userAgent seen by the page
 	Answers      map[string]any `json:"answers"`
 }

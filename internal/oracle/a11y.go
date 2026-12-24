@@ -202,14 +202,15 @@ func OursAXTree(ctx context.Context, url string) (out []AXEntry, err error) {
 	defer dc()
 	ok := ep.p.Do(dctx, func(d *engine.Doc) {
 		t := d.BuildA11yTree()
-		if t == nil {
+		top := d.Document()
+		if t == nil || top == nil {
 			return
 		}
 		t.Walk(func(n *a11y.Node, dn *dom.Node, depth int) bool {
 			if dn == nil {
 				return true
 			}
-			p, ok := domPath(dn)
+			p, ok := domPath(dn, &top.Node)
 			if !ok {
 				return true
 			}
@@ -230,15 +231,17 @@ func OursAXTree(ctx context.Context, url string) (out []AXEntry, err error) {
 	return out, nil
 }
 
-// domPath is the path of n from its top-level document: child indexes
-// over all child nodes, "s0" for a shadow root, "#" for a frame's
-// document (frames are not compared: Chromium's tree covers the main
-// frame only, so ok is false inside frames).
-func domPath(n *dom.Node) (string, bool) {
+// domPath is the path of n from the top-level document top: child
+// indexes over all child nodes, "s0" for a shadow root. Frames are not
+// compared (Chromium's side marks their nodes "/#" and skips them), so ok
+// is false for nodes of any other document: a frame's document is a
+// separate tree whose document node has no parent, and its paths would
+// otherwise collide with the main document's.
+func domPath(n, top *dom.Node) (string, bool) {
 	var parts []string
 	for x, i := n, 0; x != nil && i < 4096; i++ {
 		if x.Type == dom.DocumentNode {
-			if x.OwnerDocument != nil && x.Parent != nil {
+			if x != top {
 				return "", false
 			}
 			break

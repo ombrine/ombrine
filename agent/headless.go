@@ -9,6 +9,7 @@ import (
 	"browser/download"
 	"browser/engine"
 	"browser/gfx/text"
+	"browser/netload"
 	"browser/platform"
 	"browser/profile"
 )
@@ -44,6 +45,7 @@ type htab struct {
 	page       *engine.Page
 	rec        *Recorder
 	ua         string
+	loader     *netload.Loader // set by newPage; a popup shares its opener's (window.open needs it)
 	w, h       int // CSS px
 	title, url string
 }
@@ -72,9 +74,14 @@ func NewHeadless(cfg HeadlessConfig) *Headless {
 }
 
 func (h *Headless) newTab(ua string, w, ht int) *htab {
+	return h.newTabWith(ua, w, ht, nil)
+}
+
+// newTabWith is newTab with the loader of an opener (nil: a new one).
+func (h *Headless) newTabWith(ua string, w, ht int, l *netload.Loader) *htab {
 	h.mu.Lock()
 	h.next++
-	t := &htab{id: fmt.Sprintf("t%d", h.next), rec: NewRecorder(), ua: ua, w: w, h: ht, url: "about:blank"}
+	t := &htab{id: fmt.Sprintf("t%d", h.next), rec: NewRecorder(), ua: ua, w: w, h: ht, url: "about:blank", loader: l}
 	h.mu.Unlock()
 	t.rec.SetDriven(true)
 	t.page = h.newPage(t)
@@ -83,15 +90,24 @@ func (h *Headless) newTab(ua string, w, ht int) *htab {
 }
 
 func (h *Headless) newPage(t *htab) *engine.Page {
-	l := h.cfg.Profile.NewLoader()
-	if t.ua != "" {
-		l.UserAgent = t.ua
+	// SetViewport and SetUserAgent write these under h.mu
+	h.mu.Lock()
+	l, ua, w, ht := t.loader, t.ua, t.w, t.h
+	h.mu.Unlock()
+	if l == nil {
+		l = h.cfg.Profile.NewLoader()
+		if ua != "" {
+			l.UserAgent = ua
+		}
+		WrapLoader(l)
 	}
-	WrapLoader(l)
+	h.mu.Lock()
+	t.loader = l
+	h.mu.Unlock()
 	dpr := h.cfg.DPR
 	cfg := engine.Config{
-		Width: int(math.Round(float64(t.w) * dpr)), Height: int(math.Round(float64(t.h) * dpr)), DPR: dpr,
-		Loader: l, Profile: h.cfg.Profile, Fonts: h.fonts, ScriptingEnabled: h.cfg.Scripting, UserAgent: t.ua,
+		Width: int(math.Round(float64(w) * dpr)), Height: int(math.Round(float64(ht) * dpr)), DPR: dpr,
+		Loader: l, Profile: h.cfg.Profile, Fonts: h.fonts, ScriptingEnabled: h.cfg.Scripting, UserAgent: ua,
 		NoSmoothScroll: true, Tracer: t.rec.Tracer(), Downloads: h.cfg.Downloads,
 		OnConsole: func(level, msg string) {}, // the recorder gets them through the agent observer
 		OnTitle: func(title string) {
@@ -104,25 +120,41 @@ func (h *Headless) newPage(t *htab) *engine.Page {
 			t.url = u
 			h.mu.Unlock()
 		},
-		OnNewTab: func(r engine.NewTabRequest) { h.popup(r) },
+		OnNewTab:      func(r engine.NewTabRequest) { h.popup(t, r) },
+		OnScriptClose: func() { go h.scriptClose(t) },
 	}
 	return engine.NewPage(cfg)
 }
 
-// popup opens a tab requested by a page (target=_blank, window.open).
-func (h *Headless) popup(r engine.NewTabRequest) {
+// popup opens a tab requested by opener's page (target=_blank,
+// window.open). It shares the opener's loader, so a window.open popup
+// keeps its WindowProxy link (opener, postMessage, closed).
+func (h *Headless) popup(opener *htab, r engine.NewTabRequest) {
 	h.mu.Lock()
 	full := len(h.tabs) >= h.cfg.MaxTabs || h.quit
+	ua, l := opener.ua, opener.loader
 	h.mu.Unlock()
 	if full || r.Sandbox.On {
-		return // sandboxed popups are refused here (no Config.Sandbox plumbing for agent tabs)
+		r.Popup.Discard() // window.open's proxy reads closed
+		return            // sandboxed popups are refused here (no Config.Sandbox plumbing for agent tabs)
 	}
-	t := h.newTab(h.cfg.UserAgent, h.cfg.Width, h.cfg.Height)
+	t := h.newTabWith(ua, h.cfg.Width, h.cfg.Height, l)
 	h.mu.Lock()
 	h.tabs = append(h.tabs, t)
 	h.act = t.id
 	h.mu.Unlock()
-	t.page.NavigateFrom(r.URL, r.Initiator)
+	t.page.NavigateNewTab(r) // NavigateFrom plus the window.open context
+}
+
+// scriptClose closes a tab whose script (or opener) closed it, never
+// the last one.
+func (h *Headless) scriptClose(t *htab) {
+	h.mu.Lock()
+	n := len(h.tabs)
+	h.mu.Unlock()
+	if n > 1 {
+		_ = h.CloseTab(t.id)
+	}
 }
 
 // Tabs implements Host.
@@ -157,11 +189,12 @@ func (h *Headless) NewTab(ctx context.Context, u string) (Tab, error) {
 	h.mu.Lock()
 	h.tabs = append(h.tabs, t)
 	h.act = t.id
+	title := t.title // OnTitle writes it under h.mu
 	h.mu.Unlock()
 	if u != "" && u != "about:blank" {
 		t.page.Navigate(u)
 	}
-	return Tab{ID: t.id, Page: t.page, Rec: t.rec, Title: t.title, URL: u, Active: true, AgentOwned: true}, nil
+	return Tab{ID: t.id, Page: t.page, Rec: t.rec, Title: title, URL: u, Active: true, AgentOwned: true}, nil
 }
 
 // SelectTab implements Host.
@@ -192,12 +225,16 @@ func (h *Headless) CloseTab(id string) error {
 			h.act = h.tabs[len(h.tabs)-1].id
 		}
 	}
+	var p *engine.Page
+	if t != nil {
+		p = t.page // SetUserAgent replaces it under h.mu
+	}
 	h.mu.Unlock()
 	if t == nil {
 		return userErr("no tab %q", id)
 	}
 	t.rec.Detach()
-	go t.page.Close()
+	go p.Close()
 	return nil
 }
 
@@ -211,19 +248,21 @@ func (h *Headless) Downloads() *download.Manager { return h.cfg.Downloads }
 func (h *Headless) SetViewport(id string, w, ht int) error {
 	h.mu.Lock()
 	t := h.find(id)
+	var p *engine.Page
 	if t != nil {
 		t.w, t.h = w, ht
+		p = t.page
 	}
 	h.mu.Unlock()
 	if t == nil {
 		return userErr("no tab %q", id)
 	}
 	var zoom float64
-	_ = t.page.Do(context.Background(), func(d *engine.Doc) { zoom = d.AgentInfo().Zoom })
+	_ = p.Do(context.Background(), func(d *engine.Doc) { zoom = d.AgentInfo().Zoom })
 	if zoom <= 0 {
 		zoom = h.cfg.DPR
 	}
-	t.page.SendInput(platform.ResizeEvent{W: int(math.Round(float64(w) * zoom)), H: int(math.Round(float64(ht) * zoom))})
+	p.SendInput(platform.ResizeEvent{W: int(math.Round(float64(w) * zoom)), H: int(math.Round(float64(ht) * zoom))})
 	return nil
 }
 
@@ -242,6 +281,9 @@ func (h *Headless) SetUserAgent(id, ua string) error {
 	t.ua = ua
 	h.mu.Unlock()
 	t.rec.Detach()
+	h.mu.Lock()
+	t.loader = nil // a loader that sends ua
+	h.mu.Unlock()
 	np := h.newPage(t)
 	h.mu.Lock()
 	t.page = np
@@ -261,15 +303,19 @@ func (h *Headless) Close() {
 	h.quit = true
 	tabs := h.tabs
 	h.tabs = nil
+	pages := make([]*engine.Page, len(tabs))
+	for i, t := range tabs {
+		pages[i] = t.page
+	}
 	h.mu.Unlock()
 	var wg sync.WaitGroup
-	for _, t := range tabs {
+	for i, t := range tabs {
 		t.rec.Detach()
 		wg.Add(1)
 		go func(p *engine.Page) {
 			defer wg.Done()
 			p.Close()
-		}(t.page)
+		}(pages[i])
 	}
 	wg.Wait()
 }

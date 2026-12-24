@@ -1,0 +1,17 @@
+{
+  "title": "CSP script-src nonces on external scripts: a nonce'd src script loads, one without nonce (same origin) fires error",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "(window.EXT||[]).slice().sort()"
+    },
+    {
+      "js": "(R.ev||[]).slice().sort()"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

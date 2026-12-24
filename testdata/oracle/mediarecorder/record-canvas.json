@@ -1,0 +1,18 @@
+{
+  "title": "MediaRecorder on canvas.captureStream: start fires with the first data and sets the resolved mimeType, requestData/pause/resume/stop event order and states, Blob type, EBML magic, timeslice chunks, restarting a recorder",
+  "wait": "window.R && R.done",
+  "probes": [
+    {
+      "js": "R.err || R.log"
+    },
+    {
+      "js": "[R.blobs, R.head, R.mime, R.state, R.big]"
+    },
+    {
+      "js": "[R.slices, R.log2, R.head2]"
+    },
+    {
+      "js": "R.log3"
+    }
+  ]
+}

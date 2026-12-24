@@ -5,6 +5,5 @@
     {
       "js": "R"
     }
-  ],
-  "known_failure": "css/dom: :modal does not match a dialog opened with showModal()"
+  ]
 }

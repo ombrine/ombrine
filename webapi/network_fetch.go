@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"browser/internal/csp"
 	"browser/internal/origin"
 	"browser/internal/secfetch"
 	"browser/js"
@@ -37,10 +38,31 @@ type netRequest struct {
 	origin      string               // serialized request origin ("null" if opaque)
 	org         origin.Origin        // the request origin: the document's effective origin
 	topURL      *url.URL             // top-level document URL (site for cookies)
+	crossSite   bool                 // netload.Request.CrossSiteAncestor (crosssite.go)
+	coi         *coiFetch            // embedder policy, CORP reporting (coi.go)
 	preflight   bool                 // use-CORS-preflight flag (XHR upload listeners)
 	space       netload.AddressSpace // the document's IP address space (Window.addrSpace)
 	loader      *netload.Loader
 	maxBody     int64 // response body limit (the scheduler's reservation, netbudget.go); 0: netload's
+	live        bool  // stream the body (fetch_live.go): netResponse.stream continues it
+	// csp, if set, checks the redirect hops against connect-src
+	// (doFetch); cspReport receives their violations (any goroutine)
+	csp       *csp.List
+	cspReport func([]csp.Violation)
+	// integrity is fetch()'s SRI metadata (sri.go): the body is then
+	// buffered whole and checked before the response is delivered;
+	// sriLog receives the metadata's parse errors (any goroutine)
+	integrity string
+	sriLog    func(string)
+	// sw is the controlled client the request comes from: doFetch
+	// hands it to the client's service worker first (sw_fetch.go);
+	// swDest is the request's destination for the FetchEvent
+	sw     *SWClient
+	swDest string
+	// keepInternal keeps the unfiltered response of an opaque or
+	// opaque-redirect response (netResponse.internal), for service
+	// worker realms that hand it back to a page (FetchEvent.respondWith)
+	keepInternal bool
 }
 
 // netResponse is a filtered response.
@@ -54,6 +76,11 @@ type netResponse struct {
 	body       []byte
 	nullBody   bool
 	redirected bool
+	stream     *netload.Stream // the rest of the body (live requests); the receiver closes it
+	// internal is the unfiltered response behind an opaque or
+	// opaque-redirect one (netRequest.keepInternal): never exposed to
+	// script, only handed back to the page a service worker answers
+	internal *netResponse
 }
 
 // netError is a network error with a diagnostic for the console.
@@ -62,6 +89,7 @@ type netError struct {
 	aborted  bool
 	timeout  bool
 	tooLarge bool // the body exceeded the request's limit (netload.ErrTooLarge)
+	sri      bool // blocked by Subresource Integrity: msg is the console message
 }
 
 func (e *netError) Error() string { return e.msg }
@@ -134,6 +162,7 @@ func (r *netRequest) loadReq() netload.Request {
 		ReferrerPolicy:        r.refPolicy,
 		Cache:                 cacheMode(r.cache),
 		Credentials:           credMode(r.credentials),
+		CrossSiteAncestor:     r.crossSite,
 	}
 	if r.mode != "" {
 		// the real request mode for netload's Fetch Metadata headers
@@ -198,6 +227,13 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	if r.loader == nil {
 		return nil, &netError{msg: "no network loader"}
 	}
+	if r.sw != nil {
+		// a controlled client's request goes to its service worker
+		// first (sw_fetch.go); handled false: the network
+		if resp, handled, err := r.sw.interceptFetch(ctx, r); handled {
+			return resp, err
+		}
+	}
 	if r.org.IsZero() {
 		// callers always set the origin; fail closed if one does not
 		r.org = origin.NewOpaque()
@@ -206,7 +242,13 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	switch scheme {
 	case "http", "https", "data", "about":
 	case "blob":
-		return r.blobFetch()
+		resp, err := r.blobFetch()
+		if err == nil && r.integrity != "" {
+			if ierr := checkIntegrity(r.integrity, resp.body, true, r.url, r.sriLog); ierr != nil {
+				return nil, &netError{msg: ierr.Error(), sri: true}
+			}
+		}
+		return resp, err
 	case "file":
 		if !origin.SameOriginURL(r.org, r.url) {
 			return nil, &netError{msg: "Not allowed to load local resource: " + r.url.String()}
@@ -217,7 +259,7 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	sr := secfetch.Request{
 		URL: r.url, Method: r.method, Header: r.header, Body: r.body, Dest: netload.DestEmpty,
 		Origin: r.org, Initiator: r.docURL, TopLevel: r.topURL, InitiatorAddressSpace: r.space,
-		ReferrerPolicy: r.refPolicy, Cache: cacheMode(r.cache),
+		ReferrerPolicy: r.refPolicy, Cache: cacheMode(r.cache), CrossSiteAncestor: r.crossSite,
 		UnsafeHeaders: unsafeHeaderNames(r.header), ForcePreflight: r.preflight,
 		MaxBodySize: r.maxBody,
 	}
@@ -227,7 +269,10 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	switch r.mode {
 	case "no-cors":
 		sr.Mode = secfetch.NoCORS
-	case "same-origin":
+	case "same-origin", "navigate":
+		// a navigation request refetched by a service worker
+		// (fetch(event.request)): same-origin, redirects come back as
+		// opaque-redirect responses (its redirect mode is manual)
 		sr.Mode = secfetch.SameOrigin
 	default:
 		sr.Mode = secfetch.CORS
@@ -253,11 +298,38 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 			sr.Referrer = u
 		}
 	}
-	sresp, err := secfetch.Fetch(ctx, r.loader, sr)
+	var sresp *secfetch.Response
+	var stream *netload.Stream
+	var err error
+	// COEP credentialless (coi.go)
+	r.coi.adjust(&sr)
+	cspSecfetch(&sr, r.csp, csp.Request{Directive: csp.ConnectSrc}, r.cspReport) // each redirect, before it is followed
+	if r.live {
+		sr.Live = true
+		sresp, stream, err = secfetch.FetchStream(ctx, r.loader, sr)
+	} else {
+		sresp, err = secfetch.Fetch(ctx, r.loader, sr)
+	}
 	if err != nil {
 		return nil, wrapNetErr(ctx, err)
 	}
+	keepStream := false
+	defer func() {
+		if stream != nil && !keepStream {
+			stream.Close()
+		}
+	}()
+	if err := r.coi.check(r.org, sr, sresp); err != nil {
+		return nil, &netError{msg: "blocked by Cross-Origin-Resource-Policy"} // CORP / COEP (coi.go)
+	}
 	resp := sresp.Response
+	if r.csp != nil {
+		// again on the final URL list (silent: the hook reported)
+		res := cspCheckHops(r.csp, csp.Request{Directive: csp.ConnectSrc}, resp.URLList)
+		if !res.Allowed {
+			return nil, &netError{msg: "a redirect was blocked by the Content Security Policy"}
+		}
+	}
 	noteFetchResponse(ctx, resp) // resource timing (perf_net.go)
 	out := &netResponse{
 		typ:        "basic",
@@ -272,12 +344,29 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	for _, u := range resp.URLList {
 		out.urlList = append(out.urlList, u.String())
 	}
+	if r.integrity != "" {
+		// Subresource Integrity (sri.go): an opaque or opaque-redirect
+		// response cannot be checked, so it fails
+		eligible := sresp.Tainting != secfetch.Opaque &&
+			!(r.redirect == "manual" && isRedirectStatus(resp.Status) && resp.Header.Get("Location") != "")
+		if ierr := checkIntegrity(r.integrity, resp.Body, eligible, resp.URL, r.sriLog); ierr != nil {
+			return nil, &netError{msg: ierr.Error(), sri: true}
+		}
+	}
+	var internal *netResponse
+	if r.keepInternal {
+		in := *out
+		in.header = headersFromHTTP(resp.Header)
+		in.header.del("set-cookie")
+		in.header.del("set-cookie2")
+		internal = &in
+	}
 	if r.redirect == "manual" && isRedirectStatus(resp.Status) && resp.Header.Get("Location") != "" {
-		return &netResponse{typ: "opaqueredirect", url: out.url, urlList: out.urlList, header: &headers{}, nullBody: true}, nil
+		return &netResponse{typ: "opaqueredirect", url: out.url, urlList: out.urlList, header: &headers{}, nullBody: true, internal: internal}, nil
 	}
 	switch sresp.Tainting {
 	case secfetch.Opaque:
-		return &netResponse{typ: "opaque", header: &headers{}, nullBody: true}, nil
+		return &netResponse{typ: "opaque", header: &headers{}, nullBody: true, internal: internal}, nil
 	case secfetch.CORSOK:
 		out.typ = "cors"
 		include := r.credentials == "include"
@@ -301,6 +390,8 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	}
 	if isNullBodyStatus(out.status) || r.method == "HEAD" {
 		out.nullBody = len(out.body) == 0
+	} else if stream != nil {
+		out.stream, keepStream = stream, true
 	}
 	return out, nil
 }
@@ -384,6 +475,10 @@ type body struct {
 	// the stream is read). streams_fetch.go.
 	stream     *readableStream
 	streamOnly bool
+	// live is a fetch() response body still arriving from the network
+	// (fetch_live.go); data is empty then. Once script asks for the
+	// stream, stream is built over it (streamOnly).
+	live *liveBody
 }
 
 // extractBody implements "extract a body" for BodyInit values.
@@ -424,6 +519,9 @@ func bodyMIME(h *headers) string {
 func (w *Window) consumeBody(b *body, h *headers, kind string) js.Value {
 	if w.bodyUnusable(b) {
 		return w.RejectedPromise(TypeErr("Failed to execute '%s': body stream already read", kind))
+	}
+	if b.live != nil && b.stream == nil && !b.null {
+		return w.consumeLiveBody(b, h, kind) // fetch_live.go
 	}
 	if b.stream != nil && !b.null {
 		return w.consumeStreamBody(b, h, kind)
@@ -496,6 +594,10 @@ type request struct {
 	keepalive   bool
 	signal      *AbortSignal
 	duplex      string
+	// destination, reload and history are set for FetchEvent.request
+	// (sw_fetch.go)
+	destination     string
+	reload, history bool
 }
 
 var forbiddenMethods = map[string]bool{"CONNECT": true, "TRACE": true, "TRACK": true}
@@ -557,6 +659,14 @@ func (w *Window) buildRequest(c *Call, input, init js.Value) *request {
 	io := init.Object()
 	if !init.IsNullish() && io == nil {
 		c.TypeError("Failed to construct 'Request': The provided value is not of type 'RequestInit'.")
+	}
+	if io != nil && src != nil {
+		// Request constructor, init not empty: a navigation request
+		// becomes same-origin and loses its navigation flags
+		if r.mode == "navigate" {
+			r.mode = "same-origin"
+		}
+		r.reload, r.history = false, false
 	}
 	var initBody js.Value = js.Undefined
 	hasInitHeaders := false
@@ -799,7 +909,7 @@ func (w *Window) installFetch() {
 	rq.Getter("method", rstr(func(r *request) string { return r.method }))
 	rq.Getter("url", rstr(func(r *request) string { return r.url }))
 	rq.Getter("headers", func(c *Call) js.Value { return rh(c).hobj.Value() })
-	rq.Getter("destination", rstr(func(r *request) string { return "" }))
+	rq.Getter("destination", rstr(func(r *request) string { return r.destination }))
 	rq.Getter("referrer", rstr(func(r *request) string {
 		if r.referrer == "client" {
 			return "about:client"
@@ -813,8 +923,8 @@ func (w *Window) installFetch() {
 	rq.Getter("redirect", rstr(func(r *request) string { return r.redirect }))
 	rq.Getter("integrity", rstr(func(r *request) string { return r.integrity }))
 	rq.Getter("keepalive", func(c *Call) js.Value { return Bool(rh(c).keepalive) })
-	rq.Getter("isReloadNavigation", func(c *Call) js.Value { rh(c); return Bool(false) })
-	rq.Getter("isHistoryNavigation", func(c *Call) js.Value { rh(c); return Bool(false) })
+	rq.Getter("isReloadNavigation", func(c *Call) js.Value { return Bool(rh(c).reload) })
+	rq.Getter("isHistoryNavigation", func(c *Call) js.Value { return Bool(rh(c).history) })
 	rq.Getter("signal", func(c *Call) js.Value { return rh(c).signal.obj.Value() })
 	rq.Getter("duplex", rstr(func(r *request) string { return "half" }))
 	rq.Method("clone", 0, func(c *Call) js.Value {
@@ -942,13 +1052,27 @@ func (w *Window) startFetch(r *request) js.Value {
 		reject(w.ErrorValue(TypeErr("Failed to fetch")))
 		return p.Value()
 	}
+	// CSP (csp.go): upgrade-insecure-requests, then connect-src
+	u = w.cspUpgrade(u)
+	if !w.cspAllowsRequest(csp.ConnectSrc, u) {
+		w.consoleOut("error", "Fetch API cannot load "+cspConsoleURL(u)+". Refused to connect because it violates the document's Content Security Policy.")
+		reject(w.ErrorValue(TypeErr("Failed to fetch")))
+		return p.Value()
+	}
 	docURL, org := w.netContext()
 	nr := &netRequest{
 		url: u, method: r.method, header: r.headers.toHTTP(), mode: r.mode, credentials: r.credentials,
-		cache: r.cache, redirect: r.redirect, referrer: r.referrer, refPolicy: r.refPolicy,
+		cache: r.cache, redirect: r.redirect, referrer: w.clientReferrer(r.referrer), refPolicy: w.refPolicyOr(r.refPolicy), // referrer.go
 		docURL: docURL, origin: org.Serialize(), org: org, topURL: w.topDocURL(), loader: w.host.Loader(),
-		space: w.addrSpace(),
+		space: w.addrSpace(), crossSite: w.crossSiteAncestor(),
+		coi: w.coiFetch(), // coi.go
 	}
+	if r.integrity != "" { // Subresource Integrity (sri.go)
+		nr.integrity = r.integrity
+		nr.sriLog = func(m string) { w.Post("networking", func() { w.consoleOut("error", m) }) }
+	}
+	w.cspNetRequest(nr)
+	w.swNetRequest(nr, "") // sw_fetch.go: through the controlling service worker
 	if !r.body.null {
 		if r.body.streamOnly {
 			return w.fetchStreamBody(r) // reads the stream, then fetches
@@ -959,35 +1083,6 @@ func (w *Window) startFetch(r *request) js.Value {
 			w.streams().lockConsumed(r.body.stream)
 		}
 	}
-	ctx, cancel := context.WithCancel(w.ctx)
-	done := false
-	var ticket *netTicket
-	sig := r.signal
-	sig.AddAlgorithm(func() {
-		if done {
-			return
-		}
-		done = true
-		cancel()
-		if ticket != nil {
-			ticket.cancel() // still waiting for a slot
-		}
-		reject(sig.Reason)
-	})
-	// the page's request scheduler bounds concurrency and buffered
-	// bytes (netbudget.go)
-	ticket = w.fetchScheduled(ctx, nr, "fetch", func(fn func()) { w.Post("networking", fn) }, func(resp *netResponse, err error) {
-		defer cancel()
-		if done {
-			return
-		}
-		done = true
-		if err != nil {
-			w.consoleOut("error", "fetch "+nr.url.String()+": "+err.Error())
-			reject(w.ErrorValue(TypeErr("Failed to fetch")))
-			return
-		}
-		resolve(w.newResponseObject(resp, guardImmutable))
-	})
+	w.startFetchLive(r, nr, resolve, reject) // fetch_live.go: resolves at the headers
 	return p.Value()
 }

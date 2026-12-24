@@ -17,9 +17,11 @@ import (
 	"image"
 	"math"
 	"sync/atomic"
+	"time"
 
 	"browser/dom"
 	"browser/gfx"
+	"browser/internal/brand"
 	"browser/internal/geom"
 	"browser/media/controls"
 	"browser/media/pipeline"
@@ -41,6 +43,15 @@ type mediaUI struct {
 	started bool
 	vidW    int // intrinsic size last laid out
 	vidH    int
+	// media_ui.go: last pointer movement over the element (idle hide),
+	// the control being dragged and its value, when a drag ended, and the
+	// user's "Show controls" choice (0 the attribute decides, 1 shown,
+	// -1 hidden)
+	lastMove time.Time
+	drag     controls.Part
+	dragFrac float64
+	dragEnd  time.Time
+	ctl      int8
 }
 
 func mediaUIOf(n *dom.Node) *mediaUI {
@@ -85,15 +96,26 @@ func (ds *docState) mediaWin() mediaWindow {
 // OpenAudio implements webapi.MediaHost.
 func (h webHost) OpenAudio(sampleRate, channels int) (pipeline.AudioStream, error) {
 	// a callStream: echo reference, macOS voice output (rtcaudio.go)
-	s, warn, err := openPageAudio(platform.AudioConfig{SampleRate: sampleRate, Channels: channels, Name: "browser-go"})
+	s, warn, err := openPageAudio(platform.AudioConfig{SampleRate: sampleRate, Channels: channels, Name: brand.Name})
 	if err != nil {
 		return nil, err
 	}
-	if warn != nil && !h.ds.p.audioWarned {
-		h.ds.p.audioWarned = true
-		h.host.Console("warn", "no audio output device: media plays silently ("+warn.Error()+")")
+	if warn != nil {
+		// OpenAudio runs on media goroutines (pipeline audio worker,
+		// AudioContext render goroutine): the warning and its flag are
+		// loop state. The post is dropped if the page closed or the
+		// document went away.
+		p, msg := h.ds.p, "no audio output device: media plays silently ("+warn.Error()+")"
+		h.ds.post("media", func() {
+			if !p.audioWarned {
+				p.audioWarned = true
+				h.host.Console("warn", msg)
+			}
+		})
 	}
-	return h.ds.p.wrapAudio(s), nil // tab mute and audible state (media_audio.go)
+	// tab mute and audible state (media_audio.go), tab audio capture
+	// (tabaudio.go)
+	return h.ds.p.tapAudio(h.ds.p.wrapAudio(s), sampleRate, channels), nil
 }
 
 // MediaFrameChanged implements webapi.MediaHost: the element's frame,
@@ -135,13 +157,15 @@ func SetAutoplayWithoutGesture(on bool) { autoplayNoGesture.Store(on) }
 // an ancestor's activation counts only while every frame on the way up
 // has the "autoplay" permissions-policy feature (default allowlist
 // 'self'): same-origin frames inherit it, a cross-origin frame needs
-// allow="autoplay" (security review 3, M5).
+// allow="autoplay" (security review 3, M5). Without the gesture
+// requirement (Chromium's --autoplay-policy=no-user-gesture-required)
+// the feature still decides for frames (WPT autoplay-*-permissions-policy).
 func (h webHost) HasStickyActivation() bool {
-	if autoplayNoGesture.Load() {
-		return true
+	if autoplayNoGesture.Load() || h.ds.p.cfg.AutoplayWithoutGesture {
+		return h.ds.parent == nil || h.ds.featureEnabled(featAutoplay)
 	}
 	for d, i := h.ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
-		if d.stickyActivation {
+		if d.stickyActivation || d.stickyBeforeNav {
 			return true
 		}
 		if d.parent != nil && !d.featureEnabled(featAutoplay) {
@@ -163,6 +187,27 @@ func (pr provider) MediaFrame(n *dom.Node) image.Image {
 	mw := pr.ds.mediaWin()
 	if mw == nil {
 		return nil
+	}
+	img, _ := mw.VideoFrame(n)
+	return img
+}
+
+// scaledMediaWindow is the part of *webapi.Window that converts video
+// frames at the painted size.
+type scaledMediaWindow interface {
+	VideoFrameScaled(n *dom.Node, w, h int) (image.Image, uint64)
+	VideoFrameGen(n *dom.Node) uint64
+}
+
+// MediaFrameScaled implements layout.MediaFrameScaler.
+func (pr provider) MediaFrameScaled(n *dom.Node, w, h int) image.Image {
+	mw := pr.ds.mediaWin()
+	if mw == nil {
+		return nil
+	}
+	if sw, ok := mw.(scaledMediaWindow); ok {
+		img, _ := sw.VideoFrameScaled(n, w, h)
+		return img
 	}
 	img, _ := mw.VideoFrame(n)
 	return img
@@ -196,15 +241,24 @@ func (ds *docState) controlsState(n *dom.Node) (*controls.State, bool) {
 		u.started = true
 	}
 	s := &controls.State{
-		Audio: n.IsHTMLElement("audio"), Controls: n.HasAttribute("controls"),
+		Audio: n.IsHTMLElement("audio"), Controls: mediaControlsShown(n),
 		Paused: st.Paused, Ended: st.Ended, Muted: st.Muted, Waiting: st.Waiting, Error: st.Error,
 		Started: u.started || st.Current > 0, Current: st.Current, Duration: st.Duration,
 		Volume: st.Volume, Rate: st.Rate, Buffered: st.Buffered, Captions: st.Captions,
 		CaptionShowing: st.CaptionShowing, Menu: u.menu, CueLines: st.CueText,
 		Fullscreen: ds.p.fullscreenElementOf(ds) == n,
 	}
-	s.Visible = u.hover || st.Paused || u.menu != controls.MenuNone
+	s.Visible = mediaVisible(u, st.Paused)
+	if u.drag == controls.Timeline {
+		s.Seeking, s.SeekFrac = true, u.dragFrac
+	}
 	return s, true
+}
+
+// MediaFrameOpaque implements layout.MediaFrameOpaquer.
+func (pr provider) MediaFrameOpaque(n *dom.Node) bool {
+	ow, ok := pr.ds.mediaWin().(interface{ VideoFrameOpaque(*dom.Node) bool })
+	return ok && ow.VideoFrameOpaque(n)
 }
 
 // MediaState implements layout.MediaProvider.
@@ -213,7 +267,12 @@ func (pr provider) MediaState(n *dom.Node) uint64 {
 	if mw == nil {
 		return 1
 	}
-	_, gen := mw.VideoFrame(n)
+	var gen uint64
+	if sw, ok := mw.(scaledMediaWindow); ok {
+		gen = sw.VideoFrameGen(n) // without converting the frame
+	} else {
+		_, gen = mw.VideoFrame(n)
+	}
 	s, ok := pr.ds.controlsState(n)
 	if !ok {
 		return 1 + gen
@@ -257,8 +316,11 @@ func (ds *docState) mediaHoverChanged(old, cur *dom.Node) {
 // mediaClick handles a click on a media element with controls: it
 // reports true when the controls consumed it.
 func (ds *docState) mediaClick(n *dom.Node, d *MouseDetail) bool {
-	if !isMediaElement(n) || !n.HasAttribute("controls") || d == nil {
+	if !isMediaElement(n) || !mediaControlsShown(n) || d == nil {
 		return false
+	}
+	if mediaClickAfterDrag(n) {
+		return true // the release of a seek bar or volume drag (media_ui.go)
 	}
 	mw := ds.mediaWin()
 	t := ds.layoutTree()
@@ -342,7 +404,7 @@ func (ds *docState) mediaKey(f *dom.Node, key string, ctrl, alt, meta bool) bool
 		}
 		n = ds.lastMedia
 	}
-	if !isMediaElement(n) || !n.IsConnected() || n.OwnerDocument != ds.doc || !n.HasAttribute("controls") {
+	if !isMediaElement(n) || !n.IsConnected() || n.OwnerDocument != ds.doc || !mediaControlsShown(n) {
 		return false
 	}
 	mw := ds.mediaWin()
@@ -397,6 +459,7 @@ func (ds *docState) mediaKey(f *dom.Node, key string, ctrl, alt, meta bool) bool
 	default:
 		return false
 	}
+	mediaUIOf(n).lastMove = time.Now() // the controls show (media_ui.go)
 	ds.p.dirty = true
 	return true
 }

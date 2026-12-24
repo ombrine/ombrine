@@ -26,7 +26,10 @@ import (
 // browseState is Browser.fx.
 type browseState struct {
 	inited bool
-	barOn  bool // the bookmarks bar is shown (Prefs.ShowBookmarksBar)
+	barOn  bool   // the bookmarks bar is shown (Prefs.ShowBookmarksBar)
+	unsub  func() // the prefs subscription (stopBrowse)
+	// menuUnsub: the menu bar's New Regular Window watch (alwaysprivate.go)
+	menuUnsub func()
 
 	menu    *listMenu // open list menu (with its submenus)
 	menuEat bool      // swallow the release of the click that closed a menu
@@ -65,6 +68,7 @@ func (b *Browser) initBrowse() {
 		return
 	}
 	b.fx.inited = true
+	b.fx.menuUnsub = b.watchAppMenu() // alwaysprivate.go: macOS File › New Regular Window
 	b.fx.icons = map[string]image.Image{}
 	b.fx.bar.hover, b.fx.bar.press = -1, -1
 	if b.prof == nil {
@@ -73,7 +77,7 @@ func (b *Browser) initBrowse() {
 	ps := b.prof.Prefs()
 	b.fx.barOn = ps.Get().ShowBookmarksBar
 	b.updateChromeHeight()
-	ps.Subscribe(func(c profile.PrefsChange) {
+	b.fx.unsub = ps.Subscribe(func(c profile.PrefsChange) {
 		if c.Old.ShowBookmarksBar != c.New.ShowBookmarksBar {
 			on := c.New.ShowBookmarksBar
 			b.postUser(func() { b.setBarShown(on) })
@@ -81,11 +85,25 @@ func (b *Browser) initBrowse() {
 	})
 }
 
+// stopBrowse ends the prefs subscription of a closing window: the
+// profile outlives its windows and would otherwise keep the window (and
+// its tabs' pages) reachable.
+func (b *Browser) stopBrowse() {
+	if b.fx.unsub != nil {
+		b.fx.unsub()
+		b.fx.unsub = nil
+	}
+	if b.fx.menuUnsub != nil {
+		b.fx.menuUnsub()
+		b.fx.menuUnsub = nil
+	}
+}
+
 // chromeUIH is the chrome height in chrome px: tabs, toolbar and the
 // bookmarks bar when shown.
 func (b *Browser) chromeUIH() float64 {
-	h := chromeH + b.agentBarUIH() // agent_ui.go: the AI agent bar
-	if b.fx.barOn {
+	h := b.toolbarBottom() + b.agentBarUIH() + b.sessionBarUIH() // agent_ui.go: the AI agent bar; sessionbar.go
+	if b.fx.barOn && !b.phoneLayout() {                          // phone_layout.go: no bookmarks bar
 		return h + barH
 	}
 	return h
@@ -121,6 +139,9 @@ func (b *Browser) browseKey(e platform.KeyEvent) bool {
 	if b.menuKey(e) {
 		return true
 	}
+	if b.xlPopKey(e) { // translate_pop.go: Escape closes the popup
+		return true
+	}
 	if b.fx.edit != nil {
 		return b.editKey(e)
 	}
@@ -130,7 +151,7 @@ func (b *Browser) browseKey(e platform.KeyEvent) bool {
 	if b.pw.bubble != nil && b.pwKey(e) { // passwords.go
 		return true
 	}
-	if b.fx.findFocus && !b.addrFocus {
+	if b.fx.findFocus && !b.addrFocus && b.chromeShown() {
 		return b.findKey(e)
 	}
 	if b.addrFocus && e.Down {
@@ -145,6 +166,12 @@ func (b *Browser) browseMouse(e platform.MouseEvent) bool {
 	if b.menuMouse(e) {
 		return true
 	}
+	if b.pkPanelMouse(e) { // passkey.go: the prompt also covers the toolbar
+		return true
+	}
+	if b.authPanelMouse(e) { // authdialog.go: so does the sign-in prompt
+		return true
+	}
 	if b.fx.drag.active || b.fx.drag.pending {
 		if b.dragMouse(e) {
 			return true
@@ -156,7 +183,31 @@ func (b *Browser) browseMouse(e platform.MouseEvent) bool {
 	if b.permMouse(e) { // permission.go: prompt, picker, capture icon and bar
 		return true
 	}
+	if b.notifMouse(e) { // notifications.go: notification toasts
+		return true
+	}
+	if b.hangBarMouse(e) { // phone_hang.go
+		return true
+	}
 	if b.pwMouse(e) { // passwords.go: key icon and save bubble
+		return true
+	}
+	if b.xlPopMouse(e) { // translate_pop.go: "Translate selection" popup
+		return true
+	}
+	if b.readerMouse(e) { // reader.go: reader view button
+		return true
+	}
+	if b.xlChipMouse(e) { // translate.go: translate button
+		return true
+	}
+	if b.jsBarMouse(e) { // jsinfobar.go: "This page needs JavaScript"
+		return true
+	}
+	if b.gpuBarMouse(e) { // gpuinfobar.go: slow 3D graphics
+		return true
+	}
+	if b.xlBarMouse(e) { // translate_bar.go: translation bar
 		return true
 	}
 	if b.suggestMouse(e) {
@@ -197,11 +248,33 @@ func (b *Browser) overlayRects() []geom.Rect {
 	if r, ok := b.findBarRect(); ok {
 		rs = append(rs, r)
 	}
+	if r, ok := b.jsBarRect(); ok { // jsinfobar.go
+		rs = append(rs, r)
+	}
+	if r, ok := b.gpuBarRect(); ok { // gpuinfobar.go
+		rs = append(rs, r)
+	}
+	if r, ok := b.xlBarRect(); ok { // translate_bar.go
+		rs = append(rs, r)
+	}
+	if r, ok := b.xlPopRect(); ok { // translate_pop.go
+		rs = append(rs, r)
+	}
 	if b.fx.edit != nil {
 		rs = append(rs, b.fx.edit.rect)
 	}
 	rs = append(rs, b.permRects()...)  // permission.go
+	rs = append(rs, b.notifRects()...) // notifications.go
 	if r, ok := b.pwBubbleRect(); ok { // passwords.go
+		rs = append(rs, r)
+	}
+	if r, ok := b.hangBarRect(); ok { // phone_hang.go
+		rs = append(rs, r)
+	}
+	if r, ok := b.pkPanelRect(); ok { // passkey.go: passkey prompt (chrome panel)
+		rs = append(rs, r)
+	}
+	if r, ok := b.authPanelRect(); ok { // authdialog.go: HTTP sign-in prompt
 		rs = append(rs, r)
 	}
 	for _, m := range b.menuChain() {
@@ -248,13 +321,21 @@ func (b *Browser) paintBrowse(dirty image.Rectangle) image.Rectangle {
 		return out
 	}
 	p := b.painter(b.buf)
+	b.paintJSBar(p)  // jsinfobar.go
+	b.paintGPUBar(p) // gpuinfobar.go
+	b.paintXLBar(p)  // translate_bar.go
 	b.paintFindBar(p)
 	b.paintSuggest(p)
 	b.paintBookmarkEditor(p)
 	b.paintPwBubble(p) // passwords.go
 	b.paintPerm(p)     // permission.go
+	b.paintNotifs(p)   // notifications.go
+	b.paintHangBar(p)  // phone_hang.go
+	b.paintXLPop(p)    // translate_pop.go
 	b.paintMenus(p)
 	b.paintDrag(p)
+	b.paintPKPanel(p)   // passkey.go: on top of everything
+	b.paintAuthPanel(p) // authdialog.go: likewise
 	return out
 }
 
@@ -276,7 +357,7 @@ func (b *Browser) restoreUnder(rs []image.Rectangle) {
 			break
 		}
 		if pr := r.Intersect(image.Rect(0, b.ch, b.w, b.h)); !pr.Empty() {
-			b.paintPageRect(pr.Sub(image.Pt(0, b.ch)))
+			b.paintPageRect(pr.Sub(b.pageOrigin())) // vtabs.go: page origin right of the side tabs
 		}
 	}
 	if chrome && b.chromeShown() {

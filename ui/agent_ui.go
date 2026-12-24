@@ -12,6 +12,7 @@ import (
 	"browser/agent"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -69,6 +70,7 @@ type agentAnswer struct {
 type agentPrompt struct {
 	kind      agentPromptKind
 	transport string
+	sess      string // elevation: the asking session's ID (Stop and Disconnect close its prompts)
 	client    string // self-reported, cleaned
 	version   string
 	remote    string
@@ -89,15 +91,15 @@ func newApprovePrompt(client, version, remote, uploadDir string) *agentPrompt {
 	p := &agentPrompt{kind: promptApprove, transport: "http", client: client, version: version, remote: remote,
 		reply: make(chan agentAnswer, 1), hover: -1, press: -1}
 	p.opts = []agentScopeOpt{
-		{label: "Evaluate JavaScript in pages", scopes: []agent.Scope{agent.ScopeEval}},
-		{label: "Read and change cookies and site storage", scopes: []agent.Scope{agent.ScopeStorage, agent.ScopeStorageWrite}},
+		{label: i18n.T("agent_ui.opt_eval", "Evaluate JavaScript in pages"), scopes: []agent.Scope{agent.ScopeEval}},
+		{label: i18n.T("agent_ui.opt_storage", "Read and change cookies and site storage"), scopes: []agent.Scope{agent.ScopeStorage, agent.ScopeStorageWrite}},
 	}
 	if uploadDir != "" {
-		p.opts = append(p.opts, agentScopeOpt{label: "Upload files from " + cleanAgentText(uploadDir, 60), scopes: []agent.Scope{agent.ScopeUpload}})
+		p.opts = append(p.opts, agentScopeOpt{label: i18n.T("agent_ui.opt_upload", "Upload files from {folder}", "folder", cleanAgentText(uploadDir, 60)), scopes: []agent.Scope{agent.ScopeUpload}})
 	}
 	p.opts = append(p.opts,
-		agentScopeOpt{label: "Search history, bookmarks and downloads", scopes: []agent.Scope{agent.ScopeBrowserData}},
-		agentScopeOpt{label: "Access all open tabs, not only tabs the agent opens", scopes: []agent.Scope{agent.ScopeAllTabs}},
+		agentScopeOpt{label: i18n.T("agent_ui.opt_browser_data", "Search history, bookmarks and downloads"), scopes: []agent.Scope{agent.ScopeBrowserData}},
+		agentScopeOpt{label: i18n.T("agent_ui.opt_all_tabs", "Access all open tabs, not only tabs the agent opens"), scopes: []agent.Scope{agent.ScopeAllTabs}},
 	)
 	p.focus = len(p.opts) // Deny
 	return p
@@ -113,21 +115,21 @@ func newElevatePrompt(client string, scope agent.Scope, why, uploadDir string) *
 func (p *agentPrompt) scopeText() string {
 	switch p.scope {
 	case agent.ScopeEval:
-		return "evaluate JavaScript in pages"
+		return i18n.T("agent_ui.scope_eval", "evaluate JavaScript in pages")
 	case agent.ScopeStorage:
-		return "read cookies and site storage"
+		return i18n.T("agent_ui.scope_storage", "read cookies and site storage")
 	case agent.ScopeStorageWrite:
-		return "change cookies and site storage"
+		return i18n.T("agent_ui.scope_storage_write", "change cookies and site storage")
 	case agent.ScopeUpload:
-		return "upload files from your upload folder"
+		return i18n.T("agent_ui.scope_upload", "upload files from your upload folder")
 	case agent.ScopeBrowserData:
-		return "search your history, bookmarks and downloads"
+		return i18n.T("agent_ui.scope_browser_data", "search your history, bookmarks and downloads")
 	case agent.ScopeAllTabs:
-		return "access all open tabs, not only tabs it opened"
+		return i18n.T("agent_ui.scope_all_tabs", "access all open tabs, not only tabs it opened")
 	case agent.ScopeInteract:
-		return "navigate, click and type in pages"
+		return i18n.T("agent_ui.scope_interact", "navigate, click and type in pages")
 	case agent.ScopeInspect:
-		return "read pages"
+		return i18n.T("agent_ui.scope_inspect", "read pages")
 	}
 	return cleanAgentText(agent.ScopeDescription(p.scope), 80)
 }
@@ -363,6 +365,7 @@ type promptLayout struct {
 	lines []agentLine
 	ctrls []geom.Rect // options..., deny, allow
 	foot  geom.Rect   // countdown
+	opts  [][]string  // the options' labels, wrapped beside their boxes
 }
 
 type agentLine struct {
@@ -386,24 +389,24 @@ func (b *Browser) promptLayout(p *agentPrompt) promptLayout {
 		}
 	}
 	if p.kind == promptApprove {
-		title = "Allow an AI agent to control this browser?"
+		title = i18n.T("agent_ui.approve_title", "Allow an AI agent to control this browser?")
 		who := p.client
 		if p.version != "" {
 			who += " " + p.version
 		}
-		add("Agent: "+who, false)
-		add("This name is reported by the agent itself and is not verified.", true)
+		add(i18n.T("agent_ui.approve_agent", "Agent: {name}", "name", who), false)
+		add(i18n.T("agent_ui.approve_unverified", "This name is reported by the agent itself and is not verified."), true)
 		if p.remote != "" {
-			add("Connection from "+p.remote+" (this computer)", true)
+			add(i18n.T("agent_ui.approve_remote", "Connection from {addr} (this computer)", "addr", p.remote), true)
 		}
-		add("If you allow it, the agent can read pages and navigate, click and type in the tabs it opens, until you press Stop in the bar below the toolbar.", false)
-		add("Also allow:", false)
+		add(i18n.T("agent_ui.approve_body", "If you allow it, the agent can read pages and navigate, click and type in the tabs it opens, until you press Stop in the bar below the toolbar."), false)
+		add(i18n.T("agent_ui.approve_also", "Also allow:"), false)
 	} else {
-		title = p.client + " wants to " + p.scopeText()
+		title = i18n.T("agent_ui.elevate_title", "{agent} wants to {action}", "agent", p.client, "action", p.scopeText())
 		if p.why != "" {
-			add("For: "+p.why, true)
+			add(i18n.T("agent_ui.elevate_why", "For: {reason}", "reason", p.why), true)
 		}
-		add("The agent's name is self-reported and not verified.", true)
+		add(i18n.T("agent_ui.elevate_unverified", "The agent's name is self-reported and not verified."), true)
 	}
 	l.title = wrapDialogText(pt, title, inner)
 	if len(l.title) > 3 {
@@ -411,9 +414,26 @@ func (b *Browser) promptLayout(p *agentPrompt) promptLayout {
 	}
 	h := dialogPad + float64(len(l.title))*22 + 8 + float64(len(body))*agentRowH
 	if p.kind == promptApprove {
-		h += float64(len(p.opts)) * agentCheckH
+		for _, o := range p.opts {
+			ls := wrapLines(pt, o.label, inner-22, 3) // fitlayout.go
+			l.opts = append(l.opts, ls)
+			h += agentCheckH + 18*float64(len(ls)-1)
+		}
 	}
-	h += 16 + dialogBtnH + dialogPad
+	// the buttons fit their labels (fitlayout.go); the countdown goes
+	// left of them, or on its own line when there is no room for it
+	left, right := x0+dialogPad, x0+w-dialogPad
+	mins := []float64{dialogBtnW, dialogBtnW}
+	if p.kind == promptElevate {
+		mins[0] = 170
+	}
+	bs, bh := btnRowMin(pt, []string{p.allowLabel(), i18n.T("agent_ui.deny", "Deny")}, mins, dialogBtnH, 12, 10, 8, left, right, 0)
+	footW := pt.measure(i18n.T("agent_ui.deny_countdown", "Denied automatically in {time}", "time", "0:00"))
+	footOwn := bs[1].Min.Y > 0 || bs[1].Min.X-8-left < footW
+	h += 16 + bh + dialogPad
+	if footOwn {
+		h += agentRowH + 4
+	}
 	y0 := math.Max(16, (b.uiH()-h)/3)
 	if y0+h > b.uiH()-8 {
 		y0 = math.Max(8, b.uiH()-8-h)
@@ -426,21 +446,22 @@ func (b *Browser) promptLayout(p *agentPrompt) promptLayout {
 	}
 	l.lines = body
 	if p.kind == promptApprove {
-		for range p.opts {
-			l.ctrls = append(l.ctrls, geom.RectXYWH(x0+dialogPad, y+2, inner, agentCheckH-4))
-			y += agentCheckH
+		for _, ls := range l.opts {
+			oh := agentCheckH + 18*float64(len(ls)-1)
+			l.ctrls = append(l.ctrls, geom.RectXYWH(x0+dialogPad, y+2, inner, oh-4))
+			y += oh
 		}
 	}
 	y += 16
-	right := x0 + w - dialogPad
-	allowW := dialogBtnW
-	if p.kind == promptElevate {
-		allowW = 170
+	if footOwn {
+		l.foot = geom.RectXYWH(left, y, inner, agentRowH)
+		y += agentRowH + 4
 	}
-	allow := geom.RectXYWH(right-allowW, y, allowW, dialogBtnH)
-	deny := geom.RectXYWH(allow.Min.X-10-dialogBtnW, y, dialogBtnW, dialogBtnH)
+	allow, deny := bs[0].Translate(0, y), bs[1].Translate(0, y)
 	l.ctrls = append(l.ctrls, deny, allow)
-	l.foot = geom.RectXYWH(x0+dialogPad, y, deny.Min.X-x0-dialogPad-8, dialogBtnH)
+	if !footOwn {
+		l.foot = geom.RectXYWH(left, y, deny.Min.X-left-8, dialogBtnH)
+	}
 	return l
 }
 
@@ -473,7 +494,7 @@ func (b *Browser) paintPrompt(p *agentPrompt) {
 		if p.hover == i && !guarded {
 			pt.round(r.Inset(-4, 0, -4, 0), 4, colHover)
 		}
-		box := geom.RectXYWH(r.Min.X, r.Min.Y+(r.H()-14)/2, 14, 14)
+		box := geom.RectXYWH(r.Min.X, r.Min.Y+(agentCheckH-4-14)/2, 14, 14)
 		if o.on {
 			pt.round(box, 2, colFocus)
 			pt.line(box.Min.X+3, box.Min.Y+7, box.Min.X+6, box.Min.Y+10.5, 1.8, colField)
@@ -481,7 +502,13 @@ func (b *Browser) paintPrompt(p *agentPrompt) {
 		} else {
 			pt.strokeRound(box, 2, 1.2, colIcon)
 		}
-		pt.text(o.label, box.Max.X+8, pt.baseline(r.Min.Y, r.H()), r.W()-22, colText)
+		ls := []string{o.label}
+		if i < len(l.opts) {
+			ls = l.opts[i]
+		}
+		for j, s := range ls {
+			pt.text(s, box.Max.X+8, pt.baseline(r.Min.Y+18*float64(j), agentCheckH-4), r.W()-22, colText)
+		}
 		if p.focus == i {
 			pt.strokeRound(r.Inset(-4, 0, -4, 0), 4, 2, colFocusRing)
 		}
@@ -491,7 +518,7 @@ func (b *Browser) paintPrompt(p *agentPrompt) {
 		left = 0
 	}
 	secs := int(left.Round(time.Second) / time.Second)
-	foot := "Denied automatically in " + strconv.Itoa(secs/60) + ":" + twoDigits(secs%60)
+	foot := i18n.T("agent_ui.deny_countdown", "Denied automatically in {time}", "time", strconv.Itoa(secs/60)+":"+twoDigits(secs%60))
 	pt.text(foot, l.foot.Min.X, pt.baseline(l.foot.Min.Y, l.foot.H()), l.foot.W(), colTextDim)
 	button := func(i int, label string, primary bool) {
 		r := l.ctrls[i]
@@ -519,12 +546,16 @@ func (b *Browser) paintPrompt(p *agentPrompt) {
 			pt.strokeRound(r.Inset(-3, -3, -3, -3), 6, 2, colFocusRing)
 		}
 	}
-	allow := "Allow"
+	button(p.denyIdx(), i18n.T("agent_ui.deny", "Deny"), false)
+	button(p.allowIdx(), p.allowLabel(), true)
+}
+
+// allowLabel is the prompt's Allow button text.
+func (p *agentPrompt) allowLabel() string {
 	if p.kind == promptElevate {
-		allow = "Allow for this session"
+		return i18n.T("agent_ui.allow_session", "Allow for this session")
 	}
-	button(p.denyIdx(), "Deny", false)
-	button(p.allowIdx(), allow, true)
+	return i18n.T("common.allow", "Allow")
 }
 
 func twoDigits(n int) string {
@@ -557,8 +588,8 @@ func (b *Browser) agentBarRect() geom.Rect {
 // agentBarButtons returns the Activity and Stop buttons of the bar.
 func (b *Browser) agentBarButtons(p *painter) (act, stop geom.Rect) {
 	r := b.agentBarRect()
-	sw := p.measure("Stop") + 2*agentBtnPad
-	aw := p.measure("Activity") + 2*agentBtnPad
+	sw := p.measure(i18n.T("agent_ui.stop", "Stop")) + 2*agentBtnPad
+	aw := p.measure(i18n.T("agent_ui.activity", "Activity")) + 2*agentBtnPad
 	stop = geom.RectXYWH(r.Max.X-8-sw, r.Min.Y+3, sw, r.H()-6)
 	act = geom.RectXYWH(stop.Min.X-6-aw, r.Min.Y+3, aw, r.H()-6)
 	return act, stop
@@ -566,16 +597,14 @@ func (b *Browser) agentBarButtons(p *painter) (act, stop geom.Rect) {
 
 // agentBarText is the bar's message.
 func (b *Browser) agentBarText() string {
-	s := "This browser is controlled by an AI agent"
+	s := i18n.T("agent_ui.bar_controlled", "This browser is controlled by an AI agent")
+	if b.assistYoloActing() { // assistant_mode.go
+		s = i18n.T("agent_ui.bar_yolo", "YOLO: the AI assistant acts without asking")
+	}
 	if b.ag.v.label != "" {
-		s += " (" + b.ag.v.label + ")"
+		s = i18n.T("agent_ui.bar_with_agent", "{text} ({agent})", "text", s, "agent", b.ag.v.label)
 	}
-	n := b.ag.v.actions
-	s += " · " + strconv.Itoa(n) + " action"
-	if n != 1 {
-		s += "s"
-	}
-	return s
+	return i18n.T("agent_ui.bar_actions", "{text} · {n, plural, one {# action} other {# actions}}", "text", s, "n", b.ag.v.actions)
 }
 
 // paintAgentBar draws the bar (from paintChrome).
@@ -585,6 +614,9 @@ func (b *Browser) paintAgentBar(p *painter) {
 	}
 	r := b.agentBarRect()
 	p.rect(r, colAgent)
+	if b.assistYoloActing() { // assistant_mode.go: YOLO turns the bar red
+		p.rect(r, colYoloBar)
+	}
 	// diagonal stripes at the left edge: a pattern no theme uses
 	p.c.Save()
 	p.c.ClipRect(geom.RectXYWH(r.Min.X, r.Min.Y, 26, r.H()))
@@ -608,7 +640,7 @@ func (b *Browser) paintAgentBar(p *painter) {
 		r     geom.Rect
 		name  string
 		label string
-	}{{act, "agentactivity", "Activity"}, {stop, "agentstop", "Stop"}} {
+	}{{act, "agentactivity", i18n.T("agent_ui.activity", "Activity")}, {stop, "agentstop", i18n.T("agent_ui.stop", "Stop")}} {
 		if bt.name == "agentstop" {
 			p.round(bt.r, 4, colAgentText)
 			if b.ag.hover == bt.name {
@@ -739,7 +771,7 @@ func (b *Browser) paintAgentOverlay(dirty image.Rectangle) image.Rectangle {
 	if b.ag.v.live && b.fullscreen && b.buf != nil {
 		// fullscreen hides the chrome: a compact indicator stays on top
 		p := b.painter(b.buf)
-		s := "Controlled by an AI agent · press Esc, then Stop"
+		s := i18n.T("agent_ui.pill", "Controlled by an AI agent · press Esc, then Stop")
 		w := math.Min(p.measure(s)+28, b.uiW()-16)
 		r := geom.RectXYWH(8, 8, w, agentPillH)
 		p.round(r, agentPillH/2, colAgent)
@@ -807,8 +839,8 @@ func (b *Browser) agentAXNodes(btn axBtnFunc, kids []a11y.NodeID, rest []a11y.No
 		bar := a11y.Node{ID: axAgentBar, Parent: axWindow, Role: a11y.RoleToolbar, Name: b.agentBarText(),
 			NameFrom: a11y.NameFromAttribute, States: a11y.StateShowing | a11y.StateHorizontal, Bounds: b.dev(r)}
 		act, stop := b.agentBarButtons(b.painter(nil))
-		a := btn(axAgentActivity, "agentactivity", "Agent activity", true, act)
-		s := btn(axAgentStop, "agentstop", "Stop the AI agent", true, stop)
+		a := btn(axAgentActivity, "agentactivity", i18n.T("agent_ui.ax_activity", "Agent activity"), true, act)
+		s := btn(axAgentStop, "agentstop", i18n.T("agent_ui.ax_stop", "Stop the AI agent"), true, stop)
 		a.Parent, s.Parent = axAgentBar, axAgentBar
 		bar.Children = []a11y.NodeID{axAgentActivity, axAgentStop}
 		kids = append(kids, axAgentBar)
@@ -845,13 +877,9 @@ func (b *Browser) agentAXNodes(btn axBtnFunc, kids []a11y.NodeID, rest []a11y.No
 				n.States |= a11y.StateChecked
 			}
 		case i == p.denyIdx():
-			n = btn(id, "agentprompt"+strconv.Itoa(i), "Deny", true, r)
+			n = btn(id, "agentprompt"+strconv.Itoa(i), i18n.T("agent_ui.deny", "Deny"), true, r)
 		default:
-			label := "Allow"
-			if p.kind == promptElevate {
-				label = "Allow for this session"
-			}
-			n = btn(id, "agentprompt"+strconv.Itoa(i), label, true, r)
+			n = btn(id, "agentprompt"+strconv.Itoa(i), p.allowLabel(), true, r)
 		}
 		n.Parent = axAgentPrompt
 		if p.focus == i {

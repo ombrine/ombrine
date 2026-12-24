@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"browser/media/mstream"
 	"browser/media/mstream/capturesrc"
@@ -94,6 +95,20 @@ type pageCapture struct {
 	grantTops map[string]bool
 	budget    *rtc.Budget
 	notifyMu  sync.Mutex // serializes OnCaptureState calls
+	// lastNotice: when OnCaptureNotice last fired (loop goroutine), so a
+	// page retrying getUserMedia cannot flood the browser UI
+	lastNotice time.Time
+	// permSubs: PermissionStatus watchers (loop goroutine,
+	// capturestate.go)
+	permSubs map[uint64]permSub
+	nextSub  uint64
+	// blocked: kinds a block refused for blockedTop (under mu;
+	// capturestate.go)
+	blocked    [numPermFeatures]bool
+	blockedTop string
+	// tabAudio: the page's output taps for tab audio capture
+	// (tabaudio.go)
+	tabAudio tabAudioHub
 }
 
 // capReq is one getUserMedia or getDisplayMedia call.
@@ -300,8 +315,53 @@ func (h webHost) PageDeviceID(backendID string) string {
 	return deviceHash(deviceSalt(ds.p.prefStore()), ds.topOrigin(), backendID)
 }
 
-// enumerateDevices lists the backend's devices, bounded, never panicking.
-func enumerateDevices() (devs []platform.DeviceInfo) {
+// enumerateTimeout bounds how long a page waits for the backend's device
+// list: enumerateDevices() and getUserMedia always settle, even when the
+// OS service hangs (PulseAudio, PipeWire, a wedged V4L2 driver).
+var enumerateTimeout = 3 * time.Second
+
+// enumState is the single enumeration in flight and the last result.
+var enumState struct {
+	mu      sync.Mutex
+	running chan struct{} // closed when the running enumeration ends
+	last    []platform.DeviceInfo
+	have    bool
+}
+
+// enumerateDevices lists the backend's devices, waiting at most
+// enumerateTimeout; after that the last list (none: empty) stands in.
+// One enumeration runs at a time, so a hanging backend does not pile up
+// goroutines.
+func enumerateDevices() []platform.DeviceInfo {
+	enumState.mu.Lock()
+	ch := enumState.running
+	if ch == nil {
+		ch = make(chan struct{})
+		enumState.running = ch
+		go func() {
+			devs := enumerateDevicesNow()
+			enumState.mu.Lock()
+			enumState.last, enumState.have = devs, true
+			enumState.running = nil
+			enumState.mu.Unlock()
+			close(ch)
+		}()
+	}
+	enumState.mu.Unlock()
+	t := time.NewTimer(enumerateTimeout)
+	defer t.Stop()
+	select {
+	case <-ch:
+	case <-t.C:
+	}
+	enumState.mu.Lock()
+	defer enumState.mu.Unlock()
+	return enumState.last
+}
+
+// enumerateDevicesNow lists the backend's devices, bounded, never
+// panicking.
+func enumerateDevicesNow() (devs []platform.DeviceInfo) {
 	defer func() {
 		if recover() != nil {
 			devs = nil
@@ -382,6 +442,21 @@ func (c *pageCapture) start(r *capReq) {
 	}()
 }
 
+// captureNoticeInterval bounds OnCaptureNotice calls per page.
+const captureNoticeInterval = 10 * time.Second
+
+// notice tells the UI that ds's request found no device (rate-limited).
+func (c *pageCapture) notice(ds *docState, n CaptureNotice) {
+	fn := ds.p.cfg.OnCaptureNotice
+	now := permNow()
+	if fn == nil || (!c.lastNotice.IsZero() && now.Sub(c.lastNotice) < captureNoticeInterval) {
+		return
+	}
+	c.lastNotice = now
+	n.Origin = ds.topOrigin()
+	fn(n)
+}
+
 // afterDevices decides between stored decisions and a prompt.
 func (c *pageCapture) afterDevices(r *capReq) {
 	ds := r.ds
@@ -389,11 +464,19 @@ func (c *pageCapture) afterDevices(r *capReq) {
 		return
 	}
 	if !r.display() {
+		var n CaptureNotice
 		for _, f := range []permFeature{featCamera, featMicrophone} {
 			if r.kinds[f] && !hasDeviceKind(r.devs, featDeviceKind(f)) {
-				r.finish(webapi.CaptureResult{ErrName: "NotFoundError", ErrMessage: "Requested device not found"})
-				return
+				n.NoCamera = n.NoCamera || f == featCamera
+				n.NoMicrophone = n.NoMicrophone || f == featMicrophone
 			}
+		}
+		if n.NoCamera || n.NoMicrophone {
+			// Chromium: NotFoundError at once, no prompt; the permission
+			// state stays "prompt". The browser UI says why.
+			c.notice(ds, n)
+			r.finish(webapi.CaptureResult{ErrName: "NotFoundError", ErrMessage: "Requested device not found"})
+			return
 		}
 	}
 	ps, top := ds.p.prefStore(), ds.topOrigin()
@@ -405,6 +488,9 @@ func (c *pageCapture) afterDevices(r *capReq) {
 		}
 		switch MediaPermission(ps, top, f.String()) {
 		case profile.ToggleBlock:
+			var k [numPermFeatures]bool
+			k[f] = true
+			c.noteBlocked(ds.p, ds, k)
 			r.deny("Permission denied")
 			return
 		case profile.ToggleAllow:
@@ -568,7 +654,7 @@ func (c *pageCapture) present(p *Page, pp *permPrompt, req PermissionRequest) {
 
 // fakeMediaUI is Chromium's --use-fake-ui-for-media-stream (command-line
 // switch of test harnesses): capture prompts are answered by
-// AutoAcceptPermissions (default devices, first display source, never
+// AutoAcceptPermissions (default devices, first screen, never
 // remembered). It applies only to pages of temporary profiles (in
 // memory, or none), never to a user's profile on disk.
 var fakeMediaUI atomic.Bool
@@ -610,6 +696,7 @@ func (c *pageCapture) decided(p *Page, pp *permPrompt, d PermissionDecision) {
 		for _, w := range pp.waiters {
 			c.open(w, d, pp)
 		}
+		c.permNotify(p)
 	case d.Dismissed:
 		dp.needGesture = true
 		for _, f := range []permFeature{featCamera, featMicrophone} {
@@ -620,6 +707,7 @@ func (c *pageCapture) decided(p *Page, pp *permPrompt, d PermissionDecision) {
 		for _, w := range pp.waiters {
 			w.deny("Permission dismissed")
 		}
+		c.permNotify(p)
 	default:
 		dp.needGesture = true
 		for _, f := range []permFeature{featCamera, featMicrophone} {
@@ -634,6 +722,10 @@ func (c *pageCapture) decided(p *Page, pp *permPrompt, d PermissionDecision) {
 		for _, w := range pp.waiters {
 			w.deny("Permission denied")
 		}
+		if !pp.kinds[featDisplayCapture] {
+			c.noteBlocked(p, ds, pp.kinds)
+		}
+		c.permNotify(p)
 	}
 	close(pp.cancel)
 	c.pump(p)
@@ -863,6 +955,7 @@ func (c *pageCapture) register(p *Page, s *captureSession) bool {
 	}
 	c.sessions = append(c.sessions, s)
 	c.mu.Unlock()
+	trackPermPage(p) // revocation reaches the page (capturestate.go)
 	for i, src := range s.sources {
 		i := i
 		src.OnEnded(func() { c.sourceEnded(p, s, i) })
@@ -940,6 +1033,10 @@ func (c *pageCapture) computeStateLocked() CaptureState {
 				st.Origin = s.top
 			}
 		}
+	}
+	st.CameraBlocked, st.MicrophoneBlocked = c.blocked[featCamera], c.blocked[featMicrophone]
+	if st.CameraBlocked || st.MicrophoneBlocked {
+		st.BlockedOrigin = c.blockedTop
 	}
 	return st
 }
@@ -1034,9 +1131,27 @@ func (p *Page) captureDocGone(ds *docState) {
 	}
 	clear(c.queue[len(q):]) // withdrawn prompts pin their documents
 	c.queue = q
+	granted := false
+	if dp := c.docs[ds]; dp != nil {
+		granted = dp.granted[featCamera] || dp.granted[featMicrophone]
+	}
 	delete(c.docs, ds)
+	c.dropPermSubs(ds)
+	if granted {
+		c.permNotify(p) // the grant went away with its document
+	}
+	if ds.parent == nil {
+		c.clearBlocked(p) // a new top-level document
+	}
 	if w := c.watch; w != nil {
 		w.dropDoc(ds)
+		if len(w.subs) == 0 {
+			// the platform's watcher holds the page: without this a page
+			// that used navigator.mediaDevices was never freed (a closing
+			// page cannot post the subscription's own cancel)
+			w.cancel()
+			c.watch = nil
+		}
 	}
 	c.pump(p)
 }
@@ -1060,7 +1175,12 @@ func (p *Page) captureClose() {
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
+	untrackPermPage(p)
 	p.StopCapture()
+	if w := c.watch; w != nil { // (the loop has exited)
+		w.cancel()
+		c.watch = nil
+	}
 }
 
 // captureBFBlockers reports why ds cannot enter the back/forward cache
@@ -1276,7 +1396,13 @@ func (c *pageCapture) openDisplay(r *capReq, d PermissionDecision, pp *permPromp
 	vc := r.dreq.VideoConstraints
 	if tgt.tab {
 		src := newTabCaptureSource(p, vc)
-		c.opened(r, top, []mstream.Source{src}, nil, false, false, true, "browser")
+		srcs := []mstream.Source{src}
+		if r.displayAud && d.ShareAudio {
+			// "Share tab audio": what the page plays (tabaudio.go),
+			// audio first as getTracks() orders it
+			srcs = []mstream.Source{newTabAudioSource(p, src.label), src}
+		}
+		c.opened(r, top, srcs, nil, false, false, true, "browser")
 		return
 	}
 	go func() {
@@ -1287,9 +1413,11 @@ func (c *pageCapture) openDisplay(r *capReq, d PermissionDecision, pp *permPromp
 					res = &webapi.CaptureResult{ErrName: "NotReadableError", ErrMessage: "Could not start video source"}
 				}
 			}()
-			if err := platform.RequestOSCapturePermission(platform.VideoInput); err != nil && errors.Is(err, platform.ErrCaptureDenied) {
-				return osDenied("screen")
-			}
+			// No camera permission here: screen recording has its own OS
+			// permission, which the backend checks when the capture opens
+			// (macOS: CGRequestScreenCaptureAccess; ErrCaptureDenied maps to
+			// NotAllowedError in openErr). Asking for VideoInput showed a
+			// camera prompt for a screen share (dogfood F-5).
 			sc, err := platform.ScreenCapture(nil)
 			if err != nil {
 				return openErr(err, "video")
@@ -1323,7 +1451,15 @@ func (c *pageCapture) openDisplay(r *capReq, d PermissionDecision, pp *permPromp
 	}()
 }
 
+// sanitizeLabelID returns the label id of a platform source id: the part
+// after its last colon ("win:window:197184" -> "197184"), letters and
+// digits only, at most 32 bytes. Like Chromium the label is the
+// DesktopMediaID string ("window:197184:0"), never the window title, which
+// would tell the page what other applications show.
 func sanitizeLabelID(s string) string {
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		s = s[i+1:]
+	}
 	var b strings.Builder
 	for i := 0; i < len(s) && b.Len() < 32; i++ {
 		if c := s[i]; c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {

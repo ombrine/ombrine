@@ -1,0 +1,10 @@
+{
+  "title": "Intl.NumberFormat scientific notation picks the plural form from the whole value",
+  "source": "dogfood reduction (imdb.com formatjs feature detection)",
+  "probes": [
+    {
+      "js": "document.getElementById(\"out\").textContent"
+    }
+  ],
+  "allow_errors": true
+}

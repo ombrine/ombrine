@@ -537,8 +537,10 @@ queued events.
 
 ## Navigator identity and cross-origin isolation
 
-- `navigator.userAgent` defaults to `netload.DefaultUserAgent`, Chromium's
-  frozen UA format plus a `browser-go/0.1` token (netload/clienthints.go,
+- `navigator.userAgent` defaults to `netload.DefaultUserAgent`, desktop
+  Chrome's frozen UA followed by an `Ombrine/<major.minor>` product token;
+  `navigator.userAgentData.brands` lists Chromium, the GREASE brand and
+  Ombrine (netload/clienthints.go,
   which also sends the matching `Sec-CH-UA*` and `Sec-Fetch-*` headers;
   fetch/XHR pass the real request mode as `Sec-Fetch-Mode`). With a
   Chromium-format UA, `navigator.vendor` is `"Google Inc."` and the

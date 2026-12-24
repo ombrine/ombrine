@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>link stylesheet: sheet and load/error for garbage, 404, wrong MIME and network errors</title>
+<script>var ev = {}, done = false;
+function on(id, t) { ev[id] = (ev[id] ? ev[id] + "," : "") + t; }
+function info(id) {
+  var s = document.getElementById(id).sheet, r;
+  if (!s) return "null";
+  try { r = s.cssRules.length; } catch (e) { r = e.name; }
+  return "sheet:" + r;
+}
+</script>
+<link id=garbage rel=stylesheet href="link-load-failures-garbage.css" onload="on(this.id,'load')" onerror="on(this.id,'error')">
+<link id=missing rel=stylesheet href="link-load-failures-missing.css" onload="on(this.id,'load')" onerror="on(this.id,'error')">
+<link id=badmime rel=stylesheet href="link-load-failures-badmime.txt">
+<link id=neterr rel=stylesheet href="http://127.0.0.1:1/x.css" onload="on(this.id,'load')" onerror="on(this.id,'error')">
+</head>
+<body>
+<div id=b>x</div>
+<script>setTimeout(function () { done = true; }, 800);</script>
+</body></html>

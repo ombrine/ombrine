@@ -29,7 +29,7 @@ func TestDiff(t *testing.T) {
 		"offer.sdp":          []any{"v=0", "o=- <sess> 2 IN IP4 127.0.0.1"},
 		"only.a":             true,
 	}}
-	b := &probeFile{ProbeVersion: 1, Browser: "browser-go", Answers: map[string]any{
+	b := &probeFile{ProbeVersion: 1, Browser: "Ombrine", Answers: map[string]any{
 		"iface.RTCRtpSender": map[string]any{"proto": []any{"getParameters", "setParameters", "extraThing"}, "length": 0.0, "parent": "Object"},
 		"errors":             map[string]any{"candidateEmptyInit": "TypeError: x", "dcSendConnecting": "OperationError: y"},
 		"offer.sdp":          []any{"v=0", "o=- <sess> 1 IN IP4 127.0.0.1"},

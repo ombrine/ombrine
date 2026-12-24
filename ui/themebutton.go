@@ -5,6 +5,7 @@ import (
 
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 	"browser/profile"
 )
@@ -45,8 +46,8 @@ func (b *Browser) setForcedDark(on bool) {
 	if b.cfg.ForcedDark != on {
 		b.toggleDark() // browser.go: this window's tabs
 	}
-	if b.prof != nil {
-		b.prof.Prefs().Update(func(p *profile.Prefs) { p.ForcedDark = on }) // settings.go applies it to other windows
+	if ps := b.mainPrefs(); ps != nil { // the regular profile's, from a private window too (private windows follow it)
+		ps.Update(func(p *profile.Prefs) { p.ForcedDark = on }) // settings.go applies it to other windows
 	}
 	b.pop.dirty, b.dirtyCh = true, true
 }
@@ -54,20 +55,20 @@ func (b *Browser) setForcedDark(on bool) {
 // themeItems are the rows of the theme menu.
 func (b *Browser) themeItems() []popItem {
 	pref := b.theme.pref
-	sys := "light"
+	sysLabel := i18n.T("themebutton.system_light", "Use system setting (light)")
 	if b.theme.sys == platform.ColorSchemeDark {
-		sys = "dark"
+		sysLabel = i18n.T("themebutton.system_dark", "Use system setting (dark)")
 	}
 	return []popItem{
-		{kind: itemHeader, label: "Appearance"},
-		{kind: itemRadio, id: "theme-system", label: "Use system setting (" + sys + ")", on: pref == profile.ThemeSystem,
-			act: func() { b.setThemePref(profile.ThemeSystem) }},
-		{kind: itemRadio, id: "theme-light", label: "Light", on: pref == profile.ThemeLight,
-			act: func() { b.setThemePref(profile.ThemeLight) }},
-		{kind: itemRadio, id: "theme-dark", label: "Dark", on: pref == profile.ThemeDark,
-			act: func() { b.setThemePref(profile.ThemeDark) }},
+		{kind: itemHeader, label: i18n.T("themebutton.appearance", "Appearance")},
+		{kind: itemRadio, id: "theme-system", label: sysLabel, on: pref == profile.ThemeSystem,
+			act: func() { b.setThemePref(profile.ThemeSystem); b.closePopup() }},
+		{kind: itemRadio, id: "theme-light", label: i18n.T("themebutton.light", "Light"), on: pref == profile.ThemeLight,
+			act: func() { b.setThemePref(profile.ThemeLight); b.closePopup() }},
+		{kind: itemRadio, id: "theme-dark", label: i18n.T("themebutton.dark", "Dark"), on: pref == profile.ThemeDark,
+			act: func() { b.setThemePref(profile.ThemeDark); b.closePopup() }},
 		{kind: itemSep},
-		{kind: itemToggle, id: "forced-dark", label: "Force dark on pages", on: b.cfg.ForcedDark, hint: accelLabel(true, "D"),
+		{kind: itemToggle, id: "forced-dark", label: i18n.T("themebutton.force_dark", "Force dark on pages"), on: b.cfg.ForcedDark, hint: accelLabel(true, "D"),
 			act: func() { b.setForcedDark(!b.cfg.ForcedDark) }},
 	}
 }
@@ -76,25 +77,39 @@ func (b *Browser) themeItems() []popItem {
 func (b *Browser) themeName() string {
 	switch b.theme.pref {
 	case profile.ThemeLight:
-		return "Theme: light"
+		return i18n.T("themebutton.name_light", "Theme: light")
 	case profile.ThemeDark:
-		return "Theme: dark"
+		return i18n.T("themebutton.name_dark", "Theme: dark")
 	}
-	return "Theme: system"
+	return i18n.T("themebutton.name_system", "Theme: system")
+}
+
+// themeValue is the chosen theme as a menu state ("System", "Light",
+// "Dark"; the ☰ menu row of a collapsed theme button).
+func (b *Browser) themeValue() string {
+	switch b.theme.pref {
+	case profile.ThemeLight:
+		return i18n.T("themebutton.light", "Light")
+	case profile.ThemeDark:
+		return i18n.T("themebutton.dark", "Dark")
+	}
+	return i18n.T("themebutton.system", "System")
 }
 
 // themeTooltip is the theme button's tooltip.
 func (b *Browser) themeTooltip() string {
-	s := b.themeName() + ". Click to choose light, dark or system"
 	if b.cfg.ForcedDark {
-		s += " (pages forced dark)"
+		return i18n.T("themebutton.tip_forced", "{name}. Click to choose light, dark or system (Force dark on pages is on)", "name", b.themeName())
 	}
-	return s
+	return i18n.T("themebutton.tip", "{name}. Click to choose light, dark or system", "name", b.themeName())
 }
 
 // paintThemeButton draws the theme button.
 func (b *Browser) paintThemeButton(p *painter) {
 	r := b.jsButtonRect("theme")
+	if r.Empty() {
+		return // hidden or collapsed into the menu (toolbar_layout.go)
+	}
 	if b.hoverBtn == "theme" || b.pop.kind == popupTheme {
 		p.round(r.Inset(1, 1, 1, 1), 14, colHover)
 	}

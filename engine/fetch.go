@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"browser/netload"
 )
@@ -57,6 +58,12 @@ type future struct {
 	// fetch completes (scripts.go compileWhenFetched); set before the
 	// future is shared
 	early *earlyCompile
+	// refPol: the referrer policy a preload was fetched with (set before
+	// the future is shared; referrer.go preloadRefOK)
+	refPol string
+	// sriInteg: the integrity metadata a preload was fetched for (set
+	// before the future is shared; sri.go preloadSRIOK)
+	sriInteg string
 }
 
 func newFuture(u string) *future {
@@ -75,6 +82,21 @@ func (f *future) ready() bool {
 	default:
 		return false
 	}
+}
+
+// withoutBody returns a completed future like f whose response has no
+// body, for holders that keep a future for its outcome and provenance
+// after the bytes were consumed. The response is a shallow copy: f and
+// its response may be shared (the fetch observer, a preload's other
+// holders) and are not modified. A future that is not complete, failed
+// or has no body is returned as is.
+func (f *future) withoutBody() *future {
+	if f == nil || !f.ready() || f.resp == nil || len(f.resp.Body) == 0 {
+		return f
+	}
+	r := *f.resp
+	r.Body = nil
+	return &future{done: f.done, resp: &r, err: f.err, url: f.url, nt: f.nt, refPol: f.refPol, sriInteg: f.sriInteg}
 }
 
 // wait blocks until the fetch completes, ctx is cancelled or d elapses.
@@ -297,15 +319,24 @@ func (f *fetcher) connTrace(ctx context.Context, j *fetchJob) context.Context {
 		return ctx
 	}
 	var first atomic.Bool // later hops may be redirects to other origins
+	// The trace is a value of the request's context, and the HTTP
+	// transport keeps that context with the connection it dials for the
+	// request (the dial is detached from the request's cancellation, not
+	// from its values), for as long as the connection is pooled. So the
+	// closure holds the host and the fetcher weakly, never the job: the
+	// job's request carries the document's hooks, and kept destroyed
+	// documents and closed pages alive behind idle connections.
+	host, wf := j.host, weak.Make(f)
 	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) {
-		if first.Swap(true) {
+		f := wf.Value()
+		if f == nil || first.Swap(true) {
 			return
 		}
 		p := protoH1
 		if tc, ok := ci.Conn.(interface{ ConnectionState() tls.ConnectionState }); ok && tc.ConnectionState().NegotiatedProtocol == "h2" {
 			p = protoMux
 		}
-		f.noteProto(j.host, p)
+		f.noteProto(host, p)
 	}})
 }
 
@@ -377,10 +408,46 @@ func (f *fetcher) run(j *fetchJob) {
 				}
 			}()
 			ctx := f.connTrace(j.fut.nt.Context(j.ctx), j)
-			if j.do != nil {
+			handled := false
+			if arc := archiveOf(j.ctx); arc != nil { // an opened archive: its parts only (mhtmlview.go)
+				resp, handled, err = arc.respond(j.req.URL)
+			}
+			if !handled {
+				// Content Security Policy of the requesting document
+				// (csp.go): before the request, each redirect before it
+				// is followed (netload CheckRedirect), the final URL list
+				// again
+				if err = cspGate(j.ctx, &j.req); err != nil {
+					handled = true
+				} else if j.do == nil {
+					coiGateRequest(j.ctx, &j.req) // COEP credentialless (coi.go)
+				}
+			}
+			if !handled {
+				// a controlled document's request goes to its
+				// service worker first (serviceworker.go)
+				resp, handled, err = swSubresource(ctx, j, f.loader)
+				if handled && err == nil && resp != nil {
+					if e := cspGateResponse(j.ctx, &j.req, resp); e != nil {
+						resp, err = nil, e
+					}
+				}
+			}
+			switch {
+			case handled:
+			case j.do != nil:
 				resp, err = j.do(ctx)
-			} else {
+			default:
 				resp, err = f.loader.Fetch(ctx, j.req)
+			}
+			if err == nil && resp != nil && !handled {
+				if e := cspGateResponse(j.ctx, &j.req, resp); e != nil {
+					resp, err = nil, e
+				} else if j.do == nil {
+					if e := coiGateResponse(j.ctx, &j.req, resp); e != nil { // CORP/COEP (coi.go)
+						resp, err = nil, e
+					}
+				}
 			}
 		}()
 	}

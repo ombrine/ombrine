@@ -39,6 +39,9 @@ func (o *jsOverride) fn(top *url.URL) (bool, bool) {
 	return v, ok
 }
 
+// guiProfile is a profile whose unset JavaScript default blocks scripts:
+// the GUI's default until 2026-12-23, kept for the tests of the blocked
+// tier (the GUI now allows scripts unless the user chose otherwise).
 func guiProfile() *profile.Profile {
 	prof := profile.OpenInMemory()
 	prof.Prefs().SetJavaScriptDefault(false)
@@ -168,7 +171,7 @@ func TestJSSettingsSection(t *testing.T) {
 	tp := newTestPage(t, false, withProfile(prof))
 	tp.load("about:settings")
 	txt := docText(tp)
-	for _, want := range []string{"Blocked by default (allow per site)", "Allowed by default", "Remembered JavaScript choices", "pinned.example"} {
+	for _, want := range []string{"Blocked on all sites (allow per site)", "Allowed on all sites (default)", "First-party only on all sites", "Remembered JavaScript choices", "pinned.example"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("settings lack %q", want)
 		}
@@ -195,9 +198,37 @@ func TestJSSettingsSection(t *testing.T) {
 	if !strings.Contains(toastText(tp), "Forgot the JavaScript choice for pinned.example") {
 		t.Errorf("toast %q", toastText(tp))
 	}
-	// choosing "Allowed by default" is a deliberate choice
+	// choosing "Allowed on all sites" is a deliberate choice
 	ipAct(tp, allOf(section("privacy"), formWith("gpc", "")), map[string]string{"js": "allow"}, "")
 	if p := ps.Get(); !p.JavaScript || !p.JavaScriptSet {
 		t.Errorf("allow by default not stored as a choice: %+v", p)
 	}
+}
+
+// A profile without a JavaScript choice (the GUI's since 2026-12-23)
+// runs scripts, and about:settings selects "Allowed on all sites
+// (default)".
+func TestJSAllowedByDefault(t *testing.T) {
+	prof := profile.OpenInMemory()
+	if p := prof.Prefs().Get(); !p.JavaScript || p.JavaScriptSet || p.JSTier() != profile.JSAllowed {
+		t.Fatalf("new profile: %+v", p)
+	}
+	tp := newTestPage(t, false, withProfile(prof))
+	tp.load("about:settings")
+	var checked string
+	tp.do(func(d *Doc) {
+		d.Document().Walk(func(n *dom.Node) bool {
+			if checked == "" && n.IsHTMLElement("option") && n.Parent != nil && n.Parent.GetAttr("name") == "js" && n.HasAttribute("selected") {
+				checked = n.GetAttr("value") + ":" + n.TextContent()
+			}
+			return true
+		})
+	})
+	if checked != "allow:Allowed on all sites (default)" {
+		t.Errorf("selected %q", checked)
+	}
+	s := newBFServer(t, map[string]string{"/p": `<title>static</title><script>document.title = "RAN"</script>`})
+	web := newWebPage(t, withProfile(prof))
+	web.load(s.URL + "/p")
+	web.waitFor("script ran", func(d *Doc) bool { return d.Document().Title() == "RAN" })
 }

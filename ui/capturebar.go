@@ -1,10 +1,14 @@
 package ui
 
 import (
+	"math"
+
 	"browser/engine"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
+	"browser/profile"
 )
 
 // Capture indicators (PERM-UI, design b' "Permission model" 6). They are
@@ -100,9 +104,17 @@ func (b *Browser) paintTabCaptureBadge(p *painter, t *tab, ix, iy float64) {
 	p.c.Fill(&dot, gfx.NonZero, col)
 }
 
-// captureIconShown reports whether the current tab captures.
+// captureIconShown reports whether the current tab captures, or had a
+// capture request refused by a block (the "blocked" icon, from which the
+// block can be lifted, as Chromium's crossed-camera icon).
 func (b *Browser) captureIconShown() bool {
-	return b.chromeShown() && b.tabCapture(b.cur()).Any()
+	st := b.tabCapture(b.cur())
+	return b.chromeShown() && (st.Any() || capBlocked(st))
+}
+
+// capBlocked reports a blocked request with no capture running.
+func capBlocked(st engine.CaptureState) bool {
+	return !st.Any() && (st.CameraBlocked || st.MicrophoneBlocked)
 }
 
 // captureIconRect is the capture icon inside the right end of the
@@ -123,6 +135,20 @@ func (b *Browser) paintCaptureIcon(p *painter) {
 	}
 	st := b.tabCapture(b.cur())
 	r := b.captureIconRect()
+	if capBlocked(st) {
+		// neutral, crossed out
+		if b.hoverBtn == "capture" || b.perm.capMenu != nil {
+			p.round(r, r.H()/2, colHover)
+		}
+		cx, cy := r.Min.X+r.W()/2, r.Min.Y+r.H()/2
+		if st.CameraBlocked {
+			paintCameraGlyph(p, cx, cy, colTextDim)
+		} else {
+			paintMicGlyph(p, cx, cy, colTextDim)
+		}
+		p.line(cx-8, cy+7, cx+8, cy-7, 2, colError)
+		return
+	}
 	p.round(r, r.H()/2, colError)
 	if b.hoverBtn == "capture" || b.perm.capMenu != nil {
 		p.round(r, r.H()/2, colHover)
@@ -141,13 +167,24 @@ func (b *Browser) paintCaptureIcon(p *painter) {
 // capMenuLines are the lines of the capture menu.
 func capMenuLines(st engine.CaptureState) []string {
 	var l []string
+	if capBlocked(st) {
+		switch {
+		case st.CameraBlocked && st.MicrophoneBlocked:
+			l = append(l, i18n.T("capturebar.cam_mic_blocked", "Camera and microphone blocked on this site"))
+		case st.CameraBlocked:
+			l = append(l, i18n.T("capturebar.cam_blocked", "Camera blocked on this site"))
+		default:
+			l = append(l, i18n.T("capturebar.mic_blocked", "Microphone blocked on this site"))
+		}
+		return append(l, i18n.T("capturebar.allow_reload", "Allow, then reload the page to use it"))
+	}
 	switch {
 	case st.Camera && st.Microphone:
-		l = append(l, "Using your camera and microphone")
+		l = append(l, i18n.T("capturebar.using_cam_mic", "Using your camera and microphone"))
 	case st.Camera:
-		l = append(l, "Using your camera")
+		l = append(l, i18n.T("capturebar.using_cam", "Using your camera"))
 	case st.Microphone:
-		l = append(l, "Using your microphone")
+		l = append(l, i18n.T("capturebar.using_mic", "Using your microphone"))
 	}
 	if st.Screen {
 		l = append(l, sharingWhat(st.Surface))
@@ -158,11 +195,11 @@ func capMenuLines(st engine.CaptureState) []string {
 func sharingWhat(surface string) string {
 	switch surface {
 	case "browser":
-		return "Sharing this tab"
+		return i18n.T("capturebar.sharing_this_tab", "Sharing this tab")
 	case "window":
-		return "Sharing a window"
+		return i18n.T("capturebar.sharing_window", "Sharing a window")
 	}
-	return "Sharing your screen"
+	return i18n.T("capturebar.sharing_screen", "Sharing your screen")
 }
 
 func (b *Browser) capMenuLayout(m *capMenu) {
@@ -209,9 +246,13 @@ func minF(a, b float64) float64 {
 }
 
 func (b *Browser) shareBarButtons(r geom.Rect, other bool) (stop, show geom.Rect) {
-	stop = geom.RectXYWH(r.Max.X-10-112, r.Min.Y+6, 112, 30)
+	// the buttons grow with their (translated) labels
+	p := b.painter(nil)
+	sw := math.Max(112, math.Ceil(p.measure(i18n.T("capturebar.stop_sharing", "Stop sharing"))+24))
+	stop = geom.RectXYWH(r.Max.X-10-sw, r.Min.Y+6, sw, 30)
 	if other {
-		show = geom.RectXYWH(stop.Min.X-8-70, r.Min.Y+6, 70, 30)
+		hw := math.Max(70, math.Ceil(p.measure(i18n.T("capturebar.show", "Show"))+24))
+		show = geom.RectXYWH(stop.Min.X-8-hw, r.Min.Y+6, hw, 30)
 	}
 	return
 }
@@ -220,7 +261,7 @@ func (b *Browser) shareBarButtons(r geom.Rect, other bool) (stop, show geom.Rect
 func (b *Browser) captureRects() []geom.Rect {
 	var rs []geom.Rect
 	if m := b.perm.capMenu; m != nil {
-		if m.tab != b.cur() || !b.tabCapture(m.tab).Any() || !b.chromeShown() {
+		if st := b.tabCapture(m.tab); m.tab != b.cur() || !(st.Any() || capBlocked(st)) || !b.chromeShown() {
 			b.perm.capMenu = nil
 		} else {
 			b.capMenuLayout(m)
@@ -249,7 +290,11 @@ func (b *Browser) captureMouse(e platform.MouseEvent) bool {
 		}
 		if down {
 			if h == "stop" {
-				stopCapture(m.tab, false)
+				if st := b.tabCapture(m.tab); capBlocked(st) {
+					b.allowBlockedCapture(m.tab, st)
+				} else {
+					stopCapture(m.tab, false)
+				}
 				b.perm.capMenu = nil
 				b.fxDirty()
 				return true
@@ -312,17 +357,21 @@ func (b *Browser) paintCaptureOverlays(p *painter) {
 		r := m.rect
 		paintPanel(p, r)
 		st := b.tabCapture(m.tab)
-		p.text(permOriginLine(p, st.Origin, r.W()-32, ""), r.Min.X+16, r.Min.Y+30, r.W()-32, colText)
+		origin, label, btn := st.Origin, i18n.T("capturebar.stop", "Stop"), colError
+		if capBlocked(st) {
+			origin, label, btn = st.BlockedOrigin, i18n.T("common.allow", "Allow"), colFocus
+		}
+		p.text(permOriginLine(p, origin, r.W()-32, ""), r.Min.X+16, r.Min.Y+30, r.W()-32, colText)
 		for i, l := range capMenuLines(st) {
 			p.text(l, r.Min.X+16, r.Min.Y+52+20*float64(i), r.W()-32, colTextDim)
 		}
 		sr := m.stopRect()
-		p.round(sr, 15, colError)
+		p.round(sr, 15, btn)
 		if m.hover == "stop" {
 			p.round(sr, 15, colHover)
 		}
-		sw := p.measure("Stop")
-		p.text("Stop", sr.Min.X+(sr.W()-sw)/2, p.baseline(sr.Min.Y, sr.H()), 0, colOnAccent)
+		sw := p.measure(label)
+		p.text(label, sr.Min.X+(sr.W()-sw)/2, p.baseline(sr.Min.Y, sr.H()), 0, colOnAccent)
 	}
 	if r, ok := b.shareBarRect(); ok {
 		t := b.sharingTab()
@@ -332,22 +381,42 @@ func (b *Browser) paintCaptureOverlays(p *painter) {
 		stop, show := b.shareBarButtons(r, other)
 		what := sharingWhat(st.Surface)
 		if st.Surface == "browser" && other {
-			what = "Sharing a tab"
+			what = i18n.T("capturebar.sharing_a_tab", "Sharing a tab")
 		}
 		maxW := (stop.Min.X - 12) - (r.Min.X + 36)
 		if other {
 			maxW = (show.Min.X - 12) - (r.Min.X + 36)
 		}
 		paintScreenGlyph(p, r.Min.X+20, r.Min.Y+r.H()/2, colToastText)
-		line := what + " with " + permOriginLine(p, st.Origin, maxW-p.measure(what+" with "), "")
+		// the origin is shortened to the room the rest of the line leaves
+		rest := p.measure(i18n.T("capturebar.sharing_with", "{what} with {origin}", "what", what, "origin", ""))
+		line := i18n.T("capturebar.sharing_with", "{what} with {origin}", "what", what,
+			"origin", permOriginLine(p, st.Origin, maxW-rest, ""))
 		p.text(line, r.Min.X+36, p.baseline(r.Min.Y, r.H()), maxW, colToastText)
 		p.round(stop, 15, colError)
-		sw := p.measure("Stop sharing")
-		p.text("Stop sharing", stop.Min.X+(stop.W()-sw)/2, p.baseline(stop.Min.Y, stop.H()), 0, colOnAccent)
+		stopL := i18n.T("capturebar.stop_sharing", "Stop sharing")
+		sw := p.measure(stopL)
+		p.text(stopL, stop.Min.X+(stop.W()-sw)/2, p.baseline(stop.Min.Y, stop.H()), 0, colOnAccent)
 		if other {
 			p.round(show, 15, colField)
-			hw := p.measure("Show")
-			p.text("Show", show.Min.X+(show.W()-hw)/2, p.baseline(show.Min.Y, show.H()), 0, colFocus)
+			showL := i18n.T("capturebar.show", "Show")
+			hw := p.measure(showL)
+			p.text(showL, show.Min.X+(show.W()-hw)/2, p.baseline(show.Min.Y, show.H()), 0, colFocus)
 		}
+	}
+}
+
+// allowBlockedCapture lifts the blocks shown by the blocked icon (the
+// engine then clears the page's blocked state; the page asks again).
+func (b *Browser) allowBlockedCapture(t *tab, st engine.CaptureState) {
+	if st.BlockedOrigin == "" {
+		return
+	}
+	ps := b.permPrefs(t)
+	if st.CameraBlocked {
+		_ = engine.SetMediaPermission(ps, st.BlockedOrigin, engine.PermissionCamera, profile.ToggleAllow)
+	}
+	if st.MicrophoneBlocked {
+		_ = engine.SetMediaPermission(ps, st.BlockedOrigin, engine.PermissionMicrophone, profile.ToggleAllow)
 	}
 }

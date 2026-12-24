@@ -2,10 +2,8 @@ package engine
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"weak"
 
 	"browser/dom"
 	"browser/internal/origin"
@@ -38,12 +37,22 @@ type navRequest struct {
 	userTyped  bool
 	reload     bool
 	viewSource bool
+	reader     *readerReq // the reader view of the URL (reader.go)
 	// pageInit marks a page-initiated navigation without a source
 	// document (history.back(), location.reload() of the top level).
 	pageInit bool
 	// openerTab is the first navigation of a tab opened by a page
 	// (Page.NavigateFrom): page-initiated, but shown while pending.
 	openerTab bool
+	// unloadAsked: beforeunload already ran for this navigation (a
+	// history traversal asks before choosing the back/forward cache)
+	unloadAsked bool
+	// formSubmit: a form submission (CSP form-action also applies to
+	// its redirects, cspFormRedirectsAllowed)
+	formSubmit bool
+	// refPolicy: the initiating element's referrer policy ("" = the
+	// source document's; referrer.go referrerPolicy)
+	refPolicy string
 }
 
 type pendingNav struct {
@@ -55,6 +64,9 @@ type pendingNav struct {
 	// stream is the rest of a streamed HTML response (streamparse.go),
 	// set when the navigation completes; commit hands it to the document
 	stream *netload.Stream
+	// swReg is the service worker registry the request may go through
+	// (serviceworker.go)
+	swReg swRegPtr
 }
 
 // histEntry is one session history entry.
@@ -77,6 +89,7 @@ type histEntry struct {
 	// access), never upgraded to a browser-initiated request.
 	initiator *url.URL
 	initial   bool // the initial about:blank
+	reader    bool // the entry shows the reader view (reader.go)
 	size      int  // approximate retained bytes (pushHist, setHist)
 	// bfReasons is why the entry's document was not kept in (or was
 	// evicted from) the back/forward cache: notRestoredReasons (bfcache.go)
@@ -224,6 +237,7 @@ func (p *Page) setURL(s string) {
 	p.urlStr = s
 	p.notifyURL(false)
 	p.agentURLChanged(s) // agentapi.go
+	p.relURL()           // popup.go
 }
 
 // notifyHistory reports the Back/Forward state (Config.OnHistory) when it
@@ -256,15 +270,19 @@ func (p *Page) install(ds *docState) {
 	p.comp.invalidate()
 	p.cur = ds
 	p.running.Store(ds)
+	p.unloadHint.Store(ds.stickyActivation) // beforeunload.go
 	p.urlStr = ds.url.String()
 	p.notifyURL(true) // a new document: always correct the address bar
 	p.setStatus("")
 	p.agentCommitted(ds) // agentapi.go
+	p.relInstalled(ds)   // popup.go
+	p.readerNotify()     // reader.go
 	p.invalidate()
 }
 
 // navigate starts a navigation (loop goroutine).
 func (p *Page) navigate(req navRequest) {
+	navStart := time.Now() // the new document's time origin (perftiming.go)
 	raw := req.url
 	if req.userTyped {
 		if f := FixupURL(raw); f != "" {
@@ -300,6 +318,14 @@ func (p *Page) navigate(req navRequest) {
 		p.cbProceed(req, u) // "Proceed" on the content-blocking block page
 		return
 	}
+	if aboutName(u) == "httpsonlyproceed" {
+		p.httpsOnlyProceed(req, u) // "Continue to HTTP site" (httpsonly.go)
+		return
+	}
+	if aboutName(u) == "securednsaction" {
+		p.secureDNSAction(req, u) // the secure DNS error page's links (securedns_errpage.go)
+		return
+	}
 	if err := navigationAllowed(req.initiator, u, true); err != nil {
 		p.console("error", err.Error()+": "+redactURL(u))
 		return
@@ -313,7 +339,14 @@ func (p *Page) navigate(req navRequest) {
 				p.console("error", "Unsafe attempt to run a javascript: URL in a document of another origin was blocked")
 				return
 			}
+			if !cspJSURLAllowed(req.source, u.String()) { // csp.go
+				return
+			}
 			src, _ := url.PathUnescape(strings.TrimPrefix(u.String(), "javascript:"))
+			src, ok := p.cur.ttJavaScriptURL(src, req.source != nil) // trustedtypes.go
+			if !ok {
+				return
+			}
 			p.cur.runScript(nil, src, "javascript:", false)
 		}
 		return
@@ -334,9 +367,11 @@ func (p *Page) navigate(req navRequest) {
 	if p.sameURLReplaces(&req, u) {
 		req.replace = true
 	}
+	u = p.archiveLocalURL(u) // a link to the archived page itself (mhtmlview.go)
 	// same-document fragment navigation
 	if !req.reload && !req.viewSource && !req.traversal && (req.method == "" || req.method == "GET") &&
-		p.cur != nil && strings.Contains(raw, "#") && sameDocURL(p.cur.url, u) && !p.cur.viewSource {
+		p.cur != nil && strings.Contains(raw, "#") && sameDocURL(p.cur.url, u) && !p.cur.viewSource &&
+		(p.cur.rd.req == nil || !req.browserInitiated()) { // leaving the reader view (reader.go) is a new document
 		p.fragmentNavigate(u, req.replace, emptyFragment(raw))
 		return
 	}
@@ -344,15 +379,25 @@ func (p *Page) navigate(req navRequest) {
 	if p.pageNavBlocked(req, u) {
 		return
 	}
-	if p.cur != nil && !req.reload && !req.traversal {
-		p.cur.fireBeforeUnload()
+	if !p.agentAllowNav(&req, u) { // agentapi_guard.go: consent for an AI assistant action
+		return
+	}
+	if p.cur != nil && !req.unloadAsked {
+		// beforeunload, and the "Leave site?" prompt (beforeunload.go)
+		if !p.confirmUnload(req.reload) {
+			return
+		}
 		if p.pageNavBlocked(req, u) { // the user navigated meanwhile
 			return
 		}
 	}
 	p.cancelNav()
+	if req.browserInitiated() {
+		p.httpAuth.userNavigated() // its sign-in prompt may show again (httpauth.go)
+	}
 	ctx, cancel := context.WithCancel(agentContext(p)) // agentapi.go: PageFromContext
-	nav := &pendingNav{req: req, u: u, ctx: ctx, cancel: cancel, perf: newNavPerf()}
+	nav := &pendingNav{req: req, u: u, ctx: ctx, cancel: cancel, perf: newNavPerfAt(navStart)}
+	nav.swReg = p.swRegistry() // serviceworker.go
 	p.mu.Lock()
 	p.nav = nav
 	p.mu.Unlock()
@@ -380,8 +425,10 @@ func (p *Page) navigate(req navRequest) {
 		p.commit(nav, resp, nil)
 		return
 	}
+	u = cspUpgradeNavigation(req, u) // upgrade-insecure-requests (csp.go)
 	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestDocument, Initiator: req.initiator,
 		InitiatorAddressSpace: req.source.initiatorSpace()}
+	req.refApply(&nreq) // referrer policy and source (referrer.go)
 	if u.Scheme == "file" && req.initiator != nil && isInternalPage(req.initiator) && (req.source == nil || req.source.parent == nil) {
 		// a top-level file: navigation the policy allowed from an internal
 		// page (history, bookmarks, a download's folder) is the browser's
@@ -391,6 +438,8 @@ func (p *Page) navigate(req navRequest) {
 	if req.reload {
 		nreq.Cache = netload.CacheNoCache
 	}
+	nreq.UpgradeHTTP = p.httpsOnlyHook()           // HTTPS-Only mode (httpsonly.go)
+	nreq.CheckRedirect = cspFormActionHook(req, u) // csp.go
 	if req.contentType != "" {
 		nreq.Header = http.Header{"Content-Type": {req.contentType}}
 	}
@@ -405,7 +454,7 @@ func (p *Page) navigate(req navRequest) {
 				p.post("networking", func() { p.navDone(nav, nil, fmt.Errorf("internal error: %v", r)) })
 			}
 		}()
-		resp, st, err := nav.perf.fetchStream(loader, ctx, nreq)
+		resp, st, err := p.swNavFetch(nav, loader, ctx, nreq) // through a service worker (serviceworker.go)
 		if err == nil && downloads && mustDownload(resp) {
 			// a download: the response continues there (downloads.go)
 			if !p.post("networking", func() { p.navDownload(nav, resp, st) }) && st != nil {
@@ -413,7 +462,7 @@ func (p *Page) navigate(req navRequest) {
 			}
 			return
 		}
-		if st != nil && (resp.ContentType != "text/html" || req.viewSource) {
+		if st != nil && (resp.ContentType != "text/html" || req.viewSource || req.reader != nil) {
 			// only HTML documents are parsed as they arrive
 			rest, rerr := st.ReadAll()
 			resp.Body = append(resp.Body, rest...)
@@ -453,6 +502,18 @@ func (p *Page) navDone(nav *pendingNav, resp *netload.Response, err error) {
 		return
 	}
 	if errors.Is(err, context.Canceled) {
+		p.notifyURL(false)
+		p.setLoading(false)
+		return
+	}
+	if errors.Is(err, errCSPBlocked) || err == nil && !cspFormRedirectsAllowed(nav.req, resp) {
+		// CSP form-action refused a redirect of the submission (before
+		// following it: cspFormActionHook): the navigation is cancelled
+		// (csp.go)
+		if nav.stream != nil {
+			nav.stream.Close()
+		}
+		nav.cancel()
 		p.notifyURL(false)
 		p.setLoading(false)
 		return
@@ -507,6 +568,13 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	if resp != nil && resp.URL != nil {
 		finalURL = resp.URL
 	}
+	if finalURL != nil && finalURL.User != nil {
+		// credentials in the URL are used, never shown: error and block
+		// pages (no response) commit the requested URL without them too
+		c := *finalURL
+		c.User = nil
+		finalURL = &c
+	}
 	if old := p.cur; old != nil {
 		p.saveScroll()
 		p.whileLeaving(func() { // req.histIdx stays valid (bfcache.go)
@@ -518,12 +586,30 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	// about:blank inherits the initiator's origin; error pages are opaque
 	p.perfNext = nav.perf.timing(req, resp, finalURL) // read by newDocIn (perftiming.go)
 	p.bfNotRestored(req)
-	ds := p.newDocIn(finalURL, nil, nil, sandboxFlags{}, req.source, err != nil)
+	sb := sandboxFlags{}
+	if err == nil && isMHTMLFile(resp) { // a saved page archive (mhtmlview.go)
+		if p.archiveNext = openArchive(resp); p.archiveNext != nil {
+			sb = archiveSandbox
+		}
+	}
+	if err == nil {
+		p.cspNext = cspForCommit(resp, finalURL, req.viewSource) // csp.go
+		err = p.coiPrepareTop(resp, finalURL, sb)                // coi.go: COOP/COEP
+	}
+	ds := p.newDocIn(finalURL, nil, nil, sb, req.source, err != nil)
+	ds.carryActivation(p.cur)     // autoplay after a same-origin navigation (activation.go)
+	ds.refCommit(&req, resp, err) // referrer policy, document.referrer (referrer.go)
+	if err == nil && resp != nil {
+		ds.csp.status = uint16(resp.Status)
+		ds.cspHeaderWarnings()
+	}
 	p.bfCommitted(ds, resp, err)
 	ds.adoptResponseAddrSpace(resp, err)
 	ds.viewSource = req.viewSource
+	ds.rd.req = req.reader     // reader.go
+	p.relCommit(ds, resp, err) // popup.go: Cross-Origin-Opener-Policy
 	p.install(ds)
-	entry := &histEntry{url: finalURL, docGen: ds.gen}
+	entry := &histEntry{url: finalURL, docGen: ds.gen, reader: req.reader != nil}
 	// A POST entry records the POST as it reached finalURL: a POST that
 	// a 301/302/303 redirect turned into a GET leaves a GET entry (its
 	// body was never sent to finalURL, so it is never resubmitted there).
@@ -544,6 +630,7 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		old.docGen = ds.gen
 		old.url = finalURL
 		old.hasState, old.state = false, nil
+		old.reader = req.reader != nil
 		demote(old)
 		old.size = histEntrySize(old)
 		p.histIdx = req.histIdx
@@ -552,6 +639,7 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		old := p.hist[p.histIdx]
 		old.docGen = ds.gen
 		old.url = finalURL
+		old.reader = req.reader != nil
 		demote(old)
 		old.size = histEntrySize(old)
 		ds.restoreScroll = &[2]float64{old.scrollX, old.scrollY}
@@ -573,11 +661,22 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		ds.loadString(p.cbBlockPageHTML(ds, finalURL, req.initiator, err), finalURL)
 		return
 	}
+	if errors.Is(err, netload.ErrHTTPSOnly) {
+		ds.loadString(p.httpsOnlyPageHTML(ds, req, err), finalURL) // httpsonly.go
+		return
+	}
+	if h, ok := p.secureDNSPageHTML(ds, req, finalURL, err); ok {
+		ds.loadString(h, finalURL) // securedns_errpage.go
+		return
+	}
 	if err != nil {
 		ds.loadString(errorPageHTML(finalURL.String(), err), finalURL)
 		return
 	}
 	p.recordVisit(req, nav.u, finalURL)
+	if ds.rd.req != nil && ds.loadReader(resp) { // reader.go
+		return
+	}
 	ds.navStream, ds.navCancel = nav.stream, nav.cancel
 	ds.loadResponse(resp)
 	streamed = ds.stream != nil
@@ -590,7 +689,7 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 // u, the history carries a typed mark of from over to u (Chromium's
 // redirect chains: typing "wikipedia.org" counts for www.wikipedia.org).
 func (p *Page) recordVisit(req navRequest, from, u *url.URL) {
-	if p.cfg.Profile == nil || req.traversal || req.reload || req.viewSource || u == nil {
+	if p.cfg.Profile == nil || req.traversal || req.reload || req.viewSource || req.reader != nil || u == nil {
 		return
 	}
 	switch u.Scheme {
@@ -618,27 +717,10 @@ func (p *Page) showError(raw string, err error) {
 }
 
 func errorPageHTML(u string, err error) string {
-	title := "Unable to load page"
-	msg := err.Error()
-	var uerr x509.UnknownAuthorityError
-	var herr x509.HostnameError
-	var cerr x509.CertificateInvalidError
-	switch {
-	case errors.As(err, &uerr) || errors.As(err, &herr) || errors.As(err, &cerr) || strings.Contains(msg, "tls:") || strings.Contains(msg, "x509:"):
-		title = "Secure connection failed"
-	case strings.Contains(msg, "no such host"):
-		title = "Server not found"
-	case strings.Contains(msg, "connection refused"):
-		title = "Unable to connect"
-	case strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "timeout"):
-		title = "The connection timed out"
+	if h, ok := secureDNSErrorPageHTML(u, err); ok { // securedns_errpage.go
+		return h
 	}
-	return `<!DOCTYPE html><html><head><title>` + html.EscapeString(title) + `</title><style>
-body{font-family:sans-serif;background:#f5f5f7;color:#222;margin:0}
-.box{max-width:640px;margin:12vh auto;padding:32px;background:#fff;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
-h1{font-size:22px;margin:0 0 12px} p{line-height:1.5} code{word-break:break-all;color:#555}
-` + internalDarkCSS + `</style></head><body><div class="box"><h1>` + html.EscapeString(title) + `</h1><p><code>` + html.EscapeString(u) +
-		`</code></p><p>` + html.EscapeString(msg) + `</p></div></body></html>`
+	return netErrorPageHTML(u, err) // neterror.go: translated, titled by error type
 }
 
 // fragmentNavigate scrolls to a fragment without reloading.
@@ -714,6 +796,16 @@ func (p *Page) historyGoFrom(delta int, pageInit bool) {
 		ds.fireTraversal(e, oldURL, oldEmpty)
 		return
 	}
+	// beforeunload and its prompt (beforeunload.go) before leaving the
+	// document, also for the back/forward cache
+	if !p.pageNavBlocked(navRequest{traversal: true, histIdx: idx, pageInit: pageInit}, e.url) {
+		if !p.confirmUnload(false) {
+			return
+		}
+		if idx >= len(p.hist) || p.hist[idx] != e {
+			return // the handlers changed the history
+		}
+	}
 	if p.bfRestore(idx, pageInit) { // back/forward cache (bfcache.go)
 		return
 	}
@@ -721,7 +813,8 @@ func (p *Page) historyGoFrom(delta int, pageInit bool) {
 		p.confirmResubmit(idx, true, pageInit) // never re-POST without confirmation
 		return
 	}
-	p.navigate(navRequest{url: e.url.String(), method: e.method, body: e.body, contentType: e.contentType, histIdx: idx, traversal: true, pageInit: pageInit})
+	p.navigate(navRequest{url: e.url.String(), method: e.method, body: e.body, contentType: e.contentType, histIdx: idx, traversal: true, pageInit: pageInit,
+		unloadAsked: true, reader: readerReqFor(e)})
 }
 
 func (p *Page) reload() { p.reloadFrom(false) }
@@ -734,6 +827,9 @@ func (p *Page) reloadFrom(pageInit bool) {
 	e := p.hist[p.histIdx]
 	vs := p.cur != nil && p.cur.viewSource
 	if e.method == "POST" && !vs {
+		if !p.confirmUnload(true) { // beforeunload.go
+			return
+		}
 		p.confirmResubmit(p.histIdx, false, pageInit)
 		return
 	}
@@ -745,7 +841,17 @@ func (p *Page) reloadFrom(pageInit bool) {
 	if vs {
 		method, body = "", nil // view-source of a POST result: GET, never re-POST
 	}
-	p.navigate(navRequest{url: u, method: method, body: body, contentType: e.contentType, reload: true, pageInit: pageInit})
+	// location.reload() is initiated by the document (Fetch Metadata
+	// Sec-Fetch-Site: same-origin, no Sec-Fetch-User, the document as
+	// Referer, as in Chromium); the reload button is the browser's
+	// (Sec-Fetch-Site: none, Sec-Fetch-User: ?1).
+	var init *url.URL
+	if pageInit && p.cur != nil && p.cur.url != nil && !vs && (e.url.Scheme == "https" || e.url.Scheme == "http") &&
+		origin.SameOriginURL(p.cur.org, e.url) {
+		init = p.cur.url
+	}
+	p.navigate(navRequest{url: u, method: method, body: body, contentType: e.contentType, reload: true, pageInit: pageInit,
+		initiator: init, reader: readerReqFor(e)})
 }
 
 func (p *Page) stop() {
@@ -807,7 +913,7 @@ func (p *Page) historyState() (any, bool) {
 
 // metaRefresh handles <meta http-equiv=refresh content="N; url=...">.
 func (ds *docState) metaRefresh(n *dom.Node) {
-	if ds.refreshScheduled {
+	if ds.refreshScheduled || ds.archived() { // an opened archive stays a snapshot (mhtmlview.go)
 		return
 	}
 	c, _ := n.GetAttribute("content")
@@ -833,9 +939,15 @@ func (ds *docState) metaRefresh(n *dom.Node) {
 		target = ds.url.String()
 	}
 	gen := ds.gen
-	p := ds.p
+	// (a weak reference: a pending refresh, up to a day away, must not
+	// keep a closed page or a document navigated away from alive)
+	wds := weak.Make(ds)
 	time.AfterFunc(time.Duration(sec*float64(time.Second)), func() {
-		p.postGen("navigation", gen, func() {
+		ds := wds.Value()
+		if ds == nil {
+			return
+		}
+		ds.p.postGen("navigation", gen, func() {
 			// a frame's refresh navigates the frame, not the page
 			ds.navigate(navRequest{url: target, replace: sec < 1, initiator: ds.url, source: ds})
 		})

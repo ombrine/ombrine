@@ -1,0 +1,19 @@
+{
+  "title": "A srcdoc iframe inherits its parent's meta CSP: unnonced scripts and images are blocked inside it",
+  "source": "original",
+  "wait": "window.done===true&&R.fin===true",
+  "probes": [
+    {
+      "js": "R.child"
+    },
+    {
+      "js": "R.imgW"
+    },
+    {
+      "js": "(R.childV||[]).slice().sort()"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

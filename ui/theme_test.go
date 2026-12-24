@@ -171,8 +171,8 @@ func TestThemeLiveSwitch(t *testing.T) {
 	win.SetColorScheme(platform.ColorSchemeDark)
 	waitFor("system dark", &themeDark, true)
 	// a new tab starts dark
-	win.Inject(platform.KeyEvent{Key: "t", Mods: platform.ModCtrl, Down: true})
-	win.Inject(platform.KeyEvent{Key: "t", Mods: platform.ModCtrl})
+	win.Inject(platform.KeyEvent{Key: "t", Mods: accelMod(), Down: true})
+	win.Inject(platform.KeyEvent{Key: "t", Mods: accelMod()})
 	waitFor("new tab", &themeDark, true)
 	// the preference overrides the system
 	if err := prof.Prefs().Update(func(p *profile.Prefs) { p.Theme = profile.ThemeLight }); err != nil {
@@ -185,8 +185,8 @@ func TestThemeLiveSwitch(t *testing.T) {
 	waitFor("pref system", &themeDark, true)
 	win.SetColorScheme(platform.ColorSchemeLight)
 	waitFor("system light", &themeLight, false)
-	win.Inject(platform.KeyEvent{Key: "q", Mods: platform.ModCtrl, Down: true})
-	win.Inject(platform.KeyEvent{Key: "q", Mods: platform.ModCtrl})
+	win.Inject(platform.KeyEvent{Key: "q", Mods: accelMod(), Down: true})
+	win.Inject(platform.KeyEvent{Key: "q", Mods: accelMod()})
 	select {
 	case err := <-done:
 		if err != nil {
@@ -214,4 +214,29 @@ func TestThemePrivateWindow(t *testing.T) {
 	if b.chromeTheme() != &themePrivate || !b.pagesPreferDark() {
 		t.Fatalf("private dark: theme %s, pages dark %v", b.chromeTheme().Name, b.pagesPreferDark())
 	}
+}
+
+// TestForcedDarkShortcutSaves: Ctrl+Shift+D saves "Force dark on pages"
+// like the Theme menu and the about:settings checkbox, so it survives a
+// restart.
+func TestForcedDarkShortcutSaves(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<title>Plain</title><p>text`))
+	}))
+	defer srv.Close()
+	prof := profile.OpenInMemory()
+	win := newFancy(800, 500, 1)
+	b, done := startMenuUI(t, Config{Window: win, Home: srv.URL + "/", Profile: prof, Quiet: true})
+	waitUntil(t, "page", func() bool { return strings.HasPrefix(win.Title(), "Plain") })
+	for _, want := range []bool{true, false} {
+		pressKey(win, "D", accelMod()|platform.ModShift)
+		waitUntil(t, "saved", func() bool { return prof.Prefs().Get().ForcedDark == want })
+		var on bool
+		onUI(t, b, func() { on = b.cfg.ForcedDark })
+		if on != want {
+			t.Errorf("window forced dark %v, want %v", on, want)
+		}
+	}
+	quitUI(t, win, done)
 }

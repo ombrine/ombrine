@@ -11,6 +11,7 @@ import (
 	"browser/css"
 	"browser/dom"
 	"browser/gfx/text"
+	"browser/internal/csp"
 	"browser/internal/secfetch"
 	"browser/js"
 	"browser/netload"
@@ -917,9 +918,13 @@ func (b *basicFontHost) tryFrom(f *basicFace, i int) {
 		if err != nil {
 			continue
 		}
+		if u = w.cspUpgrade(u); !w.cspAllowsRequest(csp.FontSrc, u) {
+			continue // blocked by font-src (csp.go): as a failed load
+		}
 		next := i + 1
 		req := secfetch.Request{URL: u, Dest: netload.DestFont, Mode: secfetch.CORS, Origin: w.effOrigin(),
-			Initiator: w.host.BaseURL(), InitiatorAddressSpace: w.addrSpace()}
+			Initiator: w.host.BaseURL(), InitiatorAddressSpace: w.addrSpace(), CrossSiteAncestor: w.crossSiteAncestor(),
+			ReferrerPolicy: w.docReferrerPolicy()} // referrer.go
 		ld := w.host.Loader()
 		finish := func(ok bool) {
 			w.host.PostTask("networking", func() {

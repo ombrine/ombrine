@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"image"
 	"math"
 	"runtime"
@@ -9,6 +8,7 @@ import (
 
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -24,6 +24,8 @@ import (
 var (
 	menuFind      func(b *Browser) // "Find…" (Ctrl+F)
 	menuDownloads func(b *Browser) // "Downloads" (Ctrl+J); nil opens about:downloads
+	// "Recently closed" (closedtabs.go)
+	menuRecentlyClosed func(b *Browser)
 )
 
 const (
@@ -35,6 +37,7 @@ const (
 	popPad     = 6.0
 	popRadius  = 8.0
 	popMaxRows = 64
+	popMaxW    = 440.0 // a popup grows to fit its widest row up to this
 )
 
 type popupKind int
@@ -43,8 +46,10 @@ const (
 	popupNone popupKind = iota
 	popupMenu
 	popupSiteInfo
-	popupShield // content blocking (shield.go)
-	popupTheme  // light/dark menu (themebutton.go)
+	popupShield  // content blocking (shield.go)
+	popupTheme   // light/dark menu (themebutton.go)
+	popupToolbar // show/hide toolbar buttons (toolbar_custom.go)
+	popupJS      // JavaScript trust tiers (jstier.go)
 )
 
 type itemKind int
@@ -58,6 +63,7 @@ const (
 	itemHeader                   // bold-ish title (not focusable)
 	itemSecurity                 // icon + connection text (not focusable)
 	itemRadio                    // label with a check mark when on (one of a group)
+	itemNote                     // secondary status text (not focusable)
 )
 
 // popItem is one row of a popup.
@@ -68,6 +74,7 @@ type popItem struct {
 	hint     string // shortcut (itemAction) or state text (itemToggle)
 	on       bool   // itemToggle state
 	disabled bool
+	sub      bool     // itemAction: opens another menu (chevron, as list menu submenus)
 	icon     siteKind // itemSecurity
 	act      func()
 }
@@ -125,7 +132,9 @@ func (b *Browser) openPopup(k popupKind, keyboard bool) {
 	b.pop = popupState{kind: k, hover: -1, focus: -1, press: -1, sub: 1, dirty: true}
 	if k == popupSiteInfo || k == popupShield {
 		if t := b.cur(); t != nil {
-			b.pop.tab, b.pop.url = t, t.url
+			// the document on screen, also while a navigation is
+			// pending (siteinfo.go tabDocURL)
+			b.pop.tab, b.pop.url = t, tabDocURL(t)
 		}
 	}
 	if keyboard {
@@ -155,6 +164,9 @@ func (b *Browser) togglePopup(k popupKind) {
 func (b *Browser) popupItems() []popItem {
 	switch b.pop.kind {
 	case popupMenu:
+		if b.phoneLayout() {
+			return b.phoneMenuItems() // phone_layout.go
+		}
 		return b.menuItems()
 	case popupSiteInfo:
 		return b.siteInfoItems()
@@ -162,6 +174,10 @@ func (b *Browser) popupItems() []popItem {
 		return b.shieldItems() // shield.go
 	case popupTheme:
 		return b.themeItems() // themebutton.go
+	case popupToolbar:
+		return b.toolbarCustomItems() // toolbar_custom.go
+	case popupJS:
+		return b.jsTierItems() // jstier.go
 	}
 	return nil
 }
@@ -173,40 +189,46 @@ func accelLabel(shift bool, key string) string {
 		}
 		return "⌘" + key
 	}
+	ctrl := i18n.T("common.key_ctrl", "Ctrl") // German: Strg
 	if shift {
-		return "Ctrl+Shift+" + key
+		return ctrl + "+" + i18n.T("menu.key_shift", "Shift") + "+" + key
 	}
-	return "Ctrl+" + key
+	return ctrl + "+" + key
 }
 
 func (b *Browser) menuItems() []popItem {
 	items := []popItem{
-		{kind: itemAction, id: "newtab", label: "New tab", hint: accelLabel(false, "T"), act: func() {
+		{kind: itemAction, id: "newtab", label: i18n.T("menu.new_tab", "New tab"), hint: accelLabel(false, "T"), act: func() {
 			b.closePopup()
 			b.openNewTab() // newtab.go
 		}},
 	}
-	if b.canOpenWindows() {
-		items = append(items, popItem{kind: itemAction, id: "newwindow", label: "New window", hint: accelLabel(false, "N"), act: func() {
-			b.closePopup()
-			b.openWindow(nil, nil)
-		}}, popItem{kind: itemAction, id: "newprivate", label: "New private window", hint: accelLabel(true, "N"), act: func() {
-			b.closePopup()
-			b.openPrivateWindow() // windows.go: own in-memory profile
-		}})
-	}
+	items = append(items, b.newWindowItems()...) // alwaysprivate.go: new window, private window, regular window
 	items = append(items, []popItem{
 		{kind: itemSep},
-		{kind: itemAction, id: "history", label: "History", hint: accelLabel(false, "H"), act: func() {
+		// as in Chromium, the passwords come right above the history
+		{kind: itemAction, id: "passwords", label: i18n.T("menu.passwords", "Passwords"), act: func() {
+			b.closePopup()
+			b.openInternal("about:passwords") // passwords.go: the password manager page
+		}},
+		{kind: itemAction, id: "history", label: i18n.T("menu.history", "History"), hint: historyShortcut(), act: func() { // appmenu.go
 			b.closePopup()
 			b.openInternal("about:history")
 		}},
-		{kind: itemAction, id: "bookmarks", label: "Bookmarks", hint: accelLabel(true, "O"), act: func() {
+	}...)
+	if menuRecentlyClosed != nil {
+		items = append(items, popItem{kind: itemAction, id: "recentlyclosed", label: i18n.T("menu.recently_closed", "Recently closed"), sub: true, act: func() {
+			b.closePopup()
+			menuRecentlyClosed(b)
+		}})
+	}
+	items = append(items, []popItem{
+		{kind: itemAction, id: "bookmarks", label: i18n.T("menu.bookmarks", "Bookmarks"), hint: accelLabel(true, "O"), act: func() {
 			b.closePopup()
 			b.openInternal("about:bookmarks")
 		}},
 	}...)
-	dl := popItem{kind: itemAction, id: "downloads", label: "Downloads", act: func() {
+	dl := popItem{kind: itemAction, id: "downloads", label: i18n.T("menu.downloads", "Downloads"), act: func() {
 		b.closePopup()
 		if menuDownloads != nil {
 			menuDownloads(b)
@@ -218,25 +240,37 @@ func (b *Browser) menuItems() []popItem {
 		dl.hint = accelLabel(false, "J")
 	}
 	items = append(items, dl)
-	items = append(items, popItem{kind: itemSep}, popItem{kind: itemZoom, id: "zoom", label: "Zoom", disabled: b.cur() == nil})
+	items = append(items, popItem{kind: itemSep}, popItem{kind: itemZoom, id: "zoom", label: i18n.T("menu.zoom", "Zoom"), disabled: b.cur() == nil})
 	items = append(items, popItem{kind: itemSep})
-	items = append(items, popItem{kind: itemAction, id: "print", label: "Print…", hint: accelLabel(false, "P"), disabled: b.cur() == nil, act: func() {
+	items = append(items, popItem{kind: itemAction, id: "save", label: i18n.T("menu.save_page", "Save page as…"), hint: accelLabel(false, "S"), disabled: !b.canSavePage(b.cur()), act: func() {
+		b.closePopup()
+		b.savePage(b.cur()) // savepage.go
+	}})
+	items = append(items, popItem{kind: itemAction, id: "print", label: i18n.T("menu.print", "Print…"), hint: accelLabel(false, "P"), disabled: b.cur() == nil, act: func() {
 		b.closePopup()
 		b.openPrint(b.cur(), false) // print.go
 	}})
+	items = append(items, popItem{kind: itemAction, id: "savepdf", label: i18n.T("menu.save_pdf", "Save as PDF…"), disabled: b.cur() == nil, act: func() {
+		b.closePopup()
+		b.saveAsPDF(b.cur()) // savepage.go: remembered print settings, no preview
+	}})
 	if menuFind != nil {
-		items = append(items, popItem{kind: itemAction, id: "find", label: "Find…", hint: accelLabel(false, "F"), act: func() {
+		items = append(items, popItem{kind: itemAction, id: "find", label: i18n.T("menu.find", "Find…"), hint: accelLabel(false, "F"), act: func() {
 			b.closePopup()
 			menuFind(b)
 		}})
 	}
-	items = append(items,
-		popItem{kind: itemAction, id: "settings", label: "Settings", act: func() {
+	items = append(items, popItem{kind: itemSep},
+		popItem{kind: itemAction, id: "welcome", label: i18n.T("menu.welcome", "Welcome and tour"), act: func() {
+			b.closePopup()
+			b.openWelcome() // firstrun.go
+		}},
+		popItem{kind: itemAction, id: "settings", label: i18n.T("common.settings", "Settings"), act: func() {
 			b.closePopup()
 			b.openSettings("about:settings")
 		}},
 		popItem{kind: itemSep},
-		popItem{kind: itemAction, id: "exit", label: "Exit", hint: accelLabel(false, "Q"), act: func() {
+		popItem{kind: itemAction, id: "exit", label: i18n.T("menu.exit", "Exit"), hint: accelLabel(false, "Q"), act: func() {
 			b.closePopup()
 			if b.app != nil {
 				b.app.quitAll() // every window, like Ctrl+Q (windows.go)
@@ -245,7 +279,7 @@ func (b *Browser) menuItems() []popItem {
 			}
 		}},
 	)
-	return items
+	return b.withToolbarOverflow(items) // toolbar_custom.go: buttons that did not fit
 }
 
 // openSettings shows u (an about:settings URL) like Chromium: in the tab
@@ -276,20 +310,57 @@ func (b *Browser) openSettings(u string) {
 
 // --- geometry ---
 
-func (b *Browser) menuButtonRect() geom.Rect {
-	return geom.RectXYWH(b.uiW()-6-btnW, tabH+(toolH-30)/2, btnW, 30)
+func (b *Browser) menuButtonRect() geom.Rect { return b.toolbarItemRect(tbMenu) } // toolbar_layout.go
+
+// popupWidth is the open popup's width (chrome px): its kind's base
+// width, grown so that every row's text fits (translations run longer
+// than English), at most popMaxW.
+func (b *Browser) popupWidth(items []popItem) float64 {
+	w := menuW
+	if b.pop.kind == popupSiteInfo || b.pop.kind == popupShield || b.pop.kind == popupJS {
+		w = siteInfoW
+	}
+	p := b.painter(nil)
+	for _, it := range items {
+		w = math.Max(w, popItemNeed(p, it))
+	}
+	return math.Min(w, popMaxW)
 }
 
-func (b *Browser) popupWidth() float64 {
-	if b.pop.kind == popupSiteInfo || b.pop.kind == popupShield {
-		return siteInfoW
+// popItemNeed is the row width it needs to show its text whole (the
+// arithmetic of paintPopItem).
+func popItemNeed(p *painter, it popItem) float64 {
+	switch it.kind {
+	case itemAction, itemLink, itemRadio:
+		hw := 0.0
+		if it.sub {
+			hw = 14
+		}
+		if it.hint != "" {
+			hw += p.measure(it.hint)
+		}
+		return p.measure(it.label) + 48 + hw
+	case itemToggle:
+		return math.Max(p.measure(it.label), p.measure(it.hint)) + 90
+	case itemHeader:
+		if it.id == "host" {
+			return 0 // elided on the left on purpose (addr_elide.go)
+		}
+		return p.measure(it.label) + 33
+	case itemNote:
+		return p.measure(it.label) + 32
+	case itemSecurity:
+		return p.measure(it.label) + 58
 	}
-	return menuW
+	return 0
 }
 
 // popupRect returns the popup's rectangle (chrome px) and its rows.
 func (b *Browser) popupRect(items []popItem) (geom.Rect, []geom.Rect) {
-	w := math.Min(b.popupWidth(), b.uiW()-8)
+	if b.phoneLayout() {
+		return b.phonePopupRect(items) // phone_layout.go: bottom sheet
+	}
+	w := math.Min(b.popupWidth(items), b.uiW()-8)
 	h := popPad * 2
 	for _, it := range items {
 		h += it.height()
@@ -299,9 +370,13 @@ func (b *Browser) popupRect(items []popItem) (geom.Rect, []geom.Rect) {
 	case popupSiteInfo:
 		x = b.addressRect().Min.X
 	case popupShield:
-		x = b.shieldRect().Max.X - w
+		x = b.toolbarAnchor("shield").Max.X - w // the menu button while the shield is not shown
 	case popupTheme:
-		x = b.jsButtonRect("theme").Max.X - w // themebutton.go
+		x = b.toolbarAnchor("theme").Max.X - w // themebutton.go
+	case popupToolbar:
+		x = b.toolbarCustomX(w) // toolbar_custom.go
+	case popupJS:
+		x = b.toolbarAnchor("js").Max.X - w // jstier.go
 	default:
 		x = b.menuButtonRect().Max.X - w
 	}
@@ -557,7 +632,7 @@ func (b *Browser) paintPopup(dirty image.Rectangle) image.Rectangle {
 		b.paintDialog(t)
 		drawn = drawn.Union(image.Rect(0, b.ch, b.w, b.h))
 	} else if pg := under.Intersect(image.Rect(0, b.ch, b.w, b.h)); !pg.Empty() {
-		drawn = drawn.Union(b.paintPageRect(pg.Sub(image.Pt(0, b.ch))))
+		drawn = drawn.Union(b.paintPageRect(pg.Sub(b.pageOrigin()))) // vtabs.go
 	}
 	if under.Min.Y < b.ch+int(3*b.scale)+1 {
 		b.paintChrome()
@@ -601,9 +676,16 @@ func (b *Browser) paintPopItem(p *painter, it popItem, row geom.Rect, hl bool, i
 		}
 		base := p.baseline(row.Min.Y, row.H())
 		hw := 0.0
+		if it.sub {
+			// the same chevron as list menu submenus (listmenu.go)
+			rx, cy := row.Max.X-16, row.Min.Y+row.H()/2
+			p.line(rx-4, cy-4, rx, cy, 1.4, colIcon)
+			p.line(rx, cy, rx-4, cy+4, 1.4, colIcon)
+			hw = 14
+		}
 		if it.hint != "" {
-			hw = p.measure(it.hint)
-			p.text(it.hint, row.Max.X-16-hw, base, 0, colTextDim)
+			p.text(it.hint, row.Max.X-16-hw-p.measure(it.hint), base, 0, colTextDim)
+			hw += p.measure(it.hint)
 		}
 		p.text(it.label, lx, base, row.W()-48-hw, col)
 	case itemZoom:
@@ -625,11 +707,17 @@ func (b *Browser) paintPopItem(p *painter, it popItem, row geom.Rect, hl bool, i
 		m, pc, pl := parts[0], parts[1], parts[2]
 		p.line(m.Min.X+10, m.Min.Y+m.H()/2, m.Max.X-10, m.Min.Y+m.H()/2, 1.6, colIcon)
 		p.plus(pl.Min.X+pl.W()/2, pl.Min.Y+pl.H()/2, 5, 1.6, colIcon)
-		z := fmt.Sprintf("%d%%", b.zoomPercent())
+		z := i18n.Format(i18n.Percent(b.zoomPercent()))
 		p.text(z, pc.Min.X+(pc.W()-p.measure(z))/2, base, 0, col)
+	case itemNote:
+		p.text(it.label, lx, p.baseline(row.Min.Y, row.H()), row.W()-32, colTextDim)
 	case itemHeader:
-		p.text(it.label, lx, p.baseline(row.Min.Y, row.H()), row.W()-32, colText)
-		p.text(it.label, lx+0.4, p.baseline(row.Min.Y, row.H()), row.W()-32, colText) // faux bold
+		label := it.label
+		if it.id == "host" {
+			label = elideHostLeft(p, label, row.W()-32) // addr_elide.go: the registrable domain stays visible
+		}
+		p.text(label, lx, p.baseline(row.Min.Y, row.H()), row.W()-32, colText)
+		p.text(label, lx+0.4, p.baseline(row.Min.Y, row.H()), row.W()-32, colText) // faux bold
 	case itemSecurity:
 		cx, cy := lx+8, row.Min.Y+row.H()/2
 		col := colIcon
@@ -649,8 +737,12 @@ func (b *Browser) paintPopItem(p *painter, it popItem, row geom.Rect, hl bool, i
 		if it.disabled {
 			col = colTextDim
 		}
-		p.text(it.label, lx, row.Min.Y+17, row.W()-90, col)
-		p.text(it.hint, lx, row.Min.Y+34, row.W()-90, colTextDim)
+		if it.hint == "" && b.phoneLayout() { // one line: centred, as the switch
+			p.text(it.label, lx, p.baseline(row.Min.Y, row.H()), row.W()-90, col)
+		} else {
+			p.text(it.label, lx, row.Min.Y+17, row.W()-90, col)
+			p.text(it.hint, lx, row.Min.Y+34, row.W()-90, colTextDim)
+		}
 		sw := geom.RectXYWH(row.Max.X-16-34, row.Min.Y+(row.H()-18)/2, 34, 18)
 		track := colToggleOff
 		if it.on {
@@ -675,6 +767,10 @@ func (b *Browser) paintPopItem(p *painter, it popItem, row geom.Rect, hl bool, i
 
 // paintMenuButton draws the ☰ button (three bars) at the toolbar's right.
 func (b *Browser) paintMenuButton(p *painter) {
+	if b.phoneLayout() {
+		b.paintPhoneMenuButton(p) // phone_layout.go: ⋮
+		return
+	}
 	r := b.menuButtonRect()
 	if b.hoverBtn == "menu" || b.pop.kind == popupMenu {
 		p.round(r.Inset(1, 1, 1, 1), 15, colHover)

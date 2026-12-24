@@ -1,0 +1,11 @@
+{
+  "title": "font-display: auto's block period ends 2 s after the navigation started (Chromium aligns it with the LCP goal), not 3 s after the first use as block's does: 2.5 s into the page, with the font still loading, auto text shows the fallback while block text is still invisible",
+  "wait": "startFonts() >= 0 && performance.now() > 2500",
+  "shot_now": true,
+  "tolerance": 1,
+  "probes": [
+    {"paint": "#ff0000", "note": "auto: fallback visible"},
+    {"paint": "#00ff00", "note": "block: invisible until 3 s after its first use"},
+    {"js": "[document.fonts.status, ...[...document.fonts].map(f => f.family + ' ' + f.display + ' ' + f.status)]"}
+  ]
+}

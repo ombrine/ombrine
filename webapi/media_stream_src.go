@@ -151,6 +151,69 @@ func (w *Window) liveVideoFrame(m *mediaEl) (image.Image, uint64, bool) {
 	return img, m.frameGen, true
 }
 
+// VideoFrameScaled is VideoFrame for painting at w x h device pixels:
+// the frame (live MediaStream or decoded file) is converted straight to
+// that size when it is smaller than the frame
+// (pipeline.Live/Player.CurrentFrameScaled), else VideoFrame's image.
+func (w *Window) VideoFrameScaled(n *dom.Node, dw, dh int) (image.Image, uint64) {
+	m, ok := n.UserData(fkMediaEl).(*mediaEl)
+	if !ok || m.w != w {
+		return nil, 0
+	}
+	if le := w.lives()[m]; le != nil {
+		if !le.liveHasFrame() {
+			return nil, 0
+		}
+		if img := le.live.CurrentFrameScaled(dw, dh); img != nil {
+			return img, m.frameGen
+		}
+		return nil, 0
+	}
+	if m.player == nil || m.showPoster && m.n.HasAttribute("poster") {
+		return nil, 0
+	}
+	if img := m.player.CurrentFrameScaled(dw, dh); img != nil {
+		return img, m.frameGen
+	}
+	return nil, 0
+}
+
+// VideoFrameGen is the generation VideoFrame reports, without converting
+// a frame (paint signatures).
+func (w *Window) VideoFrameGen(n *dom.Node) uint64 {
+	m, ok := n.UserData(fkMediaEl).(*mediaEl)
+	if !ok || m.w != w {
+		return 0
+	}
+	if le := w.lives()[m]; le != nil {
+		if !le.liveHasFrame() || !le.live.HasCurrentFrame() {
+			return 0
+		}
+		return m.frameGen
+	}
+	if m.player == nil || m.showPoster && m.n.HasAttribute("poster") || !m.player.HasCurrentFrame() {
+		return 0
+	}
+	return m.frameGen
+}
+
+// VideoFrameOpaque reports whether n shows a decoded frame of its media
+// (opaque: the decoders have no alpha), not a poster, nothing or a
+// MediaStream frame (a canvas capture may be translucent). The engine
+// then skips painting what lies under it.
+func (w *Window) VideoFrameOpaque(n *dom.Node) bool {
+	m, ok := n.UserData(fkMediaEl).(*mediaEl)
+	if !ok || m.w != w || w.lives()[m] != nil {
+		return false
+	}
+	return m.player != nil && !(m.showPoster && m.n.HasAttribute("poster")) && m.player.HasCurrentFrame()
+}
+
+// liveHasFrame is liveVideoFrame's check that a frame may show.
+func (le *liveEl) liveHasFrame() bool {
+	return le.meta && (le.vt != nil || le.live.Update().FrameGen != 0)
+}
+
 func (le *liveEl) close() {
 	if le.closed {
 		return

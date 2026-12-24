@@ -4,10 +4,13 @@
 // platform input into DOM events and default actions.
 //
 // Threading: every Page owns one goroutine (the event loop) that runs all
-// DOM, JS, style, layout and paint work. Fetches and image decodes run on
-// worker goroutines and post their results back as tasks. The public
-// methods of Page are goroutine-safe: they queue tasks. Callbacks in Config
-// are invoked on the page's loop goroutine.
+// DOM, JS, style and layout work and records paint. Fetches, image decodes,
+// script precompilation and band rasterization run on other goroutines and
+// post their results back as tasks; a per-page compositor goroutine
+// (compositor.go) composites rasterized bands and presents frames. The
+// public methods of Page are goroutine-safe: they queue tasks. Callbacks in
+// Config are invoked on the page's loop goroutine, except OnFrame, which
+// may also come from the compositor goroutine (never overlapping).
 package engine
 
 import (
@@ -22,8 +25,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"browser/dom"
 	"browser/download"
 	"browser/gfx/text"
+	"browser/internal/csp"
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
@@ -45,6 +50,20 @@ type Config struct {
 	Width, Height int
 	// DPR is the device pixel ratio / zoom factor (default 1).
 	DPR float64
+	// MaxTouchPoints > 0: the window's primary input is a touch screen
+	// taking that many fingers (navigator.maxTouchPoints, the ontouch*
+	// handlers, hover: none and pointer: coarse; touch.go).
+	MaxTouchPoints int
+	// Touch screens (the ui's phone support; nil or false elsewhere):
+	// OnTouchSelection reports the touch selection's extent
+	// (touchsel.go); OnScrollIndicator reports the overlay scrollbars
+	// to draw (touchind.go); OnSelectSheet and OnPickerSheet ask the ui
+	// for <select> list sheets and date, time and color pickers
+	// (touchforms.go).
+	OnTouchSelection  func(s TouchSelection)
+	OnScrollIndicator func(s ScrollIndicator)
+	OnSelectSheet     func(s SelectSheet)
+	OnPickerSheet     func(s PickerSheet)
 
 	Loader *netload.Loader // default netload.NewLoader(), or Profile.NewLoader()
 	// Profile is the user profile (cookies, HSTS, HTTP cache,
@@ -81,10 +100,27 @@ type Config struct {
 	// when layout.ScrollbarSize was zeroed for the process (oracle cases
 	// about scrollbars; layout.Viewport.ClassicScrollbars).
 	ClassicScrollbars bool
+	// MobileViewport lays the top-level document out like a mobile
+	// browser (the ui on touch screens): <meta name="viewport">, a 980
+	// CSS px layout viewport by default, pinch zoom (viewport.go).
+	MobileViewport bool
 	// MediaPrefs are the initial accessibility media preferences
 	// (prefers-reduced-motion, prefers-contrast, forced-colors; see
 	// SetMediaPrefs).
 	MediaPrefs MediaPrefs
+	// AutoplayWithoutGesture turns the autoplay policy off for this page,
+	// as Chromium's --autoplay-policy=no-user-gesture-required (test
+	// harnesses such as the WPT runner): every document counts as
+	// activated for autoplay and AudioContext. SetAutoplayWithoutGesture
+	// is the process-wide form (cmd/browser -autoplay-policy).
+	AutoplayWithoutGesture bool
+	// Screen reports the monitor showing the page in device pixels
+	// (screen.width/availWidth, outerWidth/screenX, device-width media
+	// queries; screen.go). It is called on the page's event loop and must
+	// be goroutine-safe and cheap. nil or ok=false: no monitor (headless:
+	// screen is 1920x1080, outer* the viewport). Call Page.ScreenChanged
+	// when the monitor or its work area changes.
+	Screen func() (si platform.ScreenInfo, ok bool)
 
 	// OnFrame receives a finished frame in device pixels. img is only
 	// valid during the call (copy what you need); dirty is the changed
@@ -97,6 +133,11 @@ type Config struct {
 	OnCursor  func(c platform.Cursor)
 	OnStatus  func(status string) // link URL under the pointer ("" clears)
 	OnLoading func(loading bool)
+	// OnSecurity, called right before every OnURL with the same URL,
+	// reports the security state of what the address bar shows: an
+	// error page instead of the site's document (no padlock), a TLS or
+	// certificate failure ("Not secure"). neterror.go.
+	OnSecurity func(url string, s PageSecurity)
 	// OnHistory reports whether Back/Forward are possible.
 	OnHistory func(canBack, canForward bool)
 	// OnOpenTab handles target=_blank links and middle clicks. nil opens
@@ -126,6 +167,11 @@ type Config struct {
 	OnJSDialog func(r DialogRequest) DialogResult
 	// OnDialog answers alert/confirm/prompt (legacy form of OnJSDialog).
 	OnDialog func(kind, msg, def string) (string, bool)
+	// OnAuthPrompt asks for HTTP authentication credentials (httpauth.go:
+	// AuthRequest) and blocks until the user answers or r.Closed closes.
+	// Unlike the other callbacks it runs on a network goroutine. nil:
+	// challenges that need the user fail with their 401 page.
+	OnAuthPrompt func(r AuthRequest) AuthResult
 
 	// Platform integration (platform.go in engine; all optional).
 	// Primary is the X11/Wayland PRIMARY selection: written when a page
@@ -150,6 +196,10 @@ type Config struct {
 	// element in device pixels of the page viewport (IME placement); ok
 	// is false when no editable element has focus. Deduplicated.
 	OnCaretRect func(r image.Rectangle, ok bool)
+	// OnTextInputState describes the focused editable to a soft keyboard
+	// (kind, action key, text, selection, composition; textinput.go),
+	// called before OnCaretRect when it changed. nil: not reported.
+	OnTextInputState func(TextInputReport)
 	// OnFavicon receives the decoded favicon (at most 64x64) of the
 	// top-level document, nil when a new document has none (yet).
 	OnFavicon func(img image.Image)
@@ -159,6 +209,9 @@ type Config struct {
 	// OnContextMenu asks the UI to show the context menu for a right
 	// click the page did not cancel (contextmenu.go); nil: no menu.
 	OnContextMenu func(m ContextMenu)
+	// Inspect connects about:inspect (the console for people) to the
+	// browser's tabs (inspectpage.go); nil: the console is not available.
+	Inspect InspectHost
 
 	// Password manager and form autofill (autofill.go). Vault is the
 	// profile's password/address store; nil disables autofill and
@@ -184,15 +237,56 @@ type Config struct {
 	// OnCaptureState reports (from any goroutine, serialized) what the
 	// page captures, for the tab and address-bar indicators (capture.go).
 	OnCaptureState func(s CaptureState)
+	// OnCaptureNotice reports a getUserMedia call that failed because no
+	// camera or microphone is connected (capture.go; page goroutine, must
+	// not block; at most one per 10 s per page). nil: no hint.
+	OnCaptureNotice func(n CaptureNotice)
+	// OnGPUHint offers to use the GPU for a site whose software WebGL is
+	// clearly too slow (gpuhint.go: at most once per site per session,
+	// only in "Ask per site" mode); page goroutine, must not block. nil
+	// (headless, tools, text mode): no hint.
+	OnGPUHint func(h GPUHint)
+	// OnHWVideoPrompt offers to allow hardware video decoding for a site
+	// whose H.264/HEVC video could not play under the hardware video
+	// policy (hwvpolicy.go: at most once per site per session); page
+	// goroutine, must not block. nil (headless, tools, text mode): no
+	// prompt.
+	OnHWVideoPrompt func(h HWVideoPrompt)
+	// Notifier shows the page's web notifications (notifications.go);
+	// nil: Notification.permission is "denied" (headless, tools).
+	Notifier Notifier
+	// OnPasskeyRequest asks the UI to show a passkey (WebAuthn) prompt
+	// (passkey.go); it runs on the page's goroutine and must not block:
+	// the UI calls decide later, once, from any goroutine. nil fails every
+	// ceremony with NotAllowedError. Passkeys also need Vault.
+	OnPasskeyRequest func(r PasskeyRequest, decide func(PasskeyDecision))
+	// OnChooseFiles asks the UI to show a file chooser for an
+	// <input type=file> (filechooser.go); it runs on the page's goroutine
+	// and must not block: the UI calls r.Reply later, from any goroutine.
+	// nil: file inputs cannot be filled by the user.
+	OnChooseFiles func(r FileChooserRequest)
 
 	// Downloads receives the navigations that turn into downloads and the
 	// download links (downloads.go). nil: such responses show a "cannot
 	// display" page and download attributes are ignored.
 	Downloads *download.Manager
+	// RegularDownloads, in a private window of a regular run, lends
+	// about:settings the regular profile's download manager (Clear
+	// browsing data acts on the regular profile, settings_private.go): it
+	// returns the manager and a release function, or nil.
+	RegularDownloads func() (*download.Manager, func())
 	// OnDownloadInEmptyTab is called when the first navigation of a tab
 	// opened by a page became a download: the UI may close the empty tab
 	// (as Chromium does).
 	OnDownloadInEmptyTab func()
+	// OnScriptClose is called (any goroutine) when a script closes this
+	// page's tab: window.close() in a tab opened by window.open, or its
+	// opener calling close() (popup.go). The UI closes the tab.
+	OnScriptClose func()
+	// OnScriptFocus is called (any goroutine) when a related page calls
+	// focus() on this page's window with user activation: the UI shows
+	// the tab.
+	OnScriptFocus func()
 
 	// OnContentBlocked reports the number of requests the content
 	// blocker (Loader.Blocker, a *contentblock.Service) refused for the
@@ -203,13 +297,26 @@ type Config struct {
 	// SiteJavaScript, if set, overrides the profile's JavaScript setting
 	// for the page whose top-level document is at top (a tab's
 	// "temporary allow" or block, sitesettings.go); ok false keeps the
-	// profile's. Called on the event loop; must not block.
+	// profile's. Called on the event loop and also from service worker
+	// goroutines (the profile's registry asks before running a worker,
+	// serviceworker.go), so it must be goroutine-safe; must not block.
 	SiteJavaScript func(top *url.URL) (allow, ok bool)
-	// OnScriptsBlocked reports the number of script elements of the
-	// current page (frames included) that did not run because the user's
-	// JavaScript setting blocks scripts for the page (coalesced; see
-	// Page.JavaScriptState).
+	// SiteJSTier is SiteJavaScript with the trust tiers (blocked,
+	// first-party only, allowed: profile.JSTier); it wins over
+	// SiteJavaScript when both answer. Goroutine-safe, like
+	// SiteJavaScript.
+	SiteJSTier func(top *url.URL) (tier profile.JSTier, ok bool)
+	// OnScriptsBlocked reports the number of scripts of the current page
+	// (frames included) that did not run because of the user's
+	// JavaScript tier: every script element while blocked, third-party
+	// ones (and those of third-party frames) while first-party only
+	// (coalesced; see Page.JavaScriptTier).
 	OnScriptsBlocked func(n int)
+
+	// OnReader reports the reader view state of the current document
+	// when it changes: an article was detected, the reader view is shown
+	// (reader.go; ReaderState, ToggleReader).
+	OnReader func(ReaderState)
 
 	// Tracer receives event-loop spans (performance tooling, trace.go).
 	// nil (the default) costs one nil check per span.
@@ -221,6 +328,11 @@ type Config struct {
 	// rendering step that changed something (fetch Doc.TextGrid).
 	TextMode, TextImages bool
 	OnTextFrame          func()
+
+	// HelpKeys is the key table about:help shows (text mode: tui's keys,
+	// the table of its ? overlay); nil: a page pointing to the manual's
+	// keyboard shortcuts (abouthelp.go).
+	HelpKeys []HelpGroup
 }
 
 // Page is one browsing context (a tab).
@@ -232,6 +344,10 @@ type Page struct {
 	ownLoader bool
 	fonts     *text.FontDB
 	fetch     *fetcher
+	sw        pageSW // service workers (serviceworker.go)
+	// archiveNext is the MHTML archive the document being committed
+	// opens (mhtmlview.go), read once by newDocIn
+	archiveNext *docArchive
 	// audioWarned: the "no audio output" console warning was given
 	// (media.go)
 	audioWarned bool
@@ -242,6 +358,16 @@ type Page struct {
 	printSeq uint64 // last print preview job id (printjob.go)
 
 	perfNext *navTimingData // navigation timing of the committing document (perftiming.go)
+	// cspNext is the CSP list of the response being committed (Page.commit,
+	// commitFrame), read and cleared by newDocIn (csp.go)
+	cspNext *csp.List
+	// coiNext is the COOP/COEP of the response being committed (coi.go),
+	// read and cleared by newDocIn
+	coiNext *coiCommit
+
+	rel relState // window.open / window.opener relationships (popup.go)
+
+	tch touchState // touch input (touch.go)
 
 	mu     sync.Mutex
 	queue  taskQueue // taskqueue.go
@@ -255,6 +381,7 @@ type Page struct {
 	// moves overwrite (move coalescing, SendInput).
 	inputMu     sync.Mutex
 	pendingMove *platform.MouseEvent
+	pendingDrag *platform.DragEvent // queued external drag move (extdrag.go)
 	// pendingWheel is the queued, not yet handled wheel task's event
 	// (nil: none); later wheel events with the same modifiers and delta
 	// mode add their deltas to it (wheel coalescing, SendInput).
@@ -271,6 +398,9 @@ type Page struct {
 	comp compositor
 	// cb is the content-blocking state (contentblock.go)
 	cb pageCB
+
+	// httpAuth is the HTTP authentication prompt state (httpauth.go)
+	httpAuth pageAuth
 
 	running atomic.Pointer[docState] // for cross-goroutine Stop/interrupt
 	ab      pageAbandon              // Abandon (hang.go)
@@ -292,6 +422,7 @@ type Page struct {
 	devW     int
 	devH     int
 	dpr      float64
+	vv       vvState // mobile viewport (viewport.go)
 	frame    *image.RGBA
 	dirty    bool // something changed visually
 	scrolled bool // the top-level viewport scrolled (nothing else changed)
@@ -305,32 +436,41 @@ type Page struct {
 	frameDmgOK bool
 	paintSeq   uint64 // rendering steps that painted into frame
 	// viewport layer captures for the compositor (compositor.go)
-	vlScratch, barScratch *image.RGBA
-	barModel              *image.RGBA // (compositor.go captureViewportLayer)
-	vlLast                vlCache
-	lastFrame             time.Time
-	sched                 renderSched // rendering-step scheduling (render.go)
-	loading               bool
-	title                 string
-	urlStr                string
-	cursor                platform.Cursor
-	status                string
-	frames                uint64
-	panics                int
-	busyUntil             time.Time  // last time a task ran (idle detection)
-	hidden                bool       // page not visible (tab in background): animations pause
-	dark                  bool       // forced dark reading mode (dark.go)
-	prefersDark           bool       // prefers-color-scheme: dark (colorscheme.go)
-	caretBrowse           bool       // caret browsing (F7, caretbrowse.go)
-	mediaPrefs            MediaPrefs // accessibility media preferences (mediaprefs.go)
+	barStrips   [3]*image.RGBA // scrollbar check strips (captureViewportLayer)
+	vlLast      vlCache
+	lastFrame   time.Time
+	sched       renderSched // rendering-step scheduling (render.go)
+	loading     bool
+	title       string
+	urlStr      string
+	cursor      platform.Cursor
+	status      string
+	frames      uint64
+	panics      int
+	busyUntil   time.Time  // last time a task ran (idle detection)
+	hidden      bool       // page not visible (tab in background): animations pause
+	dark        bool       // forced dark reading mode (dark.go)
+	rdr         pageReader // reader view (reader.go)
+	gpu         pageGPU    // GPU WebGL decisions and the slow-3D hint (gpupolicy.go, gpuhint.go)
+	hwv         pageHWV    // hardware video policy state (hwvpolicy.go)
+	prefersDark bool       // prefers-color-scheme: dark (colorscheme.go)
+	caretBrowse bool       // caret browsing (F7, caretbrowse.go)
+	mediaPrefs  MediaPrefs // accessibility media preferences (mediaprefs.go)
 
 	// timer fairness (iterate): tasks run and time of the last timer pass
 	tasksSinceTimers int
 	timersAt         time.Time
+	wfSched          fontSched // font loads and font-display periods between tasks (webfonts.go)
 
 	plat pagePlat // fullscreen, caret reporting, favicon, PRIMARY (platform.go)
 	mem  pageMem  // decoded image and web font budgets (imagebudget.go)
 	sec  pageSec  // address bar, dialogs, resubmission, fullscreen re-entry (navui.go)
+
+	// aggregate DOM budget of all documents, and the JS heap figure for
+	// MemoryWeight (membudget.go)
+	domBudget  *dom.Budget
+	jsWeight   atomic.Int64
+	jsWeightAt time.Time
 
 	storage map[string]*memStorage // localStorage by storage key (page lifetime; storagekey.go)
 	session map[string]*memStorage
@@ -345,6 +485,35 @@ type Page struct {
 	agent  agentPage // automation hooks and refs (agentapi.go)
 
 	capt pageCapture // camera, microphone and display capture (capture.go, permissions.go)
+	pk   pagePasskey // WebAuthn ceremonies (passkey.go)
+
+	// sa is the pending Storage Access prompt (storageaccess.go), hso
+	// the HTTPS-Only interstitial (httpsonly.go)
+	sa  storageAccessState
+	hso httpsOnlyState
+	cbr clipReadState    // pending clipboard-read prompt (clipboard_perm.go)
+	ntf notifPromptState // pending notifications prompt (notifications.go)
+	fc  *fileChooser     // open file chooser (filechooser.go)
+	xd  *extDrag         // drag from another application (extdrag.go)
+
+	// sdnsErr is the secure DNS error page (securedns_errpage.go)
+	sdnsErr secureDNSErrState
+
+	// unloadHint: the current document (or one of its frames) has sticky
+	// activation, so closing may show a beforeunload prompt
+	// (beforeunload.go MayPromptOnClose; any goroutine)
+	unloadHint atomic.Bool
+
+	// background tabs (hiddentrim.go): hideGen is bumped when hidden
+	// changes (stale trim timers do nothing); hidTrimmed: the page was
+	// trimmed while hidden, and still images that arrive stay undecoded
+	// until it is shown (any goroutine); hidAt: when the page was hidden
+	// (zero while visible)
+	hideGen    uint64
+	hidAt      time.Time
+	hidTrimmed atomic.Bool
+	// hl: the layout a hidden page gave back (hiddenlayout.go)
+	hl hidLayout
 }
 
 // NewPage creates a page showing about:blank and starts its event loop.
@@ -403,10 +572,14 @@ func NewPage(cfg Config) *Page {
 		histIdx:     -1,
 		storage:     map[string]*memStorage{},
 		session:     map[string]*memStorage{},
+		domBudget:   dom.NewBudget(), // membudget.go
 	}
+	p.domBudget.SetForeground(true)
 	p.comp.p = p
 	p.comp.noSmooth.Store(cfg.MediaPrefs.ReducedMotion)
+	p.vvInit() // viewport.go
 	go p.loop()
+	trackPage(p) // livecount.go
 	p.post("navigation", func() { p.loadBlank() })
 	return p
 }
@@ -501,6 +674,10 @@ func (p *Page) SetZoom(dpr float64) {
 		dpr = 5
 	}
 	p.post("rendering", func() {
+		if p.vv.on {
+			p.vvSetBase(dpr) // viewport.go: the page scale multiplies it
+			return
+		}
 		p.dpr = dpr
 		p.comp.invalidate()
 		if p.cur != nil {
@@ -514,30 +691,42 @@ func (p *Page) SetZoom(dpr float64) {
 // its tab is shown or hidden). Hidden pages pause image animations and
 // report document.visibilityState "hidden".
 func (p *Page) SetVisible(visible bool) {
+	p.domBudget.SetForeground(visible) // membudget.go
+	p.layoutShowing(visible)           // hiddenlayout.go: LayoutPending
 	p.post("rendering", func() {
 		if p.hidden == !visible {
 			return
 		}
 		p.hidden = !visible
+		p.noteVisibility()              // hiddentrim.go
 		defer p.captureVisible(visible) // capture.go: queued prompts
 		for _, ds := range p.allDocs() {
+			if bg, ok := ds.win.(interface{ SetBackground(bool) }); ok {
+				bg.SetBackground(!visible) // js process ceiling victim (membudget.go)
+			}
 			if sh, ok := ds.win.(interface{ SetHidden(bool) }); ok {
 				p.safely("visibility", func() { sh.SetHidden(!visible) })
 				ds.checkpoint()
 			}
 			if visible {
 				ds.resumeAnimations()
+			} else {
+				ds.releaseAnimCanvases() // animdec.go: a paused animation holds one frame
 			}
 		}
 		if visible {
 			p.dirty = true
 		} else {
+			if ds := p.cur; ds != nil {
+				// the interstitial input delay counts again from the next
+				// rendering step that shows the page (render.go): a click
+				// right after a script brings the tab back is not the user's
+				// answer to it
+				ds.shownAt = time.Time{}
+			}
 			// free the band pixels and frame buffers of background tabs
 			// (nothing is painted while hidden; renderStep)
-			p.comp.invalidate()
-			p.comp.dropPresented()
-			p.tiles.reset()
-			p.frame = nil
+			p.dropFrameBuffers() // framemem.go
 		}
 	})
 }
@@ -560,6 +749,12 @@ func (p *Page) SetVisible(visible bool) {
 func (p *Page) SendInput(ev platform.Event) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
+	if p.vv.on { // viewport.go: through the visual viewport
+		var ok bool
+		if ev, ok = p.vvInput(ev); !ok {
+			return
+		}
+	}
 	if we, ok := ev.(platform.WheelEvent); ok && we.DY != 0 && !we.Mods.Ctrl() {
 		p.comp.noteWheel() // (wheel-to-frame latency, ScrollStats)
 	}
@@ -681,7 +876,11 @@ func (p *Page) compositorInput(ev platform.Event) bool {
 func (p *Page) Eval(src string) {
 	p.post("dom-manipulation", func() {
 		if ds := p.cur; ds != nil && ds.scripting {
+			// privileged: eval inside it is exempt from CSP, like CDP's
+			// Runtime.evaluate (scripts.go runScriptWith, csp.go)
+			ds.evalPrivileged = true
 			ds.runScript(nil, src, "eval", false)
+			ds.evalPrivileged = false
 		}
 	})
 }
@@ -732,8 +931,13 @@ func (p *Page) Close() {
 	}
 	close(p.quit)
 	<-p.done
+	p.domBudget.Close()           // membudget.go: out of the process total
 	p.audio.stop(p.cfg.OnAudible) // media_audio.go
 	p.captureClose()              // capture.go
+	p.cbClose()                   // contentblock.go: its engine-change listener
+	p.notificationsPageClosed()   // notifications.go
+	untrackGPUPage(p)             // gpupolicy.go
+	untrackHWVPage(p)             // hwvpolicy.go
 }
 
 // loop is the page's event loop.
@@ -763,6 +967,7 @@ func (p *Page) iterate(timer *time.Timer) bool {
 	default:
 	}
 	p.markBusy()
+	p.noteJSWeight(time.Now()) // membudget.go
 	if p.histSnap.dirty.Load() {
 		p.publishHist() // sessionhist.go: once per task, not per history change
 	}
@@ -778,6 +983,10 @@ func (p *Page) iterate(timer *time.Timer) bool {
 			p.maybeRender(false)
 			return false
 		}
+	}
+	if p.fontWork(time.Now()) { // webfonts.go: not queued behind the tasks
+		p.maybeRender(false)
+		return false
 	}
 	if t, ok := p.pop(); ok {
 		p.tasksSinceTimers++
@@ -894,6 +1103,9 @@ func (p *Page) runTimers(now time.Time) bool {
 	if p.ab.frozen.Load() {
 		return false // abandoned (hang.go): no more page script
 	}
+	if p.domBudget.Abandoned() {
+		return false // StopOutOfMemory: the error page commits first (membudget.go)
+	}
 	for _, ds := range p.allDocs() {
 		if ds.unloaded {
 			continue
@@ -941,8 +1153,12 @@ func trimStack(b []byte) string {
 
 // shutdown runs on the loop goroutine when the page closes.
 func (p *Page) shutdown() {
+	p.relShutdown() // popup.go
+	p.swShutdown()  // serviceworker.go
 	p.bfFlush("masked")
+	p.dropFrameBuffers() // framemem.go: a closed page referenced a while longer keeps no frames
 	if ds := p.cur; ds != nil {
+		p.closeUnload(ds) // closeunload.go: pagehide, visibilitychange, unload (bounded)
 		p.safely("close", func() { ds.destroy() })
 		p.cur = nil
 	}

@@ -87,7 +87,7 @@ func TestPrefsPersistence(t *testing.T) {
 	if string(p2.Prefs().Extra("myfeature")) != `{"a":1}` {
 		t.Fatalf("extra = %s", p2.Prefs().Extra("myfeature"))
 	}
-	p2.Prefs().Update(func(p *Prefs) { p.GPC = true })
+	p2.Prefs().Update(func(p *Prefs) { p.GPC = !p.GPC }) // any change saves
 	p2.Close()
 	b, _ = os.ReadFile(filepath.Join(dir, "prefs.json"))
 	if !strings.Contains(string(b), `"futureField": "keep me"`) {

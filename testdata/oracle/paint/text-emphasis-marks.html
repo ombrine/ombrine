@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-emphasis marks: shapes, fill, position, color, string marks</title>
+<style>html,body{margin:0}body{background:#fff;color:#000;font:40px/80px "DejaVu Sans",sans-serif}
+div{position:absolute;white-space:nowrap;color:transparent}
+#a{left:10px;top:0;text-emphasis:filled dot #c00000}
+#b{left:300px;top:0;text-emphasis:circle #0000c0;text-emphasis-position:under right}
+#c{left:10px;top:100px;text-emphasis:open circle #00a000}
+#d{left:300px;top:100px;-webkit-text-emphasis:double-circle #c000c0}
+#e{left:10px;top:200px;text-emphasis:triangle #c06000;text-emphasis-position:under left}
+#f{left:300px;top:200px;text-emphasis:'X' #008080}
+#g{left:10px;top:300px;text-emphasis:'*' #606000;font-size:20px}
+#h{left:300px;top:300px;color:#0060c0;-webkit-text-fill-color:transparent;text-emphasis:filled}
+#i{left:10px;top:400px;text-emphasis:dot #ff0000}#i span{text-emphasis-color:#00c0c0}
+</style></head>
+<body>
+<div id="a">ab, c.</div>
+<div id="b">a b!</div>
+<div id="c">abc</div>
+<div id="d">ab</div>
+<div id="e">ab</div>
+<div id="f">aXY</div>
+<div id="g">abc def</div>
+<div id="h">ab</div>
+<div id="i">a<span>bc</span></div>
+</body></html>

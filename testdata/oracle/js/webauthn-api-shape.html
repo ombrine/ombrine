@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>WebAuthn API shape, option conversion errors, JSON helpers and RP ID rules on an IP-address origin</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<p>passkeys</p>
+<script>
+function b(s){return Uint8Array.from(s,function(c){return c.charCodeAt(0)})}
+T("shape",function(){var c=navigator.credentials;return [typeof c,c instanceof CredentialsContainer,c===navigator.credentials,typeof c.create,typeof c.get,typeof c.store,typeof c.preventSilentAccess,
+  typeof Credential,typeof PublicKeyCredential,PublicKeyCredential.prototype instanceof Credential,typeof AuthenticatorResponse,
+  AuthenticatorAttestationResponse.prototype instanceof AuthenticatorResponse,AuthenticatorAssertionResponse.prototype instanceof AuthenticatorResponse]});
+T("statics",function(){var P=PublicKeyCredential;return [typeof P.isUserVerifyingPlatformAuthenticatorAvailable,typeof P.isConditionalMediationAvailable,typeof P.getClientCapabilities,
+  typeof P.parseCreationOptionsFromJSON,typeof P.parseRequestOptionsFromJSON,typeof P.signalUnknownCredential,typeof P.signalAllAcceptedCredentials,typeof P.signalCurrentUserDetails]});
+T("proto",function(){var p=PublicKeyCredential.prototype;return ["rawId" in p,"response" in p,"authenticatorAttachment" in p,typeof p.getClientExtensionResults,typeof p.toJSON,"id" in Credential.prototype,"type" in Credential.prototype,
+  typeof AuthenticatorAttestationResponse.prototype.getPublicKey,typeof AuthenticatorAttestationResponse.prototype.getAuthenticatorData,typeof AuthenticatorAttestationResponse.prototype.getTransports,
+  typeof AuthenticatorAttestationResponse.prototype.getPublicKeyAlgorithm,"userHandle" in AuthenticatorAssertionResponse.prototype,"signature" in AuthenticatorAssertionResponse.prototype]});
+T("ctor",function(){new PublicKeyCredential()});
+T("parseCreate",function(){var o=PublicKeyCredential.parseCreationOptionsFromJSON({rp:{name:"Ex",id:"example.com"},user:{id:"dXNlcg",name:"a",displayName:"A"},challenge:"Y2hhbGxlbmdl",
+  pubKeyCredParams:[{type:"public-key",alg:-7}],excludeCredentials:[{type:"public-key",id:"AQID"}],authenticatorSelection:{residentKey:"required"},timeout:60000});
+  return [Object.keys(o).sort().join(),o.challenge instanceof ArrayBuffer,o.challenge.byteLength,o.user.id.byteLength,o.excludeCredentials[0].id.byteLength,o.attestation,o.timeout,
+  o.authenticatorSelection.userVerification,o.authenticatorSelection.requireResidentKey,o.hints.length,o.rp.id]});
+T("parseRequest",function(){var o=PublicKeyCredential.parseRequestOptionsFromJSON({challenge:"AAEC",rpId:"example.com",allowCredentials:[{type:"public-key",id:"_-8",transports:["usb"]}]});
+  return [Object.keys(o).sort().join(),o.challenge.byteLength,o.allowCredentials[0].id.byteLength,o.allowCredentials[0].transports.join(),o.userVerification]});
+T("parseBad",function(){PublicKeyCredential.parseRequestOptionsFromJSON({challenge:"+/=="})});
+T("parseMissing",function(){PublicKeyCredential.parseRequestOptionsFromJSON({})});
+window.done=false;
+var e=function(p){return p.then(function(v){return "ok:"+v},function(x){return x.name})};
+var user={id:b("u"),name:"a",displayName:"A"},rp={name:"Ex"};
+Promise.all([
+  e(navigator.credentials.create({publicKey:{rp:rp,user:user,pubKeyCredParams:[]}})),
+  e(navigator.credentials.create({publicKey:{rp:rp,user:{id:new Uint8Array(65),name:"a",displayName:"A"},challenge:b("c"),pubKeyCredParams:[]}})),
+  e(navigator.credentials.create({publicKey:{rp:rp,user:user,challenge:b("c"),pubKeyCredParams:[{type:"public-key",alg:-7}]}})),
+  e(navigator.credentials.get({publicKey:{challenge:b("c")}})),
+  e(navigator.credentials.get({mediation:"bogus",publicKey:{challenge:b("c")}})),
+  e(navigator.credentials.get({publicKey:{}})),
+  e(navigator.credentials.create({publicKey:{rp:rp,user:user,challenge:b("c"),pubKeyCredParams:[]},signal:AbortSignal.abort()})),
+  e(navigator.credentials.store(null)),
+  e(PublicKeyCredential.signalUnknownCredential({rpId:"example.com",credentialId:"AQID"})),
+  e(PublicKeyCredential.signalUnknownCredential({rpId:"example.com",credentialId:"+"}))
+]).then(function(a){R.async=a;window.done=true});
+</script>
+</body></html>

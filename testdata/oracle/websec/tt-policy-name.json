@@ -1,0 +1,10 @@
+{
+  "title": "Trusted Types policy names (trusted-types a 'allow-duplicates' default): a listed name is created (also twice), an unlisted one throws TypeError and fires a trusted-types-policy violation, a second default policy is refused",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "[R.a,R.a2,R.b,R.long]"},
+    {"js": "[R.default,R.default2,R.sink]"},
+    {"js": "V.slice().sort()"}
+  ]
+}

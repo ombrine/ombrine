@@ -25,8 +25,8 @@ import (
 // an editable target and not cancelled is inserted there as
 // insertFromDrop) or dragleave when the operation is none, then dragend
 // at the source. Escape cancels the drag. No mouseup/click follows a
-// drag. Drags into or out of the window (OS drag and drop) and across
-// frames are not supported; links and images are not draggable by
+// drag. Drags out of the window and across frames are not supported
+// (drags into it from other applications: extdrag.go); links and images are not draggable by
 // default here (a press-drag on them selects text instead).
 
 // DragDetail is the Detail of drag events (DragEvent).

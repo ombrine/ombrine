@@ -25,6 +25,12 @@ func (ds *docState) layoutTree() *layout.Tree {
 	if ds.unloaded {
 		return ds.tree
 	}
+	if ds.p.hl.held.Load() {
+		// a hidden page that gave its layout back is asked for it
+		// (hiddenlayout.go)
+		ds.p.layoutDemand()
+	}
+	ds.syncViewportMeta() // viewport.go: a meta viewport parsed since the last frame
 	vp := ds.viewport()
 	if ds.tree != nil && ds.treeVer == ds.renderVer() && ds.treeRes == ds.resGen && ds.treeSheets == ds.sheetGen && ds.treeVP == vp {
 		return ds.tree
@@ -34,6 +40,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 	}
 	ds.layoutBusy = true
 	defer func() { ds.layoutBusy = false }()
+	defer ds.p.guardLayout()() // membudget.go
 	if ds.treeVP != vp {
 		ds.res.SetMedia(ds.mediaEnv())
 	}
@@ -96,6 +103,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 		// some other way makes the layout start from scratch)
 		prev.NoteFontsChanged(ds.fontFams, ds.fontDB().Generation())
 	}
+	ds.layouts++
 	ds.p.safely("layout", func() { t = layout.Relayout(prev, ds.doc, ds.res, provider{ds}, vp) })
 	if t == nil && prev != nil {
 		// a panic while reusing the previous tree leaves it unusable
@@ -164,10 +172,19 @@ func (p *Page) wantsFrame() bool {
 		return true // bands to prepaint for the compositor (tiles.go)
 	}
 	for _, ds := range p.allDocs() {
+		if ds.renderThrottled {
+			// a hidden cross-origin frame asks for no rendering
+			// (framethrottle.go); scroll events still fire
+			if len(ds.in.scrollEvents) > 0 {
+				return true
+			}
+			continue
+		}
 		if ds.in.caretVisible() && ds.in.blinkPhase() != ds.in.paintedPhase {
 			return true
 		}
-		if ds.win.HasAnimationFrameCallbacks() || ds.renderVer() != ds.frameVer || ds.resGen != ds.frameRes ||
+		// (a hidden page runs no animation frame callbacks: hiddentrim.go)
+		if !p.hidden && ds.win.HasAnimationFrameCallbacks() || ds.renderVer() != ds.frameVer || ds.resGen != ds.frameRes ||
 			len(ds.in.scrollEvents) > 0 || ds.animPending || ds.animFull || ds.animationsRunning() || ds.smilDue() {
 			return true
 		}
@@ -190,8 +207,10 @@ func (p *Page) wantsFrame() bool {
 //     passed since it ended (adaptive back-off: a 200 ms layout of a
 //     large partial document lets the parser run for 800 ms).
 //   - After parsing, steps run every frameInterval, but never sooner
-//     than half the previous step's cost after it ended, so a page whose
-//     layout takes longer than a frame still leaves time for tasks.
+//     than half the previous step's cost after it ended when that cost
+//     exceeds a frame, so a page whose layout takes longer than a frame
+//     still leaves time for tasks. The cost excludes animation frame
+//     callbacks: a frame that runs them is painted (Chrome semantics).
 //
 // Frames that are not due for layout still run requestAnimationFrame
 // callbacks and CSS animation updates at the normal frame rate.
@@ -209,6 +228,11 @@ type renderSched struct {
 	cost     time.Duration // duration of the last full rendering step
 	laidOut  uint64        // generation of the last document laid out by a step
 	lightRun time.Time     // last light step (callbacks only)
+	// cb is the time the current full step spent in animation frame
+	// callbacks; it is not part of cost (Chrome semantics: a frame that
+	// runs rAF callbacks is painted, so expensive callbacks must not turn
+	// the next frames into light steps that draw but never paint).
+	cb time.Duration
 }
 
 // parsingDoc reports whether the current top-level document is still
@@ -234,10 +258,18 @@ func (p *Page) layoutDelay() time.Duration {
 		}
 	case parsing:
 		gap = max(parseRenderGap, parseRenderScale*p.sched.cost)
-	default:
+	case p.sched.cost > frameInterval:
+		// only a step that takes longer than a frame backs off: a cheap
+		// one right after expensive animation frame callbacks (excluded
+		// from cost) must not turn the next frame into a light step
 		gap = p.sched.cost / idleRenderBackoff
 	}
 	gap = min(gap, maxRenderBackoff)
+	if p.hidden {
+		// a background tab: one rendering step per hiddenFrameInterval
+		// (hiddentrim.go)
+		gap = max(gap, hiddenFrameInterval)
+	}
 	if d := gap - now.Sub(p.sched.end); d > wait {
 		wait = d
 	}
@@ -259,8 +291,11 @@ func (p *Page) frameWait() time.Duration {
 // wantsLightFrame reports whether animation frame callbacks or CSS
 // animations want frames at the normal rate.
 func (p *Page) wantsLightFrame() bool {
+	if p.hidden {
+		return false // hiddentrim.go
+	}
 	for _, ds := range p.allDocs() {
-		if ds.win.HasAnimationFrameCallbacks() || ds.animationsRunning() {
+		if !ds.renderThrottled && (ds.win.HasAnimationFrameCallbacks() || ds.animationsRunning()) {
 			return true
 		}
 	}
@@ -278,18 +313,21 @@ func (p *Page) maybeRender(force bool) bool {
 		}
 		// layout is not due yet: run the callbacks of this frame only
 		p.lastFrame = time.Now()
+		p.gpuHintFrame() // gpuhint.go: WebGL frame timing
 		p.safely("render", p.lightStep)
 		return true
 	}
 	start := time.Now()
 	p.lastFrame = start
+	p.sched.cb = 0
+	p.gpuHintFrame() // gpuhint.go
 	p.safely("render", p.renderStep)
 	p.safely("platform", p.afterRender)
 	p.sched.end = time.Now()
-	p.sched.cost = p.sched.end.Sub(start)
+	p.sched.cost = max(p.sched.end.Sub(start)-p.sched.cb, 0)
 	if ds := p.cur; ds != nil && ds.tree != nil {
 		p.sched.laidOut = ds.gen
-		if ds.shownAt.IsZero() {
+		if ds.shownAt.IsZero() && !p.hidden { // a background tab shows nothing yet (SetVisible)
 			ds.shownAt = p.sched.end
 		}
 	}
@@ -309,15 +347,17 @@ func (p *Page) lightStep() {
 			continue
 		}
 		d.fireScrollEvents()
-		d.updateWebAnimations() // waapi.go: before animation frame callbacks
-		if d.win.HasAnimationFrameCallbacks() && !d.scriptRenderBlocked() {
-			ts := float64(time.Since(d.start).Microseconds()) / 1000
-			d.win.RunAnimationFrameCallbacks(ts)
-			d.checkpoint()
+		if !d.renderThrottled { // hidden cross-origin frame (framethrottle.go)
+			d.updateWebAnimations() // waapi.go: before animation frame callbacks
+			if d.win.HasAnimationFrameCallbacks() && !d.scriptRenderBlocked() && !p.hidden {
+				ts := float64(time.Since(d.start).Microseconds()) / 1000
+				d.win.RunAnimationFrameCallbacks(ts)
+				d.checkpoint()
+			}
+			d.commitWebAnimations() // waapi.go: pending play/pause tasks
+			d.updateAnimations()
+			d.updateSMIL()
 		}
-		d.commitWebAnimations() // waapi.go: pending play/pause tasks
-		d.updateAnimations()
-		d.updateSMIL()
 		d.tree.RememberPositionOptions() // anchor positioning: the layouts since the last frame
 		if p.cur != ds {
 			return
@@ -329,6 +369,7 @@ func (p *Page) lightStep() {
 // scroll events, animation frame callbacks, layout, rendering observers
 // and painting (only the animated image boxes when nothing else changed).
 func (p *Page) renderStep() {
+	p.tiles.more = false // (set again by paintTiled: tiles.go)
 	ds := p.cur
 	if ds == nil {
 		return
@@ -339,15 +380,19 @@ func (p *Page) renderStep() {
 			continue
 		}
 		d.fireScrollEvents()
-		d.updateWebAnimations() // waapi.go: before animation frame callbacks
-		if d.win.HasAnimationFrameCallbacks() && !d.scriptRenderBlocked() {
-			ts := float64(time.Since(d.start).Microseconds()) / 1000
-			d.win.RunAnimationFrameCallbacks(ts)
-			d.checkpoint()
+		if !d.renderThrottled { // hidden cross-origin frame (framethrottle.go)
+			d.updateWebAnimations() // waapi.go: before animation frame callbacks
+			if d.win.HasAnimationFrameCallbacks() && !d.scriptRenderBlocked() && !p.hidden {
+				cbStart := time.Now()
+				ts := float64(cbStart.Sub(d.start).Microseconds()) / 1000
+				d.win.RunAnimationFrameCallbacks(ts)
+				d.checkpoint()
+				p.sched.cb += time.Since(cbStart)
+			}
+			d.commitWebAnimations() // waapi.go: pending play/pause tasks
+			d.updateAnimations()
+			d.updateSMIL()
 		}
-		d.commitWebAnimations() // waapi.go: pending play/pause tasks
-		d.updateAnimations()
-		d.updateSMIL()
 		if p.cur != ds {
 			return
 		}
@@ -362,15 +407,22 @@ func (p *Page) renderStep() {
 				p.cfg.OnTitle(t)
 			}
 		}
-		if p.cfg.Profile != nil && t != "" && t != ds.histTitle {
+		if p.cfg.Profile != nil && t != "" && t != ds.histTitle && ds.historyTitled() {
 			ds.histTitle = t
 			p.cfg.Profile.History().SetTitle(p.urlStr, t)
 		}
 	}
+	p.vvCheck(ds) // viewport.go: <meta name="viewport">
 	if ds.renderBlocked() {
 		return
 	}
-	tree := ds.layoutTree()
+	if p.layoutHeld() {
+		// a hidden page that gave its layout back lays out on demand
+		// only (hiddenlayout.go): styles, and what follows that needs
+		// no layout
+		p.settleHeld()
+	}
+	tree := ds.stepTree()
 	if tree != nil {
 		ds.updateFrameSizes()
 		ds.flushAutofocus(tree)
@@ -399,10 +451,11 @@ func (p *Page) renderStep() {
 			}
 		}
 	}
-	tree = ds.layoutTree()
+	tree = ds.stepTree()
 	if tree != nil {
 		ds.updateFrameSizes()
-		ds.afValidateMenu() // autofill dropdown: still on screen (autofill.go)
+		ds.afValidateMenu()       // autofill dropdown: still on screen (autofill.go)
+		p.updateFrameThrottling() // framethrottle.go: from the next step
 	}
 	for _, d := range p.allDocs() {
 		d.startNearLazyImages() // lazyimg.go
@@ -445,7 +498,7 @@ func (p *Page) renderStep() {
 		d.frameVer, d.frameRes = d.renderVer(), d.resGen
 		d.in.paintedPhase = d.in.blinkPhase()
 	}
-	if content || p.scrolled {
+	if (content || p.scrolled) && !p.layoutHeld() {
 		p.textFrame() // text mode (textgrid.go)
 	}
 	p.dirty, p.scrolled = false, false
@@ -461,7 +514,27 @@ func (p *Page) renderStep() {
 	}
 	p.frameDmgOK = false // (set by the partial paths below)
 	p.paintSeq++
+	if sx, sy, ok := p.snapScroll(ds, tree); ok {
+		// a fractional root scroll offset is painted at the nearest
+		// whole device pixel (as Chromium snaps the scroll translation),
+		// so that the frame can come from the tile cache and the
+		// compositor; hit testing and script keep the exact offset
+		fx, fy := ds.scrollX, ds.scrollY
+		ds.scrollX, ds.scrollY = sx, sy
+		tree.SetScroll(nil, sx, sy)
+		defer func() {
+			ds.scrollX, ds.scrollY = fx, fy
+			tree.SetScroll(nil, fx, fy)
+		}()
+	}
+	p.tiles.noPresent = false
 	if p.paintTiled(ds, tree, content, animRect, animFull) {
+		if p.tiles.noPresent {
+			// a fling raster step: the compositor presents (tilefling.go)
+			p.tiles.noPresent = false
+			p.comp.requestFrame()
+			return
+		}
 		p.deliver()
 		return
 	}
@@ -486,7 +559,8 @@ func (p *Page) renderStep() {
 // last delivered frame (nothing when no pixel changed).
 func (p *Page) deliver() {
 	p.frames++
-	p.present(p.frame) // compositor.go
+	p.present(p.frame)        // compositor.go
+	p.hl.pending.Store(false) // hiddenlayout.go: LayoutPending
 }
 
 // paintFrame paints the viewport into the page's frame buffer.

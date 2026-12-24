@@ -140,9 +140,66 @@ type compositor struct {
 	// partial repaint since then changed it only inside Page.frameDmg)
 	prevLoop bool
 	prevSeq  uint64 // Page.paintSeq of that frame
+	// readDirty: the part of prev changed since the last Page.ReadFrame
+	readDirty image.Rectangle
 
 	stats compStats
 	lat   wheelLat
+	// touchAt: the last touch scroll (touchScroll), which counts as
+	// scrolling like a wheel event (wheelActive)
+	touchAt time.Time
+	// lastDecline: why scrollWheelLocked last declined (statistics)
+	lastDecline string
+	// compShown: prev is a compositor frame of compDS at offset compY
+	compShown bool
+	compDS    *docState // identity only
+	compY     float64
+	// vel: velocity of the compositor's own scrolls (device px/s,
+	// positive downwards, smoothed), for the raster priorities of a
+	// fling (tiles.go flingPlan); velAcc: device px moved since velAt;
+	// movedAt: the last move
+	vel            float64
+	velAcc         float64
+	velAt, movedAt time.Time
+}
+
+// noteMoveLocked records a compositor scroll by d device px (cp.mu
+// held): the velocity is measured over steps of at least velStep.
+func (cp *compositor) noteMoveLocked(d float64, now time.Time) {
+	const velStep = 12 * time.Millisecond
+	if math.IsNaN(d) || math.IsInf(d, 0) {
+		return
+	}
+	if cp.movedAt.IsZero() || now.Sub(cp.movedAt) > velIdle {
+		// a new scroll: no velocity until a step was measured
+		cp.vel, cp.velAcc, cp.velAt = 0, 0, now
+	}
+	cp.movedAt = now
+	cp.velAcc += d
+	if dt := now.Sub(cp.velAt); dt >= velStep {
+		v := cp.velAcc / dt.Seconds()
+		if cp.vel == 0 || (v > 0) != (cp.vel > 0) {
+			cp.vel = v
+		} else {
+			cp.vel = 0.5*cp.vel + 0.5*v
+		}
+		cp.velAcc, cp.velAt = 0, now
+	}
+}
+
+// velIdle: a compositor scroll this long after the previous one starts
+// a new movement (its velocity is not the old one's).
+const velIdle = 100 * time.Millisecond
+
+// scrollVelocity returns the velocity of the compositor's current
+// scroll (device px/s, positive downwards; 0 when it is not moving).
+func (cp *compositor) scrollVelocity(now time.Time) float64 {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if cp.movedAt.IsZero() || now.Sub(cp.movedAt) > velIdle {
+		return 0
+	}
+	return cp.vel
 }
 
 // compStats are counters for tests and benchmarks.
@@ -160,6 +217,38 @@ type compStats struct {
 	animated        int            // wheel scrolls animated (smooth scrolling)
 	animFrames      int            // compositor frames of smooth scroll animations
 	commits         map[string]int // commits by reason the fast path is declined ("" usable)
+	touchDeclined   map[string]int // touch scrolls left to the loop, by reason (touch.go)
+	drops           int            // commits dropped (invalidate)
+	swaps           int            // compositor frames presented without a diff (scrolled)
+	loopScrolls     int            // root scrolls made by the loop (mainScrolled)
+	// device rows composed by compositor frames, and those of them
+	// shown without a current band: missing (background fill), from
+	// low bands, from stale bands
+	rows, missRows, lowRows, staleRows int64
+	// blank: viewport-seconds of missing area on screen (each presented
+	// frame's missing fraction times how long it stayed up), and the
+	// longest time the screen kept missing area
+	blank        float64
+	blankLongest time.Duration
+	shownFrac    float64   // missing fraction of the frame on screen
+	shownAt      time.Time // when it was presented
+	blankSince   time.Time // since when missing area has been on screen (zero: none)
+}
+
+// noteShown records a presented frame whose missing (unrasterized)
+// area is frac of the viewport (cp.mu held).
+func (s *compStats) noteShown(frac float64, now time.Time) {
+	if !s.shownAt.IsZero() && s.shownFrac > 0 {
+		s.blank += s.shownFrac * now.Sub(s.shownAt).Seconds()
+	}
+	switch {
+	case frac > 0 && s.blankSince.IsZero():
+		s.blankSince = now
+	case frac <= 0 && !s.blankSince.IsZero():
+		s.blankLongest = max(s.blankLongest, now.Sub(s.blankSince))
+		s.blankSince = time.Time{}
+	}
+	s.shownFrac, s.shownAt = frac, now
 }
 
 func (s *compStats) decline(why string) {
@@ -249,25 +338,35 @@ func (cp *compositor) noteWheel() {
 // compCommit is what the loop publishes for the compositor. Everything
 // in it is immutable once published.
 type compCommit struct {
-	ds      *docState // identity only: never dereferenced off the loop
-	gen     uint64
-	w, h    int
-	dpr     float64
-	sx, sy  float64 // committed viewport scroll offset (CSS px)
-	maxY    float64 // largest root scroll offset
-	vw, vh  float64 // viewport size (CSS px)
-	bands   map[int]*image.RGBA
+	ds     *docState // identity only: never dereferenced off the loop
+	gen    uint64
+	w, h   int
+	dpr    float64
+	sx, sy float64 // committed viewport scroll offset (CSS px)
+	maxY   float64 // largest root scroll offset
+	vw, vh float64 // viewport size (CSS px)
+	bands  map[int]*image.RGBA
 	// stale: bands rasterized for an earlier layout tree or element
 	// scroll state and not verified against this one (they hold what the
 	// document looked like a few frames ago: shown instead of white
 	// where bands has none, while the loop is too busy to paint)
-	stale   map[int]*image.RGBA
-	vl      *image.RGBA // viewport layer pixels (premultiplied), nil if empty
-	vlAt    image.Point // device position of vl in the frame
+	stale map[int]*image.RGBA
+	// low: low-resolution bands (lowres.go), shown scaled up where there
+	// is neither a current nor a stale band
+	low map[int]*image.RGBA
+	// bg: the page's background colour (RGBA, opaque), where there is
+	// no band at all (tilefling.go canvasColor)
+	bg   [4]uint8
+	vl   *image.RGBA // viewport layer pixels (premultiplied), nil if empty
+	vlAt image.Point // device position of vl in the frame
 	// segs: the rest of the viewport layer when it has backdrop-filter
 	// groups (layout/vpbackdrop.go): each applies its backdrop over the
 	// frame composited so far, then its pixels are composited
 	segs []compSeg
+	// layers: with more than one scrolling layer (layers in paint order,
+	// complayers.go), the layers above the first, composited in order
+	// over its bands (vl and segs are then unused)
+	layers  []compLayer
 	bar     compBar
 	regions []compRegion
 	// lo, hi: the root offsets (CSS px) the commit's viewport layer is
@@ -325,7 +424,9 @@ func (cp *compositor) invalidate() {
 		}
 		cp.c = nil
 		cp.gen++
+		cp.stats.drops++
 	}
+	cp.compShown, cp.compDS = false, nil
 	d := cp.drag
 	cp.drag = nil
 	cp.mu.Unlock()
@@ -418,6 +519,7 @@ func (cp *compositor) scrollWheelLocked(c *compCommit, e platform.WheelEvent, ac
 		if !acked { // (an acked event was counted when it was declined first)
 			cp.stats.decline(why)
 		}
+		cp.lastDecline = why
 		return false
 	}
 	dx, dy := e.DX, e.DY
@@ -443,7 +545,16 @@ func (cp *compositor) scrollWheelLocked(c *compCommit, e platform.WheelEvent, ac
 	}
 	ny := math.Max(0, math.Min(base+dy, c.maxY))
 	if d := ny * c.dpr; d != math.Trunc(d) {
-		return decline("fractional")
+		// a page at a fractional offset (scrollTo with fractions, zoom):
+		// the wheel lands on the nearest device pixel instead (at most
+		// half a device pixel off the exact delta)
+		if d = math.Round(d); d > c.maxY*c.dpr {
+			d = math.Floor(c.maxY * c.dpr)
+		}
+		// (within the tolerance of wholeDev: the frame is painted at d)
+		if ny = d / c.dpr; math.Abs(ny*c.dpr-d) > 1e-6 {
+			return decline("fractional")
+		}
 	}
 	if ny < c.lo || ny > c.hi {
 		return decline("sticky range")
@@ -606,6 +717,7 @@ func (cp *compositor) stepAnimLocked(now time.Time) time.Duration {
 	y = math.Round(y*c.dpr) / c.dpr
 	y = math.Max(0, math.Min(y, c.maxY))
 	if cur := c.sy + cp.infl + cp.pend; y != cur {
+		cp.noteMoveLocked((y-cur)*c.dpr, now)
 		cp.pend += y - cur
 		cp.pendDS = c.ds
 		cp.has.Store(true)
@@ -647,6 +759,7 @@ func (cp *compositor) animating() bool {
 // scrollLocked moves the compositor offset by d (CSS px, already
 // clamped) and asks for a frame. cp.mu is held.
 func (cp *compositor) scrollLocked(c *compCommit, d float64) {
+	cp.noteMoveLocked(d*c.dpr, time.Now())
 	cp.pend += d
 	cp.pendDS = c.ds
 	cp.has.Store(true)
@@ -811,6 +924,9 @@ func (ds *docState) applyCompositorScroll(dy float64) {
 // itself (script, a wheel event it handled, scroll restoration): the
 // commit's offset is stale until the next tiled frame.
 func (p *Page) mainScrolled() {
+	p.comp.mu.Lock()
+	p.comp.stats.loopScrolls++
+	p.comp.mu.Unlock()
 	p.comp.cancelAnim()
 	p.comp.invalidate()
 }
@@ -884,10 +1000,46 @@ type vlCache struct {
 	vl        *image.RGBA
 	at        image.Point
 	segs      []compSeg
+	vls       []compLayer // viewport layer captures (layers in paint order)
+	planID    uint64
 	bar       compBar
 	lo, hi    float64
 	ok, valid bool
 	seen      int // tileStats.frames of the last tiled frame it was the viewport layer of
+	// stale: a capture skipped (churn) left this one out of date; cost:
+	// what the last capture took; next: no capture of a churning layer
+	// before then (vlChurnGap)
+	stale bool
+	cost  time.Duration
+	next  time.Time
+}
+
+// A viewport layer whose content changes every frame (an animated image,
+// a video or a frame in fixed content) and whose capture costs more than
+// vlCaptureCheap is captured at most every vlChurnGap while the user is
+// not scrolling (no wheel event for vlScrollIdle), every vlAnimGap while
+// a CSS animation or transition of the document runs: the commits in
+// between decline compositor scrolls ("viewport layer animating"). A
+// wheel event then is scrolled by the loop, and the captures resume
+// every frame until the wheel is idle again.
+var vlCaptureCheap = 4 * time.Millisecond // (a variable for tests)
+
+const (
+	vlChurnGap   = 250 * time.Millisecond
+	vlAnimGap    = time.Second // vlChurnGap while CSS animations run
+	vlScrollIdle = time.Second
+)
+
+// wheelActive reports whether a wheel event (noteWheel) or a touch
+// scroll reached the page less than vlScrollIdle before now.
+func (cp *compositor) wheelActive(now time.Time) bool {
+	cp.mu.Lock()
+	last := cp.lat.last
+	if cp.touchAt.After(last) {
+		last = cp.touchAt
+	}
+	cp.mu.Unlock()
+	return !last.IsZero() && now.Sub(last) < vlScrollIdle
 }
 
 // commitCompositor publishes the tiled frame just painted for the
@@ -904,7 +1056,7 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 	vp := ds.viewport()
 	_, sh, _, ch := tree.ScrollInfo(nil)
 	c := &compCommit{ds: ds, w: w, h: h, dpr: dpr, sx: ds.scrollX, sy: ds.scrollY,
-		maxY: math.Max(0, sh-ch), vw: vp.W, vh: vp.H}
+		maxY: math.Max(0, sh-ch), vw: vp.W, vh: vp.H, bg: ds.canvasColor()}
 	if ds.overlaysActive() {
 		c.noFast = "overlays"
 	}
@@ -930,45 +1082,126 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 		// vpSame (vpcache.go): this frame recomposited the previous one
 		// in place and no viewport item changed; the capture is still
 		// the viewport layer if it was the previous frame's (seen) and
-		// no sticky box can have moved
-		same := p.vpc.vpSame && vc.valid && vc.seen == tc.stats.frames-1 && len(ds.wheel.sticky) == 0 &&
+		// no sticky box can have moved (they are viewport items); their
+		// range is computed again (the scrolling content may have changed)
+		same := p.vpc.vpSame && vc.valid && !vc.stale && vc.seen == tc.stats.frames-1 && vc.planID == tc.planID &&
 			vc.escGen == ds.elemScrollGen && vc.loadGen == ds.loadGen && vc.sx == ds.scrollX && vc.w == w && vc.h == h && vc.dpr == dpr &&
 			ds.scrollY >= vc.lo && ds.scrollY <= vc.hi
 		if same {
 			vc.tree, vc.dgen = tree, tree.DisplayGen()
+			if st := ds.wheel.sticky; len(st) > 0 {
+				vc.lo, vc.hi = ds.stickyRange(tree, st, c.maxY)
+			}
 		}
-		if !same && !(scrollOnly && vc.valid && vc.tree == tree && vc.dgen == tree.DisplayGen() && vc.escGen == ds.elemScrollGen &&
+		reuse := same || scrollOnly && vc.valid && !vc.stale && vc.tree == tree && vc.dgen == tree.DisplayGen() && vc.escGen == ds.elemScrollGen && vc.planID == tc.planID &&
 			vc.loadGen == ds.loadGen && vc.sx == ds.scrollX && vc.w == w && vc.h == h && vc.dpr == dpr &&
-			ds.scrollY >= vc.lo && ds.scrollY <= vc.hi) {
-			vl, at, segs, bar, ok := p.captureViewportLayer(ds, tree)
+			ds.scrollY >= vc.lo && ds.scrollY <= vc.hi
+		// churn: the previous frame's capture is out of date already: a
+		// stationary frame repainted viewport-layer content, or, once the
+		// page has loaded, a new display list (while it loads, display
+		// lists change for other reasons and the compositor is wanted)
+		churn := !reuse && vc.valid && vc.seen == tc.stats.frames-1 && vc.planID == tc.planID && vc.w == w && vc.h == h && vc.dpr == dpr &&
+			(p.vpc.vpChanged || ds.loadFired && (vc.tree != tree || vc.dgen != tree.DisplayGen()))
+		p.vpc.vpChanged = false
+		now := time.Now()
+		switch {
+		case reuse:
+		case churn && vc.cost > vlCaptureCheap && (now.Before(vc.next) || ds.animationsRunning() && !vc.next.IsZero() && now.Before(vc.next.Add(vlAnimGap-vlChurnGap))) && !p.comp.wheelActive(now):
+			// (while a CSS animation or transition runs, e.g. an
+			// off-canvas menu sliding in, every frame churns: captured
+			// at most every vlAnimGap; on a slow device each frame
+			// outlasted vlChurnGap and was painted twice)
+			if !vc.stale {
+				// (a frame once the gap is over, should nothing else ask
+				// for one)
+				p.scheduleFrame(vc.next.Sub(now))
+			}
+			vc.stale = true
+			vc.seen = tc.stats.frames
+			c.noFast = "viewport layer animating"
+		default:
+			vl, at, segs, vls, bar, ok := p.captureViewportLayer(ds, tree)
 			lo, hi := 0.0, c.maxY
 			if st := ds.wheel.sticky; len(st) > 0 {
 				lo, hi = ds.stickyRange(tree, st, c.maxY)
 			}
+			next := time.Time{}
+			if churn {
+				next = now.Add(vlChurnGap)
+			}
 			*vc = vlCache{tree: tree, dgen: tree.DisplayGen(), escGen: ds.elemScrollGen, loadGen: ds.loadGen, sx: ds.scrollX,
-				w: w, h: h, dpr: dpr, vl: vl, at: at, segs: segs, bar: bar, lo: lo, hi: hi, ok: ok, valid: true}
+				w: w, h: h, dpr: dpr, vl: vl, at: at, segs: segs, vls: vls, planID: tc.planID, bar: bar, lo: lo, hi: hi, ok: ok, valid: true,
+				cost: time.Since(now), next: next}
 		}
+	}
+	if c.noFast == "" {
+		vc := &p.vlLast
 		vc.seen = tc.stats.frames
 		c.vl, c.vlAt, c.segs, c.bar, c.lo, c.hi = vc.vl, vc.at, vc.segs, vc.bar, vc.lo, vc.hi
+		// (the layers in paint order hold over the range paintTiled
+		// planned them for: the whole scroll range, or a few viewports)
+		c.lo, c.hi = math.Max(c.lo, tc.planLo), math.Min(c.hi, tc.planHi)
 		if !vc.ok {
 			c.noFast = "scrollbar"
 		}
 	}
 	if c.noFast == "" {
+		// scrolling layers above the first (layers in paint order)
+		ups := make([]*compLayer, tc.nScroll)
+		if tc.nScroll > 1 {
+			v := 0
+			for _, l := range tc.plan[1:] {
+				if !l.Viewport {
+					cl := compLayer{scroll: true, sl: l.Scroll, bands: map[int]*image.RGBA{}, blend: l.Blend}
+					if l.HasBackdrop() {
+						cl.bds = tree.LayerBackdrops(l, geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY)))
+					}
+					c.layers = append(c.layers, cl)
+					continue
+				}
+				if v >= len(p.vlLast.vls) {
+					c.noFast = "layers"
+					break
+				}
+				c.layers = append(c.layers, p.vlLast.vls[v])
+				v++
+			}
+			for i := range c.layers { // (pointers into c.layers: after the appends)
+				if c.layers[i].scroll {
+					if sl := c.layers[i].sl; sl > 0 && sl < len(ups) {
+						ups[sl] = &c.layers[i]
+					}
+				}
+			}
+		}
+		if len(tc.low) > 0 {
+			c.low = make(map[int]*image.RGBA, len(tc.low))
+			for j, lb := range tc.low {
+				c.low[j] = lb.img
+			}
+		}
 		c.bands = make(map[int]*image.RGBA, len(tc.bands))
-		for i, b := range tc.bands {
+		for key, b := range tc.bands {
 			if !b.valid || b.failed {
 				continue
 			}
+			sl, i := bandOf(key)
+			bands, stale := &c.bands, &c.stale
+			if sl > 0 {
+				if sl >= len(ups) || ups[sl] == nil {
+					continue
+				}
+				bands, stale = &ups[sl].bands, &ups[sl].stale
+			}
 			b.shared = true
 			if len(b.dirty) == 0 && b.tree == tree && b.scrollGen == ds.elemScrollGen {
-				c.bands[i] = b.img
+				(*bands)[i] = b.img
 				continue
 			}
-			if c.stale == nil {
-				c.stale = map[int]*image.RGBA{}
+			if *stale == nil {
+				*stale = map[int]*image.RGBA{}
 			}
-			c.stale[i] = b.img
+			(*stale)[i] = b.img
 		}
 	}
 	cp.mu.Lock()
@@ -1020,6 +1253,8 @@ func (p *Page) present(frame *image.RGBA) {
 		if ds := p.cur; ds != nil {
 			cp.lat.presented(ds, ds.scrollY, true)
 		}
+		cp.stats.noteShown(0, time.Now())
+		cp.compShown = false
 		cp.stats.partialPresents++
 		cp.prevSeq = p.paintSeq
 		return
@@ -1028,6 +1263,8 @@ func (p *Page) present(frame *image.RGBA) {
 	if ds := p.cur; ds != nil {
 		cp.lat.presented(ds, ds.scrollY, true)
 	}
+	cp.stats.noteShown(0, time.Now())
+	cp.compShown = false
 	cp.prevLoop, cp.prevSeq = true, p.paintSeq
 }
 
@@ -1049,10 +1286,18 @@ func (cp *compositor) presentLocked(frame *image.RGBA) {
 	}
 }
 
-// dropPresented forgets the last presented frame (hidden pages free it).
+// dropPresented forgets the last presented frame and frees the
+// compositor's frame buffer (hidden pages: dropFrameBuffers). A frame
+// the compositor goroutine is compositing meanwhile does not keep its
+// buffer (frame: no commit).
 func (cp *compositor) dropPresented() {
 	cp.mu.Lock()
-	cp.prev, cp.prevLoop = nil, false
+	cp.prev, cp.prevLoop, cp.compShown = nil, false, false
+	if cp.using == nil { // (else the compositor goroutine is composing into it)
+		frames.put(cp.buf) // framemem.go
+	}
+	cp.buf = nil
+	cp.readDirty = image.Rectangle{}
 	cp.mu.Unlock()
 }
 
@@ -1064,6 +1309,7 @@ func (cp *compositor) diffInLocked(f *image.RGBA, r image.Rectangle) image.Recta
 		o := f.PixOffset(r.Min.X, y)
 		copy(cp.prev.Pix[o:o+4*r.Dx()], f.Pix[o:o+4*r.Dx()])
 	}
+	cp.readDirty = cp.readDirty.Union(r)
 	return r
 }
 
@@ -1073,6 +1319,7 @@ func (cp *compositor) diffLocked(f *image.RGBA) image.Rectangle {
 	if cp.prev == nil || cp.prev.Rect != f.Rect {
 		cp.prev = image.NewRGBA(f.Rect)
 		copy(cp.prev.Pix, f.Pix)
+		cp.readDirty = f.Rect
 		return f.Rect
 	}
 	r := diffRect(cp.prev, f)
@@ -1080,6 +1327,7 @@ func (cp *compositor) diffLocked(f *image.RGBA) image.Rectangle {
 		o := y*f.Stride + 4*r.Min.X
 		copy(cp.prev.Pix[o:o+4*r.Dx()], f.Pix[o:o+4*r.Dx()])
 	}
+	cp.readDirty = cp.readDirty.Union(r)
 	return r
 }
 
@@ -1141,17 +1389,24 @@ func (cp *compositor) frame() {
 		cp.using = c
 		cp.mu.Unlock()
 		if buf == nil || buf.Rect.Dx() != c.w || buf.Rect.Dy() != c.h {
-			buf = image.NewRGBA(image.Rect(0, 0, c.w, c.h))
+			buf = frames.get(c.w, c.h) // framemem.go
 		}
-		missing, stale := c.compose(buf, y)
+		var cnt composeRows
+		missing, stale := c.composeCount(buf, y, &cnt)
 		cp.mu.Lock()
 		cp.using = nil
-		cp.buf = buf
-		if cp.gen != gen || cp.c != c || c.sy+cp.infl+cp.pend != y {
-			cp.mu.Unlock()
-			continue // a new commit or offset arrived meanwhile: again
+		if cp.c != nil { // (else dropped, or about to be: dropPresented)
+			cp.buf = buf
 		}
-		cp.want = false
+		if cp.gen != gen || cp.c != c {
+			cp.mu.Unlock()
+			continue // a new commit arrived meanwhile: again
+		}
+		// the offset may have moved on meanwhile: the frame is presented
+		// all the same and another one composed (retrying instead would
+		// present nothing for as long as a fling outpaces composition)
+		moved := c.sy+cp.infl+cp.pend != y
+		cp.want = moved
 		cp.stats.frames++
 		if cp.anim.on {
 			cp.stats.animFrames++
@@ -1162,10 +1417,35 @@ func (cp *compositor) frame() {
 		if stale {
 			cp.stats.stale++
 		}
-		cp.presentLocked(buf)
+		cp.stats.rows += int64(c.h)
+		cp.stats.missRows += int64(cnt.missing)
+		cp.stats.lowRows += int64(cnt.low)
+		cp.stats.staleRows += int64(cnt.stale)
+		cp.stats.noteShown(float64(cnt.missing)/float64(max(c.h, 1)), time.Now())
+		if cp.compShown && cp.compDS == c.ds && cp.compY != y && cp.prev != nil && cp.prev.Rect == buf.Rect && cp.buf == buf {
+			// scrolled since the last compositor frame: the whole frame
+			// changed, so it becomes the presented frame as it is (no
+			// diff, no copy) and the old one the next frame's buffer
+			old := cp.prev
+			cp.prev, cp.buf = buf, old
+			cp.readDirty = buf.Rect
+			if cp.p.cfg.OnFrame != nil {
+				cp.p.cfg.OnFrame(buf, buf.Rect)
+			}
+			cp.stats.swaps++
+		} else {
+			cp.presentLocked(buf)
+		}
+		cp.compShown, cp.compDS, cp.compY = true, c.ds, y
 		cp.lat.presented(c.ds, y, false)
 		cp.prevLoop = false
 		cp.mu.Unlock()
+		if moved {
+			select {
+			case cp.wake <- struct{}{}:
+			default:
+			}
+		}
 		return
 	}
 	select { // still moving: try again
@@ -1177,7 +1457,22 @@ func (cp *compositor) frame() {
 // compose paints the frame of commit c at root offset y (CSS px) into
 // dst. It reports whether bands were missing (painted white) or stale.
 func (c *compCommit) compose(dst *image.RGBA, y float64) (missing, stale bool) {
+	return c.composeCount(dst, y, nil)
+}
+
+// composeRows counts the device rows of a composed frame shown without
+// a current band of the first scrolling layer: missing (background
+// fill), from a low band, or from a stale band.
+type composeRows struct{ missing, low, stale int }
+
+// composeCount is compose, counting the rows shown without a current
+// band into cnt (if not nil).
+func (c *compCommit) composeCount(dst *image.RGBA, y float64, cnt *composeRows) (missing, stale bool) {
+	if cnt == nil {
+		cnt = &composeRows{}
+	}
 	sy := int(math.Round(y * c.dpr))
+	var lowRows map[int]bool // bands shown from a low band (which holds every scrolling layer)
 	w, h := c.w, c.h
 	for row := 0; row < h; {
 		docRow := sy + row
@@ -1188,6 +1483,20 @@ func (c *compCommit) compose(dst *image.RGBA, y float64) (missing, stale bool) {
 		if b == nil {
 			if b = c.stale[i]; b != nil {
 				stale = true
+				cnt.stale += n
+			}
+		}
+		if b == nil {
+			if lb := c.low[docRow/lowBandDev]; lb != nil {
+				composeLow(dst, lb, docRow/lowBandDev, sy, row, n)
+				stale = true
+				cnt.low += n
+				if lowRows == nil {
+					lowRows = map[int]bool{}
+				}
+				lowRows[i] = true
+				row += n
+				continue
 			}
 		}
 		for k := 0; k < n; k++ {
@@ -1196,13 +1505,31 @@ func (c *compCommit) compose(dst *image.RGBA, y float64) (missing, stale bool) {
 				bo := (docRow + k - i*tileBandDev) * b.Stride
 				copy(dst.Pix[do:do+4*w], b.Pix[bo:bo+4*w])
 			} else {
-				fillRow(dst.Pix[do : do+4*w])
+				fillRowColor(dst.Pix[do:do+4*w], c.bg)
 			}
 		}
 		if b == nil {
 			missing = true
+			cnt.missing += n
 		}
 		row += n
+	}
+	for i := range c.layers {
+		l := &c.layers[i]
+		if l.scroll {
+			for _, bd := range l.bds {
+				layout.ApplyBackdrop(gfx.NewCanvas(dst), bd.Translated(c.sy*c.dpr-float64(sy)))
+			}
+			m, st := composeBands(dst, l, sy, lowRows)
+			missing, stale = missing || m, stale || st
+			continue
+		}
+		for _, bd := range l.bds {
+			layout.ApplyBackdrop(gfx.NewCanvas(dst), bd)
+		}
+		if l.img != nil {
+			compositeOver(dst, l.img, l.at)
+		}
 	}
 	if c.vl != nil {
 		compositeOver(dst, c.vl, c.vlAt)
@@ -1218,12 +1545,31 @@ func (c *compCommit) compose(dst *image.RGBA, y float64) (missing, stale bool) {
 		cv := gfx.NewCanvas(dst)
 		c.bar.paint(cv, c.dpr, c.sx, y)
 	}
+	if c.bar.hbar != nil { // (over the vertical bar: layout paints it after)
+		compositeOver(dst, c.bar.hbar, c.bar.hbarAt)
+	}
 	return missing, stale
 }
 
 func fillRow(row []uint8) {
 	for i := range row {
 		row[i] = 0xff
+	}
+}
+
+// fillRowColor fills a row of RGBA pixels with col (a zero col, as in
+// commits made by tests, is white).
+func fillRowColor(row []uint8, col [4]uint8) {
+	if col == ([4]uint8{}) || col == [4]uint8{0xff, 0xff, 0xff, 0xff} {
+		fillBytes(row, 0xff)
+		return
+	}
+	if len(row) < 4 {
+		return
+	}
+	copy(row, col[:])
+	for n := 4; n < len(row); n *= 2 {
+		copy(row[n:], row[:n])
 	}
 }
 
@@ -1234,22 +1580,7 @@ func compositeOver(dst, src *image.RGBA, at image.Point) {
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		so := src.PixOffset(r.Min.X-at.X, y-at.Y)
 		do := dst.PixOffset(r.Min.X, y)
-		s := src.Pix[so : so+4*r.Dx()]
-		d := dst.Pix[do : do+4*r.Dx()]
-		for i := 0; i < len(s); i += 4 {
-			a := uint32(s[i+3])
-			switch a {
-			case 0:
-			case 255:
-				d[i], d[i+1], d[i+2], d[i+3] = s[i], s[i+1], s[i+2], 255
-			default:
-				ia := 255 - a
-				d[i] = s[i] + uint8((uint32(d[i])*ia+127)/255)
-				d[i+1] = s[i+1] + uint8((uint32(d[i+1])*ia+127)/255)
-				d[i+2] = s[i+2] + uint8((uint32(d[i+2])*ia+127)/255)
-				d[i+3] = uint8(a + (uint32(d[i+3])*ia+127)/255)
-			}
-		}
+		overRow(dst.Pix[do:do+4*r.Dx()], src.Pix[so:so+4*r.Dx()])
 	}
 }
 
@@ -1263,15 +1594,13 @@ func compositeOver(dst, src *image.RGBA, at image.Point) {
 // the commit then declines). vl is nil when nothing else is painted.
 // With backdrop-filter groups in the layer, vl is its first segment and
 // segs the others (applied in order by compose).
-func (p *Page) captureViewportLayer(ds *docState, tree *layout.Tree) (vl *image.RGBA, at image.Point, segs []compSeg, bar compBar, ok bool) {
+//
+// With layers in paint order (more than one scrolling layer), vls holds a
+// capture of each viewport layer instead (vl and segs are nil).
+func (p *Page) captureViewportLayer(ds *docState, tree *layout.Tree) (vl *image.RGBA, at image.Point, segs []compSeg, vls []compLayer, bar compBar, ok bool) {
 	w, h, dpr := p.devW, p.devH, p.dpr
-	img := p.vlScratch
-	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
-		img = image.NewRGBA(image.Rect(0, 0, w, h))
-		p.vlScratch = img
-	} else {
-		clear(img.Pix)
-	}
+	img := frames.get(w, h) // framemem.go: borrowed for the capture (the results are cropped copies)
+	defer frames.put(img)
 	vw, vh := float64(w)/dpr, float64(h)/dpr
 	c := gfx.NewCanvas(img)
 	c.SetMipCache(ds.mipCache())
@@ -1281,24 +1610,40 @@ func (p *Page) captureViewportLayer(ds *docState, tree *layout.Tree) (vl *image.
 	// the compositor paints its model of them over the layer)
 	dirty := geom.RectXYWH(ds.scrollX, ds.scrollY-layout.BandMargin, vw, vh+2*layout.BandMargin)
 	vsegs := tree.ViewportSegments(base)
-	if len(vsegs) <= 1 {
+	if tc := &p.tiles; tc.nScroll > 1 {
+		for _, l := range tc.plan {
+			if !l.Viewport {
+				continue
+			}
+			clear(img.Pix)
+			lc := gfx.NewCanvas(img)
+			lc.SetMipCache(ds.mipCache())
+			lc.SetTransform(base)
+			tree.PaintLayerTo(lc, dirty, l, false)
+			limg, lat := cropAlpha(img)
+			vls = append(vls, compLayer{img: limg, at: lat, bds: tree.LayerBackdrops(l, base)})
+		}
+		clear(img.Pix)
+	} else if len(vsegs) <= 1 {
 		c.Save()
 		tree.PaintViewportLayerBar(c, dirty, false)
 		c.Restore()
 	} else {
 		// backdrop-filter groups: a capture per segment
 		if len(vsegs) > maxVLSegments {
-			return nil, image.Point{}, nil, bar, false
+			return nil, image.Point{}, nil, nil, bar, false
 		}
 		c.Save()
 		tree.PaintViewportSegment(c, dirty, vsegs[0])
 		c.Restore()
 		for _, vs := range vsegs[1:] {
-			sc := gfx.NewCanvas(image.NewRGBA(img.Rect))
+			buf := frames.get(w, h)
+			sc := gfx.NewCanvas(buf)
 			sc.SetMipCache(ds.mipCache())
 			sc.SetTransform(base)
 			tree.PaintViewportSegment(sc, dirty, vs)
 			simg, sat := cropAlpha(sc.Image())
+			frames.put(buf)
 			segs = append(segs, compSeg{bd: vs.Backdrop, img: simg, at: sat})
 		}
 	}
@@ -1308,59 +1653,127 @@ func (p *Page) captureViewportLayer(ds *docState, tree *layout.Tree) (vl *image.
 	// alone on transparent pixels (they paint in a strip along the right
 	// edge and one along the bottom edge: only those are compared)
 	sbw := int(math.Ceil((math.Max(bar.vsb, overlayBarW)+2)*dpr)) + 1
-	strips := [2]image.Rectangle{image.Rect(w-sbw, 0, w, h), image.Rect(0, h-int(math.Ceil((overlayBarW+2)*dpr))-1, w, h)}
-	ref := p.barScratch
-	if ref == nil || ref.Rect != img.Rect {
-		ref = image.NewRGBA(img.Rect)
-		p.barScratch = ref
-	} else {
-		for _, sr := range strips {
-			sr = sr.Intersect(ref.Rect)
-			for y := sr.Min.Y; y < sr.Max.Y; y++ {
-				clear(ref.Pix[ref.PixOffset(sr.Min.X, y):ref.PixOffset(sr.Max.X, y)])
-			}
-		}
+	strips := [2]image.Rectangle{image.Rect(w-sbw, 0, w, h), image.Rect(0, h-sbw, w, h)}
+	// layout's bars painted into an image per strip (refs[i]: device
+	// coordinates; painted through a translation into its twin at 0,0)
+	var refs [2]*image.RGBA
+	for i := range strips {
+		strips[i] = strips[i].Intersect(img.Rect)
+		ref, paint := stripScratch(&p.barStrips[i], strips[i])
+		refs[i] = ref
+		lc := gfx.NewCanvas(paint)
+		lc.SetTransform(geom.Translate(-float64(ref.Rect.Min.X), -float64(ref.Rect.Min.Y)).Mul(geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY))))
+		tree.PaintViewportLayerBar(lc, dirty, true)
 	}
-	lc := gfx.NewCanvas(ref)
-	lc.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY)))
-	tree.PaintViewportLayerBar(lc, dirty, true)
 	var dev image.Rectangle
 	if bar.show {
 		dev = bar.devRect(dpr, w, h)
+		if !dev.In(strips[0]) {
+			return nil, image.Point{}, nil, nil, bar, false
+		}
 	}
-	for _, sr := range strips {
-		// nothing painted outside the modelled bar (a horizontal bar)
-		sr = sr.Intersect(ref.Rect)
+	hstrip := strips[1]
+	hpix := false
+	for i, sr := range strips {
+		// nothing painted outside the modelled bar but a horizontal bar
+		// (its pixels, along the bottom edge, are kept as they are)
+		ref := refs[i]
 		for y := sr.Min.Y; y < sr.Max.Y; y++ {
 			for x := sr.Min.X; x < sr.Max.X; x++ {
-				if ref.Pix[ref.PixOffset(x, y)+3] != 0 && !image.Pt(x, y).In(dev) {
-					return nil, image.Point{}, nil, bar, false
+				if ref.Pix[ref.PixOffset(x, y)+3] == 0 || image.Pt(x, y).In(dev) {
+					continue
+				}
+				if !image.Pt(x, y).In(hstrip) {
+					return nil, image.Point{}, nil, nil, bar, false
+				}
+				hpix = true
+			}
+		}
+	}
+	// the vertical bar's model (painted as layout painted it)
+	// (over the right strip, which holds dev)
+	var mod *image.RGBA
+	if bar.show {
+		var paint *image.RGBA
+		mod, paint = stripScratch(&p.barStrips[2], strips[0])
+		tx, ty := tree.ScrollPosition(nil) // what layout painted the bar for
+		bar.paintAt(gfx.NewCanvas(paint), mod.Rect.Min, dpr, tx, ty)
+	}
+	if hpix {
+		hb := image.NewRGBA(image.Rect(0, 0, hstrip.Dx(), hstrip.Dy()))
+		ref := refs[1]
+		for y := hstrip.Min.Y; y < hstrip.Max.Y; y++ {
+			copy(hb.Pix[(y-hstrip.Min.Y)*hb.Stride:], ref.Pix[ref.PixOffset(hstrip.Min.X, y):ref.PixOffset(hstrip.Max.X, y)])
+		}
+		if d := dev.Intersect(hstrip); bar.show && !d.Empty() {
+			x0 := d.Min.X - 1 - hstrip.Min.X
+			for y := d.Min.Y; y < d.Max.Y; y++ {
+				row := hb.Pix[(y-hstrip.Min.Y)*hb.Stride:]
+				o := (d.Min.X - hstrip.Min.X) * 4
+				if bar.classic {
+					// (the vertical bar's model paints the corner)
+					clear(row[o : o+d.Dx()*4])
+					continue
+				}
+				// overlay bars: layout paints the horizontal one over the
+				// vertical one, across the corner. Where the vertical one
+				// painted nothing there, the pixels are the horizontal
+				// bar's alone; else the horizontal bar alone is its track
+				// (the thumb does not reach it: else decline)
+				mrow := mod.Pix[mod.PixOffset(d.Min.X, y):mod.PixOffset(d.Max.X, y)]
+				empty := true
+				for x := 3; x < len(mrow); x += 4 {
+					if mrow[x] != 0 {
+						empty = false
+						break
+					}
+				}
+				if empty {
+					continue
+				}
+				if x0 < 1 || string(row[x0*4:x0*4+4]) != string(row[x0*4-4:x0*4]) {
+					return nil, image.Point{}, nil, nil, bar, false
+				}
+				for x := o; x < o+d.Dx()*4; x += 4 {
+					copy(row[x:x+4], row[x0*4:x0*4+4])
 				}
 			}
 		}
+		img, at := cropAlpha(hb)
+		bar.hbar, bar.hbarAt = img, at.Add(hstrip.Min)
 	}
 	if bar.show {
-		mod := p.barModel
-		if mod == nil || mod.Rect != img.Rect {
-			mod = image.NewRGBA(img.Rect)
-			p.barModel = mod
-		} else {
-			for y := dev.Min.Y; y < dev.Max.Y; y++ {
-				clear(mod.Pix[mod.PixOffset(dev.Min.X, y):mod.PixOffset(dev.Max.X, y)])
-			}
+		if bar.hbar != nil {
+			compositeOver(mod, bar.hbar, bar.hbarAt)
 		}
-		tx, ty := tree.ScrollPosition(nil) // what layout painted the bar for
-		bar.paint(gfx.NewCanvas(mod), dpr, tx, ty)
 		for y := dev.Min.Y; y < dev.Max.Y; y++ {
-			a := ref.Pix[ref.PixOffset(dev.Min.X, y):ref.PixOffset(dev.Max.X, y)]
+			a := refs[0].Pix[refs[0].PixOffset(dev.Min.X, y):refs[0].PixOffset(dev.Max.X, y)]
 			b := mod.Pix[mod.PixOffset(dev.Min.X, y):mod.PixOffset(dev.Max.X, y)]
 			if string(a) != string(b) {
-				return nil, image.Point{}, nil, bar, false
+				return nil, image.Point{}, nil, nil, bar, false
 			}
 		}
 	}
 	vl, at = cropAlpha(img)
-	return vl, at, segs, bar, true
+	return vl, at, segs, vls, bar, true
+}
+
+// stripScratch returns a transparent image covering the device rectangle
+// r (view: its Rect is r) and the same pixels as an image at 0,0 to
+// paint into through a translation by -r.Min. The pixels live in *buf,
+// reused while large enough (a strip along an edge of the viewport).
+func stripScratch(buf **image.RGBA, r image.Rectangle) (view, paint *image.RGBA) {
+	n := 4 * r.Dx() * r.Dy()
+	b := *buf
+	if b == nil || cap(b.Pix) < n {
+		b = &image.RGBA{Pix: make([]uint8, n)}
+		*buf = b
+	}
+	pix := b.Pix[:n:n]
+	clear(pix)
+	view = &image.RGBA{Pix: pix, Stride: 4 * r.Dx(), Rect: r}
+	paint = &image.RGBA{Pix: pix, Stride: 4 * r.Dx(), Rect: image.Rect(0, 0, r.Dx(), r.Dy())}
+	return view, paint
 }
 
 // maxVLSegments bounds the viewport layer segments of a commit (more
@@ -1435,6 +1848,11 @@ type compBar struct {
 	docH    float64
 	dark    bool                // dark palette (the root's color-scheme, layout/colorscheme.go)
 	ticks   []layout.ScrollTick // find-in-page match marks (layout.Tree.ViewportTicks)
+	// hbar: layout's pixels of the viewport's horizontal scrollbar
+	// (premultiplied, at device position hbarAt), the vertical bar's
+	// rectangle left out; they do not depend on the vertical offset
+	hbar   *image.RGBA
+	hbarAt image.Point
 }
 
 // Overlay scrollbar width (layout/paintrepl.go scrollbarW); the bars are
@@ -1480,7 +1898,12 @@ func (b *compBar) devRect(dpr float64, w, h int) image.Rectangle {
 // same transform (the canvas base matrix times the fixed spatial node's
 // translation) and the same drawing calls.
 func (b *compBar) paint(c *gfx.Canvas, dpr, sx, sy float64) {
-	m := geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)).Mul(geom.Translate(sx, sy))
+	b.paintAt(c, image.Point{}, dpr, sx, sy)
+}
+
+// paintAt is paint into a canvas whose pixel 0,0 is device pixel org.
+func (b *compBar) paintAt(c *gfx.Canvas, org image.Point, dpr, sx, sy float64) {
+	m := geom.Translate(-float64(org.X), -float64(org.Y)).Mul(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)).Mul(geom.Translate(sx, sy)))
 	c.SetTransform(m)
 	if b.classic {
 		track := geom.Rect{Min: geom.Pt(b.vw-b.vsb, 0), Max: geom.Pt(b.vw, b.vh)}
@@ -1675,6 +2098,12 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 						add(r, fixed, false)
 					}
 				}
+				if !isSC && n.IsHTMLElement("select") && isListBox(n) {
+					// a list box scrolls its rows on the loop (listbox.go)
+					if r, ok := border(); ok {
+						add(r, fixed, false)
+					}
+				}
 				if isSC {
 					// the compositor scrolls vertical deltas only: a
 					// scroller that cannot scroll vertically (a horizontal
@@ -1820,6 +2249,27 @@ type ScrollStats struct {
 	// with bands missing (white), Stale of them showing bands of an
 	// earlier layout, Animated smooth scrolls
 	CompositorFrames, Checkerboard, Stale, Animated int
+	// device rows composed by compositor frames, and of them the rows
+	// shown with no current band: CheckerRows missing (background
+	// fill), LowRows from low-resolution bands, StaleRows from bands of
+	// an earlier layout
+	ComposedRows, CheckerRows, LowRows, StaleRows int64
+	// BlankSecs: viewport-seconds of missing area on screen (a frame's
+	// missing fraction times how long it was shown); LongestBlank: the
+	// longest stretch with missing area on screen
+	BlankSecs    float64
+	LongestBlank time.Duration
+	// FlingSteps: fling raster steps (tilefling.go), with their
+	// measured costs (ms): a full band, a low band, a whole step
+	FlingSteps                       int
+	FlingBandMS, FlingLowMS, FlingMS float64
+	// Drops: commits dropped (the loop scrolled, painted without the
+	// tile cache, resized, ...); LoopScrolls: root scrolls the loop made
+	Drops, LoopScrolls int
+	// Commits: tiled frames published for the compositor, by the reason
+	// its fast path is declined ("" usable); TouchDeclined: touch
+	// scrolls (Page.TouchScroll) left to the loop, by reason
+	Commits, TouchDeclined map[string]int
 	// Latency: wheel event to presented frame, per burst of wheel events
 	Latency []WheelBurst
 }
@@ -1848,8 +2298,11 @@ func (s ScrollStats) String() string {
 		}
 		fmt.Fprintf(&lat, "n%d loop%d p50 %.0f p95 %.0f max %.0f", b.N, b.Loop, b.P50, b.P95, b.Max)
 	}
-	return fmt.Sprintf("tiled %d direct %d fallback %s compositor scrolls %d declined %s frames %d checkerboard %d stale %d animated %d latency [%s]",
-		s.TiledFrames, s.DirectFrames, m(s.Fallback), s.CompositorScrolls, m(s.Declined), s.CompositorFrames, s.Checkerboard, s.Stale, s.Animated, lat.String())
+	return fmt.Sprintf("tiled %d direct %d fallback %s compositor scrolls %d declined %s frames %d checkerboard %d stale %d animated %d rows %d missing %d low %d stale %d blank %.3fs longest %s latency [%s]",
+		s.TiledFrames, s.DirectFrames, m(s.Fallback), s.CompositorScrolls, m(s.Declined), s.CompositorFrames, s.Checkerboard, s.Stale, s.Animated,
+		s.ComposedRows, s.CheckerRows, s.LowRows, s.StaleRows, s.BlankSecs, s.LongestBlank.Round(time.Millisecond), lat.String()) +
+		fmt.Sprintf(" commits %s touch declined %s fling steps %d (band %.1f ms, low %.1f ms, step %.1f ms) drops %d loop scrolls %d",
+			m(s.Commits), m(s.TouchDeclined), s.FlingSteps, s.FlingBandMS, s.FlingLowMS, s.FlingMS, s.Drops, s.LoopScrolls)
 }
 
 // ScrollStats returns the threaded scrolling counters of the page (loop
@@ -1861,11 +2314,23 @@ func (d *Doc) ScrollStats() ScrollStats {
 	p := d.ds.p
 	ts := &p.tiles.stats
 	st := ScrollStats{TiledFrames: ts.frames, DirectFrames: ts.direct, Fallback: maps.Clone(ts.fallback)}
+	fc := p.tiles.fling
+	st.FlingSteps, st.FlingBandMS, st.FlingLowMS, st.FlingMS = ts.flingSteps, fc.band*1000, fc.low*1000, fc.step*1000
 	cp := &p.comp
 	cp.mu.Lock()
 	st.CompositorScrolls = cp.stats.fast + cp.stats.acked
 	st.Declined = maps.Clone(cp.stats.declined)
 	st.CompositorFrames, st.Checkerboard, st.Stale, st.Animated = cp.stats.frames, cp.stats.checker, cp.stats.stale, cp.stats.animated
+	st.ComposedRows, st.CheckerRows, st.LowRows, st.StaleRows = cp.stats.rows, cp.stats.missRows, cp.stats.lowRows, cp.stats.staleRows
+	st.BlankSecs, st.LongestBlank = cp.stats.blank, cp.stats.blankLongest
+	st.Commits, st.TouchDeclined = maps.Clone(cp.stats.commits), maps.Clone(cp.stats.touchDeclined)
+	st.Drops, st.LoopScrolls = cp.stats.drops, cp.stats.loopScrolls
+	if s := &cp.stats; s.shownFrac > 0 && !s.shownAt.IsZero() {
+		// (missing area still on screen)
+		now := time.Now()
+		st.BlankSecs += s.shownFrac * now.Sub(s.shownAt).Seconds()
+		st.LongestBlank = max(st.LongestBlank, now.Sub(s.blankSince))
+	}
 	cp.lat.flush()
 	st.Latency = slices.Clone(cp.lat.bursts)
 	cp.mu.Unlock()

@@ -12,6 +12,7 @@ package webapi
 // workers call Notify, which posts a task running mediaEl.update.
 
 import (
+	"browser/internal/csp"
 	"browser/internal/origin"
 	"browser/internal/secfetch"
 	"context"
@@ -420,7 +421,13 @@ func (m *mediaEl) tryCandidate() {
 			fail()
 			continue
 		}
-		if t, ok := c.GetAttribute("type"); ok && strings.TrimSpace(t) != "" && support.CanPlayType(t) == "" {
+		if t, ok := c.GetAttribute("type"); ok && strings.TrimSpace(t) != "" && m.w.canPlayTypeHere(t) == "" {
+			fail()
+			continue
+		}
+		if t, ok := c.GetAttribute("type"); ok && m.w.noPlatformVideo() && support.NeedsPlatform(t) && m.laterSourceWithoutPlatform(next) {
+			// a site without hardware video: prefer a later VP8/VP9/AV1
+			// source over one that needs a hardware/OS decoder
 			fail()
 			continue
 		}
@@ -527,6 +534,14 @@ func (m *mediaEl) fatalError(code int, msg string) {
 // URLs of a MediaSource attach it, everything else is fetched and played
 // progressively.
 func (m *mediaEl) fetchResource(u *url.URL, typ string, failed func(string)) {
+	// CSP (csp.go): upgrade-insecure-requests, then media-src, which
+	// also governs blob: (MediaSource) URLs; blocked is
+	// MEDIA_ERR_SRC_NOT_SUPPORTED, as in Chromium
+	u = m.w.cspUpgrade(u)
+	if !m.w.cspAllowsRequest(csp.MediaSrc, u) {
+		failed("MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check")
+		return
+	}
 	if u.Scheme == "blob" {
 		if ms := lookupMediaSourceURL(u.String()); ms != nil {
 			if ms.w != m.w {
@@ -638,6 +653,12 @@ func (m *mediaEl) newPlayer(prov *mediaProv) *pipeline.Player {
 		Now:    w.host.Now,
 		Notify: func() { w.Post("media", m.update) },
 	}
+	if w.noPlatformVideo() { // hwvideo_policy.go: decided when the session starts
+		cfg.NoPlatformVideo = true
+		cfg.OnPlatformNeeded = func(codec string) {
+			w.Post("media", func() { w.hwVideoNeeded(codec, !m.muted && m.volume > 0) })
+		}
+	}
 	h, _ := w.host.(MediaHost)
 	n := m.n
 	cfg.OpenAudio = func(rate, ch int) (pipeline.AudioStream, error) {
@@ -696,7 +717,8 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 	// the HTTP cache partition, mixed content and Sec-Fetch-Site
 	req := secfetch.Request{URL: u, Dest: netload.DestMedia, Origin: w.effOrigin(), Initiator: w.docURL(), TopLevel: w.topDocURL(),
 		InitiatorAddressSpace: w.addrSpace(), MaxBodySize: pipeline.MaxProgressiveBytes,
-		Mode: secfetch.NoCORS, Credentials: secfetch.CredInclude}
+		Mode: secfetch.NoCORS, Credentials: secfetch.CredInclude, CrossSiteAncestor: w.crossSiteAncestor(),
+		ReferrerPolicy: w.docReferrerPolicy()} // referrer.go
 	m.streaming = false
 	httpURL := u.Scheme == "http" || u.Scheme == "https"
 	// crossorigin: CORS mode (the response must pass the CORS check on
@@ -710,11 +732,18 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 		req.Header = http.Header{}
 		req.Header.Set("Sec-Fetch-Mode", "cors")
 	}
+	coep, coiReport := w.opts.EmbedderPolicy, w.coiReporter()
+	coiNoCORSRequest(coep, &req) // COEP credentialless (coi.go)
 	mime := ""
 	if typ != "" {
 		mime, _, _, _ = support.ParseType(typ)
 	}
 	started := false
+	var cspList *csp.List // the redirect hops are checked against media-src (csp.go)
+	if l := w.CSPList(); !l.Empty() {
+		cspList = l
+		cspSecfetch(&req, l, csp.Request{Directive: csp.MediaSrc}, w.cspPostReport) // each redirect, before it is followed
+	}
 	fail := func(err error) {
 		w.Post("media", func() {
 			if m.loadGen == gen && !started {
@@ -732,6 +761,38 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 		var got int64
 		var first origin.Origin
 		var firstTaint secfetch.Tainting
+		// A small resource (its whole size known, up to one Chromium
+		// media block) reaches the pipeline in one piece: Chromium's data
+		// source hands the demuxer 32 KiB blocks, so such a file is
+		// complete (NETWORK_IDLE) before canplaythrough, whatever the
+		// socket reads were.
+		var hold []byte
+		holding := false
+		push := func(b []byte) error {
+			got += int64(len(b))
+			if holding && len(hold)+len(b) <= wholeMediaBytes {
+				hold = append(hold, b...)
+				return nil
+			}
+			holding = false
+			if len(hold) > 0 {
+				err := src.Append(hold)
+				hold = nil
+				if err != nil {
+					return err
+				}
+			}
+			return src.Append(b)
+		}
+		flush := func() error {
+			holding = false
+			if len(hold) == 0 {
+				return nil
+			}
+			err := src.Append(hold)
+			hold = nil
+			return err
+		}
 		for attempt := 0; attempt < 8; attempt++ {
 			r := req
 			if httpURL {
@@ -747,7 +808,7 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 			}
 			sresp, st, err := secfetch.FetchStream(ctx, ld, r)
 			if err != nil || sresp == nil || sresp.Response == nil {
-				if got > 0 && ctx.Err() == nil && !secfetch.IsPolicyError(err) {
+				if got > 0 && ctx.Err() == nil && !secfetch.IsPolicyError(err) && !errors.Is(err, errCSPBlocked) {
 					continue
 				}
 				if got > 0 {
@@ -756,7 +817,30 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 				fail(err)
 				return
 			}
+			if cerr := coiCheckResponse(coep, req.Origin, r, sresp, coiReport); cerr != nil { // CORP / COEP (coi.go)
+				if st != nil {
+					st.Close()
+				}
+				if got > 0 {
+					break // keep what we have
+				}
+				fail(cerr)
+				return
+			}
 			resp := sresp.Response
+			if cspList != nil {
+				cr := cspCheckHops(cspList, csp.Request{Directive: csp.MediaSrc}, resp.URLList) // silent: the hook reported
+				if !cr.Allowed {
+					if st != nil {
+						st.Close()
+					}
+					if got > 0 {
+						break // keep what we have
+					}
+					fail(errCSPBlocked)
+					return
+				}
+			}
 			var ro origin.Origin
 			if resp.URL != nil {
 				ro = origin.FromURL(resp.URL)
@@ -785,6 +869,8 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 				// clean unless an opaque (cross-origin no-cors) response;
 				// set before the player is opened on the bytes
 				prov.clean.Store(sresp.Tainting != secfetch.Opaque)
+				n := wholeSize(resp)
+				holding = n >= 0 && n <= wholeMediaBytes
 				if httpURL && resp.Status != http.StatusPartialContent && !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Accept-Ranges")), "bytes") {
 					w.Post("media", func() {
 						if m.loadGen == gen {
@@ -804,34 +890,40 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 				})
 			}
 			if len(resp.Body) > 0 {
-				if src.Append(resp.Body) != nil {
+				if push(resp.Body) != nil {
 					if st != nil {
 						st.Close()
 					}
 					src.Finish(pipeline.ErrSourceTooLarge)
 					return
 				}
-				got += int64(len(resp.Body))
 			}
 			if st == nil {
-				src.Finish(nil)
+				if flush() != nil {
+					src.Finish(pipeline.ErrSourceTooLarge)
+					return
+				}
+				// fetchDone (NETWORK_IDLE) is queued before the pipeline can see
+				// the end of the source, so it runs before the update that may
+				// reach HAVE_ENOUGH_DATA (Chromium: idle at canplaythrough for
+				// a resource that arrived whole)
 				w.Post("media", func() {
 					if m.loadGen == gen {
 						m.fetchDone()
 					}
 				})
+				src.Finish(nil)
 				return
 			}
 			var serr error
 			for {
 				b, err := st.Next()
 				if len(b) > 0 {
-					if src.Append(b) != nil {
+					if push(b) != nil {
 						st.Close()
 						src.Finish(pipeline.ErrSourceTooLarge)
 						return
 					}
-					got += int64(len(b))
 				}
 				if err != nil {
 					if err != io.EOF {
@@ -841,25 +933,56 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 				}
 			}
 			st.Close()
+			if flush() != nil {
+				src.Finish(pipeline.ErrSourceTooLarge)
+				return
+			}
 			if serr == nil || ctx.Err() != nil {
-				src.Finish(serr)
 				w.Post("media", func() {
 					if m.loadGen == gen {
 						m.fetchDone()
 					}
 				})
+				src.Finish(serr)
 				return
 			}
 			// cut short (timeout, connection reset): resume with a range
 		}
-		src.Finish(nil)
+		if flush() != nil {
+			src.Finish(pipeline.ErrSourceTooLarge)
+			return
+		}
 		w.Post("media", func() {
 			if m.loadGen == gen {
 				m.fetchDone()
 			}
 		})
+		src.Finish(nil)
 	}()
 	m.scheduleProgress()
+}
+
+// wholeMediaBytes: a progressive resource up to this size is handed to
+// the pipeline whole (startFetch; Chromium's media block size).
+const wholeMediaBytes = 32 << 10
+
+// wholeSize returns the full size of the resource of a first response
+// (Content-Range total of a 206, else Content-Length), or -1 if unknown
+// (a live stream).
+func wholeSize(resp *netload.Response) int64 {
+	if resp.Status == http.StatusPartialContent {
+		cr := resp.Header.Get("Content-Range")
+		if i := strings.LastIndexByte(cr, '/'); i >= 0 {
+			if n, err := strconv.ParseInt(strings.TrimSpace(cr[i+1:]), 10, 64); err == nil && n >= 0 {
+				return n
+			}
+		}
+		return -1
+	}
+	if n, err := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Content-Length")), 10, 64); err == nil && n >= 0 {
+		return n
+	}
+	return -1
 }
 
 // scheduleProgress fires progress events while the fetch runs.
@@ -1955,16 +2078,24 @@ func (w *Window) installMedia() {
 		x.load()
 		return js.Undefined
 	})
-	me.Method("canPlayType", 1, func(c *Call) js.Value { c.Need(1); return Str(support.CanPlayType(c.Str(0))) })
+	me.Method("canPlayType", 1, func(c *Call) js.Value { c.Need(1); return Str(w.canPlayTypeHere(c.Str(0))) })
 	me.PromiseMethod("play", 0, func(c *Call) js.Value { return m(c).play() })
 	me.Method("pause", 0, func(c *Call) js.Value { m(c).pause(); return js.Undefined })
-	me.Getter("sinkId", func(c *Call) js.Value { return Str("") })
+	me.Getter("sinkId", func(c *Call) js.Value { return Str(w.mediaSinkID(c.Node())) })
 	me.PromiseMethod("setSinkId", 1, func(c *Call) js.Value {
+		// device check and its limits: webaudio_sink.go
 		c.Need(1)
-		if id := c.Str(0); id != "" && id != "default" {
-			return w.RejectedPromise(DOMErr("NotFoundError", "Requested device not found"))
-		}
-		return w.ResolvedPromise(js.Undefined)
+		id, n := c.Str(0), c.Node()
+		p, resolve, reject := w.NewPromise()
+		w.waCheckSink(id, func(errName, msg string) {
+			if errName != "" {
+				reject(w.ErrorValue(DOMErr(errName, msg)))
+				return
+			}
+			w.setMediaSinkID(n, id)
+			resolve(js.Undefined)
+		})
+		return p.Value()
 	})
 	me.Prop("disableRemotePlayback", func(c *Call) js.Value { return Bool(c.Node().HasAttribute("disableremoteplayback")) },
 		func(c *Call, v js.Value) { c.Node().SetBoolAttr("disableremoteplayback", c.RT.ToBoolean(v)) })

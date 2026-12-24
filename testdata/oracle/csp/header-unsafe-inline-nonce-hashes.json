@@ -1,0 +1,19 @@
+{
+  "title": "CSP header with 'unsafe-inline', a nonce and hashes (a large site's landing page): unlisted inline scripts are blocked; base64url hashes, CRLF-normalized text, document.write and non-script types",
+  "source": "dogfood: a chat site's landing page reported one blocked inline script (a web-font loader) on Chrome for Android too",
+  "wait": "window.done===true",
+  "headers": {
+    "Content-Security-Policy": "script-src 'self' 'unsafe-inline' 'nonce-n0nce' 'nonce-oracle-monitor' https://example.com 'sha256-Ppb0JOFWPJuqMeRe50+7QrDKBzkMhf+24bSXj5UAvaA=' 'sha256-BJ_m5k05wMDW2J6FwMdGKWaT4CKsMd-q7hx05A1gq9k' 'sha256-6omyu//S1og/siwJpW1Un221o7gyw/TP87C3gDw0Cfs=' 'sha256-ouECiqppm/2LvSh3kQ/+zDy0XaLVXVUkVTDFEgHJFi0=' 'sha256-DL51w2wmhYXbtKRqik83+jshZR902R+BteCdIwEVWOE='"
+  },
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "V.length"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

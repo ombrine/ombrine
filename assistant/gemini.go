@@ -372,7 +372,7 @@ func (g *Gemini) parse(resp *http.Response, emit func(Event)) (*Response, error)
 		}
 		if len(r.Error) > 0 && string(r.Error) != "null" {
 			typ, msg := parseErrorBody(append(append([]byte(`{"error":`), r.Error...), '}'))
-			return false, &APIError{Type: g.clean(oneLineCut(typ, 60)), Message: g.clean(msg), Retryable: typ == "RESOURCE_EXHAUSTED" || typ == "UNAVAILABLE"}
+			return false, &APIError{Type: oneLineCut(g.clean(typ), 60), Message: g.clean(msg), Retryable: typ == "RESOURCE_EXHAUSTED" || typ == "UNAVAILABLE"}
 		}
 		if r.ModelVersion != "" {
 			out.Model = oneLineCut(r.ModelVersion, 100)
@@ -400,6 +400,9 @@ func (g *Gemini) parse(resp *http.Response, emit func(Event)) (*Response, error)
 					if len(p.ThoughtSignature) > lim.MaxArgs {
 						return false, ErrTooLarge
 					}
+					if err := as.chargeOpaque(len(p.ThoughtSignature)); err != nil {
+						return false, err
+					}
 					if err := as.addCall(oneLineCut(id, 100), p.FunctionCall.Name, p.FunctionCall.Args, p.ThoughtSignature); err != nil {
 						return false, err
 					}
@@ -407,7 +410,9 @@ func (g *Gemini) parse(resp *http.Response, emit func(Event)) (*Response, error)
 					if p.Thought {
 						// thought summaries are not part of the answer
 						if p.ThoughtSignature != "" {
-							as.attachSig(p.ThoughtSignature)
+							if err := as.attachSig(p.ThoughtSignature); err != nil {
+								return false, err
+							}
 						}
 						continue
 					}
@@ -415,10 +420,9 @@ func (g *Gemini) parse(resp *http.Response, emit func(Event)) (*Response, error)
 						return false, err
 					}
 					if p.ThoughtSignature != "" {
-						if len(p.ThoughtSignature) > lim.MaxArgs {
-							return false, ErrTooLarge
+						if err := as.attachSig(p.ThoughtSignature); err != nil {
+							return false, err
 						}
-						as.attachSig(p.ThoughtSignature)
 					}
 				}
 			}
@@ -460,13 +464,20 @@ func (g *Gemini) parse(resp *http.Response, emit func(Event)) (*Response, error)
 
 // attachSig puts a thought signature on the latest text part (an empty
 // one if the response has none yet): it is replayed with that part.
-func (a *assembler) attachSig(sig string) {
+func (a *assembler) attachSig(sig string) error {
+	if len(sig) > a.lim.MaxArgs {
+		return ErrTooLarge
+	}
+	if err := a.chargeOpaque(len(sig)); err != nil {
+		return err
+	}
 	if a.cur >= 0 && a.cur < len(a.parts) && a.parts[a.cur].Kind == PartText {
 		a.parts[a.cur].Sig = sig
-		return
+		return nil
 	}
 	a.parts = append(a.parts, Part{Kind: PartText, Sig: sig})
 	a.cur = len(a.parts) - 1
+	return nil
 }
 
 // ListModels implements Provider (GET {base}/models, generateContent

@@ -1,0 +1,11 @@
+{
+  "title": "SRI on module scripts, the import map integrity section and modulepreload",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "[\"m1\",\"m2\",\"imp1\",\"imp2\",\"mp1\",\"mp2\"].map(function(k){return k+\":\"+(R[k]||[]).join(\",\")})"
+    }
+  ]
+}

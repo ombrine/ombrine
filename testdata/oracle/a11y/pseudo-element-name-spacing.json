@@ -1,0 +1,9 @@
+{
+  "title": "accessible names take ::before/::after text with its text-transform, space-separated when the pseudo-element is not an inline box (checked by -a11y)",
+  "source": "top-site pattern reduction (accessibility site toggle button, space agency nav badge), rewritten as original markup",
+  "probes": [
+    {
+      "js": "document.querySelectorAll('button, a').length"
+    }
+  ]
+}

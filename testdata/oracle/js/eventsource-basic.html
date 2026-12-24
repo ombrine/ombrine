@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>EventSource: messages, named events, ids, retry, comments, line endings, BOM, reconnection with Last-Event-ID, close()</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>
+var K=Math.random().toString(36).slice(2);
+R.api=(function(){var p=EventSource.prototype;return [typeof EventSource,EventSource.length,EventSource.CONNECTING,EventSource.OPEN,EventSource.CLOSED,p.CONNECTING,p.OPEN,p.CLOSED,
+  "onopen" in p,"onmessage" in p,"onerror" in p,typeof p.close,Object.getPrototypeOf(p)===EventTarget.prototype]})();
+R.ctorErrors=(function(){var out=[];try{new EventSource("http://[bad")}catch(e){out.push(e.name)}try{new EventSource()}catch(e){out.push(e.name)}try{new EventSource("x",5)}catch(e){out.push(e.name)}return out})();
+var log=[];
+var es=new EventSource("/oracle/sse/basic?k="+K);
+R.initial=[es.readyState,es.url===location.origin+"/oracle/sse/basic?k="+K,es.withCredentials];
+es.onopen=function(e){log.push("open rs="+es.readyState+" "+e.constructor.name+" "+e.isTrusted)};
+es.onmessage=function(e){
+  log.push("message "+JSON.stringify(e.data)+" id="+JSON.stringify(e.lastEventId)+" origin="+(e.origin===location.origin)+" "+e.constructor.name+" ports="+e.ports.length+" source="+e.source+" bubbles="+e.bubbles);
+  if(e.data.indexOf("again")===0){es.close();log.push("closed rs="+es.readyState);
+    setTimeout(function(){R.log=log;R.final=es.readyState;window.done=true},300);}
+};
+es.addEventListener("named",function(e){log.push("named "+JSON.stringify(e.data)+" "+e.type)});
+es.onerror=function(e){log.push("error rs="+es.readyState+" "+e.constructor.name)};
+var w=new EventSource("/oracle/sse/headers?k="+K,{withCredentials:true});
+R.withCreds=w.withCredentials;w.close();R.closedAtOnce=w.readyState;
+</script>
+</body></html>

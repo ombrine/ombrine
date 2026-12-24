@@ -7,6 +7,7 @@ import (
 
 	"browser/engine"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -56,7 +57,7 @@ func (b *Browser) openPicker(t *tab, pp *permPending) {
 		title := safeLabel(d.Title, 120)
 		switch d.Kind {
 		case "browser":
-			title = "This tab: " + title
+			title = i18n.T("screenpicker.this_tab", "This tab: {title}", "title", title)
 		case "monitor", "window":
 		default:
 			continue
@@ -68,7 +69,7 @@ func (b *Browser) openPicker(t *tab, pp *permPending) {
 		}
 	}
 	if pp.req.SystemPicker {
-		pk.choices = append(pk.choices, pickChoice{token: engine.SystemPickerToken, kind: "system", title: "Use the system picker…"})
+		pk.choices = append(pk.choices, pickChoice{token: engine.SystemPickerToken, kind: "system", title: i18n.T("screenpicker.system_picker", "Use the system picker…")})
 	}
 	b.closeMenus()
 	b.closePopup()
@@ -147,6 +148,15 @@ func (pk *screenPicker) tileRect(i int) (geom.Rect, bool) {
 	return geom.RectXYWH(x, y, pickTileW, pickTileH), true
 }
 
+// audioShown reports whether the audio checkbox is offered: only for a
+// tab (the engine captures a tab's own audio). Screens and windows have
+// no system audio capture on any OS yet (no Pulse monitor, WASAPI
+// loopback or ScreenCaptureKit audio), so they get no checkbox rather
+// than one that does nothing; Chromium also has none on Linux.
+func (pk *screenPicker) audioShown() bool {
+	return pk.pp.req.DisplayAudio && pk.sel >= 0 && pk.sel < len(pk.choices) && pk.choices[pk.sel].kind == "browser"
+}
+
 func (pk *screenPicker) audioRect() geom.Rect {
 	return geom.RectXYWH(pk.rect.Min.X+16, pk.footerTop()+4, pk.rect.W()-32, 24)
 }
@@ -165,7 +175,7 @@ func (pk *screenPicker) hit(pt geom.Point) string {
 		return "cancel"
 	case sr.Contains(pt):
 		return "share"
-	case pk.pp.req.DisplayAudio && pk.audioRect().Contains(pt):
+	case pk.audioShown() && pk.audioRect().Contains(pt):
 		return "audio"
 	}
 	for i := range pk.choices {
@@ -196,7 +206,7 @@ func (b *Browser) pickerActivate(pk *screenPicker, c string) {
 			return
 		}
 		b.pickerFinish(pk, engine.PermissionDecision{Allow: true, DisplaySource: pk.choices[pk.sel].token,
-			ShareAudio: pk.audio && pk.pp.req.DisplayAudio})
+			ShareAudio: pk.audio && pk.audioShown()})
 	case c == "audio":
 		pk.audio = !pk.audio
 		b.fxDirty()
@@ -222,7 +232,7 @@ func (b *Browser) pickerKey(pk *screenPicker, e platform.KeyEvent) bool {
 		return true
 	}
 	ctl := []string{"cancel", "share"}
-	if pk.pp.req.DisplayAudio {
+	if pk.audioShown() {
 		ctl = []string{"audio", "cancel", "share"}
 	}
 	switch e.Key {
@@ -298,8 +308,11 @@ func (b *Browser) paintPicker(p *painter, pk *screenPicker) {
 	r := pk.rect
 	paintPanel(p, r)
 	x := r.Min.X + 16
-	p.text("Choose what to share with "+permOriginLine(p, pk.pp.req.TopOrigin, r.W()-32-p.measure("Choose what to share with "), ""), x, r.Min.Y+30, r.W()-32, colText)
-	p.text("The site will be able to see the contents of what you share.", x, r.Min.Y+50, r.W()-32, colTextDim)
+	// the origin is shortened to the room the rest of the line leaves
+	rest := p.measure(i18n.T("screenpicker.choose", "Choose what to share with {origin}", "origin", ""))
+	p.text(i18n.T("screenpicker.choose", "Choose what to share with {origin}",
+		"origin", permOriginLine(p, pk.pp.req.TopOrigin, r.W()-32-rest, "")), x, r.Min.Y+30, r.W()-32, colText)
+	p.text(i18n.T("screenpicker.site_sees", "The site will be able to see the contents of what you share."), x, r.Min.Y+50, r.W()-32, colTextDim)
 	for i, c := range pk.choices {
 		tr, ok := pk.tileRect(i)
 		if !ok {
@@ -331,9 +344,9 @@ func (b *Browser) paintPicker(p *painter, pk *screenPicker) {
 		p.text(c.title, tr.Min.X+8, tr.Max.Y-10, tr.W()-16, colText)
 	}
 	if n := len(pk.choices); n > pk.cols()*pk.visibleRows() {
-		p.text("Use the arrow keys for more", x, pk.footerTop()-2, r.W()-32, colTextDim)
+		p.text(i18n.T("screenpicker.arrows_more", "Use the arrow keys for more"), x, pk.footerTop()-2, r.W()-32, colTextDim)
 	}
-	if pk.pp.req.DisplayAudio {
+	if pk.audioShown() {
 		ar := pk.audioRect()
 		bx := geom.RectXYWH(ar.Min.X, ar.Min.Y+4, 16, 16)
 		p.round(bx, 3, colField)
@@ -345,11 +358,7 @@ func (b *Browser) paintPicker(p *painter, pk *screenPicker) {
 		if pk.focus == "audio" {
 			p.strokeRound(bx.Inset(-2, -2, -2, -2), 4, 2, colFocusRing)
 		}
-		label := "Share system audio"
-		if pk.sel >= 0 && pk.sel < len(pk.choices) && pk.choices[pk.sel].kind == "browser" {
-			label = "Share tab audio"
-		}
-		p.text(label, bx.Max.X+8, p.baseline(ar.Min.Y, ar.H()), ar.W()-30, colText)
+		p.text(i18n.T("screenpicker.share_audio", "Share tab audio"), bx.Max.X+8, p.baseline(ar.Min.Y, ar.H()), ar.W()-30, colText)
 	}
 	cr, sr := pk.buttons()
 	p.round(cr, 15, colField)
@@ -360,8 +369,9 @@ func (b *Browser) paintPicker(p *painter, pk *screenPicker) {
 	if pk.focus == "cancel" {
 		p.strokeRound(cr.Inset(-2, -2, -2, -2), 17, 2, colFocusRing)
 	}
-	cw := p.measure("Cancel")
-	p.text("Cancel", cr.Min.X+(cr.W()-cw)/2, p.baseline(cr.Min.Y, cr.H()), 0, colFocus)
+	cancelL := i18n.T("common.cancel", "Cancel")
+	cw := p.measure(cancelL)
+	p.text(cancelL, cr.Min.X+(cr.W()-cw)/2, p.baseline(cr.Min.Y, cr.H()), 0, colFocus)
 	enabled := pk.sel >= 0
 	bg, fg := colFocus, colOnAccent
 	if !enabled {
@@ -374,6 +384,7 @@ func (b *Browser) paintPicker(p *painter, pk *screenPicker) {
 	if pk.focus == "share" {
 		p.strokeRound(sr.Inset(-2, -2, -2, -2), 17, 2, colFocusRing)
 	}
-	sw := p.measure("Share")
-	p.text("Share", sr.Min.X+(sr.W()-sw)/2, p.baseline(sr.Min.Y, sr.H()), 0, fg)
+	shareL := i18n.T("screenpicker.share", "Share")
+	sw := p.measure(shareL)
+	p.text(shareL, sr.Min.X+(sr.W()-sw)/2, p.baseline(sr.Min.Y, sr.H()), 0, fg)
 }

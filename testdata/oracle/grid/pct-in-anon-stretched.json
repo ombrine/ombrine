@@ -1,0 +1,11 @@
+{
+  "title": "a height:100% inline-block in an anonymous block of a stretched grid item resolves against the item's stretched height, also when that equals the item's content height",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#c"},
+    {"layout": "#p"},
+    {"layout": "#q"},
+    {"js": "[document.scrollingElement.scrollHeight]"},
+    {"pixels": true}
+  ]
+}

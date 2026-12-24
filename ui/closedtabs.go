@@ -2,17 +2,24 @@ package ui
 
 import (
 	"image"
+	"time"
 
 	"browser/engine"
+	"browser/internal/i18n"
 	"browser/platform"
+	"browser/profile"
 )
 
-// Recently closed tabs: closing a tab remembers its URL, title, favicon
-// and position (at most maxClosedTabs, newest first; memory only).
-// Ctrl+Shift+T reopens the most recent one at its old position; the list
-// is shown by a right click on the new-tab button.
+// Recently closed tabs: closing a tab remembers its URL, title, favicon,
+// back/forward list and position (at most maxClosedTabs per window,
+// newest first). The list is part of the saved session, with the
+// recently closed windows (sessionrestore.go), so both survive a
+// restart. Ctrl+Shift+T reopens the most recently closed tab at its old
+// position, or the most recently closed window if that was closed
+// later; the lists are shown by a right click on the new-tab button and
+// by "Recently closed" in the ☰ menu.
 
-const maxClosedTabs = 25
+const maxClosedTabs = profile.MaxClosedTabs
 
 type closedTab struct {
 	url     string
@@ -21,6 +28,8 @@ type closedTab struct {
 	index   int
 	sess    []engine.SessionEntry // back/forward entries (tabsession.go)
 	sessIdx int
+	at      time.Time // when it was closed
+	ctr     string    // container (containers.go)
 }
 
 // rememberClosed records tab t (about to be closed from position i).
@@ -28,19 +37,32 @@ func (b *Browser) rememberClosed(t *tab, i int) {
 	if t == nil || isNewTabURL(t.url) {
 		return
 	}
-	c := closedTab{url: t.url, title: t.title, icon: t.icon, index: i, sess: t.x.sess, sessIdx: t.x.sessIdx}
+	c := closedTab{url: t.url, title: t.title, icon: t.icon, index: i, sess: t.x.sess, sessIdx: t.x.sessIdx, at: time.Now(), ctr: t.ctr.id}
+	if d := t.x.disc; d != nil {
+		c.url, c.title = d.url, d.title // a discarded tab's placeholder page
+	}
 	b.fx.closed = append([]closedTab{c}, b.fx.closed...)
 	if len(b.fx.closed) > maxClosedTabs {
 		b.fx.closed = b.fx.closed[:maxClosedTabs]
 	}
 }
 
-// reopenClosedTab reopens the most recently closed tab (Ctrl+Shift+T).
+// reopenClosedTab reopens the most recently closed tab, or window if
+// that was closed later (Ctrl+Shift+T).
 func (b *Browser) reopenClosedTab() {
+	if w := b.lastClosedWindow(); !w.IsZero() && (len(b.fx.closed) == 0 || w.After(b.fx.closed[0].at)) {
+		b.reopenClosedWindow(0) // sessionrestore.go
+		return
+	}
 	if len(b.fx.closed) == 0 {
 		return
 	}
 	b.reopenClosed(0)
+}
+
+// canReopenClosed reports whether Ctrl+Shift+T has something to reopen.
+func (b *Browser) canReopenClosed() bool {
+	return len(b.fx.closed) > 0 || !b.lastClosedWindow().IsZero()
 }
 
 // reopenClosed reopens entry i of the recently closed list.
@@ -50,7 +72,7 @@ func (b *Browser) reopenClosed(i int) {
 	}
 	c := b.fx.closed[i]
 	b.fx.closed = append(b.fx.closed[:i], b.fx.closed[i+1:]...)
-	t := b.newTab("")
+	t := b.newTabIn("", c.ctr) // containers.go
 	if t == nil {
 		return
 	}
@@ -76,13 +98,30 @@ func (b *Browser) moveTabTo(t *tab, i int) {
 	b.moveTab(from, i)
 }
 
-// closedTabEntries lists the recently closed tabs as menu rows.
+// closedTabEntries lists the recently closed windows and tabs as menu
+// rows.
 func (b *Browser) closedTabEntries() []menuEntry {
 	var rows []menuEntry
+	for i, w := range b.closedWindows() {
+		i := i
+		n := len(w.Tabs)
+		label := i18n.T("closedtabs.n_tabs", "{n, plural, one {# tab} other {# tabs}}", "n", n)
+		if a := w.Active; a >= 0 && a < n {
+			label = i18n.T("closedtabs.window", "Window: {title} ({n, plural, one {# tab} other {# tabs}})",
+				"title", clipRunes(titleOr(w.Tabs[a].Title, w.Tabs[a].URL), 120), "n", n)
+		}
+		rows = append(rows, menuEntry{label: label, glyph: glyphPage, act: func() { b.reopenClosedWindow(i) }})
+	}
 	for i, c := range b.fx.closed {
 		i := i
 		label := titleOr(clipRunes(c.title, 200), clipRunes(c.url, 300))
-		rows = append(rows, menuEntry{label: label, icon: c.icon, glyph: glyphPage, act: func() { b.reopenClosed(i) }})
+		e := menuEntry{label: label, icon: c.icon, glyph: glyphPage, act: func() { b.reopenClosed(i) }}
+		if cs := b.containers(); cs != nil && c.ctr != "" {
+			if ct, ok := cs.Get(c.ctr); ok {
+				e.swatch = containerColor(ct.Color) // containers.go
+			}
+		}
+		rows = append(rows, e)
 	}
 	return rows
 }
@@ -104,13 +143,30 @@ func (b *Browser) newTabButtonMouse(e platform.MouseEvent) bool {
 // newTabMenu is the right-click menu of the new-tab button.
 func (b *Browser) newTabMenu() {
 	rows := []menuEntry{
-		{label: "New tab", hint: accelLabel(false, "T"), act: func() { b.openNewTab() }},
-		{label: "Reopen closed tab", hint: accelLabel(true, "T"), disabled: len(b.fx.closed) == 0, act: b.reopenClosedTab},
+		{label: i18n.T("closedtabs.new_tab", "New tab"), hint: accelLabel(false, "T"), act: func() { b.openNewTab() }},
+		{label: i18n.T("closedtabs.reopen", "Reopen closed tab"), hint: accelLabel(true, "T"), disabled: !b.canReopenClosed(), act: b.reopenClosedTab},
 	}
+	rows = append(rows, b.newTabContainerEntry()...) // containers.go
 	if c := b.closedTabEntries(); len(c) > 0 {
-		rows = append(rows, menuEntry{sep: true}, menuEntry{label: "Recently closed", disabled: true})
+		rows = append(rows, menuEntry{sep: true}, menuEntry{label: i18n.T("closedtabs.recently_closed", "Recently closed"), disabled: true})
 		rows = append(rows, c...)
 	}
 	_, plus := b.tabRects()
 	b.openMenu(rows, plus, false, false)
+}
+
+// recentlyClosedMenu shows the recently closed windows and tabs ("Recently
+// closed" in the ☰ menu).
+func (b *Browser) recentlyClosedMenu() {
+	c := b.closedTabEntries()
+	if len(c) == 0 {
+		b.openMenu([]menuEntry{{label: i18n.T("closedtabs.none", "No recently closed tabs"), disabled: true}}, b.menuButtonRect(), false, true)
+		return
+	}
+	rows := []menuEntry{{label: i18n.T("closedtabs.reopen", "Reopen closed tab"), hint: accelLabel(true, "T"), disabled: !b.canReopenClosed(), act: b.reopenClosedTab}, {sep: true}}
+	b.openMenu(append(rows, c...), b.menuButtonRect(), false, true)
+}
+
+func init() {
+	menuRecentlyClosed = (*Browser).recentlyClosedMenu // menu.go
 }

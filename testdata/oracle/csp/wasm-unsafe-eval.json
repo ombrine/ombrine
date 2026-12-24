@@ -1,0 +1,13 @@
+{
+  "title": "CSP 'wasm-unsafe-eval' allows WebAssembly compilation but not eval",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "[R.validate,R.module,R.compile,R.inst,R.eval]"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

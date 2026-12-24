@@ -267,6 +267,7 @@ func toastText(tp *testPage) string {
 func TestSettingsApplyPerControl(t *testing.T) {
 	prof := profile.OpenInMemory()
 	ps := prof.Prefs()
+	_ = ps.Update(func(p *profile.Prefs) { p.GPC = false }) // on by default: the test ticks it on
 	tp := newTestPage(t, false, withProfile(prof))
 	tp.load("about:settings")
 	hist := sessLen(tp)
@@ -329,7 +330,7 @@ func TestSettingsApplyPerControl(t *testing.T) {
 	}
 	// an invalid value is refused with a message; the stored value stays
 	ipChange(tp, section("search"), "custom", "javascript:alert(%s)")
-	if ps.Get().CustomSearchURL != "" || !strings.Contains(toastText(tp), "must be an http(s) URL") {
+	if ps.Get().CustomSearchURL != "" || !strings.Contains(toastText(tp), "must be an HTTP(S) URL") {
 		t.Fatalf("invalid custom search URL: %q, toast %q", ps.Get().CustomSearchURL, toastText(tp))
 	}
 	// reload shows the stored settings, no "expired" message
@@ -348,13 +349,14 @@ func TestSettingsApplyPerControl(t *testing.T) {
 func TestInternalChannelSecurity(t *testing.T) {
 	prof := profile.OpenInMemory()
 	ps := prof.Prefs()
+	_ = ps.Update(func(p *profile.Prefs) { p.GPC = false }) // on by default: the test tries to turn it on
 	h := prof.History()
 	h.Add("https://a.example/", "A", time.Now().Add(-time.Minute))
 	tp := newTestPage(t, false, withProfile(prof))
 	act := "about:settings?do=save&section=privacy&js=block&images=allow&cookies3p=block&gpc=on"
 	tp.load(act) // typed
 	navFromPage(tp, act)
-	if p := ps.Get(); !p.JavaScript || p.GPC {
+	if p := ps.Get(); !p.JavaScript || p.GPC || p.ThirdPartyCookies == profile.CookiesBlock {
 		t.Fatalf("an action URL changed settings: %+v", p)
 	}
 	tp.load("about:history?rm=" + url.QueryEscape(rowKey(time.Now().Format("2006-01-02"), "https://a.example/")))

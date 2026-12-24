@@ -1,0 +1,12 @@
+{
+  "title": "Service workers: ServiceWorkerContainer shape, registration errors",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.ifaces"},
+    {"js": "R.ctors"},
+    {"js": "R.members"},
+    {"js": "R.errors"},
+    {"js": "R.regs"}
+  ]
+}

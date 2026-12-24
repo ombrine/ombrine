@@ -26,7 +26,7 @@ func TestPerfTimingEngine(t *testing.T) {
 <script>
 addEventListener('load', () => setTimeout(() => {
   const n = performance.getEntriesByType('navigation')[0];
-  console.log('nav:' + [n.type, performance.navigation.type, n.name == location.href, n.fetchStart > 0, n.requestStart >= n.fetchStart, n.responseStart >= n.requestStart,
+  console.log('nav:' + [n.type, performance.navigation.type, n.name == location.href, n.fetchStart >= 0 /* clamped to 100 µs: may be 0 */, n.requestStart >= n.fetchStart, n.responseStart >= n.requestStart,
     n.responseEnd >= n.responseStart, n.domInteractive >= n.responseEnd, n.domContentLoadedEventStart >= n.domInteractive, n.loadEventEnd >= n.loadEventStart, n.loadEventStart > 0,
     n.nextHopProtocol, n.decodedBodySize > 0, n.transferSize > 0, n.responseStatus, n.duration == n.loadEventEnd].join());
   const res = performance.getEntriesByType('resource').map(r => r.name.split('/').pop() + ':' + [r.initiatorType, r.requestStart > 0, r.transferSize > 0, r.responseStatus, r.responseEnd >= r.startTime].join());
@@ -61,4 +61,30 @@ addEventListener('load', () => setTimeout(() => {
 		}
 		return false
 	})
+}
+
+// The time origin of a navigation is taken when the navigation starts,
+// before the old document's beforeunload handlers run, and fetchStart
+// when the document fetch begins (HTML navigate, Navigation Timing; as in
+// Chromium): the time spent in beforeunload lies between the two, so
+// fetchStart is not the time origin.
+func TestPerfTimingFetchStartAfterBeforeUnload(t *testing.T) {
+	s := newServer(t, map[string]string{
+		"/a": `<!doctype html><script>addEventListener('beforeunload', () => {
+  const t0 = Date.now(); while (Date.now() - t0 < 25) {}
+}); console.log('a:ready')</script>`,
+		"/b": `<!doctype html><script>addEventListener('load', () => {
+  const n = performance.getEntriesByType('navigation')[0], t = performance.timing;
+  console.log('fs:' + [n.fetchStart >= 20, n.fetchStart < n.responseEnd + 1, t.fetchStart - t.navigationStart >= 20,
+    Math.abs(t.navigationStart - performance.timeOrigin) < 1].join());
+})</script>`,
+	})
+	tp := newWebPage(t)
+	tp.load(s.URL + "/a")
+	tp.waitFor("a loaded", func(d *Doc) bool { return tp.logs.has("log a:ready") })
+	tp.load(s.URL + "/b")
+	tp.waitFor("b timing", func(d *Doc) bool { return len(tp.logs.get("log fs:")) > 0 })
+	if want := "log fs:true,true,true,true"; !tp.logs.has(want) {
+		t.Errorf("want %q, got %v", want, tp.logs.get("log fs:"))
+	}
 }

@@ -87,6 +87,15 @@ type imgEntry struct {
 	// limit); it is never tried again (the result would be the same)
 	decodeBroken bool
 	decoding     bool // a re-decode runs on a worker goroutine
+
+	// EXIF orientation (imgorient.go): orient is the orientation the
+	// decode applied (0: not read yet); unorient the bitmap without it,
+	// for image-orientation: none (nil: never asked for), made from the
+	// pixels at unorientOf and charged unorientCost
+	orient       int8
+	unorient     *image.RGBA
+	unorientOf   *byte
+	unorientCost int64
 }
 
 // decoded is the result of decoding an image on a worker goroutine.
@@ -138,7 +147,8 @@ func decodeStill(resp *netload.Response) (image.Image, *dom.Document, bool) {
 		}
 		return nil, doc, true
 	}
-	img, _, err := imagecodec.DecodeBytes(b, imagecodec.Options{Limits: imagecodec.Limits{
+	// upright (image-orientation: from-image, imgorient.go)
+	img, _, _, err := imagecodec.DecodeOriented(b, imagecodec.Options{Limits: imagecodec.Limits{
 		MaxPixels: maxImagePixels, MaxWidth: maxImageDim, MaxHeight: maxImageDim, MaxInputBytes: 64 << 20,
 		MaxFrames: 1, MaxTotalFramePixels: maxImagePixels,
 	}})
@@ -242,6 +252,11 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 				delete(ds.imgPending, n)
 			}
 		}
+		for _, n := range nodes {
+			if cur, had := ds.imgCurrent(n); had && cur == u {
+				ds.setImgHeld(n, "") // the new image (or broken) shows now (imghold.go)
+			}
+		}
 		ds.imageArrived(e)
 		for _, n := range nodes {
 			if cur, had := ds.imgCurrent(n); had && cur == u {
@@ -304,7 +319,7 @@ func (ds *docState) updateImage(n *dom.Node) {
 		u = imageKey(raw, mode)
 	}
 	old, had := ds.imgCurrent(n)
-	shown := ds.shownImage(old)
+	shown := ds.displayedImage(n, old) // imghold.go: a held image counts
 	delete(ds.imgPending, n)
 	if had && old == u {
 		ds.setImgCurrent(n, u) // inserted: back into the registry (imgnode.go)
@@ -315,7 +330,7 @@ func (ds *docState) updateImage(n *dom.Node) {
 			// a relevant mutation (crossorigin changed) of an available
 			// image: the current request (and its provenance) stays until
 			// the new request completes (HTML "pending request")
-			if e := ds.startImageMode(raw, mode); e.state == imgLoading {
+			if e := ds.startImageRef(n, raw, mode); e.state == imgLoading {
 				if ds.imgPending == nil {
 					ds.imgPending = map[*dom.Node]string{}
 				}
@@ -325,8 +340,14 @@ func (ds *docState) updateImage(n *dom.Node) {
 			}
 		}
 	}
+	// what n keeps showing while the new request loads (imghold.go)
+	hold := ""
+	if had && old != u && u != "" {
+		hold = ds.holdCandidate(n, old)
+	}
 	ds.setImgCurrent(n, u)
 	if u == "" {
+		ds.setImgHeld(n, "")
 		if n.HasAttribute("src") || n.HasAttribute("srcset") {
 			ds.post("dom-manipulation", func() {
 				if cur, ok := ds.imgCurrent(n); ok && cur == "" {
@@ -336,7 +357,7 @@ func (ds *docState) updateImage(n *dom.Node) {
 		}
 		return
 	}
-	e := ds.startImageMode(raw, mode)
+	e := ds.startImageRef(n, raw, mode)
 	switch e.state {
 	case imgLoading:
 		e.nodes = append(e.nodes, n)
@@ -357,7 +378,12 @@ func (ds *docState) updateImage(n *dom.Node) {
 			ds.removeBlocker()
 		})
 	}
-	if ds.shownImage(u) != shown {
+	if e.state == imgLoading && hold != "" {
+		ds.setImgHeld(n, hold)
+	} else {
+		ds.setImgHeld(n, "")
+	}
+	if ds.displayedImage(n, u) != shown {
 		// what the element displays changed (a cached image became
 		// current, or a loaded one gave way to a request): its boxes are
 		// built again (a request start alone changes nothing: loading
@@ -1069,6 +1095,9 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 		return rgbaSnapshot(e.rgba)
 	}
 	if e.img != nil {
+		if e.anim != nil && e.anim.dec != nil {
+			ds.animScriptUse(e) // animdec.go: read by script, so kept playing
+		}
 		return e.img
 	}
 	if e.svg != nil {

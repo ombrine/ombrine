@@ -107,7 +107,7 @@ func TestCaretBrowsingAndMediaPrefs(t *testing.T) {
 		t.Errorf("caret after ArrowRight: %s", got)
 	}
 	// a new tab starts with caret browsing on
-	key("t", platform.ModCtrl)
+	key("t", accelMod())
 	time.Sleep(200 * time.Millisecond)
 	on = false
 	inPage(func(d *engine.Doc) { on = d.CaretBrowsing() })
@@ -127,7 +127,7 @@ func TestCaretBrowsingAndMediaPrefs(t *testing.T) {
 	if !got.ReducedMotion || got.Contrast != "more" {
 		t.Errorf("media prefs %+v", got)
 	}
-	key("q", platform.ModCtrl)
+	key("q", accelMod())
 	select {
 	case err := <-done:
 		if err != nil {

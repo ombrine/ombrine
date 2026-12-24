@@ -106,3 +106,30 @@ func ReferrerFor(policy string, referrer, target *url.URL) string {
 		return origin
 	}
 }
+
+// RequestReferrer returns the Referer value req would carry to target on
+// its first hop: its Referrer (default Initiator) under its
+// ReferrerPolicy, "" with NoReferrer.
+func RequestReferrer(req *Request, target *url.URL) string {
+	if req == nil || req.NoReferrer {
+		return ""
+	}
+	r := req.Referrer
+	if r == nil {
+		r = req.Initiator
+	}
+	return ReferrerFor(req.ReferrerPolicy, r, target)
+}
+
+// referrerAfterHop is the request's referrer for the hop after a
+// redirect: the value the previous hop sent (nil if it sent none).
+func referrerAfterHop(sent string) *url.URL {
+	if sent == "" {
+		return nil
+	}
+	u, err := url.Parse(sent)
+	if err != nil {
+		return nil
+	}
+	return u
+}

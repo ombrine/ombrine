@@ -226,7 +226,7 @@ type antOpen struct {
 	kind     string // text, tool_use, thinking, redacted_thinking, other
 	call     *pendingCall
 	thinking strings.Builder
-	sig      string
+	sig      strings.Builder
 	data     string
 }
 
@@ -272,6 +272,9 @@ func (a *Anthropic) parse(resp *http.Response, emit func(Event)) (*Response, err
 				}
 				b.call = pc
 			case "thinking":
+				if len(e.ContentBlock.Text) > lim.MaxText {
+					return false, ErrTooLarge
+				}
 				b.thinking.WriteString(e.ContentBlock.Text)
 			case "redacted_thinking":
 				if len(e.ContentBlock.Data) > lim.MaxArgs {
@@ -304,10 +307,10 @@ func (a *Anthropic) parse(resp *http.Response, emit func(Event)) (*Response, err
 				}
 				b.thinking.WriteString(e.Delta.Thinking)
 			case "signature_delta":
-				if len(b.sig)+len(e.Delta.Signature) > lim.MaxArgs {
+				if b.sig.Len()+len(e.Delta.Signature) > lim.MaxArgs {
 					return false, ErrTooLarge
 				}
-				b.sig += e.Delta.Signature
+				b.sig.WriteString(e.Delta.Signature)
 			}
 		case "content_block_stop":
 			b := open[e.Index]
@@ -319,11 +322,15 @@ func (a *Anthropic) parse(resp *http.Response, emit func(Event)) (*Response, err
 			case "tool_use":
 				as.finishCall(b.call)
 			case "thinking":
-				raw, _ := json.Marshal(map[string]string{"type": "thinking", "thinking": b.thinking.String(), "signature": b.sig})
-				as.addOpaque(APIAnthropic, raw)
+				raw, _ := json.Marshal(map[string]string{"type": "thinking", "thinking": b.thinking.String(), "signature": b.sig.String()})
+				if err := as.addOpaque(APIAnthropic, raw); err != nil {
+					return false, err
+				}
 			case "redacted_thinking":
 				raw, _ := json.Marshal(map[string]string{"type": "redacted_thinking", "data": b.data})
-				as.addOpaque(APIAnthropic, raw)
+				if err := as.addOpaque(APIAnthropic, raw); err != nil {
+					return false, err
+				}
 			}
 		case "message_delta":
 			if e.Delta != nil && e.Delta.StopReason != "" {
@@ -355,7 +362,7 @@ func (a *Anthropic) parse(resp *http.Response, emit func(Event)) (*Response, err
 		case "error":
 			ae := &APIError{Message: "unknown error"}
 			if e.Error != nil {
-				ae.Type, ae.Message = a.clean(oneLineCut(e.Error.Type, 60)), a.clean(e.Error.Message)
+				ae.Type, ae.Message = oneLineCut(a.clean(e.Error.Type), 60), a.clean(e.Error.Message)
 				ae.Retryable = e.Error.Type == "overloaded_error" || e.Error.Type == "api_error" || e.Error.Type == "rate_limit_error"
 			}
 			return false, ae

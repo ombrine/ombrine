@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -103,22 +104,22 @@ func (b *Browser) showAddressMenu(clipStr string, seq uint64, anchor geom.Rect, 
 			}
 		}
 	}
-	goLabel := "Paste and search"
+	goLabel := i18n.T("omniboxmenu.paste_search", "Paste and search")
 	if pasteGoesTo(paste) {
-		goLabel = "Paste and go"
+		goLabel = i18n.T("omniboxmenu.paste_go", "Paste and go")
 	}
 	es := []menuEntry{
-		{label: "Cut", hint: accelLabel(false, "X"), disabled: !hasSel || b.clip == nil, act: key("x", accel)},
-		{label: "Copy", hint: accelLabel(false, "C"), disabled: !hasSel || b.clip == nil, act: key("c", accel)},
-		{label: "Paste", hint: accelLabel(false, "V"), disabled: paste == "", act: func() {
+		{label: i18n.T("common.cut", "Cut"), hint: accelLabel(false, "X"), disabled: !hasSel || b.clip == nil, act: key("x", accel)},
+		{label: i18n.T("common.copy", "Copy"), hint: accelLabel(false, "C"), disabled: !hasSel || b.clip == nil, act: key("c", accel)},
+		{label: i18n.T("common.paste", "Paste"), hint: accelLabel(false, "V"), disabled: paste == "", act: func() {
 			if b.addrFocus {
 				b.addrPaste(paste)
 			}
 		}},
 		{label: goLabel, disabled: paste == "", act: func() { b.pasteAndGo(paste) }},
-		{label: "Delete", disabled: !hasSel, act: key("Delete", 0)},
+		{label: i18n.T("common.delete", "Delete"), disabled: !hasSel, act: key("Delete", 0)},
 		{sep: true},
-		{label: "Select all", hint: accelLabel(false, "A"), disabled: len(b.addr) == 0 || (s0 == 0 && s1 == len(b.addr)), act: key("a", accel)},
+		{label: i18n.T("common.select_all", "Select all"), hint: accelLabel(false, "A"), disabled: len(b.addr) == 0 || (s0 == 0 && s1 == len(b.addr)), act: key("a", accel)},
 	}
 	b.openMenu(es, anchor, false, keyboard)
 }

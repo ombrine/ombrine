@@ -17,7 +17,9 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
+	"browser/profile/cachestore"
 	"browser/profile/idb"
+	"browser/profile/swstore"
 )
 
 // Storage quotas. Chrome lets one origin use up to 60% of the disk; we
@@ -108,12 +110,16 @@ type Bucket struct {
 	ioMu sync.Mutex // serializes bucket.json writes and wiping
 
 	// guarded by m.mu
-	f         *idb.Factory
-	usage     int64
-	persisted bool
-	active    bool // had open connections when last looked at (not evictable)
-	lastUsed  time.Time
-	onDisk    bool // bucket.json exists
+	f          *idb.Factory
+	cs         *cachestore.Storage // Cache API (cachestore.go)
+	sw         *swstore.Store      // Service Worker registrations (swstore.go)
+	usage      int64               // IndexedDB + Cache API + service worker bytes
+	cacheUsage int64               // the Cache API's part of usage
+	swUsage    int64               // the service worker part of usage
+	persisted  bool
+	active     bool // had open connections when last looked at (not evictable)
+	lastUsed   time.Time
+	onDisk     bool // bucket.json exists
 }
 
 // protected reports whether eviction will not reclaim the bucket's
@@ -162,12 +168,24 @@ func (b *Bucket) factory() *idb.Factory {
 	return b.f
 }
 
-// Estimate reports the bucket's usage and its effective quota: the
-// per-bucket quota, lowered to what is left of the profile's global
-// quota.
+// Estimate reports the bucket's usage (IndexedDB and Cache API) and its
+// effective quota: the per-bucket quota, lowered to what is left of the
+// profile's global quota.
 func (b *Bucket) Estimate() (usage, quota int64) {
 	u := b.IndexedDB().Usage()
+	if cs := b.cacheStorage(); cs != nil {
+		b.setCacheUsage(cs.Usage(), false)
+	}
+	if sw := b.swStore(); sw != nil {
+		b.setSWUsage(sw.Usage(), false)
+	}
 	b.setUsage(u, false, false)
+	if b.detached {
+		return u + b.detachedCacheUsage() + b.detachedSWUsage(), b.estimateQuota()
+	}
+	b.m.mu.Lock()
+	u = b.usage
+	b.m.mu.Unlock()
 	return u, b.estimateQuota()
 }
 
@@ -201,8 +219,12 @@ func (b *Bucket) Persist() bool {
 // lowered to what is left of the global quota.
 func (b *Bucket) estimateQuota() int64 {
 	m := b.m
-	if b.detached {
-		return MemoryBucketQuota
+	if b.detached || m.dir == "" && m.limitsHook == nil {
+		// in-memory (private) profiles report what a persistent profile
+		// on a common disk reports, so that navigator.storage.estimate()
+		// does not tell sites that the window is private; the smaller
+		// MemoryBucketQuota is still enforced at commit
+		return MaxBucketQuota
 	}
 	m.mu.Lock()
 	total, own := m.total, b.usage
@@ -215,8 +237,22 @@ func (b *Bucket) estimateQuota() int64 {
 // with the factory lock held and must not call into the factory. Space
 // held by buckets that eviction may reclaim counts as available: a
 // commit that takes the buckets over the global quota evicts the least
-// recently used ones (see changed).
-func (b *Bucket) quota() int64 {
+// recently used ones (see changed). IndexedDB and the Cache API share
+// the bucket's quota: each gets what the other leaves.
+func (b *Bucket) quota() int64 { return b.partQuota(partIDB) }
+
+// storagePart names a part of a bucket's usage.
+type storagePart int
+
+const (
+	partIDB   storagePart = iota // IndexedDB
+	partCache                    // Cache API
+	partSW                       // Service Worker registrations
+)
+
+// partQuota is the quota of one part of the bucket: the bucket's quota
+// minus the other parts' usage.
+func (b *Bucket) partQuota(part storagePart) int64 {
 	m := b.m
 	if b.detached {
 		return MemoryBucketQuota
@@ -226,9 +262,20 @@ func (b *Bucket) quota() int64 {
 	if b.protected() {
 		protected -= b.usage
 	}
+	other := b.usage - b.cacheUsage // IndexedDB + service workers
+	switch part {
+	case partIDB:
+		other = b.cacheUsage + b.swUsage
+	case partSW:
+		other = b.usage - b.swUsage
+	}
 	m.mu.Unlock()
 	per, global := m.limits(total)
-	return effectiveQuota(per, global, protected)
+	q := effectiveQuota(per, global, protected) - other
+	if q < 1 {
+		q = 1
+	}
+	return q
 }
 
 // effectiveQuota is min(per-bucket quota, global quota - other buckets'
@@ -296,7 +343,7 @@ func (b *Bucket) touch() {
 	}
 	m := b.m
 	m.mu.Lock()
-	b.lastUsed = time.Now()
+	b.lastUsed = m.nowLocked()
 	save := b.onDisk
 	if save {
 		m.markDirtyLocked(b)
@@ -307,14 +354,15 @@ func (b *Bucket) touch() {
 	}
 }
 
-// setUsage records the bucket's usage; used also marks it used now
-// and records whether it has open connections.
+// setUsage records the bucket's IndexedDB usage; used also marks it
+// used now and records whether it has open connections.
 func (b *Bucket) setUsage(u int64, used, active bool) {
 	if b.detached {
 		return
 	}
 	m := b.m
 	m.mu.Lock()
+	u += b.cacheUsage + b.swUsage
 	changed := u != b.usage
 	m.update(b, func() {
 		b.usage = u
@@ -323,7 +371,7 @@ func (b *Bucket) setUsage(u int64, used, active bool) {
 		}
 	})
 	if used {
-		b.lastUsed = time.Now()
+		b.lastUsed = m.nowLocked()
 	}
 	if changed || used && b.onDisk {
 		m.markDirtyLocked(b)
@@ -336,12 +384,14 @@ func (b *Bucket) setUsage(u int64, used, active bool) {
 
 // bucketMeta is bucket.json.
 type bucketMeta struct {
-	Version   int       `json:"version"`
-	Top       string    `json:"top"`
-	Origin    string    `json:"origin"`
-	Persisted bool      `json:"persisted,omitempty"`
-	LastUsed  time.Time `json:"lastUsed"`
-	Usage     int64     `json:"usage"`
+	Version    int       `json:"version"`
+	Top        string    `json:"top"`
+	Origin     string    `json:"origin"`
+	Persisted  bool      `json:"persisted,omitempty"`
+	LastUsed   time.Time `json:"lastUsed"`
+	Usage      int64     `json:"usage"`                // IndexedDB + Cache API + service workers
+	CacheUsage int64     `json:"cacheUsage,omitempty"` // Cache API part
+	SWUsage    int64     `json:"swUsage,omitempty"`    // service worker part
 }
 
 // save writes (or removes, if the bucket holds nothing) bucket.json.
@@ -354,8 +404,8 @@ func (b *Bucket) save() error {
 	defer b.ioMu.Unlock()
 	m.mu.Lock()
 	meta := bucketMeta{Version: formatVersion, Top: b.key.TopSite, Origin: b.key.Origin,
-		Persisted: b.persisted, LastUsed: b.lastUsed.UTC(), Usage: b.usage}
-	hasFactory := b.f != nil
+		Persisted: b.persisted, LastUsed: b.lastUsed.UTC(), Usage: b.usage, CacheUsage: b.cacheUsage, SWUsage: b.swUsage}
+	hasFactory := b.f != nil || b.cs != nil || b.sw != nil
 	m.mu.Unlock()
 	path := filepath.Join(b.dir, bucketMetaName)
 	if meta.Usage <= 0 && !meta.Persisted {
@@ -386,11 +436,19 @@ func (b *Bucket) wipe() int64 {
 	m := b.m
 	b.ioMu.Lock()
 	defer b.ioMu.Unlock()
+	if b.dir != "" && (b.factory() != nil || b.cacheStorage() != nil || b.swStore() != nil) {
+		// a backend may have files open in the directory: it cannot be
+		// moved away, so each backend (IndexedDB, Cache API, service
+		// workers) deletes its own files
+		b.IndexedDB()
+		b.CacheStorage()
+		b.ServiceWorkers()
+	}
 	m.mu.Lock()
-	f := b.f
+	f, cs, sw := b.f, b.cs, b.sw
 	freed := b.usage
 	var trash string
-	if f == nil && b.dir != "" {
+	if f == nil && cs == nil && sw == nil && b.dir != "" {
 		// no factory may open the directory while it is removed: move
 		// it out of the way under the lock (IndexedDB takes it)
 		trash = m.trashName()
@@ -399,13 +457,25 @@ func (b *Bucket) wipe() int64 {
 			os.RemoveAll(b.dir)
 		}
 	}
-	m.update(b, func() { b.usage, b.persisted, b.active = 0, false, false })
+	m.update(b, func() { b.usage, b.cacheUsage, b.swUsage, b.persisted, b.active = 0, 0, 0, false, false })
 	b.onDisk = false
 	delete(m.dirty, b)
 	m.mu.Unlock()
+	if trash == "" && b.dir != "" && (f != nil || cs != nil || sw != nil) {
+		// a backend was created meanwhile: every backend deletes its own
+		// files
+		f, cs, sw = b.IndexedDB(), b.CacheStorage(), b.ServiceWorkers()
+	}
+	if cs != nil {
+		cs.DeleteAll()
+	}
+	if sw != nil {
+		sw.DeleteAll() // its subscribers drop the live registrations
+	}
 	if f != nil {
 		f.DeleteAll()
 		if b.dir != "" {
+			removeAside(b.dir) // databases set aside by idb (keepAside)
 			os.Remove(filepath.Join(b.dir, bucketMetaName))
 			os.Remove(b.dir) // only if empty; the factory recreates it
 		}
@@ -414,6 +484,18 @@ func (b *Bucket) wipe() int64 {
 		os.RemoveAll(trash)
 	}
 	return freed
+}
+
+// nowLocked is the time a bucket is used now, later than any given
+// before: the eviction order stays the order of use where the clock is
+// coarse (Windows: 0.5-16 ms). Caller holds m.mu.
+func (m *storageManager) nowLocked() time.Time {
+	t := time.Now()
+	if !t.After(m.stamp) {
+		t = m.stamp.Add(time.Microsecond)
+	}
+	m.stamp = t
+	return t
 }
 
 // inUse reports whether script has an open connection to the bucket.
@@ -425,7 +507,8 @@ func (b *Bucket) inUse() bool {
 // storageManager owns a profile's storage buckets.
 type storageManager struct {
 	p     *Profile
-	dir   string // <profile>/storage/idb; "" in memory
+	stamp time.Time // the latest lastUsed given out (nowLocked)
+	dir   string    // <profile>/storage/idb; "" in memory
 	saver *saver
 
 	scanOnce sync.Once
@@ -598,11 +681,17 @@ func (m *storageManager) scan() {
 		if !key.Valid() || key.id() != name || found[key] != nil {
 			continue
 		}
-		u := meta.Usage
+		u, cu, su := meta.Usage, meta.CacheUsage, meta.SWUsage
 		if u < 0 || u > 1<<50 {
 			u = 0
 		}
-		found[key] = &Bucket{m: m, key: key, dir: dir, usage: u, persisted: meta.Persisted,
+		if cu < 0 || cu > u {
+			cu = 0
+		}
+		if su < 0 || su > u-cu {
+			su = 0
+		}
+		found[key] = &Bucket{m: m, key: key, dir: dir, usage: u, cacheUsage: cu, swUsage: su, persisted: meta.Persisted,
 			lastUsed: meta.LastUsed, onDisk: true}
 	}
 	m.mu.Lock()
@@ -757,7 +846,7 @@ func (m *storageManager) wipeOrphans() {
 	m.mu.Lock()
 	known := make(map[string]bool, len(m.buckets))
 	for k, b := range m.buckets {
-		if b.f != nil {
+		if b.f != nil || b.cs != nil || b.sw != nil {
 			known[k.id()] = true
 		}
 	}
@@ -788,8 +877,9 @@ func (m *storageManager) wipeOrphans() {
 
 func (m *storageManager) flush() error { return m.saver.flush() }
 
-// close stops eviction, closes every IndexedDB backend and writes the
-// pending metadata. In-memory profiles drop their buckets.
+// close stops eviction, closes every IndexedDB backend and Cache API
+// store and writes the pending metadata. In-memory profiles drop their
+// buckets.
 func (m *storageManager) close() error {
 	m.mu.Lock()
 	m.closed = true
@@ -797,14 +887,28 @@ func (m *storageManager) close() error {
 	m.evictWG.Wait()
 	m.mu.Lock()
 	var fs []*idb.Factory
+	var css []*cachestore.Storage
+	var sws []*swstore.Store
 	for _, b := range m.buckets {
 		if b.f != nil {
 			fs = append(fs, b.f)
+		}
+		if b.cs != nil {
+			css = append(css, b.cs)
+		}
+		if b.sw != nil {
+			sws = append(sws, b.sw)
 		}
 	}
 	m.mu.Unlock()
 	for _, f := range fs {
 		f.Close()
+	}
+	for _, cs := range css {
+		cs.Close()
+	}
+	for _, sw := range sws {
+		sw.Close()
 	}
 	err := m.saver.close()
 	if m.dir == "" {
@@ -821,12 +925,13 @@ func (m *storageManager) close() error {
 // SiteUsage is an entry of SiteDataUsage.
 type SiteUsage struct {
 	Site      string // schemeful site of the data's origin
-	Bytes     int64  // IndexedDB and localStorage bytes
+	Bytes     int64  // IndexedDB, Cache API and localStorage bytes
 	Persisted bool   // some bucket of the site is persisted
 }
 
-// SiteDataUsage lists the sites that store data (IndexedDB, localStorage)
-// in the profile, by the site of the storing origin, sorted by site.
+// SiteDataUsage lists the sites that store data (IndexedDB, Cache API,
+// localStorage) in the profile, by the site of the storing origin,
+// sorted by site.
 func (p *Profile) SiteDataUsage() []SiteUsage {
 	by := map[string]*SiteUsage{}
 	get := func(site string) *SiteUsage {
@@ -862,8 +967,8 @@ func (p *Profile) SiteDataUsage() []SiteUsage {
 	return out
 }
 
-// ClearSiteData deletes the IndexedDB databases and localStorage of
-// every origin of site, in every partition, and everything stored in
+// ClearSiteData deletes the IndexedDB databases, Cache API caches and
+// localStorage of every origin of site, in every partition, and everything stored in
 // site's partition by other origins (its third-party frames). site is
 // a schemeful site ("https://example.com"); an origin or URL is reduced
 // to its site. Open IndexedDB connections are force-closed.
@@ -878,8 +983,8 @@ func (p *Profile) ClearSiteData(site string) {
 	p.ClearNetworkState() // not per site: all of it
 }
 
-// ClearOriginData deletes the IndexedDB databases and localStorage of
-// one serialized origin, in every partition.
+// ClearOriginData deletes the IndexedDB databases, Cache API caches and
+// localStorage of one serialized origin, in every partition.
 func (p *Profile) ClearOriginData(origin string) {
 	if origin == "" || origin == "null" {
 		return
@@ -888,13 +993,18 @@ func (p *Profile) ClearOriginData(origin string) {
 	p.storage.clearMatching(func(top, o string) bool { return o == origin })
 }
 
-// ClearAllSiteData deletes all IndexedDB databases and localStorage of
-// the profile, and its network state (DNS and TLS session caches, idle
+// ClearAllSiteData deletes all IndexedDB databases, Cache API caches and
+// localStorage of the profile, and its network state (DNS and TLS session caches, idle
 // connections).
 func (p *Profile) ClearAllSiteData() {
 	p.sm.wipeMatching(func(StorageKey) bool { return true })
 	p.sm.wipeOrphans()
 	p.storage.clearMatching(func(string, string) bool { return true })
+	if p.dir != "" {
+		// copies of state files that could not be loaded (keepAside)
+		removeAside(p.storage.dir)
+		removeAside(p.dir) // cookies.json, hsts.json
+	}
 	p.ClearNetworkState()
 }
 

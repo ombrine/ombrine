@@ -6,7 +6,6 @@ package webapi
 import (
 	"bytes"
 	"crypto/rand"
-	"encoding/hex"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -23,6 +22,9 @@ type FormFile struct {
 	Type         string // MIME type ("" = unknown)
 	Data         []byte
 	LastModified float64 // ms since epoch
+	// RelativePath is File.webkitRelativePath (files of a folder chosen
+	// for <input type=file webkitdirectory>), "" otherwise.
+	RelativePath string
 }
 
 // FormEntry is one entry of a form's entry list (HTML "entry list"): a
@@ -85,10 +87,9 @@ func hasDatalistAncestor(n *dom.Node) bool {
 }
 
 // FormEntryList implements the HTML "constructing the entry list"
-// algorithm for form with the given submitter (nil for none). Files of
-// <input type=file> are not available (no file selection support), so
-// each file input contributes an empty file entry. The formdata event is
-// not fired.
+// algorithm for form with the given submitter (nil for none). A file
+// input contributes its selected files (SetInputFiles), or one empty file
+// entry when none is selected. The formdata event is not fired.
 func (w *Window) FormEntryList(form, submitter *dom.Node) []FormEntry {
 	var out []FormEntry
 	if form == nil {
@@ -147,7 +148,7 @@ func (w *Window) FormEntryList(form, submitter *dom.Node) []FormEntry {
 			}
 			out = append(out, FormEntry{Name: name, Value: v})
 		case isInput && typ == "file":
-			out = append(out, FormEntry{Name: name, File: &FormFile{Type: "application/octet-stream"}})
+			out = appendFileEntries(out, name, f)
 		case isInput && typ == "hidden" && strings.EqualFold(name, "_charset_"):
 			out = append(out, FormEntry{Name: name, Value: "UTF-8"})
 		default:
@@ -249,14 +250,26 @@ func EncodeMultipart(entries []FormEntry) (body []byte, contentType string) {
 	return EncodeMultipartWith(entries, "UTF-8")
 }
 
+// multipartBoundary returns a boundary in Chromium's format
+// ("----WebKitFormBoundary" and 16 random alphanumerics), so the request
+// body does not single out this browser.
+func multipartBoundary() string {
+	const alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789AB" // 64, as Chromium's table
+	var rb [16]byte
+	_, _ = rand.Read(rb[:])
+	b := []byte("----WebKitFormBoundary")
+	for _, r := range rb {
+		b = append(b, alnum[r&63])
+	}
+	return string(b)
+}
+
 // EncodeMultipartWith is EncodeMultipart with the form's encoding: field
 // names, file names and values are encoded with it (unencodable characters
 // become "&#N;"); file contents are sent as is.
 func EncodeMultipartWith(entries []FormEntry, charset string) (body []byte, contentType string) {
 	enc := func(s string) []byte { return netload.EncodeHTML(charset, s) }
-	var rb [12]byte
-	_, _ = rand.Read(rb[:])
-	boundary := "----formdata-browsergo-" + hex.EncodeToString(rb[:])
+	boundary := multipartBoundary()
 	var b bytes.Buffer
 	for _, e := range entries {
 		b.WriteString("--" + boundary + "\r\n")

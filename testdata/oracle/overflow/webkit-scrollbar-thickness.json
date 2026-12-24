@@ -1,0 +1,8 @@
+{
+  "title": "::-webkit-scrollbar width/height set the custom scrollbar gutters; display:none or 0 hides them; scrollbar-color/scrollbar-width select the standard scrollbars",
+  "scrollbars": true,
+  "probes": [
+    {"js": "['w8','wonly','honly','hide','zero','w0','minmax','sbc','sbw','auto16','ovy','thumbonly','plain'].map(function (id) { var e = document.getElementById(id); return id + ' ' + e.clientWidth + 'x' + e.clientHeight })"},
+    {"js": "document.documentElement.clientWidth"}
+  ]
+}

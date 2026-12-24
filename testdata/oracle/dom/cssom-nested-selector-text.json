@@ -1,0 +1,13 @@
+{
+  "title": "Setting selectorText of a nested CSSStyleRule resolves & against the parent rule",
+  "source": "dogfood reduction (last.fm blank page)",
+  "probes": [
+    {
+      "js": "document.getElementById(\"status\").textContent"
+    },
+    {
+      "js": "document.getElementById(\"s\").sheet.cssRules[0].cssRules[0].selectorText"
+    }
+  ],
+  "allow_errors": true
+}

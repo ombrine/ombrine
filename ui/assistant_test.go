@@ -100,7 +100,7 @@ func assistSetup(t *testing.T, h *tabsHarness, modelURL string) {
 		t.Fatal(err)
 	}
 	// the shortcut opens and focuses the panel
-	h.key("y", "Y", platform.ModCtrl|platform.ModShift)
+	h.key("y", "Y", accelMod()|platform.ModShift)
 	h.waitFor("panel open", func() bool { return h.b.as.open && h.b.as.focus })
 }
 
@@ -122,7 +122,7 @@ func (h *tabsHarness) clickAssist(name string) {
 		var r = map[string]func() (float64, float64){
 			"allow": func() (float64, float64) { return l.allow.Min.X + l.allow.W()/2, l.allow.Min.Y + l.allow.H()/2 },
 			"deny":  func() (float64, float64) { return l.deny.Min.X + l.deny.W()/2, l.deny.Min.Y + l.deny.H()/2 },
-			"chip":  func() (float64, float64) { return l.chip.Min.X + l.chip.W()/2, l.chip.Min.Y + l.chip.H()/2 },
+			"chip":  func() (float64, float64) { c := l.chips[0].r; return c.Min.X + c.W()/2, c.Min.Y + c.H()/2 },
 			"new":   func() (float64, float64) { return l.newChat.Min.X + l.newChat.W()/2, l.newChat.Min.Y + l.newChat.H()/2 },
 			"settings": func() (float64, float64) {
 				r := h.b.as.settingsBtn
@@ -218,7 +218,7 @@ func TestAssistantPanelEndToEnd(t *testing.T) {
 	h.clickAssist("allow")
 	h.waitFor("answer", func() bool {
 		ch := h.assistChat()
-		return len(ch) > 0 && ch[len(ch)-1].kind == chatAssistant && strings.Contains(ch[len(ch)-1].text, "See [the menu]") && !h.b.as.running
+		return len(ch) > 0 && ch[len(ch)-1].kind == chatAssistant && strings.Contains(ch[len(ch)-1].text, "See [the menu]") && !h.assistRunning()
 	})
 	h.waitFor("agent bar hidden", func() bool { return !h.b.ag.v.live })
 	ch := h.assistChat()
@@ -273,7 +273,7 @@ func TestAssistantPanelEndToEnd(t *testing.T) {
 	h.clickAssist("deny")
 	h.waitFor("declined answer", func() bool {
 		ch := h.assistChat()
-		return len(ch) > 0 && ch[len(ch)-1].text == "OK, I won't open it." && !h.b.as.running
+		return len(ch) > 0 && ch[len(ch)-1].text == "OK, I won't open it." && !h.assistRunning()
 	})
 	if c := h.b.cur(); c == nil || !strings.HasPrefix(c.url, page.URL) {
 		t.Error("a declined navigation happened")
@@ -306,7 +306,7 @@ func TestAssistantAskAboutPage(t *testing.T) {
 	h.clickAssist("chip")
 	h.waitFor("answer", func() bool {
 		ch := h.assistChat()
-		return len(ch) > 0 && ch[len(ch)-1].text == "The special is **Quattro Formaggi**." && !h.b.as.running
+		return len(ch) > 0 && ch[len(ch)-1].text == "The special is **Quattro Formaggi**." && !h.assistRunning()
 	})
 	ch := h.assistChat()
 	var notice bool
@@ -322,7 +322,7 @@ func TestAssistantAskAboutPage(t *testing.T) {
 func TestAssistantOffStates(t *testing.T) {
 	h := startTabs(t, Config{}, false)
 	// no provider: off, with the reason, and nothing sent
-	h.key("y", "Y", platform.ModCtrl|platform.ModShift)
+	h.key("y", "Y", accelMod()|platform.ModShift)
 	h.waitFor("panel open", func() bool { return h.b.as.open })
 	var ok bool
 	var why string
@@ -355,7 +355,7 @@ func TestAssistantOffStates(t *testing.T) {
 	}
 	// the shortcut closes the focused panel
 	h.on(func() { h.b.as.focus = true })
-	h.key("y", "Y", platform.ModCtrl|platform.ModShift)
+	h.key("y", "Y", accelMod()|platform.ModShift)
 	h.waitFor("panel closed", func() bool { return !h.b.as.open })
 	var pw, ww int
 	h.on(func() { pw, _ = h.b.pageSize(); ww = h.b.w })
@@ -400,6 +400,8 @@ func TestAssistantSettingsSection(t *testing.T) {
 	defer prof.Close()
 	h := startTabs(t, Config{Profile: prof}, false)
 	_ = h
+	assistAutoRefresh = false
+	defer func() { assistAutoRefresh = true }()
 	c := &engine.SettingsContext{Profile: prof, Prefs: prof.Prefs()}
 	act := func(kv ...string) string {
 		f := url.Values{}
@@ -483,7 +485,7 @@ func TestAssistantStop(t *testing.T) {
 	h.key("Enter", "", 0)
 	h.waitFor("streaming", func() bool {
 		ch := h.assistChat()
-		return len(ch) == 2 && ch[1].text == "Thinking" && h.b.as.running
+		return len(ch) == 2 && ch[1].text == "Thinking" && h.assistRunning()
 	})
 	// the send button is Stop while running
 	var x, y int
@@ -497,6 +499,6 @@ func TestAssistantStop(t *testing.T) {
 	h.win.Inject(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseUp, Button: platform.ButtonLeft})
 	h.waitFor("stopped", func() bool {
 		ch := h.assistChat()
-		return !h.b.as.running && len(ch) > 0 && ch[len(ch)-1].text == "Stopped."
+		return !h.assistRunning() && len(ch) > 0 && ch[len(ch)-1].text == "Stopped."
 	})
 }

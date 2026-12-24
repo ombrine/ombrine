@@ -102,7 +102,7 @@ func (h *bh) key(k, text string, m platform.Mods) {
 }
 
 func (h *bh) typeURL(u string) {
-	h.key("l", "l", platform.ModCtrl)
+	h.key("l", "l", accelMod())
 	h.typeText(u)
 	h.key("Enter", "", 0)
 }
@@ -176,7 +176,7 @@ func TestUISuggestionsDropdown(t *testing.T) {
 	h.waitTitle("Page root")
 
 	// inline completion of the typed URL prefix
-	h.key("l", "l", platform.ModCtrl)
+	h.key("l", "l", accelMod())
 	h.typeText(base + "/al")
 	waitUntil(t, "dropdown", func() bool {
 		var ok bool
@@ -206,7 +206,7 @@ func TestUISuggestionsDropdown(t *testing.T) {
 	}
 
 	// title words: a new query
-	h.key("a", "a", platform.ModCtrl)
+	h.key("a", "a", accelMod())
 	h.typeText("alpha")
 	waitUntil(t, "title matches", func() bool {
 		var n int
@@ -274,7 +274,7 @@ func TestUISuggestionsDropdown(t *testing.T) {
 		t.Errorf("picked suggestion not counted as typed: %d", typed)
 	}
 	// Enter on the inline completion opens the completed URL
-	h.key("l", "l", platform.ModCtrl)
+	h.key("l", "l", accelMod())
 	h.typeText(base + "/alp")
 	h.key("Enter", "", 0)
 	h.waitTitle("Page alpha")
@@ -297,7 +297,7 @@ func TestUIBookmarksBar(t *testing.T) {
 	h.waitTitle("Page root")
 	var ch0, ch1 int
 	h.call(func() { ch0 = h.b.ch })
-	h.key("B", "", platform.ModCtrl|platform.ModShift)
+	h.key("B", "", accelMod()|platform.ModShift)
 	h.call(func() { ch1 = h.b.ch })
 	if ch1 != ch0+int(barH) || !prof.Prefs().Get().ShowBookmarksBar {
 		t.Fatalf("bar not shown: chrome %d -> %d", ch0, ch1)
@@ -380,7 +380,7 @@ func TestUIBookmarksBar(t *testing.T) {
 		t.Error("overflow menu")
 	}
 	h.key("Escape", "", 0)
-	h.key("B", "", platform.ModCtrl|platform.ModShift)
+	h.key("B", "", accelMod()|platform.ModShift)
 	h.call(func() { ch1 = h.b.ch })
 	if ch1 != ch0 {
 		t.Errorf("bar not hidden: %d", ch1)
@@ -394,7 +394,7 @@ func TestUIStarEditor(t *testing.T) {
 	work, _ := bm.AddFolder(profile.OtherFolderID, -1, "Work")
 	h := startBrowse(t, Config{Profile: prof, Home: srv.URL + "/star"})
 	h.waitTitle("Page star")
-	h.key("d", "d", platform.ModCtrl)
+	h.key("d", "d", accelMod())
 	var ed *bmEditor
 	h.call(func() { ed = h.b.fx.edit })
 	if ed == nil || !ed.added {
@@ -405,7 +405,7 @@ func TestUIStarEditor(t *testing.T) {
 		t.Fatalf("not bookmarked: %+v", x)
 	}
 	h.browseShot("bookmark-editor.png")
-	h.key("a", "a", platform.ModCtrl)
+	h.key("a", "a", accelMod())
 	h.typeText("My star")
 	// folder picker: pick "Work"
 	h.call(func() {
@@ -442,17 +442,17 @@ func TestUIReopenClosedTab(t *testing.T) {
 	srv := browsePagesServer(t)
 	h := startBrowse(t, Config{Profile: profile.OpenInMemory(), Home: srv.URL + "/first"})
 	h.waitTitle("Page first")
-	h.key("t", "t", platform.ModCtrl)
+	h.key("t", "t", accelMod())
 	h.typeURL(srv.URL + "/second")
 	h.waitTitle("Page second")
-	h.key("w", "w", platform.ModCtrl)
+	h.key("w", "w", accelMod())
 	h.waitTitle("Page first")
 	var n int
 	h.call(func() { n = len(h.b.tabs) })
 	if n != 1 {
 		t.Fatalf("%d tabs", n)
 	}
-	h.key("T", "", platform.ModCtrl|platform.ModShift)
+	h.key("T", "", accelMod()|platform.ModShift)
 	h.waitTitle("Page second")
 	var idx int
 	h.call(func() { n, idx = len(h.b.tabs), h.b.active })
@@ -507,7 +507,7 @@ func TestUIFindBar(t *testing.T) {
 	srv := browsePagesServer(t)
 	h := startBrowse(t, Config{Profile: profile.OpenInMemory(), Home: srv.URL + "/find"})
 	h.waitTitle("Page find")
-	h.key("f", "f", platform.ModCtrl)
+	h.key("f", "f", accelMod())
 	var open, focus bool
 	h.call(func() { open, focus = h.b.findShown(), h.b.fx.findFocus })
 	if !open || !focus {
@@ -534,7 +534,7 @@ func TestUIFindBar(t *testing.T) {
 		t.Errorf("count %q", c)
 	}
 	// text across an inline element boundary
-	h.key("a", "a", platform.ModCtrl)
+	h.key("a", "a", accelMod())
 	h.typeText("gamma")
 	waitUntil(t, "gamma", func() bool { r := res(); return r.final && r.total == 1 })
 	// no match
@@ -553,7 +553,7 @@ func TestUIFindBar(t *testing.T) {
 		t.Error("Escape did not close the find bar")
 	}
 	// reopening pre-fills the last search
-	h.key("f", "f", platform.ModCtrl)
+	h.key("f", "f", accelMod())
 	var text string
 	h.call(func() { text = h.b.curFind().field.text() })
 	if text != "gammazz" {
@@ -582,7 +582,7 @@ func TestUIFindF3AfterEscape(t *testing.T) {
 		})
 		return
 	}
-	h.key("f", "f", platform.ModCtrl)
+	h.key("f", "f", accelMod())
 	h.typeText("alpha")
 	waitUntil(t, "4 matches", func() bool { r := res(); return r.final && r.total == 4 && r.active == 1 })
 	h.key("Enter", "", 0)
@@ -591,7 +591,7 @@ func TestUIFindF3AfterEscape(t *testing.T) {
 	h.key("F3", "", 0)
 	waitUntil(t, "F3 after Escape: 3/4", func() bool { r := res(); return r.final && r.total == 4 && r.active == 3 })
 	h.key("Escape", "", 0)
-	h.key("f", "f", platform.ModCtrl)
+	h.key("f", "f", accelMod())
 	waitUntil(t, "Ctrl+F after Escape keeps 3/4", func() bool { r := res(); return r.final && r.total == 4 && r.active == 3 })
 	h.key("Escape", "", 0)
 	h.key("F3", "", platform.ModShift)
@@ -614,7 +614,7 @@ func TestUIFindEscapeEnterFollowsLink(t *testing.T) {
 	t.Cleanup(srv.Close)
 	h := startBrowse(t, Config{Profile: profile.OpenInMemory(), Home: srv.URL + "/"})
 	h.waitTitle("Start")
-	h.key("f", "f", platform.ModCtrl)
+	h.key("f", "f", accelMod())
 	h.typeText("Benefits")
 	waitUntil(t, "1/1", func() bool {
 		ok := false

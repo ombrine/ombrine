@@ -83,6 +83,14 @@ const (
 	EvMouse                  // X, Y, Button, Action, Mod
 	EvPaste                  // Text
 	EvFocus                  // Focused
+	// EvReply is a terminal's answer to a query (device attributes,
+	// XTGETTCAP, XTVERSION, kitty graphics, window size): Rune is the
+	// introducer of a string reply ('P' DCS, '_' APC, ']' OSC, '^' PM) or
+	// the final byte of a CSI reply ('c', 't'); Text is the payload (the
+	// string's content, or the CSI parameters with any private marker,
+	// e.g. "?62;4" for ESC [ ? 62 ; 4 c), at most MaxReply bytes, not
+	// sanitized.
+	EvReply
 )
 
 // MouseButton identifies a mouse button or wheel direction.

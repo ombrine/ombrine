@@ -150,6 +150,15 @@ func TestChromeKeyboardNavigation(t *testing.T) {
 	if f := h.expect("addr"); f != "addr" {
 		t.Fatalf("Shift+F6: focus %q, want addr", f)
 	}
+	// an infobar is a pane of its own, after the toolbar (Chromium's order)
+	h.onUI(func(b *Browser) { b.showSessionBar(sessionBarOffer, profile.SessionState{}, nil) })
+	for _, want := range []string{"sessbarbtn", "", "addr"} {
+		h.key("F6", 0)
+		if f := h.expect(want); f != want {
+			t.Fatalf("F6 with the session bar: focus %q, want %q", f, want)
+		}
+	}
+	h.onUI(func(b *Browser) { b.hideSessionBar() })
 
 	// Alt+Shift+T: first enabled toolbar button (back/forward disabled)
 	h.key("T", platform.ModAlt|platform.ModShift)
@@ -209,6 +218,19 @@ func TestChromeKeyboardNavigation(t *testing.T) {
 	h.key("Home", 0)
 	if f := h.expect("reload"); f != "reload" {
 		t.Fatalf("Home in toolbar: %q", f)
+	}
+	// ArrowRight walks over the address bar to the buttons right of it
+	for i := 0; i < 12; i++ {
+		h.key("ArrowRight", 0)
+		time.Sleep(20 * time.Millisecond)
+		if f := h.focused(); f == "addr" || f == "" {
+			t.Fatalf("ArrowRight %d in toolbar: focus %q (trapped in the address bar)", i, f)
+		} else if f == "menu" {
+			break
+		}
+	}
+	if f := h.expect("menu"); f != "menu" {
+		t.Fatalf("ArrowRight across the toolbar ended on %q, want menu", f)
 	}
 	h.key("Escape", 0)
 	if f := h.expect(""); f != "" {

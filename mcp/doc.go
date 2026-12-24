@@ -1,10 +1,11 @@
 // Package mcp implements the Model Context Protocol (MCP) server side
-// used by browser-go's agent control, plus a small client for tests and
+// used by the browser's agent control, plus a small client for tests and
 // harnesses. It depends on the standard library only.
 //
 // # Changes to the design contract
 //
-// Additions only: Options.MaxQueued; Session.Closed; Embedded (embedded
+// Additions only: Options.MaxQueued; Options.ToolView; GrantHeader;
+// Client.Grant, SetGrant; Session.Closed; Embedded (embedded
 // resource content); the Err* values passed to OnCallDone; the Code*
 // constants; Client.SetHTTPClient, SetVersion, NegotiatedVersion,
 // SessionID; HTTPError; CallToolResult.Text. Behaviour choices within
@@ -115,13 +116,21 @@
 // the request's context. Legacy sessions also honour
 // notifications/cancelled.
 //
-// Approval: a modern request (other than server/discover) from a client
-// label (clientInfo.name) without a live grant, and every legacy
-// initialize, calls HTTPOptions.Approve (concurrent requests of one label
-// share one prompt; 2 min timeout; a denial is remembered for 5 s).
-// Denied: 403 with CodeNotApproved. Grants and legacy sessions expire
-// after HTTPOptions.IdleTimeout without activity (15 min); CloseAll and
-// Close end them and their Session.Done closes. At most 256 sessions are
-// live at once. clientInfo is a label only: the token and the user's
-// approval are the security inputs.
+// Approval: a modern request (other than server/discover) without a
+// GrantHeader (Mcp-Grant), and every legacy initialize, calls
+// HTTPOptions.Approve (concurrent requests of one client label share one
+// prompt; 2 min timeout; a denial is remembered for 5 s). Denied: 403
+// with CodeNotApproved. An approved modern client receives a random
+// grant secret in the Mcp-Grant response header and must send it with
+// every later request; grants are looked up by that secret only, never
+// by clientInfo.name, so a second client with the same token and name
+// needs its own approval. Grants and legacy sessions expire after
+// HTTPOptions.IdleTimeout without activity (15 min); CloseAll and Close
+// end them and their Session.Done closes. Requests naming an ended grant
+// or legacy session are refused with the reason (a session the user
+// stopped: 403 CodeNotApproved, so that clients do not re-initialize and
+// prompt again; expired: 403 or 404 CodeSessionNotFound with "expired").
+// At most 256 sessions are live at once. clientInfo is a label only: the
+// token, the user's approval and the grant secret are the security
+// inputs.
 package mcp

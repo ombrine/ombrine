@@ -4,9 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -77,9 +81,116 @@ func readFileLimited(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > limit {
-		return nil, errors.New("profile: state file too large: " + path)
+		return nil, &os.PathError{Op: "read", Path: path, Err: errTooLarge}
 	}
 	return b, nil
+}
+
+// readState reads the state file of a store that saves over it. data
+// nil with save true: no file (the store starts empty). A file too large
+// to load is set aside (keepAside); on any other read error it is left
+// as it is and save is false: the store must not write it in this run
+// (its in-memory state was never loaded).
+func readState(path string, limit int64) (data []byte, save bool) {
+	b, err := readFileLimited(path, limit)
+	if err == nil {
+		return b, true
+	}
+	if errors.Is(err, errTooLarge) {
+		return nil, keepAside(path, nil, "too large")
+	}
+	Logf("%s could not be read (%v): it will not be written in this run", path, err)
+	return nil, false
+}
+
+// saverIf returns a saver for save, or nil (a no-op saver: mark, flush
+// and close do nothing) when the state may not be written.
+func saverIf(ok bool, delay time.Duration, save func() error) *saver {
+	if !ok {
+		return nil
+	}
+	return newSaver(delay, save)
+}
+
+// errTooLarge: a state file is larger than its reader accepts.
+var errTooLarge = errors.New("profile: state file too large")
+
+// Logf reports profile problems that must not pass silently: a state
+// file that could not be loaded and was set aside, or a store that will
+// not be saved in this run. The default writes to standard error.
+var Logf = func(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "profile: "+format+"\n", args...)
+}
+
+// maxAside is how many set-aside copies of one state file are kept.
+const maxAside = 3
+
+// asideSuffix marks a copy of a state file that could not be loaded
+// (path + asideSuffix + UTC time).
+const asideSuffix = ".corrupt-"
+
+// keepAside preserves a state file that could not be loaded before the
+// store that owns it starts empty and saves over it: data (what was read)
+// is written to path.corrupt-<time>, or, with data nil (unreadable or too
+// large), the file is renamed there. The newest maxAside copies are
+// kept. ok is false when nothing could be preserved: the caller must then
+// never write path in this run (the data stays on disk as it was).
+func keepAside(path string, data []byte, why string) bool {
+	dst := path + asideSuffix + time.Now().UTC().Format("20060102T150405.000000000")
+	var err error
+	if data != nil {
+		err = writeFileAtomic(dst, data)
+	} else {
+		err = os.Rename(path, dst)
+	}
+	if err != nil {
+		Logf("%s could not be loaded (%s) nor set aside (%v): it will not be written in this run", path, why, err)
+		return false
+	}
+	Logf("%s could not be loaded (%s); kept as %s", path, why, filepath.Base(dst))
+	pruneAside(path)
+	return true
+}
+
+// pruneAside removes all but the newest maxAside set-aside copies of
+// path (the names sort by time).
+func pruneAside(path string) {
+	dir, base := filepath.Split(path)
+	ents, err := os.ReadDir(filepath.Clean(dir))
+	if err != nil {
+		return
+	}
+	var copies []string
+	for i, e := range ents {
+		if i >= maxStorageFiles {
+			break
+		}
+		if strings.HasPrefix(e.Name(), base+asideSuffix) && e.Type().IsRegular() {
+			copies = append(copies, e.Name())
+		}
+	}
+	sort.Strings(copies)
+	for len(copies) > maxAside {
+		os.Remove(filepath.Join(dir, copies[0]))
+		copies = copies[1:]
+	}
+}
+
+// removeAside removes every set-aside copy in dir (clearing all site
+// data: the copies hold site data too).
+func removeAside(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for i, e := range ents {
+		if i >= maxStorageFiles {
+			break
+		}
+		if strings.Contains(e.Name(), asideSuffix) && e.Type().IsRegular() {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // ensureDir creates dir (and parents) with 0700 permissions and tightens
@@ -178,3 +289,7 @@ func (s *saver) close() error {
 	}
 	return nil
 }
+
+// renameNeedsClose: Windows does not rename over (or away) a file that
+// is open, so a journal kept open is closed for its rewrite.
+const renameNeedsClose = runtime.GOOS == "windows"

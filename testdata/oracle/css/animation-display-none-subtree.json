@@ -1,0 +1,12 @@
+{
+  "title": "CSS animations do not run on elements inside a display: none subtree (getAnimations, animationstart)",
+  "source": "original (Android dogfood idle CPU: x.com keeps a spinner with an infinite animation in a display: none span)",
+  "wait": "R.done",
+  "probes": [
+    {"js": "R.first"},
+    {"js": "R.afterGCS"},
+    {"js": "R.elemA"},
+    {"js": "R.later"},
+    {"js": "R.starts.sort().join(',')"}
+  ]
+}

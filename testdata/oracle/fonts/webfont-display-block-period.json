@@ -1,0 +1,13 @@
+{
+  "title": "font-display block periods counted from the first use, with the font still loading 1 s later (it arrives after 2.5 s): block hides the text, swap shows the fallback at once, fallback and optional show it after 100 ms; FontFace.status stays loading",
+  "wait": "startFonts() > 1000",
+  "shot_now": true,
+  "tolerance": 1,
+  "probes": [
+    {"paint": "#00ff00", "note": "block: invisible (3 s block period)"},
+    {"paint": "#0000ff", "note": "swap: fallback (WF Box) visible"},
+    {"paint": "#ff00ff", "note": "fallback: visible after its 100 ms block period"},
+    {"paint": "#00ffff", "note": "optional: failure period after 100 ms, fallback visible"},
+    {"js": "[document.fonts.status, ...[...document.fonts].map(f => f.family + ' ' + f.display + ' ' + f.status)]"}
+  ]
+}

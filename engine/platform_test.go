@@ -104,7 +104,8 @@ i.addEventListener('input', function(e){ console.log('input:' + e.inputType + ':
 		t.Errorf("no compositionstart: %v", tp.logs.get("log "))
 	}
 	during, _ := tp.Snapshot(false)
-	// the preedit is painted right of "ab" without entering the value
+	// the preedit enters the value at the caret (Chromium): painted
+	// right of "ab", with composing input events
 	diff := 0
 	for y := 0; y < 40; y++ {
 		for x := r1.Min.X - 2; x < r1.Min.X+60 && x < 800; x++ {
@@ -120,10 +121,13 @@ i.addEventListener('input', function(e){ console.log('input:' + e.inputType + ':
 		t.Errorf("preedit not painted (diff %d px)", diff)
 	}
 	tp.do(func(d *Doc) {
-		if v := d.Document().GetElementByID("i").Value(); v != "ab" {
+		if v := d.Document().GetElementByID("i").Value(); v != "abxyz" {
 			t.Errorf("value during composition %q", v)
 		}
 	})
+	if !hasLog(tp, "input:insertCompositionText:true") {
+		t.Errorf("no input event during the composition: %v", tp.logs.get("log "))
+	}
 	// caret moves with the preedit cursor
 	waitUntil(t, "caret moves with the preedit", func() bool {
 		r2, ok, _ := rec.lastCaret()
@@ -142,15 +146,29 @@ i.addEventListener('input', function(e){ console.log('input:' + e.inputType + ':
 	tp.SendInput(platform.CompositionEvent{Kind: platform.CompositionUpdate, Text: "q", Cursor: 1})
 	tp.SendInput(platform.CompositionEvent{Kind: platform.CompositionEnd})
 	tp.waitFor("cancel", func(d *Doc) bool { return hasLog(tp, "compositionend::true") })
+	tp.waitFor("cancelled text removed", func(d *Doc) bool { return d.Document().GetElementByID("i").Value() == "abXYZ" })
+	if !hasLog(tp, "input:deleteCompositionText:true") {
+		t.Errorf("no deleteCompositionText input event: %v", tp.logs.get("log "))
+	}
 	// Process keys insert nothing
 	tp.SendInput(platform.KeyEvent{Key: "Process", Down: true})
 	tp.SendInput(platform.KeyEvent{Key: "Process", Down: false})
 	tp.typeText("!")
 	tp.waitFor("typed", func(d *Doc) bool { return d.Document().GetElementByID("i").Value() == "abXYZ!" })
+	// a composition interrupted by a focus change keeps its text
+	tp.SendInput(platform.CompositionEvent{Kind: platform.CompositionStart})
+	tp.SendInput(platform.CompositionEvent{Kind: platform.CompositionUpdate, Text: "kk", Cursor: 2})
+	tp.waitFor("kk", func(d *Doc) bool { return d.Document().GetElementByID("i").Value() == "abXYZ!kk" })
 	// blur reports no caret
 	tp.SendInput(platform.MouseEvent{X: 700, Y: 500, Kind: platform.MouseDown, Button: platform.ButtonLeft, Buttons: 1})
 	tp.SendInput(platform.MouseEvent{X: 700, Y: 500, Kind: platform.MouseUp, Button: platform.ButtonLeft})
 	waitUntil(t, "caret gone", func() bool { _, ok, _ := rec.lastCaret(); return !ok })
+	tp.waitFor("kept on blur", func(d *Doc) bool { return hasLog(tp, "compositionend:kk:true") })
+	tp.do(func(d *Doc) {
+		if v := d.Document().GetElementByID("i").Value(); v != "abXYZ!kk" {
+			t.Errorf("value after blur during a composition %q", v)
+		}
+	})
 }
 
 func TestFullscreenAPI(t *testing.T) {
@@ -280,7 +298,7 @@ func TestPrimarySelection(t *testing.T) {
 	}
 	// selection inside a text field (Ctrl+A)
 	tp.click("i")
-	tp.key("a", platform.ModCtrl)
+	tp.key("a", primaryMod())
 	waitUntil(t, "field selection", func() bool { return ps.last() == "xy" })
 	// middle click into the textarea pastes PRIMARY at the pointer
 	x, y := tp.center("ta")

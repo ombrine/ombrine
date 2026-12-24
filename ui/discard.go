@@ -4,10 +4,7 @@ import (
 	"context"
 	"fmt"
 	htmltemplate "html/template"
-	"math"
 	"net/url"
-	"runtime/debug"
-	"runtime/metrics"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +12,8 @@ import (
 
 	"browser/dom"
 	"browser/engine"
+	"browser/internal/gctune"
+	"browser/internal/i18n"
 	"browser/profile"
 )
 
@@ -24,13 +23,16 @@ import (
 // closed and replaced by an empty placeholder page, and the tab keeps its
 // title, favicon, URL, zoom, scroll position and changed checkbox, radio
 // and select states. Activating the tab loads the URL again and restores
-// that state once the document has loaded.
+// that state once the document has loaded (silently: no notice each
+// time a discarded tab comes back). The page's back/forward cache goes
+// with it (the engine evicts a closed page's cached documents), so Back
+// in a reloaded tab fetches the previous page again.
 //
 // Never discarded: the active tab, tabs that play or recently played
 // audio, tabs with text typed into a form field (any dirty, non-empty
-// text control: it could be lost), tabs showing a dialog, unresponsive or
-// internal (about:) pages, and pinned tabs when
-// Prefs.MemorySaverKeepPinned.
+// text control: it could be lost), tabs showing a form (POST) result,
+// tabs showing a dialog, unresponsive or internal (about:) pages, and
+// pinned tabs when Prefs.MemorySaverKeepPinned.
 
 // discardState is what a discarded tab remembers of its page.
 type discardState struct {
@@ -38,6 +40,9 @@ type discardState struct {
 	at               time.Time
 	scrollX, scrollY float64
 	controls         []savedControl
+	// restored: a tab of a restored session (or reopened window) that
+	// has not loaded yet (sessionrestore.go); shown like a loaded tab
+	restored bool
 }
 
 // savedControl is a changed form control, identified by its index among
@@ -86,18 +91,7 @@ func (b *Browser) memSaverPrefs() memSaverPrefs {
 // processMemoryPressure reports whether the live Go heap is above 3/4 of
 // the soft memory limit (as the engine's back/forward cache does; no
 // pressure without a limit).
-func processMemoryPressure() bool {
-	limit := debug.SetMemoryLimit(-1)
-	if limit <= 0 || limit == math.MaxInt64 {
-		return false
-	}
-	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-	metrics.Read(s)
-	if s[0].Value.Kind() != metrics.KindUint64 {
-		return false
-	}
-	return int64(s[0].Value.Uint64()) > limit/4*3
-}
+func processMemoryPressure() bool { return gctune.HeapOver(0.75) }
 
 // discardable reports whether t may be discarded now.
 func (b *Browser) discardable(t *tab, ms memSaverPrefs) bool {
@@ -113,6 +107,9 @@ func (b *Browser) discardable(t *tab, ms memSaverPrefs) bool {
 	u, err := url.Parse(t.url)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file") {
 		return false
+	}
+	if i := t.x.sessIdx; i >= 0 && i < len(t.x.sess) && t.x.sess[i].Post {
+		return false // a form result: reloading it would need the form sent again
 	}
 	return true
 }
@@ -185,9 +182,6 @@ func (b *Browser) discard(t *tab, st discardState) {
 	t.x.pageGen.Add(1) // late frames of the old page are ignored
 	t.page = b.placeholderPage(t)
 	b.closePage(old)
-	t.mu.Lock()
-	t.img = nil
-	t.mu.Unlock()
 	t.loading, t.status, t.hung = false, "", false
 	t.x.audible = false
 	t.x.disc = &st
@@ -209,7 +203,7 @@ func (b *Browser) discardTab(t *tab) bool {
 // hidden document with no callbacks, so code that addresses every tab's
 // page keeps working.
 func (b *Browser) placeholderPage(t *tab) *engine.Page {
-	p := engine.NewPage(engine.Config{Width: 16, Height: 16, DPR: t.zoom, Loader: b.loader, Profile: b.prof, Fonts: b.fonts})
+	p := engine.NewPage(engine.Config{Width: 16, Height: 16, DPR: t.zoom, Loader: b.tabLoader(t), Profile: b.tabProfile(t), Fonts: b.fonts})
 	p.SetVisible(false)
 	return p
 }
@@ -229,7 +223,6 @@ func (b *Browser) restoreDiscarded(t *tab) {
 	if !b.restoreSavedHistory(t, t.x.sess, t.x.sessIdx, d.url) { // tabsession.go: back/forward list, no new visit
 		t.page.Navigate(d.url)
 	}
-	b.showToast("This tab was discarded to save memory and has been reloaded")
 	if d.scrollX == 0 && d.scrollY == 0 && len(d.controls) == 0 {
 		return
 	}
@@ -398,7 +391,7 @@ func applyDocState(d *engine.Doc, st *discardState) {
 
 func init() {
 	engine.RegisterSettingsSection(engine.SettingsSection{
-		ID: "performance", Title: "Performance", Order: 450,
+		ID: "performance", Title: "Performance", TitleMsg: i18n.M("settings.section.performance", "Performance"), Order: 450, // i18n:ignore: Title (TitleMsg is shown)
 		Render: func(c *engine.SettingsContext) htmltemplate.HTML {
 			var sb strings.Builder
 			_ = perfTemplate.Execute(&sb, map[string]any{"C": c, "P": c.Prefs.Get(), "Mins": memSaverChoices(c.Prefs.Get().MemorySaverMinutes)})
@@ -413,9 +406,9 @@ func init() {
 				}
 			})
 			if err != nil {
-				return "Settings could not be saved: " + err.Error()
+				return i18n.T("settings.performance.save_failed", "Settings could not be saved: {error}", "error", err.Error())
 			}
-			return "Settings saved."
+			return i18n.T("settings.performance.saved", "Settings saved.")
 		},
 	})
 }
@@ -430,24 +423,21 @@ func memSaverChoices(cur int) []minuteChoice {
 	var out []minuteChoice
 	found := false
 	for _, m := range []int{5, 15, 30, 60, 120, 240, 480} {
-		l := strconv.Itoa(m) + " minutes"
+		l := i18n.T("settings.performance.minutes", "{n, plural, one {# minute} other {# minutes}}", "n", m)
 		if m >= 60 {
-			l = strconv.Itoa(m/60) + " hour"
-			if m > 60 {
-				l += "s"
-			}
+			l = i18n.T("settings.performance.hours", "{n, plural, one {# hour} other {# hours}}", "n", m/60)
 		}
 		out = append(out, minuteChoice{V: m, L: l, Sel: m == cur})
 		found = found || m == cur
 	}
 	if !found {
-		out = append(out, minuteChoice{V: cur, L: strconv.Itoa(cur) + " minutes", Sel: true})
+		out = append(out, minuteChoice{V: cur, L: i18n.T("settings.performance.minutes", "{n, plural, one {# minute} other {# minutes}}", "n", cur), Sel: true})
 	}
 	return out
 }
 
-var perfTemplate = htmltemplate.Must(htmltemplate.New("perf").Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
-<div class="opt"><span class="lab">Memory Saver<div class="desc">Frees memory from tabs you have not used for a while. They reload when you go back to them; tabs playing audio or with text typed into a form are kept.</div></span><input type="checkbox" name="memsaver"{{if .P.MemorySaver}} checked{{end}}></div>
-<div class="opt"><span class="lab">Discard tabs not used for</span><select name="minutes">{{range .Mins}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
-<div class="opt"><span class="lab">Keep pinned tabs active</span><input type="checkbox" name="keeppinned"{{if .P.MemorySaverKeepPinned}} checked{{end}}></div>
+var perfTemplate = htmltemplate.Must(htmltemplate.New("perf").Funcs(i18n.Funcs()).Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
+<div class="opt"><span class="lab">{{T "settings.performance.memsaver" "Memory Saver"}}<div class="desc">{{T "settings.performance.memsaver_desc" "Frees memory from tabs you have not used for a while. They reload when you go back to them; tabs playing audio or with text typed into a form are kept."}}</div></span><input type="checkbox" name="memsaver"{{if .P.MemorySaver}} checked{{end}}></div>
+<div class="opt"><span class="lab">{{T "settings.performance.discard_after" "Discard tabs not used for"}}</span><select name="minutes">{{range .Mins}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
+<div class="opt"><span class="lab">{{T "settings.performance.keep_pinned" "Keep pinned tabs active"}}</span><input type="checkbox" name="keeppinned"{{if .P.MemorySaverKeepPinned}} checked{{end}}></div>
 </form>`))

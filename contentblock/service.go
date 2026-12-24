@@ -42,6 +42,9 @@ type Options struct {
 	// Rules are extra filter rules applied with the lists (the user's
 	// own filters; tests). Bounded like a list.
 	Rules string
+	// threatsFrom is the regular profile's blocker a private one shares
+	// its compiled threat index with (NewPrivate).
+	threatsFrom *Service
 }
 
 // Policy is what the user chose.
@@ -51,6 +54,9 @@ type Policy struct {
 	// EnabledFor, if set, returns whether blocking is on for a page
 	// (per-site overrides); otherwise Enabled applies everywhere.
 	EnabledFor func(top *url.URL) bool
+	// SomeSite: blocking is off globally but a site override turns it on
+	// (lists are still kept up to date then).
+	SomeSite bool
 }
 
 // listMeta is the stored state of one list.
@@ -82,10 +88,18 @@ const (
 type Service struct {
 	opts Options
 	now  func() time.Time
+	bg   sync.WaitGroup // background rebuilds (goRebuild, Close)
+	pass sync.Mutex     // held by an update pass (run); Close waits for it
 
 	eng atomic.Pointer[Engine]
 	pol atomic.Pointer[Policy]
 	gen atomic.Uint64 // bumped on policy and engine changes (page cache)
+	// polGen is bumped on policy changes only: live pages (NewPage) made
+	// under an older policy no longer stand for requests without a Page
+	polGen atomic.Uint64
+	// pauseUntil: blocking paused everywhere until this time (Unix ns),
+	// pauseForever until Resume, 0 not paused (pause.go)
+	pauseUntil atomic.Int64
 
 	lisMu  sync.Mutex
 	lis    map[uint64]func() bool // OnEngineChange
@@ -107,6 +121,10 @@ type Service struct {
 
 	// user is the user's own filters ("My filters", userrules.go)
 	user string
+	// styles are the user's site styles (userstyles.go)
+	styles userStyleState
+
+	threat threatState // phishing and malware lists (threat_service.go)
 
 	pageSeq  atomic.Uint64
 	cacheMu  sync.Mutex
@@ -134,15 +152,20 @@ func New(opts Options) *Service {
 	s.pol.Store(&p)
 	s.loadMeta()
 	s.loadUserRules()
+	s.loadUserStyles()
 	if !s.loadCache() {
 		s.eng.Store(starterEngine())
 		switch {
 		case s.haveListData():
-			go s.rebuild()
+			s.goRebuild()
 		case opts.Rules != "" || s.user != "":
 			s.buildOnce() // small: the starter list and the own rules
 		}
 	}
+	if opts.threatsFrom != nil {
+		s.shareThreats(opts.threatsFrom) // before startThreats: no second build
+	}
+	s.startThreats()
 	return s
 }
 
@@ -171,9 +194,10 @@ func (s *Service) Policy() Policy { return *s.pol.Load() }
 func (s *Service) SetPolicy(p Policy) {
 	p.Lists = effectiveLists(p.Lists)
 	old := s.pol.Swap(&p)
+	s.polGen.Add(1)
 	s.gen.Add(1)
 	if strings.Join(old.Lists, ",") != strings.Join(p.Lists, ",") {
-		go s.rebuild()
+		s.goRebuild()
 	}
 	s.poke()
 }
@@ -187,6 +211,9 @@ func (s *Service) poke() {
 
 // enabledFor reports whether blocking applies to a page.
 func (s *Service) enabledFor(top *url.URL) bool {
+	if s.paused() {
+		return false
+	}
 	p := s.pol.Load()
 	if p.EnabledFor != nil && top != nil {
 		return p.EnabledFor(top)
@@ -256,19 +283,21 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 	typ := typeFor(req.Dest, kind)
 	raw := target.String()
 	if typ == TypeDocument {
+		if s.threatBlock(nil, req, target, host, typ, kind) {
+			return netload.BlockResult{Block: true} // a phishing or malware site (threat_service.go)
+		}
 		// a top-level navigation: blocked only by $document rules, and
 		// judged as the page it would become
 		if !s.enabledFor(target) || s.bypassed(host) {
 			return netload.BlockResult{}
 		}
-		if e.CheckPage(raw, "", false).Document {
-			return netload.BlockResult{}
-		}
-		r := &Request{URL: raw, Type: TypeDocument, SourceHost: host}
+		// a $document exception allows the page, except against an
+		// $important rule (Check: DocAllowed still blocks those)
+		r := &Request{URL: raw, Type: TypeDocument, SourceHost: host, DocAllowed: e.CheckPage(raw, "", false).Document}
 		if e.Check(r).Blocked {
 			return netload.BlockResult{Block: true}
 		}
-		if full {
+		if full { // DocAllowed: only $important removeparam rules apply (RemoveParams)
 			if nu, _, ok := e.RemoveParams(r); ok {
 				if u, err := url.Parse(nu); err == nil {
 					return netload.BlockResult{Rewrite: u}
@@ -288,7 +317,13 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 		}
 	}
 	logIt := kind != netload.BlockPreconnect && pg.id != 0
-	if !pg.enabled {
+	if s.threatBlock(pg, req, target, host, typ, kind) {
+		return netload.BlockResult{Block: true} // whatever the blocking switches say
+	}
+	if typ == TypeScript && kind == netload.BlockFetch && pg.scriptRefused(target, raw, logIt) {
+		return netload.BlockResult{Block: true} // scriptlimit.go: the JavaScript tier
+	}
+	if !pg.enabled || s.paused() {
 		if logIt {
 			pg.record(LogEntry{URL: raw, Type: typ, Action: ActionNotFiltered})
 		}
@@ -330,7 +365,10 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 			local = &netload.LocalResponse{ContentType: res.ContentType, Body: res.Body()}
 		}
 	}
-	if kind != netload.BlockPreconnect {
+	// the CORS preflight of a request answered by a stand-in gets one too
+	// (netload grants it): the request itself is counted and logged next
+	preflight := local != nil && req.Method == "OPTIONS" && req.Header.Get("Access-Control-Request-Method") != ""
+	if kind != netload.BlockPreconnect && !preflight {
 		pg.blocked.Add(1)
 		s.total.Add(1)
 		if logIt {
@@ -340,9 +378,7 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 			}
 			pg.record(en)
 		}
-		if fn := pg.onBlock; fn != nil {
-			fn()
-		}
+		pg.notifyBlocked()
 	}
 	return netload.BlockResult{Block: true, Local: local}
 }
@@ -401,18 +437,35 @@ const maxListeners = 4096
 // OnEngineChange calls fn (on a background goroutine) after the blocker
 // installs a new engine: the lists or the user's filters changed and
 // open documents should apply the new cosmetic filters. fn returns false
-// to stop being called (its page closed). Goroutine-safe.
-func (s *Service) OnEngineChange(fn func() bool) {
+// to stop being called (its page closed). cancel removes the listener at
+// once (idempotent): a page calls it when it closes, since the next
+// engine change may never come and the service would keep fn, and what
+// it references, until then. Goroutine-safe.
+func (s *Service) OnEngineChange(fn func() bool) (cancel func()) {
 	s.lisMu.Lock()
 	defer s.lisMu.Unlock()
 	if s.lis == nil {
 		s.lis = map[uint64]func() bool{}
 	}
 	if len(s.lis) >= maxListeners {
-		return
+		return func() {}
 	}
 	s.lisSeq++
-	s.lis[s.lisSeq] = fn
+	id := s.lisSeq
+	s.lis[id] = fn
+	return func() {
+		s.lisMu.Lock()
+		delete(s.lis, id)
+		s.lisMu.Unlock()
+	}
+}
+
+// Listeners returns the number of OnEngineChange listeners (diagnostics
+// and tests: about one per open tab).
+func (s *Service) Listeners() int {
+	s.lisMu.Lock()
+	defer s.lisMu.Unlock()
+	return len(s.lis)
 }
 
 // ownListID is the list of Options.Rules.
@@ -469,12 +522,15 @@ func (s *Service) BlockedTotal() int64 { return s.total.Load() }
 type Page struct {
 	svc     *Service
 	id      uint64 // NewPage pages: > 0 (PageByID, request log)
+	polGen  uint64 // Service.polGen when made
+	key     string // topKey (Service.live), "" if none
 	enabled bool
 	host    string // top-level host
 	site    string // its registrable domain
 	flags   PageFlags
 	blocked atomic.Int64
-	onBlock func()
+	onBlock atomic.Pointer[func()]      // nil once closed (Close)
+	scripts atomic.Pointer[scriptLimit] // LimitScripts (scriptlimit.go)
 
 	mu    sync.Mutex
 	sites map[string]string // registrable domains of frame hosts
@@ -490,7 +546,9 @@ type Page struct {
 // blocked request.
 func (s *Service) NewPage(top *url.URL, onBlock func()) *Page {
 	pg := s.newPage(top)
-	pg.onBlock = onBlock
+	if onBlock != nil {
+		pg.onBlock.Store(&onBlock)
+	}
 	pg.id = s.pageSeq.Add(1)
 	s.cacheMu.Lock()
 	if s.byID == nil {
@@ -502,6 +560,7 @@ func (s *Service) NewPage(top *url.URL, onBlock func()) *Page {
 	if k := topKey(top); k != "" {
 		// requests without the Page in their context (script fetches)
 		// are counted for the latest document at their top-level URL
+		pg.key = k
 		s.cacheMu.Lock()
 		if s.live == nil || len(s.live) >= maxLivePages {
 			s.live = map[string]*Page{}
@@ -510,6 +569,38 @@ func (s *Service) NewPage(top *url.URL, onBlock func()) *Page {
 		s.cacheMu.Unlock()
 	}
 	return pg
+}
+
+// Close tells the blocker the page's document is gone: requests without
+// a Page in their context are no longer attributed to it, and its
+// callbacks (onBlock, the script limit's onBlock) are dropped: they
+// belong to the document, and the service still holds the Page.
+// PageByID keeps finding it, for the request log of a tab that was just
+// closed or navigated, until maxIDPages newer pages were made: a closed
+// Page is its counters and its log, and references nothing of its
+// document. A script limit keeps refusing (its allow function, which
+// must not reference the document). Goroutine-safe; idempotent.
+func (p *Page) Close() {
+	if p == nil || p.svc == nil || p.id == 0 {
+		return
+	}
+	p.onBlock.Store(nil)
+	if lim := p.scripts.Load(); lim != nil && lim.onBlock != nil {
+		p.scripts.CompareAndSwap(lim, &scriptLimit{allow: lim.allow})
+	}
+	s := p.svc
+	s.cacheMu.Lock()
+	if p.key != "" && s.live[p.key] == p {
+		delete(s.live, p.key)
+	}
+	s.cacheMu.Unlock()
+}
+
+// notifyBlocked calls the page's onBlock, if it still has one.
+func (p *Page) notifyBlocked() {
+	if fn := p.onBlock.Load(); fn != nil {
+		(*fn)()
+	}
 }
 
 const maxLivePages = 256
@@ -547,12 +638,17 @@ func (s *Service) livePage(top *url.URL) *Page {
 		return nil
 	}
 	s.cacheMu.Lock()
-	defer s.cacheMu.Unlock()
-	return s.live[k]
+	pg := s.live[k]
+	s.cacheMu.Unlock()
+	if pg != nil && pg.polGen != s.polGen.Load() {
+		return nil // made under an older policy (blocking switched off, ...)
+	}
+	return pg
 }
 
 func (s *Service) newPage(top *url.URL) *Page {
-	pg := &Page{svc: s, enabled: s.enabledFor(top)}
+	gen := s.polGen.Load()
+	pg := &Page{svc: s, enabled: s.enabledFor(top), polGen: gen}
 	if top != nil {
 		pg.host = strings.ToLower(strings.TrimSuffix(top.Hostname(), "."))
 		pg.site = siteOf(pg.host)
@@ -630,27 +726,41 @@ func (p *Page) siteOf(h string) string {
 // (the top-level document or a frame), nil when nothing is hidden.
 // parent is the embedding document's URL (nil for the top level).
 func (p *Page) Cosmetic(doc, parent *url.URL) *Cosmetic {
-	if p == nil || !p.enabled || p.flags.Document || doc == nil {
-		return nil
+	c, _ := p.CosmeticFor(doc, parent, PageFlags{})
+	return c
+}
+
+// CosmeticFor is Cosmetic for a document whose embedding frames carry
+// page flags of their own (inherited: the parent document's flags, as
+// this returns them): a frame keeps the $elemhide / $generichide /
+// $specifichide of the page and of every frame around it. It also
+// returns the document's flags, for its own frames.
+func (p *Page) CosmeticFor(doc, parent *url.URL, inherited PageFlags) (*Cosmetic, PageFlags) {
+	if p == nil || !p.enabled || p.flags.Document || doc == nil || p.svc.paused() {
+		return nil, PageFlags{}
 	}
 	switch strings.ToLower(doc.Scheme) {
 	case "http", "https":
 	default:
-		return nil
+		return nil, PageFlags{}
 	}
 	e := p.svc.eng.Load()
 	host := strings.ToLower(strings.TrimSuffix(doc.Hostname(), "."))
 	flags := p.flags
 	if parent != nil {
-		ph := strings.ToLower(parent.Hostname())
+		ph := strings.ToLower(strings.TrimSuffix(parent.Hostname(), "."))
 		ps := p.siteOf(ph)
 		third := ps == "" || !(host == ps || strings.HasSuffix(host, "."+ps))
-		flags = e.CheckPage(doc.String(), ph, third)
+		own := e.CheckPage(doc.String(), ph, third)
+		flags = PageFlags{Document: own.Document || inherited.Document,
+			ElemHide:     own.ElemHide || inherited.ElemHide || p.flags.ElemHide,
+			GenericHide:  own.GenericHide || inherited.GenericHide || p.flags.GenericHide,
+			SpecificHide: own.SpecificHide || inherited.SpecificHide || p.flags.SpecificHide}
 		if flags.Document {
-			return nil
+			return nil, flags
 		}
 	}
-	return e.Cosmetic(host, flags)
+	return e.Cosmetic(host, flags), flags
 }
 
 type pageKey struct{}
@@ -729,6 +839,14 @@ func (s *Service) loadMeta() {
 	}
 	for id, lm := range m {
 		if _, ok := LookupList(id); ok && lm != nil {
+			if lm.SHA != "" {
+				if fi, err := os.Stat(filepath.Join(dir, listsDir, id+".txt")); err != nil || !fi.Mode().IsRegular() {
+					// the stored copy is gone (a partial restore, a
+					// cleanup): forget it, so it is downloaded again and
+					// no engine claims to be built from it
+					lm.SHA, lm.Updated, lm.Attempt, lm.Failures, lm.Size = "", time.Time{}, time.Time{}, 0, 0
+				}
+			}
 			if len(lm.Error) > 512 {
 				lm.Error = lm.Error[:512]
 			}
@@ -764,7 +882,7 @@ func (s *Service) readList(id string) []byte {
 		if dir == "" {
 			continue
 		}
-		if b, err := readFileMax(filepath.Join(dir, listsDir, id+".txt"), MaxListBytes); err == nil {
+		if b, err := readFileMax(filepath.Join(dir, listsDir, id+".txt"), int64(listMaxBytes(id))); err == nil {
 			return b
 		}
 		if s.opts.Dir != "" {
@@ -805,6 +923,9 @@ func (s *Service) fingerprintLocked(lists []string) string {
 		b.WriteString("|user:" + hex.EncodeToString(sum[:8]))
 	}
 	for _, id := range lists {
+		if IsThreatList(id) {
+			continue // not in the Engine (threat_service.go)
+		}
 		if m := s.meta[id]; m != nil && m.SHA != "" {
 			b.WriteString("|" + id + ":" + m.SHA)
 		}
@@ -842,7 +963,29 @@ func (s *Service) loadCache() bool {
 
 // rebuild compiles the enabled lists into a new engine (one build at a
 // time; a request during a build runs another one after it).
+// goRebuild rebuilds in the background, tracked for Close.
+func (s *Service) goRebuild() {
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		s.rebuild()
+	}()
+}
+
+// Close waits for the background rebuilds started so far and for an
+// update pass in progress (they write the lists, their state and the
+// compiled engine to Dir): call it before Dir goes away (tests, profile
+// switch), after cancelling Start's context, which keeps the updater
+// from starting another pass. The Service stays usable.
+func (s *Service) Close() {
+	s.bg.Wait()
+	s.pass.Lock()
+	s.pass.Unlock() // (only waits for the pass)
+	s.bg.Wait()
+}
+
 func (s *Service) rebuild() {
+	s.rebuildThreats()
 	s.mu.Lock()
 	if s.building {
 		s.again = true
@@ -867,7 +1010,7 @@ func (s *Service) rebuild() {
 }
 
 func (s *Service) buildOnce() {
-	lists := s.pol.Load().Lists
+	lists := withoutThreats(s.pol.Load().Lists) // threat lists: rebuildThreats
 	s.mu.Lock()
 	fp := s.fingerprintLocked(lists)
 	same := fp == s.builtFP
@@ -944,7 +1087,17 @@ func (s *Service) UpdateNow() {
 
 func (s *Service) run(ctx context.Context) {
 	for {
+		// (a cancelled updater starts no pass: with a wake-up pending,
+		// the select below may take it instead of the cancellation, and
+		// the pass then wrote to Dir after the owner had stopped the
+		// service)
+		s.pass.Lock()
+		if ctx.Err() != nil {
+			s.pass.Unlock()
+			return
+		}
 		next := s.updateDue(ctx)
+		s.pass.Unlock()
 		d := next.Sub(s.now())
 		if d < time.Second {
 			d = time.Second
@@ -990,14 +1143,15 @@ func (s *Service) updateDue(ctx context.Context) time.Time {
 	now := s.now()
 	next := now.Add(24 * time.Hour)
 	p := s.pol.Load()
-	if !p.Enabled && p.EnabledFor == nil {
-		return next
+	off := !p.Enabled && !p.SomeSite
+	if off && len(enabledThreatLists(p)) == 0 {
+		return next // blocking is off: no downloads
 	}
 	changed := false
 	for _, id := range p.Lists {
 		info, ok := LookupList(id)
-		if !ok {
-			continue
+		if !ok || off && info.Threat == ThreatNone {
+			continue // (threat lists apply while blocking is off)
 		}
 		s.mu.Lock()
 		due := s.dueAtLocked(id)
@@ -1042,16 +1196,21 @@ func (s *Service) download(ctx context.Context, info ListInfo) bool {
 	m.Attempt = s.now()
 	s.mu.Unlock()
 	body, err := s.opts.Fetch(ctx, info.URL)
-	if err == nil && (len(body) > MaxListBytes || !looksLikeFilterList(body)) {
+	if err == nil && (len(body) > listMaxBytes(info.ID) || !looksLikeFilterList(body)) {
 		err = errors.New("not a filter list")
 	}
 	if err == nil {
 		// parse before storing: an error page served with 200, or an
 		// update whose rules collapsed, keeps the stored copy
-		var lb Builder
-		lb.bad, lb.seen, lb.cosSet = map[string]bool{}, map[string]bool{}, map[string]bool{}
-		ls := lb.AddList(info.ID, body)
-		n := ls.Network + ls.Cosmetic
+		var n int
+		if info.Threat != ThreatNone {
+			n = NewThreatBuilder().AddList(info.ID, info.Threat, body).Entries()
+		} else {
+			var lb Builder
+			lb.bad, lb.seen, lb.cosSet = map[string]bool{}, map[string]bool{}, map[string]bool{}
+			ls := lb.AddList(info.ID, body)
+			n = ls.Network + ls.Cosmetic
+		}
 		s.mu.Lock()
 		prev := 0
 		if m.SHA != "" {
@@ -1061,7 +1220,9 @@ func (s *Service) download(ctx context.Context, info ListInfo) bool {
 		switch {
 		case n == 0:
 			err = errors.New("the download has no filter rules")
-		case prev >= 100 && n < prev/2:
+		case prev >= 100 && n < prev/2 && (info.Threat == ThreatNone || n < prev/10):
+			// threat feeds of active sites shrink a lot when campaigns
+			// go offline: only a collapse keeps the stored copy
 			err = fmt.Errorf("the update has %d rules, the stored list %d: kept the stored list", n, prev)
 		}
 	}

@@ -169,10 +169,13 @@ func (ds *docState) fetchSameOrigin(u *url.URL, dest netload.Destination) *futur
 	}
 	ds.resCount++
 	req := secfetch.Request{URL: u, Dest: dest, Mode: secfetch.SameOrigin, Origin: ds.org,
-		Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace}
+		Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace, CrossSiteAncestor: ds.crossSiteAncestor(),
+		ReferrerPolicy: ds.reqRefPolicy(""), Referrer: ds.refURL(), NoReferrer: ds.refNone()} // referrer.go
 	loader := ds.p.loader
 	warn := ds.mixedContentObserver(u, dest)
 	return ds.trackRes(ds.p.fetch.startFunc(ds.ctx, u, dest, prioFor(dest), func(ctx context.Context) (*netload.Response, error) {
+		req := req
+		cspSecfetch(ctx, &req) // upgrade-insecure-requests, redirect checks (csp.go)
 		r, err := secfetch.Fetch(ctx, loader, req)
 		if err != nil {
 			warn(err)

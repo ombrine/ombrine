@@ -113,7 +113,11 @@ func (w *Window) installShadowDOM() {
 	setHTMLUnsafe := func(c *Call) js.Value {
 		c.Need(1)
 		n := c.Node()
-		c.Check(html.SetHTMLUnsafe(n, c.Str(0)))
+		iface := "Element"
+		if n.IsShadowRoot() {
+			iface = "ShadowRoot"
+		}
+		c.Check(html.SetHTMLUnsafe(n, w.ttValue(c, c.Arg(0), ttHTML, false, iface+" setHTMLUnsafe", ttExecErr(iface, "setHTMLUnsafe")))) // trustedtypes.go
 		return js.Undefined
 	}
 	e.Method("getHTML", 0, getHTML)
@@ -149,10 +153,7 @@ func (w *Window) installShadowDOM() {
 	sr.Prop("innerHTML", func(c *Call) js.Value { n, _ := shadow(c); return Str(html.SerializeChildren(n)) },
 		func(c *Call, v js.Value) {
 			n, _ := shadow(c)
-			s := ""
-			if !v.IsNull() {
-				s = w.toStr(v)
-			}
+			s := w.ttValue(c, v, ttHTML, true, "ShadowRoot innerHTML", ttSetErr("ShadowRoot", "innerHTML")) // trustedtypes.go
 			c.Check(html.SetInnerHTML(n, s))
 		})
 	sr.Getter("activeElement", func(c *Call) js.Value {
@@ -222,7 +223,9 @@ func (w *Window) installShadowDOM() {
 	// Document.parseHTMLUnsafe
 	w.classes["Document"].Static("parseHTMLUnsafe", 1, func(c *Call) js.Value {
 		c.Need(1)
-		d := html.ParseHTMLUnsafe(c.Str(0), "about:blank")
+		// Trusted Types (trustedtypes.go)
+		markup := w.ttValue(c, c.Arg(0), ttHTML, false, "Document parseHTMLUnsafe", ttExecErr("Document", "parseHTMLUnsafe"))
+		d, _ := html.ParseChecked(markup, w.scriptParseOptions("about:blank")) // = html.ParseHTMLUnsafe, interruptible
 		return w.Wrap(&d.Node)
 	})
 

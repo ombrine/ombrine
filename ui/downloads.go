@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"browser/engine"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
@@ -114,7 +116,8 @@ type downloadsUI struct {
 	dirty   bool
 	shown   image.Rectangle
 	save    *saveDialog
-	saveQ   []download.SaveRequest
+	saveQ   []saveQueued // waiting file dialogs (filedialogs.go)
+	native  bool         // a system file dialog is open (filedialogs.go)
 	eatUp   bool
 }
 
@@ -174,6 +177,7 @@ func (b *Browser) initDownloads() {
 			},
 		})
 		s.m.Subscribe(func() { s.each(func(w *Browser) { w.downloadsChanged() }, false) })
+		publishDownloads(s.m) // mobile.go: Android's shared Downloads
 		dlReg.byProf[prof] = s
 	}
 	s.mu.Lock()
@@ -195,18 +199,18 @@ func (b *Browser) closeDownloads() {
 	}
 	b.dl.prompts = nil
 	if b.dl.save != nil {
-		b.dl.save.req.Reply("", false)
+		b.dl.save.cancel()
 		b.dl.save = nil
 	}
-	for _, r := range b.dl.saveQ {
-		r.Reply("", false)
+	for _, q := range b.dl.saveQ {
+		q.cancel()
 	}
 	b.dl.saveQ = nil
 	dlReg.mu.Lock()
 	s.mu.Lock()
 	for i, w := range s.wins {
 		if w == b {
-			s.wins = append(s.wins[:i], s.wins[i+1:]...)
+			s.wins = slices.Delete(s.wins, i, i+1) // (clears the vacated slot)
 			break
 		}
 	}
@@ -264,7 +268,13 @@ func (b *Browser) refreshDownloads() {
 	}
 }
 
-func (b *Browser) downloadsButtonShown() bool { return len(b.dl.items) > 0 || len(b.dl.prompts) > 0 }
+func (b *Browser) downloadsButtonShown() bool {
+	return b.downloadsButtonWanted() && !b.downloadsButtonRect().Empty() // toolbar_layout.go: hidden or collapsed
+}
+
+// downloadsButtonWanted reports whether there is something for the button
+// to show.
+func (b *Browser) downloadsButtonWanted() bool { return len(b.dl.items) > 0 || len(b.dl.prompts) > 0 }
 
 // downloadsButtonW is the toolbar width the button takes (addressRect).
 func (b *Browser) downloadsButtonW() float64 {
@@ -274,20 +284,17 @@ func (b *Browser) downloadsButtonW() float64 {
 	return 0
 }
 
-func (b *Browser) downloadsButtonRect() geom.Rect {
-	m := b.menuButtonRect()
-	return geom.RectXYWH(m.Min.X-btnW-2, m.Min.Y, btnW, m.H())
-}
+func (b *Browser) downloadsButtonRect() geom.Rect { return b.toolbarItemRect(tbDownloads) } // toolbar_layout.go
 
 // downloadsAX is the accessibility node of the toolbar button (a11y.go):
 // in the Tab order (focus.go toolbarItems), Enter or Space opens the
 // bubble.
 func (b *Browser) downloadsAX(btn func(id a11y.NodeID, item, name string, enabled bool, r geom.Rect) a11y.Node) a11y.Node {
-	name := "Downloads"
+	name := i18n.T("downloads.ax_name", "Downloads")
 	if frac, active := b.downloadsProgress(); active && frac >= 0 {
-		name = "Downloads: " + itoaUI(int(frac*100+0.5)) + "% complete"
+		name = i18n.T("downloads.ax_percent", "Downloads: {pct} complete", "pct", i18n.Percent(int(frac*100+0.5)))
 	} else if active {
-		name = "Downloads: in progress"
+		name = i18n.T("downloads.ax_active", "Downloads: in progress")
 	}
 	n := btn(axDownloads, "downloads", name, true, b.downloadsButtonRect())
 	n.KeyShortcuts = accelLabel(false, "J")
@@ -338,13 +345,8 @@ func (b *Browser) paintDownloadsButton(p *painter) {
 	if active {
 		col = colFocus
 	}
-	needs := false
-	for _, it := range b.dl.items {
-		if it.State == download.StateWarning || it.Warning != download.WarnNone && it.State == download.StateInProgress {
-			needs = true
-		}
-	}
-	if needs || len(b.dl.prompts) > 0 {
+	needs := b.downloadsNeedDecision()
+	if needs {
 		col = colWarn
 	}
 	// arrow into a tray
@@ -364,11 +366,35 @@ func (b *Browser) paintDownloadsButton(p *painter) {
 			arc.Arc(cx, cy, 12, -math.Pi/2, -math.Pi/2+2*math.Pi*math.Max(0.02, frac), false)
 		}
 		p.c.Stroke(&arc, gfx.StrokeStyle{Width: 2, Cap: gfx.RoundCap}, colProgress)
-	} else if b.dl.unseen {
+	}
+	if needs {
+		// warning badge: a decision is pending (Keep/Discard, permission)
+		bx, by := r.Max.X-8, r.Min.Y+8
+		var dot gfx.Path
+		dot.Arc(bx, by, 5.5, 0, 2*math.Pi, false)
+		p.c.Fill(&dot, gfx.NonZero, colWarn)
+		p.line(bx, by-3, bx, by+0.5, 1.6, colOnBadge)
+		p.line(bx, by+2.2, bx, by+2.8, 1.6, colOnBadge)
+	} else if !active && b.dl.unseen {
 		var dot gfx.Path
 		dot.Arc(r.Max.X-7, r.Min.Y+7, 3.5, 0, 2*math.Pi, false)
 		p.c.Fill(&dot, gfx.NonZero, colFocus)
 	}
+}
+
+// downloadsNeedDecision reports whether a download waits for Keep or
+// Discard, or a site waits for the multiple-downloads permission: the
+// automatic bubble then stays open and the button shows a warning badge.
+func (b *Browser) downloadsNeedDecision() bool {
+	if len(b.dl.prompts) > 0 {
+		return true
+	}
+	for _, it := range b.dl.items {
+		if it.NeedsDecision() {
+			return true
+		}
+	}
+	return false
 }
 
 // downloadsTick animates the button and closes the automatic bubble
@@ -377,7 +403,7 @@ func (b *Browser) downloadsTick() {
 	if _, active := b.downloadsProgress(); active {
 		b.dirtyCh = true
 	}
-	if b.dl.open && b.dl.auto && !b.dl.over && time.Since(b.dl.opened) > dlAutoClose && len(b.dl.prompts) == 0 {
+	if b.dl.open && b.dl.auto && !b.dl.over && time.Since(b.dl.opened) > dlAutoClose && !b.downloadsNeedDecision() {
 		b.closeDownloadsBubble()
 	}
 }
@@ -453,38 +479,70 @@ type dlLayout struct {
 	hits    []dlHit
 }
 
+// dlActLabel is the label of a download action (dlActions); resume:
+// "retry" of a failed download that can resume.
+func dlActLabel(act string, resume bool) string {
+	switch act {
+	case "pause":
+		return i18n.T("downloads.pause", "Pause")
+	case "resume":
+		return i18n.T("downloads.resume", "Resume")
+	case "cancel", "openno":
+		return i18n.T("common.cancel", "Cancel")
+	case "keep":
+		return i18n.T("downloads.keep", "Keep")
+	case "discard":
+		return i18n.T("downloads.discard", "Discard")
+	case "open":
+		return i18n.T("common.open", "Open")
+	case "show":
+		return i18n.T("downloads.show_in_folder", "Show in folder")
+	case "retry":
+		if resume {
+			return i18n.T("downloads.resume", "Resume")
+		}
+		return i18n.T("downloads.retry", "Retry")
+	case "openyes":
+		return i18n.T("downloads.open_anyway", "Open anyway")
+	}
+	return ""
+}
+
 // dlActions are the actions offered for a download.
 func dlActions(it download.Item) [][2]string {
 	var a [][2]string
+	act := func(id string, resume bool) [2]string { return [2]string{id, dlActLabel(id, resume)} }
 	switch it.State {
 	case download.StateInProgress:
-		if it.Warning != download.WarnNone {
-			return [][2]string{{"keep", "Keep"}, {"discard", "Discard"}}
+		if it.Warning != download.WarnNone && !it.Kept {
+			return [][2]string{act("keep", false), act("discard", false)}
 		}
 		if it.CanPause {
-			a = append(a, [2]string{"pause", "Pause"})
+			a = append(a, act("pause", false))
 		}
-		a = append(a, [2]string{"cancel", "Cancel"})
+		a = append(a, act("cancel", false))
 	case download.StatePaused:
-		a = append(a, [2]string{"resume", "Resume"}, [2]string{"cancel", "Cancel"})
+		a = append(a, act("resume", false), act("cancel", false))
 	case download.StateWarning:
-		a = append(a, [2]string{"keep", "Keep"}, [2]string{"discard", "Discard"})
+		a = append(a, act("keep", false), act("discard", false))
 	case download.StateComplete:
 		if !it.Missing {
 			if !it.Executable {
-				a = append(a, [2]string{"open", "Open"})
+				a = append(a, act("open", false))
 			}
-			a = append(a, [2]string{"show", "Show in folder"})
+			if !platform.HasSharedDownloads() { // Android: the browser's copy is private to the app
+				a = append(a, act("show", false))
+			}
 		}
 	case download.StateFailed:
 		if it.CanResume {
-			a = append(a, [2]string{"retry", "Resume"})
+			a = append(a, act("retry", true))
 		} else if it.CanRetry {
-			a = append(a, [2]string{"retry", "Retry"})
+			a = append(a, act("retry", false))
 		}
 	case download.StateCancelled:
 		if it.CanRetry {
-			a = append(a, [2]string{"retry", "Retry"})
+			a = append(a, act("retry", false))
 		}
 	}
 	return a
@@ -536,7 +594,7 @@ func (b *Browser) dlLayout(p *painter) dlLayout {
 		ay := y + h - 22
 		acts := dlActions(it)
 		if b.dl.confirm == it.ID {
-			acts = [][2]string{{"openyes", "Open anyway"}, {"openno", "Cancel"}}
+			acts = [][2]string{{"openyes", dlActLabel("openyes", false)}, {"openno", dlActLabel("openno", false)}}
 		}
 		for _, a := range acts {
 			aw := p.measure(a[1]) + 12
@@ -560,7 +618,7 @@ func (b *Browser) dlLayout(p *painter) dlLayout {
 		l.hits = append(l.hits, r.acts...)
 	}
 	l.hits = append(l.hits, l.pacts...)
-	l.hits = append(l.hits, dlHit{geom.RectXYWH(x0+16, l.all.Min.Y+8, p.measure("Show all downloads")+8, 20), "all"})
+	l.hits = append(l.hits, dlHit{geom.RectXYWH(x0+16, l.all.Min.Y+8, p.measure(i18n.T("downloads.show_all", "Show all downloads"))+8, 20), "all"})
 	l.hits = append(l.hits, dlHit{geom.RectXYWH(l.box.Max.X-34, y0+8, 24, 24), "close"})
 	return l
 }
@@ -596,6 +654,8 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 		}
 		b.dl.dirty = false
 		b.paintPage()
+		// Save as PDF: the print preview stays under the dialog
+		b.paintPrint(image.Rect(0, b.ch, b.w, b.h))
 		b.paintSaveDialog()
 		return image.Rect(0, b.ch, b.w, b.h)
 	}
@@ -627,7 +687,7 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 	b.dl.shown = dev
 	drawn := under
 	if pg := under.Intersect(image.Rect(0, b.ch, b.w, b.h)); !pg.Empty() {
-		drawn = drawn.Union(b.paintPageRect(pg.Sub(image.Pt(0, b.ch))))
+		drawn = drawn.Union(b.paintPageRect(pg.Sub(b.pageOrigin()))) // vtabs.go
 	}
 	if under.Min.Y < b.ch+int(3*b.scale)+1 && b.chromeShown() {
 		b.paintChrome() // the shadow reaches the toolbar's edge
@@ -640,7 +700,7 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 	p.strokeRound(r.Inset(0.5, 0.5, 0.5, 0.5), popRadius, 1, colPopupLine)
 	x0 := r.Min.X + 16
 	inner := r.W() - 32
-	p.text("Recent downloads", x0, p.baseline(r.Min.Y+4, dlHeaderH-8), inner-40, colText)
+	p.text(i18n.T("downloads.recent", "Recent downloads"), x0, p.baseline(r.Min.Y+4, dlHeaderH-8), inner-40, colText)
 	// close button
 	cr := geom.RectXYWH(r.Max.X-34, r.Min.Y+8, 24, 24)
 	if b.dl.hover == "close" {
@@ -675,14 +735,15 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 		box := l.prompts[i]
 		p.rect(geom.RectXYWH(box.Min.X, box.Min.Y, box.W(), 1), colPopupLine)
 		who := noticeHost(pr.origin)
+		msg := i18n.T("downloads.multi_site", "{site} wants to download multiple files", "site", who)
 		if who == "" {
 			// data:/about:blank top levels have no host to name (the
 			// permission is then kept for this tab only).
-			who = "This page"
+			msg = i18n.T("downloads.multi_page", "This page wants to download multiple files")
 		}
-		p.text(who+" wants to download multiple files", x0, p.baseline(box.Min.Y+6, 20), inner, colText)
-		button(l.pacts[2*i], "Allow", true)
-		button(l.pacts[2*i+1], "Block", false)
+		p.text(msg, x0, p.baseline(box.Min.Y+6, 20), inner, colText)
+		button(l.pacts[2*i], i18n.T("common.allow", "Allow"), true)
+		button(l.pacts[2*i+1], i18n.T("common.block", "Block"), false)
 	}
 	for _, rl := range l.rows {
 		it := rl.it
@@ -738,18 +799,14 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 			sy += dlLineH
 		}
 		if b.dl.confirm == it.ID {
-			p.text("This type of file can harm your computer.", rl.nameHit.Min.X, p.baseline(box.Max.Y-52, dlLineH), rl.nameHit.W(), colWarn)
+			p.text(i18n.T("downloads.harmful", "This type of file can harm your computer."), rl.nameHit.Min.X, p.baseline(box.Max.Y-52, dlLineH), rl.nameHit.W(), colWarn)
 		}
 		for _, h := range rl.acts {
 			if h.r == rl.nameHit {
 				continue
 			}
 			parts := strings.SplitN(h.id, ":", 3)
-			label := map[string]string{"pause": "Pause", "resume": "Resume", "cancel": "Cancel", "keep": "Keep", "discard": "Discard",
-				"open": "Open", "show": "Show in folder", "retry": "Retry", "openyes": "Open anyway", "openno": "Cancel"}[parts[2]]
-			if parts[2] == "retry" && it.CanResume && it.State == download.StateFailed {
-				label = "Resume"
-			}
+			label := dlActLabel(parts[2], it.CanResume && it.State == download.StateFailed)
 			col := gfx.Paint(colFocus)
 			if parts[2] == "discard" || parts[2] == "cancel" && it.Warning != download.WarnNone {
 				col = colWarn
@@ -758,12 +815,12 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 		}
 	}
 	if len(l.rows) == 0 && len(b.dl.prompts) == 0 {
-		p.text("No recent downloads", x0, p.baseline(r.Min.Y+dlHeaderH, 40), inner, colTextDim)
+		p.text(i18n.T("downloads.none", "No recent downloads"), x0, p.baseline(r.Min.Y+dlHeaderH, 40), inner, colTextDim)
 	}
 	p.rect(geom.RectXYWH(r.Min.X, l.all.Min.Y, r.W(), 1), colPopupLine)
 	for _, h := range l.hits {
 		if h.id == "all" {
-			link(h, "Show all downloads", colFocus)
+			link(h, i18n.T("downloads.show_all", "Show all downloads"), colFocus)
 		}
 	}
 	return drawn
@@ -952,7 +1009,7 @@ func (b *Browser) showInFolder(m *download.Manager, id int64) {
 				b.setAddrOptimistic(t, u)
 				b.userAction(t).Navigate(u)
 			}
-			b.showToast("No file manager could be opened, so the folder is shown in a new tab.")
+			b.showToast(i18n.T("downloads.no_file_manager", "No file manager could be opened, so the folder is shown in a new tab."))
 		})
 	}()
 }
@@ -1010,9 +1067,15 @@ type saveEntry struct {
 }
 
 type saveDialog struct {
-	req      download.SaveRequest
-	field    []rune
-	caret    int
+	req    download.SaveRequest
+	field  []rune
+	caret  int
+	anchor int // other end of the field's selection (== caret: none)
+	// kf is the control with the keyboard: "" the path field, "list",
+	// "fmt" (the format chips), "cancel", "save" (Tab cycles them).
+	kf       string
+	listSel  int     // the listing row the keyboard is on
+	fieldTX  float64 // x of the field's text as painted (click to caret)
 	listDir  string
 	entries  []saveEntry
 	more     bool // the listing was cut at saveMaxList
@@ -1023,18 +1086,14 @@ type saveDialog struct {
 	press    string
 	lastPick string
 	pickedAt time.Time
+	page     *pageSaveChoice // "Save page as": the format row (savepage.go)
+	open     *openMode       // an open-file dialog (filedialogs.go)
 }
 
+// queueSaveDialog asks where to save a file: the system's save dialog
+// when there is one, else the browser's own (filedialogs.go).
 func (b *Browser) queueSaveDialog(r download.SaveRequest) {
-	if b.dl.save != nil {
-		if len(b.dl.saveQ) >= 16 {
-			r.Reply("", false)
-			return
-		}
-		b.dl.saveQ = append(b.dl.saveQ, r)
-		return
-	}
-	b.openSaveDialog(r)
+	b.queueDialog(saveQueued{req: r})
 }
 
 func (b *Browser) openSaveDialog(r download.SaveRequest) {
@@ -1049,6 +1108,13 @@ func (b *Browser) openSaveDialog(r download.SaveRequest) {
 	if dir == "" {
 		dir = download.DefaultDir()
 	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		// no such folder (no Downloads folder): start in the home folder,
+		// whose listing the user can browse from
+		if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+			dir = home
+		}
+	}
 	d := &saveDialog{req: r}
 	d.setField(filepath.Join(dir, r.Name))
 	b.dl.save = d
@@ -1059,7 +1125,23 @@ func (b *Browser) openSaveDialog(r download.SaveRequest) {
 func (d *saveDialog) setField(s string) {
 	d.field = []rune(clipRunes(s, 4096))
 	d.caret = len(d.field)
+	d.anchor = d.caret
 	d.err, d.replace = "", ""
+}
+
+// sel is the field's selection (start, end; equal when empty).
+func (d *saveDialog) sel() (int, int) {
+	a, c := min(d.anchor, len(d.field)), min(d.caret, len(d.field))
+	return min(a, c), max(a, c)
+}
+
+// saveFocusStops are the dialog's keyboard stops in Tab order.
+func (d *saveDialog) focusStops() []string {
+	stops := []string{"", "list"}
+	if d.page != nil {
+		stops = append(stops, "fmt")
+	}
+	return append(stops, "cancel", "save")
 }
 
 // refreshList lists the directory of the field's path (bounded).
@@ -1096,6 +1178,9 @@ func (d *saveDialog) refreshList() {
 				isDir = fi.IsDir()
 			}
 		}
+		if !isDir && !d.open.accepts(name) {
+			continue // <input accept>; a typed name is still taken
+		}
 		d.entries = append(d.entries, saveEntry{name: name, dir: isDir})
 	}
 	sort.Slice(d.entries, func(i, j int) bool {
@@ -1112,6 +1197,7 @@ func (d *saveDialog) refreshList() {
 
 type saveLayout struct {
 	box, field, list, save, cancel geom.Rect
+	formats                        geom.Rect // "Save page as" format row
 	rows                           []geom.Rect
 }
 
@@ -1133,6 +1219,11 @@ func (b *Browser) saveLayout() saveLayout {
 		l.rows = append(l.rows, geom.RectXYWH(l.list.Min.X+2, l.list.Min.Y+2+float64(i)*saveRowH, inner-4, saveRowH))
 	}
 	y += l.list.H() + 8 + dlLineH + 12
+	if d := b.dl.save; d != nil && d.page != nil {
+		y += saveFmtLabelH                                          // the "Format" label
+		l.formats = geom.RectXYWH(x0+dialogPad, y, inner, saveFmtH) // savepage.go
+		y += saveFmtH + 10
+	}
 	right := x0 + w - dialogPad
 	l.save = geom.RectXYWH(right-dialogBtnW, y, dialogBtnW, dialogBtnH)
 	l.cancel = geom.RectXYWH(right-2*dialogBtnW-10, y, dialogBtnW, dialogBtnH)
@@ -1151,21 +1242,48 @@ func (b *Browser) paintSaveDialog() {
 	p.round(l.box, 8, colField)
 	x := l.box.Min.X + dialogPad
 	inner := l.box.W() - 2*dialogPad
-	p.text("Save file", x, p.baseline(l.box.Min.Y+dialogPad, dialogLineH), inner, colText)
+	title := i18n.T("downloads.save_file", "Save file")
+	if d.page != nil {
+		title = i18n.T("downloads.save_page_as", "Save page as") // savepage.go; the menu's "Save page as…"
+	}
+	if d.open != nil {
+		title = d.open.title() // filedialogs.go
+	}
+	tp := *p
+	tp.size = 16 // a dialog title, as the print dialog's
+	tp.text(title, x, tp.baseline(l.box.Min.Y+dialogPad, dialogLineH), inner, colText)
+	ring := func(r geom.Rect, radius float64) { // the keyboard focus ring
+		p.strokeRound(r.Inset(-2.5, -2.5, -2.5, -2.5), radius+2, 2, colFocus)
+	}
 	// path field
 	p.round(l.field, 4, colField)
-	p.strokeRound(l.field.Inset(1, 1, 1, 1), 4, 2, colFocus)
+	if d.kf == "" {
+		p.strokeRound(l.field.Inset(1, 1, 1, 1), 4, 2, colFocus)
+	} else {
+		p.strokeRound(l.field.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+	}
 	p.c.Save()
 	p.c.ClipRect(l.field.Inset(4, 2, 4, 2))
 	cx := p.measure(string(d.field[:d.caret]))
 	off := math.Max(0, cx-(l.field.W()-20))
 	tx := l.field.Min.X + 8 - off
+	d.fieldTX = tx
 	base := p.baseline(l.field.Min.Y, l.field.H())
+	if s0, s1 := d.sel(); s0 != s1 && d.kf == "" {
+		x0 := tx + p.measure(string(d.field[:s0]))
+		x1 := tx + p.measure(string(d.field[:s1]))
+		p.rect(geom.Rect{Min: geom.Pt(x0, l.field.Min.Y+5), Max: geom.Pt(x1, l.field.Max.Y-5)}, colSel)
+	}
 	p.text(string(d.field), tx, base, 0, colText)
-	p.rect(geom.RectXYWH(tx+cx, l.field.Min.Y+6, 1.2, l.field.H()-12), colText)
+	if d.kf == "" {
+		p.rect(geom.RectXYWH(tx+cx, l.field.Min.Y+6, 1.2, l.field.H()-12), colText)
+	}
 	p.c.Restore()
 	// listing
 	p.strokeRound(l.list.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+	if d.kf == "list" {
+		ring(l.list, 4)
+	}
 	p.c.Save()
 	p.c.ClipRect(l.list.Inset(1, 1, 1, 1))
 	for i, rr := range l.rows {
@@ -1174,8 +1292,15 @@ func (b *Browser) paintSaveDialog() {
 			break
 		}
 		e := d.entries[k]
-		if d.hover == "row:"+itoaUI(k) {
+		if d.hover == "row:"+itoaUI(k) || d.kf == "list" && k == d.listSel {
 			p.rect(rr, colHover)
+		}
+		if d.kf == "list" && k == d.listSel {
+			p.strokeRound(rr.Inset(0.5, 0.5, 0.5, 0.5), 3, 1, colFocus)
+		}
+		if d.open != nil && !e.dir && d.open.isPicked(filepath.Join(d.listDir, e.name)) {
+			p.rect(rr, colHover) // selected (open dialog with multiple)
+			p.strokeRound(rr.Inset(0.5, 0.5, 0.5, 0.5), 3, 1, colFocus)
 		}
 		ix, iy := rr.Min.X+8, rr.Min.Y+5
 		if e.dir {
@@ -1196,12 +1321,15 @@ func (b *Browser) paintSaveDialog() {
 		p.text(name, ix+22, p.baseline(rr.Min.Y, rr.H()), rr.W()-34, col)
 	}
 	if len(d.entries) == 0 {
-		p.text("(no such folder)", l.list.Min.X+10, p.baseline(l.list.Min.Y+2, saveRowH), inner-20, colTextDim)
+		p.text(i18n.T("downloads.no_such_folder", "(no such folder)"), l.list.Min.X+10, p.baseline(l.list.Min.Y+2, saveRowH), inner-20, colTextDim)
 	}
 	p.c.Restore()
-	msg, col := "Folder: "+d.listDir, colTextDim
+	msg, col := i18n.T("downloads.folder", "Folder: {dir}", "dir", d.listDir), colTextDim
 	if d.more {
-		msg += " (first 1000 entries)"
+		msg = i18n.T("downloads.folder_first", "Folder: {dir} (first {n} entries)", "dir", d.listDir, "n", 1000)
+	}
+	if d.open != nil && len(d.open.picked) > 0 {
+		msg = i18n.T("downloads.n_selected", "{n, plural, one {# file selected} other {# files selected}}", "n", len(d.open.picked))
 	}
 	if d.err != "" {
 		msg, col = d.err, colWarn
@@ -1220,14 +1348,29 @@ func (b *Browser) paintSaveDialog() {
 			p.round(r, 4, colHover)
 		}
 		lw := p.measure(label)
-		p.text(label, r.Min.X+(r.W()-lw)/2, p.baseline(r.Min.Y, r.H()), r.W(), fg)
+		p.text(label, r.Min.X+math.Max(4, (r.W()-lw)/2), p.baseline(r.Min.Y, r.H()), r.W()-8, fg)
+		if d.kf == id {
+			ring(r, 4)
+		}
 	}
-	label := "Save"
+	label := i18n.T("common.save", "Save")
 	if d.replace != "" {
-		label = "Replace"
+		label = i18n.T("downloads.replace", "Replace")
+	}
+	if d.open != nil {
+		label = i18n.T("common.open", "Open")
 	}
 	button(l.save, label, true, "save")
-	button(l.cancel, "Cancel", false, "cancel")
+	if d.page != nil {
+		ls := *p
+		ls.size = 12
+		ls.text(i18n.T("downloads.format", "Format"), l.formats.Min.X, ls.baseline(l.formats.Min.Y-saveFmtLabelH, saveFmtLabelH), inner, colTextDim)
+		b.paintSaveFormats(p, d.page, l.formats) // savepage.go
+		if d.kf == "fmt" && d.page.sel >= 0 && d.page.sel < len(d.page.rects) {
+			ring(d.page.rects[d.page.sel], 4)
+		}
+	}
+	button(l.cancel, i18n.T("common.cancel", "Cancel"), false, "cancel")
 }
 
 func (b *Browser) saveDialogMouse(e platform.MouseEvent) {
@@ -1236,15 +1379,25 @@ func (b *Browser) saveDialogMouse(e platform.MouseEvent) {
 	pt := geom.Pt(float64(e.X)/b.scale, float64(e.Y)/b.scale)
 	hit := ""
 	switch {
+	case l.field.Contains(pt):
+		hit = "field"
 	case l.save.Contains(pt):
 		hit = "save"
 	case l.cancel.Contains(pt):
 		hit = "cancel"
+	case d.page != nil && d.page.at(pt) >= 0:
+		hit = "fmt:" + itoaUI(d.page.at(pt)) // savepage.go
 	default:
 		for i, rr := range l.rows {
 			if rr.Contains(pt) && d.scroll+i < len(d.entries) {
 				hit = "row:" + itoaUI(d.scroll+i)
 			}
+		}
+	}
+	if d.page != nil {
+		d.page.hover = -1
+		if strings.HasPrefix(hit, "fmt:") {
+			d.page.hover = atoiUI(hit[4:])
 		}
 	}
 	if hit != d.hover {
@@ -1255,6 +1408,14 @@ func (b *Browser) saveDialogMouse(e platform.MouseEvent) {
 	case platform.MouseDown:
 		if e.Button == platform.ButtonLeft {
 			d.press = hit
+			d.kf = "" // the pointer gives the keyboard back to the field
+			b.dl.dirty = true
+			if hit == "field" {
+				d.caret = saveFieldIndex(b.painter(nil), d.field, d.fieldTX, pt.X)
+				if !e.Mods.Shift() {
+					d.anchor = d.caret
+				}
+			}
 		}
 	case platform.MouseUp:
 		pressed := d.press
@@ -1267,6 +1428,8 @@ func (b *Browser) saveDialogMouse(e platform.MouseEvent) {
 			b.saveDialogAccept()
 		case hit == "cancel":
 			b.saveDialogDone("", false)
+		case strings.HasPrefix(hit, "fmt:"):
+			b.pickSaveFormat(atoiUI(hit[4:])) // savepage.go
 		case strings.HasPrefix(hit, "row:"):
 			k := atoiUI(hit[4:])
 			if k >= 0 && k < len(d.entries) {
@@ -1298,6 +1461,10 @@ func (b *Browser) saveDialogWheel(e platform.WheelEvent) bool {
 // file takes its name (a double click on a file saves).
 func (b *Browser) saveDialogPick(e saveEntry) {
 	d := b.dl.save
+	if d.open != nil {
+		b.openDialogPick(e) // filedialogs.go
+		return
+	}
 	name := filepath.Base(string(d.field))
 	if strings.HasSuffix(string(d.field), string(filepath.Separator)) {
 		name = d.req.Name
@@ -1323,6 +1490,10 @@ func (b *Browser) saveDialogPick(e saveEntry) {
 // saveDialogAccept validates the path and answers the request.
 func (b *Browser) saveDialogAccept() {
 	d := b.dl.save
+	if d.open != nil {
+		b.openDialogAccept() // filedialogs.go
+		return
+	}
 	p := strings.TrimSpace(string(d.field))
 	if strings.HasPrefix(p, "~"+string(filepath.Separator)) {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -1331,7 +1502,7 @@ func (b *Browser) saveDialogAccept() {
 	}
 	b.dl.dirty = true
 	if !filepath.IsAbs(p) {
-		d.err = "Enter a full path, such as " + filepath.Join(download.DefaultDir(), d.req.Name)
+		d.err = i18n.T("downloads.err_full_path", "Enter a full path, such as {path}", "path", filepath.Join(download.DefaultDir(), d.req.Name))
 		return
 	}
 	p = filepath.Clean(p)
@@ -1342,21 +1513,28 @@ func (b *Browser) saveDialogAccept() {
 	}
 	dir, base := filepath.Split(p)
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		d.err = "The folder " + filepath.Clean(dir) + " does not exist."
+		d.err = i18n.T("downloads.err_no_folder", "The folder {dir} does not exist.", "dir", filepath.Clean(dir))
 		return
 	}
 	if s := download.SanitizeFilename(base); s != base {
 		if s == "" {
-			d.err = "This file name cannot be used."
+			d.err = i18n.T("downloads.err_bad_name", "This file name cannot be used.")
 			return
 		}
 		d.setField(filepath.Join(dir, s))
-		d.err = "The name was changed to a safe one; press Save again."
+		d.err = i18n.T("downloads.err_renamed", "The name was changed to a safe one; press Save again.")
 		return
+	}
+	if f := d.page.companionFolder(base); f != "" && d.replace != p { // savepage.go: "Webpage, complete"
+		if _, err := os.Lstat(filepath.Join(dir, f)); err == nil {
+			d.replace = p
+			d.err = i18n.T("downloads.err_folder_exists", "The folder {dir} already exists. Do you want to replace its files?", "dir", f)
+			return
+		}
 	}
 	if _, err := os.Lstat(p); err == nil && d.replace != p {
 		d.replace = p
-		d.err = base + " already exists. Do you want to replace it?"
+		d.err = i18n.T("downloads.err_exists", "{name} already exists. Do you want to replace it?", "name", base)
 		return
 	}
 	b.saveDialogDone(p, true)
@@ -1366,64 +1544,198 @@ func (b *Browser) saveDialogDone(path string, ok bool) {
 	d := b.dl.save
 	b.dl.save = nil
 	b.dirtyPg, b.dirtyCh = true, true
-	d.req.Reply(path, ok)
-	if len(b.dl.saveQ) > 0 {
-		next := b.dl.saveQ[0]
-		b.dl.saveQ = b.dl.saveQ[1:]
-		b.openSaveDialog(next)
+	if d.open != nil {
+		var paths []string
+		if ok {
+			paths = []string{path}
+		}
+		d.open.reply(paths)
+	} else {
+		d.req.Reply(path, ok)
 	}
+	b.nextDialog() // filedialogs.go
 }
 
 func (b *Browser) saveDialogKey(e platform.KeyEvent) {
 	d := b.dl.save
 	b.dl.dirty = true
 	ctrl := accelMods(e.Mods)
-	edit := func(r []rune, caret int) {
-		if len(r) > 4096 {
+	switch {
+	case e.Key == "Escape":
+		b.saveDialogDone("", false)
+		return
+	case e.Key == "Tab" && !ctrl && !e.Mods.Alt():
+		stops := d.focusStops()
+		i := 0
+		for k, s := range stops {
+			if s == d.kf {
+				i = k
+			}
+		}
+		if e.Mods.Shift() {
+			i = (i + len(stops) - 1) % len(stops)
+		} else {
+			i = (i + 1) % len(stops)
+		}
+		d.kf = stops[i]
+		if d.kf == "list" {
+			d.listSel = max(0, min(d.listSel, len(d.entries)-1))
+		}
+		return
+	}
+	switch d.kf {
+	case "list":
+		b.saveListKey(e)
+		return
+	case "fmt":
+		switch e.Key {
+		case "ArrowLeft", "ArrowUp":
+			b.pickSaveFormat(d.page.sel - 1) // savepage.go
+		case "ArrowRight", "ArrowDown":
+			b.pickSaveFormat(d.page.sel + 1)
+		case "Enter":
+			b.saveDialogAccept()
+		}
+		return
+	case "cancel", "save":
+		if e.Key == "Enter" || e.Key == " " || e.Key == "Space" {
+			if d.kf == "cancel" {
+				b.saveDialogDone("", false)
+			} else {
+				b.saveDialogAccept()
+			}
+		}
+		return
+	}
+	s0, s1 := d.sel()
+	// replace puts s in place of the selection
+	replace := func(s string) {
+		ins := []rune(s)
+		if len(d.field)-(s1-s0)+len(ins) > 4096 {
 			return
 		}
-		d.field, d.caret = r, caret
+		r := append(append(append([]rune{}, d.field[:s0]...), ins...), d.field[s1:]...)
+		d.field, d.caret = r, s0+len(ins)
+		d.anchor = d.caret
 		d.err, d.replace = "", ""
 		d.refreshList()
 	}
+	move := func(i int) {
+		d.caret = max(0, min(i, len(d.field)))
+		if !e.Mods.Shift() {
+			d.anchor = d.caret
+		}
+	}
+	key := strings.ToLower(e.Key)
 	switch {
 	case e.Key == "Enter":
 		b.saveDialogAccept()
-	case e.Key == "Escape":
-		b.saveDialogDone("", false)
 	case e.Key == "Backspace":
-		if d.caret > 0 {
-			r := append(append([]rune{}, d.field[:d.caret-1]...), d.field[d.caret:]...)
-			edit(r, d.caret-1)
+		if s0 == s1 && s0 > 0 {
+			s0--
+		}
+		if s0 != s1 {
+			replace("")
 		}
 	case e.Key == "Delete":
-		if d.caret < len(d.field) {
-			r := append(append([]rune{}, d.field[:d.caret]...), d.field[d.caret+1:]...)
-			edit(r, d.caret)
+		if s0 == s1 && s1 < len(d.field) {
+			s1++
+		}
+		if s0 != s1 {
+			replace("")
 		}
 	case e.Key == "ArrowLeft":
-		d.caret = max(0, d.caret-1)
+		if s0 != s1 && !e.Mods.Shift() {
+			move(s0)
+		} else {
+			move(d.caret - 1)
+		}
 	case e.Key == "ArrowRight":
-		d.caret = min(len(d.field), d.caret+1)
+		if s0 != s1 && !e.Mods.Shift() {
+			move(s1)
+		} else {
+			move(d.caret + 1)
+		}
 	case e.Key == "Home":
-		d.caret = 0
+		move(0)
 	case e.Key == "End":
-		d.caret = len(d.field)
-	case ctrl && strings.ToLower(e.Key) == "v" && b.clip != nil:
+		move(len(d.field))
+	case ctrl && key == "a":
+		d.anchor, d.caret = 0, len(d.field)
+	case ctrl && (key == "c" || key == "x"):
+		if b.clip != nil && s0 != s1 {
+			_ = b.clip.WriteClipboard(string(d.field[s0:s1]))
+			if key == "x" {
+				replace("")
+			}
+		}
+	case ctrl && key == "v" && b.clip != nil:
 		if s, err := b.clip.ReadClipboard(); err == nil {
-			s = cleanDialogText(s, true)
-			r := append(append(append([]rune{}, d.field[:d.caret]...), []rune(s)...), d.field[d.caret:]...)
-			edit(r, d.caret+len([]rune(s)))
+			replace(cleanDialogText(s, true))
 		}
 	case ctrl || e.Mods.Alt():
 	case e.Text != "":
-		s := cleanDialogText(e.Text, true)
-		if s == "" {
-			return
+		if s := cleanDialogText(e.Text, true); s != "" {
+			replace(s)
 		}
-		r := append(append(append([]rune{}, d.field[:d.caret]...), []rune(s)...), d.field[d.caret:]...)
-		edit(r, d.caret+len([]rune(s)))
 	}
+}
+
+// saveListKey moves in the listing (Up/Down/Home/End/PageUp/PageDown)
+// and opens the row the keyboard is on (Enter, Space).
+func (b *Browser) saveListKey(e platform.KeyEvent) {
+	d := b.dl.save
+	n := len(d.entries)
+	if n == 0 {
+		if e.Key == "Enter" {
+			b.saveDialogAccept()
+		}
+		return
+	}
+	rows := len(b.saveLayout().rows)
+	i := max(0, min(d.listSel, n-1))
+	switch e.Key {
+	case "ArrowUp":
+		i--
+	case "ArrowDown":
+		i++
+	case "Home":
+		i = 0
+	case "End":
+		i = n - 1
+	case "PageUp":
+		i -= max(1, rows-1)
+	case "PageDown":
+		i += max(1, rows-1)
+	case "Enter", " ", "Space":
+		b.saveDialogPick(d.entries[i])
+		if b.dl.save == d {
+			d.listSel = 0
+		}
+		return
+	}
+	d.listSel = max(0, min(i, n-1))
+	if d.listSel < d.scroll {
+		d.scroll = d.listSel
+	} else if rows > 0 && d.listSel >= d.scroll+rows {
+		d.scroll = d.listSel - rows + 1
+	}
+}
+
+// saveFieldIndex is the caret position for chrome x in field text
+// painted from tx.
+func saveFieldIndex(p *painter, field []rune, tx, x float64) int {
+	best, bd := 0, math.Inf(1)
+	for i := 0; i <= len(field); i++ {
+		w := p.measure(string(field[:i]))
+		if dd := math.Abs(tx + w - x); dd < bd {
+			best, bd = i, dd
+		}
+		if tx+w > x+40 {
+			break
+		}
+	}
+	return best
 }
 
 // dlConfigure gives a tab's engine page the download manager.
@@ -1432,6 +1744,9 @@ func (b *Browser) dlConfigure(t *tab, cfg *engine.Config) {
 		return
 	}
 	cfg.Downloads = b.dl.m
+	if reg := regularProfileOf(b.prof); reg != nil {
+		cfg.RegularDownloads = func() (*download.Manager, func()) { return lendDownloads(reg) } // alwaysprivate.go
+	}
 	// a tab a page opened only for a download closes, as in Chromium
 	cfg.OnDownloadInEmptyTab = func() {
 		t.post(func(b *Browser) {

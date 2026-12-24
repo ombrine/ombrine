@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ func TestAgentSettingsSection(t *testing.T) {
 	if !validAgentToken(p.Token) {
 		t.Fatalf("token not generated: %q", p.Token)
 	}
-	for _, want := range []string{"Allow AI agents to control this browser", p.Token, "claude mcp add --transport http browser-go http://127.0.0.1:9233/mcp", "Off.", "No agent is connected"} {
+	for _, want := range []string{"Allow AI agents to control this browser", p.Token, "claude mcp add --transport http ombrine http://127.0.0.1:9233/mcp", "Off.", "No agent is connected"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("settings section lacks %q", want)
 		}
@@ -504,9 +505,26 @@ func TestAgentHTTPEndToEnd(t *testing.T) {
 	if r.err == nil && !r.r.IsError {
 		t.Errorf("eval ran without the scope: %+v", r.r)
 	}
-	// Stop ends the session; the next call needs a new approval (denied)
+	// Stop ends the session and revokes its grant: the client is refused
+	// without a new prompt; reconnecting as a new client needs a new
+	// approval (denied)
 	aa.stopAll()
 	h.waitFor("bar hidden", func() bool { return !h.b.ag.v.live })
+	// the session's approval and its Stop are in the audit log
+	var approved, stopped bool
+	for _, e := range aa.audit(agentAuditKeep) {
+		if e.Tool == "(session)" {
+			approved = approved || e.Outcome == "approved by the user"
+			stopped = stopped || e.Outcome == "stopped by the user"
+		}
+	}
+	if !approved || !stopped {
+		t.Errorf("session events in the audit log: approved %v, stopped %v", approved, stopped)
+	}
+	if _, err := cl.CallTool(ctx, "browser_tabs", map[string]any{"action": "list"}, nil); err == nil || !strings.Contains(err.Error(), "ended this agent session") {
+		t.Errorf("call with a stopped grant: %v", err)
+	}
+	cl.SetGrant("")
 	go func() {
 		r, err := cl.CallTool(ctx, "browser_tabs", map[string]any{"action": "list"}, nil)
 		done <- res{r, err}
@@ -572,5 +590,61 @@ func TestAgentHeadedStdioStop(t *testing.T) {
 	}
 	if st := h.agentApp().status(); !strings.Contains(st.text, "ended") {
 		t.Errorf("status %q", st.text)
+	}
+}
+
+// TestAgentSettingsLive: the section's Live signature changes when an
+// agent connects, so an open about:settings lists it without a reload,
+// and the upload folder placeholder is a path of this OS.
+func TestAgentSettingsLive(t *testing.T) {
+	prof := profile.OpenInMemory()
+	defer prof.Close()
+	h := startTabs(t, Config{Profile: prof}, false)
+	aa := h.agentApp()
+	if lookupAgentApp(prof) != aa {
+		t.Fatal("agent control not registered for the profile")
+	}
+	before := agentSettingsLive(prof)
+	if agentSettingsLive(prof) != before {
+		t.Fatal("signature not stable")
+	}
+	ctl := agent.NewController(agent.ControllerConfig{Host: aa.host, Mode: agent.Attached, OnAudit: aa.onAudit})
+	s := ctl.NewSession("http", "live-agent", agent.Scopes{agent.ScopeInspect: true})
+	aa.addSession(s, "live-agent", "http")
+	if agentSettingsLive(prof) == before {
+		t.Fatal("signature unchanged after an agent connected")
+	}
+	html := string(renderAgentSettings(&engine.SettingsContext{Profile: prof, Prefs: prof.Prefs()}))
+	if !strings.Contains(html, "live-agent") || strings.Contains(html, "No agent is connected") {
+		t.Error("connected agent not listed")
+	}
+	if !strings.Contains(html, `placeholder="`+uploadDirExample()+`"`) {
+		t.Error("upload folder placeholder missing")
+	}
+	if runtime.GOOS == "windows" && !strings.HasPrefix(uploadDirExample(), `C:\`) {
+		t.Errorf("windows placeholder %q", uploadDirExample())
+	}
+	s.Close()
+}
+
+// Disconnecting a session denies its prompts still open, not others'.
+func TestAgentClosePromptsOfSession(t *testing.T) {
+	aa := &agentApp{}
+	a := &agentPrompt{kind: promptElevate, sess: "A", reply: make(chan agentAnswer, 1)}
+	b := &agentPrompt{kind: promptElevate, sess: "B", reply: make(chan agentAnswer, 1)}
+	aa.prompts = []*agentPrompt{a, b}
+	aa.closePrompts(func(p *agentPrompt) bool { return p.sess == "A" })
+	select {
+	case ans := <-a.reply:
+		if ans.allow {
+			t.Error("closed prompt allowed")
+		}
+	default:
+		t.Error("session A's prompt left open")
+	}
+	select {
+	case <-b.reply:
+		t.Error("session B's prompt answered")
+	default:
 	}
 }

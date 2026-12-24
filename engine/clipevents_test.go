@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"browser/html"
-	"browser/platform"
 )
 
 // User clipboard commands fire copy/cut/paste ClipboardEvents with a
@@ -26,8 +25,8 @@ func TestClipboardEventsTextControl(t *testing.T) {
 	tp := loadPage(t, `<textarea id=ta>alpha bravo</textarea><input id=in value="xyz">`+clipLog)
 	tp.do(func(d *Doc) { d.ds.p.cfg.Clipboard = clip })
 	tp.click("ta")
-	tp.key("a", platform.ModCtrl)
-	tp.key("c", platform.ModCtrl)
+	tp.key("a", primaryMod())
+	tp.key("c", primaryMod())
 	wantJS(t, tp, "L.join('|')", `"copy:ta:ClipboardEvent:[]:"`)
 	if clipOf(tp, clip) != "alpha bravo" {
 		t.Errorf("clipboard %q after copy", clipOf(tp, clip))
@@ -35,7 +34,7 @@ func TestClipboardEventsTextControl(t *testing.T) {
 	// the page supplies the data and cancels: its text is written
 	tp.Eval(`L.length=0;ta.addEventListener('copy',function(e){e.clipboardData.setData('text/plain','[js]'+ta.value.slice(ta.selectionStart,ta.selectionEnd));e.preventDefault()},{once:true})`)
 	tp.idle()
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	wantJS(t, tp, "L.join('|')", `"copy:ta:ClipboardEvent:[text/plain]:[js]alpha bravo"`)
 	if clipOf(tp, clip) != "[js]alpha bravo" {
 		t.Errorf("clipboard %q after a canceled copy with setData", clipOf(tp, clip))
@@ -45,20 +44,20 @@ func TestClipboardEventsTextControl(t *testing.T) {
 	tp.Eval(`L.length=0`)
 	tp.idle()
 	tp.key("End", 0)
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "ta.value", `"alpha bravo[js]alpha bravo"`)
 	wantJS(t, tp, "L.join('|')", `"paste:ta:ClipboardEvent:[text/plain]:[js]alpha bravo|beforeinput:ta:InputEvent:insertFromPaste:[js]alpha bravo:null|input:ta:InputEvent:insertFromPaste:[js]alpha bravo:null"`)
 	// a canceled paste inserts nothing
 	tp.Eval(`L.length=0;ta.addEventListener('paste',function(e){e.preventDefault()},{once:true})`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "[ta.value,L.join('|')]", `["alpha bravo[js]alpha bravo","paste:ta:ClipboardEvent:[text/plain]:[js]alpha bravo"]`)
 	// cut: event, then the selection is written and deleted
 	tp.click("in")
-	tp.key("a", platform.ModCtrl)
+	tp.key("a", primaryMod())
 	tp.Eval(`L.length=0`)
 	tp.idle()
-	tp.key("x", platform.ModCtrl)
+	tp.key("x", primaryMod())
 	wantJS(t, tp, "[document.getElementById('in').value,L.join('|')]", `["","cut:in:ClipboardEvent:[]:|beforeinput:in:InputEvent:deleteByCut:null:null|input:in:InputEvent:deleteByCut:null:null"]`)
 	if clipOf(tp, clip) != "xyz" {
 		t.Errorf("clipboard %q after cut", clipOf(tp, clip))
@@ -66,7 +65,7 @@ func TestClipboardEventsTextControl(t *testing.T) {
 	// a canceled cut deletes nothing and writes nothing (no data set)
 	tp.Eval(`L.length=0;var i2=document.getElementById('in');i2.value='keep';i2.select();i2.addEventListener('cut',function(e){e.preventDefault()},{once:true})`)
 	tp.idle()
-	tp.key("x", platform.ModCtrl)
+	tp.key("x", primaryMod())
 	wantJS(t, tp, "[document.getElementById('in').value,L.join('|')]", `["keep","cut:in:ClipboardEvent:[]:"]`)
 	if clipOf(tp, clip) != "xyz" {
 		t.Errorf("clipboard %q after a canceled cut", clipOf(tp, clip))
@@ -74,7 +73,7 @@ func TestClipboardEventsTextControl(t *testing.T) {
 	// a kept clipboardData reads nothing after the event
 	tp.Eval(`L.length=0;var kept;i2.addEventListener('paste',function(e){kept=e.clipboardData;e.preventDefault()},{once:true})`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "kept.getData('text/plain')", `""`)
 }
 
@@ -92,18 +91,18 @@ ed.addEventListener('paste',function(e){var d=e.clipboardData;
 </script>`)
 	tp.do(func(d *Doc) { d.ds.p.cfg.Clipboard = clip })
 	tp.click("p1")
-	tp.key("a", platform.ModCtrl)
+	tp.key("a", primaryMod())
 	tp.Eval(`L.length=0`)
 	tp.idle()
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	wantJS(t, tp, "L.join('|')", `"copy:ed:ClipboardEvent:[text/plain+text/html+application/x-lexical-editor]:golf hotel"`)
 	if clipOf(tp, clip) != "golf hotel" {
 		t.Errorf("clipboard %q", clipOf(tp, clip))
 	}
-	tp.key("End", platform.ModCtrl)
+	tp.key(docEndKey())
 	tp.Eval(`L.length=0`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "L.join('|')", `"got:{\"n\":\"golf hotel\"}:<b>golf hotel</b>|paste:p1:ClipboardEvent:[text/plain+text/html+application/x-lexical-editor]:golf hotel"`)
 	wantJS(t, tp, "ed.innerHTML", `"<p id=\"p1\">golf hotel</p>"`)
 	// the system clipboard changed meanwhile (a copy in another
@@ -111,7 +110,7 @@ ed.addEventListener('paste',function(e){var d=e.clipboardData;
 	tp.do(func(*Doc) { clip.s = "other" })
 	tp.Eval(`L.length=0`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "L[1]", `"paste:p1:ClipboardEvent:[text/plain]:other"`)
 }
 
@@ -126,12 +125,12 @@ src.addEventListener('copy',function(e){e.clipboardData.setData('text/plain','x 
 	tp.do(func(d *Doc) { d.ds.p.cfg.Clipboard = clip })
 	tp.Eval(`getSelection().selectAllChildren(src)`)
 	tp.idle()
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	tp.click("p1")
 	tp.key("End", 0)
 	tp.Eval(`L.length=0`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "ed.innerHTML", `"<p id=\"p1\">ab<b>x</b><a>y</a></p>"`)
 	wantJS(t, tp, "L.join('|')", `"paste:p1:ClipboardEvent:[text/plain+text/html]:x y|beforeinput:ed:InputEvent:insertFromPaste:null:[text/plain+text/html]|input:ed:InputEvent:insertFromPaste:null:[text/plain+text/html]"`)
 	// blocks split the caret's paragraph
@@ -139,10 +138,10 @@ src.addEventListener('copy',function(e){e.clipboardData.setData('text/plain','x 
 	tp.Eval(`src.addEventListener('copy',function(e){e.clipboardData.setData('text/plain','1 2');e.clipboardData.setData('text/html','one<p>two</p><p>three</p>four');e.preventDefault()},{once:true});
 ed.innerHTML='<p id=p2>AB</p>';ed.blur();getSelection().selectAllChildren(src)`)
 	tp.idle()
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	tp.Eval(`ed.focus();getSelection().collapse(document.getElementById('p2').firstChild,1)`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "ed.innerHTML", `"<p id=\"p2\">Aone</p><p>two</p><p>three</p><p>fourB</p>"`)
 	tp.typeText("Z")
 	wantJS(t, tp, "ed.textContent", `"AonetwothreefourZB"`)
@@ -150,13 +149,13 @@ ed.innerHTML='<p id=p2>AB</p>';ed.blur();getSelection().selectAllChildren(src)`)
 	// which pastes the bold back)
 	tp.Eval(`ed.innerHTML='<p id=p3>Q</p>';ed.blur();getSelection().selectAllChildren(document.getElementById('bb'))`)
 	tp.idle()
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	if clipOf(tp, clip) != "bold" {
 		t.Errorf("clipboard %q after a default copy", clipOf(tp, clip))
 	}
 	tp.Eval(`ed.focus();getSelection().collapse(document.getElementById('p3').firstChild,1)`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "ed.innerHTML", `"<p id=\"p3\">Q<b>bold</b></p>"`)
 }
 
@@ -170,7 +169,7 @@ func TestClipboardEventsContentEditablePlain(t *testing.T) {
 	tp.key("End", 0)
 	tp.Eval(`L.length=0`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "[ed.textContent,ed.getElementsByTagName('br').length>0]", `["xonetwo",true]`)
 	wantJS(t, tp, "L[0]+'|'+L[1]", `"paste:ed:ClipboardEvent:[text/plain]:one\ntwo|beforeinput:ed:InputEvent:insertFromPaste:null:[text/plain]"`)
 }
@@ -226,14 +225,14 @@ document.getElementById('in').addEventListener('paste',function(e){e.preventDefa
 	tp.key("End", 0)
 	tp.Eval(`L.length=0`)
 	tp.idle()
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "ed.innerHTML", `"<p id=\"p1\">golfalpha</p>"`)
 	wantJS(t, tp, "L.join('|')", `"input:ed:InputEvent:insertText:alpha:null|exec:true|paste:p1:ClipboardEvent:[text/plain]:alpha"`)
 	wantJS(t, tp, "[document.queryCommandSupported('insertText'),document.execCommand('insertHTML',false,'<i>it</i>'),ed.innerHTML]", `[true,true,"<p id=\"p1\">golfalpha<i>it</i></p>"]`)
 	wantJS(t, tp, "[document.execCommand('delete'),ed.textContent]", `[true,"golfalphai"]`)
 	tp.click("in")
 	tp.key("End", 0)
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "document.getElementById('in').value", `"ab<alpha>"`)
 	// nothing editable: false
 	wantJS(t, tp, "(document.activeElement.blur(),getSelection().removeAllRanges(),document.execCommand('insertText',false,'x'))", `false`)
@@ -248,9 +247,9 @@ document.addEventListener('copy',function(e){e.clipboardData.setData('text/plain
 </script>`)
 	tp.do(func(d *Doc) { d.ds.p.cfg.Clipboard = clip })
 	tp.click("c")
-	tp.key("v", platform.ModCtrl)
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "L.join('|')", `"paste:BODY:ClipboardEvent:[text/plain]:pasted"`)
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	if got := clipOf(tp, clip); got != "shapes" {
 		t.Errorf("clipboard %q", got)
 	}

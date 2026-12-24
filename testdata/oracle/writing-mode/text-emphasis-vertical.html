@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-emphasis in vertical writing modes: right is the line's over side</title>
+<style>html,body{margin:0}body{font:40px/80px "DejaVu Sans",sans-serif}
+div{position:absolute;top:10px;height:300px;color:transparent}
+#a{left:10px;writing-mode:vertical-rl;text-emphasis:dot #c00000}
+#b{left:150px;writing-mode:vertical-rl;text-emphasis:circle #0000c0;text-emphasis-position:over left}
+#c{left:300px;writing-mode:vertical-lr;text-emphasis:circle #00a000}
+#d{left:450px;writing-mode:vertical-lr;text-emphasis:circle #c000c0;text-emphasis-position:under left}
+#e{left:600px;writing-mode:vertical-rl;color:#806000}
+#f{left:700px;writing-mode:vertical-lr;color:#008060}
+#g{left:600px;top:400px;writing-mode:vertical-rl;text-emphasis:circle #604080}
+#h{left:700px;top:400px;writing-mode:vertical-lr;text-emphasis:dot #406080}
+#i{left:10px;top:400px;writing-mode:vertical-lr;text-emphasis:circle #804060;line-height:81px}
+</style></head>
+<body><div id="a">abc</div><div id="b">abc</div><div id="c">ab</div><div id="d">ab</div><div id="e">ab</div><div id="f">ab</div><div id="g">ab</div><div id="h">ab</div><div id="i">ab</div></body></html>

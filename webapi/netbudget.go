@@ -43,6 +43,7 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -96,6 +97,50 @@ type netBudget struct {
 
 	ws     int
 	wsHost map[string]int
+	es     esCounts // EventSource connections (eventsource.go)
+}
+
+// Browser-wide ceiling (RES-01, RES-02). Every page budget also counts
+// its held and reserved bytes in netProcUsed, and nothing is admitted
+// that would take the total past netProcLimit, whatever the page's own
+// room: a few pages at their full budget cannot together exhaust the
+// process. A request blocked by the ceiling behaves as one blocked by
+// its page's budget (it waits for the page's own requests in flight, or
+// fails after a collection with net::ERR_INSUFFICIENT_RESOURCES).
+var (
+	netProcUsed  atomic.Int64
+	netProcLimit atomic.Int64
+)
+
+func init() {
+	if strconv.IntSize == 32 {
+		netProcLimit.Store(512 << 20)
+	} else {
+		netProcLimit.Store(1536 << 20) // three pages at their full budget
+	}
+}
+
+// addHeld and addReserved change the page's figures and the process
+// total together (b.mu held).
+func (b *netBudget) addHeld(n int64) {
+	b.held += n
+	netProcUsed.Add(n)
+}
+
+func (b *netBudget) addReserved(n int64) {
+	b.reserved += n
+	netProcUsed.Add(n)
+}
+
+// fitsLocked reports whether n more bytes fit in the page's budget and
+// under the process ceiling.
+func (b *netBudget) fitsLocked(n int64) bool {
+	return b.held+b.reserved+n <= b.limit && netProcUsed.Load()+n <= netProcLimit.Load()
+}
+
+// freeLocked returns the bytes the page may still take.
+func (b *netBudget) freeLocked() int64 {
+	return min(b.limit-b.held-b.reserved, netProcLimit.Load()-netProcUsed.Load())
 }
 
 func newNetBudget() *netBudget {
@@ -171,7 +216,7 @@ func (w *Window) schedule(host string, reqBytes int, run func(t *netTicket), rej
 		return t
 	}
 	if t.reqBytes > 0 {
-		if b.held+b.reserved+t.reqBytes > b.limit {
+		if !b.fitsLocked(t.reqBytes) {
 			gc := b.held > 0
 			b.mu.Unlock()
 			t.state = ticketDone
@@ -183,7 +228,7 @@ func (w *Window) schedule(host string, reqBytes int, run func(t *netTicket), rej
 			}
 			return t
 		}
-		b.held += t.reqBytes
+		b.addHeld(t.reqBytes)
 	}
 	b.queue = append(b.queue, t)
 	start, fail, gc := b.pumpLocked(false)
@@ -205,7 +250,7 @@ func (b *netBudget) pumpLocked(failBlocked bool) (start, fail []*netTicket, gc b
 			keep = append(keep, t)
 			continue
 		}
-		free := b.limit - b.held - b.reserved
+		free := b.freeLocked()
 		if free < t.need {
 			if failBlocked && b.reserved == 0 {
 				fail = append(fail, t)
@@ -218,7 +263,7 @@ func (b *netBudget) pumpLocked(failBlocked bool) (start, fail []*netTicket, gc b
 		r := min(max(free/8, t.need), max(t.need, netMaxReserve), free)
 		t.reserve = r
 		t.state = ticketRunning
-		b.reserved += r
+		b.addReserved(r)
 		b.inflight++
 		b.perHost[t.host]++
 		start = append(start, t)
@@ -227,7 +272,7 @@ func (b *netBudget) pumpLocked(failBlocked bool) (start, fail []*netTicket, gc b
 	b.queue = keep
 	for _, t := range fail {
 		t.state = ticketDone
-		b.held -= t.reqBytes
+		b.addHeld(-t.reqBytes)
 	}
 	// nothing in flight will return a reservation: only a collection
 	// (dropped responses) can make room
@@ -308,7 +353,7 @@ func (t *netTicket) cancel() bool {
 		}
 	}
 	t.state = ticketDone
-	b.held -= t.reqBytes
+	b.addHeld(-t.reqBytes)
 	start, fail, gc := b.pumpLocked(false)
 	b.mu.Unlock()
 	b.launch(start, fail, gc)
@@ -322,7 +367,7 @@ func (b *netBudget) dropOwner(w *Window) {
 	for _, t := range b.queue {
 		if t.owner == w {
 			t.state = ticketDone
-			b.held -= t.reqBytes
+			b.addHeld(-t.reqBytes)
 			continue
 		}
 		keep = append(keep, t)
@@ -336,7 +381,7 @@ func (b *netBudget) dropOwner(w *Window) {
 
 // releaseSlotLocked returns a running ticket's slot and reservation.
 func (b *netBudget) releaseSlotLocked(t *netTicket) {
-	b.reserved -= t.reserve
+	b.addReserved(-t.reserve)
 	t.reserve = 0
 	b.inflight--
 	if b.perHost[t.host]--; b.perHost[t.host] <= 0 {
@@ -357,7 +402,7 @@ func (t *netTicket) finish(body []byte) error {
 	}
 	t.state = ticketDone
 	b.releaseSlotLocked(t)
-	b.held -= t.reqBytes
+	b.addHeld(-t.reqBytes)
 	var err error
 	if cap(body) > 0 {
 		if !b.chargeBufLocked(body, false) {
@@ -409,7 +454,7 @@ func (c *netCharge) release() {
 	}
 	b := c.b
 	b.mu.Lock()
-	b.held -= c.n
+	b.addHeld(-c.n)
 	start, fail, gc := b.pumpLocked(false)
 	b.notifyLocked()
 	b.mu.Unlock()
@@ -428,10 +473,10 @@ func (b *netBudget) chargeBufRefLocked(buf []byte, force bool) (*netCharge, bool
 	if n == 0 {
 		return nil, true
 	}
-	if !force && b.held+b.reserved+n > b.limit {
+	if !force && !b.fitsLocked(n) {
 		return nil, false
 	}
-	b.held += n
+	b.addHeld(n)
 	c := &netCharge{b: b, n: n}
 	full := buf[:cap(buf)]
 	runtime.AddCleanup(&full[0], (*netCharge).release, c)
@@ -453,10 +498,10 @@ func (b *netBudget) tryCharge(n int64) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.held+b.reserved+n > b.limit {
+	if !b.fitsLocked(n) {
 		return false
 	}
-	b.held += n
+	b.addHeld(n)
 	return true
 }
 
@@ -491,8 +536,8 @@ func (b *netBudget) chargeSync(n int64) bool {
 	}
 	for try := 0; ; try++ {
 		b.mu.Lock()
-		if b.held+b.reserved+n <= b.limit {
-			b.held += n
+		if b.fitsLocked(n) {
+			b.addHeld(n)
 			b.sinceGC += n
 			b.mu.Unlock()
 			return true
@@ -521,7 +566,7 @@ func (b *netBudget) syncCollect(n int64) {
 	defer deadline.Stop()
 	for {
 		b.mu.Lock()
-		ok := b.held+b.reserved+n <= b.limit
+		ok := b.fitsLocked(n)
 		ch := b.changed
 		b.mu.Unlock()
 		if ok {
@@ -541,7 +586,7 @@ func (b *netBudget) uncharge(n int64) {
 		return
 	}
 	b.mu.Lock()
-	b.held -= n
+	b.addHeld(-n)
 	start, fail, gc := b.pumpLocked(false)
 	b.notifyLocked()
 	b.mu.Unlock()
@@ -555,8 +600,8 @@ func (b *netBudget) waitCharge(n int64, d time.Duration, stop <-chan struct{}) b
 	defer deadline.Stop()
 	for {
 		b.mu.Lock()
-		if b.held+b.reserved+n <= b.limit {
-			b.held += n
+		if b.fitsLocked(n) {
+			b.addHeld(n)
 			b.mu.Unlock()
 			return true
 		}

@@ -95,7 +95,7 @@ var channelPages = map[string]func(p *Page, q url.Values, ic *ipCtx) string{
 var viewKeys = map[string]map[string]bool{
 	"history":   {"q": true, "host": true, "before": true},
 	"bookmarks": {"q": true, "folder": true, "start": true},
-	"settings":  {"site": true},
+	"settings":  {"site": true, "search": true},
 	"downloads": {"q": true},
 }
 
@@ -105,8 +105,12 @@ type internalDoc struct {
 	guardAt  time.Time // last in-place update that inserted a data-guard control
 	shiftAt  time.Time // last live refresh that inserted, moved or removed elements
 	toastSeq int
-	ticking  bool   // live refresh armed (about:downloads)
+	ticking  bool   // live refresh armed (about:downloads, about:settings)
+	filterAt bool   // a live filter update is queued (settings_filter.go)
+	liveSig  uint64 // settingsLiveSignature at the last refresh
 	dlSig    uint64 // downloadsSignature at the last refresh
+	// about:inspect state (inspectpage.go)
+	insp *inspectDoc
 }
 
 // newInternalDoc returns the channel state for a top-level document at u,
@@ -243,7 +247,15 @@ func (ds *docState) ipageInit() {
 			ds.ipageChange(ev)
 		}
 	}})
+	ds.doc.Node.AddEventListener("input", &dom.Listener{Type: "input", Capture: true, Callback: func(ev *dom.Event) {
+		if ev.IsTrusted {
+			ds.ipageFilterInput(ev) // settings_filter.go
+		}
+	}})
 	ds.ipageStartTicker()
+	// about:inspect: snapshots and live refresh (inspectpage.go)
+	ds.inspectInit()
+	ds.ipageStartSettingsTicker() // settings_filter.go
 }
 
 // ipageChange applies a trusted change of a control in a
@@ -544,7 +556,8 @@ func (m *morpher) node(old, nw *dom.Node) {
 	m.children(old, nw)
 	if old.IsHTMLElement("input") || old.IsHTMLElement("select") || old.IsHTMLElement("textarea") {
 		check := old.IsHTMLElement("input") && (old.InputType() == "checkbox" || old.InputType() == "radio")
-		if changed || m.scope != nil && (m.auto || !check) && m.scope.IsInclusiveAncestorOf(old) {
+		if (changed || m.scope != nil && (m.auto || !check) && m.scope.IsInclusiveAncestorOf(old)) && !old.HasAttribute("data-filter") {
+			// (a live filter field keeps what is being typed)
 			old.ResetFormControl()
 		}
 	}

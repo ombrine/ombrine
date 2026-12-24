@@ -136,6 +136,7 @@ func (w *Window) installTraversal() {
 	r.Method("toString", 0, func(c *Call) js.Value { return Str(rh(c).String()) })
 	r.Method("createContextualFragment", 1, func(c *Call) js.Value {
 		c.Need(1)
+		markup := w.ttValue(c, c.Arg(0), ttHTML, false, "Range createContextualFragment", ttExecErr("Range", "createContextualFragment")) // trustedtypes.go
 		ctx := rh(c).StartContainer()
 		if ctx.Type != dom.ElementNode {
 			if p := ctx.ParentElement(); p != nil {
@@ -146,14 +147,15 @@ func (w *Window) installTraversal() {
 		}
 		if ctx != nil && !ctx.OwnerDocument.IsHTML {
 			// XML documents use the XML fragment parsing algorithm
-			f, err := parseXMLFragment(ctx, c.Str(0))
+			f, err := parseXMLFragment(ctx, markup)
 			c.Check(err)
 			return w.Wrap(f)
 		}
 		if ctx == nil || (ctx.IsHTMLElement("html") && ctx.OwnerDocument.IsHTML) {
 			ctx = w.doc.CreateElement("body")
 		}
-		nodes := html.ParseFragmentString(c.Str(0), ctx, html.ParseOptions{})
+		nodes, err := html.ParseFragmentChecked(markup, ctx, html.ParseOptions{})
+		c.Check(err) // interrupted or over the DOM budget (dombudget.go)
 		f := ctx.OwnerDocument.CreateDocumentFragment()
 		for _, n := range nodes {
 			f.AppendChild(n)

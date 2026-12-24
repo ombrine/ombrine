@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,10 +34,6 @@ import (
 // skipFeatures are features the engine does not implement by design or
 // that need host support the runner does not provide.
 var skipFeatures = map[string]string{
-	"Atomics":                            "no shared memory",
-	"Atomics.waitAsync":                  "no shared memory",
-	"Atomics.pause":                      "no shared memory",
-	"SharedArrayBuffer":                  "no shared memory",
 	"Temporal":                           "not implemented",
 	"ShadowRealm":                        "not implemented",
 	"decorators":                         "not implemented",
@@ -238,6 +235,18 @@ func (r *runner) runOne(path, src string, m meta, strict bool) (ok bool, msg str
 	rt := js.New()
 	rt.SetTimeLimit(r.timeout)
 	rt.SetMemoryLimit(r.memLimit)
+	// the main agent may block unless the test says otherwise (browsers'
+	// main threads cannot: CanBlockIsFalse tests check that)
+	rt.SetCanBlock(!m.flags["CanBlockIsFalse"])
+	loop := newEventLoop()
+	defer loop.stop()
+	agents := newAgentGroup(r)
+	defer agents.stop()
+	if slices.Contains(m.includes, "atomicsHelper.js") {
+		loop.install(rt) // a real setTimeout and waitAsync settlement tasks
+	} else {
+		rt.SetTaskPoster(func(fn func()) bool { return loop.post(func() error { fn(); return nil }) })
+	}
 	var out strings.Builder
 	g := rt.Global()
 	printFn := rt.NewFunction("print", 1, func(rt *js.Runtime, this js.Value, args []js.Value) (js.Value, error) {
@@ -294,6 +303,7 @@ func (r *runner) runOne(path, src string, m meta, strict bool) (ok bool, msg str
 		return js.Undefined, nil
 	})
 	d262.DefineDataProperty("IsHTMLDDA", dda.Value(), true, false, true)
+	agents.installMain(rt, d262)
 	g.DefineDataProperty("$262", d262.Value(), true, false, true)
 
 	var harness strings.Builder
@@ -339,6 +349,18 @@ func (r *runner) runOne(path, src string, m meta, strict bool) (ok bool, msg str
 		if err == nil {
 			err = rt.RunJobsErr()
 		}
+	}
+	if err == nil && m.flags["async"] {
+		// run tasks (timers, Atomics.waitAsync settlements) until the
+		// test reports completion
+		waits := strings.Contains(src, "waitAsync")
+		err = loop.run(rt, func() bool {
+			o := out.String()
+			if strings.Contains(o, "Test262:AsyncTestComplete") || strings.Contains(o, "Test262:AsyncTestFailure") {
+				return false
+			}
+			return loop.active > 0 || waits
+		}, time.Now().Add(r.timeout), nil)
 	}
 	if m.negPhase != "" {
 		if err == nil {
@@ -388,10 +410,6 @@ func (r *runner) run(path string) result {
 			res.status, res.message = "skip", f+": "+why
 			return res
 		}
-	}
-	if m.flags["CanBlockIsTrue"] {
-		res.status, res.message = "skip", "CanBlockIsTrue"
-		return res
 	}
 	var modes []bool
 	switch {

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Referrer policy: <meta name=referrer> (last processed wins, legacy keywords, removal and invalid values change nothing, content changes apply)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost"),E="/oracle/echo-referer";
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS")}
+addEventListener("message",function(e){var d=e.data;if(d&&d.k)R[d.k]=N(d.hdr)+" | "+N(d.doc)});
+function S(k,b,p){return new Promise(function(res){var s=document.createElement("script");if(p!=null)s.setAttribute("referrerpolicy",p);s.src=(b||"")+E+"?k="+k;s.onload=s.onerror=function(){res()};document.head.appendChild(s)})}
+function F(k,u,o){return fetch(u,o).then(function(r){return r.text()}).then(function(t){R[k]=N(t)},function(e){R[k]="rejected:"+e.name})}
+function I(k,b,p){return new Promise(function(res){var i=new Image();if(p!=null)i.setAttribute("referrerpolicy",p);i.onload=function(){R[k]="w"+i.naturalWidth;res()};i.onerror=function(){R[k]="error";res()};i.src=(b||"")+E+"?fmt=img&k="+k})}
+function FR(k,u,p,name){return new Promise(function(res){var f=document.createElement("iframe");if(p!=null)f.setAttribute("referrerpolicy",p);if(name)f.name=name;var t=setTimeout(res,4000);addEventListener("message",function h(e){if(e.data&&e.data.k===k){removeEventListener("message",h);clearTimeout(t);res()}});if(u)f.src=u;document.body.appendChild(f)})}
+function M(k){return new Promise(function(res){var t=setTimeout(res,4000);addEventListener("message",function h(e){if(e.data&&e.data.k===k){removeEventListener("message",h);clearTimeout(t);res()}})})}
+function XH(k,u){return new Promise(function(res){var x=new XMLHttpRequest();x.open("GET",u);x.onload=function(){R[k]=N(x.responseText);res()};x.onerror=function(){R[k]="error";res()};x.send()})}
+function H(u){return E+"?fmt=html&k="+u}
+function K(){var r=self.REF||{};for(var k in r)R["script:"+k]=N(r[k]);return Object.keys(R).sort().map(function(k){return k+" = "+R[k]})}
+function FIN(p){p.then(function(){},function(e){R.err=String(e)}).then(function(){done=true})}
+</script>
+</head>
+<body>
+<meta name="referrer" content="origin" id="m1">
+<script>
+function meta(c){var m=document.createElement("meta");m.name="referrer";m.content=c;document.head.appendChild(m);return m}
+var m2;
+FIN(S("1-origin").then(function(){m2=meta("never");return S("2-never")})
+ .then(function(){m2.remove();return S("3-removed")})
+ .then(function(){document.getElementById("m1").content="unsafe-url";return S("4-changed-first")})
+ .then(function(){meta("bogus");meta("");return S("5-invalid")})
+ .then(function(){meta("origin-when-crossorigin");return Promise.all([S("6-owco-same"),S("6-owco-cross",X)])})
+ .then(function(){meta("always");return S("7-always-cross",X)})
+ .then(function(){meta("default");return Promise.all([S("8-default-same"),S("8-default-cross",X)])})
+ .then(function(){meta("no-referrer, origin");return S("9-list")})
+ .then(function(){meta(" SAME-ORIGIN ");return Promise.all([S("10-trim-same"),S("10-trim-cross",X)])})
+ .then(function(){var d=document.createElement("div");d.innerHTML='<meta name="referrer" content="no-referrer">';return S("11-detached")})
+ .then(function(){var h=document.createElement("div");document.body.appendChild(h);var sr=h.attachShadow({mode:"open"});sr.innerHTML='<meta name="referrer" content="no-referrer">';return S("12-shadow")})
+ .then(function(){meta("no-referrer");return Promise.all([F("13-fetch",E+"?fmt=text"),FR("13-frame",H("13-frame")),I("13-img")])}));
+</script>
+</body></html>

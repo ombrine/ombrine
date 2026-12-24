@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"browser/platform"
 	"browser/profile"
 )
 
@@ -127,7 +126,7 @@ func TestSiteZoomAndLiveSettings(t *testing.T) {
 	prof := profile.OpenInMemory()
 	h := startUIWith(t, Config{Profile: prof, Home: srv.URL + "/a"})
 	h.waitTitle("T/a")
-	h.key("=", "=", platform.ModCtrl)
+	h.key("=", "=", accelMod())
 	site := profile.NormalizeSite(srv.URL)
 	waitUntil(t, "site zoom stored", func() bool {
 		ss, ok := prof.Prefs().Site(site)
@@ -142,7 +141,7 @@ func TestSiteZoomAndLiveSettings(t *testing.T) {
 		return math.Abs(z-1.1) < 1e-9
 	})
 	// reset: back to the default, the site entry is removed
-	h.key("0", "0", platform.ModCtrl)
+	h.key("0", "0", accelMod())
 	waitUntil(t, "site zoom removed", func() bool { _, ok := prof.Prefs().Site(site); return !ok })
 	waitUntil(t, "first tab follows", func() bool {
 		h.call(func() { z = h.b.tabs[0].zoom / h.b.cfg.DPR })

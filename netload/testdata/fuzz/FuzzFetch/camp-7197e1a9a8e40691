@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("\nContent-TYpe:0/0;ChArset=\xb8\xb8\xb8")
+string("0")
+byte('\\')
+byte('\x18')

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -55,6 +56,11 @@ func (b *Browser) applyFullscreen(on bool) {
 	b.fullscreen = on
 	if on {
 		b.startFullscreenNotice()
+		// the chrome is hidden: its find bar, menus and bubbles must
+		// not keep taking keys
+		b.fx.findFocus = false
+		b.closeEditor(false)
+		b.closeMenus()
 	} else {
 		b.fsNoticeUntil = time.Time{}
 	}
@@ -101,9 +107,9 @@ func (b *Browser) pageFullscreen(t *tab, on bool, origin string) {
 var fsNoticeDuration = 3500 * time.Millisecond
 
 func (b *Browser) startFullscreenNotice() {
-	b.fsNoticeText = "Press Esc to exit full screen"
+	b.fsNoticeText = i18n.T("features.fs_notice", "Press Esc to exit full screen")
 	if h := b.fsNoticeHost; h != "" {
-		b.fsNoticeText = h + " is now full screen. Press Esc to exit full screen"
+		b.fsNoticeText = i18n.T("features.fs_notice_site", "{site} is now full screen. Press Esc to exit full screen", "site", h)
 	}
 	b.fsNoticeHost = ""
 	b.fsNoticeUntil = time.Now().Add(fsNoticeDuration)
@@ -150,6 +156,18 @@ func (b *Browser) paintFullscreenNotice() image.Rectangle {
 // handleComposition shows the preedit in the address bar or forwards the
 // composition to the page (which draws it inline in the focused field).
 func (b *Browser) handleComposition(e platform.CompositionEvent) {
+	if b.assistComposition(e) { // assistant_a11y.go: the assistant panel's input
+		b.preedit = ""
+		return
+	}
+	if b.saveFieldComposition(e) { // phone_savefield.go: the file dialog's path field
+		b.preedit = ""
+		return
+	}
+	if b.chromeFieldComposition(e) { // phone_chrome.go: find bar, bookmark editor
+		b.preedit = ""
+		return
+	}
 	if b.addrFocus {
 		switch e.Kind {
 		case platform.CompositionUpdate:
@@ -178,14 +196,29 @@ func (b *Browser) updateTextInputRect() {
 		return
 	}
 	var r image.Rectangle
+	if cr, ok := b.assistCaretDev(); ok { // assistant_a11y.go
+		b.textInput.SetTextInputRect(cr)
+		return
+	}
 	switch {
+	case b.saveFieldInput(): // phone_savefield.go: the file dialog's path field (soft keyboards)
+		return
 	case b.addrFocus && b.chromeShown():
 		ar := b.addressRect()
 		cx := b.addrTextX() - b.addrScroll() + b.painter(nil).measure(string(b.addr[:b.caret]))
 		r = image.Rect(int(cx*b.scale), int((ar.Min.Y+7)*b.scale), int(cx*b.scale)+1, int(math.Ceil((ar.Max.Y-7)*b.scale)))
+		if b.addrTextInputState(r) { // mobile.go: soft keyboards
+			return
+		}
+	case b.chromeFieldInput(): // phone_chrome.go: find bar, bookmark editor (soft keyboards)
+		return
 	case b.caretOK:
-		r = b.caretRect.Add(image.Pt(0, b.ch))
+		if b.pageTextInputState() { // textinput_page.go: soft keyboards
+			return
+		}
+		r = b.caretRect.Add(b.pageOrigin()) // vtabs.go
 	default:
+		b.hideTextInput() // mobile.go: no editable has the focus
 		return
 	}
 	b.textInput.SetTextInputRect(r)
@@ -197,12 +230,21 @@ func (b *Browser) addrScroll() float64 {
 	if !b.addrFocus {
 		return 0
 	}
+	b.clampAddrSel()
 	ar := b.addressRect()
 	cx := b.painter(nil).measure(string(b.addr[:b.caret]) + b.preedit)
 	if cx > ar.W()-60 {
 		return cx - (ar.W() - 60)
 	}
 	return 0
+}
+
+// clampAddrSel keeps the address-bar caret and anchor inside b.addr
+// (code that replaces b.addr may leave them past its end).
+func (b *Browser) clampAddrSel() {
+	n := len(b.addr)
+	b.caret = max(0, min(b.caret, n))
+	b.anchor = max(0, min(b.anchor, n))
 }
 
 // ---------------------------------------------------------------------------
@@ -284,20 +326,8 @@ func (b *Browser) pastePrimaryIntoAddress(x float64) {
 }
 
 // ---------------------------------------------------------------------------
-// Window icon
-
-// updateWindowIcon shows the current tab's favicon as the window icon.
-func (b *Browser) updateWindowIcon() {
-	ic, ok := b.win.(platform.Iconer)
-	if !ok {
-		return
-	}
-	t := b.cur()
-	if t == nil || t.icon == nil {
-		return // keep the current icon (X11 cannot restore its default)
-	}
-	_ = ic.SetIcon(t.icon)
-}
+// Window icon: always the product logo, set by the platform backend (as
+// Chrome and Firefox do); favicons are shown in the tabs only.
 
 // ---------------------------------------------------------------------------
 // Bookmarks and internal pages

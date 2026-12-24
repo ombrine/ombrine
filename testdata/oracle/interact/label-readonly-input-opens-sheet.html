@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A click inside a label reaches the click listener of its readonly text input, which opens a search sheet whose input gets the typed text</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+label{display:block;position:absolute;left:10px;top:10px;width:300px;height:44px;background:#eef}
+#sheet{display:none;position:absolute;left:0;top:100px;width:400px;height:200px;background:#fafafa}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<form action="javascript:void 0"><label id=lab><span id=sp>Enter destination</span><br><input id=ro readonly name=ss placeholder="Around current location" style="width:250px"></label></form>
+<div id=sheet><input id=q style="width:300px"></div>
+<script>
+["click","focus","blur"].forEach(function(t){document.addEventListener(t,function(e){var x=e.target;log(t+":"+(x.id||x.tagName||"doc")+":"+e.isTrusted)},true)});
+ro.addEventListener("click",function(){sheet.style.display="block";setTimeout(function(){q.focus()},0)});
+q.addEventListener("input",function(e){log("input:"+e.inputType+":"+q.value)});
+</script>
+</body></html>

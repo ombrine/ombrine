@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SRI on classic scripts: sha256/384/512, strongest algorithm wins, invalid metadata, base64url, CORS eligibility</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+function E(el){el.onload=function(){L(el.id,"load")};el.onerror=function(){L(el.id,"error")}}
+</script>
+</head><body>
+<script>document.write('<script id="a" src="/case/websec/sri-res-a.js" integrity="sha256-y+q3m5hitNC4Pig1oGWLnpNxNzkZ6lnM/C6a35mn018=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="b" src="/case/websec/sri-res-b.js" integrity="sha256-yjcEqgsG9ZVMee6Df6oVLYTWstQoOPBjehXtqDN9vc4=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="c" src="/case/websec/sri-res-c.js" integrity="sha384-R5rmlME2cRi2Q0033XrTgwTa2fCetKdOZPBwGQGraslIth6V5OzjE7KjBDQEN0zB sha256-LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="d" src="/case/websec/sri-res-d.js" integrity="sha256-a0SN9ZgpwF+prcL/qEKCB/r23KpxtJhZiu63N7fCqM0= sha512-pKvURIxJVi2CgRXROh/M6pJ/UrTVRZKX+LQ+QtqJI4vBNibkPcs43bCCSIkn7JBPtCBXRDmD6IWFF51QVRr+Yg==" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="e" src="/case/websec/sri-res-e.js" integrity="sha256-LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE= sha256-P9QBKNEMzXGTr48f6oY8qiRh6Sb6Ib9xvitutttvhFI=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="f" src="/case/websec/sri-res-f.js" integrity="md5-abc sha1-xyz" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="g" src="/case/websec/sri-res-g.js" integrity="sha512-dmsYiMZdWZiOWkM5am-RgxlwMQWgztdXF3ziGK6mn_LhSReyAVUUpoiaJfiFUm2GCRUbhweYGhTJm2oe9AtBWQ" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="h" src="/case/websec/sri-res-h.js" integrity="sha256-Fx36T/P4aiQ7YiKJ8/zLpDrntcja6OEC+AlWCESwVP4=?foo=bar" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="i" src="'+X+'/case/websec/sri-res-i.js" integrity="sha256-T/GUDhpbVSKzYKtMv4hD/ljIo6WA/nYqHaltjlOp+dc=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="j" src="'+X+'/case/websec/sri-res-j.js" crossorigin="anonymous" integrity="sha256-ctitNwaEjmZNDb3+lYJjPQAFPy8G2GThjemnpB/sVSY=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="k" src="/case/websec/sri-res-k.js" integrity="SHA256-yjcEqgsG9ZVMee6Df6oVLYTWstQoOPBjehXtqDN9vc4=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>document.write('<script id="l" src="/case/websec/sri-res-l.js" integrity="sha-256-yjcEqgsG9ZVMee6Df6oVLYTWstQoOPBjehXtqDN9vc4=" onload="L(this.id,\'load\')" onerror="L(this.id,\'error\')"><\/script>')</script>
+<script>addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+</body></html>

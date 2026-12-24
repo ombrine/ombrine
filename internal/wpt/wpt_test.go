@@ -98,6 +98,46 @@ func TestSubstitute(t *testing.T) {
 	if parts[7] != "{{nope}}" {
 		t.Errorf("unknown kept: %q", parts[7])
 	}
+	// a missing GET parameter is "" (CSP's logTest.sub.js reads
+	// "{{GET[timeout]}}" and falls back to a default when it is empty)
+	if got := string(sc.substitute([]byte(`[{{GET[missing]}}]`), "none")); got != "[]" {
+		t.Errorf("missing GET parameter: %q", got)
+	}
+}
+
+// .sub. substitutions are HTML-escaped only in markup files, as wptserve
+// does: a .sub.js script gets the values as they are (CSP tests put
+// quotes and '<' in GET values that scripts compare with), while
+// ?pipe=sub keeps its html default.
+func TestSubFileEscaping(t *testing.T) {
+	root := t.TempDir()
+	tpl := []byte(`{{GET[v]}}`)
+	for _, f := range []string{"a.sub.html", "a.sub.svg", "a.sub.js", "a.sub.css", "a.sub.txt", "plain.js"} {
+		if err := os.WriteFile(filepath.Join(root, f), tpl, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{Root: root, hosts: &hostConfig{ports: Ports{HTTP: []int{8000, 8001}, HTTPS: []int{8443, 8444}}}}
+	for _, c := range []struct{ file, want string }{
+		{"a.sub.html", "&#39;x&#39;&lt;y&gt;&amp;"},
+		{"a.sub.svg", "&#39;x&#39;&lt;y&gt;&amp;"},
+		{"a.sub.js", "'x'<y>&"},
+		{"a.sub.css", "'x'<y>&"},
+		{"a.sub.txt", "'x'<y>&"},
+		{"plain.js", "{{GET[v]}}"},
+	} {
+		req := httptestRequest("http://web-platform.test:8000/" + c.file + "?v=%27x%27%3Cy%3E%26")
+		resp := s.static("/"+c.file, req, &subContext{srv: s, req: req, scheme: "http"})
+		if resp == nil {
+			t.Fatalf("%s: not served", c.file)
+		}
+		if got := string(resp.body); got != c.want {
+			t.Errorf("%s: body %q, want %q", c.file, got, c.want)
+		}
+	}
+	if subFileEscape("x.sub.XHTML") != "html" || subFileEscape("x.sub.any.js") != "none" {
+		t.Error("subFileEscape")
+	}
 }
 
 func TestSplitPipes(t *testing.T) {

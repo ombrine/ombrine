@@ -23,7 +23,11 @@ const (
 type importMap struct {
 	imports map[string]string // specifier key -> absolute URL
 	scopes  map[string]map[string]string
-	entries int
+	// integrity maps module URLs to integrity metadata (the import
+	// map's "integrity" section): module graph fetches and
+	// modulepreloads without an integrity attribute use it (sri.go)
+	integrity map[string]string
+	entries   int
 }
 
 // AddImportMap registers the JSON text of an inline import map script;
@@ -42,8 +46,9 @@ func (w *Window) addImportMap(src string, base *url.URL) error {
 		return fmt.Errorf("import map too large")
 	}
 	var raw struct {
-		Imports map[string]any            `json:"imports"`
-		Scopes  map[string]map[string]any `json:"scopes"`
+		Imports   map[string]any            `json:"imports"`
+		Scopes    map[string]map[string]any `json:"scopes"`
+		Integrity map[string]any            `json:"integrity"`
 	}
 	if err := json.Unmarshal([]byte(src), &raw); err != nil {
 		return err
@@ -84,6 +89,7 @@ func (w *Window) addImportMap(src string, base *url.URL) error {
 		}
 	}
 	add(im.imports, raw.Imports)
+	w.addImportMapIntegrity(raw.Integrity, base)
 	for prefix, specs := range raw.Scopes {
 		pu, err := netload.Resolve(base, prefix)
 		if err != nil {

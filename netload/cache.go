@@ -2,6 +2,7 @@ package netload
 
 import (
 	"container/list"
+	"hash/crc32"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,7 +15,9 @@ import (
 const (
 	DefaultCacheBytes      = 64 << 20
 	DefaultCacheEntryBytes = 8 << 20
-	maxHeuristicFreshness  = 7 * 24 * time.Hour
+	// DefaultCacheStoredBytes is the default of Cache.MaxStoredBytes.
+	DefaultCacheStoredBytes = 8 << 20
+	maxHeuristicFreshness   = 7 * 24 * time.Hour
 )
 
 // Cache is an in-memory private HTTP cache (RFC 9111 subset): freshness
@@ -24,6 +27,20 @@ const (
 type Cache struct {
 	MaxBytes      int64
 	MaxEntryBytes int64
+	// MaxStoredBytes bounds, within MaxBytes, the entries kept whole in
+	// memory among those that the Store holds too (<= 0:
+	// DefaultCacheStoredBytes). The body of such an entry is a second
+	// copy of bytes a lookup can read from the Store again, so beyond
+	// this budget the least recently used bodies are let go: the entry
+	// stays (headers, times, Vary values, address space) and its body is
+	// loaded from the Store, and verified, when the entry is served. The
+	// entries without their body are bounded to the same amount in turn;
+	// beyond it the least recently used ones leave memory, as entries
+	// always did (a lookup finds them in the Store). A profile with a
+	// disk cache used to hold up to MaxBytes of bodies that were all on
+	// disk as well. Entries that exist in memory only (no Store, or not
+	// persistable) are not concerned: they may use all of MaxBytes.
+	MaxStoredBytes int64
 	// Store, if set, is a second-level (e.g. on-disk) cache: responses
 	// stored in the memory cache are written through to it (without
 	// Set-Cookie headers, and not at all when they vary on Cookie or
@@ -34,8 +51,15 @@ type Cache struct {
 	mu      sync.Mutex
 	entries map[string]*cacheEntry
 	lru     *list.List // front = most recently used
-	size    int64
-	now     func() time.Time
+	// The entries that the Store holds too (cacheEntry.inStore) are in
+	// one of two more lists, front = most recently used: hot while their
+	// body is in memory, cold once it was offloaded; hotSize and
+	// coldSize are the sums of their entrySize
+	hot, cold         *list.List
+	hotSize, coldSize int64
+	maxCold           int64 // budget of the cold entries (0: MaxStoredBytes; tests)
+	size              int64
+	now               func() time.Time
 }
 
 type cacheEntry struct {
@@ -49,6 +73,22 @@ type cacheEntry struct {
 	vary     map[string]string // request header values for Vary fields
 	space    AddressSpace      // of the server it came from (unknown if from Store)
 	elem     *list.Element
+	// inStore: the Store was given this entry, or it was loaded from it.
+	// Its body may then be offloaded (Cache.MaxStoredBytes): body is nil
+	// and blen and bsum (length and CRC-32) tell the bytes to expect
+	// from the Store. selem is the entry's place in Cache.hot, or in
+	// Cache.cold once offloaded.
+	inStore   bool
+	offloaded bool
+	blen      int
+	bsum      uint32
+	selem     *list.Element
+	// authed: stored from a request with credentials (Authorization,
+	// httpauth_fetch.go): served only to requests with the same
+	// credentials (authCred: a hash of them) and never persisted
+	// (sign-ins last for the session; Loader.ClearAuth drops them)
+	authed   bool
+	authCred [32]byte
 }
 
 // CachedResponse is a cache entry as exchanged with a CacheStore.
@@ -81,6 +121,18 @@ type CacheStore interface {
 	Clear()
 }
 
+// CacheStoreHolder is an optional interface of a CacheStore that can
+// tell, without I/O, whether it holds an entry for key now (queued to be
+// written counts). A store may skip a Save (a write queue that is full,
+// an entry over its limits): Cache asks before it lets go of the body
+// of an entry it gave to the Store (MaxStoredBytes), and keeps whole, as
+// an entry in memory only, one the Store does not hold. Without this
+// interface a Store is taken to hold what it was given; a body it turns
+// out not to have makes the entry a miss when it is next asked for.
+type CacheStoreHolder interface {
+	Holds(key string) bool
+}
+
 func (e *cacheEntry) toStored() *CachedResponse {
 	h := e.header.Clone()
 	// Cookies are the jar's business: a cached Set-Cookie would leak
@@ -100,6 +152,9 @@ func (e *cacheEntry) toStored() *CachedResponse {
 // response that varies on Cookie or Authorization would put those request
 // header values (session cookies, credentials) on disk.
 func (e *cacheEntry) persistable() bool {
+	if e.authed {
+		return false
+	}
 	for k := range e.vary {
 		switch k {
 		case "Cookie", "Authorization":
@@ -112,6 +167,7 @@ func (e *cacheEntry) persistable() bool {
 func entryFromStored(r *CachedResponse) *cacheEntry {
 	e := &cacheEntry{key: r.Key, url: r.URL, status: r.Status, header: r.Header.Clone(), body: r.Body,
 		reqTime: r.RequestTime, respTime: r.ResponseTime, vary: map[string]string{}}
+	e.markStored()
 	if e.header == nil {
 		e.header = http.Header{}
 	}
@@ -121,13 +177,38 @@ func entryFromStored(r *CachedResponse) *cacheEntry {
 	return e
 }
 
+// markStored records that the Store holds e (called before e is shared):
+// its body may be offloaded later, and is then recognized by its length
+// and checksum.
+func (e *cacheEntry) markStored() {
+	e.inStore = true
+	e.blen = len(e.body)
+	e.bsum = crc32.ChecksumIEEE(e.body)
+}
+
 // NewCache creates a cache bounded to maxBytes (<= 0: 64 MiB).
 func NewCache(maxBytes int64) *Cache {
 	if maxBytes <= 0 {
 		maxBytes = DefaultCacheBytes
 	}
 	return &Cache{MaxBytes: maxBytes, MaxEntryBytes: DefaultCacheEntryBytes,
-		entries: map[string]*cacheEntry{}, lru: list.New(), now: time.Now}
+		entries: map[string]*cacheEntry{}, lru: list.New(), hot: list.New(), cold: list.New(), now: time.Now}
+}
+
+// initLocked makes the zero Cache usable.
+func (c *Cache) initLocked() {
+	if c.entries == nil {
+		c.entries = map[string]*cacheEntry{}
+	}
+	if c.lru == nil {
+		c.lru = list.New()
+	}
+	if c.hot == nil {
+		c.hot = list.New()
+	}
+	if c.cold == nil {
+		c.cold = list.New()
+	}
 }
 
 func (c *Cache) clock() time.Time {
@@ -298,10 +379,7 @@ func (c *Cache) lookupIn(partition string, u *url.URL, reqHeader http.Header) *c
 		if r, ok := c.Store.Load(key); ok && r != nil && r.Key == key && r.URL == cacheKey(u) && r.Status >= 100 && r.Status <= 999 {
 			ne := entryFromStored(r)
 			c.mu.Lock()
-			if c.entries == nil {
-				c.entries = map[string]*cacheEntry{}
-				c.lru = list.New()
-			}
+			c.initLocked()
 			if e = c.entries[key]; e == nil {
 				e = ne
 				c.insertLocked(e)
@@ -310,14 +388,68 @@ func (c *Cache) lookupIn(partition string, u *url.URL, reqHeader http.Header) *c
 		}
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e = c.entries[key]; e == nil || !e.varyMatches(reqHeader) {
+	if e = c.entries[key]; e == nil || !e.varyMatches(reqHeader) || !e.authMatches(reqHeader) {
+		c.mu.Unlock()
 		return nil
 	}
-	c.lru.MoveToFront(e.elem)
+	c.touchLocked(e)
 	cp := *e
 	cp.header = e.header.Clone()
+	cp.elem, cp.selem = nil, nil
+	c.mu.Unlock()
+	if cp.offloaded && !c.fetchBody(e, &cp) {
+		return nil // the Store lost the body: a miss
+	}
 	return &cp
+}
+
+// fetchBody gives cp, a copy of the offloaded entry e, its body from the
+// Store (which may do I/O: called without the lock). The bytes must be
+// the ones that were offloaded: a Store that dropped the entry, or still
+// holds an older response for the key (a save it skipped), makes the
+// entry useless, and it is removed. On success the body goes back into
+// memory with e (the most recently used bodies are the hot ones).
+func (c *Cache) fetchBody(e, cp *cacheEntry) bool {
+	var body []byte
+	ok := false
+	if st := c.Store; st != nil {
+		if r, found := st.Load(cp.key); found && r != nil && r.Key == cp.key && len(r.Body) == cp.blen &&
+			crc32.ChecksumIEEE(r.Body) == cp.bsum {
+			body, ok = r.Body, true
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur := c.entries[cp.key]
+	if !ok {
+		if cur == e && e.offloaded {
+			c.removeLocked(e.key)
+		}
+		return false
+	}
+	cp.body, cp.offloaded = body, false
+	if cur == e && e.offloaded {
+		c.cold.Remove(e.selem)
+		c.coldSize -= entrySize(e)
+		e.body, e.offloaded = body, false
+		c.size += int64(len(body))
+		c.hotSize += entrySize(e)
+		e.selem = c.hot.PushFront(e)
+		c.evictLocked()
+	}
+	return true
+}
+
+// touchLocked marks e as the most recently used entry.
+func (c *Cache) touchLocked(e *cacheEntry) {
+	c.lru.MoveToFront(e.elem)
+	switch {
+	case e.selem == nil:
+	case e.offloaded:
+		c.cold.MoveToFront(e.selem)
+	default:
+		c.hot.MoveToFront(e.selem)
+	}
 }
 
 // storable decides whether a response may be stored.
@@ -332,8 +464,8 @@ func storable(method string, status int, reqHeader, respHeader http.Header, size
 	if _, ok := cc["no-store"]; ok {
 		return false
 	}
-	if status == 206 || status == 304 {
-		return false
+	if status == 206 || status == 304 || status == 401 || status == 407 {
+		return false // challenges are answered, never replayed (httpauth_fetch.go)
 	}
 	if _, ok := varyFields(respHeader); !ok {
 		return false
@@ -380,6 +512,7 @@ func (c *Cache) storeSpace(partition string, u *url.URL, reqHeader http.Header, 
 	}
 	e := &cacheEntry{key: partitionedKey(partition, u), url: cacheKey(u), status: status, header: respHeader, body: body,
 		reqTime: reqTime, respTime: respTime, vary: vary, space: space}
+	e.authed, e.authCred = authCredOf(reqHeader) // httpauth_cache.go
 	// The whole entry counts against the per-entry cap: headers and the
 	// stored Vary request header values too (a page controls those).
 	if entrySize(e)-int64(len(e.key)) > maxEntry {
@@ -387,18 +520,17 @@ func (c *Cache) storeSpace(partition string, u *url.URL, reqHeader http.Header, 
 	}
 	e.header = respHeader.Clone()
 	e.body = append([]byte(nil), body...)
-	c.mu.Lock()
-	if c.entries == nil {
-		c.entries = map[string]*cacheEntry{}
-		c.lru = list.New()
-	}
-	c.removeLocked(e.key)
-	c.insertLocked(e)
 	var stored *CachedResponse
 	persist := e.persistable()
 	if c.Store != nil && persist {
+		// made before e is shared: inserting it may offload its body
 		stored = e.toStored()
+		e.markStored()
 	}
+	c.mu.Lock()
+	c.initLocked()
+	c.removeLocked(e.key)
+	c.insertLocked(e)
 	c.mu.Unlock()
 	switch {
 	case stored != nil:
@@ -414,11 +546,43 @@ func (c *Cache) insertLocked(e *cacheEntry) {
 	e.elem = c.lru.PushFront(e)
 	c.entries[e.key] = e
 	c.size += entrySize(e)
+	if e.inStore {
+		e.selem = c.hot.PushFront(e)
+		c.hotSize += entrySize(e)
+	}
 	c.evictLocked()
 }
 
-// evictLocked removes LRU entries until the cache fits its memory budget.
+// evictLocked lets go of the least recently used bodies that the Store
+// holds too, beyond MaxStoredBytes, and of the least recently used
+// entries without a body beyond the same amount; then it removes LRU
+// entries until the cache fits its memory budget.
 func (c *Cache) evictLocked() {
+	maxStored := c.MaxStoredBytes
+	if maxStored <= 0 {
+		maxStored = DefaultCacheStoredBytes
+	}
+	for c.hotSize > maxStored && c.hot.Len() > 0 {
+		e := c.hot.Back().Value.(*cacheEntry)
+		if !c.storeHoldsLocked(e) {
+			// the Store dropped the save (CacheStoreHolder): the entry
+			// is in memory only, and stays whole
+			c.hot.Remove(e.selem)
+			c.hotSize -= entrySize(e)
+			e.selem, e.inStore = nil, false
+			continue
+		}
+		c.offloadLocked(e)
+	}
+	maxCold := c.maxCold
+	if maxCold <= 0 {
+		maxCold = maxStored
+	}
+	// the most recently used one stays whatever its size: it is the
+	// entry being stored or served
+	for c.coldSize > maxCold && c.cold.Len() > 1 {
+		c.removeLocked(c.cold.Back().Value.(*cacheEntry).key)
+	}
 	maxBytes := c.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = DefaultCacheBytes
@@ -429,8 +593,33 @@ func (c *Cache) evictLocked() {
 	}
 }
 
-// entrySize is the memory an entry is charged for: body, key, URL,
-// response headers and the stored Vary request header values.
+// storeHoldsLocked reports whether the Store can give e's body back, as
+// far as it tells.
+func (c *Cache) storeHoldsLocked(e *cacheEntry) bool {
+	if c.Store == nil {
+		return false
+	}
+	if h, ok := c.Store.(CacheStoreHolder); ok {
+		return h.Holds(e.key)
+	}
+	return true
+}
+
+// offloadLocked drops the in-memory body of a hot entry; the entry stays,
+// as the most recently used of the cold ones (the hot list gives them up
+// in the order of their last use).
+func (c *Cache) offloadLocked(e *cacheEntry) {
+	c.hot.Remove(e.selem)
+	c.hotSize -= entrySize(e)
+	c.size -= int64(len(e.body))
+	e.body, e.offloaded = nil, true
+	e.selem = c.cold.PushFront(e)
+	c.coldSize += entrySize(e)
+}
+
+// entrySize is the memory an entry is charged for: body (while it is in
+// memory), key, URL, response headers and the stored Vary request header
+// values.
 func entrySize(e *cacheEntry) int64 {
 	n := int64(len(e.body)) + int64(len(e.key)) + int64(len(e.url)) + 256
 	for k, vs := range e.header {
@@ -448,6 +637,16 @@ func entrySize(e *cacheEntry) int64 {
 func (c *Cache) removeLocked(key string) {
 	if e := c.entries[key]; e != nil {
 		c.lru.Remove(e.elem)
+		switch {
+		case e.selem == nil:
+		case e.offloaded:
+			c.cold.Remove(e.selem)
+			c.coldSize -= entrySize(e)
+		default:
+			c.hot.Remove(e.selem)
+			c.hotSize -= entrySize(e)
+		}
+		e.selem = nil
 		delete(c.entries, key)
 		c.size -= entrySize(e)
 	}
@@ -470,11 +669,40 @@ func (c *Cache) Invalidate(u *url.URL) {
 
 // freshen updates a stored entry after a 304 Not Modified.
 func (c *Cache) freshen(partition string, u *url.URL, h304 http.Header, reqTime, respTime time.Time) *cacheEntry {
+	return c.freshenWith(partition, u, h304, reqTime, respTime, nil)
+}
+
+// freshenWith is freshen for a caller that holds have, the entry as its
+// lookup returned it: if the body was offloaded since, have's bytes are
+// used (when they are the same ones) instead of reading the Store again.
+func (c *Cache) freshenWith(partition string, u *url.URL, h304 http.Header, reqTime, respTime time.Time, have *cacheEntry) *cacheEntry {
+	key := partitionedKey(partition, u)
 	c.mu.Lock()
-	e := c.entries[partitionedKey(partition, u)]
+	e := c.entries[key]
 	if e == nil {
 		c.mu.Unlock()
 		return nil
+	}
+	// the body is needed for the response and for the Store, which
+	// saves headers and body as one record
+	body := e.body
+	if e.offloaded {
+		if have != nil && have.inStore && !have.offloaded && len(have.body) == have.blen &&
+			have.blen == e.blen && have.bsum == e.bsum {
+			body = have.body // the bytes a lookup verified
+		} else {
+			probe := *e
+			c.mu.Unlock()
+			if !c.fetchBody(e, &probe) {
+				return nil
+			}
+			c.mu.Lock()
+			if c.entries[key] != e {
+				c.mu.Unlock()
+				return nil // replaced or removed meanwhile
+			}
+			body = probe.body
+		}
 	}
 	old := entrySize(e)
 	for k, v := range h304 {
@@ -486,10 +714,18 @@ func (c *Cache) freshen(partition string, u *url.URL, h304 http.Header, reqTime,
 	}
 	e.reqTime, e.respTime = reqTime, respTime
 	c.size += entrySize(e) - old
-	c.lru.MoveToFront(e.elem)
+	switch {
+	case e.offloaded:
+		c.coldSize += entrySize(e) - old
+	case e.inStore:
+		c.hotSize += entrySize(e) - old
+	}
+	c.touchLocked(e)
 	cp := *e
 	cp.header = e.header.Clone()
-	if entrySize(e)-int64(len(e.key)) > c.maxEntry() {
+	cp.elem, cp.selem = nil, nil
+	cp.body, cp.offloaded = body, false
+	if entrySize(&cp)-int64(len(e.key)) > c.maxEntry() {
 		// The 304s grew the stored headers past the entry cap: serve this
 		// response, but stop caching the resource.
 		c.removeLocked(e.key)
@@ -502,7 +738,7 @@ func (c *Cache) freshen(partition string, u *url.URL, h304 http.Header, reqTime,
 	c.evictLocked()
 	var stored *CachedResponse
 	if c.Store != nil && e.persistable() && c.entries[e.key] == e {
-		stored = e.toStored()
+		stored = cp.toStored()
 	}
 	c.mu.Unlock()
 	if stored != nil {
@@ -525,12 +761,45 @@ func (c *Cache) Size() int64 {
 	return c.size
 }
 
+// Trim lets go of memory until the cache holds at most target bytes
+// (<= 0: all of it), for a caller under memory pressure, and returns the
+// bytes it freed. The bodies that the Store holds too go first, least
+// recently used first: their entries stay and are served from the Store
+// as before. Then whole entries go, least recently used first: what
+// only memory held (no Store, or not persistable) is fetched again when
+// it is next asked for. The Store and the budgets are left as they are:
+// the cache fills again with the responses that follow.
+func (c *Cache) Trim(target int64) int64 {
+	if target < 0 {
+		target = 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.initLocked()
+	before := c.size
+	for c.size > target && c.hot.Len() > 0 {
+		e := c.hot.Back().Value.(*cacheEntry)
+		if !c.storeHoldsLocked(e) {
+			c.hot.Remove(e.selem)
+			c.hotSize -= entrySize(e)
+			e.selem, e.inStore = nil, false
+			continue
+		}
+		c.offloadLocked(e)
+	}
+	for c.size > target && c.lru.Len() > 0 {
+		c.removeLocked(c.lru.Back().Value.(*cacheEntry).key)
+	}
+	return before - c.size
+}
+
 // Clear empties the cache (and its Store).
 func (c *Cache) Clear() {
 	c.mu.Lock()
 	c.entries = map[string]*cacheEntry{}
 	c.lru = list.New()
-	c.size = 0
+	c.hot, c.cold = list.New(), list.New()
+	c.size, c.hotSize, c.coldSize = 0, 0, 0
 	c.mu.Unlock()
 	if c.Store != nil {
 		c.Store.Clear()

@@ -70,15 +70,19 @@ func TestBrowserHeadlessWindow(t *testing.T) {
 		win.Inject(platform.KeyEvent{Key: k, Text: text, Mods: m, Down: true})
 		win.Inject(platform.KeyEvent{Key: k, Mods: m})
 	}
-	key("l", "l", platform.ModCtrl)
+	key("l", "l", accelMod())
 	for _, r := range srv.URL + "/two" {
 		key(string(r), string(r), 0)
 	}
 	key("Enter", "", 0)
 	waitTitle("Second")
-	key("ArrowLeft", "", platform.ModAlt)
+	if accelMod() == platform.ModMeta {
+		key("[", "[", platform.ModMeta) // Back: ⌘[ on macOS
+	} else {
+		key("ArrowLeft", "", platform.ModAlt)
+	}
 	waitTitle("First page")
-	key("t", "t", platform.ModCtrl)
+	key("t", "t", accelMod())
 	waitTitle("New Tab")
 	// Ctrl+Shift+D: forced dark reading mode (the new tab page gets a
 	// dark canvas), and back; sampled in the page margin, left of the new
@@ -94,13 +98,13 @@ func TestBrowserHeadlessWindow(t *testing.T) {
 		}
 	}
 	waitPixel(func(c color.RGBA) bool { return c == color.RGBA{255, 255, 255, 255} }, "blank tab")
-	key("D", "", platform.ModCtrl|platform.ModShift)
+	key("D", "", accelMod()|platform.ModShift)
 	waitPixel(func(c color.RGBA) bool { return c.R < 60 && c.G < 60 && c.B < 60 }, "forced dark")
-	key("D", "", platform.ModCtrl|platform.ModShift)
+	key("D", "", accelMod()|platform.ModShift)
 	waitPixel(func(c color.RGBA) bool { return c == color.RGBA{255, 255, 255, 255} }, "dark mode off")
-	key("w", "w", platform.ModCtrl)
+	key("w", "w", accelMod())
 	waitTitle("First page")
-	key("q", "q", platform.ModCtrl)
+	key("q", "q", accelMod())
 	select {
 	case err := <-done:
 		if err != nil {

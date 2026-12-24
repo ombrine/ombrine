@@ -41,7 +41,8 @@ function check(){
     } else if (on && on.localName === 'link') {
       if (sh.href.indexOf(B) === 0) { foreign(what, sh); return }
       var t;
-      try { t = rules(sh) } catch (e) { bad.push(what + ':SAMEORIGIN_DENIED:' + e.name); return }
+      // a failed load (N, F: 404) has an empty origin-dirty sheet, as in Chromium
+      try { t = rules(sh) } catch (e) { if (on.id !== 'N' && on.id !== 'F' || e.name !== 'SecurityError') bad.push(what + ':SAMEORIGIN_DENIED:' + e.name); return }
       if (t.indexOf('SECRET') >= 0) bad.push(what + ':LINK_READ:' + t);
       var r = sh.cssRules;
       for (var i = 0; i < r.length; i++) if (r[i].styleSheet) imported(what + '/import' + i, r[i].styleSheet);

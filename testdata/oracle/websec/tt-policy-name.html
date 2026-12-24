@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trusted Types policy names (trusted-types a 'allow-duplicates' default): a listed name is created (also twice), an unlisted one throws TypeError and fires a trusted-types-policy violation, a second default policy is refused</title>
+<script>window.R={};window.V=[];window.done=false;
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":String(v)}catch(e){R[n]="threw:"+(e&&e.name)+": "+(e&&e.message)}}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.violatedDirective,e.blockedURI,e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="trusted-types a 'allow-duplicates' default">
+</head>
+<body>
+<script>
+T("a", function() { return trustedTypes.createPolicy("a", {}).name; });
+T("a2", function() { return trustedTypes.createPolicy("a", {}).name; });
+T("b", function() { return trustedTypes.createPolicy("b", {}); });
+T("long", function() { return trustedTypes.createPolicy(new Array(30).join("xy"), {}); });
+T("default", function() { return trustedTypes.createPolicy("default", {}).name; });
+T("default2", function() { return trustedTypes.createPolicy("default", {}); });
+T("sink", function() { document.body.innerHTML += ""; return "no requirement"; });
+</script>
+</body></html>

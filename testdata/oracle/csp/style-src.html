@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP style-src nonce: unnonced &lt;style&gt;, &lt;link&gt; and style attributes are blocked; nonce'd ones and CSSOM (el.style, insertRule, constructable sheets) apply</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},200)});</script>
+<meta http-equiv="Content-Security-Policy" content="style-src 'nonce-s'">
+</head>
+<body>
+<style>#a{color:rgb(255,0,0)}</style>
+<style nonce="s">#b{color:rgb(0,128,0)}</style>
+<link rel="stylesheet" href="res-style-c.css" onload="L('ev','c:load')" onerror="L('ev','c:error')">
+<link rel="stylesheet" href="res-style-d.css" nonce="s" onload="L('ev','d:load')" onerror="L('ev','d:error')">
+<div id="a">a</div><div id="b">b</div><div id="c">c</div><div id="d">d</div>
+<div id="e" style="color:rgb(0,0,255)">e</div><div id="f">f</div><div id="g">g</div><div id="h">h</div>
+<div id="i">i</div><div id="j">j</div><div id="k">k</div><div id="l">l</div>
+<script>
+document.getElementById("f").style.color="rgb(1,2,3)";
+document.getElementById("g").setAttribute("style","color:rgb(4,5,6)");
+document.getElementById("h").style.cssText="color:rgb(7,8,9)";
+var sh=document.styleSheets;for(var n=0;n<sh.length;n++){if(sh[n].ownerNode&&sh[n].ownerNode.nonce==="s"&&sh[n].ownerNode.localName==="style"){sh[n].insertRule("#i{color:rgb(10,11,12)}",0)}}
+try{var cs=new CSSStyleSheet();cs.replaceSync("#j{color:rgb(13,14,15)}");document.adoptedStyleSheets=[cs]}catch(e){R.cs="threw:"+e.name}
+var k=document.createElement("style");k.textContent="#k{color:rgb(16,17,18)}";document.head.appendChild(k);
+var l=document.createElement("style");l.nonce="s";l.textContent="#l{color:rgb(19,20,21)}";document.head.appendChild(l);
+</script>
+</body></html>

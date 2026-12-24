@@ -60,7 +60,8 @@ func TestAgentSnapshotFormat(t *testing.T) {
 	wantLine(t, txt, `^  - heading "Example Domain" \[level=1\] \[ref=e\d+\]$`)
 	wantLine(t, txt, `^  - paragraph \[ref=e\d+\]:$`)
 	wantLine(t, txt, `^    - text: This domain is for use in examples\.$`)
-	wantLine(t, txt, `^    - link "More information\.\.\." \[ref=e\d+\] \[url=http://127\.0\.0\.1:\d+/more\]$`)
+	wantLine(t, txt, `^    - link "More information\.\.\." \[ref=e\d+\]$`) // URLs only on request
+	wantLine(t, agentSnap(t, tp, AgentSnapshotOptions{URLs: true}).Text, `^    - link "More information\.\.\." \[ref=e\d+\] \[url=http://127\.0\.0\.1:\d+/more\]$`)
 	wantLine(t, txt, `^  - textbox "Search" \[ref=e\d+\]: hello$`)
 	wantLine(t, txt, `^  - checkbox "Remember me" \[checked\] \[ref=e\d+\]$`)
 	wantLine(t, txt, `^  - button "Sign in" \[disabled\] \[ref=e\d+\]$`)
@@ -82,10 +83,13 @@ func TestAgentSnapshotFormat(t *testing.T) {
 
 	// truncation
 	tr := agentSnap(t, tp, AgentSnapshotOptions{MaxNodes: 3})
-	if !tr.Truncated || tr.Nodes != 3 {
+	if !tr.Truncated || tr.Nodes < 3 || tr.Omitted == 0 {
 		t.Fatalf("truncated %+v", tr)
 	}
-	wantLine(t, tr.Text, `- \.\.\. \(\d+ more nodes; use ref= to expand a subtree or viewport_only\)\n$`)
+	wantLine(t, tr.Text, `- \.\.\. \(\d+ more nodes; raise max_nodes`)
+	if tr.Nodes != 3 {
+		t.Errorf("max_nodes 3 gave %d nodes", tr.Nodes)
+	}
 
 	// subtree by root
 	sel := agentByID(tp, "s")
@@ -160,7 +164,7 @@ func TestAgentRefs(t *testing.T) {
 		t.Fatalf("resolve %s: %v %v (AgentRef %s)", ref, got, err, direct)
 	}
 	tp.do(func(d *Doc) { _, err = d.AgentResolve("e999999") })
-	if err == nil || !strings.Contains(err.Error(), "unknown ref e999999: take a new snapshot") {
+	if err == nil || !strings.Contains(err.Error(), "unknown ref e999999: no snapshot or query") {
 		t.Errorf("unknown ref error: %v", err)
 	}
 	tp.do(func(d *Doc) { _, err = d.AgentResolve("x1") })
@@ -177,7 +181,7 @@ func TestAgentRefs(t *testing.T) {
 	bref := strings.TrimSuffix(strings.TrimPrefix(regexp.MustCompile(`\[ref=e\d+\]`).FindString(wantLine(t, first, `button "Go".*`)), "[ref="), "]")
 	tp.load(s.URL + "/b")
 	tp.do(func(d *Doc) { _, err = d.AgentResolve(bref) })
-	if err == nil || !strings.Contains(err.Error(), "unknown ref") {
+	if err == nil || !strings.Contains(err.Error(), "is stale: it belongs to an earlier page") {
 		t.Errorf("ref after navigation: %v", err)
 	}
 	other := agentSnap(t, tp, AgentSnapshotOptions{}).Text
@@ -461,7 +465,7 @@ func TestAgentStorage(t *testing.T) {
 	evalJS(tp, "(localStorage.setItem('j', 'x'), sessionStorage.setItem('s', 'y'), 1)")
 	var items [][2]string
 	tp.do(func(d *Doc) { items, err = d.AgentStorage(false) })
-	if err != nil || len(items) != 2 || items[0] != [2]string{"j", "x"} || items[1] != [2]string{"k", "1"} {
+	if err != nil || len(items) != 2 || items[0] != [2]string{"k", "1"} || items[1] != [2]string{"j", "x"} { // insertion order
 		t.Errorf("local items %v %v", items, err)
 	}
 	tp.do(func(d *Doc) { items, err = d.AgentStorage(true) })
@@ -607,10 +611,13 @@ func TestAgentSnapshotHuge(t *testing.T) {
 	tp := loadPage(t, b.String())
 	start := time.Now()
 	s := agentSnap(t, tp, AgentSnapshotOptions{})
-	if !s.Truncated || s.Nodes != 4000 || len(s.Text) > 1<<20 {
+	if !s.Truncated || s.Nodes > 4000 || len(s.Text) > AgentSnapDefaultChars {
 		t.Errorf("huge snapshot: %d nodes, truncated %v, %d bytes", s.Nodes, s.Truncated, len(s.Text))
 	}
 	wantLine(t, s.Text, `- \.\.\. \(\d{4,} more nodes`)
+	if s := agentSnap(t, tp, AgentSnapshotOptions{MaxChars: 1 << 20}); !s.Truncated || s.Nodes != 4000 {
+		t.Errorf("huge snapshot with a large budget: %d nodes, truncated %v", s.Nodes, s.Truncated)
+	}
 	var txt string
 	tp.do(func(d *Doc) { txt = d.AgentText(nil, 1000) })
 	if len(txt) > 1000 {

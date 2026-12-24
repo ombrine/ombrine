@@ -102,6 +102,40 @@ func TestPerfLegacyTiming(t *testing.T) {
 	)
 }
 
+// TestPerfMarkCSITicks pins what YouTube's CSI code (TGh) gets from
+// performance.mark(name, {startTime: tick - performance.timeOrigin}):
+// ticks it records with a null time give -timeOrigin, which throws a
+// TypeError as in Chromium (it catches it and marks without a
+// startTime); ticks taken from the integer legacy timing round down, so
+// one in the navigation start's millisecond is a fraction of a
+// millisecond before the fractional timeOrigin, also as in Chromium.
+func TestPerfMarkCSITicks(t *testing.T) {
+	e := newEnv(t, ``)
+	origin := e.Clock.Add(-500*time.Millisecond + 400*time.Microsecond)
+	ms := func(d int) time.Time { return origin.Add(time.Duration(d) * time.Millisecond) }
+	h := navTimingHost{Host: e.Host, nt: webapi.NavigationTiming{Type: "navigate", Start: origin,
+		Fetch: webapi.ResourceTiming{StartTime: origin, FetchStart: origin, DomainLookupStart: origin, DomainLookupEnd: ms(2),
+			ConnectStart: ms(2), ConnectEnd: ms(20), RequestStart: ms(21), ResponseStart: ms(90), ResponseEnd: ms(95), ResponseStatus: 200}}}
+	w := webapi.NewWindow(h, webapi.Options{})
+	defer w.Close()
+	v, err := w.Eval(`(() => {
+		const out = [], d6 = performance;
+		const TGh = (N, w) => { const e = {startTime: w - d6.timeOrigin}; try { d6.mark(N, e); out.push(N + ":ok") } catch (h) { out.push(N + ":" + h.name); d6.mark(N) } };
+		TGh("mark_js_r", null);
+		TGh("mark_ndnss", d6.timing.domainLookupStart);
+		TGh("mark_srt", d6.timing.responseStart);
+		out.push(d6.getEntriesByName("mark_js_r").length, d6.getEntriesByName("mark_srt")[0].startTime > 89);
+		return out.join();
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := w.Runtime().ToString(v)
+	if want := "mark_js_r:TypeError,mark_ndnss:TypeError,mark_srt:ok,1,true"; got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
 // User Timing L3 (WPT user-timing: mark-errors, measure-l3, measure-exceptions).
 func TestPerfUserTiming(t *testing.T) {
 	e := newEnv(t, ``)
@@ -307,5 +341,26 @@ func TestPerfNetTimer(t *testing.T) {
 	}
 	var nilT *webapi.NetTimer
 	nilT.Finish(nil)
+	nilT.Restart()
 	_ = nilT.Timing()
+}
+
+// Restart moves startTime/fetchStart to the time the fetch begins, until
+// the fetch finished.
+func TestPerfNetTimerRestart(t *testing.T) {
+	nt := webapi.NewNetTimer()
+	t0 := nt.Timing().StartTime
+	time.Sleep(2 * time.Millisecond)
+	nt.Restart()
+	r := nt.Timing()
+	if r.StartTime.Sub(t0) < 2*time.Millisecond || !r.FetchStart.Equal(r.StartTime) {
+		t.Fatalf("Restart did not move the start: %v -> %+v", t0, r)
+	}
+	nt.Finish(nil)
+	t1 := nt.Timing().StartTime
+	time.Sleep(time.Millisecond)
+	nt.Restart()
+	if got := nt.Timing().StartTime; !got.Equal(t1) {
+		t.Fatalf("Restart after Finish moved the start: %v -> %v", t1, got)
+	}
 }

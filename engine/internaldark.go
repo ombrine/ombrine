@@ -5,17 +5,25 @@ package engine
 // interstitial pages) follow the browser theme: they declare
 // color-scheme: light dark, so the UA gives them dark defaults (canvas,
 // form controls, scrollbars) when prefers-color-scheme is dark, and these
-// rules recolour their own styling. The selectors are prefixed with :root
+// rules recolor their own styling. The selectors are prefixed with :root
 // so they win over each page's light rules wherever those appear.
-// Colours: Material dark surfaces as in Chromium's dark WebUI (text
+// Colors: Material dark surfaces as in Chromium's dark WebUI (text
 // contrast >= 7:1, links and status colours >= 4.5:1 on the surfaces).
+//
+// It also gives every control of these pages a visible keyboard focus
+// ring in both themes (the UA's outline:auto is near-black, invisible on
+// the dark surfaces).
 const internalDarkCSS = `
 :root{color-scheme:light dark}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #1a73e8;outline-offset:2px}
 @media (prefers-color-scheme: dark){
 :root body{background:#202124;color:#e8eaed}
 :root header{background:#292a2d;border-color:#3c4043}
-:root a,:root header nav a,:root .row a.t,:root .r a.t,:root .dl .nm,:root .site,:root .side a,:root .dl .acts a,:root a.back{color:#8ab4f8}
+:root a,:root header nav a,:root .row a.t,:root .r a.t,:root .dl .nm,:root .site,:root .dl .acts a,:root a.back{color:#8ab4f8}
+:root header nav a[aria-current=page]{color:#e8eaed}
+:root .side a{color:#e8eaed}
 :root .side a:hover{background:#394457}
+:root a:focus-visible,:root button:focus-visible,:root input:focus-visible,:root select:focus-visible,:root textarea:focus-visible,:root summary:focus-visible{outline-color:#8ab4f8}
 :root .row,:root .opt,:root table.sites td,:root table.pw td,:root .dl{border-color:#3c4043}
 :root table.sites th,:root table.pw th{color:#9aa0a6;border-color:#5f6368}
 :root .row .time,:root .note,:root .small,:root .opt .desc,:root h2.group,:root .placeholder,:root footer,:root .tools,:root .dl .st,:root code,:root .day{color:#9aa0a6}

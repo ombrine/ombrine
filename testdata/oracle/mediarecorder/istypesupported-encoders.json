@@ -1,0 +1,9 @@
+{
+  "title": "MediaRecorder.isTypeSupported for VP9, AV1 and H.264 video and MP4 (Chromium records them with libvpx, libaom, OpenH264 and its MP4 muxer)",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "we encode only VP8 (pure Go) and VP9/AV1/H.264 when a hardware or OS encoder is present (MP4 needs H.264, and our MP4 muxer writes only H.264 + Opus): those types answer false otherwise"
+}

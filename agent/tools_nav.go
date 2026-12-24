@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +20,8 @@ func (c *Controller) registerTools() {
 	c.registerInputTools()
 	c.registerDevTools()
 	c.registerBrowserTools()
+	c.registerReaderTools() // tools_reader.go
+	c.registerSaveTools()   // tools_save.go
 }
 
 // tabProp is the optional "tab" argument every page tool accepts.
@@ -36,8 +40,8 @@ func schema(props string, required ...string) string {
 
 func (c *Controller) registerNavTools() {
 	c.add(&toolDef{
-		name: "browser_navigate", title: "Navigate to a URL", scope: ScopeInteract, page: true,
-		desc:   "Load a URL in the current tab and wait for it to finish loading (up to `timeout` seconds, default 20). Returns the final URL and title. Only http(s) and about:blank are allowed.",
+		name: "browser_navigate", title: "Navigate to a URL", scope: ScopeInteract, page: true, dialogOK: true,
+		desc:   "Load a URL in the current tab and wait for it to finish loading (up to `timeout` seconds, default 20). Returns the final URL, HTTP status and title. A network, TLS or DNS failure is an error result; if the page is still loading at the timeout, the result says `loading: true` with the URL being loaded. http(s) and about:blank are allowed (data: in the isolated stdio browser, file: with -mcp-allow-file). An open JavaScript dialog is dismissed.",
 		schema: schema(`"url": {"type": "string", "description": "Absolute http(s) URL"}, "timeout": {"type": "number", "description": "Seconds to wait for load (max 60)"}`, "url"),
 		handler: func(ctx context.Context, t *call) (string, []mcp.Content, error) {
 			var a struct {
@@ -54,9 +58,9 @@ func (c *Controller) registerNavTools() {
 			if dlg := t.tab.Rec.Dialog(); dlg != nil { // leaving the page dismisses it
 				t.tab.Rec.AnswerDialog(false, "")
 			}
-			since := t.tab.Rec.LastSeq()
+			since, start := t.tab.Rec.LastSeq(), time.Now()
 			t.tab.Page.Navigate(u)
-			return c.afterNav(ctx, t, seconds(a.Timeout, 20, 60), since)
+			return c.afterNav(ctx, t, seconds(a.Timeout, 20, 60), since, start)
 		},
 	})
 	c.add(&toolDef{
@@ -74,7 +78,7 @@ func (c *Controller) registerNavTools() {
 			if t.tab.Rec.Dialog() != nil {
 				t.tab.Rec.AnswerDialog(false, "")
 			}
-			since := t.tab.Rec.LastSeq()
+			since, start := t.tab.Rec.LastSeq(), time.Now()
 			switch a.Action {
 			case "back":
 				t.tab.Page.Back()
@@ -85,7 +89,7 @@ func (c *Controller) registerNavTools() {
 			default:
 				return "", nil, userErr("action must be back, forward or reload")
 			}
-			return c.afterNav(ctx, t, seconds(a.Timeout, 20, 60), since)
+			return c.afterNav(ctx, t, seconds(a.Timeout, 20, 60), since, start)
 		},
 	})
 	c.add(&toolDef{
@@ -100,7 +104,8 @@ func (c *Controller) registerNavTools() {
 			}
 			return ScopeInteract
 		},
-		handler: c.tabsTool,
+		alsoScope: ScopeInteract,
+		handler:   c.tabsTool,
 	})
 	c.add(&toolDef{
 		name: "browser_wait_for", title: "Wait for text, an element or network idle", scope: ScopeInspect, page: true, dialogOK: true,
@@ -120,8 +125,12 @@ func seconds(v, def, max float64) time.Duration {
 	return time.Duration(v * float64(time.Second))
 }
 
-// afterNav waits for the load and reports where the tab ended up.
-func (c *Controller) afterNav(ctx context.Context, t *call, wait time.Duration, since int64) (string, []mcp.Content, error) {
+// afterNav waits for the load and reports where the tab ended up: the
+// final URL, HTTP status and title; an error result for network, TLS and
+// DNS failures (the document request's error, cleaned up); and, at the
+// timeout, loading: true with the URL still being fetched (never the
+// previous page's URL and title as if they were the new page's).
+func (c *Controller) afterNav(ctx context.Context, t *call, wait time.Duration, since int64, start time.Time) (string, []mcp.Content, error) {
 	// give the navigation a moment to start before checking idleness
 	select {
 	case <-time.After(50 * time.Millisecond):
@@ -135,16 +144,103 @@ func (c *Controller) afterNav(ctx context.Context, t *call, wait time.Duration, 
 		}
 		return "", nil, err
 	}
+	if info.PendingURL != "" {
+		// the response has not arrived: the document is still the old one
+		out := fmt.Sprintf("Still loading after %s (loading: true): no response yet from\n", wait.Round(100*time.Millisecond)) +
+			wrapUntrusted(originOf(info.PendingURL), "URL: "+showURL(info.PendingURL)) +
+			"\nUse browser_wait_for (e.g. network_idle) and then browser_snapshot, or navigate elsewhere."
+		return out, nil, nil
+	}
+	doc := mainDocEntry(t.tab.Rec, start)
+	if doc != nil && doc.Err != "" && (info.ErrorPage || info.Status == 0) {
+		return "", nil, userErr("Navigation failed: %s\n%s", cleanNetError(doc.Err, doc.Blocked), wrapUntrusted(originOf(doc.URL), "URL: "+showURL(doc.URL)))
+	}
+	if info.ErrorPage {
+		return "", nil, userErr("Navigation failed: the browser shows an error page\n%s", wrapUntrusted(originOf(info.URL), "URL: "+showURL(info.URL)+"\nTitle: "+showTitle(info.Title)))
+	}
 	status := "Loaded."
 	if info.Loading {
-		status = fmt.Sprintf("Still loading after %s (use browser_wait_for).", wait)
+		status = fmt.Sprintf("Still loading after %s (loading: true; use browser_wait_for).", wait.Round(100*time.Millisecond))
 	}
-	if blocked := c.blockedURL(info.URL); blocked != "" {
-		return status + " The tab shows a page agents cannot read: " + blocked, nil, nil
+	if blocked := c.blockedURL(info.URL); blocked != "" || info.Internal {
+		if blocked == "" {
+			blocked = internalRefusal
+		}
+		return "", nil, userErr("The tab now shows a page agents cannot read: %s", blocked)
 	}
-	out := status + "\n" + wrapUntrusted(originOf(info.URL), "URL: "+info.URL+"\nTitle: "+info.Title)
+	head := "URL: " + showURL(info.URL)
+	if info.Status > 0 {
+		head += "\nStatus: " + strconv.Itoa(info.Status)
+		if txt := http.StatusText(info.Status); txt != "" {
+			head += " " + txt
+		}
+	}
+	if info.Status >= 400 {
+		status = fmt.Sprintf("Loaded an HTTP %d error page.", info.Status)
+	}
+	out := status + "\n" + wrapUntrusted(originOf(info.URL), head+"\nTitle: "+showTitle(info.Title))
+	if !info.Scripting {
+		out += "\nJavaScript is off for this page (a browser setting the agent cannot change): script-driven content is missing."
+	}
 	out += consoleSummary(t.tab.Rec, since)
 	return out + "\nUse browser_snapshot to read the page.", nil, nil
+}
+
+// mainDocEntry returns the newest top-level document request started at
+// or after start (nil: none recorded).
+func mainDocEntry(r *Recorder, start time.Time) *NetEntry {
+	if start.IsZero() {
+		return nil
+	}
+	start = start.Add(-5 * time.Millisecond)
+	var found *NetEntry
+	for _, e := range r.Network() {
+		if e.Dest == "document" && !e.Start.Before(start) {
+			found = e
+		}
+	}
+	return found
+}
+
+// cleanNetError turns a fetch error ("netload: Get \"https://...\":
+// x509: certificate has expired or is not yet valid: ...") into a short
+// explanation for the agent.
+func cleanNetError(msg string, blocked bool) string {
+	l := strings.ToLower(msg)
+	switch {
+	case blocked:
+		return "blocked by the browser's content blocker"
+	case strings.Contains(l, "certificate has expired") || strings.Contains(l, "not yet valid"):
+		return "TLS certificate error: the server's certificate has expired or is not yet valid"
+	case strings.Contains(l, "unknown authority"):
+		return "TLS certificate error: the certificate is signed by an unknown authority (self-signed or untrusted)"
+	case strings.Contains(l, "certificate is valid for") || strings.Contains(l, "doesn't contain any ip san") || strings.Contains(l, "not valid for"):
+		return "TLS certificate error: the certificate does not match the host name"
+	case strings.Contains(l, "x509:") || strings.Contains(l, "certificate"):
+		return "TLS certificate error"
+	case strings.Contains(l, "tls:") || strings.Contains(l, "handshake"):
+		return "TLS handshake failed (secure connection could not be established)"
+	case strings.Contains(l, "no such host") || strings.Contains(l, "server misbehaving") || strings.Contains(l, "nxdomain"):
+		return "DNS error: server not found (no such host)"
+	case strings.Contains(l, "connection refused"):
+		return "connection refused (nothing listens on that port)"
+	case strings.Contains(l, "connection reset"):
+		return "connection reset by the server"
+	case strings.Contains(l, "deadline exceeded") || strings.Contains(l, "timeout") || strings.Contains(l, "timed out"):
+		return "the connection timed out"
+	case strings.Contains(l, "network is unreachable") || strings.Contains(l, "no route to host"):
+		return "network unreachable"
+	case strings.Contains(l, "err_internet_disconnected"):
+		return "offline (offline emulation is on)"
+	case strings.Contains(l, "too many redirects") || strings.Contains(l, "stopped after"):
+		return "too many redirects"
+	}
+	// strip the Go plumbing: "netload: ", `Get "URL": `
+	s := strings.TrimPrefix(msg, "netload: ")
+	if i := strings.Index(s, "\": "); i >= 0 && i < 4200 {
+		s = s[i+3:]
+	}
+	return oneLine(s, 200)
 }
 
 // consoleSummary reports new console errors logged after seq since.
@@ -185,6 +281,7 @@ func (c *Controller) tabsTool(ctx context.Context, t *call) (string, []mcp.Conte
 				return "", nil, err
 			}
 		}
+		start := time.Now()
 		tab, err := c.cfg.Host.NewTab(ctx, u)
 		if err != nil {
 			return "", nil, err
@@ -196,7 +293,7 @@ func (c *Controller) tabsTool(ctx context.Context, t *call) (string, []mcp.Conte
 		tab.Rec.SetDriven(true)
 		t.tab = tab
 		if u != "about:blank" {
-			s, _, err := c.afterNav(ctx, t, 20*time.Second, 0)
+			s, _, err := c.afterNav(ctx, t, 20*time.Second, 0, start)
 			if err != nil {
 				return "", nil, err
 			}
@@ -228,11 +325,16 @@ func (c *Controller) tabsTool(ctx context.Context, t *call) (string, []mcp.Conte
 			}
 			t.setTab(id)
 		} else {
-			if c.cfg.Mode == Attached && !found.AgentOwned && !t.st.ownsTab(id) {
+			if c.cfg.Mode == Attached && !t.st.ownsTab(id) {
 				return "", nil, userErr("agents may only close tabs they opened")
 			}
 			if err := c.cfg.Host.CloseTab(id); err != nil {
 				return "", nil, err
+			}
+			if c.blockedURL(found.URL) != "" {
+				t.extra = append(t.extra, "Closed tab "+id+" (an internal page).")
+			} else {
+				t.extra = append(t.extra, "Closed tab "+id+": "+wrapUntrusted(originOf(found.URL), oneLine(found.Title, 100)+" "+oneLine(found.URL, 300)))
 			}
 			t.st.mu.Lock()
 			if t.st.tab == id {
@@ -330,6 +432,7 @@ func (c *Controller) waitCheck(ctx context.Context, t *call, text, gone, sel, st
 		var selErr error
 		err := do(ctx, t.tab.Page, func(d *engine.Doc) {
 			if text != "" || gone != "" {
+				d.AgentPDFText() // a PDF viewer's text layers (built in the background)
 				body = d.AgentText(nil, 4<<20)
 			}
 			if sel != "" {

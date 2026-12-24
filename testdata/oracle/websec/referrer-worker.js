@@ -1,0 +1,1 @@
+fetch(self.location.origin.replace("127.0.0.1", "localhost") + "/oracle/echo-referer?fmt=text").then(function (r) { return r.text(); }).then(function (t) { postMessage(t); }, function () { postMessage("rejected"); });

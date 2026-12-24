@@ -2,10 +2,12 @@ package ui
 
 import (
 	"strings"
+	"time"
 	"unicode"
 
 	"browser/engine"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -39,18 +41,29 @@ type dialogState struct {
 	checkText string // "" = dialogCheckText
 	okText    string // "" = "OK"
 	onAnswer  func(engine.DialogResult)
+
+	// auth: an HTTP authentication prompt (authdialog.go). Prompts do not
+	// block the page's event loop: they wait in next, the queue behind
+	// the shown dialog, and give the slot to a JavaScript dialog.
+	auth *authDlg
+	next *dialogState
+	// pk: a passkey prompt (passkey.go), drawn and handled there.
+	pk *pkDlg
 }
 
+// maxQueuedDialogs bounds the prompts waiting behind a tab's dialog
+// (engine/httpauth.go already limits each page to a few).
+const maxQueuedDialogs = 8
+
 const (
-	dialogW         = 460.0
-	dialogMaxLines  = 12
-	dialogMaxRunes  = 2000
-	dialogInputMax  = 4096
-	dialogLineH     = 18.0
-	dialogPad       = 20.0
-	dialogBtnW      = 80.0
-	dialogBtnH      = 30.0
-	dialogCheckText = "Prevent this page from creating additional dialogs"
+	dialogW        = 460.0
+	dialogMaxLines = 12
+	dialogMaxRunes = 2000
+	dialogInputMax = 4096
+	dialogLineH    = 18.0
+	dialogPad      = 20.0
+	dialogBtnW     = 80.0
+	dialogBtnH     = 30.0
 )
 
 // dialogHandler returns the Config.OnJSDialog callback of tab t. It runs
@@ -59,9 +72,12 @@ const (
 func (b *Browser) dialogHandler(t *tab) func(engine.DialogRequest) engine.DialogResult {
 	return func(req engine.DialogRequest) engine.DialogResult {
 		d := &dialogState{req: req, reply: make(chan engine.DialogResult, 1)}
-		d.title = "This page says"
+		d.title = i18n.T("dialog.page_says", "This page says")
 		if o := noticeHost(req.Origin); o != "" {
-			d.title = o + " says"
+			d.title = i18n.T("dialog.site_says", "{site} says", "site", o)
+		}
+		if req.Kind == "beforeunload" {
+			unloadDialog(d) // beforeunload.go: "Leave site?"
 		}
 		if req.Kind == "prompt" {
 			d.input = []rune(cleanDialogText(req.Default, true))
@@ -87,13 +103,48 @@ func (b *Browser) dialogHandler(t *tab) func(engine.DialogRequest) engine.Dialog
 
 func (b *Browser) showDialog(t *tab, d *dialogState) {
 	if !b.hasTab(t) {
-		d.reply <- engine.DialogResult{Abort: true}
+		for ; d != nil; d = d.next {
+			d.reply <- engine.DialogResult{Abort: true}
+			if d.onAnswer != nil {
+				d.onAnswer(engine.DialogResult{Abort: true})
+			}
+		}
 		return
 	}
-	if t.dialog != nil { // cannot happen (one event loop per page)
-		b.answerDialog(t, engine.DialogResult{Abort: true})
+	if cur := t.dialog; cur != nil {
+		switch {
+		case d.auth != nil, d.pk != nil, cur.pk != nil:
+			// a sign-in or passkey prompt waits its turn (authdialog.go,
+			// passkey.go); so does a page's alert/confirm/prompt behind
+			// a passkey prompt: the page must never replace (or abort)
+			// the browser's prompt with its own dialog
+			q, n := cur, 1
+			for q.next != nil {
+				q, n = q.next, n+1
+			}
+			if n > maxQueuedDialogs {
+				d.reply <- engine.DialogResult{Abort: true}
+				if d.onAnswer != nil { // JavaScript dialogs have none
+					d.onAnswer(engine.DialogResult{Abort: true})
+				}
+				return
+			}
+			q.next = d
+			return
+		case cur.auth != nil:
+			// a JavaScript dialog blocks its page: it goes first, the
+			// prompt waits (and protects its input again when back)
+			cur.auth.shown, cur.auth.frozen = time.Time{}, nil
+			d.next, t.dialog = cur, nil
+		default: // cannot happen (one event loop per page)
+			rest := cur.next
+			cur.next = nil
+			b.answerDialog(t, engine.DialogResult{Abort: true})
+			d.next = rest
+		}
 	}
 	t.dialog = d
+	b.showUnloadTab(t, d) // beforeunload.go: a background tab comes to the front
 	if b.cur() == t {
 		b.dirtyPg = true
 		if b.pressBtn == "page" {
@@ -116,6 +167,10 @@ func (b *Browser) answerDialog(t *tab, r engine.DialogResult) {
 	if d.onAnswer != nil {
 		d.onAnswer(r)
 	}
+	if n := d.next; n != nil && t.dialog == nil {
+		d.next = nil
+		b.showDialog(t, n) // the next waiting prompt
+	}
 }
 
 func (b *Browser) acceptDialog(t *tab) {
@@ -135,6 +190,12 @@ func (b *Browser) cancelDialog(t *tab) {
 // shortcuts (Ctrl+W, Ctrl+T, Ctrl+L, tab switching) through.
 func (b *Browser) dialogKey(t *tab, e platform.KeyEvent) bool {
 	d := t.dialog
+	if d.auth != nil {
+		return b.authDialogKey(t, e) // authdialog.go
+	}
+	if d.pk != nil {
+		return b.pkDialogKey(t, e) // passkey.go
+	}
 	ctrl := accelMods(e.Mods)
 	if !e.Down {
 		return !ctrl
@@ -192,6 +253,14 @@ func (b *Browser) dialogInsert(d *dialogState, s string) {
 // is shown (nothing reaches the page).
 func (b *Browser) dialogMouse(t *tab, e platform.MouseEvent) {
 	d := t.dialog
+	if d.auth != nil {
+		b.authDialogMouse(t, e) // authdialog.go
+		return
+	}
+	if d.pk != nil {
+		b.pkDialogMouse(t, e) // passkey.go
+		return
+	}
 	x, y := float64(e.X)/b.scale, float64(e.Y)/b.scale
 	l := b.dialogLayout(b.painter(nil), d)
 	hit := ""
@@ -230,6 +299,7 @@ func (b *Browser) dialogMouse(t *tab, e platform.MouseEvent) {
 type dialogLayout struct {
 	box, input, check, ok, cancel geom.Rect
 	lines                         []string
+	checkLines                    []string // the checkbox label, wrapped
 }
 
 // dialogLayout lays the dialog out in chrome px (window coordinates).
@@ -249,23 +319,63 @@ func (b *Browser) dialogLayout(p *painter, d *dialogState) dialogLayout {
 	}
 	if d.req.OfferSuppress {
 		y += 10
-		l.check = geom.RectXYWH(x0+dialogPad, y, inner, 20)
-		y += 20
+		l.checkLines = wrapLines(p, d.checkLabel(), inner-22, 3) // fitlayout.go
+		ch := 20 + 18*float64(len(l.checkLines)-1)
+		l.check = geom.RectXYWH(x0+dialogPad, y, inner, ch)
+		y += ch
 	}
 	y += 14
-	right := x0 + w - dialogPad
-	l.ok = geom.RectXYWH(right-dialogBtnW, y, dialogBtnW, dialogBtnH)
+	ok, cancel := d.buttonLabels()
+	labels := []string{ok}
 	if d.req.Kind != "alert" {
-		l.cancel = geom.RectXYWH(right-2*dialogBtnW-10, y, dialogBtnW, dialogBtnH)
+		labels = append(labels, cancel)
 	}
-	y += dialogBtnH + dialogPad
+	bs, y := dialogButtons(p, labels, x0+dialogPad, x0+w-dialogPad, y)
+	l.ok = bs[0]
+	if len(bs) > 1 {
+		l.cancel = bs[1]
+	}
+	y += dialogPad
 	l.box = geom.Rect{Min: geom.Pt(x0, y0), Max: geom.Pt(x0+w, y)}
 	return l
+}
+
+// checkLabel is the label of the dialog's checkbox.
+func (d *dialogState) checkLabel() string {
+	if d.checkText != "" {
+		return d.checkText
+	}
+	return i18n.T("dialog.suppress", "Prevent this page from creating additional dialogs")
+}
+
+// buttonLabels are the dialog's OK and Cancel labels.
+func (d *dialogState) buttonLabels() (ok, cancel string) {
+	ok = i18n.T("common.ok", "OK")
+	if d.okText != "" {
+		ok = d.okText
+	}
+	return ok, i18n.T("common.cancel", "Cancel")
+}
+
+// dialogButtons lays out the buttons of a dialog (labels[0], the primary,
+// on the right) between left and right from y: each at least dialogBtnW
+// wide and wider for a long label, stacked when they do not fit side by
+// side (fitlayout.go). It returns their rectangles and the y below them.
+func dialogButtons(p *painter, labels []string, left, right, y float64) ([]geom.Rect, float64) {
+	return btnRow(p, labels, dialogBtnW, dialogBtnH, 12, 10, 8, left, right, y)
 }
 
 // paintDialog draws t's dialog over the page area of the window buffer.
 func (b *Browser) paintDialog(t *tab) {
 	d := t.dialog
+	if d.auth != nil {
+		b.paintAuthDialog(t) // authdialog.go
+		return
+	}
+	if d.pk != nil {
+		b.paintPKDialog(t) // passkey.go
+		return
+	}
 	p := b.painter(b.buf)
 	area := geom.Rect{Min: geom.Pt(0, float64(b.ch)/b.scale), Max: geom.Pt(b.uiW(), b.uiH())}
 	p.rect(area, colScrim)
@@ -301,11 +411,9 @@ func (b *Browser) paintDialog(t *tab) {
 		if d.suppress {
 			p.round(box.Inset(3, 3, 3, 3), 1, colFocus)
 		}
-		check := dialogCheckText
-		if d.checkText != "" {
-			check = d.checkText
+		for i, s := range l.checkLines {
+			p.text(s, box.Max.X+8, p.baseline(l.check.Min.Y+18*float64(i), 20), l.check.W()-22, colText)
 		}
-		p.text(check, box.Max.X+8, p.baseline(l.check.Min.Y, l.check.H()), l.check.W()-22, colText)
 	}
 	button := func(r geom.Rect, label string, primary bool) {
 		bg, fg := colField, colFocus
@@ -319,13 +427,10 @@ func (b *Browser) paintDialog(t *tab) {
 		lw := p.measure(label)
 		p.text(label, r.Min.X+(r.W()-lw)/2, p.baseline(r.Min.Y, r.H()), r.W(), fg)
 	}
-	ok := "OK"
-	if d.okText != "" {
-		ok = d.okText
-	}
+	ok, cancel := d.buttonLabels()
 	button(l.ok, ok, true)
 	if !l.cancel.Empty() {
-		button(l.cancel, "Cancel", false)
+		button(l.cancel, cancel, false)
 	}
 }
 

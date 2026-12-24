@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>:where(:root, :host) design tokens</title>
+<style>
+:where(:root, :host) {
+  --brand-green: #03c75a;
+  --card-bg: #ffffff;
+  --card-border: #7b61ff;
+}
+body { background: #eef1f5; font-family: sans-serif; padding: 24px; }
+.search { border: 2px solid var(--brand-green); background: var(--card-bg); padding: 12px; width: 420px; border-radius: 24px; margin-bottom: 16px; }
+.login { background: var(--brand-green); color: #fff; padding: 14px 24px; width: 220px; text-align: center; font-weight: bold; border-radius: 6px; margin-bottom: 16px; }
+.popup { border: 2px solid var(--card-border); background: var(--card-bg); padding: 16px; width: 320px; border-radius: 10px; }
+</style>
+</head>
+<body>
+  <div class="search">검색어를 입력해 주세요. (green border expected)</div>
+  <div class="login">NAVER 로그인 (green button expected)</div>
+  <div class="popup">브라우저를 업데이트하세요 (white card with purple border expected)</div>
+  <pre id="out"></pre>
+  <script>
+    const cs = getComputedStyle(document.documentElement);
+    document.getElementById('out').textContent =
+      '--brand-green = ' + JSON.stringify(cs.getPropertyValue('--brand-green').trim()) + '\n' +
+      '.login bg = ' + getComputedStyle(document.querySelector('.login')).backgroundColor;
+  </script>
+</body>
+</html>

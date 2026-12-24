@@ -1,0 +1,19 @@
+{
+  "title": "CSP child-src 'none' (no frame-src): frames are blocked through the child-src fallback; effectiveDirective is frame-src",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.child||null"
+    },
+    {
+      "js": "R.loads||null"
+    },
+    {
+      "js": "V.length"
+    },
+    {
+      "js": "V[0]||null"
+    }
+  ]
+}

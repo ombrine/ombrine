@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"math"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"browser/internal/brotli"
 	"browser/internal/zstd"
@@ -42,15 +44,71 @@ var (
 	ErrTooManyEncodings    = errors.New("netload: too many nested Content-Encodings")
 )
 
-// readLimited reads r fully, failing with ErrTooLarge beyond limit bytes.
+// Browser-wide ceiling on response bodies being read into memory
+// (RES-01, RES-02). Each body is capped by its own limit (MaxBodySize,
+// 50 MiB by default) and script requests by the page's network budget
+// (webapi/netbudget.go), but many pages, frames and subresources reading
+// large bodies at once could still add up to gigabytes. Every body read
+// whole (readLimited) counts the bytes read so far in bufferedBodies
+// until it returns; a read that takes the total past
+// MaxBufferedBodies fails with ErrInsufficientResources.
+var (
+	bufferedBodies atomic.Int64
+	// MaxBufferedBodies is the ceiling in bytes (<= 0: none).
+	MaxBufferedBodies atomic.Int64
+)
+
+// ErrInsufficientResources is the error of a body read refused by the
+// browser-wide buffer ceiling.
+var ErrInsufficientResources = errors.New("netload: browser-wide network buffer ceiling reached (net::ERR_INSUFFICIENT_RESOURCES)")
+
+func init() {
+	if strconv.IntSize == 32 {
+		MaxBufferedBodies.Store(512 << 20)
+	} else {
+		MaxBufferedBodies.Store(2 << 30)
+	}
+}
+
+// BufferedBodyBytes returns the bytes of the bodies being read now (tests).
+func BufferedBodyBytes() int64 { return bufferedBodies.Load() }
+
+// ceilingReader counts what it reads in bufferedBodies.
+type ceilingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *ceilingReader) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	if k > 0 {
+		c.n += int64(k)
+		if t := bufferedBodies.Add(int64(k)); t > MaxBufferedBodies.Load() && MaxBufferedBodies.Load() > 0 {
+			return k, ErrInsufficientResources
+		}
+	}
+	return k, err
+}
+
+// readLimited reads r fully, failing with ErrTooLarge beyond limit bytes
+// (and with ErrInsufficientResources at the browser-wide ceiling).
 func readLimited(r io.Reader, limit int64, sizeHint int64) ([]byte, error) {
+	cr := &ceilingReader{r: r}
+	defer func() { bufferedBodies.Add(-cr.n) }()
+	r = cr
 	var buf bytes.Buffer
 	// sizeHint comes from a Content-Length header, i.e. from the peer: use
 	// it only for a modest initial reservation, so that a header alone
 	// cannot make us allocate up to the full limit per request. The
 	// buffer grows with the bytes that actually arrive.
+	// bytes.MinRead more than the declared length: ReadFrom wants that
+	// much room before every read, the one that finds the end included.
+	// Without it a body of exactly the declared length was moved to a
+	// buffer of twice the size whenever the allocation's rounding left
+	// less (half of the bodies under 32 KB): encoded images, which their
+	// documents keep, held up to twice their size.
 	if sizeHint > 0 && sizeHint <= limit {
-		buf.Grow(int(min(sizeHint, maxPrealloc)))
+		buf.Grow(int(min(sizeHint, maxPrealloc)) + bytes.MinRead)
 	}
 	n, err := buf.ReadFrom(io.LimitReader(r, limit+1))
 	if err != nil {

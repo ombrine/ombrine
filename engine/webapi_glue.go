@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"context"
 	"image"
 	"strings"
 
+	"browser/contentblock"
 	"browser/css"
 	"browser/dom"
 	htmlp "browser/html"
@@ -29,15 +31,35 @@ func newWebWindow(h *host) scriptWindow {
 	p := h.ds.p
 	ds := h.ds
 	ds.ccPart = ds.codeCachePartition()
-	w := webapi.NewWindow(webHost{h}, webapi.Options{
+	swReg, swClient := ds.swWindowOptions() // serviceworker.go
+	opts := webapi.Options{
 		TimeLimit:          p.cfg.ScriptTimeLimit,
-		UserAgent:          p.loader.UserAgent,
-		DevicePixelRatio:   p.dpr,
+		UserAgent:          p.pageUA(), // viewport.go: desktop site
+		DevicePixelRatio:   p.cssDPR(), // viewport.go: without the page scale
 		CodeCachePartition: ds.ccPart,
-	})
+		StorageNamespace:   p.cfg.Profile.Namespace(), // private and container profiles (profile/containers.go)
+		// fetch/XHR sign-in prompts (httpauth.go); the document's
+		// content-blocking page, so that the blocker judges (and counts)
+		// the window's requests for this very page (contentblock.go)
+		NetContext: contentblock.WithPage(p.authContext(context.Background()), ds.cb.page),
+		// the first-party tier for webapi's own script fetches
+		// (module imports, importScripts, worklets: sitesettings.go)
+		ScriptURLAllowed: ds.scriptURLGate(),
+		// navigator.serviceWorker and the document's client
+		// (serviceworker.go)
+		ServiceWorkers:      swReg,
+		ServiceWorkerClient: swClient,
+		// cross-origin isolation (coi.go): the capability gate and the
+		// embedder policy of webapi's own no-cors fetches
+		CrossOriginIsolated: ds.coi.isolated,
+		EmbedderPolicy:      ds.coi.coep,
+	}
+	ds.throttleOptions(&opts) // background timer throttling (timerthrottle.go)
+	w := webapi.NewWindow(webHost{h}, opts)
 	w.OnScriptInserted = func(el *dom.Node) { ds.prepareScript(el, false) }
 	w.OnImageRequest = func(el *dom.Node) { ds.updateImage(el) }
 	w.OnStylesheetChange = func(el *dom.Node) { ds.linkChanged(el) }
+	ds.cspInstallWindowHooks(w) // CSP (csp.go)
 	if ds.parent != nil {
 		var pw *webapi.Window
 		if x, ok := ds.parent.win.(*webWindow); ok {
@@ -64,7 +86,11 @@ func (ds *docState) codeCachePartition() string {
 	if top.IsOpaque() {
 		return ""
 	}
-	return profile.SiteOf(top.Serialize())
+	site := profile.SiteOf(top.Serialize())
+	if ns := ds.p.cfg.Profile.Namespace(); ns != "" && site != "" {
+		return ns + "\x00" + site // a container's own partition (profile/containers.go)
+	}
+	return site
 }
 
 // FrameWindow, FrameDocument and FrameOriginKey implement
@@ -179,12 +205,18 @@ func (h webHost) Origin() origin.Origin { return h.ds.org }
 
 func (h webHost) SubmitForm(s webapi.FormSubmission) {
 	ds := h.ds
-	ds.afPageNavigated() // password manager (autofill.go)
-	if strings.EqualFold(s.Method, "post") {
-		h.host.navigatePostTarget(s.Action, s.Body, s.ContentType, s.Target)
+	if ds.formsSandboxed() { // webapi checked already; defence in depth (sandbox_forms.go)
 		return
 	}
-	ds.navigateNamed(s.Target, navRequest{url: s.Action})
+	ds.afPageNavigated() // password manager (autofill.go)
+	if ds.unloaded {
+		return
+	}
+	if strings.EqualFold(s.Method, "post") {
+		ds.navigateNamed(s.Target, navRequest{url: s.Action, method: "POST", body: s.Body, contentType: s.ContentType, formSubmit: true})
+		return
+	}
+	ds.navigateNamed(s.Target, navRequest{url: s.Action, formSubmit: true})
 }
 
 // NavigateFrom implements webapi.CrossNavigator: a script of source's
@@ -205,19 +237,7 @@ func (h webHost) NavigateTarget(rawURL, target string, replace bool) {
 	h.ds.navigateNamed(target, navRequest{url: rawURL, replace: replace})
 }
 
-// OpenWindow implements webapi.WindowOpener (window.open): the URL is
-// navigated in the named browsing context like a link with that target
-// (navigation authority, javascript: rules); "_blank" and unknown names
-// open a new tab through openTab (sandbox popup rules, popup blocking).
-func (h webHost) OpenWindow(rawURL, target string) {
-	if strings.TrimSpace(rawURL) == "" {
-		rawURL = "about:blank"
-	}
-	if target == "" {
-		target = "_blank"
-	}
-	h.ds.navigateNamed(target, navRequest{url: rawURL})
-}
+// OpenWindow (webapi.WindowOpener) is in popup_glue.go.
 
 // ImageOriginClean implements webapi.ImageProvenancer from the provenance
 // recorded when the element's current image was fetched.

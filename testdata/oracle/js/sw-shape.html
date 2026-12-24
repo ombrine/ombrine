@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Service workers: ServiceWorkerContainer shape, registration errors</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<script>window.done=false;
+var sw=navigator.serviceWorker;
+T("ifaces",function(){return [typeof ServiceWorkerContainer,typeof ServiceWorkerRegistration,typeof ServiceWorker,typeof NavigationPreloadManager,
+  sw instanceof ServiceWorkerContainer,sw===navigator.serviceWorker,Object.prototype.toString.call(sw),sw.controller,typeof sw.ready.then,
+  sw.ready===sw.ready,"serviceWorker" in navigator,typeof ExtendableEvent,typeof FetchEvent,typeof Clients]});
+T("ctors",function(){return [ServiceWorkerContainer,ServiceWorkerRegistration,ServiceWorker,NavigationPreloadManager].map(function(C){try{new C();return "ok"}catch(e){return e.name}})});
+T("members",function(){return ["register","getRegistration","getRegistrations","startMessages"].map(function(m){return m+":"+ServiceWorkerContainer.prototype[m].length}).concat(
+  ["update","unregister","showNotification","getNotifications"].map(function(m){return m+":"+ServiceWorkerRegistration.prototype[m].length}),
+  ["postMessage"].map(function(m){return m+":"+ServiceWorker.prototype[m].length}),
+  ["enable","disable","setHeaderValue","getState"].map(function(m){return m+":"+NavigationPreloadManager.prototype[m].length}),
+  ["controller","ready","oncontrollerchange","onmessage","onmessageerror"].map(function(k){return k+":"+(k in ServiceWorkerContainer.prototype)}),
+  ["installing","waiting","active","navigationPreload","scope","updateViaCache","onupdatefound","pushManager"].map(function(k){return k+":"+(k in ServiceWorkerRegistration.prototype)}),
+  ["scriptURL","state","onstatechange","onerror"].map(function(k){return k+":"+(k in ServiceWorker.prototype)}))});
+(async function(){
+  var name=async function(p){try{await p;return "ok"}catch(e){return e.name}};
+  R.errors=[
+    await name(sw.register("sw-oracle-missing.js",{scope:"sw-oracle-scope-err/"})),
+    await name(sw.register("https://example.invalid/sw.js")),
+    await name(sw.register("data:text/javascript,1")),
+    await name(sw.register("sw-oracle-worker.js",{scope:"/elsewhere/"})),
+    await name(sw.register("sw-oracle-worker.js",{type:"bogus"})),
+    await name(sw.register("sw-oracle-worker.js",{updateViaCache:"bogus"})),
+    await name(sw.register("sw-oracle-worker.js",{scope:"sw-oracle-scope-err%2f/"})),
+    await name(sw.register("sw-oracle-a%5cb.js")),
+    await name(sw.register("sw-oracle-shape.html",{scope:"sw-oracle-scope-err/"})),
+    await name(sw.getRegistration("https://example.invalid/")),
+    String(await sw.getRegistration("sw-oracle-scope-err/x"))
+  ];
+  R.regs=(await sw.getRegistrations()).filter(function(r){return r.scope.indexOf("sw-oracle-scope-err")>=0}).length;
+})().catch(function(e){R.err=String(e)}).then(function(){window.done=true});
+</script>
+</body></html>

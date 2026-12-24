@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"browser/internal/csp"
 	"browser/js/syntax"
 	"browser/netload"
 )
@@ -91,7 +92,17 @@ type modMap struct {
 // of the graph is fetched or failed (at once if there is nothing to
 // fetch). Called on the event loop.
 func (w *Window) PrefetchModuleGraph(url, src string, done func()) {
-	g := &graphWalk{w: w, done: done, seen: map[string]bool{url: true}}
+	w.PrefetchModuleGraphResult(url, src, func(bool) { done() })
+}
+
+// PrefetchModuleGraphResult is PrefetchModuleGraph reporting whether
+// every module of the graph was fetched: false when a fetch failed
+// (network, MIME type, CSP, Subresource Integrity), which fails the
+// module script (the engine fires error and does not run it). Modules
+// left out by the limits count as fetched (LoadModule tries them).
+func (w *Window) PrefetchModuleGraphResult(url, src string, done func(ok bool)) {
+	g := &graphWalk{w: w, seen: map[string]bool{url: true}}
+	g.done = func() { done(!g.failed) }
 	g.pending++
 	m := &w.mods
 	if !mayHaveRequests(src) || len(src) > maxModScanSrc || m.scanQueued+len(src) > maxModScanQueue {
@@ -125,7 +136,14 @@ func (w *Window) PrefetchModuleGraph(url, src string, done func()) {
 // browsers do) and calls done on the event loop with whether the module
 // itself was fetched. Called on the event loop.
 func (w *Window) PreloadModule(url string, done func(ok bool)) {
-	e := w.modFetch(url)
+	w.PreloadModuleIntegrity(url, "", done)
+}
+
+// PreloadModuleIntegrity is PreloadModule with the link's integrity
+// metadata ("": the import map's entry for url, if any; an empty
+// attribute comes as " ": no metadata and no import map fallback; sri.go).
+func (w *Window) PreloadModuleIntegrity(url, integrity string, done func(ok bool)) {
+	e := w.modFetchIntegrity(url, integrity)
 	if e == nil {
 		// over the limits
 		w.host.PostTask("networking", func() { done(false) })
@@ -176,6 +194,7 @@ type graphWalk struct {
 	done    func()
 	seen    map[string]bool
 	pending int
+	failed  bool // a module's fetch failed
 }
 
 func (g *graphWalk) finish() {
@@ -202,7 +221,9 @@ func (g *graphWalk) expand(referrer string, reqs []string) {
 		}
 		g.pending++
 		g.whenFinished(e, func() {
-			if e.err == nil && !g.w.halted() {
+			if e.err != nil {
+				g.failed = true
+			} else if !g.w.halted() {
 				g.expand(u, e.reqs)
 			}
 			g.finish()
@@ -221,7 +242,11 @@ func (g *graphWalk) whenFinished(e *modEntry, fn func()) {
 
 // modFetch returns the map entry of url, starting its fetch if it has
 // none; nil when the map is full.
-func (w *Window) modFetch(u string) *modEntry {
+func (w *Window) modFetch(u string) *modEntry { return w.modFetchIntegrity(u, "") }
+
+// modFetchIntegrity is modFetch with SRI metadata for the fetch ("": the
+// import map's entry for u, if any).
+func (w *Window) modFetchIntegrity(u, integrity string) *modEntry {
 	m := &w.mods
 	if e := m.entries[u]; e != nil {
 		return e
@@ -231,6 +256,12 @@ func (w *Window) modFetch(u string) *modEntry {
 	}
 	pu, err := netload.ParseURL(u)
 	if err != nil {
+		return nil
+	}
+	if !w.cspAllowsModule(pu, false) {
+		// CSP would block it as far as known now (the importer's nonce
+		// may not be): no speculative request; LoadModule checks again
+		// with what it knows then, and reports
 		return nil
 	}
 	if m.entries == nil {
@@ -247,7 +278,10 @@ func (w *Window) modFetch(u string) *modEntry {
 	}
 	e := &modEntry{ch: make(chan struct{})}
 	m.entries[u] = e
-	fetch := w.scriptFetcher(pu, true, CORSAnonymous)
+	base := csp.Request{Directive: csp.ScriptSrcElem}
+	so := w.scriptOpts[u] // as scriptFetcher
+	base.Nonce, base.ParserInserted, base.Integrity = so.nonce, so.parser, integrity
+	fetch := w.scriptFetcherCSP(pu, true, CORSAnonymous, base)
 	ctx, sem := w.ctx, m.sem[ok]
 	go func() {
 		defer func() {
@@ -294,6 +328,26 @@ func (w *Window) modFetch(u string) *modEntry {
 		}
 	}()
 	return e
+}
+
+// drop forgets the map's entry of u (a module CSP blocked at link time),
+// keeping its consumed state so the text is not handed out.
+func (m *modMap) drop(u string) {
+	e := m.entries[u]
+	if e == nil || e.consumed {
+		return
+	}
+	select {
+	case <-e.ch:
+		e.consumed = true
+		if e.finished && e.err == nil {
+			m.bytes -= len(e.text)
+		}
+		e.text = ""
+	default:
+		// still fetching: takeModule is not reached for it (the check
+		// fails first every time)
+	}
 }
 
 // takeModule returns the source of a module of the map for LoadModule,

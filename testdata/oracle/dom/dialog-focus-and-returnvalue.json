@@ -6,6 +6,5 @@
     {
       "js": "R"
     }
-  ],
-  "known_failure": "webapi: dialog.close() does not restore focus to the element focused before showModal()"
+  ]
 }

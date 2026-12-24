@@ -1,0 +1,11 @@
+{
+  "title": "Trusted Types default policy: called with (value, type name, sink) for plain strings at enforced sinks, its result is used; null or undefined fails with the 'default policy failed' TypeError and a violation; exceptions propagate; script text changed through the DOM goes through createScript",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "[R.inner,R.null,R.undef,R.throw]"},
+    {"js": "[R.src,R.onclick,R.child]"},
+    {"js": "R.calls"},
+    {"js": "V.slice().sort()"}
+  ]
+}

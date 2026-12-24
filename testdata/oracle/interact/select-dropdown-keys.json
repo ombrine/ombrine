@@ -1,0 +1,32 @@
+{
+  "title": "Home, End, PageUp, PageDown and type-ahead change the selection of a focused closed select dropdown",
+  "source": "original (web-app blockers: select dropdown keys)",
+  "kind": "interact",
+  "steps": [
+    {"do": "until", "cond": "document.activeElement===s||(s.focus(),false)"},
+    {"do": "key", "key": "End"},
+    {"do": "until", "cond": "(log('end'),true)"},
+    {"do": "key", "key": "Home"},
+    {"do": "until", "cond": "(log('home'),true)"},
+    {"do": "key", "key": "PageDown"},
+    {"do": "until", "cond": "(log('pgdn'),true)"},
+    {"do": "key", "key": "PageUp"},
+    {"do": "until", "cond": "(log('pgup'),true)"},
+    {"do": "key", "key": "b"},
+    {"do": "key", "key": "b"},
+    {"do": "key", "key": "b"},
+    {"do": "until", "cond": "(log('bbb'),true)"},
+    {"do": "wait", "ms": 1200},
+    {"do": "key", "key": "c"},
+    {"do": "until", "cond": "(log('c'),true)"},
+    {"do": "wait", "ms": 1200},
+    {"do": "key", "key": "l"},
+    {"do": "key", "key": "i"},
+    {"do": "until", "cond": "(log('li'),true)"}
+  ],
+  "probes": [
+    {"js": "L"},
+    {"js": "s.selectedIndex"},
+    {"js": "document.activeElement.id"}
+  ]
+}

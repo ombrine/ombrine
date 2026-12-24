@@ -37,15 +37,37 @@ type navPerf struct {
 	start                time.Time
 	nt                   *webapi.NetTimer
 	unloadStart, unloadE time.Time
+	begun                bool // the document fetch started (begin)
 }
 
-func newNavPerf() *navPerf { return &navPerf{start: time.Now(), nt: webapi.NewNetTimer()} }
+func newNavPerf() *navPerf { return newNavPerfAt(time.Now()) }
+
+// newNavPerfAt starts the timing of a navigation that started at start
+// (HTML's navigation start time, before beforeunload: the new
+// document's time origin).
+func newNavPerfAt(start time.Time) *navPerf {
+	if start.IsZero() || start.After(time.Now()) {
+		start = time.Now()
+	}
+	return &navPerf{start: start, nt: webapi.NewNetTimer()}
+}
+
+// begin marks the start of the document fetch (fetchStart), once: before
+// the service worker lookup, on the navigation's goroutine.
+func (np *navPerf) begin() {
+	if np == nil || np.begun {
+		return
+	}
+	np.begun = true
+	np.nt.Restart()
+}
 
 // fetch performs the document fetch with timing (worker goroutine).
 func (np *navPerf) fetch(l *netload.Loader, ctx context.Context, req netload.Request) (*netload.Response, error) {
 	if np == nil {
 		return l.Fetch(ctx, req)
 	}
+	np.begin()
 	resp, err := l.Fetch(np.nt.Context(ctx), req)
 	np.nt.Finish(resp)
 	return resp, err
@@ -57,6 +79,7 @@ func (np *navPerf) fetchStream(l *netload.Loader, ctx context.Context, req netlo
 	if np == nil {
 		return l.FetchStream(ctx, req)
 	}
+	np.begin()
 	resp, st, err := l.FetchStream(np.nt.Context(ctx), req)
 	np.nt.Finish(resp)
 	return resp, st, err

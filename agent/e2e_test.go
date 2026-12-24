@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/brand"
 	"browser/mcp"
 	"browser/profile"
 )
@@ -169,14 +170,14 @@ func ref(t *testing.T, snap, role, name string) string {
 }
 
 func TestE2EToolsList(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	d, err := h.c.Discover(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.ServerInfo.Name != "browser-go" || !strings.Contains(d.Instructions, "untrusted-page-content") {
+	if d.ServerInfo.Name != brand.ID || !strings.Contains(d.Instructions, "untrusted-page-content") {
 		t.Fatalf("discover: %+v", d)
 	}
 	tools, err := h.c.ListTools(ctx)
@@ -201,7 +202,7 @@ func TestE2EToolsList(t *testing.T) {
 }
 
 func TestE2EFormFlow(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	out, _ := h.call("browser_navigate", map[string]any{"url": h.srv.URL + "/form"}, false)
 	if !strings.Contains(out, "Form test") || !strings.Contains(out, "<untrusted-page-content") {
 		t.Fatalf("navigate: %s", out)
@@ -251,7 +252,7 @@ func TestE2EFormFlow(t *testing.T) {
 }
 
 func TestE2ETypingKeys(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	h.call("browser_navigate", map[string]any{"url": h.srv.URL + "/typing"}, false)
 	snap, _ := h.call("browser_snapshot", nil, false)
 	tb := ref(t, snap, "textbox", "")
@@ -269,7 +270,7 @@ func TestE2ETypingKeys(t *testing.T) {
 }
 
 func TestE2EDialog(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	h.call("browser_navigate", map[string]any{"url": h.srv.URL + "/dialog"}, false)
 	snap, _ := h.call("browser_snapshot", nil, false)
 	out, _ := h.call("browser_click", map[string]any{"ref": ref(t, snap, "button", "Ask")}, false)
@@ -289,7 +290,7 @@ func TestE2EDialog(t *testing.T) {
 }
 
 func TestE2EConsoleAndNetwork(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	h.call("browser_navigate", map[string]any{"url": h.srv.URL + "/console"}, false)
 	h.call("browser_wait_for", map[string]any{"network_idle": true, "timeout": 10}, false)
 	out, _ := h.call("browser_console", nil, false)
@@ -319,7 +320,7 @@ func TestE2EConsoleAndNetwork(t *testing.T) {
 }
 
 func TestE2EScreenshot(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	h.call("browser_navigate", map[string]any{"url": h.srv.URL + "/form"}, false)
 	_, res := h.call("browser_screenshot", nil, false)
 	if b := firstImage(t, res); b.Dx() != 800 || b.Dy() != 600 {
@@ -356,7 +357,7 @@ func firstImage(t *testing.T, res *mcp.CallToolResult) image.Rectangle {
 }
 
 func TestE2ECoveredElement(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	h.call("browser_navigate", map[string]any{"url": h.srv.URL + "/cover"}, false)
 	snap, _ := h.call("browser_snapshot", nil, false)
 	_, res := h.call("browser_click", map[string]any{"ref": ref(t, snap, "button", "Under")}, true)
@@ -366,7 +367,7 @@ func TestE2ECoveredElement(t *testing.T) {
 }
 
 func TestE2ESecurity(t *testing.T) {
-	scopes := DefaultIsolatedScopes()
+	scopes := testScopes()
 	delete(scopes, ScopeEval)
 	delete(scopes, ScopeStorageWrite)
 	h := newHarness(t, scopes, ControllerConfig{})
@@ -422,7 +423,7 @@ func TestE2EUploadAndEval(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("file body"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	scopes := DefaultIsolatedScopes()
+	scopes := testScopes()
 	scopes[ScopeUpload] = true
 	h := newHarness(t, scopes, ControllerConfig{UploadDir: dir})
 	h.call("browser_navigate", map[string]any{"url": "data:text/html,<input type=file id=f onchange=\"document.title=this.files[0].name+':'+this.files[0].size\">"}, false)
@@ -455,7 +456,7 @@ func TestE2EUploadAndEval(t *testing.T) {
 }
 
 func TestE2EPerformanceAndPDF(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	h.call("browser_navigate", map[string]any{"url": h.srv.URL + "/form"}, false)
 	out, _ := h.call("browser_performance", nil, false)
 	if !strings.Contains(out, "Navigation timing") || !strings.Contains(out, "heap in use") {
@@ -480,10 +481,23 @@ func TestE2EPerformanceAndPDF(t *testing.T) {
 	if err != nil || len(rc) != 1 || !bytes.HasPrefix(rc[0].Blob, []byte("%PDF")) {
 		t.Fatalf("read pdf resource: %v %d", err, len(rc))
 	}
+	// ombrine:// URIs; the browser-go:// ones of older versions are aliases
+	if !strings.HasPrefix(uri, artifactPrefix) || !strings.HasPrefix(artifactPrefix, "ombrine://") {
+		t.Fatalf("artifact URI %q", uri)
+	}
+	old := "browser-go://" + strings.TrimPrefix(uri, "ombrine://")
+	if rc, err := h.c.ReadResource(ctx, old); err != nil || len(rc) != 1 || !bytes.HasPrefix(rc[0].Blob, []byte("%PDF")) {
+		t.Fatalf("read pdf resource by its old URI: %v", err)
+	}
+	for _, u := range []string{"ombrine://tabs", "browser-go://tabs", "ombrine://audit-log", "browser-go://audit-log"} {
+		if rc, err := h.c.ReadResource(ctx, u); err != nil || len(rc) != 1 {
+			t.Errorf("read %s: %v", u, err)
+		}
+	}
 }
 
 func TestE2ETabsAndEmulation(t *testing.T) {
-	h := newHarness(t, DefaultIsolatedScopes(), ControllerConfig{})
+	h := newHarness(t, testScopes(), ControllerConfig{})
 	out, _ := h.call("browser_tabs", map[string]any{"action": "new", "url": h.srv.URL + "/second"}, false)
 	if !strings.Contains(out, "Opened tab t2") || !strings.Contains(out, "Second") {
 		t.Fatalf("new tab: %s", out)
@@ -513,4 +527,12 @@ func TestE2ETabsAndEmulation(t *testing.T) {
 	if strings.Contains(list, "t2") {
 		t.Fatalf("closed tab still listed: %s", list)
 	}
+}
+
+// testScopes are the default stdio scopes plus the opt-in eval, storage
+// and storage.write the tests exercise.
+func testScopes() Scopes {
+	s := DefaultIsolatedScopes()
+	s[ScopeEval], s[ScopeStorage], s[ScopeStorageWrite] = true, true, true
+	return s
 }

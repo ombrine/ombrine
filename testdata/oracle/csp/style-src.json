@@ -1,0 +1,61 @@
+{
+  "title": "CSP style-src nonce: unnonced <style>, <link> and style attributes are blocked; nonce'd ones and CSSOM (el.style, insertRule, constructable sheets) apply",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "color"
+    },
+    {
+      "css": "#b",
+      "prop": "color"
+    },
+    {
+      "css": "#c",
+      "prop": "color"
+    },
+    {
+      "css": "#d",
+      "prop": "color"
+    },
+    {
+      "css": "#e",
+      "prop": "color"
+    },
+    {
+      "css": "#f",
+      "prop": "color"
+    },
+    {
+      "css": "#g",
+      "prop": "color"
+    },
+    {
+      "css": "#h",
+      "prop": "color"
+    },
+    {
+      "css": "#i",
+      "prop": "color"
+    },
+    {
+      "css": "#j",
+      "prop": "color"
+    },
+    {
+      "css": "#k",
+      "prop": "color"
+    },
+    {
+      "css": "#l",
+      "prop": "color"
+    },
+    {
+      "js": "(R.ev||[]).slice().sort()"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

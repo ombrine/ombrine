@@ -1,0 +1,13 @@
+{
+  "title": "object-fit: cover image wider than its box, centred by the default 50% position",
+  "source": "dogfood reduction (onedrive mockup shifted off-screen)",
+  "probes": [
+    {
+      "paint": "#16a34a"
+    },
+    {
+      "paint": "#e11d48"
+    }
+  ],
+  "allow_errors": true
+}

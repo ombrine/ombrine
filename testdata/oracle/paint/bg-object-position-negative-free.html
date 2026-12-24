@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset=utf-8>
+<style>
+body { margin: 0; background: #fff; }
+/* 300x100 SVG: left third red (#ff0000), middle third green (#00ff00), right third blue (#0000ff) */
+#bg {
+  width: 100px;
+  height: 100px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='100'%3E%3Crect x='0' y='0' width='100' height='100' fill='%23ff0000'/%3E%3Crect x='100' y='0' width='100' height='100' fill='%2300ff00'/%3E%3Crect x='200' y='0' width='100' height='100' fill='%230000ff'/%3E%3C/svg%3E");
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+}
+#img {
+  display: block;
+  margin-top: 20px;
+  width: 100px;
+  height: 100px;
+  object-fit: cover;
+  object-position: center center;
+}
+</style>
+<div id="bg"></div>
+<img id="img" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='100'%3E%3Crect x='0' y='0' width='100' height='100' fill='%23ff0000'/%3E%3Crect x='100' y='0' width='100' height='100' fill='%2300ff00'/%3E%3Crect x='200' y='0' width='100' height='100' fill='%230000ff'/%3E%3C/svg%3E">

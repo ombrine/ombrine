@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"browser/dom"
+	"browser/internal/csp"
 	"browser/js"
 )
 
@@ -68,6 +69,9 @@ type EventData struct {
 
 	// CSP holds the SecurityPolicyViolationEvent attributes (cspviolation.go).
 	CSP *CSPViolation
+
+	// Touch holds the touch lists of a trusted TouchEvent (touch.go).
+	Touch *TouchData
 
 	// Drag is the data store of a DragEvent, ClipboardEvent or InputEvent
 	// dispatched by the host (its dataTransfer / clipboardData is created
@@ -424,6 +428,7 @@ func (w *Window) activateSlot(s *handlerSlot) {
 	}
 	s.listener = &dom.Listener{Type: s.typ, Callback: s, Owner: w, Passive: defaultPassive(s.typ, s.target)}
 	s.target.Listeners().Add(s.listener)
+	w.watchStorageListener(s.target, s.typ) // onstorage (webstorage.go)
 }
 
 func (w *Window) deactivateSlot(s *handlerSlot) {
@@ -483,6 +488,13 @@ func (w *Window) compileSlot(s *handlerSlot) {
 			return
 		}
 	} else if d != nil && !d.ScriptingEnabled {
+		return
+	}
+	// CSP script-src-attr (csp.go): a blocked handler stays null and is
+	// reported once, at the element, when first needed (dispatch or the
+	// IDL getter), as in Chromium
+	if s.el != nil && !w.cspAllowsInline(csp.InlineScriptAttr, s.el, s.src) {
+		s.src = ""
 		return
 	}
 	params := "event"
@@ -651,7 +663,7 @@ func (w *Window) contentAttrHandler(el *dom.Node, name string) {
 	smil := smilHandlerEvent(el, name) // onbegin → beginEvent (svg_anim.go)
 	if smil != "" {
 		typ = smil
-	} else if !knownHandler[typ] {
+	} else if !knownHandler[typ] && !w.touchHandlerType(typ) { // (touch.go)
 		return
 	}
 	var t dom.EventTarget = el
@@ -660,7 +672,7 @@ func (w *Window) contentAttrHandler(el *dom.Node, name string) {
 			return
 		}
 		t = w
-	} else if smil == "" && !w.isGlobalHandler(typ) {
+	} else if smil == "" && !w.isGlobalHandler(typ) && !w.touchHandlerType(typ) {
 		return
 	}
 	v, ok := el.GetAttribute(name)
@@ -909,6 +921,7 @@ func (w *Window) installCore() {
 			ll := t.Listeners()
 			signal.AddAlgorithm(func() { ll.RemoveListener(l) })
 		}
+		w.watchStorageListener(t, typ) // webstorage.go
 		return js.Undefined
 	})
 	et.Method("removeEventListener", 2, func(c *Call) js.Value {
@@ -1201,6 +1214,28 @@ func (w *Window) installEventClasses() {
 		dataOf(c).setValue("detail", c.Arg(3))
 		return js.Undefined
 	})
+	w.classes["StorageEvent"].Method("initStorageEvent", 1, func(c *Call) js.Value {
+		c.Need(1)
+		evh(c).InitEvent(c.Str(0), c.Bool(1), c.Bool(2))
+		d := dataOf(c)
+		for i, name := range [...]string{"key", "oldValue", "newValue"} {
+			if v := c.Arg(3 + i); v.IsNullish() {
+				d.setValue(name, js.Null)
+			} else {
+				d.setValue(name, Str(c.Str(3+i)))
+			}
+		}
+		d.NewURL = c.StrOr(6, "")
+		area := c.Arg(7)
+		if !area.IsNullish() && !isStorageObject(area) {
+			c.TypeError("Failed to execute 'initStorageEvent' on 'StorageEvent': parameter 8 is not of type 'Storage'.")
+		}
+		if area.IsUndefined() {
+			area = js.Null
+		}
+		d.setValue("storageArea", area)
+		return js.Undefined
+	})
 	w.classes["MessageEvent"].Method("initMessageEvent", 1, func(c *Call) js.Value {
 		evh(c).InitEvent(c.Str(0), c.Bool(1), c.Bool(2))
 		d := dataOf(c)
@@ -1262,6 +1297,9 @@ func (w *Window) initMember(c *Call, e *dom.Event, d *EventData, m evMember, dic
 				}
 			}
 			v = w.frozenArray(ports)
+		}
+		if m.name == "storageArea" && !v.IsNullish() && !isStorageObject(v) {
+			c.TypeError("Failed to construct 'StorageEvent': Failed to read the 'storageArea' property from 'StorageEventInit': Failed to convert value to 'Storage'.")
 		}
 		if v.IsUndefined() && (m.name == "data" || m.name == "detail" || m.name == "state" || m.name == "source" ||
 			m.name == "dataTransfer" || m.name == "clipboardData" || m.name == "storageArea" || m.name == "formData") {

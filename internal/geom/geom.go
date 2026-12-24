@@ -1,5 +1,12 @@
 // Package geom holds the small 2D geometry types shared by every subsystem
 // (rasterizer, layout, SVG, canvas). Keep it dependency-free.
+//
+// Point and Rect (Min/Max corners; RectXYWH builds one from x, y, w, h)
+// are in unit-agnostic float64 coordinates: CSS px in layout, user units
+// in SVG and canvas. Matrix is a 2D affine transform in canvas a..f
+// order, (x, y) -> (A*x + C*y + E, B*x + D*y + F), with Translate, Scale,
+// Rotate, SkewX and SkewY constructors. m.Mul(n) applies n first;
+// m.Then(n) applies m first.
 package geom
 
 import "math"

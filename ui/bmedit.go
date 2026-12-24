@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -35,6 +36,11 @@ type bmEditor struct {
 	hover    string
 	press    string
 	tab      *tab
+	// labelW: the label column; btns: the left and right buttons
+	// relative to the bottom-left corner. Both fit their translated
+	// labels (openEditor, fitlayout.go).
+	labelW float64
+	btns   [2]geom.Rect
 }
 
 // starClicked implements the star button and Ctrl+D.
@@ -85,7 +91,11 @@ func (b *Browser) openEditor(id int64, added, dialog bool) {
 	e.name.set(x.Title)
 	e.name.selectAll()
 	e.url.set(x.URL)
-	h := 46 + edRowH + 52
+	p := b.painter(nil)
+	e.labelW = labelColW(p, e.fieldLabels(), edLabel, 8, (edW-32)/2)
+	bs, bh := btnRowMin(p, []string{e.rightLabel(), e.leftLabel()}, []float64{80, 90}, 30, 12, 10, 8, 16, edW-16, 0)
+	e.btns = [2]geom.Rect{bs[1].Translate(0, -14-bh), bs[0].Translate(0, -14-bh)}
+	h := 46 + edRowH + 52 + bh - 30
 	if !x.Folder {
 		h += edRowH // folder row
 		if dialog {
@@ -96,7 +106,7 @@ func (b *Browser) openEditor(id int64, added, dialog bool) {
 		h += edRowH // folder row for folders too (move)
 	}
 	w := edW
-	sr := b.starRect()
+	sr := b.toolbarAnchor("star") // toolbar_layout.go: the menu button while the star is not shown
 	var r geom.Rect
 	if dialog {
 		r = geom.RectXYWH((b.uiW()-w)/2, b.chromeUIH()+40, w, h)
@@ -118,7 +128,7 @@ func clampF(v, lo, hi float64) float64 {
 
 // editor geometry
 func (e *bmEditor) rows() (name, url, folder geom.Rect) {
-	x0 := e.rect.Min.X + 16 + edLabel
+	x0 := e.rect.Min.X + 16 + max(e.labelW, edLabel)
 	w := e.rect.Max.X - 16 - x0
 	y := e.rect.Min.Y + 46
 	name = geom.RectXYWH(x0, y, w, edRowH-6)
@@ -134,36 +144,45 @@ func (e *bmEditor) rows() (name, url, folder geom.Rect) {
 }
 
 func (e *bmEditor) buttons() (left, right geom.Rect) {
-	y := e.rect.Max.Y - 44
-	right = geom.RectXYWH(e.rect.Max.X-16-80, y, 80, 30)
-	left = geom.RectXYWH(right.Min.X-10-90, y, 90, 30)
-	return
+	if e.btns[1].Empty() { // not laid out
+		y := e.rect.Max.Y - 44
+		right = geom.RectXYWH(e.rect.Max.X-16-80, y, 80, 30)
+		left = geom.RectXYWH(right.Min.X-10-90, y, 90, 30)
+		return
+	}
+	x, y := e.rect.Min.X, e.rect.Max.Y
+	return e.btns[0].Translate(x, y), e.btns[1].Translate(x, y)
+}
+
+// fieldLabels are the labels of the name, URL and folder rows.
+func (e *bmEditor) fieldLabels() []string {
+	return []string{i18n.T("bmedit.name", "Name"), i18n.T("bmedit.url", "URL"), i18n.T("bmedit.folder", "Folder")}
 }
 
 func (e *bmEditor) leftLabel() string {
 	if e.added || !e.dialog {
-		return "Remove"
+		return i18n.T("common.remove", "Remove")
 	}
-	return "Cancel"
+	return i18n.T("common.cancel", "Cancel")
 }
 
 func (e *bmEditor) rightLabel() string {
 	if e.dialog {
-		return "Save"
+		return i18n.T("common.save", "Save")
 	}
-	return "Done"
+	return i18n.T("common.done", "Done")
 }
 
 func (e *bmEditor) title() string {
 	switch {
 	case e.isFolder && e.added:
-		return "New folder"
+		return i18n.T("bmedit.new_folder", "New folder")
 	case e.isFolder:
-		return "Rename folder"
+		return i18n.T("bmedit.rename_folder", "Rename folder")
 	case e.added:
-		return "Bookmark added"
+		return i18n.T("bmedit.added", "Bookmark added")
 	}
-	return "Edit bookmark"
+	return i18n.T("bmedit.edit", "Edit bookmark")
 }
 
 func (b *Browser) closeEditor(save bool) {
@@ -195,8 +214,9 @@ func (b *Browser) saveEditor(e *bmEditor) {
 	u := x.URL
 	if e.dialog && !x.Folder {
 		if nu := strings.TrimSpace(e.url.text()); nu != "" {
-			u = InputToURL(nu, "")
-			if c := ClassifyInput(nu); c.Kind == InputURL {
+			// an address, never omnibox search fixup: input that is not
+			// a URL ("exam ple.com") keeps the old URL
+			if c := ClassifyInput(nu); (c.Kind == InputURL || c.Kind == InputAmbiguous) && c.URL != "" {
 				u = c.URL
 			}
 		}
@@ -380,7 +400,7 @@ func (b *Browser) paintBookmarkEditor(p *painter) {
 	p.text(e.title(), e.rect.Min.X+16, e.rect.Min.Y+28, e.rect.W()-32, colText)
 	nr, ur, fr := e.rows()
 	label := func(s string, r geom.Rect) {
-		p.text(s, e.rect.Min.X+16, p.baseline(r.Min.Y, r.H()), edLabel-8, colTextDim)
+		p.text(s, e.rect.Min.X+16, p.baseline(r.Min.Y, r.H()), max(e.labelW, edLabel)-8, colTextDim)
 	}
 	field := func(f *textField, r geom.Rect, focused bool) {
 		p.round(r, 4, colField)
@@ -391,20 +411,21 @@ func (b *Browser) paintBookmarkEditor(p *painter) {
 		}
 		f.paint(p, r.Inset(8, 2, 8, 2), focused, "")
 	}
-	label("Name", nr)
+	labels := e.fieldLabels()
+	label(labels[0], nr)
 	field(&e.name, nr, e.focus == 0 && b.fx.menu == nil)
 	if !ur.Empty() {
-		label("URL", ur)
+		label(labels[1], ur)
 		field(&e.url, ur, e.focus == 1 && b.fx.menu == nil)
 	}
 	if !fr.Empty() {
-		label("Folder", fr)
+		label(labels[2], fr)
 		p.round(fr, 4, colField)
 		p.strokeRound(fr.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
 		if e.hover == "folder" {
 			p.round(fr, 4, colHover)
 		}
-		name := "Bookmarks bar"
+		name := i18n.T("bmedit.bar", "Bookmarks bar")
 		if bm := b.bookmarks(); bm != nil {
 			if f, ok := bm.Get(e.folder); ok {
 				name = f.Title
@@ -423,11 +444,11 @@ func (b *Browser) paintBookmarkEditor(p *painter) {
 		p.round(lb, 15, colHover)
 	}
 	lw := p.measure(e.leftLabel())
-	p.text(e.leftLabel(), lb.Min.X+(lb.W()-lw)/2, p.baseline(lb.Min.Y, lb.H()), 0, colFocus)
+	p.text(e.leftLabel(), lb.Min.X+max(0, (lb.W()-lw)/2), p.baseline(lb.Min.Y, lb.H()), lb.W(), colFocus)
 	p.round(rb, 15, colFocus)
 	if e.hover == "right" {
 		p.round(rb, 15, colHover)
 	}
 	rw := p.measure(e.rightLabel())
-	p.text(e.rightLabel(), rb.Min.X+(rb.W()-rw)/2, p.baseline(rb.Min.Y, rb.H()), 0, colOnAccent)
+	p.text(e.rightLabel(), rb.Min.X+max(0, (rb.W()-rw)/2), p.baseline(rb.Min.Y, rb.H()), rb.W(), colOnAccent)
 }

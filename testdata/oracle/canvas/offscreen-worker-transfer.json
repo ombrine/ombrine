@@ -1,0 +1,14 @@
+{
+  "title": "OffscreenCanvas from transferControlToOffscreen transferred to a dedicated worker: detached original, placeholder errors, worker 2D and WebGL frames shown in the placeholders, resize propagated, convertToBlob/transferToImageBitmap in the worker, placeholder readback",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.detached"},
+    {"js": "R.placeholder"},
+    {"js": "[R.withContext, R.notTransferred]"},
+    {"js": "R.worker"},
+    {"js": "R.resized"},
+    {"js": "R.readback"},
+    {"pixels": true, "clip": [0, 0, 120, 100]}
+  ]
+}

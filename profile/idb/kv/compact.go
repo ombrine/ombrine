@@ -130,29 +130,25 @@ func (s *Store) compact() (err error) {
 		}
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
-		// Some systems (Windows) refuse to replace an open file: close
-		// the old log and retry, then reopen whatever is at path.
-		s.f.Close()
-		rerr := os.Rename(tmp, s.path)
-		if rerr != nil {
-			f, oerr := os.OpenFile(s.path, os.O_RDWR, filePerm)
-			if oerr != nil {
-				s.f = nil
-				s.broken = errorsJoin("kv: cannot reopen log", err, oerr)
-				s.closed = true
-				return s.broken
-			}
-			s.f = f
-			return err
-		}
+		// Windows refuses to rename a file that is open, on either side:
+		// close the snapshot and the old log, retry, then reopen whatever
+		// is at path. A crash in between leaves the old log or the
+		// complete snapshot there (the rename is atomic; MoveFileEx with
+		// MOVEFILE_REPLACE_EXISTING), plus at most a stray temporary file.
 		nf.Close()
+		s.f.Close()
+		s.f = nil
+		rerr := os.Rename(tmp, s.path)
 		f, oerr := os.OpenFile(s.path, os.O_RDWR, filePerm)
 		if oerr != nil {
-			keep = true
-			s.f = nil
-			s.broken = errorsJoin("kv: cannot reopen log", oerr)
+			keep = rerr == nil
+			s.broken = errorsJoin("kv: cannot reopen log", err, oerr)
 			s.closed = true
 			return s.broken
+		}
+		if rerr != nil {
+			s.f = f // the old log, unchanged; the deferred cleanup removes tmp
+			return rerr
 		}
 		nf = f
 	}

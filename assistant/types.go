@@ -65,6 +65,23 @@ type ToolResult struct {
 	Name    string
 	Content []Part // PartText and PartImage only
 	IsError bool
+	// Prov is what the browser knows the result holds (never sent to
+	// the model; the data-flow gate reads it).
+	Prov *Provenance
+}
+
+// Provenance is the browser's own record of where a tool result's
+// content came from, set by the code that ran the tool (not parsed from
+// its text): the data-flow gate does not rely only on the untrusted
+// blocks' markers, and sees images, which no text check can read.
+type Provenance struct {
+	// Origins of the content ("" = several or unknown: the tab list,
+	// browsing data; "mcp:host" for a remote MCP server).
+	Origins []string
+	// Opaque: the result holds an image (a screenshot): what the model
+	// saw in it is unknown to the gate, which then confirms later
+	// outbound transfers conservatively (flow.go).
+	Opaque bool
 }
 
 // Message is one message of a conversation.
@@ -116,6 +133,10 @@ type Usage struct {
 	OutputTokens      int64
 	CachedInputTokens int64
 	Requests          int64
+	// Cost is the price the provider reported for the calls, in US
+	// dollars (0: not reported; OpenRouter and some gateways report it).
+	// The browser never estimates prices itself.
+	Cost float64
 }
 
 // Add adds u2 to u.
@@ -124,6 +145,9 @@ func (u *Usage) Add(u2 Usage) {
 	u.OutputTokens += u2.OutputTokens
 	u.CachedInputTokens += u2.CachedInputTokens
 	u.Requests += u2.Requests
+	if c := u2.Cost; c > 0 && c < 1e6 {
+		u.Cost += c
+	}
 }
 
 // StopReason says why a model turn ended.
@@ -171,6 +195,9 @@ type Event struct {
 	Text string
 	Name string
 	Wait time.Duration
+	// Network: an EvRetry after a network failure (connection refused or
+	// reset, timeout, DNS), not a provider answer.
+	Network bool
 }
 
 // API identifies a wire protocol.

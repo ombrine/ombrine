@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-emphasis marks move lines apart when they overflow the line box</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+div{font:20px/20px "DejaVu Sans"}
+#b{text-emphasis:dot}
+#c{text-emphasis:dot;text-emphasis-position:under}
+#d{text-emphasis:dot;line-height:30px}
+#e{text-emphasis:dot;text-emphasis-position:under;line-height:30px}
+#f{text-emphasis:sesame;font-size:40px;line-height:40px}
+#g span.m{text-emphasis:dot}
+#h span.m{text-emphasis:dot;text-emphasis-position:under}
+#i{text-emphasis:'x';font-size:25px;line-height:1px}
+</style></head>
+<body>
+<div id="a"><span>ab</span><br><span>cd</span><br><span>ef</span></div>
+<div id="b"><span>ab</span><br><span>cd</span><br><span>ef</span></div>
+<div id="c"><span>ab</span><br><span>cd</span><br><span>ef</span></div>
+<div id="d"><span>ab</span><br><span>cd</span><br><span>ef</span></div>
+<div id="e"><span>ab</span><br><span>cd</span><br><span>ef</span></div>
+<div id="f"><span>ab</span><br><span>cd</span></div>
+<div id="g"><span>ab</span><br><span class="m">cd</span><br><span>ef</span></div>
+<div id="h"><span>ab</span><br><span class="m">cd</span><br><span>ef</span></div>
+<div id="i"><span>ab</span><br><span>cd</span><br><span>ef</span></div>
+</body></html>

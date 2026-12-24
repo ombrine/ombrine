@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -216,7 +217,7 @@ func (b *Browser) paintGhost(p *painter) {
 	}
 	p.panel(r, 8)
 	p.text(tabTitle(d.t), r.Min.X+12, p.baseline(r.Min.Y+2, 24), r.W()-24, colText)
-	p.text("Release to open in a new window", r.Min.X+12, p.baseline(r.Min.Y+26, 24), r.W()-24, colTextDim)
+	p.text(i18n.T("tabs_overlay.release_new_window", "Release to open in a new window"), r.Min.X+12, p.baseline(r.Min.Y+26, 24), r.W()-24, colTextDim)
 }
 
 // tickTabs runs on the UI ticker: hover cards, the memory saver, mute
@@ -224,7 +225,9 @@ func (b *Browser) paintGhost(p *painter) {
 // spinners of loading background tabs.
 func (b *Browser) tickTabs() {
 	b.tickHoverCard()
+	b.vtabsTick() // vtabs.go: expand the collapsed list on hover
 	b.tickMemorySaver()
+	b.tickMemGovernor() // memgovernor.go
 	b.syncAllMute()
 	if b.tx.toast != "" && time.Now().After(b.tx.toastTill) {
 		b.tx.toast = ""

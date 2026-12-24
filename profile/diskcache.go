@@ -297,7 +297,19 @@ func (c *DiskCache) Save(r *netload.CachedResponse) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || len(c.queue) >= maxSaveQueue || c.queueBytes+total > maxSaveQueueBytes {
-		return // dropped: the disk is behind (the memory cache still has it)
+		// dropped: the disk is behind. Holds now says no, so the memory
+		// cache keeps this entry whole; an older version on disk must not
+		// stand in for it
+		if !c.closed {
+			if old := c.pending[r.Key]; old != nil {
+				old.deleted = true
+				delete(c.pending, r.Key)
+			}
+			if e := c.index[r.Key]; e != nil {
+				c.removeLocked(e)
+			}
+		}
+		return
 	}
 	if old := c.pending[r.Key]; old != nil {
 		old.superseded = true
@@ -341,8 +353,15 @@ func (c *DiskCache) writer() {
 		if c.pending[p.key] == p {
 			delete(c.pending, p.key)
 		}
-		if err != nil || p.superseded {
+		if p.superseded {
 			continue // a later save of the key writes the same file
+		}
+		if err != nil {
+			// not written: an older version of the key on disk is stale
+			if old := c.index[p.key]; old != nil && c.pending[p.key] == nil {
+				c.removeLocked(old)
+			}
+			continue
 		}
 		if p.deleted {
 			os.Remove(path)
@@ -361,6 +380,22 @@ func (c *DiskCache) writer() {
 		c.evictLocked()
 	}
 }
+
+// Holds reports, without I/O, whether the cache has an entry for key
+// now, written or queued (netload.CacheStoreHolder): a Save it dropped
+// (queue full, entry too large, closed) is not held, and the memory
+// cache then keeps that entry whole. A queued save whose write fails
+// later becomes a miss.
+func (c *DiskCache) Holds(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	return c.pending[key] != nil || c.index[key] != nil
+}
+
+var _ netload.CacheStoreHolder = (*DiskCache)(nil)
 
 // flush waits until the queued saves are written.
 func (c *DiskCache) flush() {

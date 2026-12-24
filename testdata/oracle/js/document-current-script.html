@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>document.currentScript in every kind of script execution</title>
+<script id="setup">
+window.R = [];
+function d(x) { return x === null ? "null" : x === undefined ? "undefined" : x.id ? x.tagName + "#" + x.id : x.tagName ? x.tagName : String(x); }
+function CS(k, v) { R.push(k + "=" + (typeof v === "string" ? v : d(v))); }
+CS("setup:sync", document.currentScript);
+</script>
+</head>
+<body>
+<!--probe:R-->
+<script id="inl">
+CS("inl:sync", document.currentScript);
+Promise.resolve().then(function () { CS("inl:then", document.currentScript); });
+queueMicrotask(function () { CS("inl:qm", document.currentScript); });
+(async function () { await null; CS("inl:await", document.currentScript); })();
+setTimeout(function () { CS("inl:timeout", document.currentScript); }, 0);
+setTimeout('CS("inl:timeoutString", document.currentScript)', 0);
+// a script-inserted inline script runs synchronously, nested: it sees
+// itself, the outer value comes back afterwards, and its microtasks run
+// in the outer script's checkpoint
+var n = document.createElement("script");
+n.id = "nest";
+n.text = 'CS("nest:sync", document.currentScript); Promise.resolve().then(function () { CS("nest:then", document.currentScript); });';
+document.body.appendChild(n);
+CS("inl:afterNested", document.currentScript);
+// synchronous event dispatch from a script sees the dispatching script
+document.addEventListener("cs-probe", function () { CS("inl:event", document.currentScript); });
+document.dispatchEvent(new Event("cs-probe"));
+// another document never has a current script
+CS("inl:otherDoc", document.implementation.createHTMLDocument("x").currentScript);
+</script>
+<script id="ext" src="document-current-script-ext.js" onload="CS('ext:onload', document.currentScript)"></script>
+<script id="def" defer src="document-current-script-ext.js?defer"></script>
+<script id="asy" async src="document-current-script-ext.js?async"></script>
+<script id="ins">
+CS("ins:sync", document.currentScript);
+// script-inserted external scripts (async by default, and async=false)
+var a = document.createElement("script");
+a.id = "dyn";
+a.src = "document-current-script-ext.js?dyn";
+a.onload = function () { CS("dyn:onload", document.currentScript); };
+document.head.appendChild(a);
+var b = document.createElement("script");
+b.id = "dynord";
+b.async = false;
+b.src = "document-current-script-ext.js?dynord";
+document.head.appendChild(b);
+CS("ins:after", document.currentScript);
+</script>
+<script id="dwo">
+document.write('<script id="dw">CS("dw:sync", document.currentScript); Promise.resolve().then(function () { CS("dw:then", document.currentScript); });<\/script>');
+CS("dwo:afterWrite", document.currentScript);
+</script>
+<script id="mod" type="module">
+CS("mod:sync", document.currentScript);
+Promise.resolve().then(function () { CS("mod:then", document.currentScript); });
+</script>
+<div id="host"></div>
+<script id="shd">
+var sr = document.getElementById("host").attachShadow({ mode: "open" });
+var ss = document.createElement("script");
+ss.id = "inshadow";
+ss.text = 'CS("inshadow:sync", document.currentScript);';
+sr.appendChild(ss);
+CS("shd:after", document.currentScript);
+var dm = document.createElement("script");
+dm.id = "dynmod";
+dm.type = "module";
+dm.text = 'CS("dynmod:sync", document.currentScript);';
+document.body.appendChild(dm);
+CS("shd:afterModule", document.currentScript);
+</script>
+<script id="err">
+window.addEventListener("error", function (e) { if (String(e.message).indexOf("cs-boom") >= 0) { CS("err:onerror", document.currentScript); e.preventDefault(); } });
+Promise.resolve().then(function () { CS("err:then", document.currentScript); });
+throw new Error("cs-boom");
+</script>
+<script id="last">
+addEventListener("DOMContentLoaded", function () { CS("dcl", document.currentScript); });
+addEventListener("load", function () {
+  CS("load", document.currentScript);
+  setTimeout(function () { CS("done", document.currentScript); window.done = true; }, 50);
+});
+</script>
+</body></html>

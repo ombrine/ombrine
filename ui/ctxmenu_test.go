@@ -44,7 +44,7 @@ func (w *imgClipWindow) clipImage() []byte {
 	return w.png
 }
 
-// titleIs compares a window title ("<page title> — Browser") with a page
+// titleIs compares a window title ("<page title> — Ombrine") with a page
 // title.
 func titleIs(title, page string) bool {
 	return title == page || strings.HasPrefix(title, page+" — ")
@@ -174,7 +174,7 @@ func TestPageContextMenuChromiumSets(t *testing.T) {
 	labels = openCtxMenu(t, b, fw, 600, ch+400)
 	time.Sleep(100 * time.Millisecond)
 	saveShot(t, fw, "ctx-page.png")
-	wantLabels(t, "page", labels, "Back", "Forward", "Reload", "Save as…", "Print…", "View page source")
+	wantLabels(t, "page", labels, "Back", "Forward", "Reload", "Save as…", "Print…", "Save as PDF…", "View page source")
 	clickMenuEntry(t, b, fw, "View page source")
 	waitUntil(t, "view source", func() bool { return strings.HasPrefix(win.Title(), "view-source:") })
 	if u := ctxTabURLs(t, b); len(u) != 2 || u[1] != "view-source:"+srv.URL+"/" {
@@ -305,9 +305,15 @@ func TestCaretBrowsingDontAskAgain(t *testing.T) {
 	prof := profile.OpenInMemory()
 	b, done := startMenuUI(t, Config{Window: win, Home: srv.URL + "/", Profile: prof, Scripting: true, Quiet: true})
 	waitUntil(t, "page", func() bool { return titleIs(win.Title(), "ready") })
+	// a copy of the dialog's fields: the ui goroutine keeps changing
+	// the dialog (reading them here raced, race sweep 2026-12-24)
 	dialog := func() *dialogState {
 		var d *dialogState
-		onUI(t, b, func() { d = b.cur().dialog })
+		onUI(t, b, func() {
+			if cur := b.cur().dialog; cur != nil {
+				d = &dialogState{title: cur.title, suppress: cur.suppress}
+			}
+		})
 		return d
 	}
 	pressKey(win, "F7", 0)

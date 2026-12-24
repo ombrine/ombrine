@@ -11,6 +11,7 @@ import (
 
 	"browser/dom"
 	"browser/imagecodec"
+	"browser/internal/brand"
 	"browser/netload"
 	"browser/resource"
 	"browser/svg"
@@ -58,6 +59,23 @@ func (p *Page) checkFavicon() {
 		return
 	}
 	st.favVer = ds.doc.Version
+	if isInternalPage(ds.url) { // about: pages show the product logo, fetched from nowhere
+		if st.favURL != internalFaviconKey {
+			st.favURL = internalFaviconKey
+			if icon := internalFavicon(p.dpr); icon != nil {
+				st.favSent = true
+				p.cfg.OnFavicon(icon)
+			}
+		}
+		return
+	}
+	if ds.bf.errorPage {
+		// the browser's error or interstitial page (neterror.go
+		// historyTitled): no icon fetched from the site that failed, was
+		// blocked or is not trusted (an HTTPS-Only or dangerous-site
+		// interstitial must not contact it), and none stored for it
+		return
+	}
 	u := ds.faviconURL()
 	if u == nil || u.String() == st.favURL {
 		return
@@ -67,7 +85,10 @@ func (p *Page) checkFavicon() {
 	seq := st.favSeq
 	fonts := p.fonts
 	var icon image.Image
-	fut := ds.decodeAfter(ds.fetchSub(u, netload.DestImage), func(f *future) {
+	var sub *future
+	// browser-initiated: page CSP (img-src) does not apply, as in Chromium (csp.go)
+	ds.withFetchCSP(cspReq{skip: true}, func() { sub = ds.fetchSub(u, netload.DestImage) })
+	fut := ds.decodeAfter(sub, func(f *future) {
 		defer func() {
 			if r := recover(); r != nil {
 				icon = nil
@@ -83,6 +104,18 @@ func (p *Page) checkFavicon() {
 		st.favSent = true
 		p.cfg.OnFavicon(icon)
 	})
+}
+
+// internalFaviconKey marks in favURL that the logo was sent.
+const internalFaviconKey = "internal:logo"
+
+// internalFavicon is the favicon of internal pages: the logo's dedicated
+// 16 px drawing for tabs drawn at about 1x, else the 32 px icon.
+func internalFavicon(dpr float64) image.Image {
+	if dpr > 1.25 {
+		return brand.Icon(32)
+	}
+	return brand.Icon(16)
 }
 
 // faviconURL picks the icon of the document (nil: none).

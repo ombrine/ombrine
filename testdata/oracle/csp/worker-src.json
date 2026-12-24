@@ -1,0 +1,13 @@
+{
+  "title": "CSP worker-src 'none': same-origin and blob: dedicated workers are blocked (no message, error event or throw)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "(R.w||[]).slice().sort()"
+    },
+    {
+      "js": "V.map(function(v){return v.replace(/blob:[^ ]*/,'blob:URL')}).sort()"
+    }
+  ]
+}

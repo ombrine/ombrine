@@ -1,0 +1,10 @@
+{
+  "title": "A :where(:root, :host) rule matches the root element of a document",
+  "source": "dogfood reduction (naver.com design tokens)",
+  "probes": [
+    {
+      "js": "document.getElementById(\"out\").textContent"
+    }
+  ],
+  "allow_errors": true
+}

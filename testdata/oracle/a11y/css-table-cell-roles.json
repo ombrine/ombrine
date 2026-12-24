@@ -1,0 +1,9 @@
+{
+  "title": "display:table-cell is a LayoutTableCell only inside a table row, display:table-row only inside a table; lone ones stay generic (checked by -a11y)",
+  "source": "top-site pattern reduction (government portal search box and popular-links list), rewritten as original markup",
+  "probes": [
+    {
+      "js": "document.querySelectorAll('.c, .search-item, .action-link__wrapper').length"
+    }
+  ]
+}

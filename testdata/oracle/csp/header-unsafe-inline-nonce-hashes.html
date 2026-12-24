@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP header with 'unsafe-inline', a nonce and hashes (a large site's landing page): unlisted inline scripts are blocked; base64url hashes, CRLF-normalized text, document.write and non-script types</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script nonce="n0nce">window.R={};window.V=[];window.done=false;
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.blockedURI,e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+</head>
+<body>
+<script>L("log","hash-std")</script>
+<script>L("log","hash-b64url")</script>
+<script>
+L("log","hash-crlf");
+</script>
+<script>L("log","raw&amp;text")</script>
+<script type="text/javascript">L("log","unlisted")</script>
+<script type="application/ld+json">{"@context":"https://schema.org"}</script>
+<script nonce="n0nce">document.write('<script nonce="n0nce">L("log","dw-nonce")<\/script><script>L("log","dw-none")<\/script>');L("log","after-dw")</script>
+<script nonce="n0nce">var c=document.createElement("script");c.textContent="L(\"log\",\"hash-std\")";document.body.appendChild(c);L("log","end")</script>
+</body></html>

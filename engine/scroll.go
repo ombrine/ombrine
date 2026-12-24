@@ -121,10 +121,12 @@ func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) bool {
 		}
 		sw, sh, cw, ch := t.ScrollInfo(n)
 		x, y := t.ScrollPosition(n)
-		canY := scrollableStyle(cs.OverflowY) && sh > ch+0.5 && (dy > 0 && y < sh-ch-0.5 || dy < 0 && y > 0.5)
+		lb := n.IsHTMLElement("select") && isListBox(n) // list boxes scroll their rows (listbox.go)
+		canY := (scrollableStyle(cs.OverflowY) || lb) && sh > ch+0.5 && (dy > 0 && y < sh-ch-0.5 || dy < 0 && y > 0.5)
 		canX := scrollableStyle(cs.OverflowX) && sw > cw+0.5 && (dx > 0 && x < sw-cw-0.5 || dx < 0 && x > 0.5)
 		if canY || canX {
 			ds.setElementScroll(n, x+dx, y+dy)
+			ds.noteUserScroll(n) // touchind.go: overlay scroll indicators
 			return true
 		}
 		// overscroll-behavior contain/none on a scroll container stops
@@ -157,6 +159,7 @@ func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) bool {
 	ox, oy := ds.scrollX, ds.scrollY
 	ds.scrollTo(ds.scrollX+dx, ds.scrollY+dy)
 	if ds.scrollX != ox || ds.scrollY != oy {
+		ds.noteUserScroll(nil) // touchind.go
 		return true
 	}
 	// a frame's root overscroll-behavior keeps the delta from chaining
@@ -195,6 +198,9 @@ func (ds *docState) handleWheel(e platform.WheelEvent) bool {
 	in := &ds.in
 	dpr := ds.p.dpr
 	in.mx, in.my = float64(e.X)/dpr, float64(e.Y)/dpr
+	if ds.popupWheel(e) { // selectkeys.go: the wheel scrolls the open popup
+		return true
+	}
 	if in.popup != nil {
 		in.popup = nil
 		ds.p.dirty = true

@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"browser/gfx/text"
+	"browser/internal/csp"
 	"browser/internal/origin"
 	"browser/internal/secfetch"
 	"browser/js"
@@ -36,8 +37,11 @@ import (
 
 // Worker resource defaults (see Options).
 const (
-	DefaultMaxWorkers        = 16
-	DefaultWorkerMemoryLimit = 256 << 20
+	DefaultMaxWorkers = 16
+	// DefaultMaxWorkersIsolated is the default for cross-origin isolated
+	// pages, whose shared-memory thread pools start many workers at once
+	DefaultMaxWorkersIsolated = 64
+	DefaultWorkerMemoryLimit  = 256 << 20
 )
 
 // workerQueueFactor bounds the workers waiting for a slot: a page may
@@ -119,6 +123,11 @@ func (w *Window) workerBudget() *workerGroup {
 		max := top.opts.MaxWorkers
 		if max == 0 {
 			max = DefaultMaxWorkers
+			if top.CrossOriginIsolated() {
+				// thread pools of isolated pages (Emscripten pthreads:
+				// ffmpeg.wasm starts 32 workers and waits for all)
+				max = DefaultMaxWorkersIsolated
+			}
 		}
 		top.msg.grp = &workerGroup{max: max}
 	}
@@ -144,7 +153,8 @@ type workerObj struct {
 // workerConfig is everything the worker goroutine needs, computed by the
 // creator on its own goroutine.
 type workerConfig struct {
-	url           *url.URL // script URL (fragment kept)
+	url           *url.URL      // script URL (fragment kept)
+	blob          *blobURLEntry // blob: script URL: its entry when the constructor ran
 	module        bool
 	name          string
 	credentials   secfetch.Credentials
@@ -154,6 +164,7 @@ type workerConfig struct {
 	creatorSpace  netload.AddressSpace // the creator's IP address space (Window.addrSpace)
 	topURL        *url.URL             // top-level document URL
 	siteCookies   *url.URL             // the creator's site for cookies (document.go)
+	crossSite     bool                 // the creator's crossSiteAncestor (crosssite.go)
 	partition     string               // top-level site (storage key)
 	bucket        StorageBucket        // storage bucket (IndexedDB); nil for opaque origins
 	secure        bool                 // isSecureContext
@@ -161,6 +172,16 @@ type workerConfig struct {
 	fonts         *text.FontDB
 	opts          Options
 	nb            *netBudget // the creating page's network budget (netbudget.go)
+	creatorCSP    *csp.List  // the creator's CSP list (inherited by blob: and data: workers)
+	// creatorRefPolicy: the creator's referrer policy (the script fetch's;
+	// inherited by blob: and data: workers, referrer.go)
+	creatorRefPolicy string
+	useGPU           bool // the creator's GPU WebGL decision (webgl_gpu.go)
+	// noPlatformVideo: the creator's site may not use hardware/OS video
+	// codecs (hwvideo_policy.go; WebCodecs in the worker)
+	noPlatformVideo bool
+	// canvasShared: the creating page's canvas budget (offscreen_xfer.go)
+	canvasShared *canvasShared
 }
 
 // workerHandle links a Worker object and its worker. Fields are
@@ -187,7 +208,7 @@ func (w *Window) installWorker() {
 	}
 	wc := w.DefineClass("Worker", "EventTarget", func(c *Call) js.Value {
 		c.Need(1)
-		raw := c.Str(0)
+		raw := w.ttValue(c, c.Arg(0), ttScriptURL, false, "Worker constructor", "Failed to construct 'Worker': ") // trustedtypes.go
 		u, err := w.resolveURLEnc(raw)
 		if err != nil {
 			c.DOMError("SyntaxError", "Failed to construct 'Worker': The URL '"+raw+"' is invalid.")
@@ -229,6 +250,12 @@ func (w *Window) installWorker() {
 		obj.SetJSObject(c.This.Object())
 		c.This.Object().SetHost(obj)
 
+		// CSP worker-src (fallbacks child-src, script-src, default-src):
+		// no exception, an error event from a task (Chromium)
+		if !w.cspAllowsRequest(csp.WorkerSrc, u) {
+			w.Post("dom-manipulation", func() { w.FireEvent(obj, "error", false, false) })
+			return js.Undefined
+		}
 		grp := w.workerBudget()
 		if w.msgDead() {
 			w.Post("dom-manipulation", func() { w.FireEvent(obj, "error", false, false) })
@@ -238,11 +265,12 @@ func (w *Window) installWorker() {
 		cfg := workerConfig{url: u, module: typ == "module", name: name, credentials: secfetch.CredSameOrigin,
 			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), creatorSpace: w.addrSpace(), topURL: w.topDocURL(),
 			secure: w.secureContext(), loader: w.host.Loader(), fonts: w.host.Fonts(),
-			nb: w.netBudget()}
+			nb: w.netBudget(), creatorCSP: w.CSPList(), creatorRefPolicy: w.docReferrerPolicy(),
+			useGPU: w.webglGPUAllowed(), noPlatformVideo: w.noPlatformVideo()}
 		if w.wk != nil {
 			cfg.partition, cfg.secure = w.wk.partition, w.wk.secure
 		} else {
-			cfg.partition = siteKey(w.topWindow().effOrigin())
+			cfg.partition = w.storagePartition() // crosssite.go
 		}
 		if !org.IsOpaque() && org.Key() == creator.Key() {
 			cfg.bucket = w.storageBucket()
@@ -255,6 +283,7 @@ func (w *Window) installWorker() {
 		} else {
 			cfg.siteCookies = crossSiteForCookies()
 		}
+		cfg.crossSite = w.crossSiteAncestor() // crosssite.go: the worker's requests inherit it
 		if cfg.module {
 			switch cred {
 			case "omit":
@@ -263,7 +292,20 @@ func (w *Window) installWorker() {
 				cfg.credentials = secfetch.CredInclude
 			}
 		}
+		if strings.EqualFold(u.Scheme, "blob") {
+			// the URL record keeps its blob URL entry (URL parser):
+			// revokeObjectURL right after new Worker() must not fail
+			cfg.blob = lookupBlobURL(u.String())
+		}
 		cfg.opts = w.workerOptions()
+		if w.cv != nil {
+			cfg.canvasShared = w.cv.shared
+		}
+		if strings.EqualFold(u.Scheme, "data") {
+			// HTML: a data: URL worker is never cross-origin isolated
+			// (it keeps the owner's embedder policy: a local scheme)
+			cfg.opts.CrossOriginIsolated = false
+		}
 		h := &workerHandle{parent: w, obj: obj, outside: &portCore{}, inside: &portCore{}, group: grp,
 			loop: newWorkerLoop(), cfg: cfg, done: make(chan struct{})}
 		entangle(h.outside, h.inside)
@@ -420,7 +462,9 @@ func (h *workerHandle) fireLoadError() {
 // there (HTML "runtime script errors" in workers), which for a creating
 // worker repeats the propagation one level up.
 func (h *workerHandle) propagateError(d *EventData) {
-	if d == nil || h.terminated.Load() {
+	// (an AudioWorklet realm, webaudio_worklet.go, has no Worker object:
+	// its errors go to the console only)
+	if d == nil || h.obj == nil || h.terminated.Load() {
 		return
 	}
 	msg, file, line, col := d.Message, d.Filename, d.Lineno, d.Colno

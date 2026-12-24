@@ -83,7 +83,7 @@ func (h *uiHarness) key(k, text string, m platform.Mods) {
 }
 
 func (h *uiHarness) typeURL(u string) {
-	h.key("l", "l", platform.ModCtrl)
+	h.key("l", "l", accelMod())
 	for _, r := range u {
 		h.key(string(r), string(r), 0)
 	}
@@ -275,7 +275,7 @@ func TestUIFullscreenNotice(t *testing.T) {
 	if text != "Press Esc to exit full screen" {
 		t.Errorf("F11 notice %q", text)
 	}
-	h.key("l", "l", platform.ModCtrl)
+	h.key("l", "l", accelMod())
 	h.key("Escape", "", 0)
 	waitUntil(t, "Escape with focused address bar", func() bool { ok := false; h.call(func() { ok = !h.b.fullscreen }); return ok })
 }
@@ -371,10 +371,10 @@ func TestUIJSDialogs(t *testing.T) {
 	h.waitTitle("other")
 
 	// closing a tab whose page waits for a dialog
-	h.key("t", "t", platform.ModCtrl)
+	h.key("t", "t", accelMod())
 	h.typeURL(srv.URL + "/loop")
 	waitUntil(t, "loop dialog 2", func() bool { d := dlg(); return d != nil })
-	h.key("w", "w", platform.ModCtrl)
+	h.key("w", "w", accelMod())
 	waitUntil(t, "tab closed", func() bool { n := 0; h.call(func() { n = len(h.b.tabs) }); return n == 1 })
 	h.waitTitle("other")
 }

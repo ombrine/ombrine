@@ -1,0 +1,13 @@
+{
+  "title": "Two CSP metas are both enforced: a script must satisfy both (only the nonce common to both runs); violations carry the violated policy",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

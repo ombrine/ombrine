@@ -1,0 +1,10 @@
+{
+  "title": "An about:blank iframe inherits a CSP without 'unsafe-eval': eval and Function in its realm throw",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "[R.childEval,R.childFunction,R.parentEval]"
+    }
+  ]
+}

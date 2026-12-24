@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>document.write of an external script from a script: it runs after the writing script</title>
+<script>window.R = []; function d(x) { return x === null ? "null" : x.id ? x.tagName + "#" + x.id : String(x); }
+function CS(k, v) { R.push(k + "=" + (typeof v === "string" ? v : d(v))); }</script>
+</head>
+<body>
+<!--probe:R-->
+<script id="dwo">
+// HTML: the written parser-blocking script pauses the parser (the script
+// nesting level is not zero); it runs once the writing script returned,
+// so it has not run yet here, and markup written after it is parsed
+// only after it ran
+document.write('<script id="dwext" src="document-current-script-ext.js?dwext"><\/script>');
+CS("dwo:extRan", String(R.some(function (r) { return r.indexOf("dwext:sync") === 0; })));
+document.write('<p id="after">after</p>');
+CS("dwo:afterParsed", String(!!document.getElementById("after")));
+CS("dwo:end", document.currentScript);
+</script>
+<script>
+CS("next:extRan", String(R.some(function (r) { return r.indexOf("dwext:sync") === 0; })));
+addEventListener("load", function () { setTimeout(function () { window.done = true; }, 50); });
+</script>
+</body></html>

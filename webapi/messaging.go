@@ -41,6 +41,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"weak"
 
 	"golang.org/x/net/publicsuffix"
@@ -113,7 +114,9 @@ type portCore struct {
 	enabled   bool            // port message queue enabled
 	closed    bool
 	queue     []*message
-	scheduled int // delivery tasks posted to owner for gen
+	scheduled int  // delivery tasks posted to owner for gen
+	retry     bool // a retry of refused delivery tasks is pending (scheduleLocked)
+	backoff   time.Duration
 }
 
 func entangle(a, b *portCore) { a.peer, b.peer = b, a }
@@ -164,10 +167,34 @@ func (pc *portCore) scheduleLocked() {
 		return
 	}
 	for pc.scheduled < len(pc.queue) {
-		pc.scheduled++
 		owner, gen := pc.owner, pc.gen
-		owner.Post("posted-message", func() { pc.deliverOne(owner, gen) })
+		if !owner.tryPost("posted-message", func() { pc.deliverOne(owner, gen) }) {
+			// a full worker queue refused the task: count it as not
+			// scheduled and retry later, or the message would be stranded
+			pc.retryLocked(owner)
+			return
+		}
+		pc.scheduled++
 	}
+	pc.backoff = 0
+}
+
+// retryLocked schedules the queue again after a delay (backing off up
+// to 1 s) unless the owning worker was terminated. msgMu held.
+func (pc *portCore) retryLocked(owner *Window) {
+	if pc.retry || (owner.wk != nil && owner.wk.h.terminated.Load()) {
+		return
+	}
+	pc.retry = true
+	pc.backoff = min(max(2*pc.backoff, 10*time.Millisecond), time.Second)
+	time.AfterFunc(pc.backoff, func() {
+		msgMu.Lock()
+		pc.retry = false
+		if pc.owner == owner {
+			pc.scheduleLocked()
+		}
+		msgMu.Unlock()
+	})
 }
 
 // deliverOne is a posted-message task of owner: it fires the message
@@ -292,6 +319,12 @@ func (w *Window) deliverMessage(t dom.EventTarget, m *message, org string, sourc
 		return
 	}
 	data, ports, err := w.deserializeMessage(m)
+	if m.deliver != nil {
+		if err == nil {
+			m.deliver(w, data)
+		}
+		return
+	}
 	typ := "message"
 	if err != nil {
 		typ, data, ports = "messageerror", js.Null, nil
@@ -523,13 +556,8 @@ func (ch *bcChannel) unregisterLocked() {
 // top-level document (storage partitioning). BroadcastChannel messages
 // only reach channels of the same key.
 func (w *Window) storageKey() string {
-	var part string
-	if w.wk != nil {
-		part = w.wk.partition
-	} else {
-		part = siteKey(w.topWindow().effOrigin())
-	}
-	return w.effOrigin().Key() + "\x00" + part
+	part := w.storagePartition() // crosssite.go
+	return w.opts.StorageNamespace + "\x00" + w.effOrigin().Key() + "\x00" + part
 }
 
 // siteKey serializes the schemeful site of an origin (opaque origins are

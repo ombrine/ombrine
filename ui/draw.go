@@ -60,6 +60,9 @@ func (p *painter) text(s string, x, y, maxW float64, paint gfx.Paint) {
 	}
 	s = clipRunes(s, maxPaintRunes)
 	if maxW > 0 && p.measure(s) > maxW {
+		if textElided != nil { // tests (fitlayout.go)
+			textElided(s, p.measure(s), maxW)
+		}
 		r := []rune(s)
 		lo, hi := 0, len(r)
 		for lo < hi {

@@ -1,0 +1,22 @@
+{
+  "title": "CSP style-src-attr 'none' with style-src 'unsafe-inline': style attributes are blocked, <style> elements apply",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "color"
+    },
+    {
+      "css": "#b",
+      "prop": "color"
+    },
+    {
+      "css": "#c",
+      "prop": "color"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

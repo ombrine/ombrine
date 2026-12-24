@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cache API: put/match/delete rules (fragments, ignoreSearch, ignoreMethod, Vary, ignoreVary), put errors, consumed bodies, add/addAll</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+</head>
+<body>
+<script>window.done=false;window.R={put:{},match:{},vary:{},add:{},resp:{}};
+function name(p){return p.then(function(){return "ok"},function(e){return e.name})}
+function path(u){var x=new URL(u);return x.pathname+x.search+x.hash}
+(async function(){
+  await caches.delete("ora-rules");
+  var c=await caches.open("ora-rules"),P=R.put,M=R.match,V=R.vary,A=R.add,S=R.resp;
+  // put errors
+  P.post=await name(c.put(new Request("/p",{method:"POST",body:"x"}),new Response("x")));
+  P.partial=await name(c.put("/p",new Response("x",{status:206})));
+  P.varyStar=await name(c.put("/p",new Response("x",{headers:{Vary:"Accept, *"}})));
+  var used=new Response("u");await used.text();
+  P.usedBody=await name(c.put("/p",used));
+  P.scheme=await name(c.put("data:text/plain,x",new Response("x")));
+  P.notResponse=await name(c.put("/p",{}));
+  P.noArgs=await name(c.put("/p"));
+  P.errorResponse=await name(c.put("/err",Response.error()));
+  var fresh=new Response("body");
+  P.okPut=await name(c.put("/a?x=1#f1",fresh));
+  P.consumed=[fresh.bodyUsed,await name(fresh.text())];
+  // matching
+  M.exact=await (await c.match("/a?x=1")).text();
+  M.otherFragment=await (await c.match("/a?x=1#f2")).text();
+  M.noSearch=String(await c.match("/a"));
+  M.ignoreSearch=await (await c.match("/a?y=2",{ignoreSearch:true})).text();
+  M.head=String(await c.match(new Request("/a?x=1",{method:"HEAD"})));
+  M.headIgnore=await (await c.match(new Request("/a?x=1",{method:"HEAD"}),{ignoreMethod:true})).text();
+  M.keyUrl=path((await c.keys())[0].url);
+  var r1=await c.match("/a?x=1"),r2=await c.match("/a?x=1");
+  M.fresh=[r1!==r2,r1.bodyUsed];
+  // response and request objects from the cache
+  await c.put("/r",new Response("resp",{status:299,statusText:"Odd",headers:{"X-One":"1","Content-Type":"text/x-test"}}));
+  var r=await c.match("/r");
+  S.props=[r.type,r.status,r.statusText,r.ok,r.redirected,r.url,r.headers.get("x-one"),r.headers.get("content-type")];
+  S.immutable=(function(){try{r.headers.set("a","b");return "ok"}catch(e){return e.name}})();
+  await c.put(new Request("/q",{headers:{"X-Req":"v"},mode:"same-origin",credentials:"omit"}),new Response("q"));
+  var q=(await c.keys("/q"))[0];
+  S.request=[q.method,path(q.url),q.headers.get("x-req"),q.mode,q.credentials,q.redirect];
+  await c.put(new Request("/q2",{credentials:"include",cache:"no-store",redirect:"manual",referrerPolicy:"origin",integrity:"sha256-abc",referrer:""}),new Response("q2"));
+  var q2=(await c.keys("/q2"))[0];
+  S.request2=[q2.mode,q2.credentials,q2.cache,q2.redirect,q2.referrerPolicy,q2.integrity,q2.referrer,q2.destination,q2.keepalive];
+  var q3=(await c.keys("/a?x=1"))[0];
+  S.request3=[q3.mode,q3.credentials,q3.cache,q3.redirect,q3.referrerPolicy,q3.referrer===location.href,q3.referrer];
+  S.requestImmutable=(function(){try{q.headers.set("a","b");return "ok"}catch(e){return e.name}})();
+  await c.put("/null",new Response(null,{status:204}));
+  var nb=await c.match("/null");S.nullBody=[nb.status,nb.body===null];
+  // Vary
+  await c.put(new Request("/v",{headers:{"Accept-Language":"fr"}}),new Response("fr",{headers:{Vary:"Accept-Language"}}));
+  V.noHeader=String(await c.match("/v"));
+  V.same=await (await c.match(new Request("/v",{headers:{"Accept-Language":"fr"}}))).text();
+  V.other=String(await c.match(new Request("/v",{headers:{"Accept-Language":"de"}})));
+  V.ignore=await (await c.match("/v",{ignoreVary:true})).text();
+  await c.put(new Request("/v",{headers:{"Accept-Language":"de"}}),new Response("de",{headers:{Vary:"Accept-Language"}}));
+  V.afterSecondPut=(await c.matchAll("/v",{ignoreVary:true})).length;
+  // put replaces the entry and moves it last; delete
+  await c.put("/a?x=1",new Response("again"));
+  R.order=(await c.keys()).map(function(k){return path(k.url)});
+  R.del=[await c.delete("/a",{ignoreSearch:true}),await c.delete("/a",{ignoreSearch:true}),await c.delete(new Request("/r",{method:"POST",body:"z"}))];
+  R.orderAfterDelete=(await c.keys()).map(function(k){return path(k.url)});
+  // add/addAll: this page itself and a missing resource
+  var self=location.pathname;
+  A.add=await name(c.add(self));
+  var got=await c.match(self);
+  A.added=[got.type,got.status,got.ok,path(got.url)===self,(await got.text()).indexOf("ora-rules")>0];
+  A.missing=await name(c.add(self+".missing-file"));
+  A.allMissing=await name(c.addAll([self+"?b=1",self+".missing-file"]));
+  A.allMissingStored=String(await c.match(self+"?b=1"));
+  A.dup=await name(c.addAll([self+"?d=1",self+"?d=1#h"]));
+  A.dupExact=await name(c.addAll([self+"?e=1",self+"?e=1"]));
+  A.dupStored=(await c.matchAll(self,{ignoreSearch:true})).length;
+  A.post=await name(c.add(new Request(self,{method:"POST"})));
+  A.scheme=await name(c.add("data:text/plain,x"));
+  A.empty=await name(c.addAll([]));
+  A.notIterable=await name(c.addAll(5));
+  await caches.delete("ora-rules");
+})().catch(function(e){R.err=String(e)}).then(function(){window.done=true});
+</script>
+</body></html>

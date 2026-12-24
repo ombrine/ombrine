@@ -1,0 +1,16 @@
+{
+  "title": "MediaRecorder on a MediaStreamAudioDestinationNode: audio/webm;codecs=opus by default, PCM with timeslices, video/webm with an audio-only stream (video/webm;codecs=opus)",
+  "wait": "window.R && R.done",
+  "probes": [
+    {
+      "js": "R.err || [R.ctx, R.log, R.head, R.state]"
+    },
+    {
+      "js": "[R.log2, R.slices]"
+    },
+    {
+      "js": "R.log3"
+    }
+  ],
+  "known_failure": "the AudioContext starts suspended here (no user activation) and Chromium's MediaStreamAudioDestinationNode then delivers no audio, so start fires only at stop; ours still feeds the destination track while suspended (webapi/webaudio_stream.go), so start fires with the first Opus frame"
+}

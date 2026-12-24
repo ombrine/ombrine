@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("0")
+string("A:/ 0/ 0")
+byte('k')
+byte('\x03')

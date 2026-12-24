@@ -1,20 +1,28 @@
 // Package appdirs computes the browser's default directories on each OS:
 // the profile (cookies, history, bookmarks, site storage, settings), the
-// HTTP disk cache, the profile location of older versions (migrated by
+// HTTP disk cache, the profile locations of older versions (migrated by
 // package profile) and the roots that page file: loads may never reach
 // (package netload).
 //
 //	           profile                                       disk cache
-//	Linux/BSD  $XDG_DATA_HOME/browser-go/profile             $XDG_CACHE_HOME/browser-go/cache
-//	           (~/.local/share/browser-go/profile)           (~/.cache/browser-go/cache)
-//	macOS      ~/Library/Application Support/browser-go/profile
-//	                                                         ~/Library/Caches/browser-go/cache
-//	Windows    %LOCALAPPDATA%\browser-go\User Data          %LOCALAPPDATA%\browser-go\Cache
+//	Linux/BSD  $XDG_DATA_HOME/ombrine/profile                $XDG_CACHE_HOME/ombrine/cache
+//	           (~/.local/share/ombrine/profile)              (~/.cache/ombrine/cache)
+//	macOS      ~/Library/Application Support/Ombrine/profile
+//	                                                         ~/Library/Caches/Ombrine/cache
+//	Windows    %LOCALAPPDATA%\Ombrine\User Data             %LOCALAPPDATA%\Ombrine\Cache
+//	Android    <filesDir>/ombrine/profile                    <cacheDir>/ombrine/cache
+//
+// Android (under the Java shell: internal/androidenv) uses the app's
+// private files and cache directories (Context.getFilesDir/getCacheDir),
+// so the system can clear the disk cache when storage runs low.
 //
 // Windows uses the local (not roaming) application data folder, as
-// Chrome does, because of the cache and site storage sizes. Older
-// versions used the Linux layout on every OS ($XDG_DATA_HOME or
-// ~/.local/share), and kept the disk cache inside the profile.
+// Chrome does, because of the cache and site storage sizes.
+//
+// Older versions were named browser-go (brand.LegacyName) and used the
+// same folders under that name; before that, they used the Linux layout
+// on every OS ($XDG_DATA_HOME or ~/.local/share) and kept the disk cache
+// inside the profile. LegacyProfileDirs lists those locations.
 package appdirs
 
 import (
@@ -22,21 +30,36 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"browser/internal/androidenv"
+	"browser/internal/brand"
 )
 
-// Name is the browser's directory name.
-const Name = "browser-go"
+// Name is the browser's directory name on Linux and BSDs (lowercase, as
+// is usual there); macOS and Windows use brand.Name ("Ombrine").
+const Name = brand.ID
+
+// LegacyName is the directory name of versions released before the
+// rename, on every OS.
+const LegacyName = brand.LegacyName
 
 // env is what the paths depend on (injected by tests).
 type env struct {
 	goos   string
 	getenv func(string) string
 	home   string // "" if unknown
+	// androidFiles and androidCache are the app's private directories
+	// under the Android shell ("" elsewhere).
+	androidFiles, androidCache string
 }
 
 func osEnv() env {
 	h, _ := os.UserHomeDir()
-	return env{goos: runtime.GOOS, getenv: os.Getenv, home: h}
+	e := env{goos: runtime.GOOS, getenv: os.Getenv, home: h}
+	if androidenv.Active() {
+		e.androidFiles, e.androidCache = androidenv.FilesDir(), androidenv.CacheDir()
+	}
+	return e
 }
 
 var errNoHome = errors.New("appdirs: no home directory")
@@ -68,43 +91,64 @@ func (e env) windowsLocal() (string, error) {
 	return e.homeJoin("AppData", "Local")
 }
 
-// dataRoot is the browser's data folder (the profile's parent).
-func (e env) dataRoot() (string, error) {
+func (e env) nativeLayout() bool {
 	switch e.goos {
-	case "darwin", "ios":
-		return e.homeJoin("Library", "Application Support", Name)
-	case "windows":
-		l, err := e.windowsLocal()
-		return filepath.Join(l, Name), err
+	case "darwin", "ios", "windows":
+		return true
 	}
-	return e.xdgDataRoot()
+	return false
 }
 
-// xdgDataRoot is $XDG_DATA_HOME/browser-go (~/.local/share/browser-go).
-func (e env) xdgDataRoot() (string, error) {
+// name is the current directory name on this OS.
+func (e env) name() string {
+	if e.nativeLayout() {
+		return brand.Name
+	}
+	return Name
+}
+
+// dataRoot is the browser's data folder (the profile's parent) named n.
+func (e env) dataRoot(n string) (string, error) {
+	if e.androidFiles != "" {
+		return filepath.Join(e.androidFiles, n), nil
+	}
+	switch e.goos {
+	case "darwin", "ios":
+		return e.homeJoin("Library", "Application Support", n)
+	case "windows":
+		l, err := e.windowsLocal()
+		return filepath.Join(l, n), err
+	}
+	return e.xdgDataRoot(n)
+}
+
+// xdgDataRoot is $XDG_DATA_HOME/n (~/.local/share/n).
+func (e env) xdgDataRoot(n string) (string, error) {
 	if x := e.absEnv("XDG_DATA_HOME"); x != "" {
-		return filepath.Join(x, Name), nil
+		return filepath.Join(x, n), nil
 	}
-	return e.homeJoin(".local", "share", Name)
+	return e.homeJoin(".local", "share", n)
 }
 
-// cacheRoot is the browser's cache folder.
-func (e env) cacheRoot() (string, error) {
+// cacheRoot is the browser's cache folder named n.
+func (e env) cacheRoot(n string) (string, error) {
+	if e.androidCache != "" {
+		return filepath.Join(e.androidCache, n), nil
+	}
 	switch e.goos {
 	case "darwin", "ios":
-		return e.homeJoin("Library", "Caches", Name)
+		return e.homeJoin("Library", "Caches", n)
 	case "windows":
 		l, err := e.windowsLocal()
-		return filepath.Join(l, Name), err
+		return filepath.Join(l, n), err
 	}
 	if x := e.absEnv("XDG_CACHE_HOME"); x != "" {
-		return filepath.Join(x, Name), nil
+		return filepath.Join(x, n), nil
 	}
-	return e.homeJoin(".cache", Name)
+	return e.homeJoin(".cache", n)
 }
 
-func (e env) profileDir() (string, error) {
-	r, err := e.dataRoot()
+func (e env) profileIn(r string, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
@@ -114,8 +158,7 @@ func (e env) profileDir() (string, error) {
 	return filepath.Join(r, "profile"), nil
 }
 
-func (e env) cacheDir() (string, error) {
-	r, err := e.cacheRoot()
+func (e env) cacheIn(r string, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
@@ -125,14 +168,34 @@ func (e env) cacheDir() (string, error) {
 	return filepath.Join(r, "cache"), nil
 }
 
-func (e env) legacyProfileDir() string {
-	switch e.goos {
-	case "darwin", "ios", "windows":
-		if r, err := e.xdgDataRoot(); err == nil {
-			return filepath.Join(r, "profile")
+func (e env) profileDir() (string, error) { return e.profileIn(e.dataRoot(e.name())) }
+
+func (e env) cacheDir() (string, error) { return e.cacheIn(e.cacheRoot(e.name())) }
+
+// legacyProfileDirs returns where older versions kept the default
+// profile, most recent first: the OS folder under the previous name, then
+// (macOS and Windows) the Linux layout under the previous name.
+func (e env) legacyProfileDirs() []string {
+	var out []string
+	if p, err := e.profileIn(e.dataRoot(LegacyName)); err == nil {
+		out = append(out, p)
+	}
+	if e.nativeLayout() {
+		if r, err := e.xdgDataRoot(LegacyName); err == nil {
+			out = append(out, filepath.Join(r, "profile"))
 		}
 	}
-	return ""
+	return out
+}
+
+// legacyCacheDir returns the default profile's disk cache directory under
+// the previous name ("" if unknown).
+func (e env) legacyCacheDir() string {
+	c, err := e.cacheIn(e.cacheRoot(LegacyName))
+	if err != nil {
+		return ""
+	}
+	return c
 }
 
 func (e env) protectedRoots() []string {
@@ -148,11 +211,27 @@ func (e env) protectedRoots() []string {
 		}
 		out = append(out, p)
 	}
-	add(e.dataRoot())
-	add(e.cacheRoot())
+	add(e.dataRoot(e.name()))
+	add(e.cacheRoot(e.name()))
+	if !e.nativeLayout() {
+		add(e.homeJoin(".local", "share", Name)) // ($XDG_DATA_HOME changed later)
+	}
 	// the locations of older versions, which may still hold a profile
-	add(e.xdgDataRoot())
-	add(e.homeJoin(".local", "share", Name))
+	add(e.dataRoot(LegacyName))
+	add(e.cacheRoot(LegacyName))
+	add(e.xdgDataRoot(LegacyName))
+	add(e.homeJoin(".local", "share", LegacyName))
+	// Android: the whole cache directory (the shell's socket, TMPDIR)
+	// and the Java shell's own data next to the files directory
+	if e.androidCache != "" {
+		add(e.androidCache, nil)
+	}
+	if e.androidFiles != "" {
+		app := filepath.Dir(e.androidFiles)
+		for _, d := range []string{"shared_prefs", "databases", "no_backup", "code_cache"} {
+			add(filepath.Join(app, d), nil)
+		}
+	}
 	return out
 }
 
@@ -164,9 +243,14 @@ func ProfileDir() (string, error) { return osEnv().profileDir() }
 // it may not exist yet).
 func CacheDir() (string, error) { return osEnv().cacheDir() }
 
-// LegacyProfileDir returns where older versions kept the default profile
-// when that differs from ProfileDir (macOS and Windows), else "".
-func LegacyProfileDir() string { return osEnv().legacyProfileDir() }
+// LegacyProfileDirs returns where older versions kept the default profile
+// (absolute, most recent first; none of them is ProfileDir). Package
+// profile moves the first one holding a profile to ProfileDir.
+func LegacyProfileDirs() []string { return osEnv().legacyProfileDirs() }
+
+// LegacyCacheDir returns where older versions kept the default profile's
+// disk cache ("" if unknown).
+func LegacyCacheDir() string { return osEnv().legacyCacheDir() }
 
 // ProtectedRoots returns the folders holding the browser's own data on
 // this OS (current and older default locations, including the cache).

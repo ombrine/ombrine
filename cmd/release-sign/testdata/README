@@ -1,0 +1,6 @@
+Throwaway test keys made with OpenSSL 3.5 (never used for releases):
+  openssl genpkey -algorithm ed25519 -out plain.key
+  openssl pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA256 -iter 2048 -in plain.key -passout pass:test -out openssl-aes256-sha256.key
+  openssl pkcs8 -topk8 -v2 aes-128-cbc -iter 1000 -in plain.key -passout pass:test -out openssl-aes128.key
+  openssl pkey -in plain.key -pubout > openssl-pub.pem
+Passphrase: test

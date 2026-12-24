@@ -1,0 +1,16 @@
+{
+  "title": "CSP blocks inline event handler attributes (script-src-attr), parsed or set later; IDL handlers and addEventListener still run",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "R.b1type"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

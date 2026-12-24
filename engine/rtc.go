@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"browser/internal/i18n"
 	"browser/netload"
 	"browser/profile"
 	"browser/rtc"
@@ -20,8 +21,9 @@ import (
 // design, seat 14).
 //
 // Exposure (design b' "Exposure", decisions D3 and D5): RTCPeerConnection
-// exists only while the WebRTC pref is on (off by default until the M2
-// gate and a security review), only in documents with a non-opaque origin,
+// exists only while the WebRTC pref is on (on by default since the owner
+// decision of 2026-12-24; the about:settings switch turns it off), only in
+// documents with a non-opaque origin,
 // and only in secure contexts unless the user allowed insecure ones
 // (rtc.Prefs.AllowInsecureContexts, Chromium's behaviour). The network
 // layer (rtc.Net) is installed by the embedder with SetRTCNet; without one
@@ -33,7 +35,7 @@ var rtcGlobal struct {
 	defaults rtc.Prefs // pages without a profile
 	budget   *rtc.Budget
 	mdns     *mdns.Conn // process-wide responder, opened with the first exposed Env
-	override *rtc.Prefs // -webrtc flag
+	override *bool      // -webrtc / -no-webrtc: Enabled for this process
 }
 
 func init() { rtcGlobal.defaults = rtc.DefaultPrefs() }
@@ -59,28 +61,29 @@ func SetDefaultRTCPrefs(p rtc.Prefs) {
 	rtcGlobal.mu.Unlock()
 }
 
-// SetRTCPrefsOverride replaces the WebRTC prefs of every page, profile or
-// not, for this process (the -webrtc command-line flag); nil removes it.
-func SetRTCPrefsOverride(p *rtc.Prefs) {
+// SetRTCEnabledOverride turns WebRTC on or off for every page, profile or
+// not, for this process (the -webrtc and -no-webrtc command-line flags),
+// whatever the about:settings switch says; the other WebRTC settings
+// (IP handling, proxy, insecure contexts) still come from the profile.
+// nil removes the override.
+func SetRTCEnabledOverride(on *bool) {
 	rtcGlobal.mu.Lock()
-	rtcGlobal.override = p
+	rtcGlobal.override = on
 	rtcGlobal.mu.Unlock()
 }
 
 // rtcPrefs returns the page's WebRTC prefs.
 func (p *Page) rtcPrefs() rtc.Prefs {
 	rtcGlobal.mu.Lock()
-	o := rtcGlobal.override
+	o, r := rtcGlobal.override, rtcGlobal.defaults
 	rtcGlobal.mu.Unlock()
+	if prof := p.cfg.Profile; prof != nil { // a setting: the profile's prefs, not the permission store
+		r = rtc.ParsePrefs(prof.Prefs().Extra(rtc.PrefsKey))
+	}
 	if o != nil {
-		return *o
+		r.Enabled = *o
 	}
-	if ps := p.prefStore(); ps != nil {
-		return rtc.ParsePrefs(ps.Extra(rtc.PrefsKey))
-	}
-	rtcGlobal.mu.Lock()
-	defer rtcGlobal.mu.Unlock()
-	return rtcGlobal.defaults
+	return r
 }
 
 func processRTCBudget() *rtc.Budget {
@@ -145,15 +148,18 @@ func (h webHost) RTCEnv() *pc.Env {
 		pol.Block = func(host string, port uint16, kind string) bool { return rtcBlocked(docSpace, host, port, kind) }
 		return pol
 	}
+	codecs, noPlatform := ds.hwvRTCProbe() // hwvpolicy.go: per-site hardware video
 	return &pc.Env{
-		Net:    n,
-		Clock:  rtc.SystemClock,
-		Policy: policy,
-		Post:   func(fn func()) { ds.post("networking", fn) },
-		Budget: c.rtcBudget(),
-		Limits: rtc.DefaultLimits(),
-		MDNS:   md,
-		Audio:  rtcAudioEngine(), // remote audio plays through elements (rtcaudio.go)
+		Codecs:          codecs,
+		NoPlatformVideo: noPlatform,
+		Net:             n,
+		Clock:           rtc.SystemClock,
+		Policy:          policy,
+		Post:            func(fn func()) { ds.post("networking", fn) },
+		Budget:          c.rtcBudget(),
+		Limits:          rtc.DefaultLimits(),
+		MDNS:            md,
+		Audio:           rtcAudioEngine(), // remote audio plays through elements (rtcaudio.go)
 	}
 }
 
@@ -237,24 +243,24 @@ func (c *pageCapture) noteGrant(top string) {
 const permSettingsTmpl = `
 {{define "s-media"}}
 <form action="about:settings" method="get" data-apply="change" id="media-rtc">{{.C.Hidden}}<input type="hidden" name="op" value="rtc">
-<div class="opt"><span class="lab">Real-time communication (WebRTC)<div class="desc">Lets sites make video calls and use your camera, microphone and screen when you allow it. Experimental: off by default.</div></span><input type="checkbox" name="enabled"{{if .R.Enabled}} checked{{end}}></div>
-<div class="opt"><span class="lab">Network addresses used for calls<div class="desc">Which of your network addresses a call may use. "Default" uses all of them only on sites you allowed to use your camera or microphone.</div></span><select name="iph">{{range .IPH}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
-<div class="opt"><span class="lab">Allow calls on insecure (http) pages<div class="desc">As in Chrome. Off: only https pages and localhost can make calls.</div></span><input type="checkbox" name="insecure"{{if .R.AllowInsecureContexts}} checked{{end}}></div>
-<div class="opt"><span class="lab">Send calls directly when a proxy is set<div class="desc">Off: with a proxy, calls go only through relay servers reached via the proxy, so your address is not revealed.</div></span><input type="checkbox" name="directudp"{{if .R.DirectUDPWithProxy}} checked{{end}}></div>
+<div class="opt"><span class="lab">{{T "settings.media.rtc" "Real-time communication (WebRTC)"}}<div class="desc">{{T "settings.media.rtc_desc" "Lets sites make video calls and use your camera, microphone and screen when you allow it."}}</div></span><input type="checkbox" name="enabled"{{if .R.Enabled}} checked{{end}}></div>
+<div class="opt"><span class="lab">{{T "settings.media.iph" "Network addresses used for calls"}}<div class="desc">{{T "settings.media.iph_desc" "Which of your network addresses a call may use. “Default” uses all of them only on sites you allowed to use your camera or microphone."}}</div></span><select name="iph">{{range .IPH}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
+<div class="opt"><span class="lab">{{T "settings.media.insecure" "Allow calls on insecure (HTTP) pages"}}<div class="desc">{{T "settings.media.insecure_desc" "As in Chrome. Off: only HTTPS pages and localhost can make calls."}}</div></span><input type="checkbox" name="insecure"{{if .R.AllowInsecureContexts}} checked{{end}}></div>
+<div class="opt"><span class="lab">{{T "settings.media.directudp" "Send calls directly when a proxy is set"}}<div class="desc">{{T "settings.media.directudp_desc" "Off: with a proxy, calls go only through relay servers reached via the proxy, so your address is not revealed."}}</div></span><input type="checkbox" name="directudp"{{if .R.DirectUDPWithProxy}} checked{{end}}></div>
 </form>
-<h3 class="sub">Camera and microphone</h3>
-{{if not .Sites}}<p class="note">No site has a saved camera or microphone permission. Sites ask when they want to use them.</p>{{else}}
+<h3 class="sub">{{T "settings.media.cam_mic" "Camera and microphone"}}</h3>
+{{if not .Sites}}<p class="note">{{T "settings.media.none" "No site has a saved camera or microphone permission. Sites ask when they want to use them."}}</p>{{else}}
 {{range .Sites}}<form action="about:settings" method="get" data-apply="change" class="sgrid" id="media-{{.ID}}">{{$.C.Hidden}}<input type="hidden" name="op" value="site"><input type="hidden" name="origin" value="{{.Origin}}">
-<span class="sname">{{.Origin}}{{if .Embargo}}<div class="desc">Blocked from asking until {{.Embargo}} (prompts were dismissed)</div>{{end}}</span>
-<label>Camera <select name="camera"><option value=""{{if eq .Camera ""}} selected{{end}}>Ask</option><option value="allow"{{if eq .Camera "allow"}} selected{{end}}>Allow</option><option value="block"{{if eq .Camera "block"}} selected{{end}}>Block</option></select></label>
-<label>Microphone <select name="microphone"><option value=""{{if eq .Microphone ""}} selected{{end}}>Ask</option><option value="allow"{{if eq .Microphone "allow"}} selected{{end}}>Allow</option><option value="block"{{if eq .Microphone "block"}} selected{{end}}>Block</option></select></label>
-<button name="do2" value="reset" type="submit">Reset</button></form>
+<span class="sname">{{.Origin}}{{if .Embargo}}<div class="desc">{{T "settings.perm.embargo" "Blocked from asking until {date} (prompts were dismissed)" "date" .Embargo}}</div>{{end}}</span>
+<label>{{T "settings.media.camera" "Camera"}} <select name="camera"><option value=""{{if eq .Camera ""}} selected{{end}}>{{T "common.ask" "Ask"}}</option><option value="allow"{{if eq .Camera "allow"}} selected{{end}}>{{T "common.allow" "Allow"}}</option><option value="block"{{if eq .Camera "block"}} selected{{end}}>{{T "common.block" "Block"}}</option></select></label>
+<label>{{T "settings.media.microphone" "Microphone"}} <select name="microphone"><option value=""{{if eq .Microphone ""}} selected{{end}}>{{T "common.ask" "Ask"}}</option><option value="allow"{{if eq .Microphone "allow"}} selected{{end}}>{{T "common.allow" "Allow"}}</option><option value="block"{{if eq .Microphone "block"}} selected{{end}}>{{T "common.block" "Block"}}</option></select></label>
+<button name="do2" value="reset" type="submit" aria-label="{{T "settings.media.reset_label" "Reset the camera and microphone permissions of {site}" "site" .Origin}}">{{T "common.reset" "Reset"}}</button></form>
 {{end}}{{end}}
 <form action="about:settings" method="get" style="margin-top:12px" id="media-ids">{{.C.Hidden}}<input type="hidden" name="op" value="ids">
-<div class="opt"><span class="lab">Reset device identifiers<div class="desc">Sites see new ids for your cameras and microphones (also done when you clear cookies and site data).</div></span><button type="submit">Reset</button></div></form>
+<div class="opt"><span class="lab">{{T "settings.media.ids" "Reset device identifiers"}}<div class="desc">{{T "settings.media.ids_desc" "Sites see new IDs for your cameras and microphones (also done when you clear cookies and site data)."}}</div></span><button type="submit">{{T "common.reset" "Reset"}}</button></div></form>
 {{end}}`
 
-var permSettingsT = htmltemplate.Must(htmltemplate.New("media").Parse(permSettingsTmpl))
+var permSettingsT = htmltemplate.Must(htmltemplate.New("media").Funcs(i18n.Funcs()).Parse(permSettingsTmpl))
 
 type mediaSiteRow struct {
 	ID, Origin, Camera, Microphone, Embargo string
@@ -275,9 +281,9 @@ func renderMediaSettings(c *SettingsContext) htmltemplate.HTML {
 		r = rtc.ParsePrefs(ps.Extra(rtc.PrefsKey))
 	}
 	iph := []optLV{
-		{rtc.IPHandlingDefault, "Default", false},
-		{rtc.IPHandlingPublicInterfaceOnly, "Public address only", false},
-		{rtc.IPHandlingDisableNonProxiedUDP, "Relay or proxy only", false},
+		{rtc.IPHandlingDefault, i18n.T("common.default", "Default"), false},
+		{rtc.IPHandlingPublicInterfaceOnly, i18n.T("settings.media.iph_public", "Public address only"), false},
+		{rtc.IPHandlingDisableNonProxiedUDP, i18n.T("settings.media.iph_relay", "Relay or proxy only"), false},
 	}
 	for i := range iph {
 		iph[i].Sel = iph[i].V == r.IPHandling
@@ -286,7 +292,7 @@ func renderMediaSettings(c *SettingsContext) htmltemplate.HTML {
 	for i, s := range MediaPermissionSites(ps) {
 		row := mediaSiteRow{ID: itoa(i), Origin: s.Origin, Camera: string(s.Camera), Microphone: string(s.Microphone)}
 		if len(s.Embargoed) > 0 {
-			row.Embargo = s.EmbargoUntil.Local().Format("2 Jan 2006 15:04")
+			row.Embargo = i18n.Format(i18n.DateTime(s.EmbargoUntil.Local()))
 		}
 		rows = append(rows, row)
 		if len(rows) >= 200 {
@@ -308,7 +314,9 @@ func mediaSettingsAction(c *SettingsContext, f url.Values) string {
 	switch f.Get("op") {
 	case "rtc":
 		r := rtc.ParsePrefs(ps.Extra(rtc.PrefsKey))
-		r.Enabled = f.Get("enabled") == "on"
+		if on := f.Get("enabled") == "on"; on != r.Enabled || r.EnabledChosen {
+			r.Enabled, r.EnabledChosen = on, true // stored only once the switch was used
+		}
 		r.AllowInsecureContexts = f.Get("insecure") == "on"
 		r.DirectUDPWithProxy = f.Get("directudp") == "on"
 		if v := f.Get("iph"); v != "" {
@@ -318,13 +326,13 @@ func mediaSettingsAction(c *SettingsContext, f url.Values) string {
 	case "site":
 		o := canonPermOrigin(f.Get("origin"))
 		if o == "" {
-			return "Invalid site."
+			return invalidSiteMsg()
 		}
 		if f.Get("do2") == "reset" {
 			if err := ClearMediaPermissions(ps, o); err != nil {
 				return savedMsg(err)
 			}
-			return "Reset the camera and microphone permissions of " + o + "."
+			return i18n.T("settings.media.reset_done", "Reset the camera and microphone permissions of {site}.", "site", o)
 		}
 		if err := SetMediaPermission(ps, o, PermissionCamera, profile.Toggle(f.Get("camera"))); err != nil {
 			return savedMsg(err)
@@ -334,12 +342,12 @@ func mediaSettingsAction(c *SettingsContext, f url.Values) string {
 		if err := ResetMediaDeviceIDs(ps); err != nil {
 			return savedMsg(err)
 		}
-		return "Sites will see new device identifiers."
+		return i18n.T("settings.media.ids_done", "Sites will see new device identifiers.")
 	}
 	return ""
 }
 
 func init() {
-	RegisterSettingsSection(SettingsSection{ID: "media", Title: "Camera, microphone and WebRTC", Group: "Privacy and security", Order: 610,
+	RegisterSettingsSection(SettingsSection{ID: "media", Title: "Camera, microphone and WebRTC", TitleMsg: i18n.M("settings.section.media", "Camera, microphone and WebRTC"), Group: "Privacy and security", Order: 610,
 		Render: renderMediaSettings, Action: mediaSettingsAction})
 }

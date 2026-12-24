@@ -1,0 +1,31 @@
+{
+  "title": "A textarea wraps a word longer than its line (UA overflow-wrap: break-word), after moving it to a new line; wrap=off and overflow-wrap:normal keep it whole",
+  "source": "original (Android dogfood: 10,000-character line in a textarea)",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "overflow-wrap"
+    },
+    {
+      "css": "#a",
+      "prop": "white-space"
+    },
+    {
+      "css": "#c",
+      "prop": "overflow-wrap"
+    },
+    {
+      "css": "#c",
+      "prop": "white-space"
+    },
+    {
+      "pixels": true,
+      "clip": [
+        0,
+        0,
+        140,
+        320
+      ]
+    }
+  ]
+}

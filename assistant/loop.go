@@ -40,6 +40,7 @@ type LoopEvent struct {
 	IsError bool
 	Wait    time.Duration
 	Usage   Usage
+	Network bool // LoopRetry: after a network failure
 }
 
 // Config configures a run of the loop.
@@ -60,6 +61,18 @@ type Config struct {
 	AskBeforeActing bool
 	// Confirm asks the user (nil: every confirmation is refused).
 	Confirm func(ctx context.Context, a Action) bool
+	// Yolo runs every call without asking: AskBeforeActing, the
+	// always-ask list and the data-flow gate (flow.go) are skipped. The
+	// tools' own limits (internal pages, private windows, the upload
+	// folder, saved passwords and settings) are not the loop's and stay.
+	Yolo bool
+	// Mode, if set, is read before each call instead of AskBeforeActing
+	// and Yolo: the user can change the chat's mode while a message runs
+	// (turning YOLO off applies to the next call).
+	Mode func() (ask, yolo bool)
+	// MaxSteps bounds the tool calls of one run (0: no bound beyond
+	// MaxIterations). The panel sets it in YOLO mode.
+	MaxSteps int
 	// OnActing is called once, before the first call that is not
 	// RiskRead runs (the UI shows the "assistant is acting" bar).
 	OnActing func()
@@ -110,7 +123,47 @@ func Run(ctx context.Context, cfg *Config, conv *Conversation, user Message) err
 	}
 	user.Role = RoleUser
 	conv.Messages = append(conv.Messages, user)
-	acting := false
+	return runLoop(ctx, cfg, conv, maxIt, budget)
+}
+
+// ErrNothingToResume is returned by Resume when the conversation does
+// not end with a user turn (or tool results) awaiting an answer.
+var ErrNothingToResume = errors.New("assistant: nothing to retry")
+
+// Resume runs the loop again on conv without adding a message: after a
+// failed model call (network error, overload) the conversation ends with
+// the user's message or with tool results, and Resume asks the model for
+// the answer again. Tool calls that already ran are not repeated.
+func Resume(ctx context.Context, cfg *Config, conv *Conversation) error {
+	if cfg.Provider == nil {
+		return errors.New("assistant: no provider")
+	}
+	if n := len(conv.Messages); n == 0 || conv.Messages[n-1].Role != RoleUser {
+		return ErrNothingToResume
+	}
+	maxIt := cfg.MaxIterations
+	if maxIt <= 0 {
+		maxIt = defaultMaxIterations
+	}
+	budget := cfg.ContextTokens
+	if budget <= 0 {
+		budget = defaultContextTokens
+	}
+	return runLoop(ctx, cfg, conv, maxIt, budget)
+}
+
+// runState is the per-run state of the gates.
+type runState struct {
+	acting bool
+	steps  int
+	flow   *flowState
+}
+
+// ErrMaxSteps is returned when a run reached Config.MaxSteps.
+var ErrMaxSteps = errors.New("assistant: stopped at the step limit")
+
+func runLoop(ctx context.Context, cfg *Config, conv *Conversation, maxIt, budget int) error {
+	rs := &runState{flow: newFlowState()}
 	noticed := false
 	for it := 0; it < maxIt; it++ {
 		if err := ctx.Err(); err != nil {
@@ -145,8 +198,17 @@ func Run(ctx context.Context, cfg *Config, conv *Conversation, user Message) err
 			}
 			return nil
 		}
+		rs.flow.scan(conv.Messages)
 		results := Message{Role: RoleUser}
+		stepsOver := false
 		for i, c := range calls {
+			if cfg.MaxSteps > 0 && rs.steps >= cfg.MaxSteps {
+				stepsOver = true
+				for _, r := range calls[i:] {
+					results.Parts = append(results.Parts, resultPart(r, "Not run: the step limit of this request was reached.", true))
+				}
+				break
+			}
 			if ctx.Err() != nil {
 				// pair the remaining calls with results so the history stays valid
 				for _, r := range calls[i:] {
@@ -154,12 +216,20 @@ func Run(ctx context.Context, cfg *Config, conv *Conversation, user Message) err
 				}
 				break
 			}
-			res := runCall(ctx, cfg, c, &acting)
+			rs.steps++
+			res := runCall(ctx, cfg, c, rs)
 			results.Parts = append(results.Parts, Part{Kind: PartToolResult, Result: res})
+			// a later call of the same turn sees what this one read
+			rs.flow.scanMessage(Message{Role: RoleUser, Parts: results.Parts[len(results.Parts)-1:]})
 		}
 		conv.Messages = append(conv.Messages, results)
+		rs.flow.scanned = len(conv.Messages)
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if stepsOver {
+			cfg.event(LoopEvent{Kind: LoopNotice, Text: fmt.Sprintf("Stopped after %d actions (the step limit). Send a message to continue.", cfg.MaxSteps)})
+			return ErrMaxSteps
 		}
 	}
 	cfg.event(LoopEvent{Kind: LoopNotice, Text: fmt.Sprintf("Stopped after %d steps. Send a message to continue.", maxIt)})
@@ -180,7 +250,7 @@ func callModel(ctx context.Context, cfg *Config, req *Request) (*Response, error
 				emitted = true
 				cfg.event(LoopEvent{Kind: LoopToolStart, Name: e.Name})
 			case EvRetry:
-				cfg.event(LoopEvent{Kind: LoopRetry, Wait: e.Wait, Text: e.Text})
+				cfg.event(LoopEvent{Kind: LoopRetry, Wait: e.Wait, Text: e.Text, Network: e.Network})
 			}
 		})
 		if err == nil {
@@ -189,14 +259,15 @@ func callModel(ctx context.Context, cfg *Config, req *Request) (*Response, error
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		err = classifyNetErr(err)
 		var ae *APIError
 		retry := !emitted && attempt < maxModelRetries &&
-			(errors.As(err, &ae) && ae.Retryable && ae.Status == 0 || errors.Is(err, ErrStalled))
+			(errors.As(err, &ae) && ae.Retryable && ae.Status == 0 || errors.Is(err, ErrStalled) || retryableNet(err))
 		if !retry {
 			return nil, err
 		}
 		wait := time.Duration(attempt+1) * loopRetryWait
-		cfg.event(LoopEvent{Kind: LoopRetry, Wait: wait, Text: err.Error()})
+		cfg.event(LoopEvent{Kind: LoopRetry, Wait: wait, Text: err.Error(), Network: IsNetworkError(err)})
 		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -212,7 +283,7 @@ func resultPart(c ToolCall, text string, isErr bool) Part {
 }
 
 // runCall gates and runs one tool call.
-func runCall(ctx context.Context, cfg *Config, c ToolCall, acting *bool) *ToolResult {
+func runCall(ctx context.Context, cfg *Config, c ToolCall, rs *runState) *ToolResult {
 	res := &ToolResult{CallID: c.ID, Name: c.Name}
 	fail := func(msg string) *ToolResult {
 		res.IsError = true
@@ -235,11 +306,26 @@ func runCall(ctx context.Context, cfg *Config, c ToolCall, acting *bool) *ToolRe
 		cfg.event(LoopEvent{Kind: LoopToolDone, CallID: c.ID, Action: a, Summary: "invalid arguments", IsError: true})
 		return fail("The arguments were not a valid JSON object. Call the tool again with a JSON object matching its schema.")
 	}
-	dctx, dcancel := context.WithTimeout(ctx, 10*time.Second)
-	a := t.describe(dctx, c.Args)
-	dcancel()
-	ask := a.Risk == RiskAlways || a.Risk == RiskAct && cfg.AskBeforeActing
-	if ask {
+	askAct, yolo := cfg.AskBeforeActing, cfg.Yolo
+	if cfg.Mode != nil {
+		askAct, yolo = cfg.Mode()
+	}
+	describe := func() Action {
+		dctx, dcancel := context.WithTimeout(ctx, 10*time.Second)
+		a := t.describe(dctx, c.Args)
+		dcancel()
+		if !yolo && rs.flow != nil {
+			if r, d := rs.flow.checkText(a); r != "" {
+				a.Risk, a.Reason = RiskAlways, r
+				a.setWarning(d)
+			}
+		}
+		return a
+	}
+	a := describe()
+	ask := !yolo && (a.Risk == RiskAlways || a.Risk == RiskAct && askAct)
+	confirmed := false
+	for round := 0; ask; round++ {
 		ok := false
 		if cfg.Confirm != nil {
 			ok = cfg.Confirm(ctx, a)
@@ -252,9 +338,37 @@ func runCall(ctx context.Context, cfg *Config, c ToolCall, acting *bool) *ToolRe
 			cfg.event(LoopEvent{Kind: LoopToolDone, CallID: c.ID, Action: a, Summary: "declined by you", IsError: true})
 			return fail("The user declined this action. Do not try to do it another way; ask the user what they want instead.")
 		}
+		confirmed = true
+		if t.Describe == nil {
+			break
+		}
+		// the approval covers what was shown: the page may have changed
+		// the element (its address, its form, the document) while the
+		// user decided; a different description asks again
+		b := describe()
+		if b.bindKey() == a.bindKey() {
+			break
+		}
+		if round >= 2 {
+			cfg.event(LoopEvent{Kind: LoopToolDone, CallID: c.ID, Action: b, Summary: "not run: the page kept changing it", IsError: true})
+			return fail("Not run: the page kept changing this element while the user was asked to allow it.")
+		}
+		if b.Risk < RiskAct {
+			b.Risk = RiskAct
+		}
+		if b.Warning == "" {
+			b.setWarning(txt("warn_changed"))
+		} else {
+			w := b.WarningText
+			if w.IsZero() {
+				w = txt("plain", tv("text", b.Warning))
+			}
+			b.setWarning(txt("warn_changed_more", ts("warning", w)))
+		}
+		a = b
 	}
-	if a.Risk != RiskRead && !*acting {
-		*acting = true
+	if a.Risk != RiskRead && !rs.acting {
+		rs.acting = true
 		if cfg.OnActing != nil {
 			cfg.OnActing()
 		}
@@ -265,6 +379,11 @@ func runCall(ctx context.Context, cfg *Config, c ToolCall, acting *bool) *ToolRe
 		to = 2 * time.Minute
 	}
 	tctx, cancel := context.WithTimeout(ctx, to)
+	if !yolo {
+		// the browser enforces the approval where the page acts
+		// (navigation, submission, new tab, download: browser.go)
+		tctx = withEffectGate(tctx, &effectGate{ctx: tctx, act: a, confirmed: confirmed, confirm: cfg.Confirm})
+	}
 	out, err := safeRun(tctx, t, c.Args)
 	cancel()
 	if err != nil {
@@ -278,8 +397,22 @@ func runCall(ctx context.Context, cfg *Config, c ToolCall, acting *bool) *ToolRe
 	if out.Target != "" && a.Detail == "" {
 		a.Detail = out.Target
 	}
+	if a.Composed && a.URL != "" && !out.IsError && rs.flow != nil {
+		rs.flow.noteOpened(a.URL)
+	}
 	cfg.event(LoopEvent{Kind: LoopToolDone, CallID: c.ID, Action: a, Summary: out.Summary, IsError: out.IsError})
-	res.Content, res.IsError = out.Parts, out.IsError
+	res.Content, res.IsError, res.Prov = out.Parts, out.IsError, out.Prov
+	for _, p := range out.Parts {
+		if p.Kind == PartImage && (res.Prov == nil || !res.Prov.Opaque) {
+			// an image is opaque to the data-flow gate, whatever the tool
+			pv := Provenance{Opaque: true}
+			if res.Prov != nil {
+				pv.Origins = res.Prov.Origins
+			}
+			res.Prov = &pv
+			break
+		}
+	}
 	if len(res.Content) == 0 {
 		res.Content = []Part{{Kind: PartText, Text: "done"}}
 	}
@@ -407,4 +540,19 @@ func (c *Conversation) LastText() string {
 		}
 	}
 	return ""
+}
+
+// DropUnanswered removes the user's messages at the end of c that never
+// got an answer (a failed call): a new message replaces them rather than
+// following them (strict-alternation servers reject two user turns in a
+// row, and the model would see the question twice). Tool results stay:
+// they answer calls of the assistant's last message. It returns the
+// number of messages removed.
+func (c *Conversation) DropUnanswered() int {
+	n := 0
+	for len(c.Messages) > 0 && isUserTurn(c.Messages[len(c.Messages)-1]) {
+		c.Messages = c.Messages[:len(c.Messages)-1]
+		n++
+	}
+	return n
 }

@@ -1,0 +1,16 @@
+{
+  "title": "CSP script-src 'unsafe-inline' alone: inline scripts and handlers run, eval stays blocked",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "R.eval"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

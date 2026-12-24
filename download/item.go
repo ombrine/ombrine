@@ -53,6 +53,15 @@ func (s State) String() string {
 }
 
 // Active reports a download that may still write to disk.
+// NeedsDecision reports whether the download waits for the user to keep
+// or discard it (a warning not yet accepted).
+func (it Item) NeedsDecision() bool {
+	if it.Kept {
+		return false
+	}
+	return it.State == StateWarning || it.Warning != WarnNone && it.State == StateInProgress
+}
+
 func (s State) Active() bool { return s == StateInProgress || s == StateWarning }
 
 // Warning is why a download needs the user's confirmation.
@@ -95,6 +104,9 @@ type Item struct {
 	CanRetry  bool
 	// Executable: the browser never opens this file itself (IsExecutable).
 	Executable bool
+	// Kept: the user accepted the download's warning (Manager.Keep); a
+	// running download keeps its Warning until it completes.
+	Kept bool
 	// Missing: a completed download whose file is gone (checked when the
 	// list is shown).
 	Missing bool
@@ -146,6 +158,17 @@ type Request struct {
 	// says (the context menu's "Save link as…", "Save image as…" and
 	// "Save as…", like Chromium's save-as downloads).
 	SaveAs bool
+	// Loader, if set, fetches the download (and its retries and
+	// resumptions in this session) instead of Config.Loader: the loader
+	// of the tab's profile, so that a download started in a container or
+	// private tab sends and stores that profile's cookies, not the main
+	// profile's. Not persisted: a download restored at the next start
+	// resumes with Config.Loader.
+	Loader *netload.Loader
+	// CrossSiteAncestor is netload.Request.CrossSiteAncestor of the
+	// initiating document (a frame under a cross-site frame, an opaque
+	// origin).
+	CrossSiteAncestor bool
 }
 
 func (r *Request) method() string {

@@ -25,8 +25,9 @@ import (
 // (webapi PreloadModule: CORS, strict MIME check, as LoadModule fetches
 // it) and fires load or error.
 //
-// The fetch delays the load event. integrity is not checked (no
-// subresource integrity support in the engine yet: engine/TODO.md).
+// The fetch delays the load event. integrity is checked (sri.go): a
+// failed check fires error (modulepreload: webapi's module map checks it,
+// with the import map's entry when the link has no integrity).
 
 // linkPreloadState is the request a link element last started.
 type linkPreloadState struct {
@@ -118,16 +119,37 @@ func (ds *docState) linkPreload(n *dom.Node, relL string) {
 	ds.addBlocker()
 	if module {
 		mg, ok := ds.win.(moduleGraphFetcher)
-		if !ok || subresourceAllowed(ds.policyURL(), u) != nil {
+		// CSP script-src-elem with the link's nonce, silently like other
+		// preloads (csp.go); webapi's PreloadModule skips blocked modules
+		// without reporting
+		ri := cspReq{nonce: cspNonce(n), integrity: n.GetAttr("integrity"), speculative: true}
+		if !ok || subresourceAllowed(ds.policyURL(), u) != nil || !ds.scriptURLAdmitted(u) || // first-party only (sitesettings.go)
+			!ds.cspPrecheck(netload.DestScript, u, &ri) {
 			ds.post("networking", func() { fire(false) })
 			return
 		}
-		mg.PreloadModule(u.String(), fire)
+		if mp, ok := ds.win.(modulePreloaderSRI); ok {
+			// SRI (sri.go): "" takes the import map's entry; an empty
+			// attribute is passed as " " (no metadata, no fallback)
+			integ := n.GetAttr("integrity")
+			if integ == "" && n.HasAttribute("integrity") {
+				integ = " "
+			}
+			mp.PreloadModuleIntegrity(u.String(), integ, fire)
+		} else {
+			mg.PreloadModule(u.String(), fire)
+		}
 		return
 	}
-	fut := ds.preloadFuture(u, dest, cors)
+	// Subresource Integrity (sri.go): the metadata is kept with the
+	// preload for its consumers
+	integ := n.GetAttr("integrity")
+	var fut *future // with the link's referrerpolicy (referrer.go)
+	ds.withRefPolicy(elemRefPolicy(n), func() {
+		ds.withFetchCSP(cspReq{integrity: integ, speculative: true}, func() { fut = ds.preloadFuture(u, dest, cors) })
+	})
 	ds.onDone(fut, "networking", func() {
-		fire(fut.err == nil && fut.resp != nil && fut.resp.OK())
+		fire(fut.err == nil && fut.resp != nil && fut.resp.OK() && ds.sriAllowed(integ, fut.resp, sriProv(cors)))
 	})
 }
 

@@ -1,0 +1,10 @@
+{
+  "title": "WebCodecs: VP9 profile/bit-depth constraints and AV1 12-bit outside profile 2 are unsupported, Opus bitrate 0 or below 6000 is a TypeError (spec/WPT), and RGBA copyTo BGRA/RGBX swizzles the samples",
+  "source": "original",
+  "wait": "window.done===true && R.swizzle.length===2",
+  "known_failure": "webcodecs: deliberate. Chromium 156 accepts vp09.00.10.10, vp09.02.10.08 and av01.0.04M.12 and answers false for Opus bitrates 0 and 1; we follow the spec and WPT (vp9-codec-string-profile-constraints, audio-encoder-config). Chromium also zeroes the colour channels when copying a 2x1 RGBA frame to BGRA/RGBX.",
+  "probes": [
+    {"js": "R.strict"},
+    {"js": "R.swizzle.slice().sort()"}
+  ]
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"browser/engine"
+	"browser/platform"
 	"browser/profile"
 )
 
@@ -23,11 +24,19 @@ type settingsState struct {
 	cancel func()
 	last   profile.Prefs // settings last applied
 
-	snap       profile.Session // open tabs at the last tick with tabs
-	sessLast   []byte          // last session written (skip identical writes)
-	sessAt     time.Time       // last periodic write
-	sessMu     sync.Mutex      // serializes session writes
+	snap       profile.SessionState // the windows' state at the last tick with tabs (tabsession.go)
+	sessLast   []byte               // last session written (skip identical writes)
+	sessAt     time.Time            // last periodic write
+	sessMu     sync.Mutex           // serializes session writes
 	sessWriter sync.WaitGroup
+	// openRatio converts the window size (device px) to the units the
+	// window was opened in (Config.Width: device px on some window
+	// systems, logical px on others): 1 or the display scale
+	// (tabsession.go)
+	openRatio float64
+	// place is the window's placement last read (winstate.go)
+	place   platform.Placement
+	placeOK bool
 
 	// per-site zoom writes: latest value per site, written in order by
 	// one goroutine (a quick Ctrl++ Ctrl++ never stores the older zoom)
@@ -94,6 +103,7 @@ func (b *Browser) applyPrefs(c profile.PrefsChange) {
 			}
 		}
 	}
+	b.vtReload() // vtabs.go: vertical tabs changed in another window or on about:settings
 	b.dirtyCh = true
 }
 
@@ -216,51 +226,27 @@ func (b *Browser) openStartupTabs() {
 		p = b.set.prefs.Get()
 	}
 	opened := 0
-	active := -1
-	switch p.StartupMode {
-	case profile.StartupRestore:
-		s := b.prof.LoadSession()
-		made := map[int]*tabGroup{}
-		for i, st := range s.Tabs {
-			if len(b.tabs) >= maxTabs {
-				break
-			}
-			t := b.newTab("")
-			if t == nil {
-				break
-			}
-			if st.Title != "" {
-				t.title = clipRunes(st.Title, maxTitleDisplay)
-			}
-			t.url = st.URL
-			b.restoreTabState(t, st, s.Groups, made) // tabsession.go: pinned, group
-			if i == s.Active {
-				active = len(b.tabs) - 1
-			}
-			b.restoreTabHistory(t, st) // tabsession.go: like Chromium, every restored tab loads, with its back/forward list
-			opened++
-		}
-	case profile.StartupHome:
-		if p.HomePage != "" && b.cfg.Home == "" {
-			b.newTab(p.HomePage)
-			return
-		}
+	if b.restoreStartup(p.StartupMode == profile.StartupRestore) { // sessionrestore.go: windows, closed tabs, crash recovery
+		opened = len(b.tabs)
+	}
+	if p.StartupMode == profile.StartupHome && opened == 0 && p.HomePage != "" && b.cfg.Home == "" {
+		b.newTab(p.HomePage)
+		return
 	}
 	if b.cfg.Home != "" || opened == 0 {
 		t := b.newTab(b.cfg.Home)
 		if b.cfg.Home == "" {
-			b.loadNewTabPage(t) // newtab.go
-			b.focusAddress()
+			b.loadNewTabPage(t)      // newtab.go
+			if b.phoneStartFocus() { // phone_layout.go: no soft keyboard at launch
+				b.focusAddress()
+			}
 		}
-		return
+		b.fixTabOrder()
 	}
-	if active >= 0 && active < len(b.tabs) {
-		b.switchTab(active)
-	}
-	b.finishRestore() // tabsession.go: pinned tabs first, groups together
 }
 
-// sessionSnapshot encodes the open tabs (URLs and titles only).
+// sessionSnapshot encodes the window's open tabs (URLs, titles,
+// back/forward lists, pinned state and groups).
 func (b *Browser) sessionSnapshot() profile.Session {
 	var s profile.Session
 	groups := map[*tabGroup]int{}
@@ -273,7 +259,16 @@ func (b *Browser) sessionSnapshot() profile.Session {
 		}
 		s.Tabs = append(s.Tabs, b.sessionTab(&s, groups, t)) // tabsession.go: pinned, group
 	}
-	return b.windowSession(s) // tabsession.go: with the tabs of the other windows
+	return s
+}
+
+// sessionState returns the state of every window of the run with this
+// window's tabs, geometry (pos: with its screen position) and recently
+// closed tabs (tabsession.go).
+func (b *Browser) sessionState(pos bool) profile.SessionState {
+	sw := profile.SessionWindow{Session: b.sessionSnapshot(), Closed: b.closedTabsSession()} // sessionrestore.go
+	b.windowGeometry(&sw, pos)
+	return b.windowSession(sw)
 }
 
 // saveSession writes the session if it changed (never in private
@@ -285,9 +280,12 @@ func (b *Browser) saveSession(final bool) {
 		return
 	}
 	if len(b.tabs) > 0 {
-		b.set.snap = b.sessionSnapshot()
+		b.set.snap = b.sessionState(true)
 	}
 	s := b.set.snap
+	// a clean exit: the last window of the run writes the state unmarked
+	// (a file still marked running at the next start means a crash)
+	s.Running = !final || (b.app != nil && b.app.count() > 1)
 	enc, _ := json.Marshal(s)
 	if bytes.Equal(enc, b.set.sessLast) {
 		return
@@ -296,7 +294,7 @@ func (b *Browser) saveSession(final bool) {
 	write := func() {
 		b.set.sessMu.Lock()
 		defer b.set.sessMu.Unlock()
-		_ = b.prof.SaveSession(s)
+		_ = b.prof.SaveSessionState(s)
 	}
 	if final {
 		b.set.sessWriter.Wait()
@@ -314,7 +312,7 @@ func (b *Browser) saveSession(final bool) {
 // tick, written every sessionSaveEvery).
 func (b *Browser) tickSettings() {
 	if len(b.tabs) > 0 && b.prof != nil && !b.prof.InMemory() {
-		b.set.snap = b.sessionSnapshot()
+		b.set.snap = b.sessionState(false)
 	}
 	if time.Since(b.set.sessAt) < sessionSaveEvery {
 		return

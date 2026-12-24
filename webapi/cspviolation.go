@@ -79,14 +79,14 @@ const (
 )
 
 // StripURLForReport implements CSP3 §5.4 "Strip URL for use in reports":
-// a non-HTTP(S) URL reports its scheme only; otherwise the fragment and
-// credentials are removed.
+// a URL whose scheme is not http(s) or ws(s) reports its scheme only;
+// otherwise the fragment and credentials are removed.
 func StripURLForReport(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	if s := strings.ToLower(u.Scheme); s != "http" && s != "https" {
-		return s
+	if s := strings.ToLower(u.Scheme); s != "http" && s != "https" && s != "ws" && s != "wss" {
+		return s // (Chromium keeps WebSocket URLs, as HTTP(S) ones)
 	}
 	c := *u
 	c.Fragment, c.RawFragment, c.User = "", "", nil
@@ -128,7 +128,15 @@ func (w *Window) fireCSPViolation(v CSPViolation) {
 	if v.ViolatedDirective == "" {
 		v.ViolatedDirective = v.EffectiveDirective
 	}
-	v.Sample = truncRunes(v.Sample, cspSampleLen)
+	if v.BlockedURI != "trusted-types-sink" { // "<sink>|<40 characters>" (internal/csp bounds it)
+		v.Sample = truncRunes(v.Sample, cspSampleLen)
+		if v.BlockedURI == "eval" {
+			// Chromium cuts eval/Function/string-timer samples to 40
+			// characters, then strips white space (inline samples are
+			// stripped first, by internal/csp)
+			v.Sample = strings.TrimSpace(v.Sample)
+		}
+	}
 	for _, s := range []*string{&v.DocumentURI, &v.Referrer, &v.BlockedURI, &v.EffectiveDirective,
 		&v.ViolatedDirective, &v.OriginalPolicy, &v.SourceFile} {
 		*s = truncRunes(*s, maxCSPReportString)

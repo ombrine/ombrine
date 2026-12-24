@@ -6,6 +6,7 @@ import (
 
 	"browser/engine"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -223,6 +224,10 @@ func (b *Browser) findBarRect() (geom.Rect, bool) {
 	if !b.findShown() {
 		return geom.Rect{}, false
 	}
+	if b.phoneLayout() { // over the toolbar, touch-sized, as Chrome on Android (phone_chrome.go)
+		top, h := b.toolbarBand()
+		return geom.RectXYWH(0, top, b.uiW(), h), true
+	}
 	w := math.Min(findW, b.uiW()-16)
 	return geom.RectXYWH(b.uiW()-w-16, b.chromeUIH()-1, w, findH), true
 }
@@ -233,6 +238,9 @@ type findParts struct {
 
 func (b *Browser) findLayout(r geom.Rect) findParts {
 	var fp findParts
+	if b.phoneLayout() {
+		return phoneFindLayout(r) // phone_chrome.go
+	}
 	fp.close = geom.RectXYWH(r.Max.X-36, r.Min.Y+(r.H()-28)/2, 28, 28)
 	fp.next = geom.RectXYWH(fp.close.Min.X-38, fp.close.Min.Y, 28, 28)
 	fp.prev = geom.RectXYWH(fp.next.Min.X-30, fp.close.Min.Y, 28, 28)
@@ -265,15 +273,20 @@ func (b *Browser) paintFindBar(p *painter) {
 		return
 	}
 	f := b.curFind()
-	// attached to the toolbar: square top, rounded bottom
-	for i := 1.0; i <= 3; i++ {
-		p.round(r.Inset(-i, 0, -i, -i-1), 8+i, colShadow)
+	if b.phoneLayout() { // in place of the toolbar
+		p.rect(r, colToolbar)
+		p.rect(geom.RectXYWH(r.Min.X, r.Max.Y-1, r.W(), 1), colBorder)
+	} else {
+		// attached to the toolbar: square top, rounded bottom
+		for i := 1.0; i <= 3; i++ {
+			p.round(r.Inset(-i, 0, -i, -i-1), 8+i, colShadow)
+		}
+		p.round(r, 8, colPopup)
+		p.rect(geom.RectXYWH(r.Min.X, r.Min.Y, r.W(), 8), colPopup)
+		p.strokeRound(r.Inset(0.5, -8, 0.5, 0.5), 8, 1, colPopupLine)
 	}
-	p.round(r, 8, colPopup)
-	p.rect(geom.RectXYWH(r.Min.X, r.Min.Y, r.W(), 8), colPopup)
-	p.strokeRound(r.Inset(0.5, -8, 0.5, 0.5), 8, 1, colPopupLine)
 	fp := b.findLayout(r)
-	f.field.paint(p, fp.field.Inset(2, 0, 2, 0), b.fx.findFocus, "Find in page")
+	f.field.paint(p, fp.field.Inset(2, 0, 2, 0), b.fx.findFocus, i18n.T("findbar.placeholder", "Find in page"))
 	cnt := f.countText()
 	if cnt != "" {
 		col := colTextDim
@@ -290,13 +303,13 @@ func (b *Browser) paintFindBar(p *painter) {
 		rr   geom.Rect
 	}{{"prev", fp.prev}, {"next", fp.next}, {"close", fp.close}} {
 		if f.hover == part.name && (enabled || part.name == "close") {
-			p.round(part.rr, 14, colHover)
+			p.round(part.rr, part.rr.W()/2, colHover)
 		}
 		col := colIcon
 		if !enabled && part.name != "close" {
 			col = colIconOff
 		}
-		cx, cy := part.rr.Min.X+14, part.rr.Min.Y+14
+		cx, cy := part.rr.Min.X+part.rr.W()/2, part.rr.Min.Y+part.rr.H()/2
 		switch part.name {
 		case "prev":
 			p.line(cx-5, cy+3, cx, cy-2, 1.6, col)

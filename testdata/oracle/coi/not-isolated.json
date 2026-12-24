@@ -1,0 +1,15 @@
+{
+  "title": "Page without cross-origin isolation: no SharedArrayBuffer constructor, Atomics kept, shared Wasm memories creatable but not cloneable, 100 us timers",
+  "source": "original",
+  "probes": [
+    {"js": "R.iso"},
+    {"js": "R.types"},
+    {"js": "R.mem"},
+    {"js": "R.cloneBuf"},
+    {"js": "R.cloneMem"},
+    {"js": "R.atomics"},
+    {"js": "R.wait"},
+    {"js": "R.plain"},
+    {"js": "R.timer100us"}
+  ]
+}

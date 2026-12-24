@@ -64,7 +64,8 @@ type rtcSenderJS struct {
 	dtmf *rtcDTMFSender
 	// lastParams is [[LastReturnedParameters]] (nil: none).
 	lastParams *rtcSendParamsCopy
-	degr       string // degradationPreference set by script
+	degr       string              // degradationPreference set by script
+	xform      *rtcScriptTransform // transform attribute (rtc_transform.go)
 }
 
 func (s *rtcSenderJS) JSObject() *js.Object { return s.obj }
@@ -75,8 +76,9 @@ type rtcReceiverJS struct {
 	tx       *rtcTransceiverJS
 	r        rtcReceiver
 	obj      *js.Object
-	jbTarget *float64 // ms
-	playout  *float64 // s (Chromium's playoutDelayHint)
+	jbTarget *float64            // ms
+	playout  *float64            // s (Chromium's playoutDelayHint)
+	xform    *rtcScriptTransform // transform attribute (rtc_transform.go)
 }
 
 func (r *rtcReceiverJS) JSObject() *js.Object { return r.obj }
@@ -227,7 +229,7 @@ func (w *Window) installRTCRtp() {
 			codecs = append(codecs, w.rtcReadCodec(c, x, pfx))
 		}
 		if len(codecs) > 0 {
-			caps := rtcCapabilities(t.kind, false)
+			caps := w.rtcCaps(t.kind, false)
 			for _, cd := range codecs {
 				if !rtcCodecIn(cd, caps.Codecs) {
 					c.DOMError("InvalidModificationError", pfx+"Invalid codec preferences: Missing codec from codec capabilities.")
@@ -313,11 +315,9 @@ func (w *Window) installRTCRtp() {
 	sc.Getter("transport", func(c *Call) js.Value { return sh(c).pcj.transportValue(sh(c).tx) })
 	sc.Getter("rtcpTransport", func(c *Call) js.Value { sh(c); return js.Null })
 	sc.Getter("dtmf", func(c *Call) js.Value { return sh(c).dtmfValue() })
-	sc.Prop("transform", func(c *Call) js.Value { sh(c); return js.Null }, func(c *Call, v js.Value) {
-		sh(c)
-		if !v.IsNull() {
-			c.TypeError("Failed to set the 'transform' property on 'RTCRtpSender': The provided value is not of type '(RTCRtpScriptTransform or RTCRtpSFrameTransform)'.")
-		}
+	sc.Prop("transform", func(c *Call) js.Value { return rtcTransformValue(sh(c).xform) }, func(c *Call, v js.Value) {
+		s := sh(c)
+		w.rtcSetTransform(c, "RTCRtpSender", s, s.s, &s.xform, v)
 	})
 	sc.Method("getParameters", 0, func(c *Call) js.Value { return sh(c).getParameters() })
 	sc.PromiseMethod("setParameters", 1, func(c *Call) js.Value { return sh(c).setParameters(c) })
@@ -353,11 +353,9 @@ func (w *Window) installRTCRtp() {
 	rc.Getter("track", func(c *Call) js.Value { return w.rtcWrapTrack(rh(c).r.Track()) })
 	rc.Getter("transport", func(c *Call) js.Value { return rh(c).pcj.transportValue(rh(c).tx) })
 	rc.Getter("rtcpTransport", func(c *Call) js.Value { rh(c); return js.Null })
-	rc.Prop("transform", func(c *Call) js.Value { rh(c); return js.Null }, func(c *Call, v js.Value) {
-		rh(c)
-		if !v.IsNull() {
-			c.TypeError("Failed to set the 'transform' property on 'RTCRtpReceiver': The provided value is not of type '(RTCRtpScriptTransform or RTCRtpSFrameTransform)'.")
-		}
+	rc.Prop("transform", func(c *Call) js.Value { return rtcTransformValue(rh(c).xform) }, func(c *Call, v js.Value) {
+		r := rh(c)
+		w.rtcSetTransform(c, "RTCRtpReceiver", r, r.r, &r.xform, v)
 	})
 	rc.Prop("jitterBufferTarget", func(c *Call) js.Value {
 		if p := rh(c).jbTarget; p != nil {
@@ -435,7 +433,7 @@ func (t *rtcTransceiverJS) headerExtsToNegotiate() []pc.HeaderExtensionCapabilit
 	if t.hdrExts != nil {
 		return t.hdrExts
 	}
-	caps := rtcCapabilities(t.kind, true)
+	caps := t.pcj.w.rtcCaps(t.kind, true)
 	out := make([]pc.HeaderExtensionCapability, 0, len(caps.HeaderExtensions))
 	for _, e := range caps.HeaderExtensions {
 		d := e.Direction
@@ -469,7 +467,7 @@ func (w *Window) rtcCapsFor(kind string, send bool) js.Value {
 	default:
 		return js.Null
 	}
-	caps := rtcCapabilities(k, send)
+	caps := w.rtcCaps(k, send)
 	var codecs []js.Value
 	for _, cd := range caps.Codecs {
 		codecs = append(codecs, w.rtcCodecValue(cd.MimeType, cd.ClockRate, cd.Channels, cd.SDPFmtpLine, -1))
@@ -799,7 +797,7 @@ func (w *Window) rtcReadSendEncodings(c *Call, v js.Value, pfx string, kind mstr
 	// RTCRtpSender.getCapabilities(kind).codecs (the core does not take a
 	// per-encoding codec yet: requested in rtc/TODO.md)
 	if len(codecs) > 0 {
-		caps := rtcCapabilities(kind, true).Codecs
+		caps := w.rtcCaps(kind, true).Codecs
 		for _, cd := range codecs {
 			if !rtcCodecIn(cd, caps) {
 				c.DOMError("OperationError", pfx+"Invalid codec in sendEncodings: "+rtcClip(cd.MimeType))

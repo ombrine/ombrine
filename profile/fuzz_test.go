@@ -260,23 +260,27 @@ func FuzzStorageFile(f *testing.F) {
 			dir, _ := writeState(t, storageFileName(origin), data)
 			ss := newStorageSet(dir, time.Hour)
 			s := ss.get("", origin)
-			s.onSet = nil // edits stay in memory
+			ss.dir = "" // edits stay in memory
 			check := func() {
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				if len(s.keys) != len(s.m) {
 					t.Fatalf("%d keys, %d map entries", len(s.keys), len(s.m))
 				}
-				size := 0
+				size, units := 0, 0
 				for _, k := range s.keys {
 					v, ok := s.m[k]
 					if !ok {
 						t.Fatalf("key %q not in map", k)
 					}
 					size += len(k) + len(v)
+					units += units16(k) + units16(v)
 				}
 				if size != s.size || size > MaxStorageBytes {
 					t.Fatalf("size %d, recorded %d", size, s.size)
+				}
+				if units != s.units || units > StorageQuotaUnits {
+					t.Fatalf("units %d, recorded %d", units, s.units)
 				}
 			}
 			check()

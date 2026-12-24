@@ -1,0 +1,14 @@
+{
+  "title": "EventSource: messages, named events, ids, retry, comments, line endings, BOM, reconnection with Last-Event-ID, close()",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.api"},
+    {"js": "R.ctorErrors"},
+    {"js": "R.initial"},
+    {"js": "R.withCreds"},
+    {"js": "R.closedAtOnce"},
+    {"js": "R.log"},
+    {"js": "R.final"}
+  ]
+}

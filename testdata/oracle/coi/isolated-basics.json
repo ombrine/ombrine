@@ -1,0 +1,21 @@
+{
+  "title": "Cross-origin isolated page (COOP same-origin + COEP require-corp): SharedArrayBuffer, Atomics, structured clone, shared Wasm memory buffers, 5 us timers",
+  "source": "original",
+  "headers": {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
+  "probes": [
+    {"js": "R.iso"},
+    {"js": "R.types"},
+    {"js": "R.ops"},
+    {"js": "R.clone"},
+    {"js": "R.wait"},
+    {"js": "R.waitAsync0"},
+    {"js": "R.growable"},
+    {"js": "R.mem"},
+    {"js": "R.memProto"},
+    {"js": "R.exported"},
+    {"js": "R.resizable"},
+    {"js": "R.memNoMax"},
+    {"js": "R.store"},
+    {"js": "R.timer5us"}
+  ]
+}

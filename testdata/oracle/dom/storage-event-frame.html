@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>storage-event-frame</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<script>
+// A change in one document reaches the other same-origin documents of the
+// tab (here a frame) as a StorageEvent, never the changing document.
+var prefix = 'sef' + Math.random().toString(36).slice(2) + '-';
+var R = {top: [], frame: []};
+window.done = false;
+addEventListener('storage', function(e) {
+  if (e.storageArea === localStorage && (e.key === null || e.key.indexOf(prefix) !== 0)) return;
+  R.top.push([e.storageArea === localStorage ? 'L' : 'S', e.key === null ? 'null' : e.key.replace(prefix, 'P'),
+    String(e.oldValue), String(e.newValue), e.url.replace(location.origin, '')].join('|'));
+  if (e.key === prefix + 'fromFrame') localStorage.removeItem(e.key); // leave nothing behind
+  if (R.top.length === 2) { R.top.sort(); setTimeout(function() { window.done = true; }, 300); }
+});
+var acted = false;
+function frameEvents(log) {
+  // localStorage events may arrive after later sessionStorage ones
+  R.frame = log.filter(function(l) { return l[0] === 'S'; }).concat(log.filter(function(l) { return l[0] === 'L'; }));
+  if (!acted && R.frame.length === 7) {
+    acted = true; // the frame changes things in turn
+    var f = document.getElementById('f').contentWindow;
+    f.history.replaceState(null, '', '#moved');
+    f.localStorage.setItem(prefix + 'fromFrame', 'y');
+    f.sessionStorage.setItem('c', 'z');
+  }
+}
+function go() {
+  sessionStorage.clear();
+  sessionStorage.setItem('a', '1');
+  sessionStorage.setItem('a', '1'); // same value: no event
+  sessionStorage.a = 2;              // named property, coerced
+  sessionStorage.removeItem('nope'); // nothing removed: no event
+  delete sessionStorage.a;
+  sessionStorage.setItem('b', 'x');
+  localStorage.setItem(prefix + 'k', 'v');
+  localStorage.removeItem(prefix + 'k');
+  sessionStorage.clear();
+  sessionStorage.clear();            // empty: no event
+}
+</script>
+<iframe id="f" src="res-storage-frame.html" onload="go()"></iframe>
+</body></html>

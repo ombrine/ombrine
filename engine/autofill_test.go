@@ -10,6 +10,7 @@ import (
 
 	"browser/a11y"
 	"browser/dom"
+	"browser/gfx"
 	"browser/html"
 	"browser/platform"
 	"browser/profile"
@@ -689,7 +690,8 @@ func TestPasswordsPageReauthAndHistory(t *testing.T) {
 func TestPasswordsPagePrimaryPassword(t *testing.T) {
 	dir := t.TempDir()
 	v := vault.Open(dir, vault.Options{Iterations: 100000}) // no keyring: needs setup
-	tp := newTestPage(t, false, func(c *Config) { c.Vault = v })
+	pp := &vpAnswerer{}                                     // vaultprompt_test.go: the browser's prompt
+	tp := newTestPage(t, false, func(c *Config) { c.Vault = v; c.OnPasskeyRequest = pp.hook })
 	tp.load("about:passwords")
 	if txt := docText(tp); !strings.Contains(txt, "primary password") {
 		t.Fatalf("setup page: %q", txt)
@@ -700,23 +702,29 @@ func TestPasswordsPagePrimaryPassword(t *testing.T) {
 	}
 	_ = v.SaveLogin("https://example.com", "yuri", "pp-secret-22", false)
 	tp.load("about:passwords")
-	// reveal needs the primary password
-	postFromPage(tp, "about:passwords", map[string]string{"do": "reveal", "confirm": "on", "pp": "wrong", "token": formToken(tp)})
-	if strings.Contains(docText(tp), "pp-secret-22") || !strings.Contains(docText(tp), "Wrong primary password") {
-		t.Fatalf("wrong primary password: %q", docText(tp))
-	}
+	// reveal needs the primary password, entered in the browser's prompt
+	// (vaultprompt.go), not in the page
+	pp.set("wrong")
 	postFromPage(tp, "about:passwords", map[string]string{"do": "reveal", "confirm": "on", "pp": "correct horse", "token": formToken(tp)})
-	var src string
-	tp.do(func(d *Doc) { src = html.SerializeChildren(&d.Document().Node) })
-	if !strings.Contains(src, "pp-secret-22") {
-		t.Fatalf("not revealed: %q", docText(tp))
+	tp.waitFor("cancelled reveal", func(d *Doc) bool { return strings.Contains(docText0(d), "Canceled") })
+	if strings.Contains(docText(tp), "pp-secret-22") {
+		t.Fatalf("revealed with a wrong primary password: %q", docText(tp))
 	}
+	pp.set("wrong", "correct horse")
+	postFromPage(tp, "about:passwords", map[string]string{"do": "reveal", "confirm": "on", "token": formToken(tp)})
+	var src string
+	tp.waitFor("reveal", func(d *Doc) bool {
+		src = html.SerializeChildren(&d.Document().Node)
+		return strings.Contains(src, "pp-secret-22")
+	})
 	// lock, then unlock
 	postFromPage(tp, "about:passwords", map[string]string{"do": "lock", "token": formToken(tp)})
 	if st, _ := v.State(); st != vault.StateLocked {
 		t.Fatalf("not locked: %v", st)
 	}
-	postFromPage(tp, "about:passwords", map[string]string{"do": "unlock", "pp": "correct horse", "token": formToken(tp)})
+	pp.set("correct horse")
+	postFromPage(tp, "about:passwords", map[string]string{"do": "unlock", "token": formToken(tp)})
+	tp.waitFor("unlocked", func(d *Doc) bool { return strings.Contains(docText0(d), "Saved passwords unlocked") })
 	if st, _ := v.State(); st != vault.StateOpen {
 		t.Fatalf("not unlocked: %v %q", st, docText(tp))
 	}
@@ -847,5 +855,18 @@ func TestAutofillChangePasswordForm(t *testing.T) {
 	o := rec.waitOffer(t)
 	if !o.Update || o.Username != "carol" || o.OldUsername != "carol" || o.Password != "new-pw-222" {
 		t.Errorf("offer %+v", o)
+	}
+}
+
+// TestAutofillPaletteFollowsTheme: the dropdown is dark under the dark
+// browser theme (dogfood: a light dropdown under dark chrome).
+func TestAutofillPaletteFollowsTheme(t *testing.T) {
+	lum := func(s gfx.Solid) int { return int(s.R) + int(s.G) + int(s.B) }
+	l, d := afPalette(false), afPalette(true)
+	if lum(l.bg) < 600 || lum(l.text) > 200 {
+		t.Errorf("light palette %+v", l)
+	}
+	if lum(d.bg) > 200 || lum(d.text) < 600 {
+		t.Errorf("dark palette %+v", d)
 	}
 }

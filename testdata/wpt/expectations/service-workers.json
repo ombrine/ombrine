@@ -2,90 +2,706 @@
  "comment": "WPT expectations for service-workers/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
+  "/service-workers/cache-storage/cache-keys-attributes-for-service-worker.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Request.IsReloadNavigation should persist."
+   ]
+  },
+  "/service-workers/cache-storage/cache-keys.https.any.html": {
+   "fail": [
+    "Cache.keys without parameters and VARY entries"
+   ]
+  },
+  "/service-workers/cache-storage/cache-keys.https.any.worker.html": {
+   "fail": [
+    "Cache.keys without parameters and VARY entries"
+   ]
+  },
+  "/service-workers/cache-storage/cache-matchAll.https.any.html": {
+   "fail": [
+    "Cache.matchAll with multiple vary pairs",
+    "Cache.matchAll with responses containing \"Vary\" header"
+   ]
+  },
+  "/service-workers/cache-storage/cache-matchAll.https.any.worker.html": {
+   "fail": [
+    "Cache.matchAll with multiple vary pairs",
+    "Cache.matchAll with responses containing \"Vary\" header"
+   ]
+  },
+  "/service-workers/cache-storage/cache-storage-buckets.https.any.html": {
+   "fail": [
+    "cache.open promise is rejected when bucket is gone",
+    "caches from different buckets have different contents"
+   ]
+  },
+  "/service-workers/cache-storage/cache-storage-buckets.https.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/service-workers/cache-storage/cache-storage.https.any.html": {
+   "fail": [
+    "CacheStorage names are DOMStrings not USVStrings"
+   ]
+  },
+  "/service-workers/cache-storage/cache-storage.https.any.worker.html": {
+   "fail": [
+    "CacheStorage names are DOMStrings not USVStrings"
+   ]
+  },
+  "/service-workers/cache-storage/credentials.https.html": {
+   "fail": [
+    "Cache API matching includes credentials"
+   ]
+  },
+  "/service-workers/cache-storage/cross-partition.https.tentative.html": {
+   "fail": [
+    "CacheStorage caches shouldn't be shared with a cross-partition dedicated worker",
+    "CacheStorage caches shouldn't be shared with a cross-partition iframe",
+    "CacheStorage caches shouldn't be shared with a cross-partition service worker",
+    "CacheStorage caches shouldn't be shared with a cross-partition shared worker"
+   ]
+  },
+  "/service-workers/cache-storage/sandboxed-iframes.https.html": {
+   "fail": [
+    "Sandboxed iframe without allow-same-origin is denied access"
+   ]
+  },
   "/service-workers/idlharness.https.any.html": {
-   "status": "ERROR",
-   "fail_others": true,
-   "pass": [
-    "Client interface: existence and properties of interface object",
-    "Clients interface: existence and properties of interface object",
-    "ExtendableEvent interface: existence and properties of interface object",
-    "ExtendableMessageEvent interface: existence and properties of interface object",
-    "FetchEvent interface: existence and properties of interface object",
-    "InstallEvent interface: existence and properties of interface object",
-    "Navigator includes NavigatorConcurrentHardware: member names are unique",
-    "Navigator includes NavigatorContentUtils: member names are unique",
-    "Navigator includes NavigatorCookies: member names are unique",
-    "Navigator includes NavigatorID: member names are unique",
-    "Navigator includes NavigatorLanguage: member names are unique",
-    "Navigator includes NavigatorOnLine: member names are unique",
-    "Navigator includes NavigatorPlugins: member names are unique",
-    "Partial interface Navigator: member names are unique",
-    "Partial interface Navigator: original interface defined",
-    "Partial interface Navigator[2]: member names are unique",
-    "Partial interface Window: member names are unique",
-    "Partial interface WorkerNavigator: member names are unique",
-    "Partial interface WorkerNavigator: original interface defined",
-    "Partial interface mixin NavigatorID: member names are unique",
-    "Partial interface mixin WindowOrWorkerGlobalScope: member names are unique",
-    "Partial interface mixin WindowOrWorkerGlobalScope: original interface mixin defined",
-    "ServiceWorker includes AbstractWorker: member names are unique",
-    "ServiceWorkerGlobalScope interface: existence and properties of interface object",
-    "Window includes AnimationFrameProvider: member names are unique",
-    "Window includes GlobalEventHandlers: member names are unique",
-    "Window includes WindowEventHandlers: member names are unique",
-    "Window includes WindowLocalStorage: member names are unique",
-    "Window includes WindowOrWorkerGlobalScope: member names are unique",
-    "Window includes WindowSessionStorage: member names are unique",
-    "WindowClient interface: existence and properties of interface object",
-    "WorkerGlobalScope includes WindowOrWorkerGlobalScope: member names are unique",
-    "WorkerNavigator includes NavigatorConcurrentHardware: member names are unique",
-    "WorkerNavigator includes NavigatorID: member names are unique",
-    "WorkerNavigator includes NavigatorLanguage: member names are unique",
-    "WorkerNavigator includes NavigatorOnLine: member names are unique",
-    "idl_test validation"
+   "fail": [
+    "idl_test setup"
    ]
   },
   "/service-workers/idlharness.https.any.worker.html": {
+   "fail": [
+    "idl_test setup"
+   ]
+  },
+  "/service-workers/service-worker/ServiceWorkerGlobalScope/close.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/ServiceWorkerGlobalScope/error-message-event.https.html": {
+   "fail": [
+    "Verify error event is received"
+   ]
+  },
+  "/service-workers/service-worker/ServiceWorkerGlobalScope/extendable-message-event-constructor.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/ServiceWorkerGlobalScope/extendable-message-event.https.html": {
+   "fail": [
+    "Post an extendable message from a top-level client"
+   ]
+  },
+  "/service-workers/service-worker/ServiceWorkerGlobalScope/isSecureContext.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/ServiceWorkerGlobalScope/unregister.https.html": {
+   "fail": [
+    "Unregister controlling service worker"
+   ]
+  },
+  "/service-workers/service-worker/add-routes.https.html": {
+   "fail": [
+    "addRoutes() will not be executed outside of installing"
+   ]
+  },
+  "/service-workers/service-worker/claim-affect-other-registration.https.html": {
+   "fail": [
+    "claim() should affect the originally controlling registration."
+   ]
+  },
+  "/service-workers/service-worker/claim-shared-worker-fetch.https.html": {
+   "fail": [
+    "fetch() in SharedWorker should be intercepted after the client is claimed."
+   ]
+  },
+  "/service-workers/service-worker/claim-worker-fetch.https.html": {
+   "fail": [
+    "fetch() in Worker should be intercepted after the client is claimed.",
+    "fetch() in blob URL Worker should be intercepted after the client is claimed.",
+    "fetch() in nested Worker created from a blob URL Worker should be intercepted after the client is claimed.",
+    "fetch() in nested Worker should be intercepted after the client is claimed.",
+    "fetch() in nested blob URL Worker created from a Worker should be intercepted after the client is claimed.",
+    "fetch() in nested blob URL Worker created from a blob URL Worker should be intercepted after the client is claimed."
+   ]
+  },
+  "/service-workers/service-worker/client-id.https.html": {
+   "fail": [
+    "Client.id returns the client's ID."
+   ]
+  },
+  "/service-workers/service-worker/client-url-creation-url.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Fragment only navigation doesn't change creation URL",
+    "Going back over pushstate to creation URL",
+    "Going back over pushstate to other pushstate via back",
+    "Pushstate doesn't change creation URL",
+    "Replacestate doesn't change creation URL"
+   ]
+  },
+  "/service-workers/service-worker/client-url-of-blob-url-worker.https.html": {
+   "fail": [
+    "Client.url of a blob URL worker should be a blob URL."
+   ]
+  },
+  "/service-workers/service-worker/clients-get-client-types.https.html": {
+   "fail": [
+    "Test Clients.get() with window and worker clients"
+   ]
+  },
+  "/service-workers/service-worker/clients-get-cross-origin.https.html": {
+   "fail": [
+    "Test Clients.get() cross origin"
+   ]
+  },
+  "/service-workers/service-worker/clients-get-resultingClientId.https.html": {
+   "fail": [
+    "get(resultingClientId) for document sandboxed by CSP header with allow-same-origin"
+   ]
+  },
+  "/service-workers/service-worker/clients-get.https.html": {
+   "fail": [
+    "Test Clients.get()"
+   ]
+  },
+  "/service-workers/service-worker/clients-matchall-blob-url-worker.https.html": {
+   "fail": [
+    "Test Clients.matchAll() with a blob URL worker client.",
+    "Test Clients.matchAll() with an uncontrolled blob URL worker client."
+   ]
+  },
+  "/service-workers/service-worker/clients-matchall-client-types.https.html": {
+   "fail": [
+    "Verify matchAll() with window client type",
+    "Verify matchAll() with {window, sharedworker, worker} client types"
+   ]
+  },
+  "/service-workers/service-worker/clients-matchall-exact-controller.https.html": {
+   "fail": [
+    "Test Clients.matchAll() with exact controller"
+   ]
+  },
+  "/service-workers/service-worker/clients-matchall-frozen.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/clients-matchall-include-uncontrolled.https.html": {
    "status": "ERROR",
+   "fail": [
+    "Verify matchAll() with shared workers respect includeUncontrolled",
+    "Verify matchAll() with windows respect includeUncontrolled"
+   ]
+  },
+  "/service-workers/service-worker/clients-matchall-order.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/clients-matchall.https.html": {
+   "fail": [
+    "Test Clients.matchAll()"
+   ]
+  },
+  "/service-workers/service-worker/controlled-dedicatedworker-postMessage.https.html": {
+   "status": "ERROR",
+   "fail": [
+    "Verify dedicated worker does not get all messages if not setting event listener early",
+    "Verify dedicated worker gets messages if setting event listener early"
+   ]
+  },
+  "/service-workers/service-worker/controlled-iframe-postMessage.https.html": {
+   "fail": [
+    "Verify frame does get messages in order",
+    "Verify frame gets early messages if setting synchronously message event listener"
+   ]
+  },
+  "/service-workers/service-worker/controller-on-disconnect.https.html": {
+   "fail": [
+    "controller is cleared on disconnected window"
+   ]
+  },
+  "/service-workers/service-worker/dedicated-worker-service-worker-interception.https.html": {
+   "fail": [
+    "Dynamic import should be intercepted by a service worker.",
+    "Static import should be intercepted by a service worker.",
+    "Top-level module loading should be intercepted by a service worker."
+   ]
+  },
+  "/service-workers/service-worker/detach-iframe-during-postmessage-serialization.https.window.html": {
+   "fail": [
+    "A getter can detach the iframe during ServiceWorker.postMessage()"
+   ]
+  },
+  "/service-workers/service-worker/detached-context.https.html": {
+   "fail": [
+    "accessing a ServiceWorker object from a removed iframe",
+    "accessing navigator.serviceWorker on a detached iframe"
+   ]
+  },
+  "/service-workers/service-worker/embed-and-object-are-not-intercepted.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/extendable-event-async-waituntil.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/fetch-audio-tainting.https.html": {
+   "fail": [
+    "Verify CORS XHR of fetch() in a Service Worker"
+   ]
+  },
+  "/service-workers/service-worker/fetch-error.https.html": {
+   "fail": [
+    "Make sure a load that makes progress does not time out"
+   ]
+  },
+  "/service-workers/service-worker/fetch-event-add-async.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/fetch-event-async-respond-with.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/fetch-event-handled.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/fetch-event-redirect.https.html": {
    "fail_others": true,
    "pass": [
-    "Client interface: existence and properties of interface object",
-    "Clients interface: existence and properties of interface object",
-    "ExtendableEvent interface: existence and properties of interface object",
-    "ExtendableMessageEvent interface: existence and properties of interface object",
-    "FetchEvent interface: existence and properties of interface object",
-    "InstallEvent interface: existence and properties of interface object",
-    "Navigator includes NavigatorConcurrentHardware: member names are unique",
-    "Navigator includes NavigatorContentUtils: member names are unique",
-    "Navigator includes NavigatorCookies: member names are unique",
-    "Navigator includes NavigatorID: member names are unique",
-    "Navigator includes NavigatorLanguage: member names are unique",
-    "Navigator includes NavigatorOnLine: member names are unique",
-    "Navigator includes NavigatorPlugins: member names are unique",
-    "Partial interface Navigator: member names are unique",
-    "Partial interface Navigator: original interface defined",
-    "Partial interface Navigator[2]: member names are unique",
-    "Partial interface Window: member names are unique",
-    "Partial interface WorkerNavigator: member names are unique",
-    "Partial interface WorkerNavigator: original interface defined",
-    "Partial interface mixin NavigatorID: member names are unique",
-    "Partial interface mixin WindowOrWorkerGlobalScope: member names are unique",
-    "Partial interface mixin WindowOrWorkerGlobalScope: original interface mixin defined",
-    "ServiceWorker includes AbstractWorker: member names are unique",
-    "ServiceWorkerGlobalScope interface: existence and properties of interface object",
-    "Window includes AnimationFrameProvider: member names are unique",
-    "Window includes GlobalEventHandlers: member names are unique",
-    "Window includes WindowEventHandlers: member names are unique",
-    "Window includes WindowLocalStorage: member names are unique",
-    "Window includes WindowOrWorkerGlobalScope: member names are unique",
-    "Window includes WindowSessionStorage: member names are unique",
-    "WindowClient interface: existence and properties of interface object",
-    "WorkerGlobalScope includes WindowOrWorkerGlobalScope: member names are unique",
-    "WorkerNavigator includes NavigatorConcurrentHardware: member names are unique",
-    "WorkerNavigator includes NavigatorID: member names are unique",
-    "WorkerNavigator includes NavigatorLanguage: member names are unique",
-    "WorkerNavigator includes NavigatorOnLine: member names are unique",
-    "idl_test validation"
+    "initialize global state",
+    "restore global state"
+   ]
+  },
+  "/service-workers/service-worker/fetch-event-referrer-policy.https.html": {
+   "fail_others": true,
+   "pass": [
+    "Service Worker responds to fetch event with the referrer policy",
+    "Service Worker should respond to fetch with no referrer with \"no-referrer-when-downgrade\" and a same origin request - Custom Referrer",
+    "Service Worker should respond to fetch with no referrer with \"no-referrer-when-downgrade\" and a same origin request - Default Referrer",
+    "Service Worker should respond to fetch with no referrer with \"unsafe-url\" - Custom Referrer",
+    "Service Worker should respond to fetch with no referrer with \"unsafe-url\" - Default Referrer",
+    "Service Worker should respond to fetch with referrer URL with \"same-origin\" and a same origin request - Custom Referrer",
+    "Service Worker should respond to fetch with referrer URL with \"same-origin\" and a same origin request - Default Referrer",
+    "Service Worker should respond to fetch with the referrer URL with \"origin-when-cross-origin\" and a same origin request - Custom Referrer",
+    "Service Worker should respond to fetch with the referrer URL with \"origin-when-cross-origin\" and a same origin request - Default Referrer",
+    "Service Worker should respond to fetch with the referrer URL with \"strict-origin-when-cross-origin\" and a same origin request - Custom Referrer",
+    "Service Worker should respond to fetch with the referrer URL with \"strict-origin-when-cross-origin\" and a same origin request - Default Referrer"
+   ]
+  },
+  "/service-workers/service-worker/fetch-event-respond-with-partial-stream.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/fetch-event-respond-with-readable-stream.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/fetch-event-respond-with-response-body-with-invalid-chunk.https.html": {
+   "status": "ERROR",
+   "fail": [
+    "Response with a ReadableStream having non-Uint8Array chunks should be transferred as errored"
+   ]
+  },
+  "/service-workers/service-worker/fetch-event-respond-with-stops-propagation.https.html": {
+   "fail": [
+    "respondWith() invokes stopImmediatePropagation()"
+   ]
+  },
+  "/service-workers/service-worker/fetch-header-visibility.https.html": {
+   "fail": [
+    "Visibility of defaulted headers during interception"
+   ]
+  },
+  "/service-workers/service-worker/fetch-request-body-cancel.https.html": {
+   "fail": [
+    "Service worker cancelling event.request.body should cancel the page's upload stream"
+   ]
+  },
+  "/service-workers/service-worker/fetch-request-css-base-url.https.html": {
+   "fail": [
+    "base URL when service worker does respondWith(fetch(responseUrl)).",
+    "base URL when service worker does respondWith(new Response()).",
+    "referrer of a subresource of an opaque redirected stylesheet."
+   ]
+  },
+  "/service-workers/service-worker/fetch-request-css-cross-origin.https.html": {
+   "fail": [
+    "MIME checking of CSS resources fetched via service worker when Content-Type is not set.",
+    "Same-origin policy for access to CSS resources fetched via service worker"
+   ]
+  },
+  "/service-workers/service-worker/fetch-request-css-images.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Verify FetchEvent for css image (backgroundImage)."
+   ]
+  },
+  "/service-workers/service-worker/fetch-request-resources.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "CSS load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test17 cross_origin:anonymous)",
+    "CSS load (url:https://www1.web-platform.test:8443/service-workers/service-worker/resources/sample?test20 cross_origin:anonymous)",
+    "FontFace load (url: https://web-platform.test:8443/service-workers/service-worker/resources/sample?test22)",
+    "FontFace load (url: https://www1.web-platform.test:8443/service-workers/service-worker/resources/sample?test23)",
+    "Image load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test5 cross_origin:anonymous)",
+    "Image load (url:https://www1.web-platform.test:8443/service-workers/service-worker/resources/sample?test8 cross_origin:anonymous)",
+    "Module Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test_module)",
+    "Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test11 cross_origin:anonymous)",
+    "Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test24)",
+    "Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test25)",
+    "Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test26)",
+    "Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test27)",
+    "Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test28)",
+    "Script load (url:https://web-platform.test:8443/service-workers/service-worker/resources/sample?test29)",
+    "Script load (url:https://www1.web-platform.test:8443/service-workers/service-worker/resources/sample?test14 cross_origin:anonymous)"
+   ]
+  },
+  "/service-workers/service-worker/fetch-request-xhr-sync-on-worker.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/fetch-request-xhr.https.html": {
+   "fail": [
+    "event.request has the expected headers for cross-origin GET.",
+    "event.request has the expected headers for cross-origin POST.",
+    "event.request has the expected headers for same-origin GET.",
+    "event.request has the expected headers for same-origin POST."
+   ]
+  },
+  "/service-workers/service-worker/fetch-waits-for-activate.https.html": {
+   "fail": [
+    "Navigation fetch events should wait for the activate event to complete.",
+    "Subresource fetch events should wait for the activate event to complete."
+   ]
+  },
+  "/service-workers/service-worker/fetch-with-body.https.html": {
+   "fail": [
+    "Validate body is preserved"
+   ]
+  },
+  "/service-workers/service-worker/getregistrations.https.html": {
+   "fail": [
+    "Register multiple times then getRegistrations"
+   ]
+  },
+  "/service-workers/service-worker/http-to-https-redirect-and-register.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/indexeddb.https.html": {
+   "status": "ERROR",
+   "fail": [
+    "Verify Indexed DB operation in a Service Worker",
+    "clean up: database",
+    "clean up: registration"
+   ]
+  },
+  "/service-workers/service-worker/intercepted-referrer.https.html": {
+   "fail": [
+    "document.referrer for a navigation intercepted by a Service Worker is unchanged and matches the parent URL"
+   ]
+  },
+  "/service-workers/service-worker/interface-requirements-sw.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/local-url-inherit-controller.https.html": {
+   "fail": [
+    "Data URL worker should not inherit service worker controller.",
+    "Same-origin blob URL iframe should inherit service worker controller.",
+    "Same-origin blob URL iframe should intercept fetch().",
+    "Same-origin blob URL sharedworker should inherit service worker controller.",
+    "Same-origin blob URL sharedworker should intercept fetch().",
+    "Same-origin blob URL worker should inherit service worker controller.",
+    "Same-origin blob URL worker should intercept fetch()."
+   ]
+  },
+  "/service-workers/service-worker/multi-globals/url-parsing.https.html": {
+   "fail": [
+    "getRegistration should use the relevant global of the object it was called on to resolve the script URL",
+    "register should use the relevant global of the object it was called on to resolve the script URL and the default scope URL",
+    "register should use the relevant global of the object it was called on to resolve the script URL and the given scope URL"
+   ]
+  },
+  "/service-workers/service-worker/navigate-window.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/navigation-preload/get-state.https.html": {
+   "fail": [
+    "getState from a worker"
+   ]
+  },
+  "/service-workers/service-worker/navigation-sets-cookie.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/navigation-timing-extended.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/navigation-timing-sizes.https.html": {
+   "fail": [
+    "Body sizes in a pass-through with non html content",
+    "Body sizes in a regular pass-through",
+    "Body sizes in a regular pass-through with gzip"
+   ]
+  },
+  "/service-workers/service-worker/nested-blob-url-workers.https.html": {
+   "fail": [
+    "Nested blob URL worker created from a worker should be intercepted by a service worker.",
+    "Nested blob URL workers should be intercepted by a service worker.",
+    "Nested worker created from a blob URL worker should be intercepted by a service worker."
+   ]
+  },
+  "/service-workers/service-worker/next-hop-protocol.https.html": {
+   "fail": [
+    "nextHopProtocol reports H1 correctly when routed via a service worker.",
+    "nextHopProtocol reports H2 correctly when routed via a service worker."
+   ]
+  },
+  "/service-workers/service-worker/opaque-script.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/partitioned-claim.tentative.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/partitioned-getRegistrations.tentative.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/partitioned-matchAll.tentative.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/partitioned.tentative.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/performance-timeline.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/postmessage-from-waiting-serviceworker.https.html": {
+   "fail": [
+    "Client.postMessage() from waiting serviceworker."
+   ]
+  },
+  "/service-workers/service-worker/postmessage-msgport-to-client.https.html": {
+   "fail": [
+    "postMessage MessagePorts from ServiceWorker to Client"
+   ]
+  },
+  "/service-workers/service-worker/postmessage-to-client-message-queue.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/postmessage.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "postMessage to a ServiceWorker (and back via MessagePort)"
+   ]
+  },
+  "/service-workers/service-worker/register-closed-window.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/register-same-scope-different-script-url.https.html": {
+   "fail": [
+    "Register different scripts concurrently",
+    "Register same-scope new script url effect on controller",
+    "Register then register new script URL"
+   ]
+  },
+  "/service-workers/service-worker/registration-schedule-job.https.html": {
+   "fail": [
+    "different scriptURL"
+   ]
+  },
+  "/service-workers/service-worker/request-end-to-end.https.html": {
+   "fail": [
+    "Test FetchEvent.request passed to onfetch"
+   ]
+  },
+  "/service-workers/service-worker/resource-timing-bodySize.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/resource-timing-cross-origin.https.html": {
+   "fail": [
+    "Test that timing allow check fails when service worker changes origin from same to cross origin (cors).",
+    "Test that timing allow check fails when service worker changes origin from same to cross origin (no-cors)."
+   ]
+  },
+  "/service-workers/service-worker/resource-timing-fetch-variants.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/respond-with-body-accessed-response.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/same-site-cookies.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/sandboxed-iframe-navigator-serviceworker.https.html": {
+   "fail": [
+    "Accessing navigator.serviceWorker in sandboxed iframe should throw."
+   ]
+  },
+  "/service-workers/service-worker/secure-context.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/skip-waiting-installed.https.html": {
+   "fail": [
+    "Test skipWaiting when a installed worker is waiting"
+   ]
+  },
+  "/service-workers/service-worker/skip-waiting-using-registration.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/skip-waiting-without-client.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/skip-waiting-without-using-registration.https.html": {
+   "fail": [
+    "Test skipWaiting while a client is not being controlled"
+   ]
+  },
+  "/service-workers/service-worker/srcdoc-iframe.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "getRegistration should work in srcdoc iframe",
+    "nested same origin sandboxed srcdoc frame should inherit controller",
+    "nested sandboxed srcdoc frame should not inherit controller",
+    "should be able to serve resource from controller for srcdoc frame"
+   ]
+  },
+  "/service-workers/service-worker/static-router-cross-origin-navigation.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/static-router-fetch-event.https.html": {
+   "fail": [
+    "Main resource matched the rule with fetch-event source"
+   ]
+  },
+  "/service-workers/service-worker/static-router-main-resource.https.html": {
+   "fail": [
+    "Main resource fallback to the network when there is no cache entry",
+    "Main resource load matched with the cache source",
+    "Main resource load matched with the cache source, with specifying the cache name",
+    "Main resource load matched with the condition",
+    "Main resource load matched with the ignore case condition",
+    "Main resource load should match the condition without not"
+   ]
+  },
+  "/service-workers/service-worker/static-router-multiple-caches.https.html": {
+   "fail": [
+    "Cache source falls back to the network when no cache has the request",
+    "Cache source finds a response stored only in a later cache",
+    "Cache source uses the first cache that contains the request",
+    "Cache source with a cacheName does not search other caches",
+    "Cache source with a cacheName finds the response in the named cache"
+   ]
+  },
+  "/service-workers/service-worker/static-router-multiple-router-registrations.https.html": {
+   "fail": [
+    "Main reosurce load matched with the service worker having multiple rules",
+    "Resource load matched with the rule registered in the imported service worker"
+   ]
+  },
+  "/service-workers/service-worker/static-router-mutiple-conditions.https.html": {
+   "fail": [
+    "Multiple conditions including requestDestination work with `and` operation",
+    "Multiple conditions work with `and` operation"
+   ]
+  },
+  "/service-workers/service-worker/static-router-no-fetch-handler.https.html": {
+   "fail": [
+    "The router rule is evaluated without fetch handlers in service worker"
+   ]
+  },
+  "/service-workers/service-worker/static-router-request-destination.https.html": {
+   "fail": [
+    "Subreosurce load matched with the requestMethod script condition"
+   ]
+  },
+  "/service-workers/service-worker/static-router-request-method.https.html": {
+   "fail": [
+    "Subresource load matched with the requestMethod DELETE condition",
+    "Subresource load matched with the requestMethod GET condition",
+    "Subresource load matched with the requestMethod POST condition",
+    "Subresource load matched with the requestMethod PUT condition"
+   ]
+  },
+  "/service-workers/service-worker/static-router-resource-timing.https.html": {
+   "fail_others": true
+  },
+  "/service-workers/service-worker/static-router-subresource.https.html": {
+   "fail_others": true,
+   "pass": [
+    "Subresource load matched without ignoreCase URLPattern condition",
+    "Subresource load not matched with URLPattern condition",
+    "Subresource load not matched with `or` condition",
+    "Subresource load should not match with the not condition"
+   ]
+  },
+  "/service-workers/service-worker/tentative/fetch-event-download-fallback.https.html": {
+   "fail": [
+    "Download FetchEvent without respondWith() falls back without navigating the page."
+   ]
+  },
+  "/service-workers/service-worker/tentative/fetch-event-download-out-of-scope.https.html": {
+   "fail": [
+    "Download FetchEvent fires only for URLs within the SW registration scope."
+   ]
+  },
+  "/service-workers/service-worker/tentative/fetch-event-download-respond-with.https.html": {
+   "fail": [
+    "event.respondWith() is accepted for a download FetchEvent."
+   ]
+  },
+  "/service-workers/service-worker/tentative/fetch-event-download.https.html": {
+   "fail": [
+    "FetchEvent fires for \u003ca download\u003e with destination \"\"."
+   ]
+  },
+  "/service-workers/service-worker/unregister-immediately-before-installed.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/unregister-immediately-during-extendable-events.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/unregister-immediately.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/unregister-then-register-new-script.https.html": {
+   "fail": [
+    "Registering a new script URL while an unregistered registration is in use"
+   ]
+  },
+  "/service-workers/service-worker/websocket-in-service-worker.https.html": {
+   "fail": [
+    "Verify WebSockets can be created in a Service Worker"
+   ]
+  },
+  "/service-workers/service-worker/websocket.https.html": {
+   "fail": [
+    "Verify WebSocket handshake channel does not get intercepted"
+   ]
+  },
+  "/service-workers/service-worker/webvtt-cross-origin.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/windowclient-ancestorOrigins.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/windowclient-navigate.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/service-workers/service-worker/worker-client-id.https.html": {
+   "fail": [
+    "Verify workers have a unique client id separate from their owning documents window"
+   ]
+  },
+  "/service-workers/service-worker/worker-interception.https.html": {
+   "fail_others": true,
+   "pass": [
+    "Register a service worker for worker subresource interception tests.",
+    "Unregister a service worker for subresource interception tests.",
+    "Verify a cors worker script served by a service worker fails dedicated worker start.",
+    "Verify a no-cors cross-origin worker script served by a service worker fails dedicated worker start.",
+    "Verify an out-of-scope dedicated worker script request issued from a controlled document should not be intercepted by document's service worker."
+   ]
+  },
+  "/service-workers/service-worker/xhr-content-length.https.window.html": {
+   "fail": [
+    "Synthetic response with two Content-Length headers value larger than response body length"
+   ]
+  },
+  "/service-workers/service-worker/xsl-base-url.https.html": {
+   "fail": [
+    "base URL when service worker does respondWith(fetch(responseUrl))"
    ]
   }
  }

@@ -30,10 +30,25 @@ import (
 // cross-origin font without Access-Control-Allow-Origin fails.
 //
 // font-display follows Chromium's timings, measured from the start of
-// the load: auto/block hide waiting text for 3s and then swap; swap shows
-// the fallback at once; fallback hides it for 100ms and gives up after
-// 3s; optional hides it for 100ms and gives up then. Every state change
-// invalidates the layout and the tile cache (fontsChanged).
+// the load (the first use: when rendering asked for the face, not when
+// the queued task starting the fetch ran): block hides waiting text for
+// 3s and then swaps; auto does too, but its block period also ends 2s
+// after the navigation started (Chromium aligns it with the LCP goal:
+// a font first used later has none); swap shows the fallback at once;
+// fallback hides it for 100ms and gives up after 3s; optional hides it
+// for 100ms and gives up then. A face without a URL source (local() only) has no block
+// period: its load is not a fetch. The period ends are not timer tasks
+// queued behind the page's other tasks: the event loop checks them, and
+// starts the loads rendering asked for, between any two tasks
+// (Page.fontWork), so a busy page shows the fallback on time. Every
+// state change invalidates the layout and the tile cache (fontsChanged).
+//
+// A face whose first source is a URL the document already fetched (the
+// same @font-face inserted again by a CSS-in-JS library, several rules
+// sharing a file) is handed the data before its first use
+// (text.WebFace.Preload): it renders at once, as Chromium's synchronous
+// memory-cache hit for fonts does, instead of hiding text again until
+// its load task runs.
 //
 // A font load started before the document's load event delays it. Faces
 // are discovered by a layout pass when the load event would otherwise
@@ -43,6 +58,7 @@ import (
 var (
 	fontShortLimit = 100 * time.Millisecond
 	fontLongLimit  = 3 * time.Second
+	fontAutoLimit  = 2 * time.Second // after the document's start (auto)
 )
 
 // Per-document limits.
@@ -64,9 +80,12 @@ type docFonts struct {
 	obs     func(webapi.FontFaceHandle)
 	scripts int // faces created by script
 
-	mu         sync.Mutex // guards needQ/needPosted (need runs under the FontDB lock)
+	mu         sync.Mutex // guards needQ/needPosted and webFace.needAt (need runs under the FontDB lock)
 	needQ      []*webFace
 	needPosted bool
+
+	timed []*webFace // loading faces with a pending block or failure period end
+	next  time.Time  // earliest of their period ends (zero: none)
 
 	discovered bool
 	lastRules  []*css.FontFaceRule // rules of the last sync
@@ -112,11 +131,14 @@ type webFace struct {
 	local      string // local() name that loaded
 	blockEnded bool
 	expired    bool // the font-display failure period started before the data arrived
-	timers     []*time.Timer
-	blocker    bool
-	gen        int // bumped on removal to drop stale callbacks
-	removed    bool
-	netErr     bool
+	// font-display period ends of a loading face (zero: none pending);
+	// checked between tasks (docState.fontPeriods)
+	blockEnd, failAt time.Time
+	needAt           time.Time // when rendering first asked for the face (df.mu)
+	blocker          bool
+	gen              int // bumped on removal to drop stale callbacks
+	removed          bool
+	netErr           bool
 }
 
 func (f *webFace) Rule() *css.FontFaceRule { return f.rule }
@@ -124,10 +146,14 @@ func (f *webFace) CSSConnected() bool      { return f.cssConn }
 func (f *webFace) ErrorName() string       { return f.errName }
 
 // Status reports FontFace.status; a face whose load rendering requested
-// is "loading" right away (before the posted task starts the fetch).
+// is "loading" right away (before the posted task starts the fetch; also
+// when preloaded data made it usable at once, until that task reports
+// it loaded).
 func (f *webFace) Status() webapi.FontFaceStatus {
-	if f.status == webapi.FontFaceUnloaded && f.wf != nil && f.wf.Status() == text.WebFaceLoading {
-		return webapi.FontFaceLoading
+	if f.status == webapi.FontFaceUnloaded && f.wf != nil {
+		if st := f.wf.Status(); st == text.WebFaceLoading || st == text.WebFaceLoaded {
+			return webapi.FontFaceLoading
+		}
 	}
 	return f.status
 }
@@ -276,12 +302,21 @@ func (df *docFonts) register(f *webFace) {
 		return
 	}
 	need := func() { df.queueNeed(f) }
-	wf, err := df.db.AddPendingWebFont(f.rule.Family, webapi.FontDescriptor(f.rule), need)
+	desc := webapi.FontDescriptor(f.rule)
+	if !hasURLSource(f.rule) {
+		desc.Block = false // local() only: found or not at once, no fetch to wait for
+	}
+	if isDisplayAuto(f.rule) {
+		desc.BlockUntil = df.ds.start.Add(fontAutoLimit)
+	}
+	wf, err := df.db.AddPendingWebFont(f.rule.Family, desc, need)
 	if err != nil {
 		return
 	}
 	f.wf = wf
 	switch f.status {
+	case webapi.FontFaceUnloaded:
+		f.preload()
 	case webapi.FontFaceLoaded:
 		switch {
 		case f.expired:
@@ -305,13 +340,75 @@ func (df *docFonts) register(f *webFace) {
 	}
 }
 
-// unregister removes f from the database and cancels its timers.
+func isDisplayAuto(r *css.FontFaceRule) bool {
+	switch r.Display {
+	case "swap", "fallback", "optional", "block":
+		return false
+	}
+	return true
+}
+
+// hasURLSource reports whether r has a url() source of a supported
+// format.
+func hasURLSource(r *css.FontFaceRule) bool {
+	for _, s := range r.Sources {
+		if s.Local == "" && s.URL != "" && webapi.FontFormatSupported(s.Format, s.Tech) {
+			return true
+		}
+	}
+	return false
+}
+
+// sourceURL resolves a url() source of f (nil: unusable).
+func (f *webFace) sourceURL(s css.FontSource) *url.URL {
+	if s.URL == "" || !webapi.FontFormatSupported(s.Format, s.Tech) {
+		return nil
+	}
+	base := f.df.ds.baseURL()
+	if f.rule.BaseURL != "" {
+		if b, err := netload.ParseURL(f.rule.BaseURL); err == nil {
+			base = b
+		}
+	}
+	u, err := netload.Resolve(base, s.URL)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// preload hands an unloaded face the data of its first source when that
+// is a URL the document already fetched (text.WebFace.Preload), so its
+// first use does not wait for (and hide text until) the load task. An
+// installed local() font before it would win: no preload then.
+func (f *webFace) preload() {
+	if f.wf == nil || f.status != webapi.FontFaceUnloaded || f.removed {
+		return
+	}
+	df := f.df
+	for _, s := range f.rule.Sources {
+		if s.Local != "" {
+			if df.db.HasLocalFont(s.Local) {
+				return
+			}
+			continue
+		}
+		u := f.sourceURL(s)
+		if u == nil {
+			continue
+		}
+		if ff := df.fetches[u.String()]; ff != nil && ff.done && ff.err == nil && ff.valid && ff.raw != nil {
+			f.wf.Preload(ff.raw)
+		}
+		return
+	}
+}
+
+// unregister removes f from the database and drops its pending
+// font-display period ends.
 func (f *webFace) unregister() {
 	f.gen++
-	for _, t := range f.timers {
-		t.Stop()
-	}
-	f.timers = nil
+	f.blockEnd, f.failAt = time.Time{}, time.Time{}
 	if f.wf != nil {
 		f.wf.Remove()
 		f.wf = nil
@@ -330,13 +427,24 @@ func (f *webFace) releaseBlocker() {
 // with the database locked, so it only queues.
 func (df *docFonts) queueNeed(f *webFace) {
 	df.mu.Lock()
+	if f.needAt.IsZero() {
+		f.needAt = time.Now() // the face's load (and block period) starts now
+	}
 	df.needQ = append(df.needQ, f)
 	post := !df.needPosted
 	df.needPosted = true
 	df.mu.Unlock()
+	df.ds.p.wfSched.pending.Store(true) // fontWork starts it before the next task
 	if post {
 		df.ds.post("networking", df.drainNeeds)
 	}
+}
+
+// needsQueued reports whether loads rendering asked for wait to start.
+func (df *docFonts) needsQueued() bool {
+	df.mu.Lock()
+	defer df.mu.Unlock()
+	return len(df.needQ) > 0
 }
 
 // drainNeeds starts the loads rendering asked for.
@@ -360,8 +468,9 @@ func (df *docFonts) notify(f *webFace) {
 	}
 }
 
-// startLoad begins loading f (font-display timers, sources in order).
-// fromRender tells that the database already moved the face to loading.
+// startLoad begins loading f (font-display periods, sources in order).
+// fromRender tells that the database already moved the face to loading
+// (or made it loaded with preloaded data): its periods count from then.
 func (f *webFace) startLoad(fromRender bool) {
 	if f.status != webapi.FontFaceUnloaded {
 		return
@@ -369,28 +478,18 @@ func (f *webFace) startLoad(fromRender bool) {
 	df := f.df
 	ds := df.ds
 	f.status = webapi.FontFaceLoading
-	if !fromRender && f.wf != nil && f.wf.MarkLoading() {
+	start := time.Now()
+	if fromRender {
+		df.mu.Lock()
+		if !f.needAt.IsZero() && f.needAt.Before(start) {
+			start = f.needAt
+		}
+		df.mu.Unlock()
+	} else if f.wf != nil && f.wf.MarkLoading() {
 		ds.fontsChanged(f.rule.Family)
 	}
-	g := f.gen
-	after := func(d time.Duration, fn func()) {
-		f.timers = append(f.timers, time.AfterFunc(d, func() {
-			ds.post("timer", func() {
-				if f.gen == g && f.status == webapi.FontFaceLoading {
-					fn()
-				}
-			})
-		}))
-	}
-	switch f.rule.Display {
-	case "swap":
-	case "fallback":
-		after(fontShortLimit, f.endBlock)
-		after(fontLongLimit, f.expire)
-	case "optional":
-		after(fontShortLimit, f.expire)
-	default: // auto, block
-		after(fontLongLimit, f.endBlock)
+	if f.wf == nil || f.wf.Status() != text.WebFaceLoaded {
+		f.schedulePeriods(start)
 	}
 	if !ds.loadFired {
 		ds.addBlocker()
@@ -400,10 +499,132 @@ func (f *webFace) startLoad(fromRender bool) {
 	f.trySource(0)
 }
 
+// schedulePeriods sets the font-display period ends of a face whose load
+// started at start (Chromium's timings, see the top of the file).
+func (f *webFace) schedulePeriods(start time.Time) {
+	switch f.rule.Display {
+	case "swap":
+		return
+	case "fallback":
+		f.blockEnd, f.failAt = start.Add(fontShortLimit), start.Add(fontLongLimit)
+	case "optional":
+		f.failAt = start.Add(fontShortLimit)
+	default: // auto, block
+		f.blockEnd = start.Add(fontLongLimit)
+		if lim := f.df.ds.start.Add(fontAutoLimit); isDisplayAuto(f.rule) && lim.Before(f.blockEnd) {
+			f.blockEnd = lim
+		}
+	}
+	df := f.df
+	df.timed = append(df.timed, f)
+	for _, t := range []time.Time{f.blockEnd, f.failAt} {
+		if !t.IsZero() && (df.next.IsZero() || t.Before(df.next)) {
+			df.next = t
+		}
+	}
+	df.ds.p.wfSched.noteDeadline(df.next)
+}
+
+// fontPeriods applies the font-display period ends that are due at now
+// (block period over: show the fallback; failure period: give up on the
+// face) and reports whether any was.
+func (ds *docState) fontPeriods(now time.Time) bool {
+	df := ds.wfonts
+	if df == nil || df.next.IsZero() || now.Before(df.next) || ds.unloaded {
+		return false
+	}
+	changed := false
+	keep := df.timed[:0]
+	df.next = time.Time{}
+	for _, f := range df.timed {
+		if f.removed || f.status != webapi.FontFaceLoading {
+			f.blockEnd, f.failAt = time.Time{}, time.Time{}
+			continue
+		}
+		if !f.blockEnd.IsZero() && !now.Before(f.blockEnd) {
+			f.blockEnd = time.Time{}
+			f.endBlock()
+			changed = true
+		}
+		if !f.failAt.IsZero() && !now.Before(f.failAt) {
+			f.failAt = time.Time{}
+			f.expire()
+			changed = true
+		}
+		pending := false
+		for _, t := range []time.Time{f.blockEnd, f.failAt} {
+			if !t.IsZero() {
+				pending = true
+				if df.next.IsZero() || t.Before(df.next) {
+					df.next = t
+				}
+			}
+		}
+		if pending {
+			keep = append(keep, f)
+		}
+	}
+	clear(df.timed[len(keep):])
+	df.timed = keep
+	return changed
+}
+
+// fontWake is how long the event loop may sleep before a font-display
+// period of ds ends.
+func (ds *docState) fontWake() (time.Duration, bool) {
+	if df := ds.wfonts; df != nil && !df.next.IsZero() {
+		return max(time.Until(df.next), 0), true
+	}
+	return 0, false
+}
+
+// fontSched is the page's font work between tasks (Page.fontWork).
+type fontSched struct {
+	pending atomic.Bool // a document queued loads rendering asked for
+	next    time.Time   // earliest font-display period end of the page's documents (zero: none)
+}
+
+func (s *fontSched) noteDeadline(t time.Time) {
+	if !t.IsZero() && (s.next.IsZero() || t.Before(s.next)) {
+		s.next = t
+	}
+}
+
+// fontWork runs between two tasks: it starts the font loads rendering
+// asked for (the posted drainNeeds task may wait behind many others) and
+// applies the font-display period ends that are due, so waiting text
+// turns visible on time however busy the page is. It reports whether it
+// did anything.
+func (p *Page) fontWork(now time.Time) bool {
+	s := &p.wfSched
+	pending := s.pending.Load()
+	if !pending && (s.next.IsZero() || now.Before(s.next)) {
+		return false
+	}
+	s.pending.Store(false)
+	s.next = time.Time{}
+	did := false
+	for _, ds := range p.allDocs() {
+		df := ds.wfonts
+		if df == nil || ds.unloaded {
+			continue
+		}
+		if pending && df.needsQueued() {
+			p.runTask(task{source: "networking", gen: ds.gen, fn: df.drainNeeds})
+			did = true
+		}
+		if ds.fontPeriods(now) {
+			did = true
+		}
+		s.noteDeadline(df.next)
+	}
+	return did
+}
+
 // endBlock ends the block period: waiting text shows the fallback.
 func (f *webFace) endBlock() {
 	f.blockEnded = true
-	if f.wf != nil {
+	if f.wf != nil && f.wf.Hidden() {
 		f.wf.EndBlock()
 		f.df.ds.fontsChanged(f.rule.Family)
 	}
@@ -413,7 +634,7 @@ func (f *webFace) endBlock() {
 // in this document even if it arrives later.
 func (f *webFace) expire() {
 	f.expired = true
-	if f.wf != nil {
+	if f.wf != nil && f.wf.Status() != text.WebFaceLoaded {
 		f.wf.SetFailed()
 		f.df.ds.fontsChanged(f.rule.Family)
 	}
@@ -440,17 +661,8 @@ func (f *webFace) trySource(i int) {
 			}
 			continue
 		}
-		if s.URL == "" || !webapi.FontFormatSupported(s.Format, s.Tech) {
-			continue
-		}
-		base := ds.baseURL()
-		if f.rule.BaseURL != "" {
-			if b, err := netload.ParseURL(f.rule.BaseURL); err == nil {
-				base = b
-			}
-		}
-		u, err := netload.Resolve(base, s.URL)
-		if err != nil {
+		u := f.sourceURL(s)
+		if u == nil {
 			continue
 		}
 		next := i + 1
@@ -461,8 +673,8 @@ func (f *webFace) trySource(i int) {
 			if err == nil && !valid {
 				err = text.ValidateWebFont(raw)
 			}
-			if err == nil && f.wf != nil && !f.expired {
-				err = f.wf.SetData(raw)
+			if err == nil && f.wf != nil && !f.expired && f.wf.Status() != text.WebFaceLoaded {
+				err = f.wf.SetData(raw) // (not when Preload already made it loaded)
 			}
 			if err != nil {
 				f.netErr = true
@@ -499,10 +711,7 @@ func (f *webFace) succeed() {
 }
 
 func (f *webFace) finish() {
-	for _, t := range f.timers {
-		t.Stop()
-	}
-	f.timers = nil
+	f.blockEnd, f.failAt = time.Time{}, time.Time{} // (fontPeriods drops it)
 	f.df.ds.fontsChanged(f.rule.Family)
 	f.df.notify(f)
 	f.releaseBlocker()
@@ -583,7 +792,7 @@ func decodeFontBudgeted(ds *docState, body []byte, validate bool) (raw []byte, e
 	}
 	raw, err = func() ([]byte, error) {
 		defer fontDecodes.running.Add(-1)
-		return text.DecodeWebFont(body)
+		return text.DecodeWebFontContext(ds.ctx, body)
 	}()
 	if err == nil && raw == nil {
 		err = errors.New("font decoder failed")
@@ -669,6 +878,15 @@ func (df *docFonts) completeFetch(ff *fontFetch, fut *future, prov *fetchProv) {
 	ff.waiters = nil
 	for _, cb := range ws {
 		cb(ff.raw, ff.valid, ff.err)
+	}
+	if ff.err == nil && ff.valid {
+		// faces not used yet whose first source this is render at
+		// once when they are (duplicate rules, shared files)
+		for _, f := range df.css {
+			if f != nil && f.status == webapi.FontFaceUnloaded {
+				f.preload()
+			}
+		}
 	}
 }
 

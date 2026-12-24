@@ -1,0 +1,17 @@
+{
+  "title": "Service workers: install/activate, messages, a controlled frame answered by the worker",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.reg"},
+    {"js": "R.states"},
+    {"js": "R.after"},
+    {"js": "R.preload"},
+    {"js": "R.frame"},
+    {"js": "R.echo"},
+    {"js": "R.echoPage"},
+    {"js": "R.msg"},
+    {"js": "R.unreg"},
+    {"js": "R.err"}
+  ]
+}

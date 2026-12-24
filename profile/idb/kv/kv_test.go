@@ -525,6 +525,7 @@ func TestCrashTruncateEveryOffset(t *testing.T) {
 }
 
 func TestCorruptFlip(t *testing.T) {
+	quietLog(t) // each damaged copy is set aside (aside_test.go)
 	dir := t.TempDir()
 	path, states, sizes := buildLog(t, dir)
 	data, _ := os.ReadFile(path)

@@ -95,8 +95,11 @@ $removeparam=fbclid
 		{"https://shopdoc.example/p?a=1", TypeXHR, ""},       // every parameter needs a type option
 		{"https://shopnav.example/p?a=1", TypeDocument, "https://shopnav.example/p"},
 		// protected parameters (OAuth, PKCE, SAML, CSRF) are never stripped
-		{"https://shopnav.example/cb?code=1&state=2&code_verifier=3&csrf_token=4&SAMLResponse=5&x=6", TypeDocument,
-			"https://shopnav.example/cb?code=1&state=2&code_verifier=3&csrf_token=4&SAMLResponse=5"},
+		{"https://shopnav.example/cb?code=1&code_verifier=3&csrf_token=4&RelayState=5&x=6", TypeDocument,
+			"https://shopnav.example/cb?code=1&code_verifier=3&csrf_token=4&RelayState=5"},
+		// an OAuth response (code + state) or a signed query: left alone
+		{"https://shopnav.example/cb?code=1&state=2&x=6", TypeDocument, ""},
+		{"https://shopnav.example/cb?SAMLResponse=5&x=6", TypeDocument, ""},
 		{"https://shopnav.example/cb?st%61te=1&_xsrf=2", TypeDocument, ""},
 		{"https://keep.example/p?fbclid=1&utm_source=2", TypeDocument, "https://keep.example/p?fbclid=1"},
 		{"https://nothing.example/p?fbclid=1", TypeDocument, ""},

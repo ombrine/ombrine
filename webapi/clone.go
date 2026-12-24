@@ -190,6 +190,9 @@ type serState struct {
 	ports []*portCore // transferred MessagePorts (messaging.go)
 	slab  []sval      // svals are allocated in blocks (cloning many small objects)
 	slabN int         // size of the last block
+	// forStorage: StructuredSerializeForStorage (history state): values
+	// that cannot be stored (cloneNotForStorage) throw a DataCloneError
+	forStorage bool
 }
 
 // newSval returns a zero sval of the serialization.
@@ -240,6 +243,21 @@ func (w *Window) serialize(v js.Value) (*sval, error) {
 	return w.ser(v, &serState{memo: map[*js.Object]*sval{}}, 0)
 }
 
+// serializeForStorage implements StructuredSerializeForStorage.
+func (w *Window) serializeForStorage(v js.Value) (*sval, error) {
+	return w.ser(v, &serState{memo: map[*js.Object]*sval{}, forStorage: true}, 0)
+}
+
+// cloneNotForStorage is implemented by serialized platform object values
+// (RegisterCloneable) that only serialize for messages, not for storage
+// (WebAssembly.Module).
+type cloneNotForStorage interface{ notForStorage() }
+
+// cloneRefused is returned by a RegisterCloneable serializer for an object
+// of its type that may not be serialized here: the serialization throws
+// cloneErr() (a shared WebAssembly.Memory outside cross-origin isolation).
+type cloneRefused interface{ cloneErr() error }
+
 // transferList converts a sequence<object> transfer list (undefined:
 // empty).
 func (c *Call) transferList(v js.Value) []*js.Object {
@@ -264,6 +282,10 @@ type message struct {
 	ports  []*portCore // in transfer-list order: MessageEvent.ports
 	bytes  int64       // approximate Go memory held by data
 	charge *netCharge  // network budget charge while queued on a port (messaging.go)
+	// deliver, when set, replaces the message event: it runs in the
+	// receiving realm with the deserialized data (RTCRtpScriptTransform's
+	// rtctransform, rtc_transform.go).
+	deliver func(w *Window, data js.Value)
 }
 
 // serializeTransfer implements StructuredSerializeWithTransfer for
@@ -279,17 +301,28 @@ func (w *Window) serializeTransfer(v js.Value, transfer []*js.Object) (*sval, er
 
 // serializeMessage implements StructuredSerializeWithTransfer.
 // Transferable objects are ArrayBuffers (detached once serialization
-// succeeds; their bytes move into the message without a copy) and
+// succeeds; their bytes move into the message without a copy),
 // MessagePorts (detached from this realm; messages queued for them wait
-// until the message is deserialized) and ImageBitmaps (cloned, then
-// closed). On error nothing is transferred.
+// until the message is deserialized), ImageBitmaps (cloned, then
+// closed) and OffscreenCanvases (detached; offscreen_xfer.go). On error
+// nothing is transferred.
 func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, error) {
 	st := &serState{memo: map[*js.Object]*sval{}}
 	var portObjs []*messagePort
 	var portIdx []int
 	var bitmaps []*imageBitmapHost
 	var bitmapIdx []int
+	var wcTransfers []wcTransfer
+	var offs []offTransfer // OffscreenCanvases (offscreen_xfer.go)
 	for i, t := range transfer {
+		var isOff bool
+		var err error
+		if offs, isOff, err = w.offscreenTransfer(t, i, st, offs); isOff {
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if bh, ok := t.Host().(*imageBitmapHost); ok && w.isClass(t, "ImageBitmap") {
 			for _, x := range bitmaps {
 				if x == bh {
@@ -320,7 +353,22 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 			bitmapIdx = append(bitmapIdx, i)
 			continue
 		}
+		if closeFn, ok, err := w.wcTransferable(t); ok { // VideoFrame, AudioData (webcodecs_frame.go)
+			if err != nil {
+				return nil, err
+			}
+			for _, x := range wcTransfers {
+				if x.o == t {
+					return nil, DOMErr("DataCloneError", fmt.Sprintf("Value at index %d is a duplicate of an earlier transferable.", i))
+				}
+			}
+			wcTransfers = append(wcTransfers, wcTransfer{t, closeFn, i})
+			continue
+		}
 		if _, ok := t.ArrayBufferBytes(); ok {
+			if t.IsHostArrayBuffer() { // a WebAssembly.Memory buffer: DetachArrayBuffer throws
+				return nil, TypeErr("ArrayBuffer at index %d is not detachable and could not be transferred.", i)
+			}
 			if _, ok := w.bufferSource(t.Value()); ok { // not shared
 				st.memo[t] = &sval{kind: svBuffer, b: true}
 				continue
@@ -354,7 +402,23 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 			}
 		}
 	}
+	for _, x := range wcTransfers {
+		if _, _, err := w.wcTransferable(x.o); err != nil {
+			return nil, DOMErr("DataCloneError", fmt.Sprintf("Value at index %d was closed during serialization.", x.idx))
+		}
+	}
+	for _, x := range offs {
+		if err := offscreenTransferable(x.s, x.idx); err != nil {
+			return nil, err
+		}
+	}
 	m := &message{data: s, bytes: st.bytes}
+	for _, x := range offs {
+		w.detachOffscreen(x)
+	}
+	for _, x := range wcTransfers {
+		x.close()
+	}
 	for _, bh := range bitmaps {
 		bh.closed = true
 		bh.img = image.NewRGBA(image.Rectangle{})
@@ -438,6 +502,18 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 	if s, ok := st.memo[o]; ok {
 		return s, nil
 	}
+	if sb := o.SharedBuffer(); sb != nil { // isolation.go
+		sc, err := w.serializeSAB(o, sb, st.forStorage)
+		if err != nil {
+			return nil, err
+		}
+		if err := st.charge(0); err != nil {
+			return nil, err
+		}
+		s := &sval{kind: svHost, host: sc}
+		st.memo[o] = s
+		return s, nil
+	}
 	if _, ok := o.ArrayBufferBytes(); ok {
 		b, ok := w.bufferSource(v)
 		if !ok {
@@ -469,6 +545,12 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 		}
 		for _, c := range w.cloneables {
 			if hv, ok := c.serialize(o); ok {
+				if _, ok := hv.(cloneNotForStorage); ok && st.forStorage {
+					return nil, dataCloneErr("Value")
+				}
+				if ce, ok := hv.(cloneRefused); ok {
+					return nil, ce.cloneErr()
+				}
 				if sz, ok := hv.(cloneSized); ok {
 					if err := st.addBytes(sz.cloneBytes()); err != nil {
 						return nil, err

@@ -9,6 +9,7 @@ import (
 
 	"browser/dom"
 	"browser/gfx"
+	"browser/internal/csp"
 	"browser/internal/geom"
 	"browser/netload"
 	"browser/platform"
@@ -279,7 +280,7 @@ func (ds *docState) frameNavigateFromAttrs(el *dom.Node, initial bool) {
 	}
 	if el.IsHTMLElement("iframe") {
 		if s, ok := el.GetAttribute("srcdoc"); ok {
-			ds.navigateFrame(el, navRequest{url: "about:srcdoc", srcdoc: &s, initiator: ds.url, source: ds})
+			ds.navigateFrame(el, navRequest{url: "about:srcdoc", srcdoc: &s, initiator: ds.url, source: ds, refPolicy: elemRefPolicy(el)})
 			return
 		}
 	}
@@ -296,7 +297,7 @@ func (ds *docState) frameNavigateFromAttrs(el *dom.Node, initial bool) {
 	if err != nil {
 		return
 	}
-	ds.navigateFrame(el, navRequest{url: u.String(), initiator: ds.url, source: ds})
+	ds.navigateFrame(el, navRequest{url: u.String(), initiator: ds.url, source: ds, refPolicy: elemRefPolicy(el)})
 }
 
 // navigate starts a navigation of ds's browsing context: the page's for a
@@ -348,7 +349,14 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 				ds.p.console("error", "Unsafe attempt to run a javascript: URL in a frame of another origin was blocked")
 				return
 			}
+			if !cspJSURLAllowed(req.source, u.String()) { // csp.go
+				return
+			}
 			src, _ := url.PathUnescape(strings.TrimPrefix(u.String(), "javascript:"))
+			src, ok := child.ttJavaScriptURL(src, req.source != nil) // trustedtypes.go
+			if !ok {
+				return
+			}
 			child.runScript(nil, src, "javascript:", false)
 		}
 		return
@@ -384,6 +392,10 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 		ds.dropFrameNav(el, old)
 	}
 	ctx, cancel := context.WithCancel(ds.ctx)
+	ctx = withSWFrame(ctx, el) // the frame's service worker (serviceworker.go)
+	if el.IsHTMLElement("embed") || el.IsHTMLElement("object") {
+		ctx = withCSPReq(ctx, cspReq{directive: csp.ObjectSrc}) // object-src, not frame-src (csp.go)
+	}
 	nav := &frameNav{cancel: cancel}
 	if !ds.loadFired {
 		ds.addBlocker()
@@ -397,13 +409,17 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 		return
 	}
 	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestIframe, Initiator: req.initiator,
-		TopLevel: ds.top().url, InitiatorAddressSpace: ds.initiatorSpace()}
+		TopLevel: ds.top().url, InitiatorAddressSpace: ds.initiatorSpace(), CrossSiteAncestor: ds.crossSiteAncestor()}
+	req.refApply(&nreq) // referrer policy and source (referrer.go)
 	if req.source != nil {
 		nreq.InitiatorAddressSpace = req.source.initiatorSpace()
+		// the navigating document's own frame chain counts too (isolation.go)
+		nreq.CrossSiteAncestor = nreq.CrossSiteAncestor || req.source.crossSiteAncestor()
 	}
 	if req.contentType != "" {
 		nreq.Header = map[string][]string{"Content-Type": {req.contentType}}
 	}
+	nreq.CheckRedirect = cspFormActionHook(req, u) // csp.go
 	fut := ds.trackRes(ds.p.fetch.startObserved(ctx, nreq, ds.mixedContentObserver(u, netload.DestIframe)), netload.DestIframe, false)
 	ds.onDone(fut, "networking", func() { ds.commitFrame(el, nav, sb, req, fut.resp, fut.err) })
 }
@@ -420,6 +436,9 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 			ds.removeBlocker()
 		}
 		return
+	}
+	if err == nil && !cspFormRedirectsAllowed(req, resp) {
+		err = errCSPBlocked // form-action refused a redirect (csp.go)
 	}
 	old := ds.frames[el]
 	if old == nil || !el.IsConnected() {
@@ -444,6 +463,12 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 	}
 	if err == nil && resp != nil && !frameAllowed(resp, ds, u) {
 		err = errFrameRefused
+		// as Chromium, the refusal is in the console (about:inspect marks it)
+		ds.p.console("error", "Refused to display '"+redactURL(u)+"' in a frame because it set X-Frame-Options or a Content Security Policy frame-ancestors directive that does not allow it.")
+	}
+	var coiNext *coiCommit
+	if err == nil && req.srcdoc == nil {
+		coiNext, err = ds.coiFrameCheck(resp, u) // COEP of the parent, CORP for navigation (coi.go)
 	}
 	focused := ds.p.focusDoc == old
 	old.unload()
@@ -457,7 +482,17 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 	if req.srcdoc == nil && req.source != nil {
 		creator = req.source
 	}
+	if err == nil && req.srcdoc == nil {
+		ds.p.cspNext = cspForCommit(resp, u, false) // csp.go
+		ds.p.coiNext = coiNext                      // coi.go
+	}
 	child := ds.p.newDocIn(u, ds, el, sb, creator, err != nil)
+	child.carryActivation(ds.frames[el]) // autoplay after a same-origin navigation (activation.go)
+	child.refCommit(&req, resp, err)     // referrer policy, document.referrer (referrer.go)
+	if err == nil && resp != nil && req.srcdoc == nil {
+		child.csp.status = uint16(resp.Status)
+		child.cspHeaderWarnings()
+	}
 	child.adoptResponseAddrSpace(resp, err)
 	child.blockingParent = nav.blocking
 	ds.frames[el] = child

@@ -8,6 +8,7 @@ import (
 
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 	"browser/profile"
 )
@@ -58,15 +59,15 @@ type bmDrag struct {
 	index int   // insertion index in the bar folder (-1: none)
 }
 
-func (b *Browser) barShown() bool { return b.fx.barOn && b.chromeShown() }
+func (b *Browser) barShown() bool { return b.fx.barOn && b.chromeShown() && !b.phoneLayout() }
 
 // barRect is the bar in chrome px.
 func (b *Browser) barRect() geom.Rect { return geom.RectXYWH(0, chromeH, b.uiW(), barH) }
 
 func (b *Browser) toggleBookmarksBar() {
 	on := !b.fx.barOn
-	if b.prof != nil {
-		if err := b.prof.Prefs().Update(func(p *profile.Prefs) { p.ShowBookmarksBar = on }); err == nil {
+	if ps := b.mainPrefs(); ps != nil { // jsbutton.go: the regular profile's, private windows follow
+		if err := ps.Update(func(p *profile.Prefs) { p.ShowBookmarksBar = on }); err == nil {
 			// the subscription applies it; apply now too (no-op later)
 			b.setBarShown(on)
 			return
@@ -114,7 +115,7 @@ func (b *Browser) layoutBar(p *painter) {
 	right := br.Max.X - 8
 	st.other = geom.Rect{}
 	if others := bm.Children(profile.OtherFolderID); len(others) > 0 {
-		w := 18 + 6 + p.measure("Other bookmarks") + 16
+		w := 18 + 6 + p.measure(i18n.T("bookmarkbar.other", "Other bookmarks")) + 16
 		st.other = geom.RectXYWH(right-w, br.Min.Y+3, w, br.H()-6)
 		right = st.other.Min.X - 6
 	}
@@ -166,7 +167,7 @@ func (b *Browser) paintBookmarkBar(p *painter) {
 	b.layoutBar(p)
 	st := &b.fx.bar
 	if len(st.items) == 0 && len(st.over) == 0 {
-		msg := "For quick access, place your bookmarks here on the bookmarks bar."
+		msg := i18n.T("bookmarkbar.empty_hint", "For quick access, place your bookmarks here on the bookmarks bar.")
 		if b.prof != nil {
 			p.text(msg, br.Min.X+12, p.baseline(br.Min.Y, br.H()), br.W()-24-st.other.W(), colTextDim)
 		}
@@ -197,7 +198,7 @@ func (b *Browser) paintBookmarkBar(p *painter) {
 			p.round(st.other, 6, colHover)
 		}
 		b.paintIcon(p, nil, glyphFolder, st.other.Min.X+8, st.other.Min.Y+(st.other.H()-16)/2)
-		p.text("Other bookmarks", st.other.Min.X+30, p.baseline(st.other.Min.Y, st.other.H()), st.other.W()-34, colText)
+		p.text(i18n.T("bookmarkbar.other", "Other bookmarks"), st.other.Min.X+30, p.baseline(st.other.Min.Y, st.other.H()), st.other.W()-34, colText)
 	}
 	// drop marker
 	if d := &b.fx.drag; d.active && d.index >= 0 && d.into == 0 {
@@ -363,7 +364,7 @@ func (b *Browser) folderEntries(id int64) []menuEntry {
 		}
 	}
 	if n > 1 {
-		out = append(out, menuEntry{sep: true}, menuEntry{label: "Open all (" + itoa(n) + ") in new tabs", act: func() { b.openAll(id) }})
+		out = append(out, menuEntry{sep: true}, menuEntry{label: i18n.T("bookmarkbar.open_all_n", "Open all ({n}) in new tabs", "n", n), act: func() { b.openAll(id) }})
 	}
 	return out
 }
@@ -371,7 +372,7 @@ func (b *Browser) folderEntries(id int64) []menuEntry {
 func (b *Browser) openFolderMenu(id int64, anchor geom.Rect) {
 	entries := b.folderEntries(id)
 	if len(entries) == 0 {
-		entries = []menuEntry{{label: "(empty)", disabled: true}}
+		entries = []menuEntry{{label: i18n.T("bookmarkbar.empty", "(empty)"), disabled: true}}
 	}
 	b.openMenu(entries, anchor, false, false)
 }
@@ -410,19 +411,19 @@ func (b *Browser) barContextMenu(hit int, pt geom.Point) {
 
 func (b *Browser) barGeneralEntries(parent int64) []menuEntry {
 	return []menuEntry{
-		{label: "Add page…", disabled: b.cur() == nil || !bookmarkable(b.cur().url), act: func() { b.addCurrentPageTo(parent) }},
-		{label: "Add folder…", act: func() { b.addFolderIn(parent) }},
+		{label: i18n.T("bookmarkbar.add_page", "Add page…"), disabled: b.cur() == nil || !bookmarkable(b.cur().url), act: func() { b.addCurrentPageTo(parent) }},
+		{label: i18n.T("bookmarkbar.add_folder", "Add folder…"), act: func() { b.addFolderIn(parent) }},
 		{sep: true},
-		{label: "Bookmark manager", hint: accelLabel(true, "O"), act: func() { b.openInternal("about:bookmarks") }},
+		{label: i18n.T("bookmarkbar.manager", "Bookmark manager"), hint: accelLabel(true, "O"), act: func() { b.openInternal("about:bookmarks") }},
 		{label: barToggleLabel(b.fx.barOn), hint: accelLabel(true, "B"), act: b.toggleBookmarksBar},
 	}
 }
 
 func barToggleLabel(on bool) string {
 	if on {
-		return "Hide bookmarks bar"
+		return i18n.T("bookmarkbar.hide_bar", "Hide bookmarks bar")
 	}
-	return "Show bookmarks bar"
+	return i18n.T("bookmarkbar.show_bar", "Show bookmarks bar")
 }
 
 // bookmarkContextMenu is the context menu of a bookmark or folder.
@@ -438,19 +439,19 @@ func (b *Browser) bookmarkContextMenu(id int64, anchor geom.Rect) {
 	var entries []menuEntry
 	if x.Folder {
 		entries = append(entries,
-			menuEntry{label: "Open all in new tabs", act: func() { b.openAll(id) }},
+			menuEntry{label: i18n.T("bookmarkbar.open_all", "Open all in new tabs"), act: func() { b.openAll(id) }},
 			menuEntry{sep: true},
-			menuEntry{label: "Rename…", act: func() { b.openEditor(id, false, true) }},
-			menuEntry{label: "Delete", act: func() { bm.Remove(id); b.dirtyCh = true }},
+			menuEntry{label: i18n.T("bookmarkbar.rename", "Rename…"), act: func() { b.openEditor(id, false, true) }},
+			menuEntry{label: i18n.T("common.delete", "Delete"), act: func() { bm.Remove(id); b.dirtyCh = true }},
 		)
 	} else {
 		entries = append(entries,
-			menuEntry{label: "Open", act: func() { b.openBookmark(id, false) }},
-			menuEntry{label: "Open in new tab", act: func() { b.openBookmark(id, true) }},
+			menuEntry{label: i18n.T("common.open", "Open"), act: func() { b.openBookmark(id, false) }},
+			menuEntry{label: i18n.T("bookmarkbar.open_new_tab", "Open in new tab"), act: func() { b.openBookmark(id, true) }},
 			menuEntry{sep: true},
-			menuEntry{label: "Edit…", act: func() { b.openEditor(id, false, true) }},
-			menuEntry{label: "Copy link", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(x.URL) }},
-			menuEntry{label: "Delete", act: func() { bm.Remove(id); b.dirtyCh = true }},
+			menuEntry{label: i18n.T("bookmarkbar.edit", "Edit…"), act: func() { b.openEditor(id, false, true) }},
+			menuEntry{label: i18n.T("bookmarkbar.copy_link", "Copy link"), disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(x.URL) }},
+			menuEntry{label: i18n.T("common.delete", "Delete"), act: func() { bm.Remove(id); b.dirtyCh = true }},
 		)
 	}
 	parent := x.Parent
@@ -487,7 +488,7 @@ func (b *Browser) addFolderIn(parent int64) {
 	if bm == nil {
 		return
 	}
-	f, err := bm.AddFolder(parent, -1, "New folder")
+	f, err := bm.AddFolder(parent, -1, i18n.T("bookmarkbar.new_folder", "New folder"))
 	if err != nil {
 		return
 	}

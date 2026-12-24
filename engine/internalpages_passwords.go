@@ -16,7 +16,8 @@ package engine
 //
 // Passwords are shown only on the response to a reauthentication: the
 // user ticks a click-through confirmation and, when the vault has one,
-// enters the primary password (OS authentication is not available).
+// enters the primary password (OS authentication is not available) in
+// the browser's own prompt, never in this page (vaultprompt.go).
 
 import (
 	"bytes"
@@ -30,6 +31,8 @@ import (
 	"strings"
 	"time"
 
+	"browser/internal/brand"
+	"browser/internal/i18n"
 	"browser/profile"
 	"browser/profile/vault"
 )
@@ -86,117 +89,117 @@ input[type=text],input[type=password]{font-size:14px;padding:4px 6px;width:320px
 .small{font-size:12px;color:#666}
 `
 
-var pwTemplates = htmltemplate.Must(htmltemplate.New("pw").Parse(`{{define "pwhead"}}<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>{{.Title}}</title><style>` + internalCSS + pwCSS + `</style></head><body>
-<header><h1>{{.Title}}</h1><nav><a href="about:passwords">Passwords</a><a href="about:addresses">Addresses</a><a href="about:settings#autofill">Settings</a><a href="about:history">History</a></nav></header>
+var pwTemplates = htmltemplate.Must(htmltemplate.New("pw").Funcs(i18n.Funcs()).Parse(`{{define "pwhead"}}<!DOCTYPE html>
+<html lang="{{Lang}}"><head><meta charset="utf-8"><title>{{.Title}}</title><style>` + internalCSS + pwCSS + `</style></head><body>
+<header><h1>{{.Title}}</h1><nav><a href="about:passwords">{{T "internalpages_passwords.nav_passwords" "Passwords"}}</a><a href="about:passkeys">{{T "internalpages_passwords.nav_passkeys" "Passkeys"}}</a><a href="about:addresses">{{T "internalpages_passwords.nav_addresses" "Addresses"}}</a><a href="about:settings#autofill">{{T "common.settings" "Settings"}}</a><a href="about:history">{{T "internalpages.nav_history" "History"}}</a></nav></header>
 <main>
 {{if .Msg}}<p class="msg">{{.Msg}}</p>{{end}}{{if .Err}}<p class="warn">{{.Err}}</p>{{end}}{{end}}
 
 {{define "passwords"}}{{template "pwhead" .}}
-{{if .NoVault}}<p class="note">Saved passwords are not available in this window{{if .Private}} (private window: nothing is saved){{end}}.</p>
+{{if .NoVault}}<p class="note">{{if .Private}}{{T "internalpages_passwords.no_vault_private" "Saved passwords are not available in this window (private window: nothing is saved)."}}{{else}}{{T "internalpages_passwords.no_vault" "Saved passwords are not available in this window."}}{{end}}</p>
 {{else if eq .State "needs-setup"}}
-<div class="card"><h2>Protect your saved passwords</h2>
-<p>No system keyring was found{{if .Linux}} (a Secret Service provider such as GNOME Keyring, KWallet or KeePassXC){{end}}. Choose how saved passwords are protected:</p>
+<div class="card"><h2>{{T "internalpages_passwords.setup_title" "Protect your saved passwords"}}</h2>
+<p>{{if .Linux}}{{T "internalpages_passwords.setup_no_keyring_linux" "No system keyring was found (a Secret Service provider such as GNOME Keyring, KWallet or KeePassXC)."}}{{else}}{{T "internalpages_passwords.setup_no_keyring" "No system keyring was found."}}{{end}} {{T "internalpages_passwords.setup_choose" "Choose how saved passwords are protected:"}}</p>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="setup-pp"><input type="hidden" name="token" value="{{.Token}}">
-<p><b>Use a primary password</b> (recommended). You will enter it once per session to unlock saved passwords. It cannot be recovered if you forget it.</p>
-<label>Primary password (at least 8 characters)<br><input type="password" name="new" autocomplete="new-password"></label>
-<label>Confirm<br><input type="password" name="new2" autocomplete="new-password"></label>
-<input type="submit" value="Set primary password"></form>
+<p><b>{{T "internalpages_passwords.setup_pp" "Use a primary password"}}</b> {{T "internalpages_passwords.setup_pp_text" "(recommended). You will enter it once per session to unlock saved passwords. It cannot be recovered if you forget it."}}</p>
+<label>{{T "internalpages_passwords.pp_min" "Primary password (at least 8 characters)"}}<br><input type="password" name="new" autocomplete="new-password"></label>
+<label>{{T "internalpages_passwords.confirm" "Confirm"}}<br><input type="password" name="new2" autocomplete="new-password"></label>
+<input type="submit" value="{{T "internalpages_passwords.set_pp" "Set primary password"}}"></form>
 <hr><form action="about:passwords" method="post"><input type="hidden" name="do" value="plaintext"><input type="hidden" name="token" value="{{.Token}}">
-<p><b>Store without encryption.</b> Passwords are kept in the profile directory protected only by file permissions: any program running as you can read them.</p>
-<label><input type="checkbox" name="confirm"> I understand that my passwords will not be encrypted</label>
-<input type="submit" value="Store without encryption"></form></div>
-{{if .Pending}}<p class="note">A password you chose to save is waiting until you decide.</p>{{end}}
+<p><b>{{T "internalpages_passwords.plain" "Store without encryption."}}</b> {{T "internalpages_passwords.plain_text" "Passwords are kept in the profile directory protected only by file permissions: any program running as you can read them."}}</p>
+<label><input type="checkbox" name="confirm"> {{T "internalpages_passwords.plain_confirm" "I understand that my passwords will not be encrypted"}}</label>
+<input type="submit" value="{{T "internalpages_passwords.plain_button" "Store without encryption"}}"></form></div>
+{{if .Pending}}<p class="note">{{T "internalpages_passwords.pending" "A password you chose to save is waiting until you decide."}}</p>{{end}}
 {{else if eq .State "locked"}}
-{{if .Primary}}<div class="card"><h2>Saved passwords are locked</h2>
+{{if .Primary}}<div class="card"><h2>{{T "internalpages_passwords.locked_title" "Saved passwords are locked"}}</h2>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="unlock"><input type="hidden" name="token" value="{{.Token}}">
-<label>Primary password<br><input type="password" name="pp" autocomplete="current-password"></label>
-<input type="submit" value="Unlock"></form></div>
-{{else if .PlainUnverified}}<div class="warn"><p><b>The saved password file is not encrypted</b>, although a system keyring ({{.KeyringName}}) is available. Storing without encryption is only offered when there is no keyring, so another program may have replaced the file.</p>
-<p>If you chose "Store without encryption" earlier, encrypt the file with the keyring now, then check the saved passwords and delete any you do not recognise. Otherwise reset saved passwords.</p>
+<p class="small">{{T "internalpages_passwords.pp_in_prompt" "Your primary password is asked for in the browser's prompt under the address bar, never in this page."}}</p>
+<input type="submit" value="{{T "internalpages_passwords.unlock" "Unlock…"}}"></form></div>
+{{else if .PlainUnverified}}<div class="warn"><p><b>{{T "internalpages_passwords.plain_unverified" "The saved password file is not encrypted"}}</b>{{T "internalpages_passwords.plain_unverified_text" ", although a system keyring ({keyring}) is available. Storing without encryption is only offered when there is no keyring, so another program may have replaced the file." "keyring" .KeyringName}}</p>
+<p>{{T "internalpages_passwords.plain_unverified_help" "If you chose \"Store without encryption\" earlier, encrypt the file with the keyring now, then check the saved passwords and delete any you do not recognise. Otherwise reset saved passwords."}}</p>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="protect-plain"><input type="hidden" name="token" value="{{.Token}}">
-<label><input type="checkbox" name="confirm"> These are my saved passwords</label>
-<input type="submit" value="Encrypt with the system keyring"></form></div>
-{{else}}<div class="warn"><p><b>Saved passwords cannot be opened:</b> {{if .KeyMismatch}}the system keyring returned a different key for them (a duplicate or restored keyring entry, or another program answering for the keyring). The file itself is not damaged.{{else}}the system keyring is not available or refused access.{{end}}</p><p class="small">{{.StateErr}}</p>
-<p>They are kept unchanged; unlock your keyring{{if .Keyring}} and try again{{else}} and restart the browser{{end}}.</p>
-{{if .Keyring}}<form action="about:passwords" method="post"><input type="hidden" name="do" value="retry"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="Try again"></form>{{end}}</div>{{end}}
-<p class="small"><a href="{{.ResetLink}}" class="danger">Forgot the primary password or lost the keyring? Reset saved passwords…</a></p>
+<label><input type="checkbox" name="confirm"> {{T "internalpages_passwords.these_are_mine" "These are my saved passwords"}}</label>
+<input type="submit" value="{{T "internalpages_passwords.encrypt_keyring" "Encrypt with the system keyring"}}"></form></div>
+{{else}}<div class="warn"><p><b>{{T "internalpages_passwords.cannot_open" "Saved passwords cannot be opened:"}}</b> {{if .KeyMismatch}}{{T "internalpages_passwords.key_mismatch" "the system keyring returned a different key for them (a duplicate or restored keyring entry, or another program answering for the keyring). The file itself is not damaged."}}{{else}}{{T "internalpages_passwords.keyring_refused" "the system keyring is not available or refused access."}}{{end}}</p><p class="small">{{.StateErr}}</p>
+<p>{{if .Keyring}}{{T "internalpages_passwords.kept_retry" "They are kept unchanged; unlock your keyring and try again."}}{{else}}{{T "internalpages_passwords.kept_restart" "They are kept unchanged; unlock your keyring and restart the browser."}}{{end}}</p>
+{{if .Keyring}}<form action="about:passwords" method="post"><input type="hidden" name="do" value="retry"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="{{T "common.retry" "Try again"}}"></form>{{end}}</div>{{end}}
+<p class="small"><a href="{{.ResetLink}}" class="danger">{{T "internalpages_passwords.forgot" "Forgot the primary password or lost the keyring? Reset saved passwords…"}}</a></p>
 {{else if eq .State "broken"}}
-<div class="warn"><p><b>The saved password file is damaged or was modified</b> and cannot be used. Nothing is written to it.</p><p class="small">{{.StateErr}}</p>
-<p><a href="{{.ResetLink}}" class="danger">Reset saved passwords…</a> (a copy of the damaged file is kept next to it)</p></div>
+<div class="warn"><p><b>{{T "internalpages_passwords.broken" "The saved password file is damaged or was modified"}}</b> {{T "internalpages_passwords.broken_text" "and cannot be used. Nothing is written to it."}}</p><p class="small">{{.StateErr}}</p>
+<p><a href="{{.ResetLink}}" class="danger">{{T "internalpages_passwords.reset_link" "Reset saved passwords…"}}</a> {{T "internalpages_passwords.reset_copy" "(a copy of the damaged file is kept next to it)"}}</p></div>
 {{else if .ConfirmReset}}
-<div class="warn"><p><b>Delete all saved passwords, never-save sites and addresses?</b> The current file is copied to passwords.vault.bad first.</p>
-<form action="about:passwords" method="post"><input type="hidden" name="do" value="reset"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="Reset"> <a href="about:passwords">Cancel</a></form></div>
+<div class="warn"><p><b>{{T "internalpages_passwords.reset_q" "Delete all saved passwords, never-save sites and addresses?"}}</b> {{T "internalpages_passwords.reset_q_text" "The current file is copied to passwords.vault.bad first."}}</p>
+<form action="about:passwords" method="post"><input type="hidden" name="do" value="reset"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="{{T "common.reset" "Reset"}}"> <a href="about:passwords">{{T "common.cancel" "Cancel"}}</a></form></div>
 {{else if .ConfirmDelete}}
-<div class="warn"><p>Delete the saved password for <b>{{.ConfirmDelete.Username}}</b> on <b>{{.ConfirmDelete.Origin}}</b>?</p>
-<form action="about:passwords" method="post"><input type="hidden" name="do" value="delete"><input type="hidden" name="id" value="{{.ConfirmDelete.ID}}"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="Delete"> <a href="about:passwords">Cancel</a></form></div>
+<div class="warn"><p>{{.ConfirmText}}</p>
+<form action="about:passwords" method="post"><input type="hidden" name="do" value="delete"><input type="hidden" name="id" value="{{.ConfirmDelete.ID}}"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="{{T "common.delete" "Delete"}}"> <a href="about:passwords">{{T "common.cancel" "Cancel"}}</a></form></div>
 {{else if .Edit}}
-<div class="card"><h2>Edit password for {{.Edit.Origin}}</h2>
+<div class="card"><h2>{{T "internalpages_passwords.edit_title" "Edit password for {site}" "site" .Edit.Origin}}</h2>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="edit"><input type="hidden" name="id" value="{{.Edit.ID}}"><input type="hidden" name="token" value="{{.Token}}">
-<label>Username<br><input type="text" name="username" value="{{.Edit.Username}}"></label>
-<label>New password (empty: keep the current one)<br><input type="password" name="password" autocomplete="off"></label>
-<input type="submit" value="Save"> <a href="about:passwords">Cancel</a></form></div>
+<label>{{T "internalpages_passwords.username" "Username"}}<br><input type="text" name="username" value="{{.Edit.Username}}"></label>
+<label>{{T "internalpages_passwords.new_password_keep" "New password (empty: keep the current one)"}}<br><input type="password" name="password" autocomplete="off"></label>
+<input type="submit" value="{{T "common.save" "Save"}}"> <a href="about:passwords">{{T "common.cancel" "Cancel"}}</a></form></div>
 {{else}}
-<form action="about:passwords" method="get"><input type="text" name="q" value="{{.Q}}" placeholder="Search passwords"> <input type="submit" value="Search"></form>
-<p class="note">{{.Count}} saved password{{if ne .Count 1}}s{{end}}{{if .Q}} ({{len .Rows}} matching){{end}} · protected by {{.ModeText}}</p>
-{{if .Rows}}<table class="pw"><tr><th>Site</th><th>Username</th><th>Password</th><th></th></tr>
-{{range .Rows}}<tr><td class="site">{{.Origin}}</td><td>{{.Username}}</td><td class="secret">{{if $.Reveal}}{{.Password}}{{else}}••••••••{{end}}</td><td class="act"><a href="{{.EditLink}}">Edit</a><a href="{{.DelLink}}" class="danger">Delete</a></td></tr>
-{{end}}</table>{{if .Truncated}}<p class="note">Only the first {{len .Rows}} are shown; search to narrow the list.</p>{{end}}
-{{if not .Reveal}}<div class="card"><h2>Show passwords</h2>
+<form action="about:passwords" method="get"><input type="text" name="q" value="{{.Q}}" placeholder="{{T "internalpages_passwords.search_ph" "Search passwords"}}"> <input type="submit" value="{{T "common.search" "Search"}}"></form>
+<p class="note">{{T "internalpages_passwords.count" "{n, plural, one {# saved password} other {# saved passwords}}" "n" .Count}}{{if .Q}} {{T "internalpages_passwords.matching" "({n} matching)" "n" (len .Rows)}}{{end}} · {{T "internalpages_passwords.protected_by" "protected by {mode}" "mode" .ModeText}}</p>
+{{if .Rows}}<table class="pw"><tr><th>{{T "internalpages_passwords.col_site" "Site"}}</th><th>{{T "internalpages_passwords.username" "Username"}}</th><th>{{T "internalpages_passwords.password" "Password"}}</th><th></th></tr>
+{{range .Rows}}<tr><td class="site">{{.Origin}}</td><td>{{.Username}}</td><td class="secret">{{if $.Reveal}}{{.Password}}{{else}}••••••••{{end}}</td><td class="act"><a href="{{.EditLink}}">{{T "common.edit" "Edit"}}</a><a href="{{.DelLink}}" class="danger">{{T "common.delete" "Delete"}}</a></td></tr>
+{{end}}</table>{{if .Truncated}}<p class="note">{{T "internalpages_passwords.truncated" "Only the first {n} are shown; search to narrow the list." "n" (len .Rows)}}</p>{{end}}
+{{if not .Reveal}}<div class="card"><h2>{{T "internalpages_passwords.show" "Show passwords"}}</h2>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="reveal"><input type="hidden" name="q" value="{{.Q}}"><input type="hidden" name="token" value="{{.Token}}">
-{{if .Primary}}<label>Primary password<br><input type="password" name="pp" autocomplete="current-password"></label>{{end}}
-<label><input type="checkbox" name="confirm"> Show my saved passwords on this screen</label>
-<input type="submit" value="Show passwords"></form></div>{{else}}<p class="note">Passwords are shown on this page only: <a href="about:passwords">hide them</a>.</p>{{end}}
+<label><input type="checkbox" name="confirm"> {{T "internalpages_passwords.show_confirm" "Show my saved passwords on this screen"}}</label>
+{{if .Primary}}<p class="small">{{T "internalpages_passwords.will_ask_pp" "You will be asked for your primary password in the browser's prompt under the address bar, never in this page."}}</p>{{end}}
+<input type="submit" value="{{T "internalpages_passwords.show" "Show passwords"}}"></form></div>{{else}}<p class="note">{{T "internalpages_passwords.shown_here" "Passwords are shown on this page only:"}} <a href="about:passwords">{{T "internalpages_passwords.hide" "hide them"}}</a>.</p>{{end}}
 {{end}}
-<div class="card"><h2>Add a password</h2>
+<div class="card"><h2>{{T "internalpages_passwords.add_title" "Add a password"}}</h2>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="add"><input type="hidden" name="token" value="{{.Token}}">
-<label>Site (https://example.com)<br><input type="text" name="origin"></label>
-<label>Username<br><input type="text" name="username" autocomplete="off"></label>
-<label>Password<br><input type="password" name="password" autocomplete="off"></label>
-<input type="submit" value="Save"></form></div>
-{{if .Never}}<div class="card"><h2>Never saved</h2><table class="pw">{{range .Never}}<tr><td class="site">{{.Origin}}</td><td class="act"><a href="{{.Link}}">Remove</a></td></tr>{{end}}</table></div>{{end}}
-<div class="card"><h2>Import passwords</h2>
-<p class="small">A CSV file in Chrome's format (name,url,username,password,note); Firefox and most password managers export it too.</p>
+<label>{{T "internalpages_passwords.site_example" "Site (https://example.com)"}}<br><input type="text" name="origin"></label>
+<label>{{T "internalpages_passwords.username" "Username"}}<br><input type="text" name="username" autocomplete="off"></label>
+<label>{{T "internalpages_passwords.password" "Password"}}<br><input type="password" name="password" autocomplete="off"></label>
+<input type="submit" value="{{T "common.save" "Save"}}"></form></div>
+{{if .Never}}<div class="card"><h2>{{T "internalpages_passwords.never_title" "Never saved"}}</h2><table class="pw">{{range .Never}}<tr><td class="site">{{.Origin}}</td><td class="act"><a href="{{.Link}}">{{T "common.remove" "Remove"}}</a></td></tr>{{end}}</table></div>{{end}}
+<div class="card"><h2>{{T "internalpages_passwords.import_title" "Import passwords"}}</h2>
+<p class="small">{{T "internalpages_passwords.import_text" "A CSV file in Chrome's format (name,url,username,password,note); Firefox and most password managers export it too."}}</p>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="import"><input type="hidden" name="token" value="{{.Token}}">
-<label>File<br><input type="text" name="path" value="{{.ImportPath}}" placeholder="/home/you/Downloads/passwords.csv"></label>
-<label><input type="checkbox" name="replace"> Replace saved passwords that differ</label>
-<input type="submit" value="Import"></form>
-<p class="small">Delete the CSV file after importing: it holds your passwords in plain text.</p></div>
-<div class="card"><h2>Export passwords</h2>
-<p class="warn">The exported file contains all your passwords in plain text. Anyone or any program that can read it can see them.</p>
+<label>{{T "internalpages_passwords.file" "File"}}<br><input type="text" name="path" value="{{.ImportPath}}" placeholder="/home/you/Downloads/passwords.csv"></label>
+<label><input type="checkbox" name="replace"> {{T "internalpages_passwords.import_replace" "Replace saved passwords that differ"}}</label>
+<input type="submit" value="{{T "internalpages_passwords.import" "Import"}}"></form>
+<p class="small">{{T "internalpages_passwords.import_delete" "Delete the CSV file after importing: it holds your passwords in plain text."}}</p></div>
+<div class="card"><h2>{{T "internalpages_passwords.export_title" "Export passwords"}}</h2>
+<p class="warn">{{T "internalpages_passwords.export_warn" "The exported file contains all your passwords in plain text. Anyone or any program that can read it can see them."}}</p>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="export"><input type="hidden" name="token" value="{{.Token}}">
-<label>Save as<br><input type="text" name="path" value="{{.ExportPath}}"></label>
-{{if .Primary}}<label>Primary password<br><input type="password" name="pp" autocomplete="current-password"></label>{{end}}
-<label><input type="checkbox" name="confirm"> I understand that the file is not protected</label>
-<input type="submit" value="Export"></form></div>
-<div class="card"><h2>Primary password</h2>
+<label>{{T "internalpages_passwords.save_as" "Save as"}}<br><input type="text" name="path" value="{{.ExportPath}}"></label>
+<label><input type="checkbox" name="confirm"> {{T "internalpages_passwords.export_confirm" "I understand that the file is not protected"}}</label>
+{{if .Primary}}<p class="small">{{T "internalpages_passwords.will_ask_pp" "You will be asked for your primary password in the browser's prompt under the address bar, never in this page."}}</p>{{end}}
+<input type="submit" value="{{T "internalpages_passwords.export" "Export"}}"></form></div>
+<div class="card"><h2>{{T "internalpages_passwords.pp_title" "Primary password"}}</h2>
 {{if .Primary}}<form action="about:passwords" method="post"><input type="hidden" name="do" value="setpp"><input type="hidden" name="token" value="{{.Token}}">
-<label>Current primary password<br><input type="password" name="old" autocomplete="current-password"></label>
-<label>New primary password (empty: remove it{{if not .Keyring}}; needs a system keyring{{end}})<br><input type="password" name="new" autocomplete="new-password"></label>
-<label>Confirm<br><input type="password" name="new2" autocomplete="new-password"></label>
-<input type="submit" value="Change"></form>
-<form action="about:passwords" method="post"><input type="hidden" name="do" value="lock"><input type="hidden" name="token" value="{{.Token}}"><p><input type="submit" value="Lock saved passwords now"></p></form>
-{{else}}<p class="small">A primary password protects saved passwords with a password you enter once per session{{if .Keyring}}, instead of the system keyring ({{.KeyringName}}){{end}}.</p>
+<label>{{if .Keyring}}{{T "internalpages_passwords.new_pp_remove" "New primary password (empty: remove it)"}}{{else}}{{T "internalpages_passwords.new_pp_remove_keyring" "New primary password (empty: remove it; needs a system keyring)"}}{{end}}<br><input type="password" name="new" autocomplete="new-password"></label>
+<label>{{T "internalpages_passwords.confirm" "Confirm"}}<br><input type="password" name="new2" autocomplete="new-password"></label>
+<p class="small">{{T "internalpages_passwords.current_pp_prompt" "Your current primary password is asked for in the browser's prompt under the address bar."}}</p>
+<input type="submit" value="{{T "internalpages_passwords.change" "Change…"}}"></form>
+<form action="about:passwords" method="post"><input type="hidden" name="do" value="lock"><input type="hidden" name="token" value="{{.Token}}"><p><input type="submit" value="{{T "internalpages_passwords.lock_now" "Lock saved passwords now"}}"></p></form>
+{{else}}<p class="small">{{if .Keyring}}{{T "internalpages_passwords.pp_about_keyring" "A primary password protects saved passwords with a password you enter once per session, instead of the system keyring ({keyring})." "keyring" .KeyringName}}{{else}}{{T "internalpages_passwords.pp_about" "A primary password protects saved passwords with a password you enter once per session."}}{{end}}</p>
 <form action="about:passwords" method="post"><input type="hidden" name="do" value="setpp"><input type="hidden" name="token" value="{{.Token}}">
-<label>New primary password (at least 8 characters)<br><input type="password" name="new" autocomplete="new-password"></label>
-<label>Confirm<br><input type="password" name="new2" autocomplete="new-password"></label>
-<input type="submit" value="Set primary password"></form>{{end}}</div>
+<label>{{T "internalpages_passwords.new_pp_min" "New primary password (at least 8 characters)"}}<br><input type="password" name="new" autocomplete="new-password"></label>
+<label>{{T "internalpages_passwords.confirm" "Confirm"}}<br><input type="password" name="new2" autocomplete="new-password"></label>
+<input type="submit" value="{{T "internalpages_passwords.set_pp" "Set primary password"}}"></form>{{end}}</div>
 {{end}}
 </main></body></html>{{end}}
 
 {{define "addresses"}}{{template "pwhead" .}}
-{{if .NoVault}}<p class="note">Addresses are not available in this window{{if .Private}} (private window: nothing is saved){{end}}.</p>
-{{else if ne .State "open"}}<p class="note">Addresses are stored with your saved passwords, which are not available right now. <a href="about:passwords">Open saved passwords</a>.</p>
+{{if .NoVault}}<p class="note">{{if .Private}}{{T "internalpages_passwords.addr_no_vault_private" "Addresses are not available in this window (private window: nothing is saved)."}}{{else}}{{T "internalpages_passwords.addr_no_vault" "Addresses are not available in this window."}}{{end}}</p>
+{{else if ne .State "open"}}<p class="note">{{T "internalpages_passwords.addr_locked" "Addresses are stored with your saved passwords, which are not available right now."}} <a href="about:passwords">{{T "internalpages_passwords.addr_open_pw" "Open saved passwords"}}</a>.</p>
 {{else if .EditAddr}}
-<div class="card"><h2>{{if .EditAddr.ID}}Edit address{{else}}Add address{{end}}</h2>
+<div class="card"><h2>{{if .EditAddr.ID}}{{T "internalpages_passwords.addr_edit" "Edit address"}}{{else}}{{T "internalpages_passwords.addr_add" "Add address"}}{{end}}</h2>
 <form action="about:addresses" method="post"><input type="hidden" name="do" value="save"><input type="hidden" name="id" value="{{.EditAddr.ID}}"><input type="hidden" name="token" value="{{.Token}}">
 {{range .AddrFields}}<label>{{.Label}}<br>{{if eq .Key "street-address"}}<textarea name="{{.Key}}" rows="3" cols="40">{{.Value}}</textarea>{{else}}<input type="text" name="{{.Key}}" value="{{.Value}}">{{end}}</label>
-{{end}}<input type="submit" value="Save"> <a href="about:addresses">Cancel</a></form></div>
+{{end}}<input type="submit" value="{{T "common.save" "Save"}}"> <a href="about:addresses">{{T "common.cancel" "Cancel"}}</a></form></div>
 {{else}}
-{{if .Addrs}}<table class="pw"><tr><th>Address</th><th>Email</th><th>Phone</th><th></th></tr>
-{{range .Addrs}}<tr><td>{{.Label}}</td><td>{{.Email}}</td><td>{{.Phone}}</td><td class="act"><a href="{{.EditLink}}">Edit</a><a href="{{.DelLink}}" class="danger">Delete</a></td></tr>
-{{end}}</table>{{else}}<p class="note">No saved addresses. Saved addresses are suggested in forms that ask for your name, email, phone or address.</p>{{end}}
-<p><a href="about:addresses?add=1">Add address…</a></p>
+{{if .Addrs}}<table class="pw"><tr><th>{{T "internalpages_passwords.col_address" "Address"}}</th><th>{{T "internalpages_passwords.col_email" "Email"}}</th><th>{{T "internalpages_passwords.col_phone" "Phone"}}</th><th></th></tr>
+{{range .Addrs}}<tr><td>{{.Label}}</td><td>{{.Email}}</td><td>{{.Phone}}</td><td class="act"><a href="{{.EditLink}}">{{T "common.edit" "Edit"}}</a><a href="{{.DelLink}}" class="danger">{{T "common.delete" "Delete"}}</a></td></tr>
+{{end}}</table>{{else}}<p class="note">{{T "internalpages_passwords.addr_none" "No saved addresses. Saved addresses are suggested in forms that ask for your name, email, phone or address."}}</p>{{end}}
+<p><a href="about:addresses?add=1">{{T "internalpages_passwords.addr_add_link" "Add address…"}}</a></p>
 {{end}}
 </main></body></html>{{end}}`))
 
@@ -239,6 +242,7 @@ type pwData struct {
 	Never           []pwNever
 	Edit            *vault.Login
 	ConfirmDelete   *vault.Login
+	ConfirmText     htmltemplate.HTML // the delete question
 	ConfirmReset    bool
 	ResetLink       htmltemplate.URL
 	ImportPath      string
@@ -250,6 +254,9 @@ type pwData struct {
 }
 
 func renderPW(name string, d pwData) string {
+	if c := d.ConfirmDelete; c != nil {
+		d.ConfirmText = markupHTML(i18n.T("internalpages_passwords.confirm_delete", "Delete the saved password for {user} on {site}?", "user", emph(c.Username), "site", emph(c.Origin)))
+	}
 	var buf bytes.Buffer
 	if err := pwTemplates.ExecuteTemplate(&buf, name, d); err != nil {
 		return errorPageHTML("about:"+name, err)
@@ -266,7 +273,7 @@ func defaultExportPath() string {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		dir = home
 	}
-	return filepath.Join(dir, "browser-go-passwords.csv")
+	return filepath.Join(dir, brand.ID+"-passwords.csv")
 }
 
 func expandHome(p string) string {
@@ -283,7 +290,7 @@ func expandHome(p string) string {
 func readImportFile(path string) ([]byte, error) {
 	path = expandHome(path)
 	if path == "" || !filepath.IsAbs(path) {
-		return nil, errors.New("enter the full path of the CSV file")
+		return nil, errors.New(i18n.T("internalpages_passwords.err_csv_path", "enter the full path of the CSV file"))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -295,10 +302,10 @@ func readImportFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, errors.New(i18n.T("internalpages_passwords.err_not_regular", "not a regular file"))
 	}
 	if st.Size() > vault.MaxCSVBytes {
-		return nil, errors.New("the file is too large")
+		return nil, errors.New(i18n.T("internalpages_passwords.err_too_large", "the file is too large"))
 	}
 	buf := make([]byte, st.Size()+1)
 	n, _ := f.Read(buf)
@@ -308,7 +315,7 @@ func readImportFile(path string) ([]byte, error) {
 		total += n
 	}
 	if total > int(st.Size()) {
-		return nil, errors.New("the file changed while reading")
+		return nil, errors.New(i18n.T("internalpages_passwords.err_changed", "the file changed while reading"))
 	}
 	return buf[:total], nil
 }
@@ -318,15 +325,15 @@ func readImportFile(path string) ([]byte, error) {
 func writeExportFile(path string, v *vault.Vault) (int, error) {
 	path = expandHome(path)
 	if path == "" || !filepath.IsAbs(path) {
-		return 0, errors.New("enter the full path of the file to create")
+		return 0, errors.New(i18n.T("internalpages_passwords.err_export_path", "enter the full path of the file to create"))
 	}
 	if !strings.EqualFold(filepath.Ext(path), ".csv") {
-		return 0, errors.New("the file name must end in .csv")
+		return 0, errors.New(i18n.T("internalpages_passwords.err_csv_ext", "the file name must end in .csv"))
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return 0, errors.New("the file already exists; choose another name")
+			return 0, errors.New(i18n.T("internalpages_passwords.err_exists", "the file already exists; choose another name"))
 		}
 		return 0, err
 	}
@@ -346,7 +353,7 @@ func pwLink(page string, kv ...string) htmltemplate.URL {
 }
 
 func (p *Page) passwordsPage(q, form url.Values, tokenOK func(url.Values) bool) string {
-	d := pwData{Title: "Passwords", Linux: runtime.GOOS != "windows" && runtime.GOOS != "darwin"}
+	d := pwData{Title: i18n.T("internalpages_passwords.title", "Passwords"), Linux: runtime.GOOS != "windows" && runtime.GOOS != "darwin"}
 	v := p.cfg.Vault
 	if v == nil {
 		d.NoVault = true
@@ -367,7 +374,7 @@ func (p *Page) passwordsPage(q, form url.Values, tokenOK func(url.Values) bool) 
 	}
 	d.ImportPath = strings.TrimSpace(form.Get("path"))
 	d.ExportPath = defaultExportPath()
-	expired := "This form has expired; please try again."
+	expired := i18n.T("internalpages_passwords.expired", "This form has expired; please try again.")
 
 	// POST actions
 	if do := form.Get("do"); do != "" {
@@ -391,13 +398,15 @@ func (p *Page) passwordsPage(q, form url.Values, tokenOK func(url.Values) bool) 
 		} else if l, ok := v.Login(q.Get("delete")); ok {
 			d.ConfirmDelete = &l
 		}
+	case q.Get("grant") != "":
+		p.vpGrant(q, tokenOK, &d) // vaultprompt.go: result of the primary-password prompt
 	case q.Get("unblock") != "":
 		if !tokenOK(q) {
 			d.Err = expired
 		} else if err := v.Unblock(q.Get("unblock")); err != nil {
-			d.Err = "Could not change the list: " + err.Error()
+			d.Err = i18n.T("internalpages_passwords.unblock_failed", "Could not change the list: {err}", "err", err.Error())
 		} else {
-			d.Msg = "Passwords for " + q.Get("unblock") + " can be saved again."
+			d.Msg = i18n.T("internalpages_passwords.unblocked", "Passwords for {site} can be saved again.", "site", q.Get("unblock"))
 		}
 	case q.Get("reset") != "":
 		if !tokenOK(q) {
@@ -420,14 +429,14 @@ func (p *Page) passwordsPage(q, form url.Values, tokenOK func(url.Values) bool) 
 	d.Pending = v.HasPending()
 	switch v.Mode() {
 	case vault.ModePrimary:
-		d.ModeText = "your primary password"
+		d.ModeText = i18n.T("internalpages_passwords.mode_pp", "your primary password")
 	case vault.ModePlain:
-		d.ModeText = "file permissions only (not encrypted)"
+		d.ModeText = i18n.T("internalpages_passwords.mode_plain", "file permissions only (not encrypted)")
 	default:
 		if d.Keyring {
-			d.ModeText = "the system keyring (" + d.KeyringName + ")"
+			d.ModeText = i18n.T("internalpages_passwords.mode_keyring", "the system keyring ({keyring})", "keyring", d.KeyringName)
 		} else {
-			d.ModeText = "nothing yet"
+			d.ModeText = i18n.T("internalpages_passwords.mode_none", "nothing yet")
 		}
 	}
 	d.Token = newActionToken()
@@ -466,88 +475,92 @@ func (p *Page) passwordsPage(q, form url.Values, tokenOK func(url.Values) bool) 
 func (p *Page) passwordsAction(v *vault.Vault, do string, f url.Values, d *pwData) (msg, errText string) {
 	fail := func(prefix string, err error) (string, string) {
 		if errors.Is(err, vault.ErrWrongPassword) {
-			return "", "Wrong primary password."
+			return "", i18n.T("internalpages_passwords.wrong_pp", "Wrong primary password.")
 		}
-		return "", prefix + ": " + err.Error()
+		return "", i18n.T("internalpages_passwords.fail", "{what}: {err}", "what", prefix, "err", err.Error())
+	}
+	// vaultprompt.go: the primary password goes into the browser's prompt
+	if m, e, ok := p.vpAction(v, do, f, d); ok {
+		return m, e
 	}
 	switch do {
 	case "unlock":
 		if err := v.Unlock(f.Get("pp")); err != nil {
-			return fail("Could not unlock", err)
+			return fail(i18n.T("internalpages_passwords.f_unlock", "Could not unlock"), err)
 		}
 		p.afVaultChanged()
-		return "Saved passwords unlocked.", ""
+		return i18n.T("internalpages_passwords.unlocked", "Saved passwords unlocked."), ""
 	case "retry":
 		// asks the keyring again (bounded by the vault's keyring
 		// timeout; no vault lock is held meanwhile)
 		if err := v.Retry(); err != nil {
-			return fail("Saved passwords are still locked", err)
+			return fail(i18n.T("internalpages_passwords.f_still_locked", "Saved passwords are still locked"), err)
 		}
 		p.afVaultChanged()
-		return "Saved passwords opened.", ""
+		return i18n.T("internalpages_passwords.opened", "Saved passwords opened."), ""
 	case "protect-plain":
 		if f.Get("confirm") != "on" {
-			return "", "Tick the confirmation to keep this file."
+			return "", i18n.T("internalpages_passwords.tick_keep", "Tick the confirmation to keep this file.")
 		}
 		if err := v.ProtectPlaintext(); err != nil {
-			return fail("Not changed", err)
+			return fail(i18n.T("internalpages_passwords.f_not_changed", "Not changed"), err)
 		}
 		p.afVaultChanged()
-		return "Saved passwords are now protected by the system keyring. Check the list and delete any password you do not recognise.", ""
+		return i18n.T("internalpages_passwords.now_keyring", "Saved passwords are now protected by the system keyring. Check the list and delete any password you do not recognise."), ""
 	case "lock":
 		v.Lock()
 		p.afVaultChanged()
-		return "Saved passwords locked.", ""
+		return i18n.T("internalpages_passwords.locked", "Saved passwords locked."), ""
 	case "setup-pp", "setpp":
 		if f.Get("new") != f.Get("new2") {
-			return "", "The new passwords do not match."
+			return "", i18n.T("internalpages_passwords.no_match", "The new passwords do not match.")
 		}
 		if err := v.SetPrimaryPassword(f.Get("old"), f.Get("new")); err != nil {
-			return fail("Primary password not changed", err)
+			return fail(i18n.T("internalpages_passwords.f_pp_not_changed", "Primary password not changed"), err)
 		}
 		p.afVaultChanged()
 		if f.Get("new") == "" {
-			return "Primary password removed; saved passwords are protected by the system keyring.", ""
+			return i18n.T("internalpages_passwords.pp_removed", "Primary password removed; saved passwords are protected by the system keyring."), ""
 		}
-		return "Primary password set.", ""
+		return i18n.T("internalpages_passwords.pp_set", "Primary password set."), ""
 	case "plaintext":
 		if f.Get("confirm") != "on" {
-			return "", "Tick the confirmation to store passwords without encryption."
+			return "", i18n.T("internalpages_passwords.tick_plain", "Tick the confirmation to store passwords without encryption.")
 		}
 		if err := v.UsePlaintext(); err != nil {
-			return fail("Could not set up storage", err)
+			return fail(i18n.T("internalpages_passwords.f_setup", "Could not set up storage"), err)
 		}
 		p.afVaultChanged()
-		return "Passwords will be stored without encryption.", ""
+		return i18n.T("internalpages_passwords.plain_done", "Passwords will be stored without encryption."), ""
 	case "reveal":
 		if f.Get("confirm") != "on" {
-			return "", "Tick the confirmation to show passwords."
+			return "", i18n.T("internalpages_passwords.tick_show", "Tick the confirmation to show passwords.")
 		}
 		if err := v.CheckPrimaryPassword(f.Get("pp")); err != nil {
-			return fail("Passwords not shown", err)
+			return fail(i18n.T("internalpages_passwords.f_not_shown", "Passwords not shown"), err)
 		}
 		d.Reveal = true
 		return "", ""
 	case "edit":
 		l, ok := v.Login(f.Get("id"))
 		if !ok {
-			return "", "That password no longer exists."
+			return "", i18n.T("internalpages_passwords.gone", "That password no longer exists.")
 		}
 		pw := f.Get("password")
 		if pw == "" {
 			pw = l.Password
 		}
 		if err := v.UpdateLogin(l.ID, f.Get("username"), pw); err != nil {
-			return fail("Not saved", err)
+			return fail(i18n.T("internalpages_passwords.f_not_saved", "Not saved"), err)
 		}
 		p.afVaultChanged()
-		return "Saved.", ""
+		return i18n.T("common.saved", "Saved."), ""
 	case "delete":
 		if err := v.DeleteLogin(f.Get("id")); err != nil {
-			return fail("Not deleted", err)
+			return fail(i18n.T("internalpages_passwords.f_not_deleted", "Not deleted"), err)
 		}
 		p.afVaultChanged()
-		return "Password deleted.", ""
+		return i18n.T("internalpages_passwords.deleted", "Password deleted."), ""
 	case "add":
 		o, ok := vault.NormalizeOrigin(f.Get("origin"))
 		if !ok {
@@ -556,72 +569,72 @@ func (p *Page) passwordsAction(v *vault.Vault, do string, f url.Values, d *pwDat
 			}
 		}
 		if !ok {
-			return "", "Enter a site address such as https://example.com."
+			return "", i18n.T("internalpages_passwords.need_site", "Enter a site address such as https://example.com.")
 		}
 		if f.Get("password") == "" {
-			return "", "Enter a password."
+			return "", i18n.T("internalpages_passwords.need_password", "Enter a password.")
 		}
 		if err := v.SaveLogin(o, f.Get("username"), f.Get("password"), false); err != nil {
-			return fail("Not saved", err)
+			return fail(i18n.T("internalpages_passwords.f_not_saved", "Not saved"), err)
 		}
 		p.afVaultChanged()
-		return "Password saved for " + o + ".", ""
+		return i18n.T("internalpages_passwords.saved_for", "Password saved for {site}.", "site", o), ""
 	case "import":
 		data, err := readImportFile(f.Get("path"))
 		if err != nil {
-			return fail("Import failed", err)
+			return fail(i18n.T("internalpages_passwords.f_import", "Import failed"), err)
 		}
 		res, err := v.ImportCSV(data, f.Get("replace") == "on")
 		for i := range data {
 			data[i] = 0
 		}
 		if err != nil {
-			return fail("Import failed", err)
+			return fail(i18n.T("internalpages_passwords.f_import", "Import failed"), err)
 		}
 		p.afVaultChanged()
 		d.ImportPath = ""
-		m := "Imported " + strconv.Itoa(res.Added) + " password(s)"
+		m := i18n.T("internalpages_passwords.imported", "Imported {n, plural, one {# password} other {# passwords}}", "n", res.Added)
 		if res.Updated > 0 {
-			m += ", replaced " + strconv.Itoa(res.Updated)
+			m += i18n.T("internalpages_passwords.imported_replaced", ", replaced {n}", "n", res.Updated)
 		}
 		if res.Unchanged > 0 {
-			m += ", " + strconv.Itoa(res.Unchanged) + " already saved"
+			m += i18n.T("internalpages_passwords.imported_unchanged", ", {n} already saved", "n", res.Unchanged)
 		}
 		if res.Conflicts > 0 {
-			m += ", kept " + strconv.Itoa(res.Conflicts) + " saved password(s) that differ (tick \"Replace\" to overwrite)"
+			m += i18n.T("internalpages_passwords.imported_conflicts", ", kept {n, plural, one {# saved password} other {# saved passwords}} that differ (tick \"Replace\" to overwrite)", "n", res.Conflicts)
 		}
 		m += "."
 		e := ""
 		if res.Skipped > 0 {
-			e = strconv.Itoa(res.Skipped) + " row(s) skipped"
+			e = i18n.T("internalpages_passwords.rows_skipped", "{n, plural, one {# row skipped} other {# rows skipped}}", "n", res.Skipped)
 			for i, re := range res.Errors {
 				if i >= 5 {
 					e += ", …"
 					break
 				}
-				e += "; line " + strconv.Itoa(re.Row) + ": " + re.Reason
+				e += i18n.T("internalpages_passwords.row_error", "; line {line}: {reason}", "line", i18n.Raw(strconv.Itoa(re.Row)), "reason", re.Reason)
 			}
 			e += "."
 		}
 		return m, e
 	case "export":
 		if f.Get("confirm") != "on" {
-			return "", "Tick the confirmation to export."
+			return "", i18n.T("internalpages_passwords.tick_export", "Tick the confirmation to export.")
 		}
 		if err := v.CheckPrimaryPassword(f.Get("pp")); err != nil {
-			return fail("Not exported", err)
+			return fail(i18n.T("internalpages_passwords.f_not_exported", "Not exported"), err)
 		}
 		n, err := writeExportFile(f.Get("path"), v)
 		if err != nil {
-			return fail("Export failed", err)
+			return fail(i18n.T("internalpages_passwords.f_export", "Export failed"), err)
 		}
-		return "Exported " + strconv.Itoa(n) + " password(s) to " + expandHome(f.Get("path")) + " at " + time.Now().Format("15:04") + ". Delete the file when you no longer need it.", ""
+		return i18n.T("internalpages_passwords.exported", "Exported {n, plural, one {# password} other {# passwords}} to {path} at {time}. Delete the file when you no longer need it.", "n", n, "path", expandHome(f.Get("path")), "time", i18n.Time(time.Now())), ""
 	case "reset":
 		if err := v.Reset(); err != nil {
-			return fail("Reset failed", err)
+			return fail(i18n.T("internalpages_passwords.f_reset", "Reset failed"), err)
 		}
 		p.afVaultChanged()
-		return "Saved passwords were reset.", ""
+		return i18n.T("internalpages_passwords.reset_done", "Saved passwords were reset."), ""
 	}
 	return "", ""
 }
@@ -633,7 +646,7 @@ func (p *Page) afVaultChanged() {
 }
 
 func (p *Page) addressesPage(q, form url.Values, tokenOK func(url.Values) bool) string {
-	d := pwData{Title: "Addresses"}
+	d := pwData{Title: i18n.T("internalpages_passwords.addr_title", "Addresses")}
 	v := p.cfg.Vault
 	if v == nil {
 		d.NoVault = true
@@ -645,7 +658,7 @@ func (p *Page) addressesPage(q, form url.Values, tokenOK func(url.Values) bool) 
 		d.NoVault, d.Private = true, true
 		return renderPW("addresses", d)
 	}
-	expired := "This form has expired; please try again."
+	expired := i18n.T("internalpages_passwords.expired", "This form has expired; please try again.")
 	switch form.Get("do") {
 	case "save":
 		if !tokenOK(form) {
@@ -658,9 +671,9 @@ func (p *Page) addressesPage(q, form url.Values, tokenOK func(url.Values) bool) 
 			a.Set(fd.Key, strings.ReplaceAll(form.Get(fd.Key), "\r\n", "\n"))
 		}
 		if _, err := v.SaveAddress(a); err != nil {
-			d.Err = "Not saved: " + err.Error()
+			d.Err = i18n.T("internalpages_passwords.addr_not_saved", "Not saved: {err}", "err", err.Error())
 		} else {
-			d.Msg = "Address saved."
+			d.Msg = i18n.T("internalpages_passwords.addr_saved", "Address saved.")
 		}
 	}
 	switch {
@@ -668,7 +681,7 @@ func (p *Page) addressesPage(q, form url.Values, tokenOK func(url.Values) bool) 
 		if !tokenOK(q) {
 			d.Err = expired
 		} else if err := v.DeleteAddress(q.Get("delete")); err == nil {
-			d.Msg = "Address deleted."
+			d.Msg = i18n.T("internalpages_passwords.addr_deleted", "Address deleted.")
 		}
 	case q.Get("edit") != "":
 		if a, ok := v.Address(q.Get("edit")); ok {
@@ -682,7 +695,7 @@ func (p *Page) addressesPage(q, form url.Values, tokenOK func(url.Values) bool) 
 	d.Token = newActionToken()
 	if d.EditAddr != nil {
 		for _, fd := range vault.AddressFields {
-			d.AddrFields = append(d.AddrFields, addrField{Key: fd.Key, Label: fd.Label, Value: d.EditAddr.Get(fd.Key)})
+			d.AddrFields = append(d.AddrFields, addrField{Key: fd.Key, Label: addrFieldLabel(fd.Key, fd.Label), Value: d.EditAddr.Get(fd.Key)})
 		}
 		return renderPW("addresses", d)
 	}
@@ -696,16 +709,46 @@ func (p *Page) addressesPage(q, form url.Values, tokenOK func(url.Values) bool) 
 	return renderPW("addresses", d)
 }
 
+// addrFieldLabel is the label of address field key in the UI language
+// (label: the vault's English label).
+func addrFieldLabel(key, label string) string {
+	switch key {
+	case "given-name":
+		return i18n.T("internalpages_passwords.f_given_name", "First name")
+	case "additional-name":
+		return i18n.T("internalpages_passwords.f_middle_name", "Middle name")
+	case "family-name":
+		return i18n.T("internalpages_passwords.f_family_name", "Last name")
+	case "organization":
+		return i18n.T("internalpages_passwords.f_organization", "Organization")
+	case "street-address":
+		return i18n.T("internalpages_passwords.f_street", "Street address")
+	case "address-level2":
+		return i18n.T("internalpages_passwords.f_city", "City")
+	case "address-level1":
+		return i18n.T("internalpages_passwords.f_region", "State / province / region")
+	case "postal-code":
+		return i18n.T("internalpages_passwords.f_postal", "Postal code")
+	case "country":
+		return i18n.T("internalpages_passwords.f_country", "Country")
+	case "email":
+		return i18n.T("internalpages_passwords.col_email", "Email")
+	case "tel":
+		return i18n.T("internalpages_passwords.col_phone", "Phone")
+	}
+	return label
+}
+
 // --- about:settings section -------------------------------------------------
 
-var autofillSettingsTemplate = htmltemplate.Must(htmltemplate.New("s-autofill").Parse(`<form action="about:settings" method="get">{{.C.Hidden}}
-<div class="opt"><span class="lab">Offer to save passwords<div class="desc">Ask to save passwords you type into sign-in forms. Saved passwords are suggested when you click a sign-in field.</div></span><input type="checkbox" name="save"{{if .Save}} checked{{end}}></div>
-<div class="opt"><span class="lab">Save and fill addresses<div class="desc">Suggest saved names, emails, phone numbers and addresses in forms.</div></span><input type="checkbox" name="addr"{{if .Addr}} checked{{end}}></div>
-<div class="btns"><input type="submit" value="Save"></div></form>
-<p class="note"><a href="about:passwords">Manage passwords</a> · <a href="about:addresses">Manage addresses</a></p>`))
+var autofillSettingsTemplate = htmltemplate.Must(htmltemplate.New("s-autofill").Funcs(i18n.Funcs()).Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
+<div class="opt"><span class="lab">{{T "internalpages_passwords.set_offer" "Offer to save passwords"}}<div class="desc">{{T "internalpages_passwords.set_offer_desc" "Ask to save passwords you type into sign-in forms. Saved passwords are suggested when you click a sign-in field."}}</div></span><input type="checkbox" name="save"{{if .Save}} checked{{end}}></div>
+<div class="opt"><span class="lab">{{T "internalpages_passwords.set_addr" "Save and fill addresses"}}<div class="desc">{{T "internalpages_passwords.set_addr_desc" "Suggest saved names, emails, phone numbers and addresses in forms."}}</div></span><input type="checkbox" name="addr"{{if .Addr}} checked{{end}}></div>
+</form>
+<p class="note"><a href="about:passwords">{{T "internalpages_passwords.manage_pw" "Manage passwords"}}</a> · <a href="about:passkeys">{{T "internalpages_passwords.manage_pk" "Manage passkeys"}}</a> · <a href="about:addresses">{{T "internalpages_passwords.manage_addr" "Manage addresses"}}</a></p>`))
 
 func autofillSettingsSection() SettingsSection {
-	return SettingsSection{ID: "autofill", Title: "Autofill and passwords", Order: 280,
+	return SettingsSection{ID: "autofill", Title: "Autofill and passwords", TitleMsg: i18n.M("internalpages_passwords.section_title", "Autofill and passwords"), Order: 280,
 		Render: func(c *SettingsContext) htmltemplate.HTML {
 			pr := c.Prefs.Get()
 			var buf bytes.Buffer
@@ -720,9 +763,9 @@ func autofillSettingsSection() SettingsSection {
 				p.AutofillAddresses = f.Get("addr") == "on"
 			})
 			if err != nil {
-				return "Could not save the settings: " + err.Error()
+				return i18n.T("internalpages_passwords.set_save_failed", "Could not save the settings: {err}", "err", err.Error())
 			}
-			return "Saved."
+			return i18n.T("common.saved", "Saved.")
 		}}
 }
 

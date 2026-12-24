@@ -1,0 +1,14 @@
+{
+  "title": "Cache API: put/match/delete rules (fragments, ignoreSearch, ignoreMethod, Vary, ignoreVary), put errors, consumed bodies, add/addAll",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.put"},
+    {"js": "R.match"},
+    {"js": "R.resp"},
+    {"js": "R.vary"},
+    {"js": "[R.order,R.del,R.orderAfterDelete]"},
+    {"js": "R.add"},
+    {"js": "R.err||null"}
+  ]
+}

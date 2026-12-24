@@ -1,0 +1,27 @@
+{
+  "title": "A click inside a label reaches the click listener of its readonly text input, which opens a search sheet whose input gets the typed text",
+  "source": "booking.com mobile destination field reduction",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#sp"
+    },
+    {
+      "do": "until",
+      "cond": "document.activeElement && document.activeElement.id == 'q'"
+    },
+    {
+      "do": "insert",
+      "text": "Lyon"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "[document.activeElement.id, q.value, ro.value]"
+    }
+  ]
+}

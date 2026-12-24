@@ -2,13 +2,20 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"browser/agent"
 	"browser/assistant"
+	"browser/internal/i18n"
 )
 
 // A run of the assistant's agent loop for one user message: on its own
@@ -23,8 +30,42 @@ func assistPageAllowed(u string) bool {
 	return err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != ""
 }
 
+// assistReqKind is what a message sends besides the user's text.
+type assistReqKind int
+
+const (
+	reqPlain     assistReqKind = iota
+	reqPage                    // the current tab's text (Summarize page / Ask about page)
+	reqTranslate               // the current tab's text, to translate
+	reqSelection               // the text selected on the page
+	reqResume                  // Retry: ask again for the answer to the last message
+)
+
+// assistReq is one message to send.
+type assistReq struct {
+	kind      assistReqKind
+	q         string // the user's text (may be empty for page actions)
+	shown     string // the chat row
+	selection string // reqSelection
+	origin    string // reqSelection: the page's origin
+	lang      string // reqTranslate: language name
+}
+
 // assistSubmit sends the input (page: with the current tab's content).
 func (b *Browser) assistSubmit(page bool) {
+	q := strings.TrimSpace(b.as.field.text())
+	if q == "" && !page {
+		return
+	}
+	req := assistReq{kind: reqPlain, q: q, shown: q}
+	if page {
+		req.kind = reqPage
+	}
+	b.assistSend(req)
+}
+
+// assistSend starts a message (UI goroutine).
+func (b *Browser) assistSend(req assistReq) {
 	if ok, _ := b.assistEnabled(); !ok {
 		return
 	}
@@ -32,10 +73,6 @@ func (b *Browser) assistSubmit(page bool) {
 	running := b.as.running
 	b.as.mu.Unlock()
 	if running {
-		return
-	}
-	q := strings.TrimSpace(b.as.field.text())
-	if q == "" && !page {
 		return
 	}
 	c, have := b.currentChoice()
@@ -48,26 +85,58 @@ func (b *Browser) assistSubmit(page bool) {
 	if !ok {
 		return
 	}
-	shown := q
-	if page {
+	if req.kind == reqPage || req.kind == reqTranslate || req.kind == reqSelection {
 		t := b.cur()
 		if t == nil || !assistPageAllowed(t.url) {
-			b.as.addItem(&chatItem{kind: chatError, text: "This page can't be shared with the assistant: only web pages can (never browser pages, local files or passwords)."})
+			b.as.addItem(&chatItem{kind: chatError, text: i18n.T("assistant_run.page_not_shareable", "This page can't be shared with the assistant: only web pages can (never browser pages, local files or passwords).")})
 			b.as.dirty = true
 			return
-		}
-		if shown == "" {
-			shown = "Summarize this page."
 		}
 		title := t.title
 		if title == "" {
 			title = displayURL(t.url)
 		}
-		shown = "About “" + cleanAgentText(title, 80) + "”: " + shown
+		title = cleanAgentText(title, 80)
+		switch req.kind {
+		case reqPage:
+			if req.shown == "" {
+				req.shown = i18n.T("assistant_run.summarize", "Summarize this page.")
+			}
+			req.shown = i18n.T("assistant_run.about_page", "About “{title}”: {text}", "title", title, "text", req.shown)
+		case reqTranslate:
+			req.shown = i18n.T("assistant_run.about_page", "About “{title}”: {text}", "title", title,
+				"text", i18n.T("assistant_run.translate_into", "Translate this page into {lang}.", "lang", langNameOfEnglish(req.lang)))
+		case reqSelection:
+			sel := strings.Join(strings.Fields(req.selection), " ")
+			q := req.q
+			if q == "" {
+				q = i18n.T("assistant_run.explain", "Explain this.")
+			}
+			req.shown = i18n.T("assistant_run.about_selection", "About the selection “{sel}”: {text}", "sel", cleanAgentText(sel, 120), "text", q)
+		}
 	}
-	b.as.field.clear()
+	b.as.history = false
+	if req.kind != reqResume {
+		b.as.field.clear()
+	}
 	b.as.stick = true
-	b.startAssistRun(x, s, pc, c.model, q, shown, page)
+	b.startAssistRun(x, s, pc, c, req)
+}
+
+// assistRetry retries the last message after an error.
+func (b *Browser) assistRetry() {
+	b.as.mu.Lock()
+	can := false
+	if n := len(b.as.chat); n > 0 && b.as.chat[n-1].kind == chatError && b.as.chat[n-1].retry && !b.as.running {
+		b.as.chat[n-1].retry = false
+		b.as.ver++
+		b.as.chat[n-1].ver = b.as.ver
+		can = true
+	}
+	b.as.mu.Unlock()
+	if can {
+		b.assistSend(assistReq{kind: reqResume})
+	}
 }
 
 // assistStop cancels the running message.
@@ -77,6 +146,7 @@ func (b *Browser) assistStop() {
 	b.as.mu.Unlock()
 	if cancel != nil {
 		cancel()
+		b.assistStopLoads() // assistant_mode.go: the pages it was opening
 	}
 	if c := b.as.confirm; c != nil {
 		b.answerConfirmNow(false)
@@ -86,7 +156,8 @@ func (b *Browser) assistStop() {
 // closeAssist stops the window's run (the window is closing).
 func (b *Browser) closeAssist() { b.assistStop() }
 
-func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistant.ProviderConfig, model, q, shown string, page bool) {
+func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistant.ProviderConfig, c modelChoice, req assistReq) {
+	model := c.model
 	ctx, cancel := context.WithCancel(context.Background())
 	as := &b.as
 	as.mu.Lock()
@@ -100,17 +171,41 @@ func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistan
 	if as.session == "" {
 		as.session = assistant.NewSessionID()
 	}
+	if as.created.IsZero() {
+		as.created = time.Now()
+	}
+	as.label = c.label
 	conv, session := as.conv, as.session
-	as.addLocked(&chatItem{kind: chatUser, text: shown})
+	if req.kind != reqResume {
+		// a message that failed is replaced, not repeated
+		if conv.DropUnanswered() > 0 {
+			for _, it := range as.chat {
+				if it.retry {
+					it.retry = false
+					as.ver++
+					it.ver = as.ver
+				}
+			}
+		}
+		as.addLocked(&chatItem{kind: chatUser, text: req.shown})
+	}
 	as.mu.Unlock()
+	b.syncAssistMode()
+	yolo := b.assistYolo()
+	ask := b.assistModeNow() == "ask"
+	b.as.md.navTabs = nil
 	as.dirty = true
 
 	host := newAssistHost(b)
 	aa := b.ag.aa
 	name := pc.DisplayName()
-	label := "AI assistant: " + name + " · " + model
+	label := i18n.T("assistant_run.session_label", "AI assistant: {name} · {model}", "name", name, "model", model)
+	if b.assistYolo() {
+		label = i18n.T("assistant_run.session_label_yolo", "AI assistant (YOLO): {name} · {model}", "name", name, "model", model)
+	}
+	save := b.assistSaveAllowed(s)
 	go func() {
-		err := b.assistRun(ctx, runParams{x: x, s: s, pc: pc, model: model, q: q, page: page, conv: conv, session: session, host: host, label: label, cancel: cancel, aa: aa})
+		err := b.assistRun(ctx, runParams{x: x, s: s, pc: pc, model: model, req: req, conv: conv, session: session, host: host, label: label, cancel: cancel, aa: aa, yolo: yolo, ask: ask})
 		as.mu.Lock()
 		if as.runID == runID {
 			as.running = false
@@ -118,7 +213,7 @@ func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistan
 		}
 		for i := len(as.chat) - 1; i >= 0; i-- {
 			if it := as.chat[i]; it.kind == chatTool && it.running {
-				it.running, it.isErr, it.summary = false, true, "stopped"
+				it.running, it.isErr, it.summary = false, true, i18n.T("assistant_run.tool_stopped", "stopped")
 				as.ver++
 				it.ver = as.ver
 			}
@@ -126,14 +221,23 @@ func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistan
 		switch {
 		case err == nil:
 		case errors.Is(err, context.Canceled):
-			as.addLocked(&chatItem{kind: chatNotice, text: "Stopped."})
+			as.addLocked(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.stopped", "Stopped.")})
+		case errors.Is(err, assistant.ErrMaxSteps):
+			// the loop's notice says it
 		case errors.Is(err, assistant.ErrMaxIterations):
-			as.addLocked(&chatItem{kind: chatNotice, text: "Stopped after the step limit for one message. Send a message to continue."})
+			as.addLocked(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.step_limit", "Stopped after the step limit for one message. Send a message to continue.")})
 		default:
-			as.addLocked(&chatItem{kind: chatError, text: assistErrText(err)})
+			// Retry asks again for the answer (the conversation ends
+			// with the message or tool results awaiting it)
+			n := len(conv.Messages)
+			canRetry := n > 0 && conv.Messages[n-1].Role == assistant.RoleUser && !errors.Is(err, assistant.ErrNoKey)
+			as.addLocked(&chatItem{kind: chatError, text: assistErrText(err, pc.DisplayName(), providerHost(s, pc.ID)), retry: canRetry})
 		}
 		as.mu.Unlock()
 		cancel()
+		if save {
+			b.assistSaveChat(x)
+		}
 		b.postUser(func() {
 			if c := b.as.confirm; c != nil {
 				b.answerConfirmNow(false)
@@ -148,20 +252,21 @@ type runParams struct {
 	s       assistant.Settings
 	pc      assistant.ProviderConfig
 	model   string
-	q       string
-	page    bool
+	req     assistReq
 	conv    *assistant.Conversation
 	session string
 	host    *assistHost
 	label   string
 	cancel  func()
 	aa      *agentApp
+	yolo    bool // YOLO when the message started (the step limit)
+	ask     bool // "ask before acting" when it started (the system prompt)
 }
 
 func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
 	as := &b.as
 	key := rp.x.key(rp.pc.ID)
-	prov, err := assistant.NewProviderSession(rp.pc, key, rp.model, rp.session)
+	prov, err := assistant.NewProviderSession(rp.x.withHeaders(rp.pc), key, rp.model, rp.session)
 	if err != nil {
 		return err
 	}
@@ -171,6 +276,7 @@ func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
 		opts := assistant.BrowserOptions{Host: rp.host, Scopes: rp.s.AgentScopes(), UploadDir: rp.s.UploadDir, Label: rp.label, Vision: !rp.pc.NoVision}
 		if rp.aa != nil {
 			opts.OnAudit = rp.aa.onAudit
+			opts.OnHelperAudit = rp.aa.onHelperAudit
 		}
 		br, err = assistant.OpenBrowser(opts)
 		if err != nil {
@@ -178,7 +284,7 @@ func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
 		}
 		defer br.Close()
 		if err := br.AddTools(ctx, ts); err != nil {
-			as.addItem(&chatItem{kind: chatNotice, text: "The browser tools are not available: " + oneLine(err.Error(), 200)})
+			as.addItem(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.tools_unavailable", "The browser tools are not available: {err}", "err", oneLine(err.Error(), 200))})
 		}
 		// Stop in the agent bar closes the session: end the run
 		go func() {
@@ -204,37 +310,73 @@ func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			as.addItem(&chatItem{kind: chatNotice, text: "MCP server " + cleanAgentText(srv.Name, 40) + " is not available: " + oneLine(err.Error(), 200)})
+			as.addItem(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.mcp_unavailable", "MCP server {name} is not available: {err}", "name", cleanAgentText(srv.Name, 40), "err", oneLine(err.Error(), 200))})
 			continue
 		}
 		defer conn.Close()
 		conn.AddTools(ts, tools)
 		servers = append(servers, srv.Name)
 	}
-	q := rp.q
-	msg := assistant.TextMessage(assistant.RoleUser, q)
-	if rp.page {
+	req := rp.req
+	msg := assistant.TextMessage(assistant.RoleUser, req.q)
+	sent := func(what string) {
+		host := providerHost(rp.s, rp.pc.ID)
+		as.addItem(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.sent_to", "{what} was sent to {name} ({host}).", "what", what, "name", rp.pc.DisplayName(), "host", host)})
+	}
+	switch req.kind {
+	case reqPage, reqTranslate:
 		if br == nil {
-			return errors.New("the page can't be read")
+			return errors.New(i18n.T("assistant_run.page_unreadable", "the page can't be read"))
 		}
 		text, err := br.PageContext(ctx, assistPageChars)
 		if err != nil {
-			return errors.New("the page can't be read: " + oneLine(err.Error(), 200))
+			return errors.New(i18n.T("assistant_run.page_unreadable_err", "the page can't be read: {err}", "err", oneLine(err.Error(), 200)))
 		}
-		msg = assistant.PageQuestion(text, q)
-		host := providerHost(rp.s, rp.pc.ID)
-		as.addItem(&chatItem{kind: chatNotice, text: "This page's content was sent to " + rp.pc.DisplayName() + " (" + host + ")."})
+		q := req.q
+		if req.kind == reqTranslate {
+			q = assistant.TranslateRequest(req.lang)
+		}
+		// the same page content is sent once per chat
+		sum := sha256.Sum256([]byte(stripUntrustedIDs(text)))
+		key := hex.EncodeToString(sum[:])
+		as.mu.Lock()
+		again := as.pageSent[key]
+		if !again {
+			if as.pageSent == nil {
+				as.pageSent = map[string]bool{}
+			}
+			if len(as.pageSent) < 256 {
+				as.pageSent[key] = true
+			}
+		}
+		as.mu.Unlock()
+		if again {
+			msg = assistant.TextMessage(assistant.RoleUser, "(The page content is unchanged since I sent it above.)\n\n"+q) // i18n:ignore (to the model)
+			as.addItem(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.page_unchanged", "The page has not changed: its content was not sent again.")})
+		} else {
+			msg = assistant.PageQuestion(text, q)
+			if utf8.RuneCountInString(text) >= assistPageChars {
+				sent(i18n.T("assistant_run.page_content_cut", "This page's content (only its first {n} characters: the page is longer)", "n", assistPageChars))
+			} else {
+				sent(i18n.T("assistant_run.page_content", "This page's content"))
+			}
+		}
+	case reqSelection:
+		msg = assistant.SelectionQuestion(req.origin, req.selection, req.q)
+		sent(i18n.T("assistant_run.selection", "The selected text"))
 	}
 	var acting bool
 	cfg := &assistant.Config{
 		Provider: prov,
 		Model:    rp.model,
 		System: assistant.SystemPrompt(assistant.SystemPromptOptions{
-			Now: time.Now(), BrowserTools: browserTools, AskBeforeActing: rp.s.AskBeforeActing(), MCPServers: servers,
+			Now: time.Now(), BrowserTools: browserTools, AskBeforeActing: rp.ask, MCPServers: servers,
 		}),
 		Tools:           ts,
 		MaxIterations:   rp.s.MaxSteps,
-		AskBeforeActing: rp.s.AskBeforeActing(),
+		AskBeforeActing: rp.ask,
+		Yolo:            rp.yolo,
+		Mode:            b.assistLiveMode, // assistant_mode.go
 		Confirm:         b.assistConfirm,
 		OnActing: func() {
 			if br != nil && rp.aa != nil && !acting {
@@ -243,6 +385,12 @@ func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
 			}
 		},
 		OnEvent: func(e assistant.LoopEvent) { b.assistEvent(rp.host, e) },
+	}
+	if rp.yolo {
+		cfg.MaxSteps = assistYoloSteps
+	}
+	if req.kind == reqResume {
+		return assistant.Resume(ctx, cfg, rp.conv)
 	}
 	return assistant.Run(ctx, cfg, rp.conv, msg)
 }
@@ -253,6 +401,7 @@ func (b *Browser) assistEvent(host *assistHost, e assistant.LoopEvent) {
 	var tabLabel string
 	if e.Kind == assistant.LoopToolRun && host != nil && strings.HasPrefix(e.Action.Tool, "browser_") {
 		tabLabel = host.tabLabel(e.Action.Detail)
+		b.assistNoteNav(host, e) // assistant_mode.go: Stop stops its loads
 	}
 	as.mu.Lock()
 	switch e.Kind {
@@ -266,7 +415,15 @@ func (b *Browser) assistEvent(host *assistHost, e assistant.LoopEvent) {
 			as.addLocked(last)
 		}
 		if len(last.text) < 1<<20 {
-			last.text += e.Text
+			// appended in a builder: re-concatenating the whole answer
+			// for every delta is quadratic
+			if as.streamItem != last {
+				as.streamItem = last
+				as.streamBuf = strings.Builder{}
+				as.streamBuf.WriteString(last.text)
+			}
+			as.streamBuf.WriteString(e.Text)
+			last.text = as.streamBuf.String()
 		}
 		as.ver++
 		last.ver = as.ver
@@ -275,11 +432,11 @@ func (b *Browser) assistEvent(host *assistHost, e assistant.LoopEvent) {
 			as.chat[n-1].done = true
 		}
 	case assistant.LoopToolRun:
-		detail := e.Action.Detail
+		detail := assistText(e.Action.DetailText, e.Action.Detail) // assistant_text.go
 		if tabLabel != "" {
-			detail = "on " + tabLabel
+			detail = i18n.T("assistant_run.on_tab", "on {tab}", "tab", tabLabel)
 		}
-		as.addLocked(&chatItem{kind: chatTool, title: cleanAgentText(e.Action.Title, 200), detail: cleanAgentText(detail, 120), callID: e.CallID, running: true})
+		as.addLocked(&chatItem{kind: chatTool, title: cleanAgentText(assistText(e.Action.TitleText, e.Action.Title), 200), detail: cleanAgentText(detail, 120), callID: e.CallID, running: true})
 	case assistant.LoopToolDone:
 		var it *chatItem
 		for i := len(as.chat) - 1; i >= 0 && i >= len(as.chat)-64; i-- {
@@ -289,16 +446,21 @@ func (b *Browser) assistEvent(host *assistHost, e assistant.LoopEvent) {
 			}
 		}
 		if it == nil {
-			it = &chatItem{kind: chatTool, title: cleanAgentText(e.Action.Title, 200), callID: e.CallID}
+			it = &chatItem{kind: chatTool, title: cleanAgentText(assistText(e.Action.TitleText, e.Action.Title), 200), callID: e.CallID}
 			as.addLocked(it)
 		}
 		it.running = false
 		it.isErr = e.IsError
-		it.summary = strings.TrimSuffix(cleanAgentText(e.Summary, 160), ":")
+		it.summary = strings.TrimSuffix(cleanAgentText(assistSummary(e.Summary), 160), ":")
 		as.ver++
 		it.ver = as.ver
 	case assistant.LoopRetry:
-		as.addLocked(&chatItem{kind: chatNotice, text: "The provider is busy; retrying in " + strconv.Itoa(int(e.Wait.Round(time.Second)/time.Second)) + " s."})
+		secs := strconv.Itoa(max(1, int(e.Wait.Round(time.Second)/time.Second)))
+		if e.Network {
+			as.addLocked(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.retry_network", "Can't reach the provider ({err}); retrying in {n} s.", "err", oneLine(strings.TrimPrefix(e.Text, "network error: "), 120), "n", secs)})
+		} else {
+			as.addLocked(&chatItem{kind: chatNotice, text: i18n.T("assistant_run.retry_busy", "The provider is busy; retrying in {n} s.", "n", secs)})
+		}
 	case assistant.LoopNotice:
 		as.addLocked(&chatItem{kind: chatNotice, text: cleanAgentText(e.Text, 300)})
 	case assistant.LoopUsage:
@@ -332,7 +494,18 @@ func (h *assistHost) tabLabel(detail string) string {
 // assistConfirm asks the user to allow an action (run goroutine; blocks
 // until answered or ctx ends).
 func (b *Browser) assistConfirm(ctx context.Context, a assistant.Action) bool {
+	assistTranslateAction(&a) // assistant_text.go: shown in the UI language
 	a.Title, a.Detail, a.Reason = cleanAgentText(a.Title, 300), cleanAgentText(a.Detail, 200), cleanAgentText(a.Reason, 40)
+	// page-influenced text (field names, link targets): no control or
+	// bidi characters; the address is kept whole (shown wrapped)
+	a.Lead, a.Warning = cleanAgentText(a.Lead, 300), cleanAgentText(a.Warning, 400)
+	a.URL = cleanURLText(a.URL)
+	if len(a.Lines) > 60 {
+		a.Lines = a.Lines[:60]
+	}
+	for i, l := range a.Lines {
+		a.Lines[i] = cleanAgentText(l, 400)
+	}
 	c := &assistConfirm{act: a, ch: make(chan bool, 1)}
 	b.postUser(func() {
 		if old := b.as.confirm; old != nil {
@@ -342,6 +515,14 @@ func (b *Browser) assistConfirm(ctx context.Context, a assistant.Action) bool {
 		b.as.confirm = c
 		if !b.as.open {
 			b.setAssistOpen(true)
+		}
+		// the keyboard goes to Deny (Tab reaches Allow; Enter on Allow
+		// within assistConfirmGuard is ignored like a click), unless the
+		// user is typing in the address bar
+		if !b.addrFocus {
+			b.acc.kfocus = ""
+			b.as.focus, b.as.kf, b.as.kfRing = true, "deny", true
+			b.as.picker = false
 		}
 		b.as.dirty = true
 	})
@@ -378,6 +559,9 @@ func (b *Browser) answerConfirmNow(allow bool) {
 		return
 	}
 	b.as.confirm = nil
+	if b.as.kf == "allow" || b.as.kf == "deny" {
+		b.as.kf, b.as.kfRing = "", false // back to the input
+	}
 	if !c.done {
 		c.done = true
 		select {
@@ -389,26 +573,75 @@ func (b *Browser) answerConfirmNow(allow bool) {
 }
 
 // assistErrText is the chat text of a failed message (keys never appear:
-// the adapters redact them).
-func assistErrText(err error) string {
+// the adapters redact them). name and host identify the provider.
+func assistErrText(err error, name, host string) string {
+	if assistant.IsNetworkError(err) {
+		where := name
+		if host != "" {
+			where += " (" + host + ")"
+		}
+		var ne *assistant.NetworkError
+		errors.As(err, &ne)
+		hint := i18n.T("assistant_run.hint_connection", "Check your connection")
+		if ne != nil && ne.NotFound {
+			hint = i18n.T("assistant_run.hint_not_found", "The server's name was not found: check the address in Settings")
+		} else if strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.") || strings.HasPrefix(host, "[::1]") {
+			hint = i18n.T("assistant_run.hint_local", "Check that the server is running on this computer")
+		}
+		return i18n.T("assistant_run.cant_reach", "Can't reach {where}: {err}. {hint}, then press Retry.", "where", where, "err", oneLine(strings.TrimPrefix(err.Error(), "network error: "), 160), "hint", hint)
+	}
 	var ae *assistant.APIError
 	if errors.As(err, &ae) {
 		switch ae.Status {
 		case 401, 403:
-			return "The provider refused the API key (HTTP " + strconv.Itoa(ae.Status) + "): check it in Settings, section AI assistant. " + oneLine(ae.Message, 200)
+			return i18n.T("assistant_run.key_refused", "The provider refused the API key (HTTP {status}): check it in Settings, section AI assistant.", "status", strconv.Itoa(ae.Status)) + " " + oneLine(ae.Message, 200)
 		case 404:
-			return "The provider does not know this model or address (HTTP 404). " + oneLine(ae.Message, 200)
+			return i18n.T("assistant_run.not_found", "The provider does not know this model or address (HTTP 404).") + " " + oneLine(ae.Message, 200)
 		case 429:
-			return "The provider's rate limit or quota is reached (HTTP 429). " + oneLine(ae.Message, 200)
+			return i18n.T("assistant_run.rate_limit", "The provider's rate limit or quota is reached (HTTP 429).") + " " + oneLine(ae.Message, 200)
 		}
 	}
 	if errors.Is(err, assistant.ErrNoKey) {
-		return "No API key is set for this provider: add one in Settings, section AI assistant."
+		return i18n.T("assistant_run.no_key", "No API key is set for this provider: add one in Settings, section AI assistant.")
 	}
-	return "Error: " + oneLine(err.Error(), 400)
+	return i18n.T("assistant_run.error", "Error: {err}", "err", oneLine(err.Error(), 400))
 }
 
 // oneLine flattens s to one line of at most n runes.
 func oneLine(s string, n int) string {
 	return cleanAgentText(strings.Join(strings.Fields(s), " "), n)
+}
+
+// onHelperAudit records an audit entry of the assistant's own helper
+// calls (naming a click target, reading the page) without counting it as
+// an action in the agent bar.
+func (aa *agentApp) onHelperAudit(e agent.AuditEntry) {
+	aa.mu.Lock()
+	if len(aa.audits) >= agentAuditKeep {
+		aa.audits = append(aa.audits[:0], aa.audits[len(aa.audits)-agentAuditKeep/2:]...)
+	}
+	aa.audits = append(aa.audits, e)
+	aa.mu.Unlock()
+}
+
+// stripUntrustedIDs removes the random block ids from page content (the
+// same page reads with new ids each time).
+func stripUntrustedIDs(s string) string {
+	return untrustedIDRe.ReplaceAllString(s, `id=""`)
+}
+
+var untrustedIDRe = regexp.MustCompile(`id="[0-9a-f]{1,32}"`)
+
+// cleanURLText drops control and bidi characters from an address shown
+// in a prompt, keeping its full length (the card says how much it cut).
+func cleanURLText(s string) string {
+	if len(s) > 64<<10 {
+		s = s[:64<<10]
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\u200e' || r == '\u200f' || r == '\u061c' || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
 }

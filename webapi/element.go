@@ -49,13 +49,16 @@ func (w *Window) installElement() {
 	})
 	e.Method("setAttribute", 2, func(c *Call) js.Value {
 		c.Need(2)
-		c.Check(el(c).SetAttributeChecked(c.Str(0), c.Str(1)))
+		n, name := el(c), c.Str(0)
+		c.Check(n.SetAttributeChecked(name, w.ttSetAttributeValue(c, n, name, c.Arg(1)))) // trustedtypes.go
 		return js.Undefined
 	})
 	e.Method("setAttributeNS", 3, func(c *Call) js.Value {
 		c.Need(3)
 		ns, _ := c.NullableStr(0)
-		c.Check(el(c).SetAttributeNS(ns, c.Str(1), c.Str(2)))
+		qn := c.Str(1)
+		local := qn[strings.IndexByte(qn, ':')+1:]
+		c.Check(el(c).SetAttributeNS(ns, qn, w.ttAttrValue(c, el(c), local, ns, c.Arg(2), ttExecErr("Element", "setAttributeNS")))) // trustedtypes.go
 		return js.Undefined
 	})
 	e.Method("removeAttribute", 1, func(c *Call) js.Value { c.Need(1); el(c).RemoveAttribute(c.Str(0)); return js.Undefined })
@@ -153,14 +156,12 @@ func (w *Window) installElement() {
 	})
 	e.Method("insertAdjacentHTML", 2, func(c *Call) js.Value {
 		c.Need(2)
-		c.Check(html.InsertAdjacentHTML(el(c), c.Str(0), c.Str(1)))
+		pos := c.Str(0)
+		c.Check(html.InsertAdjacentHTML(el(c), pos, w.ttValue(c, c.Arg(1), ttHTML, false, "Element insertAdjacentHTML", ttExecErr("Element", "insertAdjacentHTML"))))
 		return js.Undefined
 	})
 	e.Prop("innerHTML", func(c *Call) js.Value { return Str(w.serializeChildren(el(c))) }, func(c *Call, v js.Value) {
-		s := ""
-		if !v.IsNull() {
-			s = w.toStr(v)
-		}
+		s := w.ttValue(c, v, ttHTML, true, "Element innerHTML", ttSetErr("Element", "innerHTML")) // trustedtypes.go
 		n := el(c)
 		if n.OwnerDocument != nil && !n.OwnerDocument.IsHTML {
 			c.Check(w.setInnerXML(n, s))
@@ -169,10 +170,7 @@ func (w *Window) installElement() {
 		c.Check(html.SetInnerHTML(n, s))
 	})
 	e.Prop("outerHTML", func(c *Call) js.Value { return Str(w.serializeNode(el(c))) }, func(c *Call, v js.Value) {
-		s := ""
-		if !v.IsNull() {
-			s = w.toStr(v)
-		}
+		s := w.ttValue(c, v, ttHTML, true, "Element outerHTML", ttSetErr("Element", "outerHTML")) // trustedtypes.go
 		c.Check(html.SetOuterHTML(el(c), s))
 	})
 	e.Method("getClientRects", 0, func(c *Call) js.Value {
@@ -421,7 +419,9 @@ func (w *Window) installHTMLElement() {
 	he.Getter("isContentEditable", func(c *Call) js.Value { return Bool(el(c).IsContentEditable()) })
 	he.Prop("innerText", func(c *Call) js.Value { return Str(w.innerText(el(c))) }, func(c *Call, v js.Value) {
 		s := ""
-		if !v.IsNull() {
+		if isHTMLScript(el(c)) {
+			s = w.ttScriptTextSetter(c, el(c), v, "innerText", true) // trustedtypes.go
+		} else if !v.IsNull() {
 			s = w.toStr(v)
 		}
 		w.setInnerText(el(c), s)
@@ -517,11 +517,12 @@ func (w *Window) installSVGElement() {
 	sg.Method("getCTM", 0, func(c *Call) js.Value { return matrix(svg.CTM(c.Node(), w.host.Resolver())) })
 	sg.Method("getScreenCTM", 0, func(c *Call) js.Value {
 		n := c.Node()
-		vp := geom.Rect{}
 		if root := outerSVG(n); root != nil {
-			vp, _ = w.clientRect(root)
+			if vp, m, ok := w.svgViewport(root); ok {
+				return matrix(m.Mul(svg.ScreenCTM(n, w.host.Resolver(), vp)))
+			}
 		}
-		return matrix(svg.ScreenCTM(n, w.host.Resolver(), vp))
+		return matrix(svg.ScreenCTM(n, w.host.Resolver(), geom.Rect{}))
 	})
 	w.installSVGTransform() // svg_transform.go
 	sg.Getter("transform", func(c *Call) js.Value { return w.animatedTransformList(c.Node(), "transform") })
@@ -566,8 +567,7 @@ func (w *Window) installSVGElement() {
 			n := c.Node()
 			attr := "href"
 			if !n.HasAttribute("href") && n.HasAttributeNS(dom.NamespaceXLink, "href") {
-				v, _ := n.GetAttributeNS(dom.NamespaceXLink, "href")
-				return w.animatedValue(Str(v))
+				return w.newSVGAnimString(n, "href", dom.NamespaceXLink)
 			}
 			return w.animatedString(n, attr)
 		})
@@ -579,12 +579,16 @@ func (w *Window) installSVGElement() {
 		return Int(dom.UTF16Len(c.Node().TextContent()))
 	})
 	w.installSVGAnimation() // svg_anim.go
+	w.installSVGAnimatedString()
 }
 
+// outerSVG returns the outermost <svg> of n's SVG fragment: the search
+// stops at the first non-SVG or <foreignObject> ancestor, so an <svg>
+// inside foreignObject content is the root of its own fragment.
 func outerSVG(n *dom.Node) *dom.Node {
 	var root *dom.Node
-	for p := n; p != nil && p.Type == dom.ElementNode; p = p.ParentElement() {
-		if p.IsSVG() && p.LocalName == "svg" {
+	for p := n; p != nil && p.Type == dom.ElementNode && p.IsSVG() && (p == n || p.LocalName != "foreignObject"); p = p.ParentElement() {
+		if p.LocalName == "svg" {
 			root = p
 		}
 	}
@@ -593,13 +597,7 @@ func outerSVG(n *dom.Node) *dom.Node {
 
 // animatedString returns an SVGAnimatedString-like object for attr.
 func (w *Window) animatedString(n *dom.Node, attr string) js.Value {
-	o := w.rt.NewObject()
-	get := w.Func("get baseVal", 0, func(c *Call) js.Value { return Str(n.GetAttr(attr)) })
-	set := w.Func("set baseVal", 1, func(c *Call) js.Value { n.SetAttribute(attr, c.Str(0)); return js.Undefined })
-	anim := w.Func("get animVal", 0, func(c *Call) js.Value { return Str(w.smilAnimVal(n, attr, n.GetAttr(attr))) })
-	o.DefineAccessor("baseVal", get, set, true, true)
-	o.DefineAccessor("animVal", anim, nil, true, true)
-	return o.Value()
+	return w.newSVGAnimString(n, attr, "") // svg_animstring.go
 }
 
 func (w *Window) animatedValue(v js.Value) js.Value {
@@ -867,11 +865,9 @@ func (w *Window) clientRect(n *dom.Node) (geom.Rect, bool) {
 	if !ok {
 		if n.IsSVG() && n.LocalName != "svg" {
 			if root := outerSVG(n); root != nil {
-				if rr, ok := t.BorderBox(root); ok {
+				if vp, m, ok := w.svgViewport(root); ok {
 					bb := svg.BBox(n, w.host.Resolver())
-					m := svg.ScreenCTM(n, w.host.Resolver(), rr)
-					sx, sy := w.host.Scroll()
-					return m.TransformRect(bb).Translate(-sx, -sy), true
+					return m.Mul(svg.ScreenCTM(n, w.host.Resolver(), vp)).TransformRect(bb), true
 				}
 			}
 		}
@@ -879,6 +875,26 @@ func (w *Window) clientRect(n *dom.Node) (geom.Rect, bool) {
 	}
 	sx, sy := w.host.Scroll()
 	return r.Translate(-sx, -sy), true
+}
+
+// svgViewport returns the content box of the inline <svg> root in layout
+// coordinates (the viewport svg geometry functions take) and the matrix
+// from there to viewport coordinates (the <svg> box's transforms, scroll
+// offsets and enclosing foreignObjects applied).
+func (w *Window) svgViewport(root *dom.Node) (geom.Rect, geom.Matrix, bool) {
+	if o := w.docWindow(root); o != nil {
+		return o.svgViewport(root)
+	}
+	t := w.layoutTree()
+	if t == nil {
+		return geom.Rect{}, geom.Identity, false
+	}
+	vp, m, ok := t.SVGViewport(root)
+	if !ok {
+		return geom.Rect{}, geom.Identity, false
+	}
+	sx, sy := w.host.Scroll()
+	return vp, geom.Translate(-sx, -sy).Mul(m), true
 }
 
 func (w *Window) clientRects(n *dom.Node) []geom.Rect {

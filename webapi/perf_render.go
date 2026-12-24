@@ -368,8 +368,8 @@ func (w *Window) noteEntryEnd() {
 	if end.Sub(start) < longTaskThreshold || w.closed {
 		return
 	}
-	s := msSince(start, w.timeOrigin)
-	w.addRenderEntry(&perfEntry{name: "self", typ: "longtask", start: s, duration: math.Round(msSince(end, w.timeOrigin) - s),
+	s := w.clampMS(msSince(start, w.timeOrigin)) // timeclamp.go
+	w.addRenderEntry(&perfEntry{name: "self", typ: "longtask", start: s, duration: math.Round(w.clampMS(msSince(end, w.timeOrigin)) - s),
 		detail: js.Null, x: &longTaskInfo{}})
 }
 

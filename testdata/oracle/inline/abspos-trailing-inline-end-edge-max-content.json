@@ -1,0 +1,17 @@
+{
+  "title": "A trailing abspos child inside an inline box keeps the inline-end margin/padding in the max-content width",
+  "source": "dogfood reduction (faz.net top navigation wrapping)",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#li1"
+    },
+    {
+      "layout": "#li2"
+    },
+    {
+      "layout": "#a2"
+    }
+  ],
+  "allow_errors": true
+}

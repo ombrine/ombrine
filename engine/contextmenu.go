@@ -45,6 +45,10 @@ type ContextMenu struct {
 	CanUndo      bool // the field has edits to undo / redo
 	CanRedo      bool
 
+	// Media is the video or audio element under the pointer (nil if
+	// none; media_ui.go).
+	Media *MediaMenu
+
 	// Misspelled is the misspelled word clicked ("" if none), with up to
 	// five corrections, best first.
 	Misspelled  string
@@ -72,6 +76,8 @@ type ctxMenuState struct {
 	word   [2]int // misspelled word (byte range in text); word[1] == 0: none
 	segs   []spellSeg
 	img    *dom.Node // the <img> under the pointer (nil if none)
+	media  *dom.Node // the <video>/<audio> under the pointer (media_ui.go)
+	target *dom.Node // the node clicked ("Inspect", inspectpage.go)
 	opened time.Time
 }
 
@@ -97,7 +103,7 @@ func (ds *docState) openContextMenu(target *dom.Node) {
 		}
 		m.LinkText = clipText(strings.Join(strings.Fields(l.TextContent()), " "), 200)
 	}
-	ms := ctxMenuState{id: m.ID, opened: time.Now()}
+	ms := ctxMenuState{id: m.ID, opened: time.Now(), target: target}
 	if target.IsHTMLElement("img") {
 		m.ImageURL = target.ResolveURLAttr("src")
 		if u, ok := ds.imgCurrentURL(target); ok && u != "" {
@@ -106,6 +112,7 @@ func (ds *docState) openContextMenu(target *dom.Node) {
 		ms.img = target
 		m.ImageLoaded = ds.ctxImage(target) != nil
 	}
+	m.Media, ms.media = mediaMenuFor(target)
 	in := &ds.in
 	f := focusableAncestor(target)
 	host := editingHost(target)
@@ -347,6 +354,9 @@ func (p *Page) ContextCommand(id uint64, cmd, arg string) {
 
 func (ds *docState) contextCommand(cmd, arg string) {
 	ms := ds.ctxMenu
+	if ds.mediaMenuCommand(ms.media, cmd) { // media_ui.go
+		return
+	}
 	n := ms.node
 	accel := platform.ModCtrl
 	if ds.p.macKeys() {

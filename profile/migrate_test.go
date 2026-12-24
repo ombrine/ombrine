@@ -191,9 +191,9 @@ func TestMigrateCache(t *testing.T) {
 }
 
 // Open with the default directories: the profile and the disk cache go
-// to the OS's folders (internal/appdirs), a profile left in the old
-// location is migrated on macOS/Windows, and the cache moves out of the
-// profile.
+// to the OS's folders (internal/appdirs), a profile left in the oldest
+// location (~/.local/share/browser-go/profile) is migrated, and the cache
+// moves out of the profile.
 func TestOpenDefaultDirs(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

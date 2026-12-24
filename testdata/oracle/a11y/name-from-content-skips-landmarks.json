@@ -1,0 +1,9 @@
+{
+  "title": "name from content skips landmark and container descendants (header, nav, article, table...) except their author name or native label (checked by -a11y)",
+  "source": "top-site pattern reduction (accessibility site teaser cards: link wrapping header + heading + paragraph), rewritten as original markup",
+  "probes": [
+    {
+      "js": "document.querySelectorAll('a, button, [role=link]').length"
+    }
+  ]
+}

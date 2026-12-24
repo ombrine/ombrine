@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- App bundle template for the macOS build (Go text/template): cmd/mkapp
+     fills in the fields; the product name, bundle id and executable name
+     come from internal/product. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>{{.Name}}</string>
+	<key>CFBundleName</key>
+	<string>{{.Name}}</string>
+	<key>CFBundleExecutable</key>
+	<string>{{.Executable}}</string>
+	<key>CFBundleIdentifier</key>
+	<string>{{.BundleID}}</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>{{.Version}}</string>
+	<key>CFBundleVersion</key>
+	<string>{{.Build}}</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Web pages you allow can use your camera.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Web pages you allow can use your microphone.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Web pages you allow can see the screen or window you choose to share.</string>
+</dict>
+</plist>

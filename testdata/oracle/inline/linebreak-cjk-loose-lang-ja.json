@@ -26,6 +26,5 @@
     {
       "layout": "#l4"
     }
-  ],
-  "known_failure": "text: line-break: loose (lang=ja) does not allow breaks before small kana / iteration marks"
+  ]
 }

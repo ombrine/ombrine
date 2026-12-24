@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"mime"
 	"os"
@@ -28,7 +30,7 @@ const snapProp = `"snapshot": {"type": "boolean", "description": "Also return a 
 func (c *Controller) registerInputTools() {
 	c.add(&toolDef{
 		name: "browser_click", title: "Click an element", scope: ScopeInteract, page: true,
-		desc:    "Click element `ref` like a user: it is scrolled into view, checked to be visible, enabled and not covered, then receives trusted mouse events at its center. `double` double-clicks, `button` left/right/middle, `modifiers` e.g. [\"Control\"]. Waits briefly for resulting navigation or loading.",
+		desc:    "Click element `ref` like a user: it is scrolled into view, checked to be visible, enabled and not covered, then receives trusted mouse events at its center. `double` double-clicks, `button` left/right/middle, `modifiers` e.g. [\"Control\"]. Waits briefly for resulting navigation or loading, and reports navigations, new tabs and downloads it caused.",
 		schema:  schema(refProp+`, "button": {"type": "string", "enum": ["left", "right", "middle"]}, "double": {"type": "boolean"}, "modifiers": {"type": "array", "items": {"type": "string", "enum": ["Alt", "Control", "Meta", "Shift"]}}, `+snapProp, "ref"),
 		handler: c.clickTool,
 	})
@@ -46,7 +48,7 @@ func (c *Controller) registerInputTools() {
 	})
 	c.add(&toolDef{
 		name: "browser_fill_form", title: "Fill form fields", scope: ScopeInteract, page: true,
-		desc:    "Set several form fields at once. Text inputs and textareas get the value (input and change events fire as if typed), checkboxes/radios take \"true\"/\"false\", selects take an option value or label.",
+		desc:    "Set several form fields at once. Text inputs and textareas get the value (input and change events fire as if typed), checkboxes/radios take \"true\"/\"false\", selects take an option value or label, contenteditable elements ([editable]) take plain text. Typed inputs use the HTML value formats: date YYYY-MM-DD, time HH:MM, datetime-local YYYY-MM-DDTHH:MM, month YYYY-MM, week YYYY-Www, color #rrggbb. File inputs ([type=file]) need browser_upload_file.",
 		schema:  schema(`"fields": {"type": "array", "maxItems": 100, "items": {"type": "object", "properties": {"ref": {"type": "string"}, "value": {"type": "string"}}, "required": ["ref", "value"]}}, `+snapProp, "fields"),
 		handler: c.fillTool,
 	})
@@ -76,7 +78,7 @@ func (c *Controller) registerInputTools() {
 	})
 	c.add(&toolDef{
 		name: "browser_upload_file", title: "Upload files", scope: ScopeUpload, page: true,
-		desc:    "Set the files of the <input type=file> element `ref`. `paths` are relative to the upload folder the user configured (nothing outside it can be read). Total size at most 50 MB.",
+		desc:    "Set the files of the <input type=file> element `ref`. `paths` are relative to the upload folder the user configured (nothing outside it can be read). Total size at most 50 MB. The files are submitted with the form (multipart/form-data) and visible to page script; the snapshot shows them as [files=...].",
 		schema:  schema(refProp+`, "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 20}`, "ref", "paths"),
 		handler: c.uploadTool,
 	})
@@ -114,11 +116,11 @@ func pointAt(ctx context.Context, tab Tab, ref string, needEnabled bool) (target
 			el := d.AgentScrollIntoView(n)
 			tg.el = el
 			if el.Rect.Empty() || !el.Visible {
-				perr = userErr("element %s (%s %q) is not visible", ref, el.Role, oneLine(el.Name, 60))
+				perr = userErr("element %s (%s) is not visible", ref, el.Role) // names are page text: not outside untrusted blocks
 				return
 			}
 			if needEnabled && !el.Enabled {
-				perr = userErr("element %s (%s %q) is disabled", ref, el.Role, oneLine(el.Name, 60))
+				perr = userErr("element %s (%s) is disabled", ref, el.Role)
 				return
 			}
 			vw, vh := tg.info.ViewW, tg.info.ViewH
@@ -229,7 +231,7 @@ func (c *Controller) clickTool(ctx context.Context, t *call) (string, []mcp.Cont
 		btn, mask = platform.ButtonMiddle, platform.ButtonsMiddle
 	}
 	m := mods(a.Modifiers)
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	x, y := int(math.Round(tg.x)), int(math.Round(tg.y))
 	p := t.tab.Page
 	p.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseMove, Mods: m})
@@ -245,7 +247,7 @@ func (c *Controller) clickTool(ctx context.Context, t *call) (string, []mcp.Cont
 	if a.Double {
 		verb = "Double-clicked"
 	}
-	return c.afterAction(ctx, t, before, fmt.Sprintf("%s %s (%s %q).", verb, a.Ref, tg.el.Role, oneLine(tg.el.Name, 80)), a.Snapshot)
+	return c.afterAction(ctx, t, before, fmt.Sprintf("%s %s (%s).", verb, a.Ref, tg.el.Role), a.Snapshot)
 }
 
 func (c *Controller) hoverTool(ctx context.Context, t *call) (string, []mcp.Content, error) {
@@ -260,9 +262,9 @@ func (c *Controller) hoverTool(ctx context.Context, t *call) (string, []mcp.Cont
 	if err != nil {
 		return "", nil, err
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	t.tab.Page.SendInput(platform.MouseEvent{X: int(math.Round(tg.x)), Y: int(math.Round(tg.y)), Kind: platform.MouseMove})
-	return c.afterAction(ctx, t, before, fmt.Sprintf("Hovering over %s (%s %q).", a.Ref, tg.el.Role, oneLine(tg.el.Name, 80)), a.Snapshot)
+	return c.afterAction(ctx, t, before, fmt.Sprintf("Hovering over %s (%s).", a.Ref, tg.el.Role), a.Snapshot)
 }
 
 // focusRef focuses ref (no pointer events). It reports the element.
@@ -318,13 +320,13 @@ func (c *Controller) typeTool(ctx context.Context, t *call) (string, []mcp.Conte
 		if err != nil {
 			return "", nil, err
 		}
-		where = fmt.Sprintf("%s (%s %q)", a.Ref, el.Role, oneLine(el.Name, 60))
+		where = fmt.Sprintf("%s (%s)", a.Ref, el.Role)
 		if !a.Clear && el.Editable {
 			// type after the existing text, not over a focus selection
-			pressCombo(t.tab.Page, keySpec{key: "End", code: "End", mods: platform.ModCtrl})
+			pressCombo(t.tab.Page, docEndKey())
 		}
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	typeText(t.tab.Page, a.Text)
 	if a.Submit {
 		pressCombo(t.tab.Page, keySpec{key: "Enter", code: "Enter", text: "\r"})
@@ -350,7 +352,7 @@ func (c *Controller) fillTool(ctx context.Context, t *call) (string, []mcp.Conte
 	if len(a.Fields) == 0 || len(a.Fields) > 100 {
 		return "", nil, userErr("fields must have 1 to 100 entries")
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	var results []string
 	var ferr error
 	err := do(ctx, t.tab.Page, func(d *engine.Doc) {
@@ -368,7 +370,7 @@ func (c *Controller) fillTool(ctx context.Context, t *call) (string, []mcp.Conte
 					ferr = userErr("%s: %v", f.Ref, err)
 					return
 				}
-				results = append(results, fmt.Sprintf("%s selected %q", f.Ref, strings.Join(sel, ", ")))
+				results = append(results, f.Ref+" selected "+wrapUntrusted("", oneLine(strings.Join(sel, ", "), 300)))
 			case el.InputType == "checkbox" || el.InputType == "radio" || el.Role == "checkbox" || el.Role == "radio" || el.Role == "switch":
 				on := truthy(f.Value)
 				if err := d.AgentSetChecked(n, on); err != nil {
@@ -414,7 +416,7 @@ func (c *Controller) selectTool(ctx context.Context, t *call) (string, []mcp.Con
 	if err := t.parse(&a); err != nil {
 		return "", nil, err
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	var sel []string
 	var serr error
 	err := do(ctx, t.tab.Page, func(d *engine.Doc) {
@@ -453,7 +455,7 @@ func (c *Controller) pressTool(ctx context.Context, t *call) (string, []mcp.Cont
 			return "", nil, err
 		}
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	pressCombo(t.tab.Page, ks)
 	return c.afterAction(ctx, t, before, fmt.Sprintf("Pressed %s.", oneLine(a.Key, 40)), a.Snapshot)
 }
@@ -472,7 +474,7 @@ func (c *Controller) dragTool(ctx context.Context, t *call) (string, []mcp.Conte
 		return "", nil, err
 	}
 	p := t.tab.Page
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	fx, fy := int(math.Round(from.x)), int(math.Round(from.y))
 	p.SendInput(platform.MouseEvent{X: fx, Y: fy, Kind: platform.MouseMove})
 	p.SendInput(platform.MouseEvent{X: fx, Y: fy, Kind: platform.MouseDown, Button: platform.ButtonLeft, Buttons: platform.ButtonsLeft})
@@ -506,7 +508,7 @@ func (c *Controller) scrollTool(ctx context.Context, t *call) (string, []mcp.Con
 	if err := t.parse(&a); err != nil {
 		return "", nil, err
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	var info engine.AgentInfo
 	x, y := -1.0, -1.0
 	var serr error
@@ -580,7 +582,7 @@ func (c *Controller) uploadTool(ctx context.Context, t *call) (string, []mcp.Con
 	if err != nil {
 		return "", nil, err
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	var uerr error
 	err = do(ctx, t.tab.Page, func(d *engine.Doc) {
 		n, err := d.AgentResolve(a.Ref)
@@ -610,58 +612,62 @@ func (c *Controller) uploadTool(ctx context.Context, t *call) (string, []mcp.Con
 // readUploads reads files confined to the upload directory: relative
 // paths only, resolved with symlinks, regular files, bounded size.
 func (c *Controller) readUploads(paths []string) ([]engine.AgentFile, error) {
-	root, err := filepath.EvalSymlinks(c.cfg.UploadDir)
+	// os.Root: every open resolves inside the folder (".." and symbolic
+	// links leaving it fail), with no check-then-open window
+	root, err := os.OpenRoot(c.cfg.UploadDir)
 	if err != nil {
 		return nil, userErr("the upload folder is not accessible")
 	}
-	root, _ = filepath.Abs(root)
+	defer root.Close()
 	var out []engine.AgentFile
-	total := int64(0)
+	left := int64(maxUploadBytes)
 	for _, rel := range paths {
 		if rel == "" || filepath.IsAbs(rel) || strings.ContainsRune(rel, 0) || filepath.VolumeName(rel) != "" {
 			return nil, userErr("%q: paths must be relative to the upload folder", oneLine(rel, 100))
 		}
-		p := filepath.Join(root, filepath.Clean(string(filepath.Separator)+rel))
-		real, err := filepath.EvalSymlinks(p)
+		for _, part := range strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
+			if part == ".." {
+				return nil, userErr("%q is outside the upload folder (\"..\" is not allowed)", oneLine(rel, 100))
+			}
+		}
+		f, err := root.Open(filepath.Clean(rel))
 		if err != nil {
-			return nil, userErr("%q: no such file in the upload folder", oneLine(rel, 100))
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, userErr("%q: no such file in the upload folder", oneLine(rel, 100))
+			}
+			return nil, userErr("%q is outside the upload folder or not readable", oneLine(rel, 100))
 		}
-		if r, err := filepath.Rel(root, real); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-			return nil, userErr("%q is outside the upload folder", oneLine(rel, 100))
+		data, rerr := readUpload(f, left)
+		f.Close()
+		if rerr != nil {
+			return nil, userErr("%q: %v", oneLine(rel, 100), rerr)
 		}
-		st, err := os.Stat(real)
-		if err != nil || !st.Mode().IsRegular() {
-			return nil, userErr("%q is not a regular file", oneLine(rel, 100))
-		}
-		total += st.Size()
-		if total > maxUploadBytes {
-			return nil, userErr("files too large (max %d MB in total)", maxUploadBytes>>20)
-		}
-		data, err := readFileLimited(real, maxUploadBytes)
-		if err != nil {
-			return nil, userErr("%q: %v", oneLine(rel, 100), err)
-		}
-		typ := mime.TypeByExtension(filepath.Ext(real))
+		left -= int64(len(data))
+		typ := mime.TypeByExtension(filepath.Ext(rel))
 		if typ == "" {
 			typ = "application/octet-stream"
 		}
-		out = append(out, engine.AgentFile{Name: filepath.Base(real), Type: typ, Data: data})
+		out = append(out, engine.AgentFile{Name: filepath.Base(rel), Type: typ, Data: data})
 	}
 	return out, nil
 }
 
-func readFileLimited(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
+// readUpload reads regular file f, at most limit bytes (the budget left
+// of maxUploadBytes).
+func readUpload(f *os.File, limit int64) ([]byte, error) {
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
 	}
-	defer f.Close()
+	if st.Size() > limit {
+		return nil, fmt.Errorf("files too large (max %d MB in total)", maxUploadBytes>>20)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("file too large")
+		return nil, fmt.Errorf("files too large (max %d MB in total)", maxUploadBytes>>20)
 	}
 	return data, nil
 }
@@ -674,7 +680,7 @@ func (c *Controller) dialogTool(ctx context.Context, t *call) (string, []mcp.Con
 	if err := t.parse(&a); err != nil {
 		return "", nil, err
 	}
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	d, ok := t.tab.Rec.AnswerDialog(a.Accept, a.PromptText)
 	if !ok {
 		return "", nil, userErr("no dialog is open")
@@ -688,15 +694,69 @@ func (c *Controller) dialogTool(ctx context.Context, t *call) (string, []mcp.Con
 
 // before records the state an action starts from.
 type before struct {
-	url string
-	seq int64
+	url   string
+	seq   int64
+	start time.Time
+	tabs  map[string]bool // every tab of the host
 }
 
-func actionStart(tab Tab) before {
+func (t *call) actionStart() before {
+	tab := t.tab
 	tab.Rec.mu.Lock()
 	u := tab.Rec.lastURL
 	tab.Rec.mu.Unlock()
-	return before{url: u, seq: tab.Rec.LastSeq()}
+	b := before{url: u, seq: tab.Rec.LastSeq(), start: time.Now(), tabs: map[string]bool{}}
+	for _, x := range t.c.cfg.Host.Tabs() {
+		b.tabs[x.ID] = true
+	}
+	return b
+}
+
+// sideEffects reports what an action caused besides changing the page:
+// tabs it opened and downloads.
+func (c *Controller) sideEffects(t *call, b before) string {
+	var out []string
+	if b.tabs != nil {
+		visible := map[string]bool{}
+		for _, x := range c.visibleTabs(t) {
+			visible[x.ID] = true
+		}
+		for _, x := range c.cfg.Host.Tabs() {
+			if b.tabs[x.ID] {
+				continue
+			}
+			if visible[x.ID] {
+				out = append(out, "A new tab opened: "+x.ID+" "+wrapUntrusted(originOf(x.URL), oneLine(x.URL, 300))+
+					" (it is not the current tab: browser_tabs {\"action\":\"select\",\"id\":\""+x.ID+"\"} switches to it).")
+			} else {
+				out = append(out, "A new tab opened; this session cannot use it (it needs the all_tabs permission).")
+			}
+		}
+	}
+	for _, e := range t.tab.Rec.Console(b.seq, "error", 0) {
+		if strings.HasPrefix(e.Text, "Download") && strings.Contains(e.Text, "refused") {
+			why := "downloads are refused by this browser"
+			if strings.Contains(e.Text, "downloads are disabled") {
+				why = "downloads are disabled in this browser (the -mcp browser saves no files)"
+			}
+			out = append(out, "A download was refused: "+why+"; nothing was saved.")
+			break
+		}
+	}
+	if !b.start.IsZero() {
+		for _, e := range t.tab.Rec.Network() {
+			if e.Dest != "document" || e.Start.Before(b.start) || e.RespHeaders == nil {
+				continue
+			}
+			if cd := strings.ToLower(e.RespHeaders.Get("Content-Disposition")); strings.HasPrefix(strings.TrimSpace(cd), "attachment") && c.cfg.Host.Downloads() != nil {
+				out = append(out, "A download started: "+wrapUntrusted(originOf(e.URL), oneLine(e.URL, 300))+" (browser_downloads lists downloads).")
+			}
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return "\n" + strings.Join(out, "\n")
 }
 
 // afterAction waits for the page to settle and reports what changed:
@@ -713,14 +773,18 @@ func (c *Controller) afterAction(ctx context.Context, t *call, b before, msg str
 			out += " The tab navigated to a page agents cannot read."
 			return out, nil, nil
 		}
-		out += "\nThe page navigated:\n" + wrapUntrusted(originOf(info.URL), "URL: "+info.URL+"\nTitle: "+info.Title)
+		out += "\nThe page navigated:\n" + wrapUntrusted(originOf(info.URL), "URL: "+showURL(info.URL)+"\nTitle: "+showTitle(info.Title))
 	}
-	if err == nil && info.Loading {
+	if err == nil && info.PendingURL != "" {
+		out += "\nA navigation is in progress (loading: true) to:\n" + wrapUntrusted(originOf(info.PendingURL), "URL: "+showURL(info.PendingURL)) +
+			"\nbrowser_wait_for can wait for it."
+	} else if err == nil && info.Loading {
 		out += "\nThe page is still loading (browser_wait_for can wait)."
 	}
+	out += c.sideEffects(t, b)
 	out += consoleSummary(t.tab.Rec, b.seq)
 	if snap {
-		s, err := snapshotText(ctx, t.tab, "", true, 0, false)
+		s, err := snapshotText(ctx, t.tab, engine.AgentSnapshotOptions{ViewportOnly: true}, "")
 		if err == nil {
 			out += "\n" + s
 		}

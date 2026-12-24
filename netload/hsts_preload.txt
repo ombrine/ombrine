@@ -1,4 +1,4 @@
-# Built-in HSTS preload list for browser-go (curated; not the Chromium list).
+# Built-in HSTS preload list for Ombrine (curated; not the Chromium list).
 #
 # Format: one host per line, optionally followed by "include_subdomains".
 # An entry forces https for the exact host; with include_subdomains it

@@ -1,0 +1,14 @@
+{
+  "title": "Grid item with width: min-content and min-width: max-content keeps its max-content width",
+  "source": "dogfood reduction (otto.de OneTrust banner button one letter wide)",
+  "probes": [
+    {
+      "layout": "#pc-btn"
+    },
+    {
+      "css": "#grid",
+      "prop": "grid-template-columns"
+    }
+  ],
+  "allow_errors": true
+}

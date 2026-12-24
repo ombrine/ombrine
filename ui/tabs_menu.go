@@ -1,10 +1,10 @@
 package ui
 
 import (
-	"strconv"
 	"strings"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -33,61 +33,69 @@ func (b *Browser) tabMenuEntries(t *tab) []menuEntry {
 			others++
 		}
 	}
+	// the side tab list runs top to bottom: "below" instead of "to the right"
+	newRight, closeRight := i18n.T("tabs_menu.new_right", "New tab to the right"), i18n.T("tabs_menu.close_right", "Close tabs to the right")
+	if b.vtabsOn() {
+		newRight, closeRight = i18n.T("tabs_menu.new_below", "New tab below"), i18n.T("tabs_menu.close_below", "Close tabs below")
+	}
 	es := []menuEntry{
-		{label: "New tab to the right", disabled: n >= maxTabs, act: func() { b.newTabRightOf(t) }},
+		{label: newRight, disabled: n >= maxTabs, act: func() { b.newTabRightOf(t) }},
 	}
 	if gs := b.groups(); len(gs) > 0 && !(len(gs) == 1 && t.x.group == gs[0]) {
-		es = append(es, menuEntry{label: "Add tab to group", sub: func() []menuEntry { return b.groupSubmenu(t) }})
+		es = append(es, menuEntry{label: i18n.T("tabs_menu.add_to_group", "Add tab to group"), sub: func() []menuEntry { return b.groupSubmenu(t) }})
 	} else {
-		es = append(es, menuEntry{label: "Add tab to new group", act: func() {
+		es = append(es, menuEntry{label: i18n.T("tabs_menu.add_to_new_group", "Add tab to new group"), act: func() {
 			if g := b.addToNewGroup(t); g != nil {
 				b.openGroupEditor(g, -1)
 			}
 		}})
 	}
 	if t.x.group != nil {
-		es = append(es, menuEntry{label: "Remove from group", act: func() { b.removeFromGroup(t) }})
+		es = append(es, menuEntry{label: i18n.T("tabs_menu.remove_from_group", "Remove from group"), act: func() { b.removeFromGroup(t) }})
 	}
 	if b.canOpenWindows() {
-		es = append(es, menuEntry{label: "Move tab to new window", disabled: n < 2, act: func() { b.moveTabToNewWindow(t) }})
+		es = append(es, menuEntry{label: i18n.T("tabs_menu.move_to_window", "Move tab to new window"), disabled: n < 2, act: func() { b.moveTabToNewWindow(t) }})
 	}
+	es = append(es, b.containerTabMenuEntries(t)...) // containers.go
 	es = append(es,
 		menuEntry{sep: true},
-		menuEntry{label: "Reload", hint: accelLabel(false, "R"), act: func() { b.reloadTab(t) }},
-		menuEntry{label: "Duplicate", disabled: n >= maxTabs, act: func() { b.duplicateTab(t) }},
+		menuEntry{label: i18n.T("tabs_menu.reload", "Reload"), hint: accelLabel(false, "R"), act: func() { b.reloadTab(t) }},
+		menuEntry{label: i18n.T("tabs_menu.duplicate", "Duplicate"), disabled: n >= maxTabs, act: func() { b.duplicateTab(t) }},
 	)
 	if t.x.pinned {
-		es = append(es, menuEntry{label: "Unpin", act: func() { b.setPinned(t, false) }})
+		es = append(es, menuEntry{label: i18n.T("tabs_menu.unpin", "Unpin"), act: func() { b.setPinned(t, false) }})
 	} else {
-		es = append(es, menuEntry{label: "Pin", act: func() { b.setPinned(t, true) }})
+		es = append(es, menuEntry{label: i18n.T("tabs_menu.pin", "Pin"), act: func() { b.setPinned(t, true) }})
 	}
 	if site := t.siteKey(); site != "" {
 		if b.siteMuted(site) {
-			es = append(es, menuEntry{label: "Unmute site", act: func() { b.setSiteMuted(site, false) }})
+			es = append(es, menuEntry{label: i18n.T("tabs_menu.unmute_site", "Unmute site"), act: func() { b.setSiteMuted(site, false) }})
 		} else {
-			es = append(es, menuEntry{label: "Mute site", act: func() { b.setSiteMuted(site, true) }})
+			es = append(es, menuEntry{label: i18n.T("tabs_menu.mute_site", "Mute site"), act: func() { b.setSiteMuted(site, true) }})
 		}
 	}
 	es = append(es,
 		menuEntry{sep: true},
-		menuEntry{label: "Close", hint: accelLabel(false, "W"), act: func() {
+		menuEntry{label: i18n.T("common.close", "Close"), hint: accelLabel(false, "W"), act: func() {
 			if i := b.tabIndex(t); i >= 0 {
-				b.closeTab(i)
+				b.closeTabAsk(i)
 			}
 		}},
-		menuEntry{label: "Close other tabs", disabled: others == 0, act: func() {
+		menuEntry{label: i18n.T("tabs_menu.close_others", "Close other tabs"), disabled: others == 0, act: func() {
 			b.closeTabsWhere(func(u *tab) bool { return u != t && !u.x.pinned })
 		}},
-		menuEntry{label: "Close tabs to the right", disabled: right == 0, act: func() { b.closeTabsRightOf(t) }},
+		menuEntry{label: closeRight, disabled: right == 0, act: func() { b.closeTabsRightOf(t) }},
 		menuEntry{sep: true},
-		menuEntry{label: "Reopen closed tab", hint: accelLabel(true, "T"), disabled: len(b.fx.closed) == 0, act: b.reopenClosedTab}, // closedtabs.go
+		menuEntry{label: i18n.T("tabs_menu.reopen_closed", "Reopen closed tab"), hint: accelLabel(true, "T"), disabled: len(b.fx.closed) == 0, act: b.reopenClosedTab}, // closedtabs.go
+		menuEntry{sep: true},
+		b.vtLayoutEntry(), // vtabs_settings.go
 	)
 	return es
 }
 
 // groupSubmenu lists "New group" and the window's other groups for t.
 func (b *Browser) groupSubmenu(t *tab) []menuEntry {
-	es := []menuEntry{{label: "New group", act: func() {
+	es := []menuEntry{{label: i18n.T("tabs_menu.new_group", "New group"), act: func() {
 		if g := b.addToNewGroup(t); g != nil {
 			b.openGroupEditor(g, -1)
 		}
@@ -98,14 +106,10 @@ func (b *Browser) groupSubmenu(t *tab) []menuEntry {
 		}
 		label := g.title
 		if label == "" {
-			n := len(b.groupTabs(g))
-			label = strconv.Itoa(n) + " tab"
-			if n != 1 {
-				label += "s"
-			}
+			label = i18n.T("tabs_menu.n_tabs", "{n, plural, one {# tab} other {# tabs}}", "n", len(b.groupTabs(g)))
 		}
 		g := g
-		es = append(es, menuEntry{label: label, hint: groupColors[max(0, min(g.color, len(groupColors)-1))].name,
+		es = append(es, menuEntry{label: label, hint: groupColorLabel(max(0, min(g.color, len(groupColors)-1))), // tabgroups.go
 			act: func() { b.addToGroup(t, g) }})
 	}
 	return es
@@ -129,7 +133,7 @@ func (b *Browser) duplicateTab(t *tab) {
 	if t.x.disc != nil {
 		u = t.x.disc.url
 	}
-	nt := b.newTab("")
+	nt := b.newTabIn("", t.ctr.id) // containers.go: same container
 	if nt == nil {
 		return
 	}
@@ -140,6 +144,7 @@ func (b *Browser) duplicateTab(t *tab) {
 	} else {
 		b.insertTabAfter(nt, t)
 	}
+	b.jsFromOpener(t, func() { b.jsInherit(nt) }) // jstier.go: its temporary JavaScript choices
 	if u != "" && u != "about:blank" {
 		b.navigateInput(nt, u)
 	}
@@ -183,7 +188,7 @@ func (b *Browser) tabShortcut(e platform.KeyEvent) bool {
 			b.openTabSearch()
 		}
 	case ctrl && !shift && !alt && key == "n":
-		_, _ = b.openWindow(nil, nil)
+		_, _ = b.openNewWindow() // alwaysprivate.go: private while "Always open private windows" is on
 	case ctrl && shift && !alt && key == "n":
 		_, _ = b.openPrivateWindow() // windows.go
 	case ctrl && !shift && !alt && len(e.Key) == 1 && e.Key[0] >= '1' && e.Key[0] <= '9':

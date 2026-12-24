@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Repro: SVGAnimatedString global is not defined</title>
+<svg width="20" height="20"><a id="link" href="/test" class="cls"><rect width="20" height="20"/></a></svg>
+<pre id="out"></pre>
+<script>
+  const a = document.getElementById('link');
+  const out = { typeofGlobal: typeof window.SVGAnimatedString };
+  try {
+    out.hrefInstanceof = a.href instanceof SVGAnimatedString;
+    out.classNameInstanceof = a.className instanceof SVGAnimatedString;
+    out.base = a.href.baseVal + '|' + a.className.animVal;
+    a.href.baseVal = '/x'; out.set = a.getAttribute('href');
+    out.proto = Object.getPrototypeOf(a.href) === SVGAnimatedString.prototype;
+  } catch (e) {
+    out.error = String(e);
+  }
+  document.getElementById('out').textContent = JSON.stringify(out, null, 2);
+</script>

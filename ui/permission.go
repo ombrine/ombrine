@@ -10,6 +10,7 @@ import (
 	"browser/engine"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 	"browser/profile"
 )
@@ -117,6 +118,26 @@ func (b *Browser) permConfigure(t *tab, cfg *engine.Config) {
 	}
 	cfg.OnCaptureState = func(s engine.CaptureState) {
 		t.postUser(func(b *Browser) { b.permGotState(t, s) })
+	}
+	cfg.OnCaptureNotice = func(n engine.CaptureNotice) {
+		t.postUser(func(b *Browser) {
+			if b.cur() == t {
+				b.showToast(captureNoticeText(n))
+			}
+		})
+	}
+}
+
+// captureNoticeText is the browser's hint for a getUserMedia call that
+// found no device (the page gets NotFoundError).
+func captureNoticeText(n engine.CaptureNotice) string {
+	switch {
+	case n.NoCamera && n.NoMicrophone:
+		return i18n.T("permission.no_devices", "No camera or microphone found. Connect one and try again.")
+	case n.NoCamera:
+		return i18n.T("permission.no_camera", "No camera found. Connect a camera and try again.")
+	default:
+		return i18n.T("permission.no_mic", "No microphone found. Connect a microphone and try again.")
 	}
 }
 
@@ -242,6 +263,9 @@ func (b *Browser) permLayout() {
 	}
 	if r.Microphone {
 		h += permRowH + 6
+	}
+	if r.StorageAccess || r.ClipboardRead || r.Notifications {
+		h += permRowH + 6 // permission_storage.go, permission_clipboard.go
 	}
 	h += 12 + 30 + 14 // buttons
 	x, y := 8.0, 8.0
@@ -516,14 +540,17 @@ func (b *Browser) paintPermBubble(p *painter, bb *permBubble) {
 	paintPanel(p, r)
 	x := r.Min.X + 16
 	w := r.W() - 32 - 30
-	p.text(permOriginLine(p, req.TopOrigin, w, " wants to"), x, r.Min.Y+30, w, colText)
+	// the origin is shortened to the room the rest of the line leaves
+	rest := p.measure(i18n.T("permission.wants_to", "{origin} wants to", "origin", ""))
+	p.text(i18n.T("permission.wants_to", "{origin} wants to", "origin", permOriginLine(p, req.TopOrigin, w-rest, "")), x, r.Min.Y+30, w, colText)
 	cr := bb.closeRect()
 	if bb.hover == "close" || bb.focused && bb.focus == "close" {
 		p.round(cr, 6, colHover)
 	}
 	p.cross(cr.Min.X+cr.W()/2, cr.Min.Y+cr.H()/2, 4.5, 1.5, colTextDim)
 	if req.Origin != "" && req.Origin != req.TopOrigin {
-		p.text(permOriginLine(p, req.Origin, r.W()-32, " asks")+" (embedded)", x, r.Min.Y+50, r.W()-32, colTextDim)
+		rest := p.measure(i18n.T("permission.embedded_asks", "{origin} asks (embedded)", "origin", ""))
+		p.text(i18n.T("permission.embedded_asks", "{origin} asks (embedded)", "origin", permOriginLine(p, req.Origin, r.W()-32-rest, "")), x, r.Min.Y+50, r.W()-32, colTextDim)
 	}
 	row := func(label string, rr geom.Rect, choices []engine.DeviceChoice, sel int, name string, cam bool) {
 		cy := rr.Min.Y + rr.H()/2
@@ -542,11 +569,11 @@ func (b *Browser) paintPermBubble(p *painter, bb *permBubble) {
 		if bb.hover == name && len(choices) > 1 {
 			p.round(rr, 4, colHover)
 		}
-		lbl := "Default device"
+		lbl := i18n.T("permission.default_device", "Default device")
 		if sel < len(choices) {
 			lbl = safeLabel(choices[sel].Label, 80)
 			if lbl == "" {
-				lbl = "Device " + itoa(sel+1)
+				lbl = i18n.T("permission.device_n", "Device {n}", "n", sel+1)
 			}
 		}
 		p.text(lbl, rr.Min.X+8, p.baseline(rr.Min.Y, rr.H()), rr.W()-30, colText)
@@ -557,10 +584,19 @@ func (b *Browser) paintPermBubble(p *painter, bb *permBubble) {
 		}
 	}
 	if req.Camera {
-		row("Camera", bb.camRect(), req.Cameras, bb.cam, "cam", true)
+		row(i18n.T("permission.camera", "Camera"), bb.camRect(), req.Cameras, bb.cam, "cam", true)
 	}
 	if req.Microphone {
-		row("Microphone", bb.micRect(), req.Microphones, bb.mic, "mic", false)
+		row(i18n.T("permission.microphone", "Microphone"), bb.micRect(), req.Microphones, bb.mic, "mic", false)
+	}
+	if req.StorageAccess {
+		paintStorageAccessRow(p, bb, x) // permission_storage.go
+	}
+	if req.ClipboardRead {
+		paintClipboardReadRow(p, bb, x) // permission_clipboard.go
+	}
+	if req.Notifications {
+		paintNotificationsRow(p, bb, x) // permission_clipboard.go
 	}
 	blk, once, alw := bb.buttonRects()
 	btn := func(rr geom.Rect, label, name string, primary bool) {
@@ -581,10 +617,10 @@ func (b *Browser) paintPermBubble(p *painter, bb *permBubble) {
 		lw := p.measure(label)
 		p.text(label, rr.Min.X+(rr.W()-lw)/2, p.baseline(rr.Min.Y, rr.H()), rr.W()-8, fg)
 	}
-	btn(blk, "Block", "block", false)
-	btn(once, "Allow this time", "once", false)
+	btn(blk, i18n.T("common.block", "Block"), "block", false)
+	btn(once, permOnceLabel(req), "once", false)
 	if req.CanRemember {
-		btn(alw, "Allow always", "always", false)
+		btn(alw, i18n.T("permission.allow_always", "Allow always"), "always", false)
 	}
 }
 
@@ -706,19 +742,61 @@ func (b *Browser) sitePermissionRows() []SitePermissionRow {
 	if t == nil {
 		return nil
 	}
-	o := originForPerm(t.url)
+	o := originForPerm(tabDocURL(t)) // the document on screen, also while a navigation is pending (siteinfo.go)
 	if o == "" {
 		return nil
 	}
-	ps := b.permPrefs()
+	ps := b.permPrefs(t)
 	st := engine.CaptureState{}
 	if s := b.perm.tabs[t]; s != nil {
 		st = s.state
 	}
 	return []SitePermissionRow{
-		{engine.PermissionCamera, "Camera", engine.MediaPermission(ps, o, engine.PermissionCamera), st.Camera},
-		{engine.PermissionMicrophone, "Microphone", engine.MediaPermission(ps, o, engine.PermissionMicrophone), st.Microphone},
+		{engine.PermissionCamera, i18n.T("permission.camera", "Camera"), engine.MediaPermission(ps, o, engine.PermissionCamera), st.Camera},
+		{engine.PermissionMicrophone, i18n.T("permission.microphone", "Microphone"), engine.MediaPermission(ps, o, engine.PermissionMicrophone), st.Microphone},
 	}
+}
+
+// sitePermItems are the site-info popup's camera and microphone rows:
+// shown while the site has a stored decision or the tab uses the device
+// (Chromium). The switch allows or blocks; blocking a device in use
+// stops the tab's capture. "Reset permissions" forgets the decisions (the
+// site asks again).
+func (b *Browser) sitePermItems() []popItem {
+	var items []popItem
+	stored := false
+	for _, r := range b.sitePermissionRows() {
+		if r.Value == profile.ToggleDefault && !r.Live {
+			continue
+		}
+		stored = stored || r.Value != profile.ToggleDefault
+		on := r.Value == profile.ToggleAllow || (r.Live && r.Value != profile.ToggleBlock)
+		hint := i18n.T("permission.blocked", "Blocked")
+		switch {
+		case r.Live:
+			hint = i18n.T("permission.in_use", "In use")
+		case on:
+			hint = i18n.T("permission.allowed", "Allowed")
+		}
+		kind, next := r.Kind, profile.ToggleBlock
+		if !on {
+			next = profile.ToggleAllow
+		}
+		items = append(items, popItem{kind: itemToggle, id: "perm-" + r.Kind, label: r.Label, on: on, hint: hint,
+			act: func() {
+				_ = b.setSitePermission(kind, next)
+				b.pop.dirty, b.dirtyCh = true, true
+			}})
+	}
+	if stored {
+		items = append(items, popItem{kind: itemLink, id: "perm-reset", label: i18n.T("permission.reset", "Reset permissions"), act: func() {
+			for _, k := range []string{engine.PermissionCamera, engine.PermissionMicrophone} {
+				_ = b.setSitePermission(k, profile.ToggleDefault)
+			}
+			b.pop.dirty, b.dirtyCh = true, true
+		}})
+	}
+	return items
 }
 
 // setSitePermission stores a site-info choice for the current tab's
@@ -733,7 +811,7 @@ func (b *Browser) setSitePermission(kind string, v profile.Toggle) error {
 	if o == "" {
 		return nil
 	}
-	if err := engine.SetMediaPermission(b.permPrefs(), o, kind, v); err != nil {
+	if err := engine.SetMediaPermission(b.permPrefs(t), o, kind, v); err != nil {
 		return err
 	}
 	if v != profile.ToggleAllow {
@@ -746,11 +824,11 @@ func (b *Browser) setSitePermission(kind string, v profile.Toggle) error {
 
 // permPrefs is the prefs store decisions are kept in (nil without a
 // profile: the engine's in-memory store).
-func (b *Browser) permPrefs() *profile.PrefStore {
+func (b *Browser) permPrefs(t *tab) *profile.PrefStore {
 	if b.prof == nil {
 		return nil
 	}
-	return b.prof.Prefs()
+	return b.tabProfile(t).PermissionPrefs() // a container tab's own decisions
 }
 
 // originForPerm is the serialized http(s) origin of a URL ("" if none).

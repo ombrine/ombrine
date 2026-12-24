@@ -509,3 +509,20 @@ func TestScreenGapFill(t *testing.T) {
 		t.Fatalf("\n got %q\nwant %q", got, want)
 	}
 }
+
+// TestScreenTextZeroWidth: a zero-width character that is not a mark
+// (Hangul medial vowel) joins the previous cell instead of overwriting
+// the next one (review nx4 #14.3).
+func TestScreenTextZeroWidth(t *testing.T) {
+	s, _ := newTest(10, 1, Mono)
+	s.Text(0, 0, "AB", 0, 0, 0)
+	if n := s.Text(0, 0, "X\u1160", 0, 0, 0); n != 1 {
+		t.Fatalf("advance %d", n)
+	}
+	if c := s.Get(1, 0); c.R != 'B' {
+		t.Fatalf("cell 1 clobbered: %q", c.R)
+	}
+	if c := s.Get(0, 0); c.R != 'X' || c.Comb != "\u1160" {
+		t.Fatalf("cell 0: %q %q", c.R, c.Comb)
+	}
+}

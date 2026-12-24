@@ -186,7 +186,7 @@ func TestContentBlockLogAndMyFilters(t *testing.T) {
 		t.Fatalf("saved rules %q", got)
 	}
 	txt = docText(tp)
-	for _, w := range []string{"1 rules in use", "Error", "Not supported", "||bad.test^$frobnicate", "lines have errors"} {
+	for _, w := range []string{"1 rule in use", "Error", "Not supported", "||bad.test^$frobnicate", "1 line has errors"} {
 		if !strings.Contains(txt, w) {
 			t.Errorf("My filters lacks %q: %s", w, txt)
 		}

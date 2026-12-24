@@ -1,0 +1,48 @@
+{
+  "title": "text-emphasis in vertical-rl and vertical-lr: marks on the right of sideways Latin text by default (the line's over side), on the left with left, around the em box centred on the central baseline (tolerance 2: circle marks sit up to 2px closer to the text than in Chromium, see layout/TODO.md)",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "paint": "#c00000",
+      "note": "vertical-rl, over right: right side"
+    },
+    {
+      "paint": "#0000c0",
+      "note": "vertical-rl, left: left side"
+    },
+    {
+      "paint": "#00a000",
+      "note": "vertical-lr, right side"
+    },
+    {
+      "paint": "#c000c0",
+      "note": "vertical-lr, left side"
+    },
+    {
+      "paint": "#806000",
+      "note": "the glyphs themselves (no emphasis)"
+    },
+    {
+      "paint": "#008060",
+      "note": "vertical-lr glyphs"
+    },
+    {
+      "paint": "#604080",
+      "note": "vertical-rl circle"
+    },
+    {
+      "paint": "#406080",
+      "note": "vertical-lr dot"
+    },
+    {
+      "paint": "#804060",
+      "note": "odd line height"
+    }
+  ]
+}

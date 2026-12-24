@@ -1,0 +1,12 @@
+{
+  "title": "Trusted Types without CSP: createPolicy, TrustedHTML round trip (toString, toJSON, isHTML, innerHTML), policy callbacks with extra arguments, getAttributeType/getPropertyType",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "[R.str,R.is,R.script,R.inner,R.empty]"},
+    {"js": "[R.ctor,R.missing,R.badopt]"},
+    {"js": "[R.dupname,R.default,R.default2]"},
+    {"js": "[R.types,R.protos]"},
+    {"js": "V.slice().sort()"}
+  ]
+}

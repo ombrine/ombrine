@@ -71,7 +71,7 @@ func (w *Window) attrChanged(rec dom.MutationRecord) {
 		if rec.AttributeNamespace == "" && strings.HasPrefix(name, "on") {
 			w.contentAttrHandler(el, name)
 		}
-		if rec.AttributeNamespace == "" && name == "nonce" && el.UserData(nonceSlotKey) != nil {
+		if rec.AttributeNamespace == "" && name == "nonce" && !w.hidingNonce && el.UserData(nonceSlotKey) != nil {
 			el.SetUserData(nonceSlotKey, nil) // the content attribute sets the slot again
 		}
 		if el.IsHTML() {
@@ -105,6 +105,9 @@ func (w *Window) nodesInserted(nodes []*dom.Node) {
 		root.Walk(func(n *dom.Node) bool {
 			if n.Type != dom.ElementNode {
 				return true
+			}
+			if n.HasAttribute("nonce") {
+				w.hideNonce(n) // csp.go
 			}
 			if n.IsHTML() {
 				switch n.LocalName {
@@ -207,6 +210,9 @@ const parserBlockingTimeout = 30 * time.Second
 // them, into a fresh about:blank frame). Other scripts run as
 // runScriptElement does.
 func (w *Window) runParserScriptElement(el *dom.Node) {
+	if w.scriptingDisabled() {
+		return // sandboxed without allow-scripts, or scripts blocked
+	}
 	src, hasSrc := el.GetAttribute("src")
 	if !hasSrc || scriptKind(el) != "classic" || el.HasAttribute("nomodule") ||
 		el.HasAttribute("async") || el.HasAttribute("defer") {
@@ -221,6 +227,10 @@ func (w *Window) runParserScriptElement(el *dom.Node) {
 	if w.hostPoll.intr != nil {
 		return // the writing script was already interrupted
 	}
+	if !w.cspAllowsScriptElement(el, u) {
+		w.FireEvent(el, "error", false, false)
+		return
+	}
 	ctx, cancel := context.WithTimeout(w.ctx, parserBlockingTimeout)
 	defer cancel()
 	// the fetch runs on its own goroutine while the event loop, blocked
@@ -232,7 +242,7 @@ func (w *Window) runParserScriptElement(el *dom.Node) {
 		err error
 	}
 	ch := make(chan result, 1)
-	fetch := w.scriptFetcher(u, false, CrossOriginSetting(el))
+	fetch := w.scriptFetcherCSP(u, false, CrossOriginSetting(el), cspScriptElementRequest(el))
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -260,6 +270,9 @@ func (w *Window) runParserScriptElement(el *dom.Node) {
 // external after an asynchronous fetch). Used when the engine does not
 // install OnScriptInserted, and for document.open()ed parsers.
 func (w *Window) runScriptElement(el *dom.Node) {
+	if w.scriptingDisabled() {
+		return // sandboxed without allow-scripts, or scripts blocked
+	}
 	kind := scriptKind(el)
 	if kind == "" {
 		return
@@ -269,10 +282,14 @@ func (w *Window) runScriptElement(el *dom.Node) {
 	}
 	src, hasSrc := el.GetAttribute("src")
 	if !hasSrc {
+		text, ok := w.TrustedScriptText(el, el.ChildTextContent()) // trustedtypes.go
+		if !ok || !w.cspAllowsScriptElement(el, nil) {
+			return
+		}
 		if kind == "module" {
-			w.ExecuteModule(el, el.ChildTextContent(), w.docURL().String())
+			w.ExecuteModule(el, text, w.docURL().String())
 		} else {
-			w.ExecuteScript(el, el.ChildTextContent(), w.docURL().String())
+			w.ExecuteScript(el, text, w.docURL().String())
 		}
 		return
 	}
@@ -282,10 +299,14 @@ func (w *Window) runScriptElement(el *dom.Node) {
 		w.Post("script", func() { w.FireEvent(el, "error", false, false) })
 		return
 	}
+	if !w.cspAllowsScriptElement(el, u) {
+		w.Post("script", func() { w.FireEvent(el, "error", false, false) })
+		return
+	}
 	module := kind == "module"
 	cors := CrossOriginSetting(el) // the CORS mode is fixed when the fetch starts
 	// the window is read here, not on the fetch goroutine
-	fetch := w.scriptFetcher(u, module, cors)
+	fetch := w.scriptFetcherCSP(u, module, cors, cspScriptElementRequest(el))
 	go func() {
 		ctx, cancel := context.WithTimeout(w.ctx, 60*time.Second)
 		defer cancel()

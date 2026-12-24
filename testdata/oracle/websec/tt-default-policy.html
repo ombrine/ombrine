@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trusted Types default policy: called with (value, type name, sink) for plain strings at enforced sinks, its result is used; null or undefined fails with the 'default policy failed' TypeError and a violation; exceptions propagate; script text changed through the DOM goes through createScript</title>
+<script>window.R={};window.V=[];window.done=false;
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":String(v)}catch(e){R[n]="threw:"+(e&&e.name)+": "+(e&&e.message)}}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.violatedDirective,e.blockedURI,e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+</head>
+<body>
+<div id="d"></div>
+<script>
+var calls = [];
+var d = document.getElementById("d");
+trustedTypes.createPolicy("default", {
+  createHTML: function(s, type, sink) { calls.push([s, type, sink, arguments.length].join(",")); if (s == "null") return null; if (s == "undef") return undefined; if (s == "throw") throw new RangeError("boom"); return s.toUpperCase(); },
+  createScript: function(s, type, sink) { calls.push([s, type, sink].join(",")); return s == "null" ? null : s; },
+  createScriptURL: function(s, type, sink) { calls.push([s, type, sink].join(",")); return s + "#ok"; }
+});
+T("inner", function() { d.innerHTML = "<b>x</b>"; return d.innerHTML; });
+T("null", function() { d.innerHTML = "null"; });
+T("undef", function() { d.innerHTML = "undef"; });
+T("throw", function() { d.innerHTML = "throw"; });
+T("src", function() { var s = document.createElement("script"); s.src = "y.js"; return s.getAttribute("src"); });
+T("onclick", function() { d.setAttribute("onclick", "window.c = 1"); return d.getAttribute("onclick"); });
+T("child", function() {
+  var s = document.createElement("script");
+  s.appendChild(document.createTextNode("window.child = 1"));
+  document.body.appendChild(s);
+  var s2 = document.createElement("script");
+  s2.appendChild(document.createTextNode("null"));
+  document.body.appendChild(s2);
+  return window.child;
+});
+T("calls", function() { return calls.join(" ; "); });
+</script>
+</body></html>

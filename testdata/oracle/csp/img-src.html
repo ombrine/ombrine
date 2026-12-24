@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP img-src 'self': same-origin image loads; cross-origin, data: and script-created cross-origin images fail (error event, naturalWidth 0)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},300)});</script>
+<meta http-equiv="Content-Security-Policy" content="img-src 'self'">
+</head>
+<body>
+<img id="self" src="/case/dom/res-srcset-w320.png" onload="L('ev','self:load')" onerror="L('ev','self:error')">
+<img id="data" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" onload="L('ev','data:load')" onerror="L('ev','data:error')">
+<script>
+document.write('<img id="cross" src="'+X+'/case/dom/res-srcset-w320.png" onload="L(\'ev\',\'cross:load\')" onerror="L(\'ev\',\'cross:error\')">');
+var im=new Image();im.onload=function(){L("ev","new:load")};im.onerror=function(){L("ev","new:error")};im.src=X+"/case/paint/res-quad.png";window.IM=im;
+</script>
+<div id="bg" style="width:10px;height:10px"></div>
+<script>document.getElementById("bg").style.backgroundImage="url("+X+"/case/paint/res-quad.png?bg)";</script>
+</body></html>

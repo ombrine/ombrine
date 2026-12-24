@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"browser/css"
 	"browser/dom"
@@ -421,6 +423,15 @@ type fieldGeom struct {
 	opts    text.ShapeOptions
 	align   css.TextAlign
 	cs      *css.ComputedStyle
+	wrap    *fieldWrapMemo // last textarea wrap, shared by copies
+}
+
+// fieldWrapMemo keeps the visual lines of the last text wrapped with a
+// fieldGeom: callers ask for several caret rects per paint (selection
+// ends, IME, spelling, a11y character bounds), each needing the lines.
+type fieldWrapMemo struct {
+	r     []rune
+	lines [][2]int
 }
 
 func (ds *docState) fieldGeometry(n *dom.Node) (fieldGeom, bool) {
@@ -468,6 +479,7 @@ func (ds *docState) fieldGeometry(n *dom.Node) (fieldGeom, bool) {
 	}
 	g.align = cs.TextAlign
 	g.cs = cs
+	g.wrap = &fieldWrapMemo{}
 	return g, true
 }
 
@@ -525,37 +537,43 @@ func (ds *docState) caretRect(n *dom.Node, g fieldGeom, r []rune, i int) geom.Re
 	return geom.RectXYWH(x, top, 1, g.asc+g.desc)
 }
 
-// wrapLines splits r into visual lines [start,end) the way layout wraps a
-// textarea (newlines, then greedy at spaces).
+// maxFieldLines bounds the visual lines of a textarea's caret geometry.
+const maxFieldLines = 10000
+
+// wrapLines splits r into visual lines [start,end) (rune indexes) the way
+// layout paints a textarea (layout.WrapFieldLines: newlines, line break
+// opportunities, long words broken under overflow-wrap). Linear in
+// len(r): the text is shaped once per paragraph.
 func wrapLines(g *fieldGeom, r []rune) [][2]int {
-	var out [][2]int
-	start := 0
-	for start <= len(r) && len(out) < 10000 {
-		end := start
-		for end < len(r) && r[end] != '\n' {
-			end++
+	if m := g.wrap; m != nil && m.lines != nil && slices.Equal(m.r, r) {
+		return m.lines
+	}
+	s := string(r)
+	var shape func(string) text.Glyphs
+	if g.face != nil {
+		shape = func(x string) text.Glyphs { return text.Shape(g.face, g.size, x, g.opts) }
+	}
+	bl := layout.WrapFieldLines(s, g.content.W(), layout.FieldWrapOf(g.cs), maxFieldLines, shape)
+	// byte offsets (ascending) to rune indexes; string(r) encodes every
+	// rune (invalid ones as U+FFFD) as one decodable rune
+	out := make([][2]int, len(bl))
+	ri, bi := 0, 0
+	idx := func(b int) int {
+		for bi < b && bi < len(s) {
+			_, sz := utf8.DecodeRuneInString(s[bi:])
+			bi += sz
+			ri++
 		}
-		// greedy wrap of r[start:end]
-		ls := start
-		lastSpace := -1
-		for i := start; i < end; i++ {
-			if r[i] == ' ' {
-				lastSpace = i
-			}
-			if g.measure(string(r[ls:i+1])) > g.content.W() && lastSpace >= ls && lastSpace < i {
-				out = append(out, [2]int{ls, lastSpace + 1})
-				ls = lastSpace + 1
-				lastSpace = -1
-			}
-		}
-		out = append(out, [2]int{ls, end})
-		if end >= len(r) {
-			break
-		}
-		start = end + 1
+		return min(ri, len(r))
+	}
+	for k, ln := range bl {
+		out[k] = [2]int{idx(ln[0]), idx(ln[1])}
 	}
 	if len(out) == 0 {
 		out = append(out, [2]int{0, 0})
+	}
+	if m := g.wrap; m != nil {
+		m.r, m.lines = slices.Clone(r), out
 	}
 	return out
 }
@@ -590,24 +608,41 @@ func (ds *docState) caretFromPoint(n *dom.Node) (int, bool) {
 }
 
 func nearestIndex(g *fieldGeom, r []rune, lo, hi int, x float64) int {
-	best, bestD := lo, 1e18
-	prev := 0.0
-	for i := lo; i <= hi; i++ {
-		w := prev
-		if i > lo {
-			w = g.measure(string(r[lo:i]))
+	hi = min(hi, len(r))
+	if lo < 0 || lo >= hi {
+		return max(0, min(lo, hi))
+	}
+	// one shaping of the line; the advance before each rune is a prefix
+	// sum of its glyph advances (linear, not a measure per index)
+	s := string(r[lo:hi])
+	cum := make([]float64, len(s)+1)
+	if g.face != nil {
+		for _, gl := range text.Shape(g.face, g.size, s, g.opts) {
+			if c := gl.Cluster; c >= 0 && c < len(s) {
+				cum[c+1] += gl.Advance
+			}
 		}
-		d := w - x
+	}
+	for i := 1; i <= len(s); i++ {
+		cum[i] += cum[i-1]
+	}
+	best, bestD := lo, 1e18
+	bi := 0
+	for i := lo; i <= hi; i++ {
+		d := cum[bi] - x
 		if d < 0 {
 			d = -d
 		}
 		if d < bestD {
 			best, bestD = i, d
 		}
-		if w > x+50 {
-			break
+		if i < hi {
+			n := utf8.RuneLen(r[i])
+			if n < 0 {
+				n = 3 // encoded as U+FFFD
+			}
+			bi = min(bi+n, len(s))
 		}
-		prev = w
 	}
 	return best
 }

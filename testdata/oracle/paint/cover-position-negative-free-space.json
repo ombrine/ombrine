@@ -1,0 +1,16 @@
+{
+  "title": "object-fit/background-size cover with percentage positions and negative free space",
+  "source": "dogfood reduction (hero images pinned top-left on government sites)",
+  "probes": [
+    {
+      "paint": "#2e7d32"
+    },
+    {
+      "paint": "#d32f2f"
+    },
+    {
+      "paint": "#1565c0"
+    }
+  ],
+  "allow_errors": true
+}

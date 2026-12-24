@@ -2,40 +2,619 @@
  "comment": "WPT expectations for wasm/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
-  "/wasm/jsapi/idlharness.any.html": {
+  "/wasm/jsapi/custom-descriptors/configure-all.tentative.any.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/custom-descriptors/configure-all.tentative.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/custom-descriptors/prototype.tentative.any.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/custom-descriptors/prototype.tentative.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/esm-integration/exports.tentative.any.html": {
+   "fail": [
+    "Exported names from a WebAssembly module"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/exports.tentative.any.worker.html": {
+   "fail": [
+    "Exported names from a WebAssembly module"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/global-exports-live-bindings.tentative.any.html": {
+   "fail": [
+    "Dep module mutable global exports should be live bindings",
+    "Local mutable global exports should be live bindings"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/global-exports-live-bindings.tentative.any.worker.html": {
+   "fail": [
+    "Dep module mutable global exports should be live bindings",
+    "Local mutable global exports should be live bindings"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/global-exports.tentative.any.html": {
+   "fail": [
+    "WebAssembly local global values should be unwrapped when exporting in ESM integration",
+    "WebAssembly module global values should be unwrapped when importing in ESM integration",
+    "WebAssembly module globals from imported WebAssembly modules should be unwrapped",
+    "WebAssembly mutable global values should be unwrapped when importing in ESM integration",
+    "WebAssembly should properly handle all global types"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/global-exports.tentative.any.worker.html": {
+   "fail": [
+    "WebAssembly local global values should be unwrapped when exporting in ESM integration",
+    "WebAssembly module global values should be unwrapped when importing in ESM integration",
+    "WebAssembly module globals from imported WebAssembly modules should be unwrapped",
+    "WebAssembly mutable global values should be unwrapped when importing in ESM integration",
+    "WebAssembly should properly handle all global types"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/js-wasm-cycle.tentative.any.html": {
+   "fail": [
+    "Check bindings in JavaScript and WebAssembly cycle (JS higher)"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/js-wasm-cycle.tentative.any.worker.html": {
+   "fail": [
+    "Check bindings in JavaScript and WebAssembly cycle (JS higher)"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/mutable-global-sharing.tentative.any.html": {
+   "fail": [
+    "Multiple JavaScript imports return the same WebAssembly module instance",
+    "Wasm-to-Wasm mutable global sharing is live",
+    "WebAssembly modules should export shared mutable globals with correct initial values",
+    "v128 global mutations should work correctly between WebAssembly modules",
+    "v128 globals should work correctly in WebAssembly-to-WebAssembly imports"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/mutable-global-sharing.tentative.any.worker.html": {
+   "fail": [
+    "Multiple JavaScript imports return the same WebAssembly module instance",
+    "Wasm-to-Wasm mutable global sharing is live",
+    "WebAssembly modules should export shared mutable globals with correct initial values",
+    "v128 global mutations should work correctly between WebAssembly modules",
+    "v128 globals should work correctly in WebAssembly-to-WebAssembly imports"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/namespace-import.tentative.any.html": {
+   "fail": [
+    "Import a re-exported module namespace into WebAssembly"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/namespace-import.tentative.any.worker.html": {
+   "fail": [
+    "Import a re-exported module namespace into WebAssembly"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/namespace-instance.tentative.any.html": {
+   "fail": [
+    "WebAssembly.namespaceInstance() should return the underlying instance with shared state",
+    "WebAssembly.namespaceInstance() should work correctly with multiple modules"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/namespace-instance.tentative.any.worker.html": {
+   "fail": [
+    "WebAssembly.namespaceInstance() should return the underlying instance with shared state",
+    "WebAssembly.namespaceInstance() should work correctly with multiple modules"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/reserved-import-names.tentative.any.html": {
+   "fail": [
+    "wasm-js: reserved export names should cause WebAssembly.LinkError",
+    "wasm-js: reserved import names should cause WebAssembly.LinkError",
+    "wasm-js: reserved module names should cause WebAssembly.LinkError",
+    "wasm: reserved export names should cause WebAssembly.LinkError",
+    "wasm: reserved import names should cause WebAssembly.LinkError"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/reserved-import-names.tentative.any.worker.html": {
+   "fail": [
+    "wasm-js: reserved export names should cause WebAssembly.LinkError",
+    "wasm-js: reserved import names should cause WebAssembly.LinkError",
+    "wasm-js: reserved module names should cause WebAssembly.LinkError",
+    "wasm: reserved export names should cause WebAssembly.LinkError",
+    "wasm: reserved import names should cause WebAssembly.LinkError"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/resolve-export.tentative.any.html": {
+   "fail": [
+    "ResolveExport on invalid re-export from WebAssembly",
+    "WebAssembly import of an ambiguous star export fails to link",
+    "WebAssembly import of an export missing from a JavaScript module fails to link",
+    "WebAssembly import of an export missing from a WebAssembly module fails to link"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/resolve-export.tentative.any.worker.html": {
+   "fail": [
+    "ResolveExport on invalid re-export from WebAssembly",
+    "WebAssembly import of an ambiguous star export fails to link",
+    "WebAssembly import of an export missing from a JavaScript module fails to link",
+    "WebAssembly import of an export missing from a WebAssembly module fails to link"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/source-phase-string-builtins.tentative.any.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/esm-integration/source-phase-string-builtins.tentative.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/esm-integration/source-phase-string-constants.tentative.any.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/esm-integration/source-phase-string-constants.tentative.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/esm-integration/source-phase.tentative.any.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/esm-integration/source-phase.tentative.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/esm-integration/string-builtins.tentative.any.html": {
+   "fail": [
+    "String builtins should be supported in imports in ESM integration"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/string-builtins.tentative.any.worker.html": {
+   "fail": [
+    "String builtins should be supported in imports in ESM integration"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/string-constants.tentative.any.html": {
+   "fail": [
+    "String constants from wasm:js/string-constants should be supported in ESM integration"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/string-constants.tentative.any.worker.html": {
+   "fail": [
+    "String constants from wasm:js/string-constants should be supported in ESM integration"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/v128-tdz.tentative.any.html": {
+   "fail": [
+    "v128 global exports should cause TDZ errors"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/v128-tdz.tentative.any.worker.html": {
+   "fail": [
+    "v128 global exports should cause TDZ errors"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/wasm-import-wasm-export.tentative.any.html": {
+   "fail": [
+    "Check import and export between WebAssembly modules"
+   ]
+  },
+  "/wasm/jsapi/esm-integration/wasm-import-wasm-export.tentative.any.worker.html": {
+   "fail": [
+    "Check import and export between WebAssembly modules"
+   ]
+  },
+  "/wasm/jsapi/function/call.tentative.any.html": {
+   "fail": [
+    "test calling function",
+    "test constructing function"
+   ]
+  },
+  "/wasm/jsapi/function/call.tentative.any.worker.html": {
+   "fail": [
+    "test calling function",
+    "test constructing function"
+   ]
+  },
+  "/wasm/jsapi/function/constructor.tentative.any.html": {
+   "fail_others": true
+  },
+  "/wasm/jsapi/function/constructor.tentative.any.worker.html": {
+   "fail_others": true
+  },
+  "/wasm/jsapi/function/table.tentative.any.html": {
+   "fail": [
+    "Test insertion into table"
+   ]
+  },
+  "/wasm/jsapi/function/table.tentative.any.worker.html": {
+   "fail": [
+    "Test insertion into table"
+   ]
+  },
+  "/wasm/jsapi/function/type.tentative.any.html": {
+   "fail": [
+    "Check all types",
+    "Check empty results and parameters"
+   ]
+  },
+  "/wasm/jsapi/function/type.tentative.any.worker.html": {
+   "fail": [
+    "Check all types",
+    "Check empty results and parameters"
+   ]
+  },
+  "/wasm/jsapi/functions/entry-different-function-realm.html": {
+   "status": "ERROR",
+   "fail": [
+    "Start function"
+   ]
+  },
+  "/wasm/jsapi/functions/entry.html": {
+   "status": "ERROR",
+   "fail": [
+    "Sanity check: this all works as expected synchronously",
+    "Start function"
+   ]
+  },
+  "/wasm/jsapi/functions/incumbent.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/jsapi/gc/exported-object.tentative.any.html": {
+   "fail": [
+    "private field, method, and accessor stamping"
+   ]
+  },
+  "/wasm/jsapi/gc/exported-object.tentative.any.worker.html": {
+   "fail": [
+    "private field, method, and accessor stamping"
+   ]
+  },
+  "/wasm/jsapi/global/type.tentative.any.html": {
+   "fail_others": true
+  },
+  "/wasm/jsapi/global/type.tentative.any.worker.html": {
+   "fail_others": true
+  },
+  "/wasm/jsapi/js-string/basic.any.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/js-string/basic.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/js-string/constants.any.html": {
+   "fail_others": true
+  },
+  "/wasm/jsapi/js-string/constants.any.worker.html": {
+   "fail_others": true
+  },
+  "/wasm/jsapi/js-string/imports.any.html": {
+   "fail": [
+    "imports"
+   ]
+  },
+  "/wasm/jsapi/js-string/imports.any.worker.html": {
+   "fail": [
+    "imports"
+   ]
+  },
+  "/wasm/jsapi/jspi/js-promise-integration.any.html": {
    "fail_others": true,
    "pass": [
-    "WebAssembly namespace: extended attributes",
-    "idl_test validation"
+    "Valid use of API"
    ]
   },
-  "/wasm/jsapi/idlharness.any.worker.html": {
+  "/wasm/jsapi/jspi/js-promise-integration.any.worker.html": {
    "fail_others": true,
    "pass": [
-    "WebAssembly namespace: extended attributes",
-    "idl_test validation"
+    "Valid use of API"
    ]
   },
-  "/wasm/webapi/idlharness.any.html": {
+  "/wasm/jsapi/jspi/notraps.any.html": {
    "fail": [
-    "WebAssembly namespace: attribute JSTag",
-    "WebAssembly namespace: operation compile(AllowSharedBufferSource, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation compileStreaming(Promise\u003cResponse\u003e, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation instantiate(AllowSharedBufferSource, optional object, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation instantiate(Module, optional object)",
-    "WebAssembly namespace: operation instantiateStreaming(Promise\u003cResponse\u003e, optional object, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation validate(AllowSharedBufferSource, optional WebAssemblyCompileOptions)"
+    "catch SuspendError",
+    "throw on reentrance",
+    "unwrapped export"
    ]
   },
-  "/wasm/webapi/idlharness.any.worker.html": {
+  "/wasm/jsapi/jspi/notraps.any.worker.html": {
    "fail": [
-    "WebAssembly namespace: attribute JSTag",
-    "WebAssembly namespace: operation compile(AllowSharedBufferSource, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation compileStreaming(Promise\u003cResponse\u003e, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation instantiate(AllowSharedBufferSource, optional object, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation instantiate(Module, optional object)",
-    "WebAssembly namespace: operation instantiateStreaming(Promise\u003cResponse\u003e, optional object, optional WebAssemblyCompileOptions)",
-    "WebAssembly namespace: operation validate(AllowSharedBufferSource, optional WebAssemblyCompileOptions)"
+    "catch SuspendError",
+    "throw on reentrance",
+    "unwrapped export"
+   ]
+  },
+  "/wasm/jsapi/jspi/rejects.any.html": {
+   "fail": [
+    "Stack overflow",
+    "Throw after the first suspension",
+    "Throw and propagate via Promise",
+    "Throw before suspending",
+    "Try to suspend JS"
+   ]
+  },
+  "/wasm/jsapi/jspi/rejects.any.worker.html": {
+   "fail": [
+    "Stack overflow",
+    "Throw after the first suspension",
+    "Throw and propagate via Promise",
+    "Throw before suspending",
+    "Try to suspend JS"
+   ]
+  },
+  "/wasm/jsapi/memory/constructor-types.tentative.any.html": {
+   "fail": [
+    "Initializing with both initial and minimum",
+    "Non-zero minimum",
+    "Zero minimum"
+   ]
+  },
+  "/wasm/jsapi/memory/constructor-types.tentative.any.worker.html": {
+   "fail": [
+    "Initializing with both initial and minimum",
+    "Non-zero minimum",
+    "Zero minimum"
+   ]
+  },
+  "/wasm/jsapi/memory/to-fixed-length-buffer-shared.any.html": {
+   "fail": [
+    "toFixedLengthBuffer caching behavior"
+   ]
+  },
+  "/wasm/jsapi/memory/to-fixed-length-buffer-shared.any.worker.html": {
+   "fail": [
+    "toFixedLengthBuffer caching behavior"
+   ]
+  },
+  "/wasm/jsapi/memory/to-resizable-buffer-shared.any.html": {
+   "fail": [
+    "Resizing a Memory's resizable buffer",
+    "toResizableBuffer caching behavior",
+    "toResizableBuffer max size"
+   ]
+  },
+  "/wasm/jsapi/memory/to-resizable-buffer-shared.any.worker.html": {
+   "fail": [
+    "Resizing a Memory's resizable buffer",
+    "toResizableBuffer caching behavior",
+    "toResizableBuffer max size"
+   ]
+  },
+  "/wasm/jsapi/memory/type.tentative.any.html": {
+   "fail": [
+    "Non-zero initial, no maximum",
+    "None-zero maximum",
+    "Zero initial, no maximum",
+    "Zero maximum",
+    "non-shared memory",
+    "shared memory"
+   ]
+  },
+  "/wasm/jsapi/memory/type.tentative.any.worker.html": {
+   "fail": [
+    "Non-zero initial, no maximum",
+    "None-zero maximum",
+    "Zero initial, no maximum",
+    "Zero maximum",
+    "non-shared memory",
+    "shared memory"
+   ]
+  },
+  "/wasm/jsapi/module/moduleSource.tentative.any.html": {
+   "fail": [
+    "AbstractModuleSource intrinsic",
+    "AbstractModuleSourceProto intrinsic",
+    "AbstractModuleSourceProto toStringTag brand check"
+   ]
+  },
+  "/wasm/jsapi/module/moduleSource.tentative.any.worker.html": {
+   "fail": [
+    "AbstractModuleSource intrinsic",
+    "AbstractModuleSourceProto intrinsic",
+    "AbstractModuleSourceProto toStringTag brand check"
+   ]
+  },
+  "/wasm/jsapi/proto-from-ctor-realm.html": {
+   "status": "ERROR"
+  },
+  "/wasm/jsapi/table/constructor-types.tentative.any.html": {
+   "fail": [
+    "Initializing with both initial and minimum",
+    "Non-zero minimum",
+    "Zero minimum"
+   ]
+  },
+  "/wasm/jsapi/table/constructor-types.tentative.any.worker.html": {
+   "fail": [
+    "Initializing with both initial and minimum",
+    "Non-zero minimum",
+    "Zero minimum"
+   ]
+  },
+  "/wasm/jsapi/table/type.tentative.any.html": {
+   "fail": [
+    "Non-zero initial, no maximum",
+    "Non-zero maximum",
+    "Zero initial, no maximum",
+    "Zero maximum"
+   ]
+  },
+  "/wasm/jsapi/table/type.tentative.any.worker.html": {
+   "fail": [
+    "Non-zero initial, no maximum",
+    "Non-zero maximum",
+    "Zero initial, no maximum",
+    "Zero maximum"
+   ]
+  },
+  "/wasm/jsapi/tag/type.tentative.any.html": {
+   "fail": [
+    "[]",
+    "[i32 i64 f32 f64]",
+    "[i32 i64]"
+   ]
+  },
+  "/wasm/jsapi/tag/type.tentative.any.worker.html": {
+   "fail": [
+    "[]",
+    "[i32 i64 f32 f64]",
+    "[i32 i64]"
+   ]
+  },
+  "/wasm/serialization/memory/messageport-via-sharedworker-success.tentative.https.html": {
+   "fail": [
+    "Shared WebAssembly.Memory cloned through a MessagePort that round-tripped via a SharedWorker"
+   ]
+  },
+  "/wasm/serialization/memory/window-nested-dedicated-worker-failure.tentative.https.html": {
+   "fail": [
+    "Shared WebAssembly.Memory sent to a dedicated worker in a SharedWorker's agent cluster fires messageerror"
+   ]
+  },
+  "/wasm/serialization/memory/window-sharedworker-failure.tentative.https.html": {
+   "fail": [
+    "Shared WebAssembly.Memory from SharedWorker to window fires messageerror on the window",
+    "Shared WebAssembly.Memory from window to SharedWorker fires messageerror on the SharedWorker",
+    "precondition: window is cross-origin isolated"
+   ]
+  },
+  "/wasm/serialization/memory/window-success.tentative.https.html": {
+   "fail": [
+    "Cloning a shared WebAssembly.Memory through a MessageChannel",
+    "postMessaging a shared WebAssembly.Memory to a dedicated worker",
+    "postMessaging a shared WebAssembly.Memory to a same-origin iframe"
+   ]
+  },
+  "/wasm/serialization/module/broadcastchannel-success-and-failure.html": {
+   "fail": [
+    "WebAssembly.Module cannot cross agent clusters, BroadcastChannel edition"
+   ]
+  },
+  "/wasm/serialization/module/serialization-via-notifications-api.any.worker.html": {
+   "fail": [
+    "WebAssembly.Module cloning via the Notifications API's data member: basic case",
+    "WebAssembly.Module cloning via the Notifications API's data member: is interleaved correctly"
+   ]
+  },
+  "/wasm/serialization/module/window-cross-origin-isolated.https.sub.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "The window is cross-origin isolated"
+   ]
+  },
+  "/wasm/serialization/module/window-domain-success.sub.html": {
+   "status": "ERROR"
+  },
+  "/wasm/serialization/module/window-serviceworker-failure.https.html": {
+   "fail": [
+    "WebAssembly.Module cannot cross agent clusters, service worker edition"
+   ]
+  },
+  "/wasm/serialization/module/window-sharedworker-failure.html": {
+   "fail": [
+    "WebAssembly.Modules cannot cross agent clusters, shared worker edition"
+   ]
+  },
+  "/wasm/serialization/module/window-similar-but-cross-origin-success.sub.html": {
+   "status": "ERROR"
+  },
+  "/wasm/serialization/module/window-simple-success.html": {
+   "fail": [
+    "postMessaging to a same-origin opened window allows them to instantiate"
+   ]
+  },
+  "/wasm/webapi/esm-integration/execute-start.tentative.html": {
+   "fail": [
+    "Importing a WebAssembly module should execute the start function."
+   ]
+  },
+  "/wasm/webapi/esm-integration/exported-names.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/importscripts-wasm-mime.tentative.any.worker.html": {
+   "fail": [
+    "importScripts() rejects application/wasm"
+   ]
+  },
+  "/wasm/webapi/esm-integration/invalid-bytecode.tentative.html": {
+   "fail": [
+    "Test that imports of invalid WebAssembly modules leads to WebAssembly.CompileError on window."
+   ]
+  },
+  "/wasm/webapi/esm-integration/js-wasm-cycle-errors.tentative.html": {
+   "fail": [
+    "Check cyclic linking between JavaScript and WebAssembly where JavaScript is higher in the module graph."
+   ]
+  },
+  "/wasm/webapi/esm-integration/js-wasm-cycle.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/module-parse-error.tentative.html": {
+   "fail": [
+    "Test that imports of invalid WebAssembly modules leads to WebAssembly.CompileError on window."
+   ]
+  },
+  "/wasm/webapi/esm-integration/resolve-export.tentative.html": {
+   "fail": [
+    "Re-export of missing Wasm export should result in SyntaxError."
+   ]
+  },
+  "/wasm/webapi/esm-integration/reuse-wasm-loaded-as-classic-script.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/script-src-allows-source-phase-wasm.tentative.html": {
+   "status": "ERROR"
+  },
+  "/wasm/webapi/esm-integration/script-src-allows-wasm.tentative.html": {
+   "fail": [
+    "Importing a WebAssembly module should be allowed by script-src CSP."
+   ]
+  },
+  "/wasm/webapi/esm-integration/script-src-blocks-wasm.tentative.sub.html": {
+   "fail": [
+    "Importing a WebAssembly module should be guarded by script-src CSP."
+   ]
+  },
+  "/wasm/webapi/esm-integration/source-phase-blocked-by-csp.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/source-phase-import-non-UTF8.tentative.html": {
+   "status": "ERROR"
+  },
+  "/wasm/webapi/esm-integration/source-phase-js-string.tentative.html": {
+   "status": "ERROR"
+  },
+  "/wasm/webapi/esm-integration/source-phase-preload.tentative.html": {
+   "fail": [
+    "Dynamic source phase import.",
+    "Static source phase import."
+   ]
+  },
+  "/wasm/webapi/esm-integration/source-phase.tentative.html": {
+   "status": "ERROR"
+  },
+  "/wasm/webapi/esm-integration/wasm-import-wasm-export.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/wasm-import.tentative.html": {
+   "fail": [
+    "Invalid imports for WebAssembly modules should error."
+   ]
+  },
+  "/wasm/webapi/esm-integration/wasm-js-cycle.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/wasm-to-wasm-link-error.tentative.html": {
+   "fail": [
+    "Link errors for imports between WebAssembly modules should be reported."
+   ]
+  },
+  "/wasm/webapi/esm-integration/worker-import-source-phase.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/worker-import.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/wasm/webapi/esm-integration/worker.tentative.html": {
+   "fail": [
+    "Testing WebAssembly worker"
+   ]
+  },
+  "/wasm/webapi/esm-integration/worklet-import-source-phase.tentative.https.html": {
+   "fail": [
+    "Import a source phase module to a worklet"
    ]
   }
  }

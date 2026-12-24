@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<title>MediaRecorder event order for calls made in one task</title>
+<script src="reclog.js"></script>
+<body>
+<script>
+var R = {};
+var vs = animatedCanvasStream(30);
+async function run(fn, last) {
+  var m = new MediaRecorder(vs);
+  var log = recLog(m);
+  fn(m, log);
+  await waitLog(log, last || 'stop:');
+  return log.concat([m.blobs.map(function (b) { return b.size > 0; }).join()]);
+}
+(async function () {
+  await sleep(200);
+  R.startStop = await run(function (m, log) { m.start(); m.stop(); log.push('sync:' + m.state); });
+  R.pauseSeq = await run(function (m) { m.start(); m.pause(); m.resume(); m.pause(); m.stop(); });
+  R.requestData = await run(function (m) { m.start(); m.requestData(); m.requestData(); setTimeout(function () { m.stop(); }, 300); });
+  R.restart = await run(function (m, log) {
+    m.start();
+    setTimeout(function () { m.stop(); m.start(); log.push('restart:' + m.state); setTimeout(function () { m.stop(); }, 200); }, 200);
+  }, 'stop:inactive');
+  // tracks added to or removed from the stream stop the recording with an error
+  var s2 = new MediaStream([vs.getVideoTracks()[0].clone()]);
+  var m3 = new MediaRecorder(s2);
+  var log3 = recLog(m3);
+  m3.start();
+  await sleep(300);
+  s2.addTrack(vs.getVideoTracks()[0].clone());
+  log3.push('added:' + m3.state);
+  await waitLog(log3, 'stop:');
+  R.addTrack = log3;
+  var t1 = vs.getVideoTracks()[0].clone();
+  var s4 = new MediaStream([t1]);
+  var m4 = new MediaRecorder(s4);
+  var log4 = recLog(m4);
+  m4.start();
+  await sleep(300);
+  s4.removeTrack(t1);
+  log4.push('removed:' + m4.state);
+  await waitLog(log4, 'stop:');
+  R.removeTrack = log4;
+  // the end of every track stops the recording
+  var t5 = vs.getVideoTracks()[0].clone();
+  var m5 = new MediaRecorder(new MediaStream([t5]));
+  var log5 = recLog(m5);
+  m5.start();
+  await sleep(300);
+  t5.stop();
+  log5.push('stopped:' + m5.state);
+  await waitLog(log5, 'stop:');
+  R.ended = log5;
+  R.done = true;
+})().catch(function (e) { R.err = String(e); R.done = true; });
+</script>

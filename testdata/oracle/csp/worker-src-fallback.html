@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP worker-src falls back to script-src: 'self' allows the same-origin worker, the blob: worker is blocked</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},500)});</script>
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'nonce-w'">
+</head>
+<body>
+<script nonce="w">
+function W(name,url){try{var w=new Worker(url);w.onmessage=function(e){L("w",name+":"+e.data)};w.onerror=function(e){L("w",name+":error");e.preventDefault()};L("w",name+":created")}catch(e){L("w",name+":threw:"+e.name)}}
+W("self","res-worker.js");
+W("blob",URL.createObjectURL(new Blob(["postMessage('blob-ran')"],{type:"text/javascript"})));
+</script>
+</body></html>

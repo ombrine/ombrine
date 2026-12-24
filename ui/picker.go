@@ -9,6 +9,7 @@ import (
 	"browser/engine"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -44,6 +45,9 @@ type epickUI struct {
 	ctl     []pickCtl
 	panel   geom.Rect // chrome px
 	lastPt  image.Point
+	unlock  bool // Create also saves PickInfo.Unlock (a modal's scroll lock)
+	zap     bool // zap mode (picker_zap.go): clicks hide, the mode stays
+	zapped  int  // elements zapped in zap mode (Undo)
 }
 
 type pickCtl struct {
@@ -148,11 +152,12 @@ func (b *Browser) epickPicked(info engine.PickInfo) {
 	pk.msg = ""
 	if !info.OK || len(info.Filters) == 0 {
 		pk.sel, pk.matches, pk.count = engine.PickInfo{}, nil, 0
-		pk.msg = "Nothing to block here."
+		pk.msg = i18n.T("picker.nothing", "Nothing to block here.")
 		return
 	}
 	pk.sel = info
 	pk.choice = 0
+	pk.unlock = info.Modal && len(info.Unlock) > 0
 	b.epickPreview()
 }
 
@@ -179,12 +184,19 @@ func (b *Browser) epickCreate() {
 		return
 	}
 	if err := svc.AddUserRule(f); err != nil {
-		pk.msg = "Not saved: " + err.Error()
+		pk.msg = i18n.T("picker.not_saved", "Not saved: {err}", "err", err.Error())
 		if b.prof != nil && b.prof.InMemory() {
-			pk.msg = "Filters cannot be saved in a private window."
+			pk.msg = i18n.T("picker.private", "Filters cannot be saved in a private window.")
 		}
 		b.dirtyPg = true
 		return
+	}
+	if pk.unlock {
+		// the consent wall's scroll lock goes too, on later visits as well
+		for _, u := range pk.sel.Unlock {
+			_ = svc.AddUserRule(u)
+		}
+		pk.t.page.PickerUnlockScroll()
 	}
 	pk.t.page.PickerCommit(f)
 	b.epick.on = false // PickerCommit ended the page side
@@ -214,13 +226,13 @@ func (b *Browser) epickMouse(e platform.MouseEvent) bool {
 	pk := &b.epick
 	x, y := float64(e.X)/b.scale, float64(e.Y)/b.scale
 	inPanel := pk.panel.Contains(geom.Pt(x, y))
-	if e.Y < b.ch && !inPanel {
+	if (e.Y < b.ch || e.X < b.pageX()) && !inPanel { // vtabs.go: the side tabs are chrome too
 		if e.Kind == platform.MouseDown {
 			b.endEPick() // a click in the toolbar leaves the picker
 		}
 		return false
 	}
-	pt := image.Pt(e.X, e.Y-b.ch)
+	pt := image.Pt(e.X, e.Y).Sub(b.pageOrigin()) // vtabs.go
 	switch e.Kind {
 	case platform.MouseMove:
 		if !inPanel && !pk.sel.OK {
@@ -247,6 +259,10 @@ func (b *Browser) epickMouse(e platform.MouseEvent) bool {
 			return true
 		}
 		pk.lastPt = pt
+		if pk.zap {
+			b.epickZapAt(pt) // picker_zap.go
+			return true
+		}
 		b.epickSelect(pt)
 	}
 	return true
@@ -270,9 +286,13 @@ func (b *Browser) epickAct(id string) {
 		b.epickCreate()
 	case id == "zap":
 		b.epickZap()
+	case id == "undo":
+		b.epickUnzap() // picker_zap.go
 	case id == "preview":
 		pk.preview = !pk.preview
 		b.epickPreview()
+	case id == "unlock":
+		pk.unlock = !pk.unlock
 	case id == "up" || id == "down":
 		d := 1
 		if id == "down" {
@@ -299,6 +319,17 @@ func (b *Browser) epickAct(id string) {
 func (b *Browser) epickKey(e platform.KeyEvent) bool {
 	if !b.epickLive() || !e.Down || b.addrFocus {
 		return false
+	}
+	if b.epick.zap { // picker_zap.go
+		switch e.Key {
+		case "Escape":
+			b.endEPick()
+		case "Backspace", "Delete":
+			b.epickUnzap()
+		default:
+			return false
+		}
+		return true
 	}
 	switch e.Key {
 	case "Escape":
@@ -339,12 +370,13 @@ func (b *Browser) paintEPick(dirty image.Rectangle) image.Rectangle {
 	}
 	p := b.painter(b.buf)
 	toChrome := func(r image.Rectangle) geom.Rect {
+		r = r.Add(image.Pt(b.pageX(), 0)) // vtabs.go
 		return geom.Rect{Min: geom.Pt(float64(r.Min.X)/b.scale, float64(r.Min.Y+b.ch)/b.scale),
 			Max: geom.Pt(float64(r.Max.X)/b.scale, float64(r.Max.Y+b.ch)/b.scale)}
 	}
 	top := float64(b.ch) / b.scale
 	p.c.Save()
-	p.c.ClipRect(geom.Rect{Min: geom.Pt(0, top), Max: geom.Pt(b.uiW(), b.uiH())})
+	p.c.ClipRect(geom.Rect{Min: geom.Pt(float64(b.pageX())/b.scale, top), Max: geom.Pt(b.uiW(), b.uiH())}) // vtabs.go
 	if pk.sel.OK && (!pk.preview || pk.count == 0) {
 		// with the preview the elements are gone: nothing to mark
 		for _, m := range pk.matches {
@@ -385,14 +417,41 @@ func (b *Browser) epickTag(p *painter, r geom.Rect, label string, top float64) {
 func (b *Browser) paintEPickPanel(p *painter, top float64) {
 	pk := &b.epick
 	pk.ctl = pk.ctl[:0]
-	w := math.Min(pickPanelW, b.uiW()-24)
-	rows := 0
-	if pk.sel.OK {
-		rows = min(len(pk.sel.Filters), pickRows)
+	if pk.zap {
+		b.paintZapPanel(p, top) // picker_zap.go
+		return
 	}
+	w := math.Min(pickPanelW, b.uiW()-24)
+	inner := w - 28
+	// long texts wrap and long labels widen their controls
+	// (fitlayout.go): the panel grows rather than eliding them
+	var hint, unlock []string
+	var hides, preview string
+	var hidesLines []string // the count of hidden elements on its own row(s)
+	var vw float64
 	h := 70.0
-	if pk.sel.OK {
-		h = 170 + float64(rows)*pickRowH
+	if !pk.sel.OK {
+		s := i18n.T("picker.hint", "Point at an element of the page and click to pick it. Esc to leave.")
+		if pk.hover.OK {
+			s = i18n.T("picker.hint_hover", "Click to pick {element}", "element", pk.hover.Label)
+		}
+		hint = wrapLines(p, s, inner, 3)
+		h += 18 * float64(len(hint)-1)
+	} else {
+		// a fixed height: the controls stay put whatever the number of
+		// filters (Parent/Child clicked repeatedly)
+		h = 156 + float64(pickRows)*pickRowH
+		hides = i18n.T("picker.hides", "{n, plural, =0 {Hides no element on this page} one {Hides # element on this page} other {Hides # elements on this page}}", "n", max(pk.count, 0))
+		preview = i18n.T("picker.preview", "Preview")
+		vw = math.Max(96, math.Ceil(p.measure(preview)+24))
+		if p.measure(hides) > inner-vw-14 {
+			hidesLines = wrapLines(p, hides, inner, 2)
+			h += 22 + 18*float64(len(hidesLines)-1)
+		}
+		if pk.sel.Modal && len(pk.sel.Unlock) > 0 {
+			unlock = wrapLines(p, i18n.T("picker.unlock", "Also restore scrolling (this looks like a page-covering dialog)"), inner-20, 3)
+			h += 24 + 18*float64(len(unlock)-1)
+		}
 	}
 	if pk.msg != "" {
 		h += 20
@@ -405,6 +464,7 @@ func (b *Browser) paintEPickPanel(p *painter, top float64) {
 	panel := geom.RectXYWH(x, y, w, h)
 	// keep the panel away from the element being picked
 	if hr := pk.hover.Rect; !pk.sel.OK && pk.hover.OK {
+		hr = hr.Add(image.Pt(b.pageX(), 0)) // vtabs.go
 		c := geom.Rect{Min: geom.Pt(float64(hr.Min.X)/b.scale, float64(hr.Min.Y+b.ch)/b.scale),
 			Max: geom.Pt(float64(hr.Max.X)/b.scale, float64(hr.Max.Y+b.ch)/b.scale)}
 		if !c.Intersect(panel).Empty() && c.W() < b.uiW()/2 {
@@ -415,27 +475,30 @@ func (b *Browser) paintEPickPanel(p *painter, top float64) {
 	p.round(panel.Inset(-1, -1, -1, -1), 9, colPopupLine)
 	p.round(panel, 8, colPopup)
 	cx, cy := panel.Min.X+14, panel.Min.Y+10
-	inner := w - 28
-	p.text("Block element", cx, cy+13, inner-120, colText)
-	b.epickButton(p, "quit", "Quit", geom.RectXYWH(panel.Max.X-14-56, cy-2, 56, 24), false)
+	quit := i18n.T("picker.quit", "Quit")
+	qw := fitW(p, quit, 56, 10)
+	p.text(i18n.T("picker.title", "Block element"), cx, cy+13, inner-qw-8, colText)
+	b.epickButton(p, "quit", quit, geom.RectXYWH(panel.Max.X-14-qw, cy-2, qw, 24), false)
 	cy += 26
 	if !pk.sel.OK {
-		hint := "Point at an element of the page and click to pick it. Esc to leave."
-		if pk.hover.OK {
-			hint = "Click to pick " + pk.hover.Label
+		for _, s := range hint {
+			p.text(s, cx, cy+13, inner, colTextDim)
+			cy += 18
 		}
-		p.text(hint, cx, cy+13, inner, colTextDim)
-		cy += 22
+		cy += 4
 		if pk.msg != "" {
 			p.text(pk.msg, cx, cy+13, inner, colError)
 		}
 		return
 	}
-	p.text("Picked "+pk.sel.Label, cx, cy+13, inner-140, colTextDim)
-	b.epickButton(p, "up", "Parent", geom.RectXYWH(panel.Max.X-14-136, cy-2, 64, 22), !pk.sel.Up)
-	b.epickButton(p, "down", "Child", geom.RectXYWH(panel.Max.X-14-66, cy-2, 66, 22), !pk.sel.Down)
+	parent, child := i18n.T("picker.parent", "Parent"), i18n.T("picker.child", "Child")
+	cw := fitW(p, child, 66, 8)
+	pw := fitW(p, parent, 64, 8)
+	p.text(i18n.T("picker.picked", "Picked {element}", "element", pk.sel.Label), cx, cy+13, inner-cw-6-pw-6, colTextDim)
+	b.epickButton(p, "up", parent, geom.RectXYWH(panel.Max.X-14-cw-6-pw, cy-2, pw, 22), !pk.sel.Up)
+	b.epickButton(p, "down", child, geom.RectXYWH(panel.Max.X-14-cw, cy-2, cw, 22), !pk.sel.Down)
 	cy += 28
-	p.text("More specific", cx, cy+10, 0, colTextDim)
+	p.text(i18n.T("picker.filters", "Filters, most specific first"), cx, cy+10, 0, colTextDim)
 	old := p.size
 	p.size = 11
 	// the filters, specific to generic (a vertical slider of choices)
@@ -461,26 +524,49 @@ func (b *Browser) paintEPickPanel(p *painter, top float64) {
 		cy += pickRowH
 	}
 	p.size = old
-	p.text("More generic", cx, cy+10, 0, colTextDim)
-	cy += 18
-	n := "Hides no element on this page"
-	switch {
-	case pk.count == 1:
-		n = "Hides 1 element on this page"
-	case pk.count > 1:
-		n = "Hides " + strconv.Itoa(pk.count) + " elements on this page"
+	if k := len(pk.sel.Filters) - first; k < pickRows {
+		cy += float64(pickRows-k) * pickRowH // keep the rows' area
 	}
-	p.text(n, cx, cy+14, inner-110, colText)
-	b.epickCheck(p, "preview", "Preview", pk.preview, geom.RectXYWH(panel.Max.X-14-96, cy, 96, 20))
+	cy += 4
+	if len(hidesLines) > 0 {
+		for _, s := range hidesLines {
+			p.text(s, cx, cy+14, inner, colText)
+			cy += 18
+		}
+		cy += 4
+	} else {
+		p.text(hides, cx, cy+14, inner-vw-14, colText)
+	}
+	b.epickCheck(p, "preview", preview, pk.preview, geom.RectXYWH(panel.Max.X-14-vw, cy, vw, 20))
 	cy += 26
+	if len(unlock) > 0 {
+		r := geom.RectXYWH(cx, cy, inner, 20+18*float64(len(unlock)-1))
+		b.epickCheck(p, "unlock", unlock[0], pk.unlock, geom.RectXYWH(cx, cy, inner, 20))
+		pk.ctl[len(pk.ctl)-1].r = r // the whole text clicks
+		for i, s := range unlock[1:] {
+			p.text(s, cx+20, p.baseline(cy+18*float64(i+1), 20), inner-20, colText)
+		}
+		cy += r.H() + 4
+	}
 	if pk.msg != "" {
 		p.text(pk.msg, cx, cy+12, inner, colError)
 		cy += 20
 	}
-	b.epickButton(p, "create", "Create", geom.RectXYWH(panel.Max.X-14-80, cy, 80, 26), false)
-	b.epickButton(p, "zap", "Zap", geom.RectXYWH(panel.Max.X-14-80-8-64, cy, 64, 26), false)
+	create, zap := i18n.T("picker.create", "Create"), i18n.T("picker.zap", "Zap")
+	crw := fitW(p, create, 80, 10)
+	zw := fitW(p, zap, 64, 10)
+	b.epickButton(p, "create", create, geom.RectXYWH(panel.Max.X-14-crw, cy, crw, 26), false)
+	b.epickButton(p, "zap", zap, geom.RectXYWH(panel.Max.X-14-crw-8-zw, cy, zw, 26), false)
 	p.size = 11
-	p.text("Create: add to My filters. Zap: hide on this page only.", cx, cy+17, inner-170, colTextDim)
+	// the hint left of the buttons, on two lines if need be
+	zh := wrapLines(p, i18n.T("picker.zap_hint", "Zap: hide on this page only."), inner-crw-8-zw-10, 2)
+	if len(zh) == 1 {
+		p.text(zh[0], cx, cy+17, inner-crw-8-zw-10, colTextDim)
+	} else {
+		for i, s := range zh {
+			p.text(s, cx, cy+11+13*float64(i), inner-crw-8-zw-10, colTextDim)
+		}
+	}
 	p.size = old
 }
 
@@ -533,12 +619,12 @@ func (b *Browser) epickMenuEntry(t *tab, m engine.ContextMenu, es []menuEntry) [
 	if !strings.HasPrefix(t.url, "http://") && !strings.HasPrefix(t.url, "https://") {
 		return es
 	}
-	at := image.Pt(b.mouseX, b.mouseY-b.ch)
+	at := image.Pt(b.mouseX, b.mouseY).Sub(b.pageOrigin()) // vtabs.go
 	pick := at.Y >= 0 && b.inPage
 	if len(es) > 0 && !es[len(es)-1].sep {
 		es = append(es, menuEntry{sep: true})
 	}
-	return append(es, menuEntry{label: "Block element…", act: func() {
+	return append(es, menuEntry{label: i18n.T("picker.block_element", "Block element…"), act: func() {
 		if b.hasTab(t) && b.cur() == t {
 			b.startEPick(t, at, pick)
 		}

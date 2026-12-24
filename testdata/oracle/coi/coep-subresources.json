@@ -1,0 +1,9 @@
+{
+  "title": "COEP require-corp blocks a cross-origin no-cors image without CORP, allows CORP cross-origin; CORP same-origin blocks cross-origin and allows same-origin",
+  "source": "original",
+  "headers": {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "[R.xplain, R.xcorp, R.xso, R.own]"}
+  ]
+}

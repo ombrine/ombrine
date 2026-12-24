@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<title>MediaRecorder constructor, options, bitrates and the inactive state machine</title>
+<script src="reclog.js"></script>
+<body>
+<script>
+var vs = animatedCanvasStream(10);
+var empty = new MediaStream();
+var R = {};
+function desc(o) {
+  return ex(function () {
+    var m = new MediaRecorder(vs, o);
+    return [m.mimeType, m.state, m.videoBitsPerSecond, m.audioBitsPerSecond, m.audioBitrateMode, m.stream === vs].join();
+  });
+}
+R.errors = [
+  ex(function () { new MediaRecorder(); }),
+  ex(function () { new MediaRecorder(null); }),
+  ex(function () { new MediaRecorder({}); }),
+  ex(function () { new MediaRecorder(vs, 5); }),
+  ex(function () { new MediaRecorder(vs, {audioBitrateMode: 'foo'}); }),
+  ex(function () { new MediaRecorder(vs, {videoKeyFrameIntervalDuration: 1000, videoKeyFrameIntervalCount: 30}); }),
+  ex(function () { new MediaRecorder(vs, {mimeType: 'video/ogg'}); }),
+  ex(function () { new MediaRecorder(vs, {mimeType: 'audio/webm;codecs=vp8'}); })
+];
+R.bitrates = [desc(), desc({bitsPerSecond: 1000000}), desc({bitsPerSecond: 1000}), desc({bitsPerSecond: 1e12}),
+  desc({audioBitsPerSecond: 64000, videoBitsPerSecond: 500000}), desc({audioBitsPerSecond: 10, videoBitsPerSecond: 10}),
+  desc({audioBitsPerSecond: 1e9, videoBitsPerSecond: 1e10}), desc({audioBitsPerSecond: 64000, videoBitsPerSecond: 500000, bitsPerSecond: 3000000}),
+  desc({audioBitsPerSecond: -1}), desc({audioBitsPerSecond: NaN}), desc({audioBitrateMode: 'constant'})];
+R.mimes = [desc({mimeType: 'video/webm'}), desc({mimeType: 'audio/webm'}), desc({mimeType: 'VIDEO/WEBM;CODECS=VP8'}),
+  desc({mimeType: 'video/webm;codecs="vp8, opus"'}), desc({mimeType: ' video/webm'}), desc({mimeType: 'video/webm;foo=bar'}),
+  desc({mimeType: 'video/x-matroska'}), desc({mimeType: 'audio/webm;codecs=pcm'}), desc({videoKeyFrameIntervalCount: 30})];
+var m = new MediaRecorder(vs);
+R.inactive = [ex(function () { m.stop(); }), ex(function () { m.pause(); }), ex(function () { m.resume(); }), ex(function () { m.requestData(); })];
+R.startErrors = [
+  ex(function () { new MediaRecorder(empty).start(); }),
+  ex(function () { new MediaRecorder(vs, {mimeType: 'audio/webm'}).start(); })
+];
+var m2 = new MediaRecorder(vs);
+m2.start();
+R.started = [m2.state, m2.mimeType, ex(function () { m2.start(); })];
+m2.pause();
+R.paused = [m2.state, ex(function () { m2.pause(); }), m2.state];
+m2.resume();
+R.resumed = [m2.state, ex(function () { m2.resume(); })];
+m2.stop();
+R.stopped = m2.state;
+R.proto = Object.getOwnPropertyNames(MediaRecorder.prototype).sort();
+R.statics = Object.getOwnPropertyNames(MediaRecorder).sort();
+R.misc = [MediaRecorder.length, String(new MediaRecorder(vs)), new MediaRecorder(vs) instanceof EventTarget,
+  Object.getPrototypeOf(MediaRecorder.prototype) === EventTarget.prototype, ex(function () { return MediaRecorder.isTypeSupported(); })];
+R.blobEvent = [
+  ex(function () { var b = new BlobEvent('dataavailable', {data: new Blob(['x'])}); return [b.type, b.data.size, String(b.timecode), b.bubbles, b.cancelable].join(); }),
+  ex(function () { return new BlobEvent('x', {data: new Blob([]), timecode: 12.5}).timecode; }),
+  ex(function () { new BlobEvent('x', {}); }),
+  ex(function () { new BlobEvent('x'); }),
+  ex(function () { new BlobEvent('x', {data: 'not a blob'}); }),
+  Object.getOwnPropertyNames(BlobEvent.prototype).sort().join(),
+  BlobEvent.length
+];
+</script>

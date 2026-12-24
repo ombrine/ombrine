@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repro: object-fit:cover and background-size:cover ignore negative posOffset</title>
+<style>
+body { margin: 20px; font: 14px sans-serif; background: #fff; }
+.row { display: flex; gap: 24px; }
+.box { width: 200px; height: 200px; border: 2px solid #000; overflow: hidden; }
+.box img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; }
+.bg { width: 200px; height: 200px; border: 2px solid #000; background-size: cover; background-position: 50% 50%; background-repeat: no-repeat; }
+</style>
+<p>600x200 image: left third RED (#e11d48), middle third GREEN (#16a34a), right third BLUE (#2563eb).<br>
+In a 200x200 box with <code>cover</code> + <code>50% 50%</code>, Chromium shows pure <b>GREEN</b>. browser-go pins to <code>0,0</code> and shows pure <b>RED</b>.</p>
+<div class="row">
+  <div>
+    <div><code>object-fit: cover; object-position: 50% 50%</code></div>
+    <div class="box"><img id="im" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='200'%3E%3Crect x='0' y='0' width='200' height='200' fill='%23e11d48'/%3E%3Crect x='200' y='0' width='200' height='200' fill='%2316a34a'/%3E%3Crect x='400' y='0' width='200' height='200' fill='%232563eb'/%3E%3C/svg%3E"></div>
+  </div>
+  <div>
+    <div><code>background-size: cover; background-position: 50% 50%</code></div>
+    <div class="bg" style="background-image:url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='200'%3E%3Crect x='0' y='0' width='200' height='200' fill='%23e11d48'/%3E%3Crect x='200' y='0' width='200' height='200' fill='%2316a34a'/%3E%3Crect x='400' y='0' width='200' height='200' fill='%232563eb'/%3E%3C/svg%3E&quot;)"></div>
+  </div>
+</div>

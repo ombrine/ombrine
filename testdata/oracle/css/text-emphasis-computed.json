@@ -1,0 +1,188 @@
+{
+  "title": "text-emphasis-style/-color/-position, the text-emphasis shorthand and the -webkit- aliases: computed values, inheritance, filled alone by writing mode, invalid values",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#a",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#a",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#a",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#a",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#b",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#b",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#b",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#b",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#b",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#c",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#c",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#c",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#c",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#c",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#d",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#d",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#d",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#d",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#d",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#e",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#e",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#e",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#e",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#e",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#e1",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#e1",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#e1",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#e1",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#e1",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#f",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#f",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#f",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#f",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#f",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#g",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#g",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#g",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#g",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#g",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "css": "#g1",
+      "prop": "text-emphasis-style"
+    },
+    {
+      "css": "#g1",
+      "prop": "text-emphasis-color"
+    },
+    {
+      "css": "#g1",
+      "prop": "text-emphasis-position"
+    },
+    {
+      "css": "#g1",
+      "prop": "text-emphasis"
+    },
+    {
+      "css": "#g1",
+      "prop": "-webkit-text-emphasis"
+    },
+    {
+      "js": "[CSS.supports('text-emphasis','dot red'),CSS.supports('text-emphasis-position','auto'),CSS.supports('text-emphasis-style','filled open'),'webkitTextEmphasis' in document.body.style,document.styleSheets[0].cssRules[3].style.getPropertyValue('text-emphasis'),document.styleSheets[0].cssRules[0].style.getPropertyValue('text-emphasis-style'),document.styleSheets[0].cssRules[1].style.cssText]"
+    }
+  ]
+}

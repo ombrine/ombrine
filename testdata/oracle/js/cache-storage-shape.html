@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cache API: CacheStorage and Cache interface shape, open/has/delete/keys of CacheStorage</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<script>window.done=false;R.ops={};
+T("ifaces",function(){return [typeof caches,typeof CacheStorage,typeof Cache,caches instanceof CacheStorage,caches===caches,isSecureContext,
+  Object.prototype.toString.call(caches),Object.prototype.toString.call(Cache.prototype),"caches" in window]});
+T("ctors",function(){return [CacheStorage,Cache].map(function(C){try{new C();return "ok"}catch(e){return e.name}})});
+T("methods",function(){return ["open","has","delete","keys","match"].map(function(m){return m+":"+CacheStorage.prototype[m].length}).concat(
+  ["match","matchAll","add","addAll","put","delete","keys"].map(function(m){return m+":"+Cache.prototype[m].length}))});
+T("brand",function(){var p=CacheStorage.prototype.keys.call({});p.catch(function(){});return Object.prototype.toString.call(p)});
+(async function(){var O=R.ops,mine=["ora-s-b","ora-s-a","","42"];
+  // other cases of the run share the origin: only look at this case's caches
+  var K=async function(){return (await caches.keys()).filter(function(n){return mine.indexOf(n)>=0})};
+  for(const n of mine)await caches.delete(n);
+  O.empty=(await K()).length;
+  O.hasBefore=await caches.has("ora-s-b");
+  var c1=await caches.open("ora-s-b"),c2=await caches.open("ora-s-b");
+  O.sameObject=c1===c2;O.isCache=c1 instanceof Cache;
+  await caches.open("ora-s-a");await caches.open("");await caches.open(42);
+  O.keys=await K();
+  O.hasAfter=[await caches.has("ora-s-b"),await caches.has(""),await caches.has("42"),await caches.has("ora-s-c")];
+  O.del=[await caches.delete("ora-s-a"),await caches.delete("ora-s-a")];
+  O.keysAfterDel=await K();
+  await caches.open("ora-s-a");
+  O.keysReopen=await K();
+  try{await caches.open();O.openNoArg="ok"}catch(e){O.openNoArg=e.name}
+  O.matchNone=String(await caches.match("/nothing"));
+  O.matchMissingCache=String(await caches.match("/nothing",{cacheName:"none"}));
+  O.matchBadUrl=await caches.match("http://[bad").then(function(){return "ok"},function(e){return e.name});
+  await c1.put("/ora-s-x",new Response("x"));
+  O.matchAcross=await (await caches.match("/ora-s-x")).text();
+  O.matchNamed=await (await caches.match("/ora-s-x",{cacheName:"ora-s-b"})).text();
+  O.matchOtherName=String(await caches.match("/ora-s-x",{cacheName:"ora-s-a"}));
+  var all=await c1.matchAll(),ks=await c1.keys();
+  O.arrays=[Array.isArray(all),Array.isArray(ks),all.length,ks.length,Object.isFrozen(all),Object.isFrozen(ks)];
+  await caches.delete("ora-s-b");
+  O.deletedCacheMatch=String(await c1.match("/ora-s-x"));
+  for(const n of mine)await caches.delete(n);
+  O.final=(await K()).length;
+})().catch(function(e){R.ops.err=String(e)}).then(function(){window.done=true});
+</script>
+</body></html>

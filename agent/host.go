@@ -66,10 +66,13 @@ func ScopeDescription(s Scope) string {
 // Scopes is a set of scopes.
 type Scopes map[Scope]bool
 
-// DefaultIsolatedScopes are the scopes of a stdio session on a fresh
-// temporary profile.
+// DefaultIsolatedScopes are the default scopes of a stdio session: read
+// pages, navigate and interact. JavaScript evaluation (eval) and changing
+// cookies and storage (storage.write) are opt-in (-mcp-eval,
+// -mcp-storage-write or -mcp-scopes), and so is reading cookies and
+// storage (storage), which cmd/browser adds on a temporary profile.
 func DefaultIsolatedScopes() Scopes {
-	return Scopes{ScopeInspect: true, ScopeInteract: true, ScopeEval: true, ScopeStorage: true, ScopeStorageWrite: true}
+	return Scopes{ScopeInspect: true, ScopeInteract: true}
 }
 
 // ParseScopes parses a comma-separated scope list. "default" expands to

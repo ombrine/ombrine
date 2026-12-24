@@ -114,11 +114,16 @@ func (l *Loader) decide(ctx context.Context, req *Request, cur *url.URL) (*url.U
 	return cur, nil, nil
 }
 
-// localResponse builds the Response of a LocalResponse for the request
-// of req at u: readable by the requesting origin (CORS), never cached.
-func localResponse(req *Request, u *url.URL, urlList []*url.URL, fragment, rawFragment string, lr *LocalResponse) *Response {
+// localResponse builds the Response of a LocalResponse for the hop of
+// req at u (method and header are the hop's): readable by the requesting
+// origin (CORS), never cached. A CORS preflight of a blocked request
+// (OPTIONS with Access-Control-Request-Method) is answered with an empty
+// 204 granting the method and headers asked for, so the actual request
+// goes on to get the stand-in (uBO's redirect targets are readable by
+// every origin likewise); a failed preflight would fail the request just
+// as the block would.
+func localResponse(req *Request, method string, header http.Header, u *url.URL, urlList []*url.URL, fragment, rawFragment string, lr *LocalResponse) *Response {
 	h := http.Header{}
-	h.Set("Content-Type", lr.ContentType)
 	h.Set("Cache-Control", "no-store")
 	if req.Initiator != nil && (req.Initiator.Scheme == "http" || req.Initiator.Scheme == "https") {
 		h.Set("Access-Control-Allow-Origin", req.Initiator.Scheme+"://"+req.Initiator.Host)
@@ -126,10 +131,39 @@ func localResponse(req *Request, u *url.URL, urlList []*url.URL, fragment, rawFr
 	} else {
 		h.Set("Access-Control-Allow-Origin", "*")
 	}
+	if method == "" {
+		method = "GET"
+	}
+	status, statusText, body := 200, "OK", lr.Body
+	if acrm := header.Get("Access-Control-Request-Method"); method == "OPTIONS" && acrm != "" {
+		status, statusText, body = 204, "No Content", nil
+		h.Set("Access-Control-Allow-Methods", localHeaderValue(acrm))
+		if acrh := header.Get("Access-Control-Request-Headers"); acrh != "" {
+			h.Set("Access-Control-Allow-Headers", localHeaderValue(acrh))
+		}
+	} else {
+		h.Set("Content-Type", lr.ContentType)
+	}
 	final := *u
 	final.Fragment, final.RawFragment = fragment, rawFragment
-	resp := &Response{URL: &final, URLList: append(urlList, u), Status: 200, StatusText: "OK", Header: h,
-		Body: lr.Body, Redirected: len(urlList) > 0, Method: "GET"}
+	resp := &Response{URL: &final, URLList: append(urlList, u), Status: status, StatusText: statusText, Header: h,
+		Body: body, Redirected: len(urlList) > 0, Method: method}
 	resp.finishType()
 	return resp
+}
+
+// localHeaderValue bounds a preflight request header echoed into a local
+// response: printable ASCII only, at most 4 KiB.
+func localHeaderValue(s string) string {
+	const max = 4096
+	if len(s) > max {
+		s = s[:max]
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 0x20 && c < 0x7f {
+			b = append(b, c)
+		}
+	}
+	return string(b)
 }

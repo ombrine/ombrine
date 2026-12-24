@@ -31,6 +31,7 @@ type mutationObserver struct {
 	obj      *js.Object
 	records  []*mutationRecord
 	regs     []*mutationReg // registrations (including transient)
+	seq      uint64         // creation order (the notify order)
 }
 
 type mutationRecord struct {
@@ -43,6 +44,7 @@ type mutationRecord struct {
 
 type observerState struct {
 	observers []*mutationObserver // observers with registrations, creation order
+	created   uint64              // observers constructed so far (mutationObserver.seq)
 	regs      map[*dom.Node][]*mutationReg
 	pending   bool
 }
@@ -77,12 +79,26 @@ func (os *observerState) removeReg(r *mutationReg) {
 }
 
 func (os *observerState) ensureListed(o *mutationObserver) {
-	for _, x := range os.observers {
+	at := len(os.observers)
+	for i, x := range os.observers {
 		if x == o {
 			return
 		}
+		if x.seq > o.seq && at == len(os.observers) {
+			at = i
+		}
 	}
-	os.observers = append(os.observers, o)
+	os.observers = slices.Insert(os.observers, at, o)
+}
+
+// unlist drops o, which has no registrations or records left, from the
+// notify list, which would otherwise keep it (and its callback) alive
+// until the next notification. ensureListed puts it back in creation
+// order. Callers do not iterate os.observers across script.
+func (os *observerState) unlist(o *mutationObserver) {
+	if i := slices.Index(os.observers, o); i >= 0 {
+		os.observers = slices.Delete(os.observers, i, i+1)
+	}
 }
 
 // queue implements "queue a mutation record" for rec.
@@ -213,7 +229,8 @@ func (w *Window) installObservers() {
 		if !fn.IsCallable() {
 			c.TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.")
 		}
-		o := &mutationObserver{w: w, callback: fn, obj: c.This.Object()}
+		os.created++
+		o := &mutationObserver{w: w, callback: fn, obj: c.This.Object(), seq: os.created}
 		c.This.Object().SetHost(o)
 		return js.Undefined
 	}, 1)
@@ -299,6 +316,7 @@ func (w *Window) installObservers() {
 			os.removeReg(r)
 		}
 		o.records = nil
+		os.unlist(o)
 		return js.Undefined
 	})
 	mo.Method("takeRecords", 0, func(c *Call) js.Value {
@@ -366,9 +384,12 @@ func (w *Window) installObservers() {
 // ---------------------------------------------------------------------------
 // ResizeObserver / IntersectionObserver (driven by UpdateRenderingObservers)
 
+// renderingObservers lists the observers with targets, in the order
+// of their first observe() (listed numbers them).
 type renderingObservers struct {
 	resize       []*resizeObserver
 	intersection []*intersectionObserver
+	listed       uint64
 }
 
 type resizeTarget struct {
@@ -383,6 +404,7 @@ type resizeObserver struct {
 	callback js.Value
 	obj      *js.Object
 	targets  []*resizeTarget
+	order    uint64 // position in renderingObservers (0: never listed)
 }
 
 type intersectionTarget struct {
@@ -405,6 +427,7 @@ type intersectionObserver struct {
 	thresholds   []float64
 	targets      []*intersectionTarget
 	queued       []js.Value
+	order        uint64 // position in renderingObservers (0: never listed)
 }
 
 // boxSizes returns the border box and content box of el (document coords).
@@ -511,12 +534,32 @@ type resizeEntry struct {
 }
 
 func (w *Window) addResizeObserver(o *resizeObserver) {
-	for _, x := range w.rendering.resize {
-		if x == o {
-			return
-		}
+	w.rendering.resize = listObserver(&w.rendering, w.rendering.resize, o,
+		func(x *resizeObserver) *uint64 { return &x.order })
+}
+
+func (w *Window) addIntersectionObserver(o *intersectionObserver) {
+	w.rendering.intersection = listObserver(&w.rendering, w.rendering.intersection, o,
+		func(x *intersectionObserver) *uint64 { return &x.order })
+}
+
+// listObserver inserts o, unless listed already, into list (ordered by
+// order): an observer that observed nothing for a while, and so left the
+// list, gets its old place back.
+func listObserver[T comparable](r *renderingObservers, list []T, o T, order func(T) *uint64) []T {
+	if slices.Contains(list, o) {
+		return list
 	}
-	w.rendering.resize = append(w.rendering.resize, o)
+	if p := order(o); *p == 0 {
+		r.listed++
+		*p = r.listed
+	}
+	k := *order(o)
+	at := slices.IndexFunc(list, func(x T) bool { return *order(x) > k })
+	if at < 0 {
+		at = len(list)
+	}
+	return slices.Insert(list, at, o)
 }
 
 // removeResizeObserver drops o, which observes nothing any more, from
@@ -628,15 +671,7 @@ func (w *Window) installIntersectionObserver() {
 			}
 		}
 		o.targets = append(o.targets, &intersectionTarget{el: el, lastRatio: -1})
-		found := false
-		for _, x := range w.rendering.intersection {
-			if x == o {
-				found = true
-			}
-		}
-		if !found {
-			w.rendering.intersection = append(w.rendering.intersection, o)
-		}
+		w.addIntersectionObserver(o)
 		w.host.RequestRender()
 		return js.Undefined
 	})

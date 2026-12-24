@@ -7,10 +7,12 @@ import (
 	"fmt"
 	htmltemplate "html/template"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"browser/dom"
 	htmlp "browser/html"
+	"browser/internal/i18n"
 	"browser/netload"
 )
 
@@ -86,13 +88,17 @@ func (p *Page) fetchSearch(nav *pendingNav) {
 			return
 		}
 		msg := ""
-		if ferr != nil {
-			msg = ferr.Error()
+		var se searchStatusError
+		switch {
+		case errors.As(ferr, &se):
+			msg = i18n.T("search.http_error", "the search engine returned HTTP {status}", "status", i18n.Raw(strconv.Itoa(int(se))))
+		case ferr != nil:
+			msg = ferr.Error() // network error detail (English)
 		}
 		body = searchPageHTML(q, results, more, msg)
 	}
 	resp = &netload.Response{URL: nav.u, Status: 200, ContentType: "text/html", Charset: "utf-8",
-		Header: map[string][]string{"Content-Type": {"text/html; charset=utf-8"}}, Body: []byte(body)}
+		Header: map[string][]string{"Content-Type": {"text/html; charset=utf-8"}}, Body: []byte(body)} // i18n:ignore (MIME type)
 }
 
 // searchDDG fetches and parses one DuckDuckGo result page. more is the
@@ -113,7 +119,7 @@ func searchDDG(ctx context.Context, loader *netload.Loader, q, offset string) ([
 		return nil, "", err
 	}
 	if resp.Status != 200 {
-		return nil, "", fmt.Errorf("search engine returned HTTP %d", resp.Status)
+		return nil, "", searchStatusError(resp.Status)
 	}
 	src, err := netload.DecodeHTML(resp.Body, resp.Header.Get("Content-Type"))
 	if err != nil {
@@ -121,6 +127,13 @@ func searchDDG(ctx context.Context, loader *netload.Loader, q, offset string) ([
 	}
 	results, more := ParseDDGResults(src, ep)
 	return results, more, nil
+}
+
+// searchStatusError is a search endpoint response other than 200.
+type searchStatusError int
+
+func (e searchStatusError) Error() string {
+	return fmt.Sprintf("search engine returned HTTP %d", int(e)) // i18n:ignore (developer-facing)
 }
 
 // ParseDDGResults extracts the organic results of a DuckDuckGo HTML page
@@ -262,9 +275,9 @@ func unwrapDDGLink(base *url.URL, href string) string {
 	return u.String()
 }
 
-var searchTemplate = htmltemplate.Must(htmltemplate.New("search").Parse(`<!DOCTYPE html>
-<html><head><meta charset="utf-8">
-<title>{{if .Q}}{{.Q}} - Search{{else}}Search{{end}}</title>
+var searchTemplate = htmltemplate.Must(htmltemplate.New("search").Funcs(i18n.Funcs()).Parse(`<!DOCTYPE html>
+<html lang="{{Lang}}"><head><meta charset="utf-8">
+<title>{{if .Q}}{{T "search.title_q" "{q} - Search" "q" .Q}}{{else}}{{T "common.search" "Search"}}{{end}}</title>
 <style>
 body{font-family:sans-serif;margin:0;background:#fff;color:#222}
 header{padding:16px 24px;border-bottom:1px solid #ddd;background:#fafafa}
@@ -280,28 +293,32 @@ main{max-width:680px;padding:8px 24px 32px}
 .more{font-size:15px}
 footer{color:#777;font-size:12px;padding:0 24px 24px}
 ` + internalDarkCSS + `</style></head><body>
-<header><form action="about:search" method="get"><input type="text" name="q" value="{{.Q}}" autofocus><input type="submit" value="Search"></form></header>
+<header><form action="about:search" method="get"><input type="text" name="q" value="{{.Q}}" aria-label="{{T "search.query_label" "Search terms"}}" autofocus><input type="submit" value="{{T "common.search" "Search"}}"></form></header>
 <main>
-{{if .Err}}<p class="err">Search failed: {{.Err}}</p>{{end}}
-{{if and .Q (not .Results) (not .Err)}}<p>No results for <b>{{.Q}}</b>.</p>{{end}}
+{{if .Err}}<p class="err">{{T "search.failed" "Search failed: {err}" "err" .Err}}</p>{{end}}
+{{if and .Q (not .Results) (not .Err)}}<p>{{.NoResults}}</p>{{end}}
 {{range .Results}}<div class="r"><a class="t" href="{{.URL}}">{{.Title}}</a><div class="u">{{.Display}}</div><div class="s">{{.Snippet}}</div></div>
 {{end}}
-{{if .More}}<p class="more"><a id="more" href="{{.More}}">More results</a></p>{{end}}
+{{if .More}}<p class="more"><a id="more" href="{{.More}}">{{T "search.more" "More results"}}</a></p>{{end}}
 </main>
-<footer>Results from DuckDuckGo, rebuilt without scripts.{{if .Q}} <a href="{{.Direct}}">Open on duckduckgo.com</a>{{end}}</footer>
+<footer>{{T "search.footer" "Results from DuckDuckGo, rebuilt without scripts."}}{{if .Q}} <a href="{{.Direct}}">{{T "search.open_ddg" "Open on duckduckgo.com"}}</a>{{end}}</footer>
 </body></html>`))
 
 // searchPageHTML renders the internal result page. Every value is
 // escaped by html/template; URLs are http(s) or about:search.
 func searchPageHTML(q string, results []SearchResult, more, errMsg string) string {
 	type data struct {
-		Q       string
-		Results []SearchResult
-		More    htmltemplate.URL
-		Direct  string
-		Err     string
+		Q         string
+		Results   []SearchResult
+		More      htmltemplate.URL
+		Direct    string
+		Err       string
+		NoResults htmltemplate.HTML
 	}
 	d := data{Q: q, Results: results, Err: errMsg}
+	if q != "" && len(results) == 0 && errMsg == "" {
+		d.NoResults = markupHTML(i18n.T("search.no_results", "No results for {q}.", "q", emph(q)))
+	}
 	if more != "" && q != "" {
 		d.More = htmltemplate.URL("about:search?q=" + url.QueryEscape(q) + "&s=" + more)
 	}

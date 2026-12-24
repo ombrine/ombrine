@@ -1,0 +1,13 @@
+{
+  "title": "A CSP <meta> inserted by script into <head> applies from then on (also after removal or content change); one inserted into <body> is ignored",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "R.img"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

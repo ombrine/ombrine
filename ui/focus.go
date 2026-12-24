@@ -5,22 +5,28 @@ import (
 	"strings"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 	"browser/profile"
 )
 
 // Keyboard navigation of the chrome, as in Chromium:
 //
-//   - F6 / Shift+F6 (Ctrl+F6 too) cycle the panes: the address bar, the
-//     bookmarks bar (when shown) and the page content.
+//   - F6 / Shift+F6 (Ctrl+F6 too) cycle the panes, in Chromium's order:
+//     the address bar, the bookmarks bar (when shown), the infobars (when
+//     shown), the page content and the AI assistant panel (when open).
 //   - Alt+Shift+T focuses the toolbar (its first enabled button).
 //   - Tab / Shift+Tab walk the chrome items in order: the tab strip (one
 //     stop, the focused tab), back, forward, reload/stop, site
 //     information, address bar, bookmark star, menu, then the bookmarks
 //     bar (one stop); Tab from the last item enters the page, Shift+Tab
 //     from the tab strip too.
-//   - Left/Right move within the toolbar, the tab strip (tabs, new tab,
-//     tab search) and the bookmarks bar; Home/End jump to the ends.
+//   - Left/Right move within the toolbar (over the address bar, which
+//     only Tab enters, as Chromium's roving toolbar focus), the tab strip
+//     (tabs, new tab, tab search), the bookmarks bar and an infobar's
+//     buttons; Home/End jump to the ends.
+//   - The infobars (session restore, "This page needs JavaScript") follow
+//     the bookmarks bar in Tab order, one stop per button.
 //   - Enter/Space activate the focused button (select the focused tab).
 //   - Escape returns focus to the page.
 //
@@ -57,7 +63,13 @@ func (b *Browser) toolbarItems() []string {
 		out = append(out, "siteinfo")
 	}
 	out = append(out, "addr")
-	if t != nil && bookmarkable(t.url) {
+	if b.readerShown() {
+		out = append(out, "reader") // reader.go
+	}
+	if b.xlChipShown() {
+		out = append(out, "xlchip") // translate.go
+	}
+	if t != nil && bookmarkable(t.url) && b.starShown() {
 		out = append(out, "star")
 	}
 	if b.shieldShown() {
@@ -66,11 +78,16 @@ func (b *Browser) toolbarItems() []string {
 	if b.chromeShown() { // jsbutton.go
 		if v := b.jsViewOf(t); b.jsShown() && v.usable {
 			out = append(out, "js")
-			if v.pinEnabled() {
+			if v.pinEnabled() && b.toolbarShows("jspin") {
 				out = append(out, "jspin")
 			}
 		}
-		out = append(out, "theme")
+		if b.toolbarShows("theme") {
+			out = append(out, "theme")
+		}
+	}
+	if b.assistButtonShown() {
+		out = append(out, "assistant") // assistant_panel.go
 	}
 	if b.downloadsButtonShown() {
 		out = append(out, "downloads") // downloads.go
@@ -83,6 +100,9 @@ func (b *Browser) toolbarItems() []string {
 func (b *Browser) tabStripItems() []string {
 	if !b.chromeShown() {
 		return nil
+	}
+	if b.vtabsOn() {
+		return b.vtFocusItems() // vtabs.go
 	}
 	L := b.layoutStrip()
 	out := make([]string, 0, len(b.tabs)+2)
@@ -117,6 +137,34 @@ func (b *Browser) barItems() []string {
 
 func isBarItem(name string) bool { return strings.HasPrefix(name, "bm") }
 
+// infobarItems returns the buttons of the shown infobars in Tab order:
+// the session bar (sessionbar.go), then the JavaScript bar
+// (jsinfobar.go).
+func (b *Browser) infobarItems() []string {
+	var out []string
+	if b.sessionBarShown() && b.chromeShown() {
+		out = append(out, "sessbarbtn")
+		if b.sbar.kind == sessionBarProfileInUse {
+			out = append(out, "sessbarbtn2") // profilelocked.go
+		}
+		out = append(out, "sessbarclose")
+	}
+	if b.jsBarShown() {
+		out = append(out, "jsbaralways")
+		if _, once := b.jsBarLabels(); once != "" {
+			out = append(out, "jsbaronce")
+		}
+		out = append(out, "jsbarclose")
+	}
+	out = append(out, b.gpuBarItems()...) // gpuinfobar.go
+	return append(out, b.xlBarItems()...) // translate_bar.go
+}
+
+// isInfobarItem reports whether name is an infobar button.
+func isInfobarItem(name string) bool {
+	return strings.HasPrefix(name, "sessbar") || strings.HasPrefix(name, "jsbar") || isGPUBarItem(name) || isXLBarItem(name)
+}
+
 // isStripItem reports whether name is a tab strip item.
 func isStripItem(name string) bool {
 	return strings.HasPrefix(name, "tab") && name != "tabstrip" || name == "newtab"
@@ -144,6 +192,11 @@ func (b *Browser) itemValid(name string) bool {
 		}
 	}
 	for _, s := range b.barItems() {
+		if s == name {
+			return true
+		}
+	}
+	for _, s := range b.infobarItems() {
 		if s == name {
 			return true
 		}
@@ -201,7 +254,7 @@ func (b *Browser) tabStops() []string {
 	if len(b.barItems()) > 0 {
 		stops = append(stops, "barstrip")
 	}
-	return stops
+	return append(stops, b.infobarItems()...)
 }
 
 // tabStripStop returns the item the tab strip stop lands on: the
@@ -263,6 +316,24 @@ func (b *Browser) arrowMove(dir int) {
 	if isBarItem(cur) {
 		group = b.barItems()
 	}
+	switch {
+	case strings.HasPrefix(cur, "sessbar"), strings.HasPrefix(cur, "jsbar"), isGPUBarItem(cur), isXLBarItem(cur):
+		group = group[:0:0]
+		for _, s := range b.infobarItems() {
+			if s[:5] == cur[:5] { // the same bar
+				group = append(group, s)
+			}
+		}
+	case !isStripItem(cur) && !isBarItem(cur):
+		// the toolbar: arrows step over the address bar (a text field
+		// would keep them as caret moves)
+		group = group[:0:0]
+		for _, s := range b.toolbarItems() {
+			if s != "addr" {
+				group = append(group, s)
+			}
+		}
+	}
 	i := -1
 	for j, s := range group {
 		if s == cur {
@@ -301,7 +372,11 @@ func (b *Browser) activateChrome(name string) {
 			b.userAction(t).Reload()
 		}
 	case name == "star":
-		b.toggleBookmark()
+		b.starClicked(true) // bmedit.go: like a click (opens the editor; never deletes)
+	case name == "reader":
+		b.toggleReader() // reader.go
+	case name == "xlchip":
+		b.xlChipClick() // translate.go
 	case name == "menu":
 		b.openPopup(popupMenu, true)
 	case name == "siteinfo":
@@ -314,6 +389,8 @@ func (b *Browser) activateChrome(name string) {
 		b.jsActivate(name) // jsbutton.go
 	case name == "downloads":
 		b.toggleDownloadsBubble() // downloads.go
+	case name == "assistant":
+		b.toggleAssistant() // assistant_panel.go
 	case name == "newtab":
 		b.acc.kfocus = ""
 		b.stripClick(name) // new tab, address bar focused
@@ -332,7 +409,7 @@ func (b *Browser) activateChrome(name string) {
 			if it.bm.Folder {
 				entries := b.folderEntries(it.bm.ID)
 				if len(entries) == 0 {
-					entries = []menuEntry{{label: "(empty)", disabled: true}}
+					entries = []menuEntry{{label: i18n.T("focus.empty", "(empty)"), disabled: true}}
 				}
 				b.openMenu(entries, it.rect, false, true)
 			} else {
@@ -341,6 +418,18 @@ func (b *Browser) activateChrome(name string) {
 		}
 	case strings.HasPrefix(name, "agent"):
 		b.agentChromeAction(name) // agent_ui.go
+	case strings.HasPrefix(name, "sessbar"):
+		b.sessionBarAction(name) // sessionbar.go
+	case strings.HasPrefix(name, "jsbar"):
+		b.jsBarAction(strings.TrimPrefix(name, "jsbar")) // jsinfobar.go
+	case isGPUBarItem(name):
+		b.gpuBarAction(strings.TrimPrefix(name, "gpubar")) // gpuinfobar.go
+	case isXLBarItem(name):
+		b.xlBarAction(strings.TrimPrefix(name, "xlbar")) // translate_bar.go
+	case strings.HasPrefix(name, "xlpop"):
+		b.xlPopAction(strings.TrimPrefix(name, "xlpop")) // translate_pop.go
+	case strings.HasPrefix(name, "tabgroup"):
+		b.vtActivate(name) // vtabs.go: a group header of the side list
 	case strings.HasPrefix(name, "close"):
 		if _, ok := hitIndex(name, "close"); ok {
 			b.stripClick(name)
@@ -415,6 +504,9 @@ func (b *Browser) chromeFocusKey(e platform.KeyEvent) bool {
 	if !e.Down {
 		return true
 	}
+	if b.vtabsFocusKey(e, focus) { // vtabs.go: Up/Down, group headers, Delete
+		return true
+	}
 	switch {
 	case e.Key == "Tab" && plain:
 		if mods.Shift() {
@@ -432,6 +524,8 @@ func (b *Browser) chromeFocusKey(e platform.KeyEvent) bool {
 		b.arrowMove(2)
 	case (e.Key == "Enter" || e.Key == " " || e.Code == "Space") && plain:
 		b.activateChrome(focus)
+	case (e.Key == "ContextMenu" || e.Key == "F10" && mods.Shift()) && b.toolbarCtxKey(focus):
+		// toolbar_custom.go: show/hide toolbar buttons
 	case e.Key == "Escape":
 		b.focusPage(0)
 	default:
@@ -448,16 +542,35 @@ func (b *Browser) paneCycle(back bool) {
 		b.focusPage(0)
 		return
 	}
+	// Chromium's pane order: the toolbar's address bar, the bookmarks
+	// bar, the infobars, the page (then the side panel)
 	panes := []string{"addr"}
 	if bar := b.barItems(); len(bar) > 0 {
 		panes = append(panes, bar[0])
 	}
+	infobar := -1
+	if ib := b.infobarItems(); len(ib) > 0 {
+		infobar = len(panes)
+		panes = append(panes, ib[0])
+	}
 	panes = append(panes, "")
+	if b.as.open && b.assistW() > 0 {
+		panes = append(panes, "assistpane") // assistant_a11y.go: the AI assistant panel
+	}
 	cur := b.focusedItem()
 	i := len(panes) - 1 // the page
+	if panes[i] == "assistpane" {
+		i--
+	}
 	switch {
+	case b.as.focus && b.as.open:
+		i = len(panes) - 1
+		b.as.focus = false
+		b.as.dirty = true
 	case isBarItem(cur):
 		i = 1
+	case isInfobarItem(cur) && infobar >= 0:
+		i = infobar
 	case cur != "":
 		i = 0 // anywhere in the toolbar or tab strip
 	}
@@ -465,6 +578,10 @@ func (b *Browser) paneCycle(back bool) {
 		i = (i + len(panes) - 1) % len(panes)
 	} else {
 		i = (i + 1) % len(panes)
+	}
+	if panes[i] == "assistpane" {
+		b.focusAssistPane()
+		return
 	}
 	if panes[i] == "" {
 		b.focusPage(0)
@@ -490,6 +607,10 @@ func (b *Browser) chromeItemRect(name string) (geom.Rect, bool) {
 		return b.addressRect(), true
 	case "star":
 		return b.starRect(), true
+	case "reader":
+		return b.readerRect(), b.readerShown() // reader.go
+	case "xlchip":
+		return b.xlChipRect(), b.xlChipShown() // translate.go
 	case "menu":
 		return b.menuButtonRect(), true
 	case "siteinfo":
@@ -500,6 +621,23 @@ func (b *Browser) chromeItemRect(name string) (geom.Rect, bool) {
 		return b.jsButtonRect(name), name == "theme" || b.jsShown()
 	case "downloads":
 		return b.downloadsButtonRect(), b.downloadsButtonShown()
+	case "assistant":
+		return b.assistButtonRect(), b.assistButtonShown()
+	case "sessbarbtn", "sessbarclose", "sessbarbtn2":
+		if !b.sessionBarShown() {
+			return geom.Rect{}, false
+		}
+		if name == "sessbarbtn2" {
+			return b.sessionBarSecond(b.painter(nil)), b.sbar.kind == sessionBarProfileInUse // profilelocked.go
+		}
+		btn, cls := b.sessionBarButtons(b.painter(nil)) // sessionbar.go
+		if name == "sessbarbtn" {
+			return btn, true
+		}
+		return cls, true
+	}
+	if isInfobarItem(name) {
+		return geom.Rect{}, false // jsinfobar.go draws its own ring (it is an overlay)
 	}
 	if isBarItem(name) {
 		st := &b.fx.bar
@@ -513,6 +651,9 @@ func (b *Browser) chromeItemRect(name string) (geom.Rect, bool) {
 			return st.items[i].rect, true
 		}
 		return geom.Rect{}, false
+	}
+	if b.vtabsOn() && isStripItem(name) {
+		return geom.Rect{}, false // vtabs_paint.go: the side list draws its focus ring
 	}
 	L := b.layoutStrip()
 	switch name {
@@ -543,11 +684,21 @@ func (b *Browser) paintFocusRing(p *painter) {
 	}
 	rad := 8.0
 	switch {
+	case strings.HasPrefix(name, "sessbar"):
+		// outside the button: a ring inside would vanish on its accent fill
+		paintOuterFocusRing(p, r)
+		return
 	case strings.HasPrefix(name, "tab"):
 		rad = 7
-	case name == "back" || name == "forward" || name == "reload":
+	case tbIsIcon(name): // toolbar_layout.go: round icon buttons
 		r = r.Inset(1, 1, 1, 1)
 		rad = r.H() / 2
 	}
 	p.strokeRound(r.Inset(1, 1, 1, 1), rad, 2, colFocus)
+}
+
+// paintOuterFocusRing draws a focus ring just outside button r (buttons
+// filled with the accent colour: the infobars').
+func paintOuterFocusRing(p *painter, r geom.Rect) {
+	p.strokeRound(r.Inset(-3, -3, -3, -3), 7, 2, colFocus)
 }

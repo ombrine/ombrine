@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"browser/dom"
 	"browser/gfx"
 	"browser/imagecodec"
 	"browser/internal/geom"
@@ -37,10 +38,12 @@ import (
 // drawImage/createImageBitmap decode a discarded image on demand
 // (imageFor).
 //
-// Animated images (all frames decoded up front) are charged too but never
-// discarded: an animation that does not fit falls back to its first frame,
-// which is an ordinary still image. SVG images rasterized for canvas are
-// charged while cached.
+// Animated images are charged too: a small one for all its frames, which
+// it keeps; a larger one for its display buffer and, while it plays near
+// the viewport, for the canvas of the decoder that composes its frames
+// again (animdec.go). An animation that does not fit falls back to its
+// first frame, which is an ordinary still image. SVG images rasterized
+// for canvas are charged while cached.
 
 const (
 	pageImageBudget64 = 512 << 20
@@ -98,6 +101,12 @@ type pageMem struct {
 	// guarded by decodes.mu)
 	decSlots int
 	decBytes int64
+	// (loop goroutine) time the paint pass syncAt spent decoding on the
+	// event loop (syncRoom, hiddentrim.go)
+	syncAt    uint64
+	syncSpent time.Duration
+	// (loop goroutine) the quiet-time trim of far bitmaps (imagetrim.go)
+	far imageTrim
 }
 
 // docMem is a document's accountants (docState.mem).
@@ -105,6 +114,9 @@ type docMem struct {
 	img     memAcct
 	font    memAcct
 	evicted int // image entries of this document holding a placeholder
+	// animKept is the bytes of the frames kept by the small animations
+	// of the document (animKeepDocBytes; worker goroutines)
+	animKept atomic.Int64
 }
 
 // memAcct charges one document's bytes of one kind to the page and the
@@ -235,16 +247,18 @@ func stillLimits() imagecodec.Limits {
 }
 
 // rasterInfo returns what the image header tells about the first frame:
-// its size, its decoded size in bytes, the working memory a decode takes
-// (the decoder's estimate plus the conversion to RGBA) and the format.
-// ok is false if the header is unusable.
+// its size (upright: after its EXIF orientation), its decoded size in
+// bytes, the working memory a decode takes (the decoder's estimate plus
+// the conversion to RGBA) and the format. ok is false if the header is
+// unusable.
 func rasterInfo(b []byte) (w, h int, n, work int64, format string, ok bool) {
 	info, err := imagecodec.DecodeInfo(b, imagecodec.Options{Limits: stillLimits()})
 	if err != nil || info.Width <= 0 || info.Height <= 0 {
 		return 0, 0, 0, 0, info.Format, false
 	}
 	n = int64(info.Width) * int64(info.Height) * 4
-	return info.Width, info.Height, n, info.WorkingBytes + n, info.Format, true
+	w, h = imagecodec.OrientedSize(info.Width, info.Height, imagecodec.Orientation(b))
+	return w, h, n, info.WorkingBytes + n, info.Format, true
 }
 
 // decodeStop returns the Stop hook of ds's decodes: they end when the
@@ -303,31 +317,38 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 		if lim := maxImg/4 - int64(w)*int64(h); lim < px {
 			px = lim // the display buffer counts too
 		}
-		if px > 0 && ds.reserveImageBytes(px*4+size) {
-			// the frames are charged above; the decoder's own canvas
-			// and scratch are admitted as working memory
+		// reserved: the display buffer, and either the frames a small
+		// animation keeps (animKeepBytes) or the canvas of the decoder
+		// of a larger one (two canvases with a frame disposed to the
+		// previous one); never more than the frames the limits allow
+		keep := min(animKeepBytes.Load(), animKeepDocBytes-ds.mem.animKept.Load())
+		res := min(px*4+size, max(keep, 0)+3*size)
+		if px > 0 && ds.reserveImageBytes(res) {
+			// the decoder's scratch is admitted as working memory
 			var a *animState
 			if t, ok := acquireDecode(&ds.p.mem, 2*size, ds.decodeStop(true)); ok {
-				a = decodeAnimatedLimit(b, &ds.animPixels, px)
+				a = decodeAnimatedLimit(b, &ds.animPixels, px, keep)
 				t.release()
 			}
-			// frames are within px (MaxTotalFramePixels); the display
-			// buffer is one more frame
 			if a != nil {
-				if cost := (int64(len(a.frames)) + 1) * size; cost <= px*4+size {
-					ds.releaseImageBytes(px*4 + size - cost)
+				if cost := a.chargedBytes(); cost <= res {
+					if a.frames != nil {
+						ds.mem.animKept.Add(cost - size)
+					}
+					ds.releaseImageBytes(res - cost)
 					return decoded{img: a.buf, anim: a, ok: true, cost: cost}
 				}
 			}
-			ds.releaseImageBytes(px*4 + size)
+			ds.releaseImageBytes(res)
 		}
 	}
 	// the bitmap and the decoder's own copy of it are charged to the
 	// page while the decoder runs, and its whole working memory to the
 	// process-wide decode admission (decodesched.go), so concurrent
 	// decodes stay within both; an image that does not fit is decoded
-	// when it is painted
-	if !ds.reserveImageBytes(2 * size) {
+	// when it is painted; so is every still image that arrives in a
+	// background tab that was trimmed (hiddentrim.go)
+	if ds.p.hidTrimmed.Load() || !ds.reserveImageBytes(2*size) {
 		return decoded{ok: true, deferred: true, w: w, h: h, full: size, enc: b, work: work, format: format}
 	}
 	t, admitted := acquireDecode(&ds.p.mem, work, ds.decodeStop(true))
@@ -400,7 +421,13 @@ func decodeRasterStop(b []byte, stop func() bool) (m *image.RGBA) {
 	if err != nil || img == nil {
 		return nil
 	}
-	return toRGBA(img)
+	m = toRGBA(img)
+	if o := imagecodec.Orientation(b); o > 1 && m != nil {
+		// upright once, here: painting, canvas, ImageBitmap and WebGL all
+		// get these pixels (image-orientation: from-image, imgorient.go)
+		m = imagecodec.OrientRGBA(m, o)
+	}
+	return m
 }
 
 // placeholderRGBA is a w×h transparent image backed by one row (Stride
@@ -440,6 +467,7 @@ func (ds *docState) evictImage(e *imgEntry) {
 	ds.releaseImageBytes(e.cost)
 	e.cost = 0
 	e.evicted = true
+	ds.syncUnoriented(e)
 	ds.mem.evicted++
 	ds.p.mem.evicted++
 	ds.p.mem.relGen++
@@ -497,7 +525,14 @@ func (ds *docState) redecodeIn(e *imgEntry, precise, now, room bool) bool {
 	if e.rgba == nil || !e.evicted {
 		return e.rgba != nil
 	}
-	if e.decodeBroken || e.decoding {
+	if e.decodeBroken {
+		return false
+	}
+	// a decode already runs on a worker (redecodeAsync): its bitmap is
+	// waited for, unless this one is shown in the frame and is short;
+	// the worker's result is then dropped (finishRedecode)
+	sync := now || e.cheapDecode() && ds.p.mem.syncRoom()
+	if e.decoding && !(sync && room) {
 		return false
 	}
 	if e.failed && e.failRel == ds.p.mem.relGen && e.failTick == ds.p.mem.tick {
@@ -511,12 +546,13 @@ func (ds *docState) redecodeIn(e *imgEntry, precise, now, room bool) bool {
 		e.failed, e.failRel, e.failTick = true, ds.p.mem.relGen, ds.p.mem.tick
 		return false
 	}
-	if now || e.cheapDecode() {
+	if sync {
 		t := forceAcquireDecode(&ds.p.mem, e.work)
 		var m *image.RGBA
 		t0 := time.Now()
 		ds.p.safely("image decode", func() { m = decodeRaster(e.enc) })
 		e.decodeDur = max(time.Since(t0), 1)
+		ds.p.mem.syncSpent += e.decodeDur
 		t.release()
 		return ds.finishRedecode(e, m, need, precise)
 	}
@@ -583,6 +619,7 @@ func (ds *docState) finishRedecode(e *imgEntry, m *image.RGBA, need int64, preci
 	ds.mem.evicted--
 	ds.p.mem.evicted--
 	e.lastUse = ds.p.mem.tick
+	ds.syncUnoriented(e)
 	ds.imageRedecoded(e, precise)
 	return true
 }
@@ -685,7 +722,12 @@ func (p *Page) underImagePressure() bool {
 // prepareImages runs right before ds paints region (document
 // coordinates): it records which <img> bitmaps are painted (LRU) and
 // decodes discarded ones in the region. Cheap when the page is not under
-// memory pressure.
+// memory pressure: nothing to do when no bitmap of ds is discarded, and
+// only the discarded ones are looked at while the page is well within
+// its budget (bitmaps discarded far from a quiet viewport, imagetrim.go,
+// or while the page was hidden, hiddentrim.go), where which bitmaps are
+// painted need not be recorded. Those are also decoded ahead, on worker
+// goroutines, when they come within imageAheadViewports of the viewport.
 //
 // Only the images within half a viewport of what is shown are pinned
 // and may discard others to get their pixels back. The rest of region
@@ -697,25 +739,48 @@ func (ds *docState) prepareImages(region geom.Rect) {
 	p := ds.p
 	if ds.parent == nil {
 		p.mem.tick++
+		p.noteImageViewport(ds) // imagetrim.go
 	}
 	if ds.unloaded || ds.tree == nil || !p.underImagePressure() || len(ds.imgNodes) == 0 {
 		return
+	}
+	light := p.mem.imgBytes.Load() <= pageImageBudget.Load()/2
+	if light && ds.mem.evicted == 0 {
+		return // nothing to bring back, and use need not be recorded
 	}
 	// a margin of half a viewport above and below
 	vp := ds.viewport()
 	m := vp.H / 2
 	lo, hi := region.Min.Y-m, region.Max.Y+m
 	coreLo, coreHi := max(lo, ds.scrollY-m), min(hi, ds.scrollY+vp.H+m)
+	// a region that reaches further from the viewport than the bitmaps
+	// the quiet-time trim keeps is not a frame but a capture of the
+	// document (a full-page snapshot): its bitmaps are decoded for it,
+	// whatever a decode takes
+	capture := region.Min.Y < ds.scrollY-imageFarViewports*vp.H || region.Max.Y > ds.scrollY+(1+imageFarViewports)*vp.H
+	light = light && !capture
+	farLo, farHi := lo, hi
+	if light {
+		farLo = min(lo, ds.scrollY-imageAheadViewports*vp.H)
+		farHi = max(hi, ds.scrollY+(1+imageAheadViewports)*vp.H)
+	}
 	tick := p.mem.tick
-	var want, ahead []*imgEntry
-	for n, u := range ds.imgNodes {
-		e := ds.images[u]
+	var want, ahead, far []*imgEntry
+	var wantY []float64 // order key of want (wantOrder)
+	visit := func(n *dom.Node, e *imgEntry) {
 		if e == nil || e.rgba == nil || e.state != imgOK || !n.IsConnected() {
-			continue
+			return
 		}
 		r, ok := ds.tree.BorderBox(n)
-		if !ok || r.Max.Y < lo || r.Min.Y > hi {
-			continue
+		if !ok || r.Max.Y < farLo || r.Min.Y > farHi {
+			return
+		}
+		if r.Max.Y < lo || r.Min.Y > hi {
+			// not painted yet: decoded ahead
+			if e.evicted {
+				far = append(far, e)
+			}
+			return
 		}
 		if r.Max.Y < coreLo || r.Min.Y > coreHi {
 			// prepaint only: more recent than unused bitmaps, not pinned
@@ -725,22 +790,85 @@ func (ds *docState) prepareImages(region geom.Rect) {
 			if e.evicted {
 				ahead = append(ahead, e)
 			}
-			continue
+			return
 		}
 		if e.lastUse != tick {
 			e.lastUse = tick
 			if e.evicted {
 				want = append(want, e)
+				wantY = append(wantY, wantOrder(r.Min.Y, r.Max.Y, ds.scrollY, vp.H))
 			}
 		}
 	}
+	if light {
+		for u, e := range ds.images {
+			if !e.evicted {
+				continue
+			}
+			for n := range ds.imgNodesOf(u) {
+				visit(n, e)
+			}
+		}
+	} else {
+		for n, u := range ds.imgNodes {
+			visit(n, ds.images[u])
+		}
+	}
+	// what is on screen first, top to bottom: the decodes of one pass
+	// on the event loop are bounded together (syncRoom), and the map
+	// order of the walk above must not decide which image is shown at
+	// once and which a frame later
+	sort.Sort(&wantSort{want, wantY})
 	for _, e := range want {
 		ds.redecode(e, true, false)
 	}
 	for _, e := range ahead {
+		if capture {
+			e.lastUse = tick // (not discarded for the rest of the capture)
+			ds.redecode(e, true, true)
+			continue
+		}
 		ds.redecodeIn(e, true, false, false)
 	}
+	for _, e := range far {
+		ds.redecodeAhead(e)
+	}
 }
+
+// redecodeAhead decodes a discarded bitmap that is not painted yet, on a
+// worker goroutine, if its bytes fit the budget as it is.
+func (ds *docState) redecodeAhead(e *imgEntry) {
+	if e.rgba == nil || !e.evicted || e.decodeBroken || e.decoding {
+		return
+	}
+	if ds.reserveImageBytes(e.full) {
+		ds.redecodeAsync(e, e.full)
+	}
+}
+
+// wantOrder is the sort key of a discarded image with box [top, bottom]
+// that a paint pass wants back: images that intersect the viewport
+// [scrollY, scrollY+vh] come first, top to bottom, then the ones in the
+// margin around it, nearest first.
+func wantOrder(top, bottom, scrollY, vh float64) float64 {
+	if bottom >= scrollY && top <= scrollY+vh {
+		return top - scrollY - vh // (negative or zero: before every other)
+	}
+	if bottom < scrollY {
+		return scrollY - bottom
+	}
+	return top - (scrollY + vh)
+}
+
+// wantSort sorts the images a paint pass decodes by wantOrder.
+type wantSort struct {
+	e []*imgEntry
+	y []float64
+}
+
+func (w *wantSort) Len() int           { return len(w.e) }
+func (w *wantSort) Less(i, j int) bool { return w.y[i] < w.y[j] }
+func (w *wantSort) Swap(i, j int)      { w.e[i], w.e[j] = w.e[j], w.e[i]; w.y[i], w.y[j] = w.y[j], w.y[i] }
 
 // useImage is called when e's bitmap is requested outside layout (paint
 // of CSS/SVG images, canvas): it records the use and decodes a discarded

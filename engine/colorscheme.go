@@ -35,7 +35,10 @@ func (p *Page) prefersDarkScheme() bool { return p.prefersDark || p.dark }
 
 // MediaEnv returns the document's media environment (webapi.MediaEnvHost:
 // matchMedia sees the same user preferences as style sheets).
-func (h *host) MediaEnv() css.MediaEnv { return h.ds.mediaEnv() }
+func (h *host) MediaEnv() css.MediaEnv {
+	h.ds.syncViewportMeta() // viewport.go
+	return h.ds.mediaEnv()
+}
 
 // PrefersDark reports whether the page's documents match
 // (prefers-color-scheme: dark) (page goroutine, inside Do).

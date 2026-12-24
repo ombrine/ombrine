@@ -16,8 +16,10 @@ type Settings struct {
 	DefaultProvider string `json:"defaultProvider,omitempty"`
 	DefaultModel    string `json:"defaultModel,omitempty"`
 	// Scopes are the agent scopes the assistant's browser tools get (the
-	// MCP scope names). nil: DefaultScopes.
-	Scopes []string `json:"scopes,omitempty"`
+	// MCP scope names). nil: DefaultScopes; empty (not nil): none. Never
+	// omitted when empty: "scopes":[] (every permission turned off) must
+	// not come back as the defaults (null or absent does).
+	Scopes []string `json:"scopes"`
 	// ActWithoutAsking turns "ask before acting" off for clicks, typing
 	// and navigation (consequential actions always ask).
 	ActWithoutAsking bool `json:"actWithoutAsking,omitempty"`
@@ -28,6 +30,29 @@ type Settings struct {
 	UploadDir string `json:"uploadDir,omitempty"`
 	// MaxSteps bounds the model calls per message (0 = default).
 	MaxSteps int `json:"maxSteps,omitempty"`
+	// PanelWidth is the side panel's width in chrome px (0 = default),
+	// set by dragging its edge.
+	PanelWidth int `json:"panelWidth,omitempty"`
+	// SaveChats keeps chats in the profile (ChatStore); off by default
+	// and never in private windows.
+	SaveChats bool `json:"saveChats,omitempty"`
+	// TranslateTo is the language tag "Translate page" uses ("" = the
+	// browser's language).
+	TranslateTo string `json:"translateTo,omitempty"`
+	// KeepYolo starts every chat of the profile in YOLO mode (no
+	// confirmations at all; ui/assistant_mode.go). Off by default; never
+	// in private windows.
+	KeepYolo bool `json:"keepYolo,omitempty"`
+	// TranslateAlways are the languages (primary subtags) whose pages are
+	// translated in place without a click (translate_prefs.go; opt-in,
+	// never in private windows); TranslateNever the sites never
+	// translated; TranslateAutoOK: the user acknowledged that automatic
+	// translation sends page text to the provider; TranslateRecent the
+	// target languages chosen in the translation bar, newest last.
+	TranslateAlways []string `json:"translateAlways,omitempty"`
+	TranslateNever  []string `json:"translateNever,omitempty"`
+	TranslateAutoOK bool     `json:"translateAutoOK,omitempty"`
+	TranslateRecent []string `json:"translateRecent,omitempty"`
 }
 
 // Bounds of stored settings (a damaged or hostile prefs file is cut to
@@ -45,12 +70,20 @@ func DefaultScopes() agent.Scopes {
 	return agent.Scopes{agent.ScopeInspect: true, agent.ScopeInteract: true, agent.ScopeAllTabs: true}
 }
 
-// AgentScopes returns the configured scopes.
+// AgentScopes returns the configured scopes. Unknown names grant
+// nothing (a damaged list never widens to the defaults).
 func (s *Settings) AgentScopes() agent.Scopes {
 	if s.Scopes == nil {
 		return DefaultScopes()
 	}
-	sc, _ := agent.ParseScopes(strings.Join(s.Scopes, ","))
+	sc := agent.Scopes{}
+	for _, n := range s.Scopes {
+		for _, k := range agent.AllScopes {
+			if string(k) == strings.TrimSpace(n) {
+				sc[k] = true
+			}
+		}
+	}
 	return sc
 }
 
@@ -120,6 +153,7 @@ func (s *Settings) normalize() {
 			}
 		}
 		p.Models = ms
+		p.normalizeHeaders(pre.Custom)
 		ps = append(ps, p)
 	}
 	s.Providers = ps
@@ -150,6 +184,13 @@ func (s *Settings) normalize() {
 	if len(s.UploadDir) > 4096 {
 		s.UploadDir = ""
 	}
+	if s.PanelWidth < 0 || s.PanelWidth > 4000 {
+		s.PanelWidth = 0
+	}
+	if LanguageName(s.TranslateTo) == "" {
+		s.TranslateTo = ""
+	}
+	s.normalizeTranslate() // translate_prefs.go
 }
 
 // NextCustomID returns an unused id for a new provider of preset.

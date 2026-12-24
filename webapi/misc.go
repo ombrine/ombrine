@@ -25,7 +25,7 @@ func (w *Window) installMisc() {
 }
 
 // ---------------------------------------------------------------------------
-// Web Storage
+// Web Storage (the storage event: webstorage.go)
 
 // StorageQuota is the per-area quota in UTF-16 code units (keys + values).
 const StorageQuota = 5 * 1024 * 1024
@@ -42,6 +42,9 @@ func (s *storageHost) store() Storage {
 			return nil // opaque origins (data:, sandboxed) have no storage
 		}
 		s.area = s.w.host.Storage(s.session)
+		if s.area != nil {
+			s.w.watchStorage(s.session) // the storage event (webstorage.go)
+		}
 	}
 	return s.area
 }
@@ -58,32 +61,86 @@ func utf16Len(s string) int {
 	return n
 }
 
+func storageQuotaErr(key string) error {
+	return DOMErr("QuotaExceededError", "Failed to execute 'setItem' on 'Storage': Setting the value of '"+key+"' exceeded the quota.")
+}
+
+// setItem implements setItem and the named property setter; a change
+// is reported to the other documents of the area (storage event).
 func (s *storageHost) setItem(key, value string) error {
 	st := s.store()
 	if st == nil {
 		return DOMErr("SecurityError", "Storage is disabled for this document.")
 	}
-	if old, ok := st.Get(key); ok && old == value {
-		return nil
-	}
-	used := 0
-	for i := 0; i < st.Len(); i++ {
-		k, ok := st.Key(i)
-		if !ok || k == key {
-			continue
+	var old string
+	var had bool
+	if sw, ok := st.(StorageSwapper); ok {
+		o, h, err := sw.Swap(key, value)
+		if err != nil {
+			return storageQuotaErr(key)
 		}
-		v, _ := st.Get(k)
-		used += utf16Len(k) + utf16Len(v)
+		if h && o == value {
+			return nil
+		}
+		old, had = o, h
+	} else {
+		o, h := st.Get(key)
+		if h && o == value {
+			return nil
+		}
+		used := 0
+		for i := 0; i < st.Len(); i++ {
+			k, ok := st.Key(i)
+			if !ok || k == key {
+				continue
+			}
+			v, _ := st.Get(k)
+			used += utf16Len(k) + utf16Len(v)
+		}
+		if used+utf16Len(key)+utf16Len(value) > StorageQuota {
+			return storageQuotaErr(key)
+		}
+		if err := st.Set(key, value); err != nil {
+			return storageQuotaErr(key)
+		}
+		old, had = o, h
 	}
-	if used+utf16Len(key)+utf16Len(value) > StorageQuota {
-		return DOMErr("QuotaExceededError", "Failed to execute 'setItem' on 'Storage': Setting the value of '"+key+"' exceeded the quota.")
-	}
-	if err := st.Set(key, value); err != nil {
-		return DOMErr("QuotaExceededError", err.Error())
-	}
+	s.w.publishStorage(s.session, StorageChange{Key: key, OldValue: old, OldNull: !had, NewValue: value})
 	return nil
 }
 
+// removeItem implements removeItem and the named property deleter.
+func (s *storageHost) removeItem(st Storage, key string) {
+	var old string
+	var had bool
+	if sw, ok := st.(StorageSwapper); ok {
+		old, had = sw.Take(key)
+	} else if old, had = st.Get(key); had {
+		st.Remove(key)
+	}
+	if had {
+		s.w.publishStorage(s.session, StorageChange{Key: key, OldValue: old, NewNull: true})
+	}
+}
+
+// clear implements clear(): an empty area changes nothing (no event).
+func (s *storageHost) clear(st Storage) {
+	var had bool
+	if sw, ok := st.(StorageSwapper); ok {
+		had = sw.ClearAll()
+	} else if had = st.Len() > 0; had {
+		st.Clear()
+	}
+	if had {
+		s.w.publishStorage(s.session, StorageChange{KeyNull: true, OldNull: true, NewNull: true})
+	}
+}
+
+// storageHooks are the Storage object's named properties (WebIDL legacy
+// platform object with a named getter, setter and deleter; checked
+// against Chromium): a name the prototype has ("length", "getItem") is
+// not a named property, so assigning it creates an ordinary own
+// property unless the area already holds that key.
 type storageHooks struct {
 	s     *storageHost
 	proto *js.Object
@@ -108,18 +165,27 @@ func (h *storageHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value, boo
 	return js.Undefined, false, nil
 }
 
-func (h *storageHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Value) (bool, error) {
+// named reports whether assigning key goes to the area (not a symbol,
+// not a name of the prototype unless the area holds it).
+func (h *storageHooks) named(rt *js.Runtime, key js.PropertyKey) bool {
 	if key.IsSymbol() {
-		return false, nil
+		return false
 	}
 	if h.shadowed(rt, key) {
 		st := h.s.store()
 		if st == nil {
-			return false, nil
+			return false
 		}
 		if _, ok := st.Get(key.String()); !ok {
-			return false, nil
+			return false
 		}
+	}
+	return true
+}
+
+func (h *storageHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Value) (bool, error) {
+	if !h.named(rt, key) {
+		return false, nil
 	}
 	str, err := rt.ToString(v)
 	if err != nil {
@@ -140,12 +206,14 @@ func (h *storageHooks) Delete(rt *js.Runtime, key js.PropertyKey) (bool, error) 
 		return false, nil
 	}
 	if _, ok := st.Get(key.String()); ok {
-		st.Remove(key.String())
+		h.s.removeItem(st, key.String())
 		return true, nil
 	}
 	return false, nil
 }
 
+// OwnKeys lists the area's keys in its order (Storage has no indexed
+// properties: integer-like keys are not moved first, as in Chromium).
 func (h *storageHooks) OwnKeys(rt *js.Runtime) []js.PropertyKey {
 	st := h.s.store()
 	if st == nil {
@@ -153,22 +221,35 @@ func (h *storageHooks) OwnKeys(rt *js.Runtime) []js.PropertyKey {
 	}
 	n := st.Len()
 	keys := make([]js.PropertyKey, 0, n)
-	var idx, named []js.PropertyKey
 	for i := 0; i < n; i++ {
-		k, ok := st.Key(i)
-		if !ok {
-			continue
-		}
-		pk := js.StrKey(k)
-		if _, isIdx := pk.Index(); isIdx {
-			idx = append(idx, pk)
-		} else {
-			named = append(named, pk)
+		if k, ok := st.Key(i); ok {
+			keys = append(keys, js.StrKey(k))
 		}
 	}
-	keys = append(keys, idx...)
-	return append(keys, named...)
+	return keys
 }
+
+// DefineOwn: Object.defineProperty with a value stores it (as a string);
+// an accessor is refused with Chromium's TypeError.
+func (h *storageHooks) DefineOwn(rt *js.Runtime, key js.PropertyKey, d js.PropertyDescriptor) (bool, bool, error) {
+	if !h.named(rt, key) {
+		return false, false, nil
+	}
+	if d.HasGet || d.HasSet {
+		return true, false, h.s.w.toJSError(TypeErr("Failed to set a named property '%s' on 'Storage': Accessor properties are not allowed.", key.String()))
+	}
+	if !d.HasValue {
+		return false, false, nil
+	}
+	handled, err := h.SetOwn(rt, key, d.Value)
+	return handled, handled && err == nil, err
+}
+
+// PreventExtensions and SetIntegrity: a legacy platform object cannot be
+// made non-extensible (TypeError, as in Chromium).
+func (h *storageHooks) PreventExtensions(rt *js.Runtime) (bool, error) { return false, nil }
+
+func (h *storageHooks) SetIntegrity(rt *js.Runtime, frozen bool) (bool, error) { return false, nil }
 
 func (w *Window) installStorage() {
 	sc := w.DefineClass("Storage", "", nil, 0)
@@ -199,35 +280,54 @@ func (w *Window) installStorage() {
 	})
 	sc.Method("removeItem", 1, func(c *Call) js.Value {
 		c.Need(1)
-		need(c).Remove(c.Str(0))
+		st := need(c)
+		sh(c).removeItem(st, c.Str(0))
 		return js.Undefined
 	})
-	sc.Method("clear", 0, func(c *Call) js.Value { need(c).Clear(); return js.Undefined })
+	sc.Method("clear", 0, func(c *Call) js.Value {
+		st := need(c)
+		sh(c).clear(st)
+		return js.Undefined
+	})
 
 	get := func(session bool) Fn {
 		return func(c *Call) js.Value {
-			slot := &w.localStorageObj
-			if session {
-				slot = &w.sessionStorageObj
+			// Web Storage is keyed by the effective origin: documents
+			// with an opaque origin (sandboxed without allow-same-origin,
+			// data:) get a SecurityError, even when their URL has a tuple
+			// origin. file: documents (opaque per document) keep storage,
+			// as in Chrome. Third-party frames keep their partitioned
+			// storage when third-party cookies are blocked (Chromium does
+			// too); only blocking every cookie of a site disables it
+			// there, a setting we do not have.
+			o := w.storageObject(session)
+			if o == nil {
+				c.DOMError("SecurityError", "Failed to read the '"+map[bool]string{false: "localStorage", true: "sessionStorage"}[session]+"' property from 'Window': Access is denied for this document.")
 			}
-			if *slot == nil {
-				// Web Storage is keyed by the effective origin: documents
-				// with an opaque origin (sandboxed without
-				// allow-same-origin, data:) get a SecurityError, even
-				// when their URL has a tuple origin. file: documents
-				// (opaque per document) keep storage, as in Chrome.
-				if o := w.effOrigin(); o.IsOpaque() && !o.IsFile() {
-					c.DOMError("SecurityError", "Failed to read the '"+map[bool]string{false: "localStorage", true: "sessionStorage"}[session]+"' property from 'Window': Access is denied for this document.")
-				}
-				h := &storageHost{w: w, session: session}
-				*slot = w.rt.NewExoticObject(sc.JS, h, &storageHooks{s: h, proto: sc.Proto()})
-			}
-			return (*slot).Value()
+			return o.Value()
 		}
 	}
 	win := w.classes["Window"]
 	win.Getter("localStorage", get(false))
 	win.Getter("sessionStorage", get(true))
+}
+
+// storageObject returns the window's localStorage or sessionStorage
+// object (created on first use); nil for an opaque origin.
+func (w *Window) storageObject(session bool) *js.Object {
+	slot := &w.localStorageObj
+	if session {
+		slot = &w.sessionStorageObj
+	}
+	if *slot == nil {
+		if o := w.effOrigin(); o.IsOpaque() && !o.IsFile() {
+			return nil
+		}
+		sc := w.classes["Storage"]
+		h := &storageHost{w: w, session: session}
+		*slot = w.rt.NewExoticObject(sc.JS, h, &storageHooks{s: h, proto: sc.Proto()})
+	}
+	return *slot
 }
 
 // document.fonts and FontFace: see fontface.go.

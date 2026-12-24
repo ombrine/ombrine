@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"browser/dom"
+	"browser/internal/csp"
 	"browser/internal/secfetch"
 	"browser/js"
 	"browser/media/webvtt"
@@ -311,6 +312,11 @@ func (t *textTrack) startLoad(gen int) {
 		w.Post("media", fail)
 		return
 	}
+	// CSP media-src governs <track> (csp.go)
+	if u = w.cspUpgrade(u); !w.cspAllowsRequest(csp.MediaSrc, u) {
+		w.Post("media", fail)
+		return
+	}
 	// the track's CORS mode comes from the media element's crossorigin
 	// attribute: same-origin without it (a cross-origin track then fails
 	// to load), else CORS with the matching credentials mode; always a
@@ -318,7 +324,7 @@ func (t *textTrack) startLoad(gen int) {
 	org := w.effOrigin()
 	sr := secfetch.Request{URL: u, Dest: netload.DestEmpty, Mode: secfetch.SameOrigin, Origin: org,
 		Initiator: w.docURL(), TopLevel: w.topDocURL(), InitiatorAddressSpace: w.addrSpace(),
-		MaxBodySize: webvtt.MaxFileSize}
+		MaxBodySize: webvtt.MaxFileSize, CrossSiteAncestor: w.crossSiteAncestor(), ReferrerPolicy: w.docReferrerPolicy()}
 	if p := n.Parent; p != nil && isMediaNode(p) {
 		if co, ok := p.GetAttribute("crossorigin"); ok {
 			sr.Mode = secfetch.CORS

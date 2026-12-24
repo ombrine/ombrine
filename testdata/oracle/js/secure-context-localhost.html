@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Secure contexts: http pages of 127.0.0.1 and of localhost (also in a cross-site frame) are secure contexts</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}iframe{width:10px;height:10px;border:0}</style></head>
+<body>
+<script>
+window.R={top:[location.protocol,window.isSecureContext,typeof crypto.subtle]};
+addEventListener("message",function(e){var d=JSON.parse(e.data);R[d.id]=d.r;});
+var X=location.href.replace("127.0.0.1","localhost").replace(/[^\/]*$/,"secure-context-localhost-child.html");
+document.write('<iframe src="'+X+'?a"></iframe>');
+</script>
+</body></html>

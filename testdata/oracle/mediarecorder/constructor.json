@@ -1,0 +1,26 @@
+{
+  "title": "MediaRecorder: constructor argument and option errors, bitrate allocation (bitsPerSecond split, defaults, uint32 conversion), mimeType kept as written, exceptions of start/pause/resume/requestData by state, prototype members, BlobEvent",
+  "probes": [
+    {
+      "js": "R.errors"
+    },
+    {
+      "js": "R.bitrates"
+    },
+    {
+      "js": "R.mimes"
+    },
+    {
+      "js": "[R.inactive, R.startErrors]"
+    },
+    {
+      "js": "[R.started, R.paused, R.resumed, R.stopped]"
+    },
+    {
+      "js": "[R.proto, R.statics, R.misc]"
+    },
+    {
+      "js": "R.blobEvent"
+    }
+  ]
+}

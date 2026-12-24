@@ -69,17 +69,29 @@ func tileStep(t *testing.T, d *Doc, what string, wantTiled bool) {
 	p.dirty = true
 	p.renderStep()
 	tiled := p.tiles.stats.frames > before
-	ds0 := p.cur
-	whole := func(v float64) bool { v *= p.dpr; return v == float64(int64(v)) }
-	if wantTiled && !tiled && whole(ds0.scrollX) && whole(ds0.scrollY) {
-		t.Errorf("%s: frame not painted from the tile cache", what)
+	if wantTiled && !tiled {
+		t.Errorf("%s: frame not painted from the tile cache (fallback %v)", what, p.tiles.stats.fallback)
 	}
 	ds := p.cur
 	tree := ds.layoutTree()
 	ref := image.NewRGBA(p.frame.Rect)
-	ds.paintInto(ref, tree, ds.scrollX, ds.scrollY, true)
-	if n, at := pixelDiff(p.frame, ref); n > 0 {
-		t.Errorf("%s (scroll %v,%v tiled=%v): %d pixels differ, first at %v: got %v want %v", what, ds.scrollX, ds.scrollY, tiled, n, at, p.frame.RGBAAt(at.X, at.Y), ref.RGBAAt(at.X, at.Y))
+	// (a fractional offset is painted at the nearest device pixel)
+	sx, sy := ds.scrollX, ds.scrollY
+	if x, y, ok := p.snapScroll(ds, tree); ok {
+		sx, sy = x, y
+		tree.SetScroll(nil, x, y)
+		defer tree.SetScroll(nil, ds.scrollX, ds.scrollY)
+	}
+	ds.paintInto(ref, tree, sx, sy, true)
+	// (upper scrolling layers of layers in paint order are composited
+	// from transparent bands: translucent content overlapping there
+	// rounds a level or two differently)
+	tol := 0
+	if tiled && p.tiles.nScroll > 1 {
+		tol = 2
+	}
+	if n, at := countDiff(p.frame, ref, tol); n > 0 {
+		t.Errorf("%s (scroll %v,%v tiled=%v): %d pixels differ, first at %v: got %v want %v", what, sx, sy, tiled, n, at, p.frame.RGBAAt(at.X, at.Y), ref.RGBAAt(at.X, at.Y))
 	}
 }
 

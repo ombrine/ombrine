@@ -1,0 +1,16 @@
+{
+  "title": "CSP base-uri 'self': a same-origin <base href> applies; a later script-set cross-origin base href is ignored",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "[R.base1,R.href1]"
+    },
+    {
+      "js": "[R.base2,R.href2]"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

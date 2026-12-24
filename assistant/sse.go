@@ -59,6 +59,7 @@ type sseReader struct {
 	line    []byte
 	pending [][]byte
 	idle    *idleReader
+	started bool // the first line was read (a leading BOM is dropped)
 }
 
 // newSSEReader wraps body (closed by the caller). If lim.Idle > 0 the
@@ -151,9 +152,21 @@ func (r *sseReader) next() (sseEvent, error) {
 			}
 			return sseEvent{}, err
 		}
+		if !r.started {
+			r.started = true
+			l = bytes.TrimPrefix(l, []byte("\xef\xbb\xbf")) // one leading BOM (WHATWG)
+		}
 		if len(l) == 0 {
 			if have {
 				return r.dispatch()
+			}
+			// a block without data lines (event: ping) is not an event
+			if r.name != "" {
+				r.name = ""
+				r.events++
+				if r.lim.MaxEvents > 0 && r.events > r.lim.MaxEvents {
+					return sseEvent{}, ErrTooLarge
+				}
 			}
 			continue
 		}
@@ -180,7 +193,6 @@ func (r *sseReader) next() (sseEvent, error) {
 				value = value[:128]
 			}
 			r.name = string(value)
-			have = true
 		default:
 			// id, retry and unknown fields are ignored
 		}

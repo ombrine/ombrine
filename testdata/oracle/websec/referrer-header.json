@@ -1,0 +1,13 @@
+{
+  "title": "Referrer policy: the document Referrer-Policy header (last valid token) is the default of scripts, images, fetch, XHR, frames and workers; element and meta policies override it",
+  "source": "original",
+  "wait": "window.done===true",
+  "headers": {
+    "Referrer-Policy": "origin, bogus-token"
+  },
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ]
+}

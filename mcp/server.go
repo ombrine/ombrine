@@ -30,6 +30,11 @@ type Options struct {
 	// rejected calls: err says why). Called on the request goroutine.
 	OnCall     func(s *Session, c *Call)
 	OnCallDone func(s *Session, c *Call, r *Result, err error, d time.Duration)
+	// ToolView, if set, adapts tools/list to the session: it returns the
+	// tool as session s sees it (e.g. a changed description) and false to
+	// hide it. tools/list is then cached per session ("private"). Hidden
+	// tools can still be called (the handler decides).
+	ToolView func(s *Session, t Tool) (Tool, bool)
 }
 
 // Errors passed to OnCallDone for calls refused before the handler ran.
@@ -348,6 +353,9 @@ func (s *Server) serve(ctx context.Context, c *conn, m *message, notify func([]b
 		if err := noCursor(m.p); err != nil {
 			return nil, err
 		}
+		if s.opts.ToolView != nil && c.sess != nil {
+			return s.finish(e, map[string]any{"tools": s.toolsJSONFor(c.sess)}, 60000, "private")
+		}
 		return s.finish(e, map[string]any{"tools": s.toolsJSON()}, 300000, "public")
 	case "tools/call":
 		return s.callTool(ctx, c, e, m, notify, busy)
@@ -455,6 +463,30 @@ func (s *Server) toolsJSON() json.RawMessage {
 		b = []byte("[]")
 	}
 	s.toolsCache.Store(&b)
+	return b
+}
+
+// toolsJSONFor is tools/list as session sess sees it (Options.ToolView).
+func (s *Server) toolsJSONFor(sess *Session) json.RawMessage {
+	s.mu.RLock()
+	tools := make([]Tool, 0, len(s.tools))
+	for _, t := range s.tools {
+		tools = append(tools, *t)
+	}
+	s.mu.RUnlock()
+	list := make([]toolWire, 0, len(tools))
+	for _, t := range tools {
+		v, ok := s.opts.ToolView(sess, t)
+		if !ok {
+			continue
+		}
+		list = append(list, toolWire{t.Name, v.Title, v.Description, t.InputSchema, v.Annotations})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	b, err := json.Marshal(list)
+	if err != nil {
+		b = []byte("[]")
+	}
 	return b
 }
 

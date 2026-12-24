@@ -18,6 +18,7 @@ import (
 	"browser/css"
 	"browser/dom"
 	"browser/js"
+	"browser/webgl"
 )
 
 // canvasState holds per-window state of the canvas bindings.
@@ -28,6 +29,21 @@ type canvasState struct {
 	// bitmaps tracks the live pixel buffers (context bitmaps and
 	// ImageBitmaps) of the window for the memory budget.
 	bitmaps map[weak.Pointer[image.RGBA]]struct{}
+	// glPage is the WebGL page state (budget, live contexts), lazily
+	// created by the first WebGL context (webgl.go).
+	glPage *webgl.Page
+	// shared is the page's canvas budget (offscreen_xfer.go), shared
+	// with the dedicated workers the page starts; published is this
+	// realm's share of it (its live pixels at the last reservePixels)
+	shared    *canvasShared
+	published int64
+	// placeholder links (offscreen_xfer.go): links of this window's
+	// placeholders (freed on Close), OffscreenCanvases with a
+	// placeholder owned by this realm, and those with a frame to commit
+	links       []weak.Pointer[offscreenLink]
+	owned       []*surface
+	dirty       []*surface
+	flushPosted bool
 }
 
 // canvasBudget bounds the pixels of all live canvas bitmaps and
@@ -48,43 +64,67 @@ func bitmapPixels(width, height int) int64 {
 	return n
 }
 
-// livePixels sums the tracked live buffers (pruning collected ones),
-// excluding skip.
-func (cv *canvasState) livePixels(skip *image.RGBA) int64 {
-	var total int64
+// livePixels sums the tracked live buffers (pruning collected ones):
+// all of them, and all but skip.
+func (cv *canvasState) livePixels(skip *image.RGBA) (all, kept int64) {
 	for wp := range cv.bitmaps {
 		img := wp.Value()
 		if img == nil {
 			delete(cv.bitmaps, wp)
 			continue
 		}
+		n := int64(len(img.Pix) / 4)
+		all += n
 		if img != skip {
-			total += int64(len(img.Pix) / 4)
+			kept += n
 		}
 	}
-	return total
+	return all, kept
 }
 
-// reservePixels reports whether n more pixels fit in the budget (old, if
-// non-nil, is a buffer being replaced). It collects garbage once before
-// giving up.
+// fitsPixels publishes this realm's live pixels in the page budget and
+// reports whether n more fit (old, if non-nil, is a buffer being
+// replaced).
+func (w *Window) fitsPixels(n int64, old *image.RGBA) bool {
+	cv := w.cv
+	all, kept := cv.livePixels(old)
+	var others int64
+	if cv.shared != nil {
+		others = cv.shared.px.Add(all-cv.published) - all
+		cv.published = all
+	}
+	return kept+n+others <= canvasBudget
+}
+
+// reservePixels reports whether n more pixels fit in the budget (the
+// page's, shared with its workers; old, if non-nil, is a buffer being
+// replaced). It collects garbage once before giving up.
 func (w *Window) reservePixels(n int64, old *image.RGBA) bool {
 	if n <= 0 {
 		return true
 	}
-	if w.cv.livePixels(old)+n <= canvasBudget {
+	if w.fitsPixels(n, old) {
 		return true
 	}
 	runtime.GC()
-	return w.cv.livePixels(old)+n <= canvasBudget
+	return w.fitsPixels(n, old)
 }
 
-// trackBitmap adds a buffer to the budget.
+// trackBitmap adds a buffer to the budget (published in the page's at
+// once; reservePixels reconciles collected buffers).
 func (w *Window) trackBitmap(img *image.RGBA) {
 	if img == nil || len(img.Pix) == 0 {
 		return
 	}
-	w.cv.bitmaps[weak.Make(img)] = struct{}{}
+	wp := weak.Make(img)
+	if _, ok := w.cv.bitmaps[wp]; ok {
+		return
+	}
+	w.cv.bitmaps[wp] = struct{}{}
+	if n := int64(len(img.Pix) / 4); w.cv.shared != nil {
+		w.cv.shared.px.Add(n)
+		w.cv.published += n
+	}
 }
 
 // canvasUserData is the dom.Node user-data key of a <canvas>'s surface.
@@ -106,7 +146,21 @@ type surface struct {
 	// references cannot be compared, so recreating it is unobservable.
 	wrappers      map[any]weak.Pointer[js.Object]
 	renderPending bool
-	inSetter      bool // width/height setter running (observer skips)
+	inSetter      bool    // width/height setter running (observer skips)
+	gl            *glHost // WebGL context (webgl.go); exclusive with ctx
+	// bmr: ImageBitmapRenderingContext (canvas_bitmaprenderer.go);
+	// exclusive with ctx and gl
+	bmr *bitmapRenderer
+	// transferControlToOffscreen (offscreen_xfer.go): the element's
+	// surface points at the OffscreenCanvas it handed out (transferred)
+	// and shows the frames committed to phLink; the OffscreenCanvas
+	// commits to link wherever it lives (linkDirty: a commit is due)
+	transferred *surface
+	phLink      *offscreenLink
+	link        *offscreenLink
+	linkDirty   bool
+	// detached: an OffscreenCanvas transferred away (structured clone)
+	detached bool
 }
 
 // maxCanvasAttr is the largest value width/height reflect (HTML
@@ -146,6 +200,10 @@ func (w *Window) surfaceOf(n *dom.Node, create bool) *surface {
 // markDirty asks the engine to repaint a connected canvas after drawing.
 // Requests are coalesced until the engine reads the bitmap again.
 func (s *surface) markDirty() {
+	if s.link != nil {
+		s.w.noteLinkDirty(s) // an OffscreenCanvas shown by its placeholder
+		return
+	}
 	if s.renderPending || s.node == nil || !s.node.IsConnected() {
 		return
 	}
@@ -157,6 +215,9 @@ func (s *surface) markDirty() {
 // reset (even when the size is unchanged, as setting width does).
 func (s *surface) resize(width, height int) {
 	s.width, s.height = width, height
+	if s.gl != nil {
+		s.gl.resize(width, height)
+	}
 	if s.ctx != nil {
 		bw, bh := width, height
 		old := s.ctx.Bitmap()
@@ -171,6 +232,9 @@ func (s *surface) resize(width, height int) {
 	if s.node != nil && s.node.IsConnected() {
 		s.renderPending = true
 		s.w.host.RequestRender()
+	}
+	if s.link != nil {
+		s.w.noteLinkDirty(s) // the placeholder takes the new size
 	}
 }
 
@@ -271,6 +335,24 @@ func (w *Window) observeCanvasAttrs(d *dom.Document) {
 // canvasBitmapOf implements Window.CanvasBitmap.
 func (w *Window) canvasBitmapOf(n *dom.Node) *image.RGBA {
 	s := w.surfaceOf(n, false)
+	if s != nil && s.phLink != nil {
+		s.renderPending = false
+		img, _, _, _, _ := s.phLink.grab(linkReaderPage)
+		if img == nil || img.Rect.Empty() {
+			return nil
+		}
+		return img
+	}
+	if s != nil && s.gl != nil {
+		return w.glBitmap(s)
+	}
+	if s != nil && s.bmr != nil {
+		s.renderPending = false
+		if b := s.bmr.img; b != nil && !b.Rect.Empty() {
+			return b
+		}
+		return nil
+	}
 	if s == nil || s.ctx == nil {
 		return nil
 	}
@@ -300,7 +382,16 @@ func (w *Window) CanvasBitmap(n *dom.Node) *image.RGBA {
 // TextMetrics, ImageBitmap and createImageBitmap.
 func (w *Window) installCanvas() {
 	w.cv = &canvasState{observed: map[*dom.Document]bool{}, bitmaps: map[weak.Pointer[image.RGBA]]struct{}{}}
+	if w.wk != nil && w.wk.h != nil {
+		w.cv.shared = w.wk.h.cfg.canvasShared // the creating page's budget
+	}
+	if w.cv.shared == nil {
+		w.cv.shared = &canvasShared{}
+	}
 	w.canvasBitmap = w.canvasBitmapOf
+	// transferred OffscreenCanvases (offscreen_xfer.go); serialization is
+	// in serializeMessage (transfer only)
+	w.RegisterCloneable(func(*js.Object) (any, bool) { return nil, false }, w.deserializeOffscreen)
 
 	w.installCanvasSupport() // CanvasGradient, CanvasPattern, TextMetrics, Path2D
 	w.installImageData()     // ImageData, ImageBitmap, createImageBitmap
@@ -310,18 +401,16 @@ func (w *Window) installCanvas() {
 	w.installContext2D(octx, true)
 	w.installCanvasElement()
 	w.installOffscreenCanvas()
+	w.installBitmapRenderer()
+	w.installWebGL()
 }
 
 // contextOptions converts CanvasRenderingContext2DSettings.
 func (c *Call) contextOptions(i int) canvas.Options {
 	opts := canvas.DefaultOptions()
-	v := c.Arg(i)
-	if v.IsNullish() {
+	o := c.Arg(i).Object()
+	if o == nil { // getContext: options that are not an object are ignored
 		return opts
-	}
-	o := v.Object()
-	if o == nil {
-		c.TypeError("parameter %d is not of type 'CanvasRenderingContext2DSettings'.", i+1)
 	}
 	if x := c.Get(o, "alpha"); !x.IsUndefined() {
 		opts.Alpha = c.RT.ToBoolean(x)
@@ -363,6 +452,15 @@ func (w *Window) newContext(s *surface, opts canvas.Options, offscreen bool) *js
 // readContext returns the context to read pixels from: the real one, or
 // a fresh transparent one of the canvas size when there is none.
 func (w *Window) readContext(s *surface) *canvas.Context2D {
+	if s.gl != nil {
+		return w.glReadContext(s)
+	}
+	if s.bmr != nil {
+		return w.bmrReadContext(s)
+	}
+	if s.phLink != nil {
+		return w.placeholderReadContext(s)
+	}
 	if s.ctx != nil {
 		return s.ctx
 	}
@@ -402,6 +500,9 @@ func (w *Window) installCanvasElement() {
 				u = uint32(def)
 			}
 			s := w.surfaceOf(n, false)
+			if s != nil && s.transferred != nil {
+				c.DOMError("InvalidStateError", "Cannot resize canvas after call to transferControlToOffscreen().")
+			}
 			if s != nil {
 				s.inSetter = true
 				defer func() { s.inSetter = false }()
@@ -415,13 +516,39 @@ func (w *Window) installCanvasElement() {
 	dim("width", 300)
 	dim("height", 150)
 
+	cl.Method("transferControlToOffscreen", 0, func(c *Call) js.Value {
+		n := el(c)
+		s := w.surfaceOf(n, true)
+		if s.ctx != nil || s.gl != nil || s.bmr != nil {
+			c.DOMError("InvalidStateError", "Cannot transfer control from a canvas that has a rendering context.")
+		}
+		if s.transferred != nil {
+			c.DOMError("InvalidStateError", "Cannot transfer control from a canvas for more than one time.")
+		}
+		s.syncSize()
+		w.observeCanvasAttrs(n.OwnerDocument)
+		l := w.newOffscreenLink(n, s.width, s.height)
+		t := &surface{w: w, width: s.width, height: s.height, link: l}
+		o := w.rt.NewHostObject(w.classes["OffscreenCanvas"].JS, &offscreenHost{s: t})
+		t.offObj = o
+		s.transferred, s.phLink = t, l
+		w.cv.owned = append(w.cv.owned, t)
+		return o.Value()
+	})
+
 	cl.Method("getContext", 1, func(c *Call) js.Value {
 		c.Need(1)
 		n := el(c)
 		id := c.Str(0)
 		s := w.surfaceOf(n, true)
+		if s.transferred != nil {
+			c.DOMError("InvalidStateError", "Cannot get context from a canvas that has transferred its control to offscreen.")
+		}
 		switch id {
 		case "2d":
+			if s.gl != nil || s.bmr != nil {
+				return js.Null
+			}
 			if s.ctx == nil {
 				opts := c.contextOptions(1)
 				s.syncSize()
@@ -429,8 +556,18 @@ func (w *Window) installCanvasElement() {
 				w.newContext(s, opts, false)
 			}
 			return s.ctxObj.Value()
+		case "bitmaprenderer":
+			s.syncSize()
+			w.observeCanvasAttrs(n.OwnerDocument)
+			return w.getBitmapRenderer(c, s)
 		}
-		// webgl, webgl2, bitmaprenderer, webgpu and unknown ids: no context.
+		if ver, ok := isWebGLID(id); ok {
+			if s.bmr != nil {
+				return js.Null
+			}
+			return w.getGLContext(c, s, ver)
+		}
+		// webgpu and unknown ids: no context.
 		return js.Null
 	})
 
@@ -438,6 +575,9 @@ func (w *Window) installCanvasElement() {
 		s := w.surfaceOf(el(c), true)
 		s.syncSize()
 		mime, q := c.encodeArgs(0)
+		if data, ok := w.glEncodeStraight(s, mime); ok {
+			return Str(pngDataURL(data))
+		}
 		ctx := w.readContext(s)
 		if !ctx.OriginClean() {
 			c.DOMError("SecurityError", "Tainted canvases may not be exported.")
@@ -456,12 +596,18 @@ func (w *Window) installCanvasElement() {
 		s := w.surfaceOf(el(c), true)
 		s.syncSize()
 		mime, q := c.encodeArgs(1)
-		ctx := w.readContext(s)
-		if !ctx.OriginClean() {
-			c.DOMError("SecurityError", "Tainted canvases may not be exported.")
+		data, typ := []byte(nil), "image/png"
+		if d, ok := w.glEncodeStraight(s, mime); ok {
+			data = d
+		} else {
+			ctx := w.readContext(s)
+			if !ctx.OriginClean() {
+				c.DOMError("SecurityError", "Tainted canvases may not be exported.")
+			}
+			var err error
+			data, typ, err = ctx.Encode(mime, q...)
+			c.Check(err)
 		}
-		data, typ, err := ctx.Encode(mime, q...)
-		c.Check(err)
 		w.Post("canvas", func() {
 			blob := js.Null
 			if len(data) > 0 && w.makeBlob != nil {
@@ -524,30 +670,61 @@ func (w *Window) installOffscreenCanvas() {
 	sh := func(c *Call) *surface { return HostAs[*offscreenHost](c).s }
 	cl.Prop("width", func(c *Call) js.Value { return Int(sh(c).width) }, func(c *Call, v js.Value) {
 		s := sh(c)
-		s.resize(offscreenDim(c.enforceRange(v, 0, maxSafeInt, "unsigned long long")), s.height)
+		n := offscreenDim(c.enforceRange(v, 0, maxSafeInt, "unsigned long long"))
+		if !s.detached {
+			s.resize(n, s.height)
+		}
 	})
 	cl.Prop("height", func(c *Call) js.Value { return Int(sh(c).height) }, func(c *Call, v js.Value) {
 		s := sh(c)
-		s.resize(s.width, offscreenDim(c.enforceRange(v, 0, maxSafeInt, "unsigned long long")))
+		n := offscreenDim(c.enforceRange(v, 0, maxSafeInt, "unsigned long long"))
+		if !s.detached {
+			s.resize(s.width, n)
+		}
 	})
 	cl.Method("getContext", 1, func(c *Call) js.Value {
 		c.Need(1)
 		s := sh(c)
 		id := c.Str(0)
 		switch id {
+		case "2d", "webgl", "webgl2", "bitmaprenderer", "webgpu":
+		default:
+			c.TypeError("The provided value '%s' is not a valid enum value of type OffscreenRenderingContextId.", id)
+		}
+		if s.detached {
+			c.DOMError("InvalidStateError", "OffscreenCanvas object is detached")
+		}
+		switch id {
 		case "2d":
+			if s.gl != nil || s.bmr != nil {
+				return js.Null
+			}
 			if s.ctx == nil {
 				w.newContext(s, c.contextOptions(1), true)
 			}
 			return s.ctxObj.Value()
-		case "bitmaprenderer", "webgl", "webgl2", "webgpu":
-			return js.Null
+		case "webgl", "webgl2":
+			if s.bmr != nil {
+				return js.Null
+			}
+			ver, _ := isWebGLID(id)
+			return w.getGLContext(c, s, ver)
+		case "bitmaprenderer":
+			return w.getBitmapRenderer(c, s)
 		}
-		c.TypeError("The provided value '%s' is not a valid enum value of type OffscreenRenderingContextId.", id)
-		return js.Null
+		return js.Null // webgpu
 	})
 	cl.Method("transferToImageBitmap", 0, func(c *Call) js.Value {
 		s := sh(c)
+		if s.detached {
+			c.DOMError("InvalidStateError", "Cannot transfer an ImageBitmap from a detached OffscreenCanvas")
+		}
+		if s.gl != nil {
+			return w.glTransfer(c, s)
+		}
+		if s.bmr != nil {
+			return w.bmrTransfer(c, s)
+		}
 		if s.ctx == nil {
 			c.DOMError("InvalidStateError", "Cannot transfer an ImageBitmap from an OffscreenCanvas with no context.")
 		}
@@ -571,6 +748,9 @@ func (w *Window) installOffscreenCanvas() {
 	cl.PromiseMethod("convertToBlob", 0, func(c *Call) js.Value {
 		return w.promiseCall(func() js.Value {
 			s := sh(c)
+			if s.detached {
+				c.DOMError("InvalidStateError", "OffscreenCanvas object is detached.")
+			}
 			mime := "image/png"
 			var q []float64
 			if o := c.Obj(0); o != nil {
@@ -583,15 +763,21 @@ func (w *Window) installOffscreenCanvas() {
 			} else if !c.Arg(0).IsNullish() {
 				c.TypeError("parameter 1 is not of type 'ImageEncodeOptions'.")
 			}
-			ctx := w.readContext(s)
-			if !ctx.OriginClean() {
-				c.DOMError("SecurityError", "Tainted canvases may not be exported.")
+			data, typ := []byte(nil), "image/png"
+			if d, ok := w.glEncodeStraight(s, mime); ok { // never zero-sized
+				data = d
+			} else {
+				ctx := w.readContext(s)
+				if !ctx.OriginClean() {
+					c.DOMError("SecurityError", "Tainted canvases may not be exported.")
+				}
+				if s.width == 0 || s.height == 0 {
+					c.DOMError("IndexSizeError", "The canvas has no pixels.")
+				}
+				var err error
+				data, typ, err = ctx.Encode(mime, q...)
+				c.Check(err)
 			}
-			if s.width == 0 || s.height == 0 {
-				c.DOMError("IndexSizeError", "The canvas has no pixels.")
-			}
-			data, typ, err := ctx.Encode(mime, q...)
-			c.Check(err)
 			if w.makeBlob == nil {
 				c.DOMError("NotSupportedError", "Blobs are not supported.")
 			}

@@ -272,9 +272,10 @@ func startPrintHarness(t *testing.T, win interface {
 	}
 	oldPrinters := Printers
 	Printers = nil // no system print server in tests
-	oldDelay := printActivationDelay
+	oldDelay, oldAsk := printActivationDelay, printAskWhere
 	printActivationDelay = 0 // tests press Enter right away (sec3_print_test.go covers the delay)
-	t.Cleanup(func() { printActivationDelay = oldDelay })
+	printAskWhere = false    // saved straight to the downloads folder (printsave_test.go covers the dialog)
+	t.Cleanup(func() { printActivationDelay, printAskWhere = oldDelay, oldAsk })
 	t.Cleanup(func() { Printers = oldPrinters })
 	dir := t.TempDir()
 	prefs := profile.DefaultPrefs()
@@ -358,7 +359,7 @@ func (h *printHarness) open() bool {
 }
 
 func (h *printHarness) quit() {
-	h.key("q", "q", platform.ModCtrl)
+	h.key("q", "q", accelMod())
 	select {
 	case err := <-h.done:
 		if err != nil {
@@ -375,7 +376,7 @@ func TestPrintPreviewUI(t *testing.T) {
 	h := startPrintHarness(t, headless.New(1000, 700), fake)
 	defer h.quit()
 
-	h.key("p", "p", platform.ModCtrl)
+	h.key("p", "p", accelMod())
 	printWaitFor(t, "preview opened", func() bool { _, n := fake.last(); return h.open() && n > 0 })
 	s, _ := fake.last()
 	if s.PaperWidth != engine.PaperLetterW || s.Landscape || s.Background || !s.HeaderFooter || s.Scale != 1 {
@@ -476,7 +477,7 @@ func TestPrintPreviewUI(t *testing.T) {
 	printShot(t, h.img(), "print-saved-toast.png")
 
 	// settings are remembered: landscape A4 again; Esc closes
-	h.key("p", "p", platform.ModCtrl)
+	h.key("p", "p", accelMod())
 	printWaitFor(t, "reopened", func() bool { _, n := fake.last(); return h.open() && n > 0 })
 	printWaitFor(t, "sticky settings", func() bool {
 		s, _ := fake.last()
@@ -487,7 +488,7 @@ func TestPrintPreviewUI(t *testing.T) {
 
 	// a save error is shown and keeps the preview open
 	fake.pdfErr = errors.New("disk on fire")
-	h.key("p", "p", platform.ModCtrl)
+	h.key("p", "p", accelMod())
 	printWaitFor(t, "reopened", func() bool { return h.open() })
 	h.click(printCenter(h.ctlRect("save")))
 	printWaitFor(t, "error", func() bool {
@@ -525,7 +526,7 @@ func TestPrintScripted(t *testing.T) {
 		t.Errorf("window.print() opened %d previews in a row, want 3", opened)
 	}
 	// Ctrl+P is never throttled
-	h.key("p", "p", platform.ModCtrl)
+	h.key("p", "p", accelMod())
 	printWaitFor(t, "opened by Ctrl+P", h.open)
 	// closing the tab drops the preview
 	printOnUI(h.b, func() { h.b.newTab("") })
@@ -544,7 +545,7 @@ func TestPrintHiDPI(t *testing.T) {
 	win := newFancy(1200, 800, 2)
 	h := startPrintHarness(t, win, fake)
 	defer h.quit()
-	h.key("p", "p", platform.ModCtrl)
+	h.key("p", "p", accelMod())
 	printWaitFor(t, "preview", func() bool {
 		var ok bool
 		printOnUI(h.b, func() { p := h.b.cur().print; ok = p != nil && len(p.pages) == 2 && !p.loading })
@@ -566,7 +567,7 @@ func TestPrintHiDPI(t *testing.T) {
 func TestPrintRealEngine(t *testing.T) {
 	h := startPrintHarness(t, headless.New(1000, 700), nil)
 	defer h.quit()
-	h.key("p", "p", platform.ModCtrl)
+	h.key("p", "p", accelMod())
 	var pp *printPreview
 	printWaitFor(t, "preview rendered", func() bool {
 		var done bool
@@ -613,7 +614,7 @@ func TestPrintToPrinter(t *testing.T) {
 				return nil
 			}}}, nil
 	}
-	h.key("p", "p", platform.ModCtrl)
+	h.key("p", "p", accelMod())
 	printWaitFor(t, "printer listed", func() bool {
 		var n int
 		printOnUI(h.b, func() {

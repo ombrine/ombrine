@@ -665,7 +665,8 @@ func (ds *docState) ceInsertNodes(host *dom.Node, nodes []*dom.Node) bool {
 
 // ExecEditCommand implements webapi.EditCommandHost: document.execCommand
 // insertText, insertHTML, delete and forwardDelete at the focused text
-// control's selection or the selection of an editing host. They edit like
+// control's selection or the selection of an editing host, and undo/redo
+// of the edit history (editundo.go). They edit like
 // the user's commands (undo, input events) but fire no beforeinput.
 // Nested calls (from input listeners) are bounded.
 func (h webHost) ExecEditCommand(cmd, value string) (ok, supported bool) {
@@ -675,6 +676,9 @@ func (h webHost) ExecEditCommand(cmd, value string) (ok, supported bool) {
 	}
 	ds.in.execCmd++
 	defer func() { ds.in.execCmd-- }()
+	if cmd == "undo" || cmd == "redo" {
+		return ds.execHistory(cmd == "redo"), true // editundo.go
+	}
 	if f := ds.doc.Focused(); f != nil && isTextControl(f) {
 		if f != ds.in.editNode || f.IsReadOnly() || f.IsDisabled() {
 			return false, true
@@ -736,6 +740,19 @@ func (h webHost) ExecEditCommand(cmd, value string) (ok, supported bool) {
 		ds.ceDelete(host, true, false, "deleteContentForward")
 	}
 	return true, true
+}
+
+// EditCommandEnabled implements webapi.EditCommandQuerier:
+// queryCommandEnabled('undo'/'redo').
+func (h webHost) EditCommandEnabled(cmd string) bool {
+	if !h.clipboardAllowed() {
+		return false
+	}
+	switch cmd {
+	case "undo", "redo":
+		return h.ds.historyTarget(cmd == "redo") != nil
+	}
+	return true
 }
 
 // WriteClipboardData implements webapi.ClipboardDataHost: a canceled

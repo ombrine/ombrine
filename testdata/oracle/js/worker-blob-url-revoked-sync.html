@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset=utf-8>
+<div id="out">pending</div>
+<script>
+window.__done = false;
+window.__result = "pending";
+const blob = new Blob(['postMessage("worker-ok");'], { type: 'text/javascript' });
+const url = URL.createObjectURL(blob);
+const w = new Worker(url);
+URL.revokeObjectURL(url);
+w.onmessage = (e) => {
+  window.__result = "msg:" + e.data;
+  window.__done = true;
+  document.getElementById("out").textContent = window.__result;
+};
+w.onerror = (e) => {
+  window.__result = "err:" + (e.message || e.type);
+  window.__done = true;
+  document.getElementById("out").textContent = window.__result;
+};
+setTimeout(() => {
+  if (!window.__done) {
+    window.__result = "timeout";
+    window.__done = true;
+  }
+}, 2000);
+</script>

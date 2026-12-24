@@ -1,0 +1,12 @@
+{
+  "title": "Cache API: opaque (no-cors) responses can be cached and come back opaque; estimate() counts caches",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.fetched"},
+    {"js": "R.matched"},
+    {"js": "R.addOpaque"},
+    {"js": "R.estimate"},
+    {"js": "R.err||null"}
+  ]
+}

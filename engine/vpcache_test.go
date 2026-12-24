@@ -146,7 +146,12 @@ func TestStationaryFramesKeepCompositorCapture(t *testing.T) {
 	waitBands(t, tp, 0, 1100)
 	capture := func() *image.RGBA {
 		var vl *image.RGBA
-		tp.do(func(d *Doc) { vl = d.ds.p.vlLast.vl })
+		tp.do(func(d *Doc) {
+			vc := &d.ds.p.vlLast
+			if vl = vc.vl; vl == nil && len(vc.vls) > 0 {
+				vl = vc.vls[0].img // (layers in paint order: the box at the end of the document is swept under the badge)
+			}
+		})
 		return vl
 	}
 	frames := func() (n int) {
@@ -167,7 +172,7 @@ func TestStationaryFramesKeepCompositorCapture(t *testing.T) {
 	tp.do(func(d *Doc) {
 		d.Document().GetElementByID("hdr").SetAttribute("style", "position:fixed;top:0;left:0;width:200px;height:30px;background:rgb(0,160,0)")
 	})
-	tp.waitFor("new capture", func(d *Doc) bool { return d.ds.p.vlLast.vl != vl0 })
+	tp.waitFor0("new capture", func() bool { return capture() != vl0 })
 	busy(t, tp, busyPeriod)
 	t0 := time.Now()
 	tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY, DY: 250})

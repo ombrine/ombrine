@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -65,7 +66,7 @@ func TestKeyringRoundTrip(t *testing.T) {
 			t.Fatalf("vault file contains %q in the clear", secret)
 		}
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, FileName)); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(filepath.Join(dir, FileName)); fi.Mode().Perm() != 0o600 && runtime.GOOS != "windows" { // (no POSIX modes there)
 		t.Fatalf("mode %v", fi.Mode())
 	}
 	v.Close()

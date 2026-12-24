@@ -2,16 +2,1277 @@
  "comment": "WPT expectations for webcodecs/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
-  "/webcodecs/idlharness.https.any.html": {
-   "fail_others": true,
-   "pass": [
-    "idl_test validation"
+  "/webcodecs/audio-data.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test construction and copyTo() using a SharedArrayBuffer",
+    "Test construction and copyTo() using a Uint8Array(SharedArrayBuffer)"
    ]
   },
-  "/webcodecs/idlharness.https.any.worker.html": {
-   "fail_others": true,
-   "pass": [
-    "idl_test validation"
+  "/webcodecs/audio-decoder.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test isConfigSupported() and configure() using a SharedArrayBuffer",
+    "Test isConfigSupported() and configure() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/audio-decoder.crossOriginIsolated.https.any.worker.html": {
+   "fail": [
+    "Test isConfigSupported() and configure() using a SharedArrayBuffer",
+    "Test isConfigSupported() and configure() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/audio-encoder-aac-description.html": {
+   "fail": [
+    "The decoderConfig of an AAC encoder can be used to configure an AudioDecoder",
+    "The description of a 44100Hz stereo AAC encoder is an AudioSpecificConfig",
+    "The description of a 48000Hz mono AAC encoder is an AudioSpecificConfig"
+   ]
+  },
+  "/webcodecs/audio-encoder-codec-specific.https.any.html": {
+   "fail": [
+    "Test Opus valid frame durations.",
+    "Test the AAC bitrateMode flag works."
+   ]
+  },
+  "/webcodecs/audio-encoder.https.any.html": {
+   "fail": [
+    "Encoding and decoding",
+    "no outputs from before reset() after reconfiguring in the output callback"
+   ]
+  },
+  "/webcodecs/audio-serialization.crossAgentCluster.https.html": {
+   "fail": [
+    "AudioData posted to a cross-site iframe",
+    "AudioData transferred to a cross-site iframe",
+    "EncodedAudioChunk posted to a cross-site iframe"
+   ]
+  },
+  "/webcodecs/audioDecoder-codec-specific.https.any.html?opus": {
+   "fail": [
+    "Test decoding a with a negative timestamp"
+   ]
+  },
+  "/webcodecs/audioDecoder-codec-specific.https.any.html?vorbis": {
+   "fail": [
+    "Test decoding a with a positive timestamp"
+   ]
+  },
+  "/webcodecs/audioDecoder-codec-specific.https.any.worker.html?opus": {
+   "fail": [
+    "Test decoding a with a negative timestamp"
+   ]
+  },
+  "/webcodecs/audioDecoder-codec-specific.https.any.worker.html?vorbis": {
+   "fail": [
+    "Test decoding a with a positive timestamp"
+   ]
+  },
+  "/webcodecs/encoded-audio-chunk.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test construction and copyTo() using a SharedArrayBuffer",
+    "Test construction and copyTo() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/encoded-audio-chunk.crossOriginIsolated.https.any.worker.html": {
+   "fail": [
+    "Test construction and copyTo() using a SharedArrayBuffer",
+    "Test construction and copyTo() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/encoded-video-chunk.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test construction and copyTo() using a SharedArrayBuffer",
+    "Test construction and copyTo() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/encoded-video-chunk.crossOriginIsolated.https.any.worker.html": {
+   "fail": [
+    "Test construction and copyTo() using a SharedArrayBuffer",
+    "Test construction and copyTo() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/encodedVideoChunk-serialization.crossAgentCluster.https.html": {
+   "fail": [
+    "Verify chunks cannot be passed accross the different agent clusters",
+    "Verify chunks cannot be passed to serviceworker",
+    "Verify chunks cannot be passed to sharedworker",
+    "Verify chunks is unavailable in serviceworker",
+    "Verify chunks is unavailable in sharedworker"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?av1": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?av1_444_high": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?h264_annexb": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?h264_avc": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?h265_annexb": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?h265_hevc": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?vp9_444_p1": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?vp9_444_p3": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?vp9_p0": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.html?vp9_p2": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?av1": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?av1_444_high": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?h264_annexb": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?h264_avc": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?h265_annexb": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?h265_hevc": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?vp9_444_p1": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?vp9_444_p3": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?vp9_p0": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/full-cycle-test.https.any.worker.html?vp9_p2": {
+   "fail": [
+    "Encoding and decoding cycle",
+    "Encoding and decoding cycle w/ rate control",
+    "Encoding and decoding cycle w/ stripped color space",
+    "Encoding and decoding cycle with realtime latency mode"
+   ]
+  },
+  "/webcodecs/image-decoder.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test ImageDecoder decoding with a SharedArrayBuffer source",
+    "Test ImageDecoder decoding with a Uint8Array(SharedArrayBuffer) source"
+   ]
+  },
+  "/webcodecs/image-decoder.crossOriginIsolated.https.any.worker.html": {
+   "fail": [
+    "Test ImageDecoder decoding with a SharedArrayBuffer source",
+    "Test ImageDecoder decoding with a Uint8Array(SharedArrayBuffer) source"
+   ]
+  },
+  "/webcodecs/image-decoder.https.any.html": {
+   "fail": [
+    "Test AVIF image HDR YUV 10-bit 4:2:0 decoding.",
+    "Test AVIF image HDR YUV 10-bit 4:2:2 decoding.",
+    "Test AVIF image HDR YUV 10-bit 4:4:4 decoding.",
+    "Test AVIF image HDR YUV 12-bit 4:2:0 decoding.",
+    "Test AVIF image HDR YUV 12-bit 4:2:2 decoding.",
+    "Test AVIF image HDR YUV 12-bit 4:4:4 decoding.",
+    "Test AVIF image YUV 4:2:0 decoding.",
+    "Test AVIF image YUV 4:2:2 decoding.",
+    "Test AVIF image YUV 4:4:4 decoding.",
+    "Test JPEG image YUV 4:2:0 decoding.",
+    "Test WEBP image YUV 4:2:0 decoding.",
+    "Test multi-track AVIF image decoding w/ preferAnimation=false.",
+    "Test multi-track AVIF image decoding w/ preferAnimation=true.",
+    "Test track selection in multi track image."
+   ]
+  },
+  "/webcodecs/image-decoder.https.any.worker.html": {
+   "fail": [
+    "Test AVIF image HDR YUV 10-bit 4:2:0 decoding.",
+    "Test AVIF image HDR YUV 10-bit 4:2:2 decoding.",
+    "Test AVIF image HDR YUV 10-bit 4:4:4 decoding.",
+    "Test AVIF image HDR YUV 12-bit 4:2:0 decoding.",
+    "Test AVIF image HDR YUV 12-bit 4:2:2 decoding.",
+    "Test AVIF image HDR YUV 12-bit 4:4:4 decoding.",
+    "Test AVIF image YUV 4:2:0 decoding.",
+    "Test AVIF image YUV 4:2:2 decoding.",
+    "Test AVIF image YUV 4:4:4 decoding.",
+    "Test JPEG image YUV 4:2:0 decoding.",
+    "Test WEBP image YUV 4:2:0 decoding.",
+    "Test multi-track AVIF image decoding w/ preferAnimation=false.",
+    "Test multi-track AVIF image decoding w/ preferAnimation=true.",
+    "Test track selection in multi track image."
+   ]
+  },
+  "/webcodecs/opus-multichannel.https.any.html": {
+   "fail": [
+    "Encoding 16ch Opus produces a valid OpusHead decoderConfig description.",
+    "Encoding then decoding 16ch Opus produces frames with 16 channels."
+   ]
+  },
+  "/webcodecs/per-frame-qp-encoding.https.any.html?av1": {
+   "fail": [
+    "Frame QP encoding, full range",
+    "Frame QP encoding, good range with validation"
+   ]
+  },
+  "/webcodecs/per-frame-qp-encoding.https.any.html?vp9_p0": {
+   "fail": [
+    "Frame QP encoding, full range",
+    "Frame QP encoding, good range with validation"
+   ]
+  },
+  "/webcodecs/per-frame-qp-encoding.https.any.html?vp9_p2": {
+   "fail": [
+    "Frame QP encoding, full range",
+    "Frame QP encoding, good range with validation"
+   ]
+  },
+  "/webcodecs/per-frame-qp-encoding.https.any.worker.html?av1": {
+   "fail": [
+    "Frame QP encoding, full range",
+    "Frame QP encoding, good range with validation"
+   ]
+  },
+  "/webcodecs/per-frame-qp-encoding.https.any.worker.html?vp9_p0": {
+   "fail": [
+    "Frame QP encoding, full range",
+    "Frame QP encoding, good range with validation"
+   ]
+  },
+  "/webcodecs/per-frame-qp-encoding.https.any.worker.html?vp9_p2": {
+   "fail": [
+    "Frame QP encoding, full range",
+    "Frame QP encoding, good range with validation"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.html?av1": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.html?h264_annexb": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.html?h264_avc": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.html?vp9_p0": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.html?vp9_p2": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.worker.html?av1": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.worker.html?h264_annexb": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.worker.html?h264_avc": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.worker.html?vp9_p0": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/reconfiguring-encoder.https.any.worker.html?vp9_p2": {
+   "fail": [
+    "Reconfiguring encoder"
+   ]
+  },
+  "/webcodecs/serialization-to-shared-and-service-workers.https.html": {
+   "fail_others": true
+  },
+  "/webcodecs/temporal-svc-encoding.https.any.html?av1": {
+   "fail": [
+    "SVC L1T2",
+    "SVC L1T3"
+   ]
+  },
+  "/webcodecs/temporal-svc-encoding.https.any.html?h264": {
+   "fail": [
+    "SVC L1T2",
+    "SVC L1T3"
+   ]
+  },
+  "/webcodecs/temporal-svc-encoding.https.any.html?vp9": {
+   "fail": [
+    "SVC L1T2",
+    "SVC L1T3"
+   ]
+  },
+  "/webcodecs/temporal-svc-encoding.https.any.worker.html?av1": {
+   "fail": [
+    "SVC L1T2",
+    "SVC L1T3"
+   ]
+  },
+  "/webcodecs/temporal-svc-encoding.https.any.worker.html?h264": {
+   "fail": [
+    "SVC L1T2",
+    "SVC L1T3"
+   ]
+  },
+  "/webcodecs/temporal-svc-encoding.https.any.worker.html?vp9": {
+   "fail": [
+    "SVC L1T2",
+    "SVC L1T3"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.html?av1": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.html?h264_annexb": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.html?h264_avc": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.html?vp9_p0": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.worker.html?av1": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.worker.html?h264_annexb": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.worker.html?h264_avc": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder-no-size-in-configure.https.any.worker.html?vp9_p0": {
+   "fail": [
+    "Test configure() without setting width and height"
+   ]
+  },
+  "/webcodecs/video-decoder.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test isConfigSupported() and configure() using a SharedArrayBuffer",
+    "Test isConfigSupported() and configure() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/video-decoder.crossOriginIsolated.https.any.worker.html": {
+   "fail": [
+    "Test isConfigSupported() and configure() using a SharedArrayBuffer",
+    "Test isConfigSupported() and configure() using a Uint8Array(SharedArrayBuffer)"
+   ]
+  },
+  "/webcodecs/video-decoder.https.any.html": {
+   "fail": [
+    "Test that VideoDecoder.isConfigSupported() accepts config:variant 1 of h264 codec string",
+    "Test that VideoDecoder.isConfigSupported() accepts config:variant 2 of h264 codec string"
+   ]
+  },
+  "/webcodecs/video-decoder.https.any.worker.html": {
+   "fail": [
+    "Test that VideoDecoder.isConfigSupported() accepts config:variant 1 of h264 codec string",
+    "Test that VideoDecoder.isConfigSupported() accepts config:variant 2 of h264 codec string"
+   ]
+  },
+  "/webcodecs/video-encoder-canvasImageSource.https.html": {
+   "fail": [
+    "Test encode SVGImageElement-constructed VideoFrame"
+   ]
+  },
+  "/webcodecs/video-encoder-config.https.any.html": {
+   "fail": [
+    "VideoEncoder.isConfigSupported() supports:{\"codec\":\"avc1.42001E\",\"hardwareAcceleration\":\"no-preference\",\"width\":640,\"height\":480,\"bitrate\":5000000,\"framerate\":24,\"avc\":{\"format\":\"annexb\"},\"futureConfigFeature\":\"foo\"}",
+    "VideoEncoder.isConfigSupported() supports:{\"codec\":\"vp09.00.10.08\",\"hardwareAcceleration\":\"no-preference\",\"width\":1280,\"height\":720,\"bitrate\":7000000,\"bitrateMode\":\"constant\",\"framerate\":25,\"futureConfigFeature\":\"foo\",\"latencyMode\":\"realtime\",\"alpha\":\"discard\"}"
+   ]
+  },
+  "/webcodecs/video-encoder-config.https.any.worker.html": {
+   "fail": [
+    "VideoEncoder.isConfigSupported() supports:{\"codec\":\"avc1.42001E\",\"hardwareAcceleration\":\"no-preference\",\"width\":640,\"height\":480,\"bitrate\":5000000,\"framerate\":24,\"avc\":{\"format\":\"annexb\"},\"futureConfigFeature\":\"foo\"}",
+    "VideoEncoder.isConfigSupported() supports:{\"codec\":\"vp09.00.10.08\",\"hardwareAcceleration\":\"no-preference\",\"width\":1280,\"height\":720,\"bitrate\":7000000,\"bitrateMode\":\"constant\",\"framerate\":25,\"futureConfigFeature\":\"foo\",\"latencyMode\":\"realtime\",\"alpha\":\"discard\"}"
+   ]
+  },
+  "/webcodecs/video-encoder-flush.https.any.html?av1": {
+   "status": "ERROR",
+   "fail": [
+    "Test new flush after reset in a flush callback",
+    "Test reset during flush"
+   ]
+  },
+  "/webcodecs/video-encoder-flush.https.any.html?h264_avc": {
+   "status": "ERROR",
+   "fail": [
+    "Test new flush after reset in a flush callback",
+    "Test reset during flush"
+   ]
+  },
+  "/webcodecs/video-encoder-flush.https.any.worker.html?av1": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Test reset during flush"
+   ]
+  },
+  "/webcodecs/video-encoder-flush.https.any.worker.html?h264_avc": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Test reset during flush"
+   ]
+  },
+  "/webcodecs/video-encoder-h264.https.any.html?baseline": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-h264.https.any.html?high": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-h264.https.any.html?high-6.2": {
+   "fail": [
+    "Test that encoding with a specific H264 profile actually produces that profile."
+   ]
+  },
+  "/webcodecs/video-encoder-h264.https.any.html?main": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-h264.https.any.worker.html?baseline": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-h264.https.any.worker.html?high": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-h264.https.any.worker.html?high-6.2": {
+   "fail": [
+    "Test that encoding with a specific H264 profile actually produces that profile."
+   ]
+  },
+  "/webcodecs/video-encoder-h264.https.any.worker.html?main": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.html?h264_annexb_hardware": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.html?h264_annexb_software": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.html?h265_annexb_hardware": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.html?h265_annexb_software": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.worker.html?h264_annexb_hardware": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.worker.html?h264_annexb_software": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.worker.html?h265_annexb_hardware": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-h26x-annexb.https.any.worker.html?h265_annexb_software": {
+   "fail": [
+    "Verify stream compliance h26x annexb"
+   ]
+  },
+  "/webcodecs/video-encoder-hbd.https.any.html?av1": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.html?h264": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.html?vp9": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.html?vp9_p1": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.html?vp9_p2": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.html?vp9_p3": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.worker.html?av1": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.worker.html?h264": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.worker.html?vp9": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.worker.html?vp9_p1": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.worker.html?vp9_p2": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-hbd.https.any.worker.html?vp9_p3": {
+   "fail_others": true
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?av1\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?av1\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?av1\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?h264_annexb\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?h264_annexb\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?h264_annexb\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?h264_avc\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?h264_avc\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?h264_avc\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?vp9_p0\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?vp9_p0\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.html?vp9_p0\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?av1\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?av1\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?av1\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?h264_annexb\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?h264_annexb\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?h264_annexb\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?h264_avc\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?h264_avc\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?h264_avc\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?vp9_p0\u0026aspect": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 128 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 192 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 192 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?vp9_p0\u0026downscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 128 x 128 to 64 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: I420",
+    "Scaling Image in Encoding from 128 x 256 to 64 x 128 Format: RGBX",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: I420",
+    "Scaling Image in Encoding from 192 x 192 to 64 x 64 Format: RGBX"
+   ]
+  },
+  "/webcodecs/video-encoder-rescaling.https.any.worker.html?vp9_p0\u0026upscale": {
+   "status": "ERROR",
+   "fail": [
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: I420",
+    "Scaling Image in Encoding from 32 x 32 to 96 x 96 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: I420",
+    "Scaling Image in Encoding from 64 x 32 to 128 x 64 Format: RGBX",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: I420",
+    "Scaling Image in Encoding from 64 x 64 to 128 x 128 Format: RGBX"
+   ]
+  },
+  "/webcodecs/videoDecoder-444-h264.https.any.html?h264_444_avc": {
+   "fail": [
+    "Test decoding h.264 4:4:4 content"
+   ]
+  },
+  "/webcodecs/videoDecoder-444-h264.https.any.worker.html?h264_444_avc": {
+   "fail": [
+    "Test decoding h.264 4:4:4 content"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.html?h264_annexb": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.html?h264_avc": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.html?h265_annexb": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.html?h265_hevc": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.worker.html?h264_annexb": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.worker.html?h264_avc": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.worker.html?h265_annexb": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific-orientation.https.any.worker.html?h265_hevc": {
+   "fail": [
+    "Decode frames with orientation metadata",
+    "Test that isConfigSupported() with orientation"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.html?av1": {
+   "fail": [
+    "Decode empty frame"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.html?h264_annexb": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.html?h264_avc": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.html?h265_annexb": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.html?h265_hevc": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.html?vp8": {
+   "fail": [
+    "Decode empty frame"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.html?vp9": {
+   "fail": [
+    "Decode empty frame"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.worker.html?av1": {
+   "fail": [
+    "Decode empty frame"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.worker.html?h264_annexb": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.worker.html?h264_avc": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.worker.html?h265_annexb": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.worker.html?h265_hevc": {
+   "fail_others": true
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.worker.html?vp8": {
+   "fail": [
+    "Decode empty frame"
+   ]
+  },
+  "/webcodecs/videoDecoder-codec-specific.https.any.worker.html?vp9": {
+   "fail": [
+    "Decode empty frame"
+   ]
+  },
+  "/webcodecs/videoDecoder-h264-sei.https.any.html?h264_sei_annexb": {
+   "fail": [
+    "H.264 SEI recovery point frames are treated as keyframes."
+   ]
+  },
+  "/webcodecs/videoDecoder-h264-sei.https.any.html?h264_sei_avc": {
+   "fail": [
+    "H.264 SEI recovery point frames are treated as keyframes."
+   ]
+  },
+  "/webcodecs/videoDecoder-h264-sei.https.any.worker.html?h264_sei_annexb": {
+   "fail": [
+    "H.264 SEI recovery point frames are treated as keyframes."
+   ]
+  },
+  "/webcodecs/videoDecoder-h264-sei.https.any.worker.html?h264_sei_avc": {
+   "fail": [
+    "H.264 SEI recovery point frames are treated as keyframes."
+   ]
+  },
+  "/webcodecs/videoDecoder-interlaced-h264.https.any.html?h264_interlaced_avc": {
+   "fail": [
+    "Test decoding h.264 interlaced content"
+   ]
+  },
+  "/webcodecs/videoDecoder-interlaced-h264.https.any.worker.html?h264_interlaced_avc": {
+   "fail": [
+    "Test decoding h.264 interlaced content"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.html?h264_annexb": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.html?h264_avc": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.html?h265_annexb": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.html?h265_hevc": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.worker.html?h264_annexb": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.worker.html?h264_avc": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.worker.html?h265_annexb": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-reconfigure.https.any.worker.html?h265_hevc": {
+   "fail": [
+    "Test configure() between decode() calls outputs the frames decoded with the previous configuration",
+    "Test configure() with an unsupported codec outputs the frames decoded with the previous configuration",
+    "Test reset() while configure() waits for the previous decoder discards its frames"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.html?av1": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.html?h264_annexb": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.html?h264_avc": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.html?vp9_p0": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.worker.html?av1": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.worker.html?h264_annexb": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.worker.html?h264_avc": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoDecoder-resolution-change.https.any.worker.html?vp9_p0": {
+   "fail": [
+    "Test decoding across key frames that change the resolution"
+   ]
+  },
+  "/webcodecs/videoFrame-canvasImageSource.html": {
+   "fail": [
+    "\u003cvideo\u003e and VideoFrame constructed VideoFrame",
+    "CSSImageValue constructed VideoFrame",
+    "SVGImageElement constructed VideoFrame"
+   ]
+  },
+  "/webcodecs/videoFrame-construction.any.html": {
+   "fail": [
+    "Test that a visibleRect override throwing when computed display size rounds to zero",
+    "Test we can construct a VideoFrame from a \u003cvideo\u003e."
+   ]
+  },
+  "/webcodecs/videoFrame-construction.any.worker.html": {
+   "fail": [
+    "Test that a visibleRect override throwing when computed display size rounds to zero"
+   ]
+  },
+  "/webcodecs/videoFrame-construction.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test SharedArrayBuffer constructed I420 VideoFrame",
+    "Test Uint8Array(SharedArrayBuffer) constructed I420 VideoFrame"
+   ]
+  },
+  "/webcodecs/videoFrame-construction.crossOriginIsolated.https.any.worker.html": {
+   "fail": [
+    "Test SharedArrayBuffer constructed I420 VideoFrame",
+    "Test Uint8Array(SharedArrayBuffer) constructed I420 VideoFrame"
+   ]
+  },
+  "/webcodecs/videoFrame-construction.crossOriginSource.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/webcodecs/videoFrame-construction.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/webcodecs/videoFrame-copyTo.crossOriginIsolated.https.any.html": {
+   "fail": [
+    "Test copying I420 frame to SharedArrayBuffer.",
+    "Test copying I420 frame to shared ArrayBufferView."
+   ]
+  },
+  "/webcodecs/videoFrame-copyTo.crossOriginIsolated.https.any.worker.html": {
+   "fail": [
+    "Test copying I420 frame to SharedArrayBuffer.",
+    "Test copying I420 frame to shared ArrayBufferView."
+   ]
+  },
+  "/webcodecs/videoFrame-createImageBitmap.https.any.html": {
+   "fail": [
+    "Create ImageBitmap for a VideoFrame from VP9 decoder."
+   ]
+  },
+  "/webcodecs/videoFrame-createImageBitmap.https.any.worker.html": {
+   "fail": [
+    "Create ImageBitmap for a VideoFrame from VP9 decoder."
+   ]
+  },
+  "/webcodecs/videoFrame-drawImage.any.html": {
+   "fail": [
+    "drawImage(VideoFrame) with canvas(480x360 display-p3 uint8).",
+    "drawImage(VideoFrame) with canvas(48x36 display-p3 uint8)."
+   ]
+  },
+  "/webcodecs/videoFrame-drawImage.any.worker.html": {
+   "fail": [
+    "drawImage(VideoFrame) with canvas(480x360 display-p3 uint8).",
+    "drawImage(VideoFrame) with canvas(48x36 display-p3 uint8)."
+   ]
+  },
+  "/webcodecs/videoFrame-encode-preserves-input.crossOrigin.https.html": {
+   "fail": [
+    "A I420 VideoFrame encoded with avc1.42001E in a same-site cross-origin child must not mutate the parent's retained frame",
+    "A NV12 VideoFrame encoded with avc1.42001E in a same-site cross-origin child must not mutate the parent's retained frame",
+    "A RGBA VideoFrame encoded with avc1.42001E in a same-site cross-origin child must not mutate the parent's retained frame"
+   ]
+  },
+  "/webcodecs/videoFrame-encode-preserves-input.https.any.html": {
+   "fail": [
+    "Encoding a I420 VideoFrame with avc1.42001E preserves its input pixels",
+    "Encoding a NV12 VideoFrame with avc1.42001E preserves its input pixels",
+    "Encoding a RGBA VideoFrame with avc1.42001E preserves its input pixels"
+   ]
+  },
+  "/webcodecs/videoFrame-encode-preserves-input.https.any.worker.html": {
+   "fail": [
+    "Encoding a I420 VideoFrame with avc1.42001E preserves its input pixels",
+    "Encoding a NV12 VideoFrame with avc1.42001E preserves its input pixels",
+    "Encoding a RGBA VideoFrame with avc1.42001E preserves its input pixels"
+   ]
+  },
+  "/webcodecs/videoFrame-serialization.crossAgentCluster.https.html": {
+   "fail": [
+    "Verify frames cannot be passed accross the different agent clusters",
+    "Verify frames cannot be transferred accross the different agent clusters"
+   ]
+  },
+  "/webcodecs/videoFrame-serialization.https.html": {
+   "fail": [
+    "Verify frames cannot be passed to serviceworker",
+    "Verify frames cannot be passed to sharedworker",
+    "Verify frames cannot be transferred to a sharedworker",
+    "Verify frames cannot be transferred to serviceworker",
+    "Verify frames is unavailable in serviceworker",
+    "Verify frames is unavailable in sharedworker"
+   ]
+  },
+  "/webcodecs/videoFrame-svg-view-fragment.html": {
+   "fail": [
+    "Detached Image()"
+   ]
+  },
+  "/webcodecs/videoFrame-texImage.any.html": {
+   "fail": [
+    "texImage2D with a closed VideoFrame.",
+    "texSubImage2D with a closed VideoFrame."
+   ]
+  },
+  "/webcodecs/videoFrame-texImage.any.worker.html": {
+   "fail": [
+    "texImage2D with a closed VideoFrame.",
+    "texSubImage2D with a closed VideoFrame."
    ]
   }
  }

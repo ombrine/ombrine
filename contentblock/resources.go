@@ -28,6 +28,8 @@ type Resource struct {
 func (r *Resource) Body() []byte { return append([]byte(nil), r.body()...) }
 
 const (
+	// jsTypes: noop.js only; the library stand-ins answer scripts alone
+	// (as a fetch()/XHR body they would be the wrong kind of answer)
 	jsTypes   = TypeScript | TypeXHR | TypeOther
 	textTypes = networkTypes &^ TypeWebSocket
 )
@@ -175,6 +177,69 @@ const adsByGoogleJS = `(function() {
 })();
 `
 
+// gptJS stands in for Google Publisher Tag (gpt.js): googletag.cmd runs
+// the queued functions at once, slots and services accept every call
+// and display nothing, so pages waiting on GPT go on without ads.
+const gptJS = `(function() {
+  'use strict';
+  var w = window;
+  var noop = function() {};
+  var chain = function(o, names) {
+    for (var i = 0; i < names.length; i++) o[names[i]] = function() { return o; };
+    return o;
+  };
+  var slot = function(path, id) {
+    var s = chain({}, ['addService', 'clearCategoryExclusions', 'clearTargeting', 'defineSizeMapping',
+      'setCategoryExclusion', 'setClickUrl', 'setCollapseEmptyDiv', 'setConfig', 'setForceSafeFrame',
+      'setSafeFrameConfig', 'setTargeting', 'updateTargetingFromMap']);
+    s.getAdUnitPath = function() { return path || ''; };
+    s.getSlotElementId = function() { return id || ''; };
+    s.getTargeting = function() { return []; };
+    s.getTargetingKeys = function() { return []; };
+    s.getSizes = function() { return []; };
+    s.getResponseInformation = function() { return null; };
+    return s;
+  };
+  var slots = [];
+  var service = function() {
+    var o = chain({}, ['addEventListener', 'removeEventListener', 'clear', 'clearTargeting',
+      'collapseEmptyDivs', 'disableInitialLoad', 'enableAsyncRendering', 'enableLazyLoad',
+      'enableSingleRequest', 'enableVideoAds', 'refresh', 'set', 'setCentering', 'setCookieOptions',
+      'setForceSafeFrame', 'setLocation', 'setPrivacySettings', 'setPublisherProvidedId',
+      'setRequestNonPersonalizedAds', 'setSafeFrameConfig', 'setTagForChildDirectedTreatment',
+      'setTargeting', 'setVideoContent', 'updateCorrelator']);
+    o.getSlots = function() { return slots.slice(); };
+    o.getTargeting = function() { return []; };
+    o.getTargetingKeys = function() { return []; };
+    o.isInitialLoadDisabled = function() { return false; };
+    o.display = noop;
+    return o;
+  };
+  var pubads = service(), companion = service(), content = service();
+  var run = function(f) { try { if (typeof f === 'function') f(); } catch (e) {} };
+  var old = w.googletag && w.googletag.cmd;
+  var g = {
+    apiReady: true, pubadsReady: true,
+    cmd: { push: function() { for (var i = 0; i < arguments.length; i++) run(arguments[i]); return 0; } },
+    pubads: function() { return pubads; },
+    companionAds: function() { return companion; },
+    content: function() { return content; },
+    defineSlot: function(path, size, id) { var s = slot(path, id); slots.push(s); return s; },
+    defineOutOfPageSlot: function(path, id) { var s = slot(path, id); slots.push(s); return s; },
+    destroySlots: function() { slots = []; return true; },
+    disablePublisherConsole: noop, display: noop, enableServices: noop, openConsole: noop,
+    setAdIframeTitle: noop, setConfig: noop,
+    sizeMapping: function() { var m = { addSize: function() { return m; }, build: function() { return []; } }; return m; },
+    getVersion: function() { return ''; },
+    secureSignalProviders: { push: noop, clearAllCache: noop }
+  };
+  w.googletag = g;
+  if (old && typeof old.length === 'number') {
+    for (var i = 0; i < old.length && i < 1000; i++) run(old[i]);
+  }
+})();
+`
+
 // resources lists the built-in resources; aliases maps every other
 // accepted name (uBO and ABP spellings) to a canonical one.
 var resources = []*Resource{
@@ -187,10 +252,11 @@ var resources = []*Resource{
 	{Name: "2x2.png", ContentType: "image/png", Types: TypeImage, body: transparentPNG(2, 2)},
 	{Name: "3x2.png", ContentType: "image/png", Types: TypeImage, body: transparentPNG(3, 2)},
 	{Name: "32x32.png", ContentType: "image/png", Types: TypeImage, body: transparentPNG(32, 32)},
-	{Name: "google-analytics_analytics.js", ContentType: "application/javascript", Types: jsTypes, body: static(gaAnalyticsJS)},
-	{Name: "google-analytics_ga.js", ContentType: "application/javascript", Types: jsTypes, body: static(gaLegacyJS)},
-	{Name: "googletagmanager_gtm.js", ContentType: "application/javascript", Types: jsTypes, body: static(gtmJS)},
-	{Name: "googlesyndication_adsbygoogle.js", ContentType: "application/javascript", Types: jsTypes, body: static(adsByGoogleJS)},
+	{Name: "google-analytics_analytics.js", ContentType: "application/javascript", Types: TypeScript, body: static(gaAnalyticsJS)},
+	{Name: "google-analytics_ga.js", ContentType: "application/javascript", Types: TypeScript, body: static(gaLegacyJS)},
+	{Name: "googletagmanager_gtm.js", ContentType: "application/javascript", Types: TypeScript, body: static(gtmJS)},
+	{Name: "googlesyndication_adsbygoogle.js", ContentType: "application/javascript", Types: TypeScript, body: static(adsByGoogleJS)},
+	{Name: "googletagservices_gpt.js", ContentType: "application/javascript", Types: TypeScript, body: static(gptJS)},
 }
 
 var aliases = map[string]string{
@@ -210,6 +276,8 @@ var aliases = map[string]string{
 	"googletagmanager.com/gtm.js":          "googletagmanager_gtm.js",
 	"googlesyndication.com/adsbygoogle.js": "googlesyndication_adsbygoogle.js",
 	"googlesyndication-adsbygoogle":        "googlesyndication_adsbygoogle.js",
+	"googletagservices.com/gpt.js":         "googletagservices_gpt.js",
+	"googletagservices-gpt":                "googletagservices_gpt.js",
 }
 
 // lookupResource finds a resource by name or alias.

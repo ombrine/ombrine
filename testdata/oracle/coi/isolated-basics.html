@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>COI: isolated page basics</title>
+<script>
+window.R = {};
+R.iso = crossOriginIsolated;
+R.types = [typeof SharedArrayBuffer, typeof Atomics, String(Atomics), Object.prototype.toString.call(new SharedArrayBuffer(8))];
+var sab = new SharedArrayBuffer(16), a = new Int32Array(sab);
+R.ops = [Atomics.add(a, 0, 5), Atomics.sub(a, 0, 2), Atomics.and(a, 0, 6), Atomics.or(a, 0, 8), Atomics.xor(a, 0, 1),
+  Atomics.exchange(a, 0, 40), Atomics.compareExchange(a, 0, 40, 41), Atomics.load(a, 0), Atomics.store(a, 1, -3), a[1],
+  Atomics.notify(a, 0), Atomics.isLockFree(4), Atomics.isLockFree(3)];
+var c = structuredClone(sab); new Int32Array(c)[3] = 9;
+R.clone = [c === sab, new Int32Array(sab)[3], c.byteLength];
+try { Atomics.wait(a, 0, 41); R.wait = "no throw" } catch (e) { R.wait = e.name + ": " + e.message }
+var r = Atomics.waitAsync(a, 2, 0, 0); R.waitAsync0 = [r.async, r.value];
+var g = new SharedArrayBuffer(4, {maxByteLength: 16}); var g2 = structuredClone(g); g2.grow(12);
+R.growable = [g.growable, g.byteLength, g.maxByteLength];
+var mem = new WebAssembly.Memory({initial: 1, maximum: 3, shared: true});
+var b0 = mem.buffer; mem.grow(0); var b1 = mem.buffer; mem.grow(1); var b2 = mem.buffer;
+R.mem = [Object.prototype.toString.call(b0), Object.isFrozen(b0), b0.growable, b0 === b1, b1 === b2, b0.byteLength, b2.byteLength];
+R.memProto = [b0 instanceof SharedArrayBuffer, b0 instanceof ArrayBuffer, b0.constructor === SharedArrayBuffer, Object.getPrototypeOf(b0) === SharedArrayBuffer.prototype, b0.byteLength];
+// (module (memory (export "m") 1 2 shared)): an exported shared memory
+var em = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0, 5,4,1,3,1,2, 7,5,1,1,109,2,0]))).exports.m;
+var eb = em.buffer; em.grow(1);
+R.exported = [Object.prototype.toString.call(eb), eb instanceof SharedArrayBuffer, eb.byteLength, em.buffer.byteLength, em.buffer instanceof SharedArrayBuffer, eb === em.buffer];
+var rm = new WebAssembly.Memory({initial: 0, maximum: 4, shared: true}); var rf = rm.buffer, rr = rm.toResizableBuffer();
+R.resizable = [rf.growable, rr.growable, rr === rm.buffer, rr === rm.toResizableBuffer(), rr.maxByteLength];
+rr.grow(2 * 65536); R.resizable.push(rr.byteLength);
+try { rr.grow(3 * 65536 - 1); R.resizable.push("no throw") } catch (e) { R.resizable.push(e.name) }
+var rf2 = rm.toFixedLengthBuffer(); R.resizable.push(rf2 !== rr, rf2.growable, rf2.byteLength);
+try { new WebAssembly.Memory({initial: 1, shared: true}); R.memNoMax = "no throw" } catch (e) { R.memNoMax = e.name }
+try { history.replaceState(sab, ""); R.store = "stored" } catch (e) { R.store = e.name }
+var last = performance.now(), deltas = [], t0 = Date.now();
+while (deltas.length < 300 && Date.now() - t0 < 2000) { var v = performance.now(); if (v != last) { deltas.push(v - last); last = v } }
+var STEP_US = 5; var bad = deltas.filter(function(d) { var us = d * 1000; return Math.abs(us / STEP_US - Math.round(us / STEP_US)) > 1e-3 }).length;
+R.timer5us = [deltas.length > 0, bad, Math.min.apply(null, deltas) * 1000 < 100];
+</script>

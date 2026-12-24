@@ -41,8 +41,8 @@ func TestDamageAnimations(t *testing.T) {
 		for _, dpr := range []float64{1, 2} {
 			t.Run(fmt.Sprintf("direct=%v@%v", direct, dpr), func(t *testing.T) {
 				tp := newTestPage(t, false, func(c *Config) { c.DPR = dpr })
-				forceDirectPaint = direct
-				defer func() { forceDirectPaint = false }()
+				forceDirectPaint.Store(direct)
+				defer forceDirectPaint.Store(false)
 				tp.load(s.URL + "/s")
 				for i := 0; i < 24 && !t.Failed(); i++ {
 					if i == 12 {
@@ -79,8 +79,8 @@ func TestAnimatedBackgroundGIF(t *testing.T) {
 	for _, direct := range []bool{false, true} {
 		t.Run(fmt.Sprintf("direct=%v", direct), func(t *testing.T) {
 			tp := newTestPage(t, false)
-			forceDirectPaint = direct
-			defer func() { forceDirectPaint = false }()
+			forceDirectPaint.Store(direct)
+			defer forceDirectPaint.Store(false)
 			tp.load(s.URL + "/")
 			tp.waitFor("animations", func(d *Doc) bool { return len(d.ds.anims) == 2 })
 			var resets int

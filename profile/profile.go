@@ -16,9 +16,25 @@
 //	session.json              open tabs of the last session (session.go)
 //	cache/                    HTTP disk cache (except the default profile's)
 //	localstorage/<h>.json     one localStorage area per file
-//	storage/idb/<h>/          one IndexedDB storage bucket per directory:
-//	    bucket.json           {top, origin, persisted, lastUsed, usage}
-//	    <sha>.idb             one database per file (package profile/idb)
+//	storage/idb/<h>/          one storage bucket per directory:
+//	    bucket.json           {top, origin, persisted, lastUsed, usage, cacheUsage, swUsage}
+//	    <sha>.idb             one IndexedDB database per file (package profile/idb)
+//	    caches.kv             Cache API caches (package profile/cachestore)
+//	    serviceworkers.kv     Service Worker registrations (package profile/swstore)
+//
+// Files other packages keep in the profile directory:
+//
+//	passwords.vault           encrypted passwords and addresses (profile/vault)
+//	downloads.json            download list (package download)
+//	contentblock/             filter lists, their cache, my-filters.txt and
+//	                          user-styles.json (package contentblock)
+//	Dictionaries/             spelling dictionaries (package spell)
+//
+// This layout is stable: file names and formats change only
+// compatibly (bookmarks.json has a format number; readers keep
+// accepting older files). Package profile/backup exports the user's
+// data (not cookies, site storage or the cache) to one encrypted file
+// in the same per-file formats.
 //
 // Site storage (localStorage, IndexedDB) is partitioned like Chrome's:
 // a StorageKey is (top-level site, origin), so a third-party frame gets
@@ -30,8 +46,9 @@
 // hex(sha256(top + "\x00" + origin))[:32].
 //
 // Quotas (see MaxBucketQuota): a bucket may store min(10% of the disk,
-// 2 GiB) in IndexedDB, all buckets together min(10 GiB, 33% of the free
-// space plus the buckets' own usage); private profiles allow 256 MiB
+// 2 GiB) in IndexedDB and the Cache API together, all buckets
+// together min(10 GiB, 33% of the free space plus the buckets' own
+// usage); private profiles allow 256 MiB
 // per bucket and 1 GiB in all. When the buckets exceed the global quota
 // whole buckets are evicted, least recently used first; buckets that
 // have open connections, and persisted buckets (navigator.storage.
@@ -44,9 +61,11 @@
 // with write-temp/fsync/rename (so a crash leaves the old or the new file,
 // never a mix), history is an append-only JSON-lines journal, and cache
 // entries are self-validating files (length + CRC32). A truncated or
-// corrupt file is ignored, never a crash. Files are created 0600 and
-// directories 0700. A flock on <dir>/lock keeps a second browser instance
-// out.
+// corrupt file is ignored, never a crash, and never saved over unless a
+// copy was kept aside (keepAside). Files are created 0600 and
+// directories 0700. A lock on <dir>/lock (flock on Unix, LockFileEx on
+// Windows; released when the process ends) keeps a second browser
+// instance out.
 //
 // A private (incognito) profile from OpenInMemory offers the same API but
 // never touches the disk. Session cookies are never written in any
@@ -56,10 +75,12 @@ package profile
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"browser/internal/appdirs"
@@ -94,18 +115,24 @@ type Options struct {
 	// SaveDelay debounces writes of cookies, HSTS entries and
 	// localStorage (default 1s). Flush and Close write immediately.
 	SaveDelay time.Duration
+	// LockWait is how long Open keeps trying while another process
+	// holds the profile lock before it fails with ErrLocked (default 0:
+	// at once). A browser that is exiting, or was just killed, releases
+	// the lock within moments: a relaunch right after should wait for
+	// it rather than fall back to a temporary profile.
+	LockWait time.Duration
 }
 
 // DefaultDir returns the default profile directory: on Linux and BSDs
-// $XDG_DATA_HOME/browser-go/profile (~/.local/share/browser-go/profile),
-// on macOS ~/Library/Application Support/browser-go/profile, on Windows
-// %LOCALAPPDATA%\browser-go\User Data (internal/appdirs).
+// $XDG_DATA_HOME/ombrine/profile (~/.local/share/ombrine/profile),
+// on macOS ~/Library/Application Support/Ombrine/profile, on Windows
+// %LOCALAPPDATA%\Ombrine\User Data (internal/appdirs).
 func DefaultDir() (string, error) { return appdirs.ProfileDir() }
 
 // DefaultCacheDir returns the default profile's disk cache directory:
-// $XDG_CACHE_HOME/browser-go/cache (~/.cache/browser-go/cache),
-// ~/Library/Caches/browser-go/cache (excluded from Time Machine backups)
-// or %LOCALAPPDATA%\browser-go\Cache.
+// $XDG_CACHE_HOME/ombrine/cache (~/.cache/ombrine/cache),
+// ~/Library/Caches/Ombrine/cache (excluded from Time Machine backups)
+// or %LOCALAPPDATA%\Ombrine\Cache.
 func DefaultCacheDir() (string, error) { return appdirs.CacheDir() }
 
 // Profile is an open user profile. All methods are goroutine-safe.
@@ -131,6 +158,21 @@ type Profile struct {
 	prefs     *PrefStore
 	favicons  *Favicons // favicons.go (opened on first use)
 	private   bool      // a private-browsing profile (OpenPrivate)
+	bmShared  bool      // bookmarks are the regular profile's (ShareBookmarks)
+	regular   *Profile  // a private profile's regular profile (LinkRegular, privatelink.go)
+	regSub    func()    // stops mirroring the regular profile's settings (LinkRegular)
+
+	// containers (containers.go): parent is the root profile of a
+	// container profile (ctrID its container), whose own permission
+	// decisions are in permPrefs; ns is the isolation namespace
+	// (Namespace); ctrs is a root profile's container set
+	parent    *Profile
+	ctrID     string
+	permPrefs *PrefStore
+	ns        string
+	ctrs      atomic.Pointer[ContainerSet]
+	ctrsOnce  sync.Once
+	saveDelay time.Duration
 
 	closeOnce sync.Once
 	closeErr  error
@@ -139,8 +181,11 @@ type Profile struct {
 	// afterwards by SaveSession, the download history or a favicon store
 	// opened later
 	closed    bool
-	sessionMu sync.Mutex        // SaveSession (also serializes writers)
+	sessionMu sync.Mutex       // SaveSession (also serializes writers)
 	dlHist    *DownloadHistory // DownloadHistory (under faviconsMu)
+
+	sdns   secureDNSState    // DNS over HTTPS resolver of net (securedns.go)
+	tcerts trustedCertsState // added root certificates of net (trustedcerts.go)
 }
 
 // OpenInMemory returns a private profile: same API, nothing is ever
@@ -151,6 +196,7 @@ func OpenInMemory() *Profile {
 		hsts:  netload.NewHSTS(),
 		cache: netload.NewCache(0),
 		net:   netload.NewNetworkState(false),
+		ns:    newNamespace("mem:"),
 	}
 	p.storage = newStorageSet("", 0)
 	p.sm = newStorageManager(p, "", 0)
@@ -184,12 +230,29 @@ func OpenPrivate(prefs Prefs, sites []SiteEntry) *Profile {
 // not merely a temporary in-memory one.
 func (p *Profile) Private() bool { return p != nil && p.private }
 
+// ShareBookmarks makes private profile p use the bookmarks of from, the
+// regular profile of the same run, as Firefox's and Chromium's private
+// windows do: the bookmarks are shown, and bookmarks added or changed in
+// a private window are saved to the regular profile. p's Close leaves
+// them open. Call it before p is used; it does nothing unless p is
+// private and from is a regular profile.
+func (p *Profile) ShareBookmarks(from *Profile) {
+	if p == nil || !p.private || from == nil || from.private || from.bookmarks == nil || from == p {
+		return
+	}
+	p.bookmarks, p.bmShared = from.bookmarks, true
+}
+
+// BookmarksShared reports whether p uses another profile's bookmarks
+// (ShareBookmarks).
+func (p *Profile) BookmarksShared() bool { return p != nil && p.bmShared }
+
 // Open opens (creating if needed) the profile directory and loads its
 // state. It fails with ErrLocked if another instance has it open.
 func Open(opts Options) (*Profile, error) {
 	dir, cacheDir := opts.Dir, opts.CacheDir
 	var lf *os.File // lock already held (migrateLegacy)
-	moveCache := false
+	moveCache, moveLegacyCache := false, false
 	if dir == "" {
 		d, err := DefaultDir()
 		if err != nil {
@@ -200,10 +263,14 @@ func Open(opts Options) (*Profile, error) {
 				return nil, err
 			}
 		}
-		if dir, lf, err = migrateLegacy(d, appdirs.LegacyProfileDir()); err != nil {
+		old := legacyProfileDir()
+		_, serr := os.Lstat(d)
+		fresh := errors.Is(serr, fs.ErrNotExist)
+		if dir, lf, err = migrateLegacy(d, old); err != nil {
 			return nil, err
 		}
 		moveCache = dir == d
+		moveLegacyCache = moveCache && fresh && old != ""
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -222,26 +289,29 @@ func Open(opts Options) (*Profile, error) {
 		return nil, err
 	}
 	if lf == nil {
-		if lf, err = lockDir(dir); err != nil {
+		if lf, err = lockDirWait(dir, opts.LockWait); err != nil {
 			return nil, err
 		}
 	}
 	if moveCache {
 		migrateCache(dir, cacheDir) // under the lock
 	}
+	if moveLegacyCache {
+		moveCacheDir(appdirs.LegacyCacheDir(), cacheDir) // the profile was just migrated (migrate.go)
+	}
 	delay := opts.SaveDelay
 	if delay <= 0 {
 		delay = DefaultSaveDelay
 	}
 	p := &Profile{dir: dir, lockFile: lf, jar: netload.NewCookieJar(), hsts: netload.NewHSTS(),
-		cache: netload.NewCache(opts.MemoryCacheBytes), net: netload.NewNetworkState(true)}
+		cache: netload.NewCache(opts.MemoryCacheBytes), net: netload.NewNetworkState(true), saveDelay: delay}
 
-	p.loadCookies()
-	p.cookieSaver = newSaver(delay, p.saveCookies)
+	// a file that could not be loaded is set aside first, or, if that
+	// fails, never written in this run (its saver stays nil)
+	p.cookieSaver = saverIf(p.loadCookies(), delay, p.saveCookies)
 	p.jar.OnChange = p.cookieSaver.mark
 
-	p.loadHSTS()
-	p.hstsSaver = newSaver(delay, p.saveHSTS)
+	p.hstsSaver = saverIf(p.loadHSTS(), delay, p.saveHSTS)
 	p.hsts.OnChange = p.hstsSaver.mark
 
 	if opts.CacheBytes >= 0 {
@@ -272,11 +342,18 @@ func Open(opts Options) (*Profile, error) {
 	}
 	p.bookmarks = openBookmarks(filepath.Join(dir, "bookmarks.json"))
 	p.prefs = openPrefs(filepath.Join(dir, prefsFileName))
+	p.clearOnExit() // privacy.go: a crash skipped the clearing at Close
 	return p, nil
 }
 
-// Dir returns the profile directory ("" for in-memory profiles).
-func (p *Profile) Dir() string { return p.dir }
+// Dir returns the profile directory ("" for in-memory profiles); a
+// container profile's is its root profile's (containers.go).
+func (p *Profile) Dir() string {
+	if p.parent != nil {
+		return p.parent.dir
+	}
+	return p.dir
+}
 
 // InMemory reports whether this is a private profile.
 func (p *Profile) InMemory() bool { return p.dir == "" }
@@ -311,16 +388,21 @@ func (p *Profile) ConfigureLoader(l *netload.Loader) {
 	l.Cache = p.cache
 	l.HSTS = p.hsts
 	l.Net = p.net
+	p.attachSecureDNS()    // DNS over HTTPS per the prefs (securedns.go)
+	p.attachTrustedCerts() // added root certificates (trustedcerts.go)
 	// settings read per request/cookie operation, so a change in
 	// about:settings applies without reconfiguring loaders
 	l.GPC = p.gpcEnabled
-	p.jar.SetThirdPartyBlocker(p.thirdPartyCookiesBlocked)
-	if p.dir != "" {
+	p.jar.SetThirdPartyPolicy(p.thirdPartyCookiePolicy) // privacy.go
+	if d := p.Dir(); d != "" {
 		// pages may never read the profile through file: URLs
-		l.ProtectedPaths = append(l.ProtectedPaths, p.dir)
+		l.ProtectedPaths = append(l.ProtectedPaths, d)
 	}
 	if p.disk != nil {
 		l.ProtectedPaths = append(l.ProtectedPaths, p.disk.dir)
+	}
+	if r := p.parent; r != nil && r.disk != nil {
+		l.ProtectedPaths = append(l.ProtectedPaths, filepath.Dir(r.disk.dir)) // the caches of every container
 	}
 }
 
@@ -346,13 +428,29 @@ func (p *Profile) NewLoader() *netload.Loader {
 
 // Flush writes all pending state now.
 func (p *Profile) Flush() error {
-	return errors.Join(p.cookieSaver.flush(), p.hstsSaver.flush(), p.storage.flush(), p.sm.flush(), p.faviconStore().flush())
+	if p.parent != nil {
+		return p.flushContainer() // containers.go
+	}
+	var cerr error
+	if cs := p.ctrs.Load(); cs != nil {
+		cerr = cs.flush()
+	}
+	return errors.Join(cerr, p.cookieSaver.flush(), p.hstsSaver.flush(), p.storage.flush(), p.sm.flush(), p.faviconStore().flush())
 }
 
 // Close flushes pending state, closes files and releases the directory
 // lock. The profile stays usable afterwards, but nothing more is written.
 func (p *Profile) Close() error {
 	p.closeOnce.Do(func() {
+		if p.parent != nil {
+			p.closeErr = p.closeContainer() // containers.go: its own stores only
+			return
+		}
+		p.clearOnExit() // privacy.go: before the containers close, it clears them too
+		var cerr error
+		if cs := p.ctrs.Load(); cs != nil {
+			cerr = cs.close()
+		}
 		p.sessionMu.Lock()
 		faviconsMu.Lock()
 		p.closed = true
@@ -363,14 +461,21 @@ func (p *Profile) Close() error {
 			dh.close()
 		}
 		p.net.CloseConnections() // every partition's idle and preconnected connections
-		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), p.bookmarks.close(), p.prefs.close(), p.faviconStore().close()}
+		if p.regSub != nil {
+			p.regSub() // privatelink.go
+		}
+		var bmErr error
+		if !p.bmShared { // shared bookmarks stay the regular profile's to close
+			bmErr = p.bookmarks.close()
+		}
+		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), bmErr, p.prefs.close(), p.faviconStore().close()}
 		if p.disk != nil {
 			p.disk.close()
 		}
 		if p.lockFile != nil {
 			errs = append(errs, p.lockFile.Close())
 		}
-		p.closeErr = errors.Join(errs...)
+		p.closeErr = errors.Join(append(errs, cerr)...)
 	})
 	return p.closeErr
 }
@@ -389,6 +494,7 @@ type storedCookie struct {
 	Expires    time.Time `json:"expires"`
 	Created    time.Time `json:"created"`
 	LastAccess time.Time `json:"lastAccess"`
+	Partition  string    `json:"partition,omitempty"` // netload cookie partition key
 }
 
 type cookieFile struct {
@@ -398,14 +504,18 @@ type cookieFile struct {
 
 func (p *Profile) cookiePath() string { return filepath.Join(p.dir, "cookies.json") }
 
-func (p *Profile) loadCookies() {
-	b, err := readFileLimited(p.cookiePath(), maxStateFile)
-	if err != nil || b == nil {
-		return
+// loadCookies loads cookies.json and reports whether it may be saved
+// over (readState, keepAside).
+func (p *Profile) loadCookies() bool {
+	b, save := readState(p.cookiePath(), maxStateFile)
+	if b == nil {
+		return save
 	}
 	var f cookieFile
 	if json.Unmarshal(b, &f) != nil || f.Version != formatVersion {
-		return // corrupt or unknown: start empty, overwritten on next save
+		// corrupt or from another version: kept aside before the
+		// (empty) jar saves over it
+		return keepAside(p.cookiePath(), b, "corrupt or unknown format")
 	}
 	cs := make([]netload.Cookie, 0, len(f.Cookies))
 	for _, c := range f.Cookies {
@@ -415,9 +525,10 @@ func (p *Profile) loadCookies() {
 		}
 		cs = append(cs, netload.Cookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path,
 			HostOnly: c.HostOnly, Secure: c.Secure, HttpOnly: c.HttpOnly, SameSite: ss, Persistent: true,
-			Expires: c.Expires, Created: c.Created, LastAccess: c.LastAccess})
+			Expires: c.Expires, Created: c.Created, LastAccess: c.LastAccess, Partition: c.Partition})
 	}
-	p.jar.Import(cs) // drops expired cookies
+	p.jar.Import(cs) // drops expired cookies (and malformed partitions)
+	return true
 }
 
 func (p *Profile) saveCookies() error {
@@ -429,7 +540,7 @@ func (p *Profile) saveCookies() error {
 		}
 		f.Cookies = append(f.Cookies, storedCookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path,
 			HostOnly: c.HostOnly, Secure: c.Secure, HttpOnly: c.HttpOnly, SameSite: int(c.SameSite),
-			Expires: c.Expires, Created: c.Created, LastAccess: c.LastAccess})
+			Expires: c.Expires, Created: c.Created, LastAccess: c.LastAccess, Partition: c.Partition})
 	}
 	b, err := json.Marshal(f)
 	if err != nil {
@@ -447,16 +558,18 @@ type hstsFile struct {
 
 func (p *Profile) hstsPath() string { return filepath.Join(p.dir, "hsts.json") }
 
-func (p *Profile) loadHSTS() {
-	b, err := readFileLimited(p.hstsPath(), maxStateFile)
-	if err != nil || b == nil {
-		return
+// loadHSTS loads hsts.json and reports whether it may be saved over.
+func (p *Profile) loadHSTS() bool {
+	b, save := readState(p.hstsPath(), maxStateFile)
+	if b == nil {
+		return save
 	}
 	var f hstsFile
 	if json.Unmarshal(b, &f) != nil || f.Version != formatVersion {
-		return
+		return keepAside(p.hstsPath(), b, "corrupt or unknown format")
 	}
 	p.hsts.Import(f.Entries)
+	return true
 }
 
 func (p *Profile) saveHSTS() error {

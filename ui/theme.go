@@ -255,6 +255,9 @@ func init() {
 			}
 		}
 	}
+	// the slot of the initial (light) theme was copied before this ran:
+	// without this, group titles of light windows were transparent
+	colGroupText = themeLight.GroupText
 }
 
 // Active theme slots: the theme of the window being painted (useTheme,
@@ -322,6 +325,9 @@ var (
 	colAgentStripe = gfx.SolidRGBA(142, 68, 190, 255)
 	colAgentText   = gfx.SolidRGBA(255, 255, 255, 255)
 	colAgentHover  = gfx.SolidRGBA(255, 255, 255, 46)
+	// colYoloBar: the agent bar while the assistant runs in YOLO mode
+	// (assistant_mode.go), white text like colAgent, every theme
+	colYoloBar = gfx.SolidRGBA(183, 28, 28, 255)
 )
 
 // useTheme loads th into the slots (themeMu held).

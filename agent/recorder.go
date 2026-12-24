@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -44,6 +46,8 @@ const (
 	maxBodyEntries    = 100       // newest requests whose bodies are kept
 	maxBodyBytes      = 256 << 10 // per kept body
 	maxHeaderBytes    = 16 << 10  // per header set
+	maxReqBodyBytes   = 64 << 10  // per kept request body ("Copy as cURL")
+	maxCurlURLBytes   = 64 << 10  // per kept whole URL beyond the 4096-byte clip
 	maxFrames         = 300
 	maxLongTasks      = 200
 	longTaskThreshold = 50 * time.Millisecond
@@ -80,9 +84,31 @@ type NetEntry struct {
 	RespHeaders http.Header
 	Size        int64 // body bytes received by the time Fetch returned
 	Streamed    bool  // body continued streaming after headers
+	streaming   bool  // the streamed body is still arriving (netobs.go ObserveStream)
+	bodyGrow    bool  // the streamed body is kept as it arrives
 	Err         string
+	Blocked     bool   // refused by the content blocker (netload.ErrBlockedByClient)
 	body        []byte // kept for text-like bodies of the newest requests
 	Nav         int64
+	// What "Copy as cURL" of about:inspect needs (agent/inspect.go).
+	ReqBodySize int64
+	curl        *curlInfo // nil once older than maxBodyEntries
+}
+
+// curlInfo is what the recorder keeps of a request for "Copy as cURL"
+// beyond the MCP fields: the request body, the whole URL, the Referer
+// and how cookies were chosen (the loader adds Cookie, User-Agent and
+// Referer after the observer saw the request; the cookie header itself
+// is read from the jar at copy time, never kept here).
+type curlInfo struct {
+	body       []byte // the request body, nil if longer than maxReqBodyBytes
+	fullURL    string // the URL when longer than the 4096-byte clip ("" if too long)
+	urlClipped bool
+	hdrClipped bool
+	referer    string
+	cookieSite string // site for cookies (top-level or initiator URL)
+	topNav     bool
+	noCookies  bool // credentials "omit", or "same-origin" across origins
 }
 
 // PendingDialog is a JavaScript dialog waiting for the agent.
@@ -138,6 +164,7 @@ func (r *Recorder) Attach(p *engine.Page) {
 	}
 	r.mu.Lock()
 	r.page = p
+	r.lastURL = "" // unknown until the next commit (committedURL asks the page)
 	r.mu.Unlock()
 	registerPage(p, r)
 	p.SetAgentObserver(r)
@@ -148,6 +175,7 @@ func (r *Recorder) Detach() {
 	r.mu.Lock()
 	p := r.page
 	r.page = nil
+	r.lastURL = ""
 	d := r.dialog
 	r.dialog = nil
 	r.mu.Unlock()
@@ -378,9 +406,38 @@ func (r *Recorder) finishNet(e *NetEntry, fill func(e *NetEntry)) {
 	if n := len(r.net.buf); n > maxBodyEntries {
 		for _, old := range r.net.buf[:n-maxBodyEntries] {
 			old.body = nil
+			old.curl = nil
+			old.bodyGrow = false
 		}
 	}
 	r.mu.Unlock()
+}
+
+// streamNet adds a chunk of e's streamed body (Size, and the kept body
+// within maxBodyBytes), or ends it (end != nil: io.EOF when complete).
+func (r *Recorder) streamNet(e *NetEntry, chunk []byte, end error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if end != nil {
+		e.streaming, e.bodyGrow = false, false
+		e.Duration = time.Since(e.Start)
+		if !errors.Is(end, io.EOF) {
+			// not the whole body; io.ErrClosedPipe: the reader stopped
+			e.body = nil
+			if !errors.Is(end, io.ErrClosedPipe) && e.Err == "" {
+				e.Err = clipString("body: "+end.Error(), 512)
+			}
+		}
+		return
+	}
+	e.Size += int64(len(chunk))
+	if e.bodyGrow {
+		if len(e.body)+len(chunk) > maxBodyBytes {
+			e.body, e.bodyGrow = nil, false
+		} else {
+			e.body = append(e.body, chunk...)
+		}
+	}
 }
 
 // SetOffline makes the tab's requests fail as if offline (WrapLoader's

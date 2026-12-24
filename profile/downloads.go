@@ -26,6 +26,9 @@ type DownloadHistory struct {
 // profile). The caller (one download manager per profile) debounces its
 // saves.
 func (p *Profile) DownloadHistory() *DownloadHistory {
+	if p.parent != nil {
+		return p.parent.DownloadHistory() // a container's is its root's (containers.go)
+	}
 	faviconsMu.Lock()
 	defer faviconsMu.Unlock()
 	if p.dlHist == nil {

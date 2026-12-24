@@ -159,15 +159,15 @@ func TestAddressBarAmbiguousLookup(t *testing.T) {
 		t.Fatalf("title %q, want %q", win.Title(), want)
 	}
 	time.Sleep(100 * time.Millisecond)
-	key("l", "l", platform.ModCtrl)
+	key("l", "l", accelMod())
 	typeText("stale")
 	key("Enter", "", 0)
 	// editing the address while the lookup is pending drops its result
-	key("l", "l", platform.ModCtrl)
+	key("l", "l", accelMod())
 	typeText("x")
 	key("Escape", "", 0)
 	time.Sleep(700 * time.Millisecond)
-	key("l", "l", platform.ModCtrl)
+	key("l", "l", accelMod())
 	typeText("singleword")
 	key("Enter", "", 0)
 	waitTitle("Results for singleword")
@@ -182,7 +182,7 @@ func TestAddressBarAmbiguousLookup(t *testing.T) {
 	if res.calls.Load() < 2 {
 		t.Errorf("resolver calls = %d", res.calls.Load())
 	}
-	key("q", "q", platform.ModCtrl)
+	key("q", "q", accelMod())
 	select {
 	case err := <-done:
 		if err != nil {

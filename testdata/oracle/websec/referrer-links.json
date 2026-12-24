@@ -1,0 +1,10 @@
+{
+  "title": "Referrer policy: links and areas navigating frames (rel=noreferrer, referrerpolicy, default); rel=noreferrer on a form is ignored (as in Chromium)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ]
+}

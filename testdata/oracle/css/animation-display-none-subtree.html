@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSS animations do not run on elements inside a display: none subtree (getAnimations, animationstart)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{width:20px;height:20px;background:#08f;animation:spin 1s linear infinite}
+.off{display:none}</style></head>
+<body>
+<div class="off"><div class="spin" id="a"></div></div>
+<span class="off"><svg class="spin" id="b" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg></span>
+<div class="spin" id="c"></div>
+<script>
+window.R={starts:[]};
+document.addEventListener("animationstart",function(e){R.starts.push(e.target.id);});
+function names(){return document.getAnimations().map(function(a){return a.effect&&a.effect.target?a.effect.target.id:"?";}).sort().join(",");}
+R.first=names();
+getComputedStyle(document.getElementById("a")).transform;
+getComputedStyle(document.getElementById("b")).transform;
+R.afterGCS=names();
+R.elemA=document.getElementById("a").getAnimations().length;
+requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(function(){R.later=names();R.done=true;},100);});});
+</script>
+</body></html>

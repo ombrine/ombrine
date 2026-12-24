@@ -153,7 +153,7 @@ func (w *Window) buildResTiming(r ResourceTiming, tao bool) (rt *resTiming, star
 		if v < 0 || math.IsNaN(v) {
 			v = 0
 		}
-		return v
+		return w.clampMS(v) // timeclamp.go
 	}
 	if r.StartTime.IsZero() {
 		r.StartTime = r.FetchStart
@@ -582,8 +582,8 @@ func (w *Window) installPerfTimeline() {
 	}
 	m.redirectCount = max(nt.RedirectCount, 0)
 	if !nt.UnloadEventStart.IsZero() {
-		m.unloadStart = math.Max(msSince(nt.UnloadEventStart, w.timeOrigin), 0)
-		m.unloadEnd = math.Max(msSince(nt.UnloadEventEnd, w.timeOrigin), m.unloadStart)
+		m.unloadStart = math.Max(w.clampMS(msSince(nt.UnloadEventStart, w.timeOrigin)), 0)
+		m.unloadEnd = math.Max(w.clampMS(msSince(nt.UnloadEventEnd, w.timeOrigin)), m.unloadStart)
 	}
 
 	rh := func(c *Call) *perfEntry {

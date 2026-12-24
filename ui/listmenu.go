@@ -6,6 +6,7 @@ import (
 
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -44,6 +45,7 @@ type menuEntry struct {
 	hint     string      // right-aligned (shortcut, host)
 	icon     image.Image // favicon (nil: glyph)
 	glyph    glyph
+	swatch   gfx.Paint // a colored dot (container colors): in the icon slot, else at the right
 	sep      bool
 	disabled bool
 	bold     bool
@@ -69,7 +71,8 @@ type listMenu struct {
 	hover   int
 	focus   int
 	child   *listMenu
-	childAt int // row whose submenu is open (-1)
+	childAt int  // row whose submenu is open (-1)
+	touch   bool // touch-sized rows (phone_layout.go)
 }
 
 // openMenu opens a menu with entries next to anchor (chrome px): below it
@@ -95,6 +98,9 @@ func (b *Browser) newMenu(entries []menuEntry, anchor geom.Rect, side bool) *lis
 	if len(entries) > lmMaxRows {
 		entries = append(entries[:lmMaxRows:lmMaxRows], menuEntry{label: "…", disabled: true})
 	}
+	if b.phoneLayout() {
+		entries = phoneMenuEntries(entries) // phone_chrome.go: no keyboard shortcuts
+	}
 	p := b.painter(nil)
 	w := lmMinW
 	for _, e := range entries {
@@ -105,12 +111,19 @@ func (b *Browser) newMenu(entries []menuEntry, anchor geom.Rect, side bool) *lis
 		if e.sub != nil {
 			ew += 16
 		}
+		if e.swatch != nil && (e.icon != nil || e.glyph != glyphNone) {
+			ew += 18
+		}
 		w = math.Max(w, ew)
 	}
 	w = math.Min(w, math.Min(lmMaxW, b.uiW()-8))
+	touch := b.phoneLayout() // phone_layout.go: touch-sized rows
+	if touch {
+		w = math.Max(w, math.Min(phMenuW, b.uiW()-16))
+	}
 	h := 2 * lmPad
 	for _, e := range entries {
-		h += e.height()
+		h += lmEntryH(e, touch)
 	}
 	maxH := b.uiH() - 8
 	if h > maxH {
@@ -130,7 +143,7 @@ func (b *Browser) newMenu(entries []menuEntry, anchor geom.Rect, side bool) *lis
 	}
 	x = math.Max(4, math.Min(x, b.uiW()-w-4))
 	y = math.Max(4, math.Min(y, b.uiH()-h-4))
-	return &listMenu{entries: entries, rect: geom.RectXYWH(x, y, w, h), hover: -1, focus: -1, childAt: -1}
+	return &listMenu{entries: entries, rect: geom.RectXYWH(x, y, w, h), hover: -1, focus: -1, childAt: -1, touch: touch}
 }
 
 func (m *listMenu) next(from, dir int) int {
@@ -156,7 +169,7 @@ func (m *listMenu) rows() map[int]geom.Rect {
 	out := map[int]geom.Rect{}
 	y := m.rect.Min.Y + lmPad
 	for i := m.top; i < len(m.entries); i++ {
-		h := m.entries[i].height()
+		h := lmEntryH(m.entries[i], m.touch)
 		if y+h > m.rect.Max.Y-lmPad+0.5 {
 			break
 		}
@@ -229,7 +242,7 @@ func (b *Browser) openSub(m *listMenu, i int, keyboard bool) {
 	}
 	entries := m.entries[i].sub()
 	if len(entries) == 0 {
-		entries = []menuEntry{{label: "(empty)", disabled: true}}
+		entries = []menuEntry{{label: i18n.T("listmenu.empty", "(empty)"), disabled: true}}
 	}
 	c := b.newMenu(entries, r, true)
 	if c == nil {
@@ -469,15 +482,22 @@ func (b *Browser) paintMenus(p *painter) {
 			}
 			x := r.Min.X + 12
 			cy := r.Min.Y + r.H()/2
+			right := r.Max.X - 12
 			if e.icon != nil || e.glyph != glyphNone {
 				b.paintIcon(p, e.icon, e.glyph, x, cy-8)
+				x += 24
+				if e.swatch != nil {
+					p.round(geom.RectXYWH(right-10, cy-5, 10, 10), 5, e.swatch)
+					right -= 18
+				}
+			} else if e.swatch != nil {
+				p.round(geom.RectXYWH(x+3, cy-5, 10, 10), 5, e.swatch)
 				x += 24
 			}
 			col := colText
 			if e.disabled {
 				col = colTextDim
 			}
-			right := r.Max.X - 12
 			if e.sub != nil {
 				p.line(right-4, cy-4, right, cy, 1.4, colIcon)
 				p.line(right, cy, right-4, cy+4, 1.4, colIcon)

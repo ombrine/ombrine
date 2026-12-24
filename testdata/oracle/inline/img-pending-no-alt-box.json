@@ -1,0 +1,13 @@
+{
+  "title": "An img whose image is not available yet (deferred lazy load) takes no room and shows no alt text; a broken img shows its alt text",
+  "source": "dogfood: a chat site's hero image showed its alt text in a bordered box while it was still loading on a slow phone (Chromium shows nothing until the request fails)",
+  "probes": [
+    {"layout": "#lazy"},
+    {"layout": "#lazyw"},
+    {"layout": "#lazysized"},
+    {"layout": "#lazynoalt"},
+    {"layout": "#t3"},
+    {"js": "(function(){var r=document.getElementById('broken').getBoundingClientRect();return [r.width>50,r.height>=16]})()"},
+    {"js": "['lazy','lazyw','lazysized','lazynoalt'].map(function(i){return document.getElementById(i).complete})"}
+  ]
+}

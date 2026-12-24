@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SRI on fetch(): matching and mismatching integrity, opaque responses</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+function E(el){el.onload=function(){L(el.id,"load")};el.onerror=function(){L(el.id,"error")}}
+</script>
+</head><body>
+<script>
+var P=[];
+function F(k,u,o){P.push(fetch(u,o).then(function(r){return r.type==="opaque"?"opaque":r.text()}).then(function(t){R[k]="ok:"+JSON.stringify(t)},function(e){R[k]="rejected:"+e.name}))}
+F("good","/case/websec/sri-data.txt",{integrity:"sha256-lCY4qnAB21pu7kZzn2tuNneD7MbzkwqszPpUNdoJwlo="});
+F("bad","/case/websec/sri-data.txt",{integrity:"sha256-yjcEqgsG9ZVMee6Df6oVLYTWstQoOPBjehXtqDN9vc4="});
+F("strong","/case/websec/sri-data.txt",{integrity:"sha256-yjcEqgsG9ZVMee6Df6oVLYTWstQoOPBjehXtqDN9vc4= sha512-2L5QxftVQ1fdlCpXJ3Fm9XIUYv7x+EzJHaGRlRDcvZQ02a2EVGU03DxDR+9rLhDuhHc+X3AWpQRmf3/hAcLuvA=="});
+F("invalid","/case/websec/sri-data.txt",{integrity:"sha1-abc"});
+F("opaque",X+"/case/websec/sri-data.txt",{mode:"no-cors",integrity:"sha256-lCY4qnAB21pu7kZzn2tuNneD7MbzkwqszPpUNdoJwlo="});
+F("opaqueEmpty",X+"/case/websec/sri-data.txt",{mode:"no-cors",integrity:""});
+Promise.all(P).then(function(){window.done=true});
+</script>
+</body></html>

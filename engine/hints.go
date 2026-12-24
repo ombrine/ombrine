@@ -48,7 +48,7 @@ func (ds *docState) linkHint(n *dom.Node, relL string) {
 // warms the connection pool of uncredentialed requests (netload keeps
 // them apart, as Chromium does), otherwise the credentialed one.
 func (ds *docState) startHint(u *url.URL, preconnect bool, cors webapi.CORSSetting) {
-	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || ds.unloaded || ds.p.loader == nil {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || ds.unloaded || ds.p.loader == nil || ds.archived() {
 		return
 	}
 	key := u.Scheme + "://" + strings.ToLower(u.Host)

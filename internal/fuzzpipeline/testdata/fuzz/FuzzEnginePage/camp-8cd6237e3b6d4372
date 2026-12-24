@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>cs-content-attr</title>\n<style>\nhtml,body{margin:0}body{font:16px/20px \"DejaVu Sans\",sans-serif;color:#000;b<!doctynd:#fff}#a::before{content:'x' attr(data-v) 'y'}#b::before{content:'a' 'b'}#c::before{content:attr(data-none)}#d:2before{content:attr(data-v) counter(x)}\n</style></head>\n<body>\n<div id=a data-v=Q>a</div><div id=b>b</div><div id=c>c</div><div id=d data-v=Z>d</div>\n</body></html>\n")

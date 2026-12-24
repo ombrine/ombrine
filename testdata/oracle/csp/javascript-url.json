@@ -1,0 +1,16 @@
+{
+  "title": "CSP blocks javascript: URLs (link click, location assignment, iframe src) without 'unsafe-inline'",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log||null"
+    },
+    {
+      "js": "location.protocol"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

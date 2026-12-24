@@ -1,6 +1,6 @@
 package engine
 
-// Availability limits seen from a real page (SECURITY_STATUS.md top 2, 5,
+// Availability limits seen from a real page (docs/security-status.md top 2, 5,
 // 10): a timer storm does not wedge the event loop (Stop and Close take
 // effect at once), closing a page leaves no network or timer goroutine
 // behind, and ws: from an https page is blocked.

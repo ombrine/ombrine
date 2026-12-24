@@ -1,0 +1,16 @@
+{
+  "title": "WebAuthn API shape, option conversion errors, JSON helpers and RP ID rules on an IP-address origin",
+  "source": "passkeys feature (WebAuthn Level 3 IDL; Chromium behaviour without an authenticator involved)",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.shape"},
+    {"js": "R.statics"},
+    {"js": "R.proto"},
+    {"js": "R.ctor"},
+    {"js": "R.parseCreate"},
+    {"js": "R.parseRequest"},
+    {"js": "R.parseBad"},
+    {"js": "R.parseMissing"},
+    {"js": "R.async"}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Arrow keys, Shift+arrows, Home, End and Ctrl+Space change the selection of a focused select multiple list box and fire input and change",
+  "source": "original (web-app blockers: select multiple)",
+  "kind": "interact",
+  "steps": [
+    {"do": "click", "sel": "#s", "at": [30, 10]},
+    {"do": "key", "key": "ArrowDown"},
+    {"do": "key", "key": "ArrowDown", "mods": ["Shift"]},
+    {"do": "key", "key": "ArrowDown", "mods": ["Shift"]},
+    {"do": "key", "key": "End"},
+    {"do": "key", "key": "Home"},
+    {"do": "key", "key": " ", "mods": ["Control"]}
+  ],
+  "probes": [
+    {"js": "L"},
+    {"js": "s.scrollTop"},
+    {"js": "document.activeElement.id"}
+  ]
+}

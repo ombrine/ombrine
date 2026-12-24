@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"browser/platform"
 	"browser/profile"
 )
 
@@ -35,7 +34,7 @@ func TestUIInlineCompletionAfterRedirect(t *testing.T) {
 	}
 
 	complete := func(input string) (addr string, rows []suggestItem) {
-		h.key("l", "l", platform.ModCtrl)
+		h.key("l", "l", accelMod())
 		h.typeText(input)
 		waitUntil(t, "dropdown", func() bool {
 			var ok bool

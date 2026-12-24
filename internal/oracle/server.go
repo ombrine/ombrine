@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -60,21 +61,74 @@ W.addEventListener('load',function(e){if(e.target!==document&&e.target!==W)retur
 var cs=document.currentScript;if(cs&&cs.parentNode)cs.parentNode.removeChild(cs);
 })();</script>`
 
+// delayMax bounds the delay of /oracle/delay/ resources.
+const delayMax = 30 * time.Second
+
 var doctypeRe = regexp.MustCompile(`(?is)^(\xef\xbb\xbf)?\s*<!doctype[^>]*>`)
+
+var headerNameRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 // injectMonitor inserts monitorJS after a leading doctype (keeping the
 // document's quirks mode unchanged), or at the very start.
-func injectMonitor(src []byte) []byte {
+func injectMonitor(src []byte) []byte { return injectMonitorNonce(src, false) }
+
+// MonitorNonce is the nonce the injected monitor script carries when the
+// page is served with a Content-Security-Policy header (Spec.Headers or a
+// .headers sidecar): such cases list 'nonce-oracle-monitor' in script-src
+// so the header policy lets the monitor run.
+const MonitorNonce = "oracle-monitor"
+
+func injectMonitorNonce(src []byte, nonce bool) []byte {
+	mon := monitorJS
+	if nonce {
+		mon = `<script nonce="` + MonitorNonce + `">` + strings.TrimPrefix(monitorJS, "<script>")
+	}
 	var out bytes.Buffer
 	if m := doctypeRe.FindIndex(src); m != nil {
 		out.Write(src[:m[1]])
-		out.WriteString(monitorJS)
+		out.WriteString(mon)
 		out.Write(src[m[1]:])
 	} else {
-		out.WriteString(monitorJS)
+		out.WriteString(mon)
 		out.Write(src)
 	}
 	return out.Bytes()
+}
+
+// setHeaders adds extra response headers (a case's Spec.Headers or a
+// static file's .headers sidecar) and reports whether one of them is a
+// Content-Security-Policy header (the monitor then needs its nonce).
+func setHeaders(w http.ResponseWriter, h map[string]string) (csp bool) {
+	for k, v := range h {
+		w.Header().Set(k, v)
+		if strings.EqualFold(k, "Content-Security-Policy") {
+			csp = true
+		}
+	}
+	return csp
+}
+
+// headerSidecar reads "<file>.headers" next to a static resource: one
+// "Name: value" per line (blank lines and lines starting with # are
+// skipped). Missing or malformed sidecars give no headers.
+func headerSidecar(fp string) map[string]string {
+	b, err := os.ReadFile(fp + ".headers")
+	if err != nil || len(b) > 16<<10 {
+		return nil
+	}
+	h := map[string]string{}
+	for _, ln := range strings.Split(string(b), "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" || strings.HasPrefix(ln, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(ln, ":")
+		if !ok || !headerNameRe.MatchString(strings.TrimSpace(k)) {
+			continue
+		}
+		h[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return h
 }
 
 // Server serves cases (with the monitor injected) and their resources
@@ -137,7 +191,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(injectMonitor(c.HTML))
+		w.Write(injectMonitorNonce(c.HTML, setHeaders(w, c.Spec.Headers)))
 		return
 	}
 	if isVirtual {
@@ -158,6 +212,32 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if rest, ok := strings.CutPrefix(p, "/oracle/delay/"); ok {
+		// a static case resource served late: /oracle/delay/<ms>/<path>
+		// is /case/<path> after ms (at most delayMax) milliseconds
+		// (font-display period cases)
+		msText, rel, _ := strings.Cut(rest, "/")
+		ms, err := strconv.Atoi(msText)
+		if err != nil || ms < 0 || time.Duration(ms)*time.Millisecond > delayMax {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-time.After(time.Duration(ms) * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		p = "/case/" + rel
+	}
+	if strings.HasPrefix(p, "/oracle/sse/") || strings.HasPrefix(p, "/oracle/chunked") {
+		if serveStream(w, r, p) { // streamsrv.go: event streams, chunked bodies
+			return
+		}
+	}
+	if p == "/oracle/echo-referer" {
+		serveEchoReferer(w, r) // referer.go
+		return
+	}
 	if p == "/favicon.ico" {
 		http.NotFound(w, r)
 		return
@@ -169,8 +249,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			fp := filepath.Join(s.root, filepath.FromSlash(rel))
 			if b, err := os.ReadFile(fp); err == nil {
 				ct := mime.TypeByExtension(path.Ext(p))
+				csp := setHeaders(w, headerSidecar(fp))
 				if strings.HasSuffix(p, ".html") {
-					b = injectMonitor(b)
+					b = injectMonitorNonce(b, csp)
 					ct = "text/html; charset=utf-8"
 				}
 				if ct == "" {

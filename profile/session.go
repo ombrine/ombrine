@@ -1,15 +1,13 @@
 package profile
 
-import (
-	"encoding/json"
-	"path/filepath"
-	"strings"
-)
+import "strings"
 
 // Session restore: the open tabs of the last session (URLs, titles and
 // each tab's back/forward entries; no form data, scroll positions or
 // POST bodies), written on exit and read back on start when
 // Prefs.StartupMode is StartupRestore. Private profiles keep nothing.
+// The file holds every window, the recently closed tabs and windows and
+// a "running" mark for crash recovery (sessionstate.go).
 
 // Session limits.
 const (
@@ -22,6 +20,9 @@ const (
 	// LoadSession reads.
 	MaxSessionHistory   = 25
 	maxSessionHistBytes = 1 << 20
+	// maxSessionBytes bounds the URLs and titles of all tabs of a
+	// session file (open and recently closed).
+	maxSessionBytes = 2 << 20
 )
 
 // SessionTab is one tab of a saved session.
@@ -30,6 +31,8 @@ type SessionTab struct {
 	Title  string `json:"title,omitempty"`
 	Pinned bool   `json:"pinned,omitempty"`
 	Group  int    `json:"group,omitempty"` // 1-based index into Session.Groups; 0: none
+	// Container is the tab's container ID (containers.go; "" none)
+	Container string `json:"container,omitempty"`
 	// History is the tab's session history, oldest first, and Index the
 	// current entry (whose URL is URL); empty: only URL.
 	History []SessionEntry `json:"history,omitempty"`
@@ -75,13 +78,6 @@ func cleanGroupColor(c string) string {
 	return c
 }
 
-type sessionFile struct {
-	Version int `json:"version"`
-	Session
-}
-
-func (p *Profile) sessionPath() string { return filepath.Join(p.dir, "session.json") }
-
 // sessionURLOK reports whether u is worth restoring: http(s), file and
 // about: pages; never javascript:, data: or blob: URLs (state-carrying or
 // script URLs are not reopened).
@@ -106,8 +102,47 @@ func sessionURLOK(u string) bool {
 }
 
 func cleanSession(s Session) Session {
-	out := Session{Tabs: make([]SessionTab, 0, min(len(s.Tabs), MaxSessionTabs))}
-	histBudget := maxSessionHistBytes
+	return cleanSessionB(s, newSessionBudget())
+}
+
+// sessionBudget bounds what one session file holds (sessionstate.go):
+// tabs, bytes of tab URLs and titles, and bytes of back/forward entries,
+// shared by every window and recently closed entry of the file.
+type sessionBudget struct {
+	tabs, bytes, hist int
+}
+
+func newSessionBudget() *sessionBudget {
+	return &sessionBudget{tabs: MaxSessionTabs, bytes: maxSessionBytes, hist: maxSessionHistBytes}
+}
+
+// cleanSessionTab returns t cleaned (history included) and false if it
+// is not restorable or the budget is used up.
+func cleanSessionTab(t SessionTab, ngroups int, bud *sessionBudget) (SessionTab, bool) {
+	if bud.tabs <= 0 || !sessionURLOK(t.URL) {
+		return SessionTab{}, false
+	}
+	title := truncPref(t.Title, maxSessionTitle)
+	size := len(t.URL) + len(title) + 64
+	if size > bud.bytes {
+		return SessionTab{}, false
+	}
+	bud.tabs--
+	bud.bytes -= size
+	group := t.Group
+	if group < 0 || group > ngroups || t.Pinned {
+		group = 0
+	}
+	st := SessionTab{URL: t.URL, Title: title, Pinned: t.Pinned, Group: group}
+	if validContainerID(t.Container) {
+		st.Container = t.Container // (containers.go; an unknown one opens without)
+	}
+	st.History, st.Index = cleanSessionHistory(t, &bud.hist)
+	return st, true
+}
+
+func cleanSessionB(s Session, bud *sessionBudget) Session {
+	out := Session{Tabs: make([]SessionTab, 0, min(len(s.Tabs), bud.tabs))}
 	for i, g := range s.Groups {
 		if i >= MaxSessionGroups {
 			break
@@ -116,21 +151,16 @@ func cleanSession(s Session) Session {
 	}
 	active := -1 // the active tab's index in out.Tabs
 	for i, t := range s.Tabs {
-		if len(out.Tabs) >= MaxSessionTabs {
+		if bud.tabs <= 0 {
 			break
 		}
-		if !sessionURLOK(t.URL) {
+		st, ok := cleanSessionTab(t, len(out.Groups), bud)
+		if !ok {
 			continue
 		}
 		if active < 0 && i >= s.Active {
 			active = len(out.Tabs) // (the next one if the active tab was dropped)
 		}
-		group := t.Group
-		if group < 0 || group > len(out.Groups) || t.Pinned {
-			group = 0
-		}
-		st := SessionTab{URL: t.URL, Title: truncPref(t.Title, maxSessionTitle), Pinned: t.Pinned, Group: group}
-		st.History, st.Index = cleanSessionHistory(t, &histBudget)
 		out.Tabs = append(out.Tabs, st)
 	}
 	switch {
@@ -178,37 +208,20 @@ func cleanSessionHistory(t SessionTab, budget *int) ([]SessionEntry, int) {
 	return out, cur
 }
 
-// SaveSession records the open tabs (no-op in private profiles). An
+// SaveSession records the open tabs of one window (no-op in private
+// profiles); it replaces the whole saved state (SaveSessionState). An
 // empty session clears the saved one.
 func (p *Profile) SaveSession(s Session) error {
-	if p.dir == "" {
-		return nil
-	}
-	b, err := json.Marshal(sessionFile{Version: formatVersion, Session: cleanSession(s)})
-	if err != nil {
-		return err
-	}
-	p.sessionMu.Lock()
-	defer p.sessionMu.Unlock()
-	if p.closed {
-		return nil // nothing is written after Close
-	}
-	return writeFileAtomic(p.sessionPath(), b)
+	return p.SaveSessionState(SessionState{Windows: []SessionWindow{{Session: s}}})
 }
 
-// LoadSession returns the saved session (empty if none, unreadable or in
-// a private profile).
+// LoadSession returns the first window of the saved session (empty if
+// none, unreadable or in a private profile); LoadSessionState has every
+// window.
 func (p *Profile) LoadSession() Session {
-	if p.dir == "" {
+	st := p.LoadSessionState()
+	if len(st.Windows) == 0 {
 		return Session{}
 	}
-	b, err := readFileLimited(p.sessionPath(), 4<<20)
-	if err != nil || b == nil {
-		return Session{}
-	}
-	var f sessionFile
-	if json.Unmarshal(b, &f) != nil || f.Version != formatVersion {
-		return Session{}
-	}
-	return cleanSession(f.Session)
+	return st.Windows[0].Session
 }

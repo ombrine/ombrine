@@ -81,15 +81,16 @@ func (w *Window) installRTC() {
 	}
 	w.doc.Node.SetUserData(rtcStateKey, st)
 	w.installRTCMediaFallback(st)
-	w.installRTCErrors()       // rtc_events.go: RTCError, RTCErrorEvent
-	w.installRTCEvents()       // rtc_events.go: RTCPeerConnectionIceEvent, RTCTrackEvent, ...
-	w.installRTCDescriptions() // rtc_sdp.go: RTCSessionDescription, RTCIceCandidate
-	w.installRTCCertificate()  // rtc_transport.go
-	w.installRTCTransports()   // rtc_transport.go: RTCDtlsTransport, RTCIceTransport, RTCSctpTransport
-	w.installRTCStatsReport()  // rtc_stats.go
-	w.installRTCDTMF()         // rtc_dtmf.go
-	w.installRTCRtp()          // rtc_rtp.go: RTCRtpTransceiver, RTCRtpSender, RTCRtpReceiver
-	w.installRTCDataChannel()  // rtc_dc.go
+	w.installRTCErrors()            // rtc_events.go: RTCError, RTCErrorEvent
+	w.installRTCEvents()            // rtc_events.go: RTCPeerConnectionIceEvent, RTCTrackEvent, ...
+	w.installRTCDescriptions()      // rtc_sdp.go: RTCSessionDescription, RTCIceCandidate
+	w.installRTCCertificate()       // rtc_transport.go
+	w.installRTCTransports()        // rtc_transport.go: RTCDtlsTransport, RTCIceTransport, RTCSctpTransport
+	w.installRTCStatsReport()       // rtc_stats.go
+	w.installRTCDTMF()              // rtc_dtmf.go
+	w.installRTCRtp()               // rtc_rtp.go: RTCRtpTransceiver, RTCRtpSender, RTCRtpReceiver
+	w.installRTCEncodedTransforms() // rtc_transform.go: RTCRtpScriptTransform, RTCEncoded*Frame
+	w.installRTCDataChannel()       // rtc_dc.go
 	w.installRTCPeerConnection()
 }
 

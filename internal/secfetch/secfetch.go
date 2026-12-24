@@ -19,7 +19,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"browser/internal/origin"
@@ -110,6 +109,22 @@ type Request struct {
 	// ForcePreflight requests a preflight even for a simple request (the
 	// "use-CORS-preflight flag", e.g. XHR upload listeners).
 	ForcePreflight bool
+	// Live is netload.Request.Live for FetchStream: every hop returns at
+	// its headers and the final body is consumed as it arrives, with no
+	// overall timeout (fetch() bodies, EventSource).
+	Live bool
+	// CrossSiteAncestor is netload.Request.CrossSiteAncestor: the
+	// initiating document or one of its ancestor frames is cross-site
+	// with the top-level site (SameSite, auth, partitions, the preflight
+	// cache).
+	CrossSiteAncestor bool
+	// CheckRedirect is netload.Request.CheckRedirect for the redirects
+	// secfetch follows itself: called before each one is followed (CSP
+	// per hop); a non-nil error ends the fetch with it.
+	CheckRedirect func(h *netload.RedirectHop) error
+	// UpgradeHTTP is netload.Request.UpgradeHTTP, passed on every hop
+	// (CSP upgrade-insecure-requests on redirects).
+	UpgradeHTTP func(u *url.URL) bool
 }
 
 // Response is a fetched response with its tainting.
@@ -193,6 +208,7 @@ func doFetch(ctx context.Context, l *netload.Loader, req Request, stream bool) (
 	}
 	body := req.Body
 	refPolicy := req.ReferrerPolicy
+	referrer, noReferrer := req.Referrer, req.NoReferrer
 	cur := req.URL
 	fragment, rawFragment := cur.Fragment, cur.RawFragment
 	var urlList []*url.URL
@@ -240,9 +256,10 @@ func doFetch(ctx context.Context, l *netload.Loader, req Request, stream bool) (
 		lr := netload.Request{
 			URL: cur, Method: method, Header: header, Body: body, Dest: req.Dest,
 			Initiator: req.Initiator, TopLevel: req.TopLevel, InitiatorAddressSpace: req.InitiatorAddressSpace,
-			Referrer: req.Referrer, NoReferrer: req.NoReferrer, ReferrerPolicy: refPolicy,
+			Referrer: referrer, NoReferrer: noReferrer, ReferrerPolicy: refPolicy,
 			Cache: req.Cache, Redirect: netload.RedirectManual, MaxBodySize: req.MaxBodySize,
-			Credentials: netload.CredentialsOmit,
+			Credentials: netload.CredentialsOmit, Live: req.Live, CrossSiteAncestor: req.CrossSiteAncestor,
+			UpgradeHTTP: req.UpgradeHTTP,
 		}
 		if include {
 			lr.Credentials = netload.CredentialsInclude
@@ -309,6 +326,10 @@ func doFetch(ctx context.Context, l *netload.Loader, req Request, stream bool) (
 			if p := netload.ParseReferrerPolicy(strings.Join(resp.Header.Values("Referrer-Policy"), ",")); p != "" {
 				refPolicy = p
 			}
+			// Fetch "main fetch": the next hop's referrer is the value this
+			// hop sent, so a later hop never carries more (netload does the
+			// same for the redirects it follows itself)
+			referrer, noReferrer = nextReferrer(resp.Referrer)
 			if next.Fragment != "" || next.RawFragment != "" {
 				fragment, rawFragment = next.Fragment, next.RawFragment
 			}
@@ -326,6 +347,12 @@ func doFetch(ctx context.Context, l *netload.Loader, req Request, stream bool) (
 			if hop != nil {
 				hop.Close() // a redirect's body is not read
 				hop = nil
+			}
+			if req.CheckRedirect != nil {
+				if err := req.CheckRedirect(&netload.RedirectHop{From: cur, URL: next, Status: resp.Status, Header: resp.Header,
+					Method: method, Index: redirects + 1, ReferrerPolicy: refPolicy}); err != nil {
+					return nil, nil, err
+				}
 			}
 			cur = next
 			continue
@@ -451,6 +478,21 @@ func splitList(v string) []string {
 	return out
 }
 
+// containsMethod reports whether list (Access-Control-Allow-Methods)
+// names method. Methods are case-sensitive tokens (Fetch: byte-case
+// match); Fetch has already normalised the six standard methods to upper
+// case, so a grant of PATCH does not allow patch, fresh or cached.
+func containsMethod(list []string, method string) bool {
+	for _, x := range list {
+		if x == method {
+			return true
+		}
+	}
+	return false
+}
+
+// containsFold reports whether list names s, ignoring ASCII case (header
+// names).
 func containsFold(list []string, s string) bool {
 	for _, x := range list {
 		if strings.EqualFold(x, s) {
@@ -465,7 +507,8 @@ func containsFold(list []string, s string) bool {
 
 func preflight(ctx context.Context, l *netload.Loader, req *Request, u *url.URL, method string, unsafe []string, ser string) error {
 	include := req.Credentials == CredInclude
-	if preflights.allowed(ser, u, include, method, unsafe) {
+	key := pfKey(req, ser, u, include)
+	if preflightAllowed(l, key, include, method, unsafe) {
 		return nil
 	}
 	ph := http.Header{}
@@ -474,7 +517,7 @@ func preflight(ctx context.Context, l *netload.Loader, req *Request, u *url.URL,
 	if len(unsafe) > 0 {
 		ph.Set("Access-Control-Request-Headers", strings.Join(unsafe, ","))
 	}
-	pr := netload.Request{URL: u, Method: "OPTIONS", Header: ph, Dest: req.Dest, Initiator: req.Initiator, TopLevel: req.TopLevel,
+	pr := netload.Request{URL: u, Method: "OPTIONS", Header: ph, Dest: req.Dest, Initiator: req.Initiator, TopLevel: req.TopLevel, CrossSiteAncestor: req.CrossSiteAncestor,
 		Credentials: netload.CredentialsOmit, InitiatorAddressSpace: req.InitiatorAddressSpace, Redirect: netload.RedirectError, Cache: netload.CacheNoStore,
 		NoReferrer: req.NoReferrer, Referrer: req.Referrer, ReferrerPolicy: req.ReferrerPolicy}
 	presp, err := l.Fetch(ctx, pr)
@@ -489,7 +532,7 @@ func preflight(ctx context.Context, l *netload.Loader, req *Request, u *url.URL,
 	}
 	methods := splitList(strings.Join(presp.Header.Values("Access-Control-Allow-Methods"), ","))
 	headers := splitList(strings.Join(presp.Header.Values("Access-Control-Allow-Headers"), ","))
-	if !IsSimpleMethod(method) && !containsFold(methods, method) && !(!include && containsFold(methods, "*")) {
+	if !IsSimpleMethod(method) && !containsMethod(methods, method) && !(!include && containsMethod(methods, "*")) {
 		return policyErr("Method %s is not allowed by Access-Control-Allow-Methods in preflight response.", method)
 	}
 	for _, n := range unsafe {
@@ -504,82 +547,52 @@ func preflight(ctx context.Context, l *netload.Loader, req *Request, u *url.URL,
 			maxAge = time.Duration(min(max(n, 0), 7200)) * time.Second
 		}
 	}
-	if maxAge > 0 {
-		preflights.store(ser, u, include, methods, headers, maxAge)
+	if maxAge > 0 && key != "" {
+		l.Preflights().Put(key, netload.PreflightEntry{Methods: methods, Headers: headers, Expires: now().Add(maxAge)}, now())
 	}
 	return nil
 }
 
-// preflightCache is the CORS-preflight cache, keyed by (serialized
-// origin, URL, credentials).
-type preflightCache struct {
-	mu sync.Mutex
-	m  map[string]*preflightEntry
-}
-
-type preflightEntry struct {
-	methods, headers []string
-	include          bool
-	expires          time.Time
-}
-
-const maxPreflightEntries = 1024
-
-var preflights = &preflightCache{m: map[string]*preflightEntry{}}
+// The CORS-preflight cache is the profile's (netload.Loader.Preflights,
+// on its NetworkState: containers and private windows have their own,
+// clearing site data empties it), keyed by the network partition of the
+// request (top-level site, cross-site frame marker), its serialized
+// origin, the URL and the credentials mode. Requests of an opaque origin
+// ("null": data:, sandboxed frames) or from an opaque top-level document
+// are never cached: unrelated documents share that serialization.
 
 // now is the clock of the preflight cache (tests).
 var now = time.Now
 
-func pfKey(ser string, u *url.URL, include bool) string {
-	return ser + " " + netload.StripFragment(u).String() + " " + strconv.FormatBool(include)
+func pfKey(req *Request, ser string, u *url.URL, include bool) string {
+	if ser == "null" || req.Origin.IsOpaque() {
+		return ""
+	}
+	part := netload.NetworkPartition(&netload.Request{Dest: req.Dest, Initiator: req.Initiator, TopLevel: req.TopLevel,
+		CrossSiteAncestor: req.CrossSiteAncestor}, u)
+	if part == "" {
+		return ""
+	}
+	return part + "\n" + ser + " " + netload.StripFragment(u).String() + " " + strconv.FormatBool(include)
 }
 
-func (c *preflightCache) allowed(ser string, u *url.URL, include bool, method string, unsafe []string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	k := pfKey(ser, u, include)
-	e := c.m[k]
-	if e == nil {
+func preflightAllowed(l *netload.Loader, key string, include bool, method string, unsafe []string) bool {
+	if key == "" {
 		return false
 	}
-	if now().After(e.expires) {
-		delete(c.m, k)
+	e, ok := l.Preflights().Get(key, now())
+	if !ok {
 		return false
 	}
-	if !IsSimpleMethod(method) && !containsFold(e.methods, method) && !(!include && containsFold(e.methods, "*")) {
+	if !IsSimpleMethod(method) && !containsMethod(e.Methods, method) && !(!include && containsMethod(e.Methods, "*")) {
 		return false
 	}
 	for _, n := range unsafe {
-		if !containsFold(e.headers, n) && !(!include && containsFold(e.headers, "*") && n != "authorization") {
+		if !containsFold(e.Headers, n) && !(!include && containsFold(e.Headers, "*") && n != "authorization") {
 			return false
 		}
 	}
 	return true
-}
-
-func (c *preflightCache) store(ser string, u *url.URL, include bool, methods, headers []string, maxAge time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.m) >= maxPreflightEntries {
-		t := now()
-		for k, e := range c.m {
-			if t.After(e.expires) {
-				delete(c.m, k)
-			}
-		}
-		if len(c.m) >= maxPreflightEntries {
-			c.m = map[string]*preflightEntry{}
-		}
-	}
-	c.m[pfKey(ser, u, include)] = &preflightEntry{methods: methods, headers: headers, include: include, expires: now().Add(maxAge)}
-}
-
-// ClearPreflightCache empties the preflight cache (tests, clearing
-// browsing data).
-func ClearPreflightCache() {
-	preflights.mu.Lock()
-	preflights.m = map[string]*preflightEntry{}
-	preflights.mu.Unlock()
 }
 
 // ---------------------------------------------------------------------------
@@ -606,13 +619,29 @@ func ScriptMIMEOK(resp *netload.Response) bool {
 	if resp == nil {
 		return false
 	}
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" && resp.URL != nil && !strings.HasPrefix(strings.ToLower(resp.URL.Scheme), "http") {
-		ct = resp.ContentType
+	vals := resp.Header.Values("Content-Type")
+	if resp.Header.Get("Content-Type") == "" && resp.URL != nil && !strings.HasPrefix(strings.ToLower(resp.URL.Scheme), "http") {
+		vals = []string{resp.ContentType}
 	}
-	m, ok := netload.ParseMIMEType(ct)
+	// Fetch's "extract a MIME type": a combined value such as
+	// "application/javascript, text/javascript; charset=utf-8" (TikTok's
+	// service worker script) is its last valid type, as in Chromium
+	m, ok := netload.ExtractMIMEType(vals)
 	if !ok {
 		return false
 	}
 	return IsJavaScriptMIME(m.Essence())
+}
+
+// nextReferrer is the referrer of the hop after a redirect whose request
+// sent the Referer value sent ("" = none).
+func nextReferrer(sent string) (*url.URL, bool) {
+	if sent == "" {
+		return nil, true
+	}
+	u, err := url.Parse(sent)
+	if err != nil {
+		return nil, true
+	}
+	return u, false
 }

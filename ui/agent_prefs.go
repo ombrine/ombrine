@@ -5,14 +5,18 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"hash/fnv"
 	htmltemplate "html/template"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"browser/engine"
+	"browser/internal/brand"
+	"browser/internal/i18n"
 	"browser/profile"
 )
 
@@ -106,15 +110,15 @@ func checkUploadDir(s string) (string, string) {
 		return "", ""
 	}
 	if len(s) > 4096 || strings.ContainsAny(s, "\x00\r\n") {
-		return "", "Not a valid folder path."
+		return "", i18n.T("settings.agent_control.bad_path", "Not a valid folder path.")
 	}
 	if !filepath.IsAbs(s) {
-		return "", "The upload folder must be an absolute path."
+		return "", i18n.T("settings.agent_control.not_absolute", "The upload folder must be an absolute path.")
 	}
 	s = filepath.Clean(s)
 	fi, err := os.Stat(s)
 	if err != nil || !fi.IsDir() {
-		return "", "The upload folder does not exist or is not a folder."
+		return "", i18n.T("settings.agent_control.no_folder", "The upload folder does not exist or is not a folder.")
 	}
 	return s, ""
 }
@@ -125,45 +129,82 @@ func agentEndpoint(port int) string { return "http://127.0.0.1:" + strconv.Itoa(
 // agentRegistration is the command line that registers the browser with
 // Claude Code.
 func agentRegistration(port int, token string) string {
-	return `claude mcp add --transport http browser-go ` + agentEndpoint(port) + ` --header "Authorization: Bearer ` + token + `"`
+	return `claude mcp add --transport http ` + brand.ID + ` ` + agentEndpoint(port) + ` --header "Authorization: Bearer ` + token + `"` // i18n:ignore: a command line
 }
 
 // ---------------------------------------------------------------------------
 // about:settings section
 
 func init() {
-	engine.RegisterSettingsSection(engine.SettingsSection{ID: "agent-control", Title: "AI agent control (MCP)", Group: "Advanced", Order: 850,
-		Render: renderAgentSettings, Action: agentSettingsAction})
+	engine.RegisterSettingsSection(engine.SettingsSection{ID: "agent-control", Title: "AI agent control (MCP)", TitleMsg: i18n.M("settings.section.agent_control", "AI agent control (MCP)"), Group: "Advanced", Order: 850, // i18n:ignore: Title (TitleMsg is shown)
+		Render: renderAgentSettings, Action: agentSettingsAction, Live: agentSettingsLive})
 }
 
-var agentSettingsTmpl = htmltemplate.Must(htmltemplate.New("agent").Parse(`{{if .Stdio}}<p class="warn">This browser was started by an AI agent over stdio (browser -mcp -headed){{if .StdioOn}} and is controlled by it{{end}}. The HTTP endpoint below is not used in this mode.</p>{{end}}
+// agentSettingsLive summarizes the section's changing state (server
+// status, connected agents, activity), so an open about:settings shows an
+// agent as soon as it connects (engine.SettingsSection.Live).
+func agentSettingsLive(prof *profile.Profile) uint64 {
+	aa := lookupAgentApp(prof)
+	if aa == nil {
+		return 0
+	}
+	st := aa.status()
+	h := fnv.New64a()
+	h.Write([]byte(st.text + "\x00" + st.err))
+	for _, s := range st.sessions {
+		h.Write([]byte("\x00" + s.id + "\x00" + s.label + "\x00" + s.scopes))
+	}
+	aa.mu.Lock()
+	n := len(aa.audits)
+	var last int64
+	if n > 0 {
+		last = aa.audits[n-1].Time.UnixNano()
+	}
+	aa.mu.Unlock()
+	h.Write([]byte(strconv.Itoa(n) + "\x00" + strconv.FormatInt(last, 10)))
+	return h.Sum64()
+}
+
+// uploadDirExample is the upload folder field's placeholder, a path in
+// the style of the OS.
+func uploadDirExample() string {
+	switch runtime.GOOS {
+	case "windows":
+		return `C:\Users\me\agent-uploads`
+	case "darwin":
+		return "/Users/me/agent-uploads"
+	}
+	return "/home/me/agent-uploads"
+}
+
+var agentSettingsTmpl = htmltemplate.Must(htmltemplate.New("agent").Funcs(i18n.Funcs()).Parse(`{{if .Stdio}}<p class="warn">{{if .StdioOn}}{{T "settings.agent_control.stdio_on" "This browser was started by an AI agent over stdio (browser -mcp -headed) and is controlled by it. The HTTP endpoint below is not used in this mode."}}{{else}}{{T "settings.agent_control.stdio" "This browser was started by an AI agent over stdio (browser -mcp -headed). The HTTP endpoint below is not used in this mode."}}{{end}}</p>{{end}}
 <form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="toggle">
-<div class="opt"><span class="lab">Allow AI agents to control this browser<div class="desc">Starts a Model Context Protocol (MCP) server on this computer only (127.0.0.1). An agent needs the token below, and you approve every new agent session. While an agent is connected, a coloured bar below the toolbar says so and lets you stop it.</div></span><input type="checkbox" name="on" aria-label="Allow AI agents to control this browser"{{if .P.Enabled}} checked{{end}}{{if .Stdio}} disabled{{end}}></div>
+<div class="opt"><span class="lab">{{T "settings.agent_control.allow" "Allow AI agents to control this browser"}}<div class="desc">{{T "settings.agent_control.allow_desc" "Starts a Model Context Protocol (MCP) server on this computer only (127.0.0.1). An agent needs the token below, and you approve every new agent session. While an agent is connected, a colored bar below the toolbar says so and lets you stop it."}}</div></span><input type="checkbox" name="on" aria-label="{{T "settings.agent_control.allow" "Allow AI agents to control this browser"}}"{{if .P.Enabled}} checked{{end}}{{if .Stdio}} disabled{{end}}></div>
 </form>
 <form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="port">
-<div class="opt"><span class="lab">Port<div class="desc">{{.MinPort}}–{{.MaxPort}}; default {{.DefPort}}.</div></span><input type="text" name="port" value="{{.P.Port}}" size="6" maxlength="5" aria-label="Port"></div>
+<div class="opt"><span class="lab">{{T "settings.agent_control.port" "Port"}}<div class="desc">{{T "settings.agent_control.port_desc" "{min}–{max}; default {def}." "min" .MinPort "max" .MaxPort "def" .DefPort}}</div></span><input type="text" name="port" value="{{.P.Port}}" size="6" maxlength="5" aria-label="{{T "settings.agent_control.port" "Port"}}"></div>
 </form>
-<div class="opt"><span class="lab">Status<div class="desc" id="agent-status">{{.Status}}</div></span></div>
+<div class="opt"><span class="lab">{{T "settings.agent_control.status" "Status"}}<div class="desc" id="agent-status">{{.Status}}</div></span></div>
 {{if .Err}}<p class="warn" id="agent-error">{{.Err}}</p>{{end}}
-<div class="opt"><span class="lab">Endpoint<div class="desc"><code>{{.Endpoint}}</code></div></span></div>
+<div class="opt"><span class="lab">{{T "settings.agent_control.endpoint" "Endpoint"}}<div class="desc"><code>{{.Endpoint}}</code></div></span></div>
 <form action="about:settings" method="get">{{.C.Hidden}}<input type="hidden" name="op" value="regen">
-<div class="opt"><span class="lab">Access token<div class="desc">Anyone with this token can ask to control the browser (you still approve each session). Regenerating it disconnects every agent.</div><input type="text" class="wide" readonly value="{{.P.Token}}" id="agent-token" aria-label="Access token"></span><button type="submit">Regenerate</button></div>
+<div class="opt"><span class="lab">{{T "settings.agent_control.token" "Access token"}}<div class="desc">{{T "settings.agent_control.token_desc" "Anyone with this token can ask to control the browser (you still approve each session). Regenerating it disconnects every agent."}}</div><input type="text" class="wide" readonly value="{{.P.Token}}" id="agent-token" aria-label="{{T "settings.agent_control.token" "Access token"}}"></span><button type="submit">{{T "settings.agent_control.regenerate" "Regenerate"}}</button></div>
 </form>
-<div class="opt"><span class="lab">Register with Claude Code<div class="desc">Run this in a terminal:</div><input type="text" class="wide" readonly value="{{.Reg}}" id="agent-reg" aria-label="Registration command"></span></div>
+<div class="opt"><span class="lab">{{T "settings.agent_control.register" "Register with Claude Code"}}<div class="desc">{{T "settings.agent_control.register_desc" "Run this in a terminal:"}}</div><textarea class="wide" readonly rows="3" id="agent-reg" aria-label="{{T "settings.agent_control.register_cmd" "Registration command"}}" spellcheck="false" style="font-family:monospace;font-size:12px;resize:vertical;overflow-wrap:anywhere">{{.Reg}}</textarea></span></div>
 <form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="uploads">
-<div class="opt"><span class="lab">Upload folder<div class="desc">Agents may upload files to web pages only from this folder, and only when you allow it for the session. Empty: uploads are off.</div><input type="text" class="wide" name="uploaddir" value="{{.P.UploadDir}}" placeholder="/home/me/agent-uploads" aria-label="Upload folder"></span></div>
+<div class="opt"><span class="lab">{{T "settings.agent_control.upload" "Upload folder"}}<div class="desc">{{T "settings.agent_control.upload_desc" "Agents may upload files to web pages only from this folder, and only when you allow it for the session. Empty: uploads are off."}}</div><input type="text" class="wide" name="uploaddir" value="{{.P.UploadDir}}" placeholder="{{.UploadPH}}" aria-label="{{T "settings.agent_control.upload" "Upload folder"}}"></span></div>
 </form>
-<h4>Connected agents</h4>
-{{if .Sessions}}<table class="sites" style="width:100%"><tr><th>Agent (self-reported)</th><th>Connection</th><th>Permissions</th><th>Since</th><th></th></tr>
+<h4>{{T "settings.agent_control.connected" "Connected agents"}}</h4>
+{{if .Sessions}}<table class="sites" style="width:100%"><tr><th>{{T "settings.agent_control.col_agent_self" "Agent (self-reported)"}}</th><th>{{T "settings.agent_control.col_connection" "Connection"}}</th><th>{{T "settings.agent_control.col_permissions" "Permissions"}}</th><th>{{T "settings.agent_control.col_since" "Since"}}</th><th></th></tr>
 {{range .Sessions}}<tr><td style="word-break:break-all">{{.Label}}</td><td>{{.Transport}}</td><td>{{.Scopes}}</td><td>{{.Since}}</td>
-<td><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="disconnect"><input type="hidden" name="id" value="{{.ID}}"><button type="submit">Disconnect</button></form></td></tr>
-{{end}}</table>{{else}}<p class="note">No agent is connected.</p>{{end}}
-<form action="about:settings" method="get" class="btns">{{.C.Hidden}}<button type="submit" name="op" value="refresh">Refresh</button>{{if .Sessions}} <button type="submit" name="op" value="stopall">Disconnect all</button>{{end}}</form>
-<h4>Recent agent activity</h4>
-{{if .Audit}}<table class="sites" style="width:100%;font-size:12px"><tr><th>Time</th><th>Agent</th><th>Action</th><th>Target</th><th>Result</th></tr>
+<td><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="disconnect"><input type="hidden" name="id" value="{{.ID}}"><button type="submit">{{T "settings.agent_control.disconnect" "Disconnect"}}</button></form></td></tr>
+{{end}}</table>{{else}}<p class="note">{{T "settings.agent_control.none_connected" "No agent is connected."}}</p>{{end}}
+<form action="about:settings" method="get" class="btns">{{.C.Hidden}}<button type="submit" name="op" value="refresh">{{T "settings.agent_control.refresh" "Refresh"}}</button>{{if .Sessions}} <button type="submit" name="op" value="stopall">{{T "settings.agent_control.disconnect_all" "Disconnect all"}}</button>{{end}}</form>
+<h4>{{T "settings.agent_control.activity" "Recent agent activity"}}</h4>
+{{if .Audit}}<table class="sites" style="width:100%;font-size:12px"><tr><th>{{T "settings.agent_control.col_time" "Time"}}</th><th>{{T "settings.agent_control.col_agent" "Agent"}}</th><th>{{T "settings.agent_control.col_action" "Action"}}</th><th>{{T "settings.agent_control.col_target" "Target"}}</th><th>{{T "settings.agent_control.col_result" "Result"}}</th></tr>
 {{range .Audit}}<tr><td>{{.Time}}</td><td style="word-break:break-all">{{.Client}}</td><td>{{.Tool}}</td><td style="word-break:break-all">{{.Target}}</td><td style="word-break:break-all">{{.Outcome}}</td></tr>
-{{end}}</table>{{else}}<p class="note">No agent activity in this session of the browser.</p>{{end}}
-{{if .Private}}<p class="desc">This profile is in memory: these settings are forgotten when the browser closes.</p>{{end}}`))
+{{end}}</table>{{else}}<p class="note">{{T "settings.agent_control.no_activity" "No agent activity in this session of the browser."}}</p>{{end}}
+{{if .Private}}<p class="desc">{{T "settings.agent_control.in_memory" "This profile is in memory: these settings are forgotten when the browser closes."}}</p>{{end}}`))
 
 type agentSessionView struct {
 	ID, Label, Transport, Scopes, Since string
@@ -176,15 +217,16 @@ type agentAuditView struct {
 func renderAgentSettings(c *engine.SettingsContext) htmltemplate.HTML {
 	aa := lookupAgentApp(c.Profile)
 	if aa == nil {
-		return htmltemplate.HTML(`<p class="placeholder">AI agent control is available in regular windows of the browser only.</p>`)
+		return htmltemplate.HTML(`<p class="placeholder">` + htmltemplate.HTMLEscapeString(i18n.T("settings.agent_control.regular_only", "AI agent control is available in regular windows of the browser only.")) + `</p>`)
 	}
 	p := ensureAgentToken(c.Prefs, readAgentPrefs(c.Prefs))
 	st := aa.status()
 	data := map[string]any{
-		"C": c, "P": p, "MinPort": agentMinPort, "MaxPort": agentMaxPort, "DefPort": agentDefaultPort,
+		"C": c, "P": p, "MinPort": strconv.Itoa(agentMinPort), "MaxPort": strconv.Itoa(agentMaxPort), "DefPort": strconv.Itoa(agentDefaultPort),
 		"Endpoint": agentEndpoint(p.Port), "Reg": agentRegistration(p.Port, p.Token),
 		"Status": st.text, "Err": st.err, "Stdio": st.stdio, "StdioOn": st.stdioOn,
-		"Private": c.Profile == nil || c.Profile.InMemory(),
+		"Private":  c.Profile == nil || c.Profile.InMemory(),
+		"UploadPH": uploadDirExample(),
 	}
 	var sv []agentSessionView
 	for _, s := range st.sessions {
@@ -213,12 +255,12 @@ func renderAgentSettings(c *engine.SettingsContext) htmltemplate.HTML {
 func agentSettingsAction(c *engine.SettingsContext, f url.Values) string {
 	aa := lookupAgentApp(c.Profile)
 	if aa == nil {
-		return "AI agent control is available in regular windows of the browser only."
+		return i18n.T("settings.agent_control.regular_only", "AI agent control is available in regular windows of the browser only.")
 	}
 	p := ensureAgentToken(c.Prefs, readAgentPrefs(c.Prefs))
 	save := func(msg string) string {
 		if err := writeAgentPrefs(c.Prefs, p); err != nil {
-			return "Could not save: " + err.Error()
+			return i18n.T("settings.agent_control.save_failed", "Could not save: {error}", "error", err.Error())
 		}
 		aa.applyPrefs(p)
 		if e := aa.status().err; e != "" {
@@ -230,22 +272,22 @@ func agentSettingsAction(c *engine.SettingsContext, f url.Values) string {
 	case "toggle":
 		p.Enabled = f.Get("on") == "on"
 		if p.Enabled {
-			return save("AI agent control is on.")
+			return save(i18n.T("settings.agent_control.on_msg", "AI agent control is on."))
 		}
-		return save("AI agent control is off.")
+		return save(i18n.T("settings.agent_control.off_msg", "AI agent control is off."))
 	case "port":
 		n, err := strconv.Atoi(strings.TrimSpace(f.Get("port")))
 		if err != nil || n < agentMinPort || n > agentMaxPort {
-			return "The port must be a number from " + strconv.Itoa(agentMinPort) + " to " + strconv.Itoa(agentMaxPort) + "."
+			return i18n.T("settings.agent_control.port_range", "The port must be a number from {min} to {max}.", "min", strconv.Itoa(agentMinPort), "max", strconv.Itoa(agentMaxPort))
 		}
 		if n == p.Port {
 			return ""
 		}
 		p.Port = n
-		return save("Port saved.")
+		return save(i18n.T("settings.agent_control.port_saved", "Port saved."))
 	case "regen":
 		p.Token = newAgentToken()
-		return save("A new token was generated. Connected agents were disconnected.")
+		return save(i18n.T("settings.agent_control.token_regen", "A new token was generated. Connected agents were disconnected."))
 	case "uploads":
 		d, msg := checkUploadDir(f.Get("uploaddir"))
 		if msg != "" {
@@ -255,15 +297,15 @@ func agentSettingsAction(c *engine.SettingsContext, f url.Values) string {
 			return ""
 		}
 		p.UploadDir = d
-		return save("Upload folder saved.")
+		return save(i18n.T("settings.agent_control.upload_saved", "Upload folder saved."))
 	case "disconnect":
 		if aa.disconnect(f.Get("id")) {
-			return "Disconnected."
+			return i18n.T("settings.agent_control.disconnected", "Disconnected.")
 		}
 		return ""
 	case "stopall":
 		aa.stopAll()
-		return "Every agent was disconnected."
+		return i18n.T("settings.agent_control.all_disconnected", "Every agent was disconnected.")
 	}
 	return ""
 }

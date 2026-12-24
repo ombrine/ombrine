@@ -21,6 +21,13 @@ func (w *Window) cloneDirect(v js.Value) (js.Value, error) {
 	return c.clone(v, 0)
 }
 
+// cloneDirectForStorage is cloneDirect with StructuredSerializeForStorage
+// semantics (Notification data): cloneNotForStorage values throw.
+func (w *Window) cloneDirectForStorage(v js.Value) (js.Value, error) {
+	c := &directClone{w: w, st: &serState{forStorage: true}, memo: map[*js.Object]js.Value{}}
+	return c.clone(v, 0)
+}
+
 type directClone struct {
 	w    *Window
 	st   *serState
@@ -66,6 +73,18 @@ func (c *directClone) clone(v js.Value, depth int) (js.Value, error) {
 	}
 	if r, ok := c.memo[o]; ok {
 		return r, nil
+	}
+	if sb := o.SharedBuffer(); sb != nil { // isolation.go: same block, new object
+		sc, err := w.serializeSAB(o, sb, st.forStorage)
+		if err != nil {
+			return js.Undefined, err
+		}
+		r, err := w.deserializeSAB(sc)
+		if err != nil {
+			return js.Undefined, err
+		}
+		c.memo[o] = r.Value()
+		return r.Value(), nil
 	}
 	if _, ok := o.ArrayBufferBytes(); ok {
 		b, ok := w.bufferSource(v)
@@ -284,6 +303,12 @@ func (c *directClone) platformObject(o *js.Object, h any, v js.Value) (js.Value,
 		hv, ok := cl.serialize(o)
 		if !ok {
 			continue
+		}
+		if _, ok := hv.(cloneNotForStorage); ok && c.st.forStorage {
+			return js.Undefined, dataCloneErr("Value")
+		}
+		if ce, ok := hv.(cloneRefused); ok {
+			return js.Undefined, ce.cloneErr()
 		}
 		if sz, ok := hv.(cloneSized); ok {
 			if err := c.st.addBytes(sz.cloneBytes()); err != nil {

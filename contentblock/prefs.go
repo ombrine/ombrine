@@ -19,7 +19,16 @@ const DirName = "contentblock"
 // PolicyFromPrefs returns the policy of a profile's settings.
 func PolicyFromPrefs(ps *profile.PrefStore) Policy {
 	p := ps.Get()
-	return Policy{Enabled: p.ContentBlocking, Lists: p.BlockLists,
+	some := false
+	if !p.ContentBlocking {
+		for _, se := range ps.Sites() {
+			if se.ContentBlocking == profile.ToggleAllow {
+				some = true
+				break
+			}
+		}
+	}
+	return Policy{Enabled: p.ContentBlocking, Lists: p.BlockLists, SomeSite: some,
 		EnabledFor: func(u *url.URL) bool { return ps.For(u).ContentBlocking }}
 }
 
@@ -55,7 +64,7 @@ func NewForProfile(prof *profile.Profile, fetch FetchFunc) (*Service, func()) {
 // written. cancel stops following prof's prefs (the private profile
 // closes).
 func (s *Service) NewPrivate(prof *profile.Profile) (*Service, func()) {
-	opts := Options{ReadOnlyDir: s.readDir(), Rules: s.opts.Rules}
+	opts := Options{ReadOnlyDir: s.readDir(), Rules: s.opts.Rules, threatsFrom: s}
 	ps := prof.Prefs()
 	pol := PolicyFromPrefs(ps)
 	opts.Policy = &pol
@@ -63,9 +72,13 @@ func (s *Service) NewPrivate(prof *profile.Profile) (*Service, func()) {
 	if p.Engine() == starterEngine() && s.Engine() != nil {
 		p.eng.Store(s.Engine()) // no cache on disk (memory-only lists): share the compiled engine
 		s.mu.Lock()
-		p.user = s.user
+		u := s.user
 		s.mu.Unlock()
+		p.mu.Lock() // p may be rebuilding already (New): buildOnce reads p.user under p.mu
+		p.user = u
+		p.mu.Unlock()
 	}
+	p.shareUserStyles(s)
 	cancel := ps.Subscribe(func(c profile.PrefsChange) {
 		if c.Extra != "" {
 			return
@@ -76,11 +89,13 @@ func (s *Service) NewPrivate(prof *profile.Profile) (*Service, func()) {
 }
 
 // ListLoader returns a loader for list downloads: no cookies, no cache,
-// no content blocking, the profile's network state.
+// no content blocking, the profile's network state (its secure DNS
+// resolver and added roots: lists are never fetched around them).
 func ListLoader(prof *profile.Profile) *netload.Loader {
 	l := &netload.Loader{MaxBodySize: MaxListBytes}
 	if prof != nil {
 		l.HSTS = prof.HSTS()
+		l.Net = prof.NetworkState()
 	}
 	return l
 }

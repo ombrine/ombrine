@@ -367,3 +367,32 @@ func BenchmarkRealBlock(b *testing.B) {
 		s.Block(r.ctx, r.req, r.req.URL, netload.BlockFetch)
 	}
 }
+
+// TestRealListsGoogleConsent reports which real list rule blocks Google's
+// consent page's logging request (the consent choice loops when it
+// fails) and checks that the starter list answers it with the empty
+// stand-in there and nowhere else.
+func TestRealListsGoogleConsent(t *testing.T) {
+	lists := realLists(t)
+	b := NewBuilder()
+	b.AddList(BuiltinID, []byte(starterList))
+	b.AddList("easylist", lists["easylist"])
+	b.AddList("easyprivacy", lists["easyprivacy"])
+	e := b.Build()
+	for _, c := range []struct {
+		src      string
+		typ      ReqType
+		redirect string
+	}{
+		{"consent.google.com", TypeXHR, "noop.txt"},
+		{"consent.google.com", TypePing, "noop.txt"},
+		{"consent.youtube.com", TypeXHR, "noop.txt"},
+		{"translate.google.com", TypeXHR, ""},
+	} {
+		d := e.Check(&Request{URL: consentLogURL, Type: c.typ, SourceHost: c.src})
+		t.Logf("%s from %s (%v): blocked=%v rule=%q list=%s redirect=%q", consentLogURL, c.src, c.typ, d.Blocked, e.RuleText(d), e.RuleList(d), d.Redirect)
+		if d.Blocked && d.Redirect != c.redirect {
+			t.Errorf("%s %v: redirect %q, want %q", c.src, c.typ, d.Redirect, c.redirect)
+		}
+	}
+}

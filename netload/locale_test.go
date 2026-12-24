@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"browser/internal/brand"
 )
 
 func TestLanguageTag(t *testing.T) {
@@ -140,8 +142,11 @@ func TestChromeUA(t *testing.T) {
 		if ua != want {
 			t.Errorf("ChromeUA(%s) = %q", goos, ua)
 		}
-		if strings.Contains(ua, "browser-go") {
-			t.Errorf("product token in UA %q (twitch serves m.twitch.tv)", ua)
+		if strings.Contains(strings.ToLower(ua), brand.ID) {
+			t.Errorf("product token in ChromeUA %q", ua)
+		}
+		if b := BrowserUA(goos); b != want+" "+brand.Name+"/"+ProductVersion {
+			t.Errorf("BrowserUA(%s) = %q", goos, b)
 		}
 	}
 	for ua, want := range map[string][2]string{
@@ -167,5 +172,20 @@ func TestChromeUA(t *testing.T) {
 	}
 	if h.Get("Sec-Ch-Ua-Platform") != `"Android"` || h.Get("Sec-Ch-Ua-Mobile") != "?1" || !strings.HasPrefix(h.Get("Sec-Ch-Ua"), `"Chromium";v="120"`) {
 		t.Errorf("custom UA hints: %v", h)
+	}
+}
+
+// The UA's product token carries major.minor of the release version only.
+func TestProductVersion(t *testing.T) {
+	for in, want := range map[string]string{"": "0.1", "1.2.3": "1.2", "2.0.0-beta.1": "2.0", "junk": "0.1", "10.11.12": "10.11"} {
+		if got := productVersion(in); got != want {
+			t.Errorf("productVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if !strings.HasSuffix(DefaultUserAgent, " "+brand.Name+"/"+ProductVersion) || ProductMajor == "" || strings.Contains(ProductMajor, ".") {
+		t.Errorf("DefaultUserAgent %q, ProductMajor %q", DefaultUserAgent, ProductMajor)
+	}
+	if UAMobile(DefaultUserAgent) || UAPlatformOf(DefaultUserAgent) == "Unknown" || ChromeMajorOf(DefaultUserAgent) != ChromeMajor {
+		t.Errorf("token confuses the UA parsers: %q", DefaultUserAgent)
 	}
 }

@@ -1,0 +1,20 @@
+{
+  "title": "CSP 'strict-dynamic': scripts created by a nonce'd script load without nonce; parser-inserted and document.write scripts matching 'self' are blocked (host sources ignored)",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "(window.EXT||[]).slice().sort()"
+    },
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "R.ev||null"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

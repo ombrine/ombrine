@@ -265,6 +265,9 @@ func (r *Runner) newSession(id string) *session {
 		ScriptingEnabled: true,
 		ScriptTimeLimit:  time.Duration(float64(20*time.Second) * r.opts.TimeoutMultiplier),
 		NoTileCache:      true,
+		// as Chromium's wptrunner (--autoplay-policy=no-user-gesture-required):
+		// real-time AudioContexts and autoplaying media start without a gesture
+		AutoplayWithoutGesture: true,
 		OnConsole:        s.console,
 		OnDialog:         func(kind, msg, def string) (string, bool) { return def, true },
 		OnOpenTab:        func(string) {},

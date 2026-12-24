@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"strings"
+	"weak"
 
 	"browser/dom"
 	"browser/internal/origin"
@@ -68,23 +69,33 @@ type TargetNavigator interface {
 // url (unresolved; "" means about:blank) is navigated in the browsing
 // context named target ("" means _blank) on behalf of the calling
 // document. The host applies navigation authority, sandbox popup rules
-// and popup blocking (transient user activation). window.open always
-// returns null (no WindowProxy is handed out for new tabs: noopener).
+// and popup blocking (transient user activation). It returns the
+// browsing context window.open hands out: a context of this page
+// (Local), or a new tab or a reused named popup of another page (Remote,
+// seen through a cross-origin WindowProxy: winproxy.go); none (null)
+// when blocked or with noopener (the "noopener"/"noreferrer" features).
 type WindowOpener interface {
-	OpenWindow(url, target string)
+	OpenWindow(url, target string, noopener bool) OpenedWindow
 }
 
 // frameState is the window's place in the frame tree.
 type frameState struct {
-	parent      *Window
-	el          *dom.Node     // frame element in the parent document
-	org         origin.Origin // effective origin set by the host
-	orgSet      bool
-	ownOpaque   origin.Origin   // opaque origin of a document without a tuple-origin URL
-	muted       map[string]bool // URLs of muted (cross-origin no-cors) classic scripts
-	proxies     map[*Window]*js.Object
+	parent    *Window
+	el        *dom.Node     // frame element in the parent document
+	org       origin.Origin // effective origin set by the host
+	orgSet    bool
+	ownOpaque origin.Origin   // opaque origin of a document without a tuple-origin URL
+	muted     map[string]bool // URLs of muted (cross-origin no-cors) classic scripts
+	proxies   map[*Window]*js.Object
+	// goneProxies holds the WindowProxy objects of closed windows weakly
+	// (forgetWindow): the proxy keeps its identity for as long as script
+	// holds it, and neither side keeps the closed window alive.
+	goneProxies map[weak.Pointer[Window]]weak.Pointer[js.Object]
+	goneSwept   int                       // len(goneProxies) after its last sweep
 	membrane    map[*js.Object]*js.Object // foreign object -> local proxy
 	proxied     map[*js.Object]proxyInfo  // local proxy -> foreign object
+	remotes     map[any]*js.Object        // WindowProxy objects of other pages' contexts (winproxy.go)
+	remoteWarn  bool                      // a dropped cross-page message was reported (winproxy.go)
 	nodeProxies map[*dom.Node]*js.Object  // node -> its local proxy (nodeProxy)
 	noScript    map[*dom.Node]*js.Object  // proxies of script-less frames
 	nameSet     bool                      // window.name was set by script
@@ -261,11 +272,56 @@ func (w *Window) windowValue(t *Window) js.Value {
 	if o := f.proxies[t]; o != nil {
 		return o.Value()
 	}
+	if t.closed {
+		if o := f.goneProxies[weak.Make(t)].Value(); o != nil {
+			return o.Value()
+		}
+	}
 	h := &windowProxyHost{w: w, target: t}
 	o := w.rt.NewExoticObject(nil, h, &windowProxyHooks{h: h})
-	f.proxies[t] = o
+	if t.closed {
+		f.keepGone(t, o)
+	} else {
+		f.proxies[t] = o
+	}
 	return o.Value()
 }
+
+// forgetWindow is called when window t closes (a frame that was
+// navigated or removed, a document that was left): the WindowProxy cache
+// no longer keeps t. A strong entry kept every window that the frame
+// tree ever held, with its document, DOM and script heap, for as long as
+// the caching window lived, which for the top window of a long-lived
+// page with frames that reload (ads, embeds) is the whole visit.
+func (f *frameState) forgetWindow(t *Window) {
+	if o := f.proxies[t]; o != nil {
+		delete(f.proxies, t)
+		f.keepGone(t, o)
+	}
+}
+
+// keepGone remembers o, the WindowProxy of closed window t, weakly.
+func (f *frameState) keepGone(t *Window, o *js.Object) {
+	if f.goneProxies == nil {
+		f.goneProxies = map[weak.Pointer[Window]]weak.Pointer[js.Object]{}
+	}
+	if len(f.goneProxies) >= 2*f.goneSwept+16 {
+		for k, p := range f.goneProxies {
+			if p.Value() == nil {
+				delete(f.goneProxies, k)
+			}
+		}
+		f.goneSwept = len(f.goneProxies)
+	}
+	if len(f.goneProxies) < maxGoneProxies {
+		f.goneProxies[weak.Make(t)] = weak.Make(o)
+	}
+}
+
+// maxGoneProxies bounds goneProxies (script that keeps the WindowProxy
+// of every frame it ever closed); beyond it a closed window's proxy
+// is made anew when asked for again.
+const maxGoneProxies = 4096
 
 // frameWindowValue returns the WindowProxy of the browsing context nested
 // in frame element el (iframe.contentWindow, window[i]).
@@ -559,7 +615,7 @@ func immutableProtoObject(o *js.Object) bool {
 		return false
 	}
 	switch o.Host().(type) {
-	case *windowProxyHost, *crossOriginLocationHost:
+	case *windowProxyHost, *crossOriginLocationHost, *remoteProxyHost, *remoteLocationHost:
 		return true
 	}
 	return false
@@ -696,7 +752,7 @@ func (t *Window) navigateFrom(from *Window, rawURL string) {
 		return
 	}
 	if isJS {
-		t.navigate(u, false) // same origin-domain: runs in t
+		t.navigateFromWindow(u, false, from) // same origin-domain: runs in t (from's CSP applies)
 		return
 	}
 	t.host.Navigate(u.String(), false)

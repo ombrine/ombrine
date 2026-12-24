@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 	"browser/profile"
 )
@@ -476,6 +477,7 @@ func (b *Browser) acceptSuggestion(it suggestItem, newTab bool) {
 	if t == nil {
 		return
 	}
+	defer b.updateTextInputRect() // the address bar lost the focus: soft keyboards close
 	if it.kind == sTab && it.tab != nil && b.hasTab(it.tab) {
 		b.blurAddress()
 		for i, x := range b.tabs {
@@ -484,6 +486,18 @@ func (b *Browser) acceptSuggestion(it suggestItem, newTab bool) {
 			}
 		}
 		return
+	}
+	if newTab {
+		// Alt+Enter, middle click: the current tab keeps its page and
+		// its URL (unfocus first, so switching tabs saves no typed text)
+		b.addrFocus = false
+		t.editing = false
+		b.addr = addrText(t.url)
+		nt := b.newTab("")
+		if nt == nil {
+			return
+		}
+		t = nt
 	}
 	if it.kind == sURL {
 		b.addrFocus = false
@@ -497,22 +511,10 @@ func (b *Browser) acceptSuggestion(it suggestItem, newTab bool) {
 		// Enter without the dropdown, a short DNS lookup decides between
 		// the host and a search (navigateInput); the explicit "search"
 		// row still searches
-		if newTab {
-			if nt := b.newTab(""); nt != nil {
-				t = nt
-			}
-		}
 		b.addrFocus = false
 		t.editing = false
 		b.navigateInput(t, addrInput(t, it.fill))
 		return
-	}
-	if newTab {
-		nt := b.newTab("")
-		if nt == nil {
-			return
-		}
-		t = nt
 	}
 	b.addrFocus = false
 	t.editing = false
@@ -552,13 +554,17 @@ func (b *Browser) suggestRect() (geom.Rect, bool) {
 	}
 	ar := b.addressRect()
 	n := len(b.fx.sugg.items)
+	if b.phoneLayout() {
+		return b.phoneSuggestRect(n), true // phone_layout.go: full-width rows
+	}
 	h := float64(n)*suggRowH + 2*lmPad
 	return geom.RectXYWH(ar.Min.X, ar.Max.Y+4, ar.W(), h), true
 }
 
 func (b *Browser) suggestRow(i int) geom.Rect {
 	r, _ := b.suggestRect()
-	return geom.RectXYWH(r.Min.X, r.Min.Y+lmPad+float64(i)*suggRowH, r.W(), suggRowH)
+	rh := b.suggRowHeight() // phone_layout.go
+	return geom.RectXYWH(r.Min.X, r.Min.Y+lmPad+float64(i)*rh, r.W(), rh)
 }
 
 func (b *Browser) suggestXRect(i int) geom.Rect {
@@ -615,11 +621,11 @@ func (b *Browser) paintSuggest(p *painter) {
 		secCol := colLink
 		switch it.kind {
 		case sSearch:
-			main, sec, secCol = it.title, " – Search", colTextDim
+			main, sec, secCol = it.title, " – "+i18n.T("suggest.search", "Search"), colTextDim
 		case sURL:
 			main = displaySuggestURL(it.url)
 		case sTab:
-			main, sec, secCol = clipRunes(titleOr(it.title, it.fill), 200), " – Switch to this tab", colTextDim
+			main, sec, secCol = clipRunes(titleOr(it.title, it.fill), 200), " – "+i18n.T("suggest.switch_tab", "Switch to this tab"), colTextDim
 		default:
 			if it.title != "" {
 				main, sec = clipRunes(it.title, 200), " – "+it.fill
@@ -656,7 +662,7 @@ func (b *Browser) suggestMouse(e platform.MouseEvent) bool {
 	pt := b.devPt(e.X, e.Y)
 	hit := -1
 	if r.Contains(pt) {
-		hit = int((pt.Y - r.Min.Y - lmPad) / suggRowH)
+		hit = int((pt.Y - r.Min.Y - lmPad) / b.suggRowHeight())
 		if hit < 0 || hit >= len(s.items) {
 			hit = -1
 		}

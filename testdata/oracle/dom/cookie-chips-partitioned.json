@@ -1,0 +1,8 @@
+{
+  "title": "CHIPS: a cross-site frame sets and reads a Partitioned cookie; a Partitioned cookie without Secure is rejected",
+  "source": "original (privacy defaults: cookie partitioning; Chromium CHIPS behaviour, the frame is http://localhost, a secure context)",
+  "wait": "R.frame !== undefined",
+  "probes": [
+    {"js": "R.frame"}
+  ]
+}

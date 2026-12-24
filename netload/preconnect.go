@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"sync"
 	"time"
@@ -48,6 +47,7 @@ type warmKey struct {
 type warmConn struct {
 	c     net.Conn
 	timer *time.Timer
+	stale func() bool // the dialer's generation check (pools.go); nil: never
 }
 
 // warmPool holds the preconnected connections of one network class.
@@ -67,10 +67,14 @@ func (p *warmPool) takeWait(ctx context.Context, k warmKey, wait bool) net.Conn 
 		if w := p.m[k]; w != nil {
 			delete(p.m, k)
 			p.mu.Unlock()
-			if w.timer.Stop() {
-				return w.c
+			if !w.timer.Stop() {
+				return nil // the idle timer is closing it
 			}
-			return nil // the idle timer is closing it
+			if w.stale != nil && w.stale() {
+				w.c.Close() // made before a trust or clearing change
+				return nil
+			}
+			return w.c
 		}
 		ch := p.dialing[k]
 		p.mu.Unlock()
@@ -102,16 +106,19 @@ func (p *warmPool) begin(k warmKey) bool {
 }
 
 // end parks c (if not nil) for k and wakes the requests waiting for it.
-func (p *warmPool) end(k warmKey, c net.Conn) {
+// A connection whose dialer went stale (stale, checked under the lock
+// closeAll takes: a clear either sees it parked or it sees the clear) is
+// closed instead.
+func (p *warmPool) end(k warmKey, c net.Conn, stale func() bool) {
 	p.mu.Lock()
 	ch := p.dialing[k]
 	delete(p.dialing, k)
-	if c != nil {
+	if c != nil && (stale == nil || !stale()) {
 		if p.m == nil {
 			p.m = map[warmKey]*warmConn{}
 		}
 		if p.m[k] == nil && len(p.m) < warmMax {
-			w := &warmConn{c: c}
+			w := &warmConn{c: c, stale: stale}
 			w.timer = time.AfterFunc(warmIdle, func() {
 				p.mu.Lock()
 				if p.m[k] == w {
@@ -244,7 +251,10 @@ func (l *Loader) Preconnect(ctx context.Context, req Request) error {
 	} else {
 		c, err = g.dialRecord(ctx, "tcp", k.addr)
 	}
-	g.warm.end(k, c)
+	g.warm.end(k, c, g.stale)
+	if err == nil && g.stale != nil && g.stale() {
+		err = ErrNetworkChanged // closed by end, never parked
+	}
 	return err
 }
 
@@ -259,14 +269,8 @@ func (l *Loader) PrefetchDNS(ctx context.Context, req Request) error {
 	if _, isIP, err := hostIP(h); err != nil || isIP || isLocalhostName(h) {
 		return ErrPreconnectSkipped
 	}
-	resolve := g.lookup
-	if resolve == nil {
-		resolve = func(ctx context.Context, h string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", h)
-		}
-	}
 	ctx, cancel := context.WithTimeout(ctx, dnsLookupLimit)
 	defer cancel()
-	_, err = g.state.DNS.lookup(ctx, part, h, resolve)
+	_, err = g.resolveHost(ctx, part, h)
 	return err
 }

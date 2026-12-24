@@ -57,6 +57,7 @@ type netRule struct {
 	prio          int    // $redirect=name:prio
 	param         string // $removeparam value ("": every parameter)
 	domText       string // the domain= option as written (rule text)
+	splitPage     bool   // page-flag exception with type options (expandRule)
 	reCost        int    // fRegex: compiled program size
 	list          int    // index of the list in Builder.listNames
 }
@@ -97,6 +98,9 @@ func parseLine(line string) (lineKind, netRule, cosRule) {
 		return k, netRule{}, c
 	}
 	if r, ok := parseHostsLine(line); ok {
+		if r.pattern == "" {
+			return lineSkip, netRule{}, cosRule{} // localhost and friends
+		}
 		return lineNet, r, cosRule{}
 	}
 	if strings.Contains(line, "$$") || strings.Contains(line, "$@$") {
@@ -126,7 +130,7 @@ func parseHostsLine(line string) (netRule, bool) {
 		rest = strings.TrimSpace(rest[:i])
 	}
 	h := strings.ToLower(rest)
-	if !validHostname(h) || !strings.Contains(h, ".") || h == "localhost.localdomain" {
+	if !validHostname(h) || !strings.Contains(h, ".") || h == "localhost.localdomain" || strings.Trim(h, "0123456789.") == "" {
 		return netRule{}, true // a hosts line, but not one to block
 	}
 	return netRule{pattern: h, flags: fHostAnchor | fHostOnly, types: networkTypes}, true
@@ -147,23 +151,40 @@ func parseCosmetic(line string) (lineKind, cosRule, bool) {
 			sep = "##"
 		case strings.HasPrefix(rest, "#@#"):
 			sep = "#@#"
-		case strings.HasPrefix(rest, "#?#"), strings.HasPrefix(rest, "#@?#"), strings.HasPrefix(rest, "#$#"),
-			strings.HasPrefix(rest, "#@$#"), strings.HasPrefix(rest, "#%#"), strings.HasPrefix(rest, "#@%#"),
-			strings.HasPrefix(rest, "#$?#"), strings.HasPrefix(rest, "#@$?#"):
+		case strings.HasPrefix(rest, "#?#"):
+			sep = "#?#" // ABP/AdGuard extended CSS (procedural.go)
+		case strings.HasPrefix(rest, "#@?#"):
+			sep = "#@?#"
+		case strings.HasPrefix(rest, "#$#"), strings.HasPrefix(rest, "#@$#"), strings.HasPrefix(rest, "#%#"),
+			strings.HasPrefix(rest, "#@%#"), strings.HasPrefix(rest, "#$?#"), strings.HasPrefix(rest, "#@$?#"):
 			if cosmeticDomainsOK(line[:i]) {
-				return lineSkip, cosRule{}, true // procedural, snippet, CSS injection, script
+				return lineSkip, cosRule{}, true // snippet, CSS injection, script
 			}
 		}
 		if sep != "" && cosmeticDomainsOK(line[:i]) {
 			sel := strings.TrimSpace(rest[len(sep):])
-			c := cosRule{exception: sep == "#@#"}
-			if !parseDomainList(line[:i], ',', &c.include, &c.exclude) {
+			c := cosRule{exception: sep == "#@#" || sep == "#@?#"}
+			if !parseDomainList(cosmeticDomains(line[:i]), ',', &c.include, &c.exclude) {
 				return lineSkip, cosRule{}, true
 			}
-			if !validCosmeticSelector(sel) {
-				return lineSkip, cosRule{}, true
+			if sel == "" || sel[0] == '+' || sel[0] == '^' {
+				return lineSkip, cosRule{}, true // ##+js(...) scriptlets, ##^ HTML filters
 			}
-			c.selector = sel
+			if !hasProcMarker(sel) && validCosmeticSelector(sel) {
+				c.selector = sel
+				return lineCos, c, true
+			}
+			plain, p, ok := parseProceduralRule(sel)
+			switch {
+			case !ok:
+				return lineSkip, cosRule{}, true
+			case plain != "":
+				c.selector = plain
+			case len(c.include) == 0:
+				return lineSkip, cosRule{}, true // procedural rules must name their sites
+			default:
+				c.selector = procMarker + p.Text()
+			}
 			return lineCos, c, true
 		}
 		j := strings.IndexByte(line[i+1:], '#')
@@ -173,6 +194,22 @@ func parseCosmetic(line string) (lineKind, cosRule, bool) {
 		i += 1 + j
 	}
 	return lineSkip, cosRule{}, false
+}
+
+// cosmeticDomains drops "*" entries from a cosmetic rule's domain list
+// ("*,~example.com##.ad" is a generic rule with an exclusion).
+func cosmeticDomains(s string) string {
+	if !strings.Contains(s, "*") {
+		return s
+	}
+	parts := strings.Split(s, ",")
+	out := parts[:0]
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "*" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // cosmeticDomainsOK reports whether s can be the domain part of a
@@ -278,6 +315,9 @@ func parseNetwork(line string) (netRule, bool) {
 		line = line[2:]
 	}
 	pattern, opts := splitOptions(line)
+	if strings.ContainsAny(pattern, " \t") && !(len(pattern) > 2 && pattern[0] == '/' && pattern[len(pattern)-1] == '/') {
+		return netRule{}, false // prose (an error page), not a filter: uBO drops these too
+	}
 	r.types = 0
 	if opts != "" || strings.HasSuffix(line, "$") {
 		if !parseOptions(opts, &r) {
@@ -299,12 +339,17 @@ func parseNetwork(line string) (netRule, bool) {
 // splitOptions splits "pattern$options". A regex rule's options come
 // after the last "/$".
 func splitOptions(line string) (pattern, opts string) {
-	if len(line) > 1 && line[0] == '/' {
-		if strings.HasSuffix(line, "/") && len(line) > 2 {
-			return line, ""
-		}
-		if i := strings.LastIndex(line, "/$"); i > 0 {
-			return line[:i+1], line[i+2:]
+	if len(line) > 2 && line[0] == '/' {
+		// a /regex/: its closing slash (escapes and [classes] skipped),
+		// then the end of the line or "$options" (whose values may end
+		// in '/' themselves: $removeparam=/^utm_/, $replace=/a/b/)
+		if c := regexClose(line); c > 0 {
+			switch {
+			case c == len(line)-1:
+				return line, ""
+			case line[c+1] == '$':
+				return line[:c+1], line[c+2:]
+			}
 		}
 	}
 	i := strings.LastIndexByte(line, '$')
@@ -312,6 +357,30 @@ func splitOptions(line string) (pattern, opts string) {
 		return line, ""
 	}
 	return line[:i], line[i+1:]
+}
+
+// regexClose returns the index of the slash closing the regex that
+// starts line ("/..."), -1 if none.
+func regexClose(line string) int {
+	inClass := false
+	for i := 1; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			i++
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '/':
+			if !inClass {
+				if i == 1 {
+					return -1 // "//": not a regex
+				}
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // parseOptions parses the comma-separated options into r. false means
@@ -368,6 +437,9 @@ func parseOptions(opts string, r *netRule) bool {
 			}
 			r.flags |= fImportant
 		case "badfilter":
+			if negated {
+				return false
+			}
 			r.badfilter = true
 		case "domain", "from":
 			if !hasValue || negated || !parseDomainList(value, '|', &r.include, &r.exclude) ||
@@ -375,12 +447,18 @@ func parseOptions(opts string, r *netRule) bool {
 				return false
 			}
 			r.domText = strings.ToLower(value)
-		case "elemhide", "ehide":
-			r.flags |= fElemHide
-		case "generichide", "ghide":
-			r.flags |= fGenericHide
-		case "specifichide", "shide":
-			r.flags |= fSpecificHide
+		case "elemhide", "ehide", "generichide", "ghide", "specifichide", "shide":
+			if negated {
+				return false // "$~elemhide" means nothing: never the option itself
+			}
+			switch name[0] {
+			case 'e':
+				r.flags |= fElemHide
+			case 'g':
+				r.flags |= fGenericHide
+			default:
+				r.flags |= fSpecificHide
+			}
 		case "redirect", "redirect-rule":
 			if negated || !parseRedirect(value, hasValue, name == "redirect", r) {
 				return false
@@ -439,6 +517,10 @@ func parseOptions(opts string, r *netRule) bool {
 		// $elemhide/$generichide/$specifichide alone: no request exception
 		r.types = TypeDocument
 		r.flags |= fPageOnly
+	} else if r.flags&pageFlags != 0 {
+		// with type options too ("$elemhide,script"): the page exception
+		// and a request exception for those types (expandRule)
+		r.splitPage = true
 	}
 	return true
 }
@@ -574,6 +656,16 @@ func validEntity(d string) bool {
 // is a blocking rule plus a `$redirect-rule=`; an exception with
 // `$redirect=` cancels the redirect only (uBO).
 func expandRule(r netRule) []netRule {
+	if r.splitPage {
+		pg := r
+		pg.splitPage = false
+		pg.types = TypeDocument
+		pg.flags |= fPageOnly
+		rq := r
+		rq.splitPage = false
+		rq.flags &^= pageFlags
+		return []netRule{pg, rq}
+	}
 	if r.flags&fRedirect == 0 || !r.redirectBlock {
 		return []netRule{r}
 	}
@@ -611,7 +703,17 @@ func normalizePattern(p string, r *netRule) bool {
 			r.pattern = body
 			return true
 		}
-		// "/ads/" without regex syntax is the plain substring "/ads/"
+		// "/ads/" is a regular expression in ABP and uBO syntax: without
+		// regex syntax it matches the substring "ads" anywhere
+		p = body
+		if r.flags&fMatchCase == 0 {
+			p = toLowerASCII(p)
+		}
+		if len(p) > MaxPatternLen || strings.ContainsAny(p, "*^|") {
+			return false
+		}
+		r.pattern = p
+		return true
 	}
 	switch {
 	case strings.HasPrefix(p, "||"):
@@ -639,8 +741,8 @@ func normalizePattern(p string, r *netRule) bool {
 	if strings.ContainsAny(p, "|") || len(p) > MaxPatternLen {
 		return false
 	}
-	if p == "" && len(r.include) == 0 && r.flags&(fException|fPageOnly|fRemoveParam) == 0 {
-		return false // matches every URL on every site: never intended
+	if p == "" && len(r.include) == 0 && r.flags&(fException|fPageOnly|fRemoveParam) == 0 && r.types&^TypePing != 0 {
+		return false // matches every URL on every site: never intended (but "*$ping": every beacon)
 	}
 	if r.flags&fMatchCase == 0 {
 		p = toLowerASCII(p)
@@ -673,6 +775,7 @@ func ruleKey(r *netRule) string {
 		b.WriteString("\x01")
 		b.WriteString(r.redirect)
 		b.WriteString(r.param)
+		b.WriteString("\x01" + strconv.Itoa(r.prio)) // noop.js:10 is not noop.js:1
 		if r.redirectBlock {
 			b.WriteString("\x01b")
 		}

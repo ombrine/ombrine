@@ -89,16 +89,23 @@ func rootFolders() []Bookmark {
 func openBookmarks(path string) *Bookmarks {
 	b := &Bookmarks{path: path}
 	b.initLocked()
-	data, err := readFileLimited(path, maxStateFile)
-	if err != nil || data == nil {
+	data, save := readState(path, maxStateFile) // too large: set aside
+	if !save {
+		// unreadable: the bookmarks start empty and are never saved
+		// over it in this run (readState says so)
+		b.path = ""
+		return b
+	}
+	if data == nil {
 		return b
 	}
 	var f bookmarkFile
 	if json.Unmarshal(data, &f) != nil || f.Version != 1 && f.Version != bookmarkFormat {
 		// unreadable, or written by a newer version: keep a copy before
 		// the next change overwrites it
-		if path != "" {
-			_ = writeFileAtomic(path+".bad", data)
+		if path != "" && writeFileAtomic(path+".bad", data) != nil {
+			Logf("%s could not be loaded nor kept as .bad: bookmark changes will not be saved in this run", path)
+			b.path = ""
 		}
 		return b
 	}

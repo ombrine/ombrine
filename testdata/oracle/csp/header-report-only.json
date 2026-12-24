@@ -1,0 +1,22 @@
+{
+  "title": "A Content-Security-Policy-Report-Only header does not block: scripts run and images load, violation events report disposition 'report'",
+  "source": "original",
+  "wait": "window.done===true",
+  "headers": {
+    "Content-Security-Policy-Report-Only": "script-src 'none' 'report-sample'; img-src 'none'"
+  },
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "R.eval"
+    },
+    {
+      "js": "document.getElementById('i').naturalWidth"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

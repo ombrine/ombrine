@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"image"
 	"math"
 	"strconv"
@@ -9,6 +8,7 @@ import (
 
 	"browser/engine"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -49,6 +49,7 @@ type pctl struct {
 	checked  bool
 	disabled bool
 	primary  bool
+	lr       geom.Rect // where label is painted (printLayoutRows)
 }
 
 type printLayoutT struct {
@@ -56,58 +57,177 @@ type printLayoutT struct {
 	ctls             []pctl
 	summary          string
 	msgY             float64
+	rows             int     // rows of rowH (printLayoutRows)
+	btnY             float64 // where the buttons go when the panel is full
 }
 
 func (b *Browser) printArea() geom.Rect {
 	return geom.Rect{Min: geom.Pt(0, float64(b.ch)/b.scale), Max: geom.Pt(b.uiW(), b.uiH())}
 }
 
-var (
-	pagesOpts   = []string{"All", "Odd pages only", "Even pages only", "Custom"}
-	layoutOpts  = []string{"Portrait", "Landscape"}
-	marginsOpts = []string{"Default", "None", "Minimum", "Custom"}
-	scaleOpts   = []string{"Default", "Custom"}
-	colorOpts   = []string{"Color", "Black and white"}
-)
+// The options of the preview's menus, in the current language.
+
+func pagesOpts() []string {
+	return []string{i18n.T("printdraw.pages_all", "All"), i18n.T("printdraw.pages_odd", "Odd pages only"),
+		i18n.T("printdraw.pages_even", "Even pages only"), i18n.T("printdraw.pages_custom", "Custom")}
+}
+
+func layoutOpts() []string {
+	return []string{i18n.T("printdraw.portrait", "Portrait"), i18n.T("printdraw.landscape", "Landscape")}
+}
+
+func marginsOpts() []string {
+	return []string{i18n.T("printdraw.margins_default", "Default"), i18n.T("printdraw.margins_none", "None"),
+		i18n.T("printdraw.margins_minimum", "Minimum"), i18n.T("printdraw.margins_custom", "Custom")}
+}
+
+func scaleOpts() []string {
+	return []string{i18n.T("printdraw.scale_default", "Default"), i18n.T("printdraw.scale_custom", "Custom")}
+}
+
+func colorOpts() []string {
+	return []string{i18n.T("printdraw.color", "Color"), i18n.T("printdraw.black_white", "Black and white")}
+}
 
 // printLayout lays the overlay out.
 func (b *Browser) printLayout(pp *printPreview) printLayoutT {
+	l := b.printLayoutRows(pp, printRowH)
+	// a tall panel (a printer with many options, a short window) gets
+	// tighter rows rather than buttons below the window
+	if over := l.btnY - (l.side.Max.Y - printPad - printCtlH); over > 0 && l.rows > 0 {
+		l = b.printLayoutRows(pp, math.Max(printCtlH+4, printRowH-over/float64(l.rows)))
+	}
+	return l
+}
+
+// printLayoutRows lays the overlay out with rows rowH high. The label
+// column and the settings panel grow with the translated labels and
+// options (fitlayout.go), up to half the window (a narrow window keeps
+// 60 px of preview); when the labels leave the controls too little
+// room, they go above their controls.
+func (b *Browser) printLayoutRows(pp *printPreview, rowH float64) printLayoutT {
+	area := b.printArea()
+	maxSide := math.Max(200, area.W()*0.5)
+	if area.W() < 640 { // a phone: the settings matter more than the preview
+		maxSide = math.Max(200, math.Min(360, area.W()-60))
+	}
+	base := math.Min(printSideW, maxSide)
+	l := b.printLayoutCols(pp, rowH, base, printLabelW, false)
+	p := b.painter(nil)
+	need, mneed, content := printLabelW, 52.0, 0.0
+	for _, c := range l.ctls {
+		switch {
+		case c.label == "":
+		case isMarginCtl(c.id):
+			mneed = math.Max(mneed, math.Ceil(p.measure(c.label)+8))
+		default:
+			need = math.Max(need, math.Ceil(p.measure(c.label)+12))
+		}
+		switch c.kind {
+		case ctlSelect:
+			for _, o := range c.opts {
+				content = math.Max(content, math.Ceil(p.measure(o)+44))
+			}
+		case ctlCheck:
+			content = math.Max(content, math.Ceil(p.measure(c.opts[0])+26))
+		case ctlButton:
+			if c.id == "more" {
+				content = math.Max(content, math.Ceil(p.measure(c.opts[0])+24))
+			}
+		}
+	}
+	sw := math.Min(maxSide, math.Max(base, 2*printPad+need+content))
+	half := (sw - 2*printPad - 10) / 2
+	switch {
+	case sw-2*printPad-need < math.Max(120, content) || half-mneed < 56:
+		return b.printLayoutCols(pp, rowH, math.Min(maxSide, math.Max(base, 2*printPad+content)), 0, true)
+	case sw != base || need > printLabelW || mneed > 52:
+		return b.printLayoutCols(pp, rowH, sw, need, false)
+	}
+	return l
+}
+
+// isMarginCtl reports whether id is one of the custom margin fields.
+func isMarginCtl(id string) bool { return len(id) == 2 && id[0] == 'm' }
+
+// printLayoutCols lays the overlay out with rows rowH high, a settings
+// panel sw wide, a label column labelW wide or (stack) each label above
+// its control.
+func (b *Browser) printLayoutCols(pp *printPreview, rowH, sw, labelW float64, stack bool) printLayoutT {
 	var l printLayoutT
 	l.area = b.printArea()
-	sw := math.Min(printSideW, math.Max(200, l.area.W()*0.5))
 	l.side = geom.Rect{Min: geom.Pt(l.area.Max.X-sw, l.area.Min.Y), Max: l.area.Max}
 	l.pane = geom.Rect{Min: l.area.Min, Max: geom.Pt(l.side.Min.X, l.area.Max.Y)}
 	x0 := l.side.Min.X + printPad
-	cx := x0 + printLabelW
+	inner := l.side.Max.X - printPad - x0
+	cx := x0 + labelW
 	cw := l.side.Max.X - printPad - cx
+	const stackLabelH = 18.0
 	y := l.side.Min.Y + 64
+	// label places c's label: left of its control, or above it (stack:
+	// the control and the rest of the panel move down)
+	label := func(c *pctl) {
+		if c.label == "" {
+			return
+		}
+		if stack {
+			c.lr = geom.RectXYWH(x0, c.r.Min.Y, inner, stackLabelH)
+			c.r = c.r.Translate(0, stackLabelH)
+			y += stackLabelH
+			return
+		}
+		c.lr = geom.RectXYWH(x0, c.r.Min.Y, labelW-8, c.r.H())
+	}
 	row := func(c pctl) {
-		c.r = geom.RectXYWH(cx, y+(printRowH-printCtlH)/2, cw, printCtlH)
+		c.r = geom.RectXYWH(cx, y+(rowH-printCtlH)/2, cw, printCtlH)
+		label(&c)
 		l.ctls = append(l.ctls, c)
-		y += printRowH
+		y += rowH
+		l.rows++
 	}
 	var dn []string
 	for _, d := range pp.dests {
 		dn = append(dn, d.Name)
 	}
-	row(pctl{id: "dest", kind: ctlSelect, label: "Destination", opts: dn, sel: pp.destIdx})
+	row(pctl{id: "dest", kind: ctlSelect, label: i18n.T("printdraw.destination", "Destination"), opts: dn, sel: pp.destIdx})
 	if pp.destIdx > 0 && pp.destIdx < len(pp.dests) {
 		d := pp.dests[pp.destIdx]
-		row(pctl{id: "copies", kind: ctlField, label: "Copies", field: &pp.copies})
+		row(pctl{id: "copies", kind: ctlField, label: i18n.T("printdraw.copies", "Copies"), field: &pp.copies})
 		if d.Color {
 			cs := 0
 			if pp.mono {
 				cs = 1
 			}
-			row(pctl{id: "color", kind: ctlSelect, label: "Color", opts: colorOpts, sel: cs})
+			row(pctl{id: "color", kind: ctlSelect, label: i18n.T("printdraw.color", "Color"), opts: colorOpts(), sel: cs})
 		}
 		if d.Duplex {
-			l.ctls = append(l.ctls, pctl{id: "duplex", kind: ctlCheck, label: "Two-sided", r: geom.RectXYWH(cx, y+10, cw, 24),
-				checked: pp.twoSided, opts: []string{"Print on both sides"}})
-			y += printRowH
+			c := pctl{id: "duplex", kind: ctlCheck, label: i18n.T("printdraw.two_sided", "Two-sided"), r: geom.RectXYWH(cx, y+10, cw, 24),
+				checked: pp.twoSided, opts: []string{i18n.T("printdraw.both_sides", "Print on both sides")}}
+			label(&c)
+			l.ctls = append(l.ctls, c)
+			y += rowH
+			l.rows++
+		}
+		if c, err := strconv.Atoi(pp.copies.String()); d.Collate && err == nil && c > 1 {
+			l.ctls = append(l.ctls, pctl{id: "collate", kind: ctlCheck, r: geom.RectXYWH(cx, y+2, cw, 24),
+				checked: !pp.uncollate, opts: []string{i18n.T("printdraw.collate", "Collate")}})
+			y += 32
+		}
+		if pp.hasMoreSettings() {
+			label := i18n.T("printdraw.more_settings", "More settings")
+			if pp.more {
+				label = i18n.T("printdraw.fewer_settings", "Fewer settings")
+			}
+			l.ctls = append(l.ctls, pctl{id: "more", kind: ctlButton, r: geom.RectXYWH(cx, y+(rowH-printCtlH)/2, math.Min(cw, fitW(b.painter(nil), label, 140, 12)), printCtlH),
+				opts: []string{label}})
+			y += rowH
+			l.rows++
+			if pp.more {
+				pp.printMoreRows(row)
+			}
 		}
 	}
-	row(pctl{id: "pages", kind: ctlSelect, label: "Pages", opts: pagesOpts, sel: pp.pagesMode})
+	row(pctl{id: "pages", kind: ctlSelect, label: i18n.T("printdraw.pages", "Pages"), opts: pagesOpts(), sel: pp.pagesMode})
 	if pp.pagesMode == pagesCustom {
 		row(pctl{id: "ranges", kind: ctlField, field: &pp.ranges})
 	}
@@ -115,60 +235,91 @@ func (b *Browser) printLayout(pp *printPreview) printLayoutT {
 	if pp.opts.Landscape {
 		lay = 1
 	}
-	row(pctl{id: "layout", kind: ctlSelect, label: "Layout", opts: layoutOpts, sel: lay})
-	var pn []string
-	for _, p := range paperSizes {
+	row(pctl{id: "layout", kind: ctlSelect, label: i18n.T("printdraw.layout", "Layout"), opts: layoutOpts(), sel: lay})
+	papers := pp.papers()
+	pn := make([]string, 0, len(papers))
+	for _, p := range papers {
 		pn = append(pn, p.name)
 	}
-	row(pctl{id: "paper", kind: ctlSelect, label: "Paper size", opts: pn, sel: max(0, paperIndex(pp.opts.Paper))})
-	row(pctl{id: "margins", kind: ctlSelect, label: "Margins", opts: marginsOpts, sel: pp.opts.Margins})
+	row(pctl{id: "paper", kind: ctlSelect, label: i18n.T("printdraw.paper_size", "Paper size"), opts: pn, sel: max(0, pp.curPaperIndex())})
+	row(pctl{id: "margins", kind: ctlSelect, label: i18n.T("printdraw.margins", "Margins"), opts: marginsOpts(), sel: pp.opts.Margins})
 	if pp.opts.Margins == int(engine.MarginsCustom) {
 		unit := "mm"
 		if pp.inches {
 			unit = "in"
 		}
-		names := [4]string{"Top", "Right", "Bottom", "Left"}
+		names := [4]string{i18n.T("printdraw.top", "Top"), i18n.T("printdraw.right", "Right"),
+			i18n.T("printdraw.bottom", "Bottom"), i18n.T("printdraw.left", "Left")}
 		half := (l.side.Max.X - printPad - x0 - 10) / 2
+		mw := 52.0 // the label left of each field
+		for _, n := range names {
+			mw = math.Max(mw, math.Ceil(b.painter(nil).measure(n)+8))
+		}
+		if stack {
+			mw = 0
+		}
 		for r := 0; r < 2; r++ {
 			for c := 0; c < 2; c++ {
 				k := []int{0, 2, 3, 1}[r*2+c] // top, bottom / left, right
 				fx := x0 + float64(c)*(half+10)
-				fr := geom.RectXYWH(fx+52, y+(printRowH-printCtlH)/2, half-52, printCtlH)
-				l.ctls = append(l.ctls, pctl{id: "m" + strconv.Itoa(k), kind: ctlField, label: names[k], field: &pp.marg[k], suffix: unit, r: fr})
+				top := y + (rowH-printCtlH)/2
+				fr := geom.RectXYWH(fx+mw, top, half-mw, printCtlH)
+				lr := geom.RectXYWH(fx, top, mw-6, printCtlH)
+				if stack {
+					lr = geom.RectXYWH(fx, top, half, stackLabelH)
+					fr = fr.Translate(0, stackLabelH)
+				}
+				l.ctls = append(l.ctls, pctl{id: "m" + strconv.Itoa(k), kind: ctlField, label: names[k], field: &pp.marg[k], suffix: unit, r: fr, lr: lr})
 			}
-			y += printRowH
+			y += rowH
+			if stack {
+				y += stackLabelH
+			}
+			l.rows++
 		}
 	}
 	sc := 0
 	if pp.opts.ScalePct != 0 {
 		sc = 1
 	}
-	row(pctl{id: "scale", kind: ctlSelect, label: "Scale", opts: scaleOpts, sel: sc})
+	row(pctl{id: "scale", kind: ctlSelect, label: i18n.T("printdraw.scale", "Scale"), opts: scaleOpts(), sel: sc})
 	if sc == 1 {
 		row(pctl{id: "scalef", kind: ctlField, field: &pp.scaleF, suffix: "%"})
 	}
 	y += 6
 	noHF := pp.opts.Margins == int(engine.MarginsNone)
-	l.ctls = append(l.ctls, pctl{id: "hf", kind: ctlCheck, label: "Options", r: geom.RectXYWH(cx, y+4, cw, 24),
-		checked: pp.opts.HeaderFooter && !noHF, disabled: noHF, opts: []string{"Headers and footers"}})
+	hf := pctl{id: "hf", kind: ctlCheck, label: i18n.T("printdraw.options", "Options"), r: geom.RectXYWH(cx, y+4, cw, 24),
+		checked: pp.opts.HeaderFooter && !noHF, disabled: noHF, opts: []string{i18n.T("printdraw.headers_footers", "Headers and footers")}}
+	label(&hf)
+	l.ctls = append(l.ctls, hf)
 	y += 32
 	l.ctls = append(l.ctls, pctl{id: "bg", kind: ctlCheck, r: geom.RectXYWH(cx, y+4, cw, 24), checked: pp.opts.Background,
-		opts: []string{"Background graphics"}})
+		opts: []string{i18n.T("printdraw.background", "Background graphics")}})
 	y += 40
 	l.msgY = y
+	l.btnY = y + 28
 	by := math.Max(y+28, l.side.Max.Y-printPad-printCtlH)
-	saveLabel := "Save"
+	saveLabel := i18n.T("common.save", "Save")
 	if pp.destIdx > 0 {
-		saveLabel = "Print"
+		saveLabel = i18n.T("printdraw.print", "Print")
 	}
-	right := l.side.Max.X - printPad
+	cancel := i18n.T("common.cancel", "Cancel")
+	bs, _ := btnRow(b.painter(nil), []string{saveLabel, cancel}, 88, printCtlH, 12, 10, 8, x0, l.side.Max.X-printPad, 0)
+	if bs[1].Min.Y > 0 { // stacked: the panel needs the extra height
+		l.btnY += bs[1].Max.Y - printCtlH
+		by = math.Max(y+28, l.side.Max.Y-printPad-bs[1].Max.Y)
+	}
 	l.ctls = append(l.ctls,
-		pctl{id: "cancel", kind: ctlButton, r: geom.RectXYWH(right-2*88-10, by, 88, printCtlH), opts: []string{"Cancel"}},
-		pctl{id: "save", kind: ctlButton, primary: true, r: geom.RectXYWH(right-88, by, 88, printCtlH), opts: []string{saveLabel},
+		pctl{id: "cancel", kind: ctlButton, r: bs[1].Translate(0, by), opts: []string{cancel}},
+		pctl{id: "save", kind: ctlButton, primary: true, r: bs[0].Translate(0, by), opts: []string{saveLabel},
 			disabled: pp.saving || pp.invalid()})
 	n := pp.printTotal()
 	if pp.destIdx > 0 {
-		// sheets: two pages per sheet when two-sided, times the copies
+		// sheets: pages per sheet, two sides when two-sided, times the
+		// copies
+		if pp.numberUp > 1 {
+			n = (n + pp.numberUp - 1) / pp.numberUp
+		}
 		if pp.twoSided && pp.destIdx < len(pp.dests) && pp.dests[pp.destIdx].Duplex {
 			n = (n + 1) / 2
 		}
@@ -179,14 +330,10 @@ func (b *Browser) printLayout(pp *printPreview) printLayoutT {
 	switch {
 	case pp.loading && len(pp.pages) == 0:
 		l.summary = ""
-	case pp.destIdx > 0 && n == 1:
-		l.summary = "1 sheet of paper"
 	case pp.destIdx > 0:
-		l.summary = fmt.Sprintf("%d sheets of paper", n)
-	case n == 1:
-		l.summary = "1 page"
+		l.summary = i18n.T("printdraw.sheets", "{n, plural, one {# sheet of paper} other {# sheets of paper}}", "n", n)
 	default:
-		l.summary = fmt.Sprintf("%d pages", n)
+		l.summary = i18n.T("printdraw.pages_n", "{n, plural, one {# page} other {# pages}}", "n", n)
 	}
 	return l
 }
@@ -283,24 +430,28 @@ func (b *Browser) paintPrint(dirty image.Rectangle) image.Rectangle {
 		p.text(s, r.Min.X+(r.W()-p.measure(s))/2, r.Max.Y+15, 0, colTextDim)
 	}
 	switch {
+	case l.pane.W() < 120:
+		// a phone: the settings leave the preview a sliver, too narrow
+		// for its status
 	case pp.err != nil:
-		s := "Print preview failed"
+		s := i18n.T("printdraw.preview_failed", "Print preview failed")
 		p.text(s, l.pane.Min.X+(l.pane.W()-p.measure(s))/2, l.pane.Min.Y+l.pane.H()/2, l.pane.W()-20, colText)
 		d := clipRunes(cleanDialogText(pp.err.Error(), true), 200)
 		p.text(d, l.pane.Min.X+math.Max(10, (l.pane.W()-p.measure(d))/2), l.pane.Min.Y+l.pane.H()/2+20, l.pane.W()-20, colTextDim)
 	case pp.loading && len(pp.pages) == 0:
-		s := "Loading preview…"
+		s := i18n.T("printdraw.loading", "Loading preview…")
 		p.text(s, l.pane.Min.X+(l.pane.W()-p.measure(s))/2, l.pane.Min.Y+l.pane.H()/2, 0, colTextDim)
 	case pp.loading:
-		p.round(geom.RectXYWH(l.pane.Min.X+10, l.pane.Min.Y+10, 92, 24), 12, colToast)
-		p.text("Updating…", l.pane.Min.X+20, p.baseline(l.pane.Min.Y+10, 24), 0, colToastText)
+		s := i18n.T("printdraw.updating", "Updating…")
+		p.round(geom.RectXYWH(l.pane.Min.X+10, l.pane.Min.Y+10, math.Max(92, p.measure(s)+20), 24), 12, colToast)
+		p.text(s, l.pane.Min.X+20, p.baseline(l.pane.Min.Y+10, 24), 0, colToastText)
 	}
 	p.c.Restore()
 	// settings panel
 	p.rect(l.side, colField)
 	p.rect(geom.RectXYWH(l.side.Min.X, l.side.Min.Y, 1, l.side.H()), colBorder)
 	p.size = 20
-	p.text("Print", l.side.Min.X+printPad, l.side.Min.Y+38, 0, colText)
+	p.text(i18n.T("printdraw.print", "Print"), l.side.Min.X+printPad, l.side.Min.Y+38, 0, colText)
 	p.size = 13
 	if l.summary != "" {
 		p.text(l.summary, l.side.Max.X-printPad-p.measure(l.summary), l.side.Min.Y+38, 0, colTextDim)
@@ -312,7 +463,7 @@ func (b *Browser) paintPrint(dirty image.Rectangle) image.Rectangle {
 	if pp.msg != "" {
 		p.text(pp.msg, l.side.Min.X+printPad, l.msgY, l.side.W()-2*printPad, colError)
 	} else if pp.saving {
-		p.text("Saving…", l.side.Min.X+printPad, l.msgY, 0, colTextDim)
+		p.text(i18n.T("printdraw.saving", "Saving…"), l.side.Min.X+printPad, l.msgY, 0, colTextDim)
 	}
 	if pp.drop != "" {
 		if c := l.ctl(pp.drop); c != nil {
@@ -339,9 +490,8 @@ func (b *Browser) paintPrint(dirty image.Rectangle) image.Rectangle {
 }
 
 func (b *Browser) paintPrintCtl(p *painter, pp *printPreview, c *pctl) {
-	if c.label != "" {
-		lx := b.printLayoutLabelX(c)
-		p.text(c.label, lx, p.baseline(c.r.Min.Y, c.r.H()), 0, colText)
+	if c.label != "" && !c.lr.Empty() {
+		p.text(c.label, c.lr.Min.X, p.baseline(c.lr.Min.Y, c.lr.H()), c.lr.W(), colText)
 	}
 	focused := pp.focus == c.id
 	switch c.kind {
@@ -386,7 +536,7 @@ func (b *Browser) paintPrintCtl(p *painter, pp *printPreview, c *pctl) {
 		off := math.Max(0, cxp-(fr.W()-20))
 		tx := fr.Min.X + 8 - off
 		if s == "" && c.id == "ranges" {
-			p.text("e.g. 1-5, 8, 11-13", tx, base, 0, colIconOff)
+			p.text(i18n.T("printdraw.range_hint", "e.g. 1-5, 8, 11-13"), tx, base, 0, colIconOff)
 		}
 		p.text(s, tx, base, 0, colText)
 		if focused {
@@ -432,16 +582,6 @@ func (b *Browser) paintPrintCtl(p *painter, pp *printPreview, c *pctl) {
 		lw := p.measure(c.opts[0])
 		p.text(c.opts[0], c.r.Min.X+(c.r.W()-lw)/2, p.baseline(c.r.Min.Y, c.r.H()), c.r.W(), fg)
 	}
-}
-
-// printLayoutLabelX is the x of a control's label: the panel's left
-// column, or just left of a margin field.
-func (b *Browser) printLayoutLabelX(c *pctl) float64 {
-	if len(c.id) == 2 && c.id[0] == 'm' {
-		return c.r.Min.X - 52
-	}
-	side := b.uiW() - math.Min(printSideW, math.Max(200, b.uiW()*0.5))
-	return side + printPad
 }
 
 func (b *Browser) paintPrintToast() image.Rectangle {
@@ -640,13 +780,16 @@ func (b *Browser) printFieldKey(t *tab, c *pctl, e platform.KeyEvent) bool {
 // printSelect sets select id to option i.
 func (b *Browser) printSelect(t *tab, id string, i int) {
 	pp := t.print
+	if b.printSelectMore(t, id, i) {
+		return
+	}
 	switch id {
 	case "dest":
-		if i >= 0 && i < len(pp.dests) {
-			pp.destIdx = i
-		}
+		// the preview depends on the destination only through its paper
+		// sizes (selectPrintDest renders again when the paper changes)
+		b.selectPrintDest(t, pp, i)
 		b.printDirty(t)
-		return // the preview does not depend on the destination
+		return
 	case "color":
 		pp.mono = i == 1
 		b.printDirty(t)
@@ -663,9 +806,10 @@ func (b *Browser) printSelect(t *tab, id string, i int) {
 		}
 	case "layout":
 		pp.opts.Landscape = i == 1
+		pp.shortEdge = pp.opts.Landscape
 	case "paper":
-		if i >= 0 && i < len(paperSizes) {
-			pp.opts.Paper = paperSizes[i].name
+		if papers := pp.papers(); i >= 0 && i < len(papers) {
+			pp.opts.Paper = papers[i].name
 		}
 	case "margins":
 		pp.opts.Margins = max(0, min(i, int(engine.MarginsCustom)))
@@ -697,6 +841,13 @@ func (b *Browser) printToggle(t *tab, id string) {
 		pp.opts.Background = !pp.opts.Background
 	case "duplex":
 		pp.twoSided = !pp.twoSided
+		// landscape pages flip on the short edge by default (calendar
+		// style); More settings can change it
+		pp.shortEdge = pp.opts.Landscape
+		b.printDirty(t)
+		return
+	case "collate":
+		pp.uncollate = !pp.uncollate
 		b.printDirty(t)
 		return
 	}
@@ -709,6 +860,11 @@ func (b *Browser) printButton(t *tab, id string) {
 		b.printSave(t)
 	case "cancel":
 		b.closePrint(t)
+	case "more":
+		if pp := t.print; pp != nil {
+			pp.more = !pp.more
+			b.printDirty(t)
+		}
 	}
 }
 

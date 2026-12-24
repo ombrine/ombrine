@@ -76,6 +76,12 @@ type paintCacheEnt struct {
 // noteMipSource records that e's bitmap is painted by layout (its reductions may
 // be cached).
 func (ds *docState) noteMipSource(e *imgEntry) {
+	if e.evicted && ds.printMedia != nil {
+		// laid out for print (printjob.go): the job paints its pages
+		// later and outside prepareImages, so a discarded bitmap is
+		// decoded now
+		ds.redecode(e, false, true)
+	}
 	pc := &ds.pcache
 	if e.rgba == nil || e.anim != nil || pc.srcs[e.rgba] == e {
 		return

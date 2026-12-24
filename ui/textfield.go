@@ -20,6 +20,9 @@ type textField struct {
 	scroll float64 // horizontal text offset (chrome px)
 	// secret: a password field: drawn as bullets, never copied or cut
 	secret bool
+	// pre is a soft keyboard's composition, drawn at the caret
+	// (phone_chrome.go)
+	pre string
 }
 
 func (f *textField) text() string { return string(f.r) }
@@ -39,6 +42,7 @@ func (f *textField) clear() {
 	}
 	f.r = nil
 	f.caret, f.anchor, f.scroll = 0, 0, 0
+	f.pre = ""
 }
 
 func (f *textField) set(s string) {
@@ -48,6 +52,7 @@ func (f *textField) set(s string) {
 	}
 	f.caret, f.anchor = len(f.r), 0
 	f.blink = time.Now()
+	f.pre = ""
 }
 
 func (f *textField) limit() int {
@@ -195,7 +200,16 @@ func (f *textField) indexAt(p *painter, tx, x float64) int {
 func (f *textField) paint(p *painter, r geom.Rect, focused bool, placeholder string) {
 	base := p.baseline(r.Min.Y, r.H())
 	sr := f.shown()
-	cx := p.measure(string(sr[:min(f.caret, len(sr))]))
+	preW, c := 0.0, min(f.caret, len(sr))
+	if f.pre != "" && focused { // the composition: inserted at the caret, underlined
+		pre := []rune(clipRunes(f.pre, 1024))
+		if f.secret {
+			pre = []rune(strings.Repeat("•", len(pre)))
+		}
+		sr = append(append(append([]rune{}, sr[:c]...), pre...), sr[c:]...)
+		preW = p.measure(string(pre))
+	}
+	cx := p.measure(string(sr[:c])) + preW
 	if cx-f.scroll > r.W()-4 {
 		f.scroll = cx - (r.W() - 4)
 	} else if cx < f.scroll {
@@ -213,6 +227,9 @@ func (f *textField) paint(p *painter, r geom.Rect, focused bool, placeholder str
 		p.rect(geom.Rect{Min: geom.Pt(x0, r.Min.Y+2), Max: geom.Pt(x1, r.Max.Y-2)}, colSel)
 	}
 	p.text(string(sr), tx, base, 0, colText)
+	if preW > 0 {
+		p.rect(geom.RectXYWH(tx+cx-preW, base+2, preW, 1), colText)
+	}
 	if focused && (time.Since(f.blink)/(530*time.Millisecond))%2 == 0 {
 		p.rect(geom.RectXYWH(tx+cx, r.Min.Y+3, 1.2, r.H()-6), colText)
 	}

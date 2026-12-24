@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"os"
 	"time"
 
@@ -23,13 +22,13 @@ func writePrintPDF(p *engine.Page) int {
 	defer cancel()
 	out, info, err := p.PrintToPDF(ctx, engine.PrintSettings{HeaderFooter: !*printNoHF, Background: *printBackgrounds, PreferCSSPageSize: true})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "browser: print to PDF failed:", err)
+		warn("print to PDF failed:", err)
 		return 1
 	}
 	if err := os.WriteFile(*printPDFOut, out, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "browser:", err)
+		warn(err)
 		return 1
 	}
-	fmt.Fprintf(os.Stderr, "browser: wrote %d pages to %s\n", len(info.Selected), *printPDFOut)
+	warnf("wrote %d pages to %s\n", len(info.Selected), *printPDFOut)
 	return 0
 }

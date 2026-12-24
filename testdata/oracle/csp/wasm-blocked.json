@@ -1,0 +1,13 @@
+{
+  "title": "CSP without 'wasm-unsafe-eval': WebAssembly.Module, compile and instantiate fail with CompileError; validate still works",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "[R.validate,R.module,R.compile,R.inst,R.eval]"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

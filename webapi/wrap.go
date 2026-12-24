@@ -79,6 +79,7 @@ func (w *Window) wrapLocal(n *dom.Node, prev *nodeWrapper) js.Value {
 	if n.Type == dom.DocumentNode {
 		w.setInterruptHook(n.AsDocument())
 	}
+	w.noteWrapped(n) // DOM budget (dombudget.go)
 	cl := w.classForNode(n)
 	var o *js.Object
 	if hooks := w.nodeHooks(n); hooks != nil {
@@ -120,6 +121,7 @@ func livePrev(l *nodeWrapper) *nodeWrapper {
 // setWrapper records o as n's wrapper (constructors such as new Text()).
 func (w *Window) setWrapper(n *dom.Node, o *js.Object) {
 	o.SetHost(n)
+	w.noteWrapped(n) // DOM budget (dombudget.go)
 	prev, _ := n.Wrapper.(*nodeWrapper)
 	var rest *nodeWrapper
 	for wr, i := prev, 0; wr != nil && i < 8; wr, i = wr.next, i+1 {

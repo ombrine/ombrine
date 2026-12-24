@@ -2,6 +2,7 @@ package vt
 
 import (
 	"io"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 )
@@ -74,7 +75,8 @@ type Screen struct {
 	sgrFG, sgrBG   mapped
 	sgrAttr        Attr
 
-	ascii bool // write ASCII only (see SetASCII)
+	ascii bool     // write ASCII only (see SetASCII)
+	bidi  BidiMode // how lines with right-to-left text are sent (bidi.go)
 
 	out []byte
 }
@@ -147,6 +149,11 @@ func (s *Screen) Clear() {
 // Invalidate forgets what the terminal shows (e.g. for Ctrl-L or after
 // other output): the next Flush clears the terminal and repaints all.
 func (s *Screen) Invalidate() { s.valid = false }
+
+// NeedsRepaint reports whether the next Flush repaints everything (after
+// Enter, Resize, Invalidate, SetASCII ...): the terminal is cleared, and
+// with it any image drawn over the cells.
+func (s *Screen) NeedsRepaint() bool { return !s.valid }
 
 // Get returns the back buffer cell at x, y (a blank cell when out of range).
 func (s *Screen) Get(x, y int) Cell {
@@ -227,7 +234,10 @@ func (s *Screen) Text(x, y int, str string, fg, bg Color, a Attr) int {
 			continue
 		}
 		r = SafeRune(r)
-		if isMark(r) {
+		if isMark(r) || RuneWidth(r) == 0 {
+			// combining marks, and other zero-width characters (Hangul
+			// medial vowels U+1160...) join the previous cell: written as
+			// a cell they would clobber it without advancing
 			if last >= 0 && marks < maxComb {
 				c := &s.back[y*s.cols+last]
 				c.Comb += string(r)
@@ -284,6 +294,24 @@ func (s *Screen) Flush() error {
 	for y := 0; y < s.rows; y++ {
 		row := s.back[y*cols : (y+1)*cols]
 		frow := s.front[y*cols : (y+1)*cols]
+		if s.bidi == BidiLogical && !s.ascii && (rowHasRTL(row) || rowHasRTL(frow)) {
+			// the terminal reorders the line: positions within it are
+			// not cells, so a changed line is sent whole (bidi.go)
+			if !slices.Equal(row, frow) {
+				if !drew {
+					b = append(b, "\x1b[?2026h"...)
+					drew = true
+				}
+				if s.termCursor != 0 {
+					b = append(b, "\x1b[?25l"...)
+					s.termCursor = 0
+				}
+				b = s.appendLogicalRow(b, row, y)
+				copy(frow, row)
+				s.curX = -1
+			}
+			continue
+		}
 		for x := 0; x < cols; x++ {
 			c := row[x]
 			if c.W == 0 {
@@ -481,7 +509,7 @@ func (s *Screen) appendSGR(b []byte, c Cell) []byte {
 
 const (
 	enterSeq = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[0m\x1b[H\x1b[2J"
-	leaveSeq = "\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l"
+	leaveSeq = "\x1b[8h\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l"
 )
 
 // Enter switches to the alternate screen, hides the cursor, disables
@@ -490,7 +518,11 @@ const (
 func (s *Screen) Enter() error {
 	s.valid = false
 	s.termCursor = 0
-	_, err := io.WriteString(s.w, enterSeq)
+	seq := enterSeq + bidiExplicit // the terminal must not reorder visual lines (bidi.go)
+	if s.bidi == BidiLogical {
+		seq = enterSeq + bidiImplicit
+	}
+	_, err := io.WriteString(s.w, seq)
 	return err
 }
 
@@ -522,7 +554,15 @@ func (s *Screen) SetTitle(t string) error {
 	}
 	b := make([]byte, 0, len(t)+8)
 	b = append(b, "\x1b]0;"...)
-	b = append(b, t...)
+	if s.ascii {
+		// no UTF-8 continuation bytes: they are C1 controls (ST, OSC)
+		// on a terminal that is not UTF-8 (SetASCII)
+		for _, r := range t {
+			b = append(b, asciiStandIn(r))
+		}
+	} else {
+		b = append(b, t...)
+	}
 	b = append(b, '\a')
 	_, err := s.w.Write(b)
 	return err

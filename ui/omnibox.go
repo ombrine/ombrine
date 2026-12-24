@@ -65,21 +65,21 @@ var knownSchemes = map[string]bool{
 }
 
 // common generic TLDs; two-letter country codes are in ccTLDs.
-var gTLDs = setOf("com net org edu gov mil int info biz name pro aero coop museum mobi asia tel travel jobs cat " +
-	"io dev app ai xyz online site tech store blog cloud page wiki shop top club live news one link me tv co " +
-	"art design email space website digital agency media network systems solutions world today zone guru " +
-	"academy center company group global studio works social codes software services support tools law " +
-	"health finance bank money games game video music film photo photos pics pictures review reviews " +
-	"science university school education family life love fun cool ninja rocks moe win men lol " +
-	"amazon google microsoft apple android youtube gle goog arpa onion local localhost test example invalid internal lan home")
-
-var ccTLDs = setOf("ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz " +
-	"ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu fi fj fk fm fo fr " +
-	"ga gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp " +
-	"ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz " +
-	"na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw " +
-	"sa sb sc sd se sg sh si sk sl sm sn so sr ss st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz " +
-	"ua ug uk us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw")
+var gTLDs = setOf("com net org edu gov mil int info biz name pro aero coop museum mobi asia tel travel jobs cat " + // i18n:ignore: TLD list
+	"io dev app ai xyz online site tech store blog cloud page wiki shop top club live news one link me tv co " + // i18n:ignore: TLD list
+	"art design email space website digital agency media network systems solutions world today zone guru " + // i18n:ignore: TLD list
+	"academy center company group global studio works social codes software services support tools law " + // i18n:ignore: TLD list
+	"health finance bank money games game video music film photo photos pics pictures review reviews " + // i18n:ignore: TLD list
+	"science university school education family life love fun cool ninja rocks moe win men lol " + // i18n:ignore: TLD list
+	"amazon google microsoft apple android youtube gle goog arpa onion local localhost test example invalid internal lan home") // i18n:ignore: TLD list
+// i18n:ignore: TLD list
+var ccTLDs = setOf("ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz " + // i18n:ignore: TLD list
+	"ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu fi fj fk fm fo fr " + // i18n:ignore: TLD list
+	"ga gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp " + // i18n:ignore: TLD list
+	"ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz " + // i18n:ignore: TLD list
+	"na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw " + // i18n:ignore: TLD list
+	"sa sb sc sd se sg sh si sk sl sm sn so sr ss st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz " + // i18n:ignore: TLD list
+	"ua ug uk us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw") // i18n:ignore: TLD list
 
 func setOf(s string) map[string]bool {
 	m := map[string]bool{}
@@ -230,10 +230,16 @@ func SearchFor(terms, search string) string {
 	return search + url.QueryEscape(terms)
 }
 
-// HostResolves reports whether host resolves within timeout.
+// HostResolves reports whether host resolves within timeout. r nil
+// resolves with the default network state's policy (secure DNS); a
+// resolver that forbids probing host (secure-DNS-only mode and a single
+// word, netload.HostProber) makes it a search without any lookup.
 func HostResolves(ctx context.Context, r HostResolver, host string, timeout time.Duration) bool {
 	if r == nil {
-		r = net.DefaultResolver
+		r = netload.HostLookup{}
+	}
+	if p, ok := r.(netload.HostProber); ok && !p.MayProbe(host) {
+		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

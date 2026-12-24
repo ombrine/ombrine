@@ -193,6 +193,9 @@ func checkSymlinkChain(p string, roots []string) error {
 // swapped for a symlink (to a protected file) after checkProtectedPath
 // fails with ErrProtectedPath instead of being followed.
 func openResolved(real string, flag int) (*os.File, error) {
+	if useOPathWalk() {
+		return openResolvedOPath(real, flag) // Android: "/" may not be opened for reading
+	}
 	vol := filepath.VolumeName(real)
 	root, err := os.OpenRoot(vol + string(filepath.Separator))
 	if err != nil {

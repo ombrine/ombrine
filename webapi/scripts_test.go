@@ -79,3 +79,39 @@ func TestDynamicScriptsAndModules(t *testing.T) {
 		t.Errorf("errors: %q", errs)
 	}
 }
+
+// document.currentScript stays set through the microtask checkpoint that
+// ends a classic script's run (HTML "execute the script element": the
+// checkpoint is part of running the script; Chromium agrees), is restored
+// for nested scripts, is null for modules and scripts in shadow trees,
+// and is null in timers. Next.js and Turbopack chunks read it from
+// promise reactions their top-level code queued.
+func TestCurrentScriptMicrotasks(t *testing.T) {
+	e := newEnv(t, `<script id=a></script><script id=m type=module></script><div id=host></div>`)
+	e.Run(`window.L = []; window.d = function (x) { return x ? x.id || x.tagName : String(x) };`)
+	a, m := e.Doc.GetElementByID("a"), e.Doc.GetElementByID("m")
+	e.W.ExecuteScript(a, `L.push('sync:' + d(document.currentScript));
+Promise.resolve().then(function () { L.push('then:' + d(document.currentScript)) });
+queueMicrotask(function () { L.push('qm:' + d(document.currentScript)) });
+(async function () { await null; await null; L.push('await:' + d(document.currentScript)) })();
+setTimeout(function () { L.push('timeout:' + d(document.currentScript)) }, 0);
+var n = document.createElement('script'); n.id = 'n';
+n.text = "L.push('nest:' + d(document.currentScript)); Promise.resolve().then(function () { L.push('nestThen:' + d(document.currentScript)) })";
+document.body.appendChild(n);
+L.push('afterNest:' + d(document.currentScript));
+var s = document.createElement('script'); s.id = 'sh'; s.text = "L.push('shadow:' + d(document.currentScript))";
+document.getElementById('host').attachShadow({mode: 'open'}).appendChild(s);`, "https://example.test/a.js")
+	e.Expect(`L.join()`, "sync:a,nest:n,afterNest:a,shadow:null,then:a,qm:a,nestThen:a,await:a")
+	e.Expect(`String(document.currentScript)`, "null")
+	if !e.WaitJS(5*time.Second, `L.length == 9`) {
+		t.Fatalf("timer did not run: %s", e.ConsoleText())
+	}
+	e.Expect(`L[8]`, "timeout:null")
+	e.Run(`L = []`)
+	e.W.ExecuteModule(m, `L.push('mod:' + d(document.currentScript)); Promise.resolve().then(function () { L.push('modThen:' + d(document.currentScript)) });`, "https://example.test/")
+	e.Expect(`L.join()`, "mod:null,modThen:null")
+	// an uncaught exception is reported while the script is current
+	e.Run(`L = []; addEventListener('error', function (ev) { L.push('onerror:' + d(document.currentScript)); ev.preventDefault() })`)
+	e.W.ExecuteScript(a, `Promise.resolve().then(function () { L.push('then:' + d(document.currentScript)) }); throw new Error('boom')`, "https://example.test/b.js")
+	e.Expect(`L.join()`, "onerror:a,then:a")
+}

@@ -18,6 +18,7 @@ import (
 	"browser/download"
 	"browser/engine"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/netload"
 	"browser/profile"
 	"browser/spell"
@@ -99,6 +100,18 @@ func systemDictDirs() []string {
 	return []string{"/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts"}
 }
 
+// ownLoader is a loader for one of the browser's own downloads for prof:
+// its HSTS store and network state (secure DNS resolver, added roots),
+// nothing else (no cookies, cache or content blocking).
+func ownLoader(prof *profile.Profile, maxBytes int64) *netload.Loader {
+	l := &netload.Loader{MaxBodySize: maxBytes}
+	if prof != nil {
+		l.HSTS = prof.HSTS()
+		l.Net = prof.NetworkState()
+	}
+	return l
+}
+
 // spellFetcher downloads catalog files over HTTPS only, without cookies
 // or referrer.
 func spellFetcher(prof *profile.Profile) spell.Fetcher {
@@ -110,10 +123,7 @@ func spellFetcher(prof *profile.Profile) spell.Fetcher {
 		if u.Scheme != "https" {
 			return nil, errors.New("dictionaries are only downloaded over https")
 		}
-		l := &netload.Loader{MaxBodySize: maxBytes}
-		if prof != nil {
-			l.HSTS = prof.HSTS()
-		}
+		l := ownLoader(prof, maxBytes)
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
 		resp, err := l.Fetch(ctx, netload.Request{URL: u, Credentials: netload.CredentialsOmit,
@@ -316,7 +326,7 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 	sm := b.spell.m
 	if m.Misspelled != "" {
 		if len(m.Suggestions) == 0 {
-			es = append(es, menuEntry{label: "No spelling suggestions", disabled: true})
+			es = append(es, menuEntry{label: i18n.T("spellcheck.no_suggestions", "No spelling suggestions"), disabled: true})
 		}
 		for _, s := range m.Suggestions {
 			es = append(es, menuEntry{label: shortLabel(s, 60), bold: true, act: cmd(engine.CmdReplace, s)})
@@ -325,8 +335,8 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 			w := m.Misspelled
 			sep()
 			es = append(es,
-				menuEntry{label: "Add to dictionary", disabled: !spell.ValidUserWord(w), act: func() { sm.AddWord(w) }},
-				menuEntry{label: "Ignore", act: func() { sm.IgnoreWord(w) }},
+				menuEntry{label: i18n.T("spellcheck.add_to_dictionary", "Add to dictionary"), disabled: !spell.ValidUserWord(w), act: func() { sm.AddWord(w) }},
+				menuEntry{label: i18n.T("spellcheck.ignore", "Ignore"), act: func() { sm.IgnoreWord(w) }},
 			)
 		}
 		sep()
@@ -334,86 +344,95 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 	if m.LinkURL != "" {
 		link := m.LinkURL
 		es = append(es,
-			menuEntry{label: "Open link in new tab", disabled: len(b.tabs) >= maxTabs, act: func() {
+			menuEntry{label: i18n.T("spellcheck.open_link_new_tab", "Open link in new tab"), disabled: len(b.tabs) >= maxTabs, act: func() {
 				cur := b.active
-				b.openTabFromPage(engine.NewTabRequest{URL: link, Initiator: m.FrameURL})
+				b.openTabFromTab(t, engine.NewTabRequest{URL: link, Initiator: m.FrameURL}) // jstier.go, containers.go
 				if cur >= 0 && cur < len(b.tabs) {
 					b.switchTab(cur) // background tab, as in Chromium
 				}
 			}},
-			menuEntry{label: "Open link in new window", disabled: !b.canOpenWindows(), act: func() {
-				b.openLinkInNewWindow(engine.NewTabRequest{URL: link, Initiator: m.FrameURL})
-			}},
 		)
+		if b.windowsPossible() { // phone_layout.go: not on single-window platforms
+			es = append(es, menuEntry{label: i18n.T("spellcheck.open_link_new_window", "Open link in new window"), disabled: !b.canOpenWindows(), act: func() {
+				b.openLinkInNewWindow(engine.NewTabRequest{URL: link, Initiator: m.FrameURL})
+			}})
+		}
+		es = append(es, b.linkContainerEntry(t, link, m.FrameURL)...) // containers.go
 		if b.canOpenPrivateLink(link) {
-			es = append(es, menuEntry{label: "Open link in private window", act: func() { b.openLinkInPrivateWindow(link) }})
+			es = append(es, menuEntry{label: i18n.T("spellcheck.open_link_private_window", "Open link in private window"), act: func() { b.openLinkInPrivateWindow(link) }})
 		}
 		sep()
 		es = append(es,
-			menuEntry{label: "Save link as…", disabled: b.dl.m == nil || !downloadableURL(link), act: func() { b.saveURL(link, m) }},
-			menuEntry{label: "Copy link address", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(link) }},
+			menuEntry{label: i18n.T("spellcheck.save_link_as", "Save link as…"), disabled: b.dl.m == nil || !downloadableURL(link), act: func() { b.saveURL(link, m) }},
+			menuEntry{label: i18n.T("spellcheck.copy_link_address", "Copy link address"), disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(link) }},
 		)
 		sep()
 	}
 	if m.ImageURL != "" {
 		img := m.ImageURL
 		es = append(es,
-			menuEntry{label: "Open image in new tab", disabled: len(b.tabs) >= maxTabs, act: func() {
+			menuEntry{label: i18n.T("spellcheck.open_image_new_tab", "Open image in new tab"), disabled: len(b.tabs) >= maxTabs, act: func() {
 				cur := b.active
-				b.openTabFromPage(engine.NewTabRequest{URL: img, Initiator: m.FrameURL})
+				b.openTabFromTab(t, engine.NewTabRequest{URL: img, Initiator: m.FrameURL}) // jstier.go, containers.go
 				if cur >= 0 && cur < len(b.tabs) {
 					b.switchTab(cur)
 				}
 			}},
-			menuEntry{label: "Save image as…", disabled: b.dl.m == nil || !downloadableURL(img), act: func() { b.saveURL(img, m) }},
+			menuEntry{label: i18n.T("spellcheck.save_image_as", "Save image as…"), disabled: b.dl.m == nil || !downloadableURL(img), act: func() { b.saveURL(img, m) }},
 		)
 		if ic := b.imageClipboard(); ic != nil {
 			id, page := m.ID, t.page
-			es = append(es, menuEntry{label: "Copy image", disabled: !m.ImageLoaded, act: func() { copyImageToClipboard(page, id, ic) }})
+			es = append(es, menuEntry{label: i18n.T("spellcheck.copy_image", "Copy image"), disabled: !m.ImageLoaded, act: func() { copyImageToClipboard(page, id, ic) }})
 		}
-		es = append(es, menuEntry{label: "Copy image address", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(img) }})
+		es = append(es, menuEntry{label: i18n.T("spellcheck.copy_image_address", "Copy image address"), disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(img) }})
 		sep()
 	}
+	es = b.mediaMenuEntries(t, m, es) // mediamenu.go
 	switch {
 	case m.Editable:
 		es = append(es,
-			menuEntry{label: "Undo", hint: accelLabel(false, "Z"), disabled: !m.CanUndo, act: cmd(engine.CmdUndo, "")},
-			menuEntry{label: "Redo", hint: redoLabel(), disabled: !m.CanRedo, act: cmd(engine.CmdRedo, "")},
+			menuEntry{label: i18n.T("common.undo", "Undo"), hint: accelLabel(false, "Z"), disabled: !m.CanUndo, act: cmd(engine.CmdUndo, "")},
+			menuEntry{label: i18n.T("common.redo", "Redo"), hint: redoLabel(), disabled: !m.CanRedo, act: cmd(engine.CmdRedo, "")},
 			menuEntry{sep: true},
-			menuEntry{label: "Cut", hint: accelLabel(false, "X"), disabled: !m.CanCut, act: cmd(engine.CmdCut, "")},
-			menuEntry{label: "Copy", hint: accelLabel(false, "C"), disabled: !m.CanCopy, act: cmd(engine.CmdCopy, "")},
-			menuEntry{label: "Paste", hint: accelLabel(false, "V"), disabled: !m.CanPaste, act: cmd(engine.CmdPaste, "")},
-			menuEntry{label: "Delete", disabled: !m.CanDelete, act: cmd(engine.CmdDelete, "")},
+			menuEntry{label: i18n.T("common.cut", "Cut"), hint: accelLabel(false, "X"), disabled: !m.CanCut, act: cmd(engine.CmdCut, "")},
+			menuEntry{label: i18n.T("common.copy", "Copy"), hint: accelLabel(false, "C"), disabled: !m.CanCopy, act: cmd(engine.CmdCopy, "")},
+			menuEntry{label: i18n.T("common.paste", "Paste"), hint: accelLabel(false, "V"), disabled: !m.CanPaste, act: cmd(engine.CmdPaste, "")},
+			menuEntry{label: i18n.T("common.delete", "Delete"), disabled: !m.CanDelete, act: cmd(engine.CmdDelete, "")},
 			menuEntry{sep: true},
-			menuEntry{label: "Select all", hint: accelLabel(false, "A"), disabled: !m.CanSelectAll, act: cmd(engine.CmdSelectAll, "")},
+			menuEntry{label: i18n.T("common.select_all", "Select all"), hint: accelLabel(false, "A"), disabled: !m.CanSelectAll, act: cmd(engine.CmdSelectAll, "")},
 		)
 		if sm != nil {
 			sep()
-			es = append(es, menuEntry{label: "Spell check", sub: func() []menuEntry { return b.spellSubmenu(sm) }})
+			es = append(es, menuEntry{label: i18n.T("spellcheck.spell_check", "Spell check"), sub: func() []menuEntry { return b.spellSubmenu(sm) }})
 		}
 	case m.Selection != "":
 		// Chromium: Copy, Search <engine> for "…", Print…
 		q := strings.Join(strings.Fields(m.Selection), " ")
-		es = append(es, menuEntry{label: "Copy", hint: accelLabel(false, "C"), act: cmd(engine.CmdCopy, "")})
+		es = append(es, menuEntry{label: i18n.T("common.copy", "Copy"), hint: accelLabel(false, "C"), act: cmd(engine.CmdCopy, "")})
 		if q != "" {
 			es = append(es, menuEntry{label: b.searchSelectionLabel(q), disabled: len(b.tabs) >= maxTabs, act: func() {
 				b.openSearchTab(q)
 			}})
 		}
-		es = append(es, menuEntry{label: "Print…", hint: accelLabel(false, "P"), act: func() { b.openPrint(t, false) }})
-	case m.LinkURL == "" && m.ImageURL == "":
+		es = append(es, menuEntry{label: i18n.T("spellcheck.print", "Print…"), hint: accelLabel(false, "P"), act: func() { b.openPrint(t, false) }})
+	case m.LinkURL == "" && m.ImageURL == "" && m.Media == nil:
 		es = append(es,
-			menuEntry{label: "Back", hint: altLabel("←"), disabled: !t.back, act: func() { b.userAction(t).Back() }},
-			menuEntry{label: "Forward", hint: altLabel("→"), disabled: !t.fwd, act: func() { b.userAction(t).Forward() }},
-			menuEntry{label: "Reload", hint: accelLabel(false, "R"), act: func() { b.reloadTab(t) }},
+			menuEntry{label: i18n.T("spellcheck.back", "Back"), hint: altLabel("←"), disabled: !t.back, act: func() { b.userAction(t).Back() }},
+			menuEntry{label: i18n.T("spellcheck.forward", "Forward"), hint: altLabel("→"), disabled: !t.fwd, act: func() { b.userAction(t).Forward() }},
+			menuEntry{label: i18n.T("spellcheck.reload", "Reload"), hint: accelLabel(false, "R"), act: func() { b.reloadTab(t) }},
 			menuEntry{sep: true},
-			menuEntry{label: "Save as…", hint: accelLabel(false, "S"), disabled: !b.canSavePage(t), act: func() { b.savePage(t) }},
-			menuEntry{label: "Print…", hint: accelLabel(false, "P"), act: func() { b.openPrint(t, false) }},
+			menuEntry{label: i18n.T("spellcheck.save_as", "Save as…"), hint: accelLabel(false, "S"), disabled: !b.canSavePage(t), act: func() { b.savePage(t) }},
+			menuEntry{label: i18n.T("spellcheck.print", "Print…"), hint: accelLabel(false, "P"), act: func() { b.openPrint(t, false) }},
+			menuEntry{label: i18n.T("spellcheck.save_as_pdf", "Save as PDF…"), act: func() { b.saveAsPDF(t) }}, // savepage.go
 			menuEntry{sep: true},
-			menuEntry{label: "View page source", hint: accelLabel(false, "U"), disabled: !canViewSource(t.url), act: func() { b.viewSource(t) }},
+			menuEntry{label: i18n.T("spellcheck.view_page_source", "View page source"), hint: accelLabel(false, "U"), disabled: !canViewSource(t.url), act: func() { b.viewSource(t) }},
 		)
 	}
-	es = b.epickMenuEntry(t, m, es) // picker.go
+	es = b.epickMenuEntry(t, m, es)  // picker.go
+	es = b.assistMenuEntry(t, m, es) // assistant_actions.go
+	es = b.xlMenuEntry(t, m, es)     // translate_pop.go: Translate selection
+	// inspect.go: "Inspect", last as in Chromium
+	es = b.inspectMenuEntry(t, m, es)
 	for len(es) > 0 && es[len(es)-1].sep {
 		es = es[:len(es)-1]
 	}
@@ -436,11 +455,8 @@ func (b *Browser) spellSubmenu(sm *spell.Manager) []menuEntry {
 		}
 		return "     " + s
 	}
-	var ps *profile.PrefStore
-	if b.prof != nil {
-		ps = b.prof.Prefs()
-	}
-	es := []menuEntry{{label: check(on, "Check spelling of text fields"), disabled: ps == nil, act: func() {
+	ps := b.mainPrefs() // jsbutton.go: the regular profile's, private windows follow
+	es := []menuEntry{{label: check(on, i18n.T("spellcheck.check_text_fields", "Check spelling of text fields")), disabled: ps == nil, act: func() {
 		_, langs := readSpellPrefs(ps)
 		_ = writeSpellPrefs(ps, !on, langs)
 	}}}
@@ -448,17 +464,50 @@ func (b *Browser) spellSubmenu(sm *spell.Manager) []menuEntry {
 		es = append(es, menuEntry{sep: true})
 		for _, s := range st {
 			name := s.Name
+			if name != "" && s.ID != "" {
+				name = spellLangLabel(s.ID, name) // langnames.go
+			}
 			if name == "" {
 				name = s.Lang
 			}
 			if s.State != spell.LangReady {
-				name += " (" + s.State.String() + ")"
+				name = i18n.T("spellcheck.lang_state", "{name} ({state})", "name", name, "state", spellStateLabel(s.State))
 			}
 			es = append(es, menuEntry{label: name, disabled: true})
 		}
 	}
-	es = append(es, menuEntry{sep: true}, menuEntry{label: "Language settings", act: func() { b.openSettings("about:settings#spellcheck") }})
+	es = append(es, menuEntry{sep: true}, menuEntry{label: i18n.T("spellcheck.language_settings", "Language settings"), act: func() { b.openSettings("about:settings#spellcheck") }})
 	return es
+}
+
+// spellStateLabel is a dictionary state as shown in the menu and settings.
+func spellStateLabel(st spell.LangState) string {
+	switch st {
+	case spell.LangMissing:
+		return i18n.T("spellcheck.state_unavailable", "unavailable")
+	case spell.LangDownloading:
+		return i18n.T("spellcheck.state_downloading", "downloading")
+	case spell.LangLoading:
+		return i18n.T("spellcheck.state_loading", "loading")
+	case spell.LangReady:
+		return i18n.T("spellcheck.state_ready", "ready")
+	}
+	return i18n.T("spellcheck.state_failed", "failed")
+}
+
+// spellSourceLabel is where a ready dictionary came from (LangStatus.Source).
+func spellSourceLabel(src string) string {
+	switch src {
+	case "profile":
+		return i18n.T("spellcheck.source_profile", "profile")
+	case "system":
+		return i18n.T("spellcheck.source_system", "system")
+	case "download":
+		return i18n.T("spellcheck.source_download", "downloaded")
+	case "memory":
+		return i18n.T("spellcheck.source_memory", "in memory")
+	}
+	return src
 }
 
 func downloadableURL(s string) bool {
@@ -473,7 +522,7 @@ func (b *Browser) saveURL(raw string, m engine.ContextMenu) {
 	if err != nil || b.dl.m == nil {
 		return
 	}
-	req := download.Request{URL: u, UserInitiated: true, SaveAs: true}
+	req := download.Request{URL: u, UserInitiated: true, SaveAs: true, Loader: b.tabLoader(b.cur())} // a container tab's cookies
 	if fu, err := url.Parse(m.FrameURL); err == nil && (fu.Scheme == "http" || fu.Scheme == "https") {
 		req.Initiator = fu
 		req.Frame = m.FrameURL != m.PageURL
@@ -488,25 +537,25 @@ func (b *Browser) saveURL(raw string, m engine.ContextMenu) {
 // about:settings section
 
 func init() {
-	engine.RegisterSettingsSection(engine.SettingsSection{ID: "spellcheck", Title: "Spell check", Group: "Languages", Order: 450,
+	engine.RegisterSettingsSection(engine.SettingsSection{ID: "spellcheck", Title: "Spell check", TitleMsg: i18n.M("settings.section.spellcheck", "Spell check"), Group: "Languages", Order: 450, // i18n:ignore (English Title: TitleMsg is shown)
 		Render: renderSpellSettings, Action: spellSettingsAction})
 }
 
-var spellSettingsTmpl = htmltemplate.Must(htmltemplate.New("spell").Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="toggle">
-<div class="opt"><span class="lab">Check spelling when you type text on web pages<div class="desc">Misspelled words in text fields are underlined in red; right-click one for suggestions. Dictionaries are downloaded once from the LibreOffice dictionaries project and verified; your text never leaves this computer.</div></span><input type="checkbox" name="on"{{if .On}} checked{{end}}></div>
+var spellSettingsTmpl = htmltemplate.Must(htmltemplate.New("spell").Funcs(i18n.Funcs()).Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="toggle">
+<div class="opt"><span class="lab">{{T "settings.spellcheck.check_label" "Check spelling when you type text on web pages"}}<div class="desc">{{T "settings.spellcheck.check_desc" "Misspelled words in text fields are underlined in red; right-click one for suggestions. Dictionaries are downloaded once from the LibreOffice dictionaries project and verified; your text never leaves this computer."}}</div></span><input type="checkbox" name="on"{{if .On}} checked{{end}} aria-label="{{T "settings.spellcheck.check_label" "Check spelling when you type text on web pages"}}"></div>
 </form>
-<table class="sites" style="margin-top:8px"><tr><th>Language</th><th>Dictionary</th><th>Licence</th><th>Status</th><th></th></tr>
+<table class="sites stack" style="margin-top:8px"><tr><th>{{T "settings.spellcheck.col_language" "Language"}}</th><th>{{T "settings.spellcheck.col_dictionary" "Dictionary"}}</th><th>{{T "settings.spellcheck.col_licence" "Licence"}}</th><th>{{T "settings.spellcheck.col_status" "Status"}}</th><th></th></tr>
 {{range .Langs}}<tr><td>{{.Name}} <span class="desc">({{.Lang}})</span></td><td>{{.ID}}</td><td>{{.License}}</td><td>{{.Status}}</td>
-<td><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="remove-lang"><input type="hidden" name="lang" value="{{.Lang}}"><input type="submit" value="Remove"></form></td></tr>
-{{else}}<tr><td colspan="5" class="note">No language selected.</td></tr>{{end}}</table>
+<td><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="remove-lang"><input type="hidden" name="lang" value="{{.Lang}}"><input type="submit" value="{{T "common.remove" "Remove"}}"></form></td></tr>
+{{else}}<tr><td colspan="5" class="note">{{T "settings.spellcheck.no_language" "No language selected."}}</td></tr>{{end}}</table>
 <form action="about:settings" method="get" style="margin-top:8px">{{.C.Hidden}}<input type="hidden" name="op" value="add-lang">
-<div class="opt"><span class="lab">Add a language</span><select name="lang">{{range .Avail}}<option value="{{.V}}">{{.L}}</option>{{end}}</select><input type="submit" value="Add"></div></form>
-<h4>Personal dictionary</h4>
-{{if .Words}}<table class="sites">{{range .Words}}<tr><td style="word-break:break-all">{{.}}</td><td style="width:1%"><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="remove-word"><input type="hidden" name="word" value="{{.}}"><input type="submit" value="Remove"></form></td></tr>{{end}}</table>
-{{else}}<p class="note">No words added. Use "Add to dictionary" in the menu of a misspelled word, or add one here.</p>{{end}}
+<div class="opt"><span class="lab">{{T "settings.spellcheck.add_language" "Add a language"}}</span><select name="lang" aria-label="{{T "settings.spellcheck.add_language" "Add a language"}}">{{range .Avail}}<option value="{{.V}}">{{.L}}</option>{{end}}</select><input type="submit" value="{{T "common.add" "Add"}}"></div></form>
+<h4>{{T "settings.spellcheck.personal_dictionary" "Personal dictionary"}}</h4>
+{{if .Words}}<table class="sites">{{range .Words}}<tr><td style="word-break:break-all">{{.}}</td><td style="width:1%"><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="remove-word"><input type="hidden" name="word" value="{{.}}"><input type="submit" value="{{T "common.remove" "Remove"}}"></form></td></tr>{{end}}</table>
+{{else}}<p class="note">{{T "settings.spellcheck.no_words" "No words added. Use “Add to dictionary” in the menu of a misspelled word, or add one here."}}</p>{{end}}
 <form action="about:settings" method="get" style="margin-top:8px">{{.C.Hidden}}<input type="hidden" name="op" value="add-word">
-<div class="opt"><span class="lab">Add a word<input type="text" class="wide" name="word" maxlength="99"></span><input type="submit" value="Add"></div></form>
-{{if .Private}}<p class="desc">Private window: dictionaries downloaded here are kept in memory; your regular profile's dictionaries are used when present. Words added here are forgotten when the window closes.</p>{{end}}`))
+<div class="opt"><span class="lab">{{T "settings.spellcheck.add_word" "Add a word"}}<input type="text" aria-label="{{T "settings.spellcheck.add_word" "Add a word"}}" class="wide" name="word" maxlength="99"></span><input type="submit" value="{{T "common.add" "Add"}}"></div></form>
+{{if .Private}}<p class="desc">{{T "settings.spellcheck.private_note" "Private window: dictionaries downloaded here are kept in memory; your regular profile’s dictionaries are used when present. Words added here are forgotten when the window closes."}}</p>{{end}}`))
 
 type spellLangView struct {
 	Lang, Name, ID, License, Status string
@@ -517,7 +566,7 @@ type spellOpt struct{ V, L string }
 func renderSpellSettings(c *engine.SettingsContext) htmltemplate.HTML {
 	m := lookupSpell(c.Profile)
 	if m == nil {
-		return htmltemplate.HTML(`<p class="placeholder">Spell checking is not available in this window.</p>`)
+		return htmltemplate.HTML(`<p class="placeholder">` + htmltemplate.HTMLEscapeString(i18n.T("settings.spellcheck.unavailable", "Spell checking is not available in this window.")) + `</p>`)
 	}
 	on, langs := readSpellPrefs(c.Prefs)
 	st := map[string]spell.LangStatus{}
@@ -527,15 +576,15 @@ func renderSpellSettings(c *engine.SettingsContext) htmltemplate.HTML {
 	var lv []spellLangView
 	have := map[string]bool{}
 	for _, l := range langs {
-		v := spellLangView{Lang: l, Name: l, Status: "Off"}
+		v := spellLangView{Lang: l, Name: l, Status: i18n.T("common.off", "Off")}
 		if e := spell.CatalogFor(l); e != nil {
-			v.Name, v.ID, v.License = e.Name, e.ID, e.License
+			v.Name, v.ID, v.License = spellLangLabel(e.ID, e.Name), e.ID, e.License
 			have[e.ID] = true
 		}
 		if s, ok := st[l]; ok && on {
-			v.Status = s.State.String()
+			v.Status = spellStateLabel(s.State)
 			if s.State == spell.LangReady && s.Source != "" {
-				v.Status = "Ready (" + s.Source + ")"
+				v.Status = i18n.T("settings.spellcheck.ready_source", "Ready ({source})", "source", spellSourceLabel(s.Source))
 			}
 			if s.Err != "" && s.State != spell.LangReady {
 				v.Status += ": " + s.Err
@@ -549,7 +598,7 @@ func renderSpellSettings(c *engine.SettingsContext) htmltemplate.HTML {
 	var avail []spellOpt
 	for _, e := range spell.Available() {
 		if !have[e.ID] {
-			avail = append(avail, spellOpt{V: e.Lang(), L: e.Name + " (" + e.Lang() + ")"})
+			avail = append(avail, spellOpt{V: e.Lang(), L: spellLangLabel(e.ID, e.Name) + " (" + e.Lang() + ")"})
 		}
 	}
 	data := map[string]any{"C": c, "On": on, "Langs": lv, "Avail": avail, "Words": m.Words(),
@@ -564,14 +613,14 @@ func renderSpellSettings(c *engine.SettingsContext) htmltemplate.HTML {
 func spellSettingsAction(c *engine.SettingsContext, f url.Values) string {
 	m := lookupSpell(c.Profile)
 	if m == nil {
-		return "Spell checking is not available in this window."
+		return i18n.T("settings.spellcheck.unavailable", "Spell checking is not available in this window.")
 	}
 	on, langs := readSpellPrefs(c.Prefs)
 	saved := func(err error) string {
 		if err != nil {
-			return "Could not save: " + err.Error()
+			return i18n.T("settings.spellcheck.save_failed", "Could not save: {error}", "error", err.Error())
 		}
-		return "Saved."
+		return i18n.T("common.saved", "Saved.")
 	}
 	switch f.Get("op") {
 	case "toggle":
@@ -579,7 +628,7 @@ func spellSettingsAction(c *engine.SettingsContext, f url.Values) string {
 	case "add-lang":
 		l := f.Get("lang")
 		if spell.CatalogFor(l) == nil {
-			return "Unknown language."
+			return i18n.T("settings.spellcheck.unknown_language", "Unknown language.")
 		}
 		for _, x := range langs {
 			if x == l {
@@ -587,7 +636,7 @@ func spellSettingsAction(c *engine.SettingsContext, f url.Values) string {
 			}
 		}
 		if len(langs) >= 8 {
-			return "At most 8 languages can be checked."
+			return i18n.T("settings.spellcheck.too_many", "At most {n} languages can be checked.", "n", 8)
 		}
 		return saved(writeSpellPrefs(c.Prefs, on, append(langs, l)))
 	case "remove-lang":
@@ -602,13 +651,13 @@ func spellSettingsAction(c *engine.SettingsContext, f url.Values) string {
 	case "add-word":
 		w := strings.TrimSpace(f.Get("word"))
 		if !spell.ValidUserWord(w) {
-			return "Not a valid word (one word, at most 99 bytes, no spaces)."
+			return i18n.T("settings.spellcheck.bad_word", "Not a valid word (one word, at most 99 bytes, no spaces).")
 		}
 		m.AddWord(w)
-		return "Added “" + w + "” to the personal dictionary."
+		return i18n.T("settings.spellcheck.word_added", "Added “{word}” to the personal dictionary.", "word", w)
 	case "remove-word":
 		if m.RemoveWord(f.Get("word")) {
-			return "Removed."
+			return i18n.T("settings.spellcheck.removed", "Removed.")
 		}
 	}
 	return ""

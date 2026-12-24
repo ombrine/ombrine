@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>EXIF orientation: image-orientation from-image (default) and none</title>
+<style>
+body { margin: 0; background: #fff; }
+.row { display: flex; gap: 4px; padding: 4px; align-items: flex-start; }
+img, canvas, .bg { display: block; }
+.bg { width: 48px; height: 32px; background: url(exif-orientation-6.jpg); }
+.bgnone { width: 32px; height: 48px; background: url(exif-orientation-6.jpg); image-orientation: none; }
+</style></head>
+<body>
+<!-- all eight display the same upright picture: green top-left, blue
+     top-right, yellow bottom-right, red elsewhere -->
+<div class="row">
+  <img src="exif-orientation-1.jpg"><img src="exif-orientation-2.jpg">
+  <img src="exif-orientation-3.jpg"><img src="exif-orientation-4.jpg">
+  <img src="exif-orientation-5.jpg"><img src="exif-orientation-6.jpg">
+  <img src="exif-orientation-7.jpg"><img src="exif-orientation-8.jpg">
+  <img src="exif-orientation-6.png">
+</div>
+<div class="row">
+  <img id="none6" src="exif-orientation-6.jpg" style="image-orientation: none">
+  <img src="exif-orientation-5.jpg" style="image-orientation: none">
+  <img src="exif-orientation-3.jpg" style="width: 24px; image-orientation: none">
+  <img src="exif-orientation-6.jpg" style="width: 96px; height: 40px; object-fit: contain; background: #ccc">
+  <div class="bg"></div><div class="bgnone"></div>
+  <canvas id="c1" width="48" height="32"></canvas>
+  <canvas id="c2" width="32" height="48" style="image-orientation: none"></canvas>
+</div>
+<script>
+window.addEventListener('load', () => {
+  const imgs = Array.from(document.images);
+  window.res = imgs.map(i => i.naturalWidth + 'x' + i.naturalHeight).join(' ');
+  const six = document.getElementById('none6');
+  document.getElementById('c1').getContext('2d').drawImage(six, 0, 0);
+  document.getElementById('c2').getContext('2d').drawImage(six, 0, 0);
+  requestAnimationFrame(() => requestAnimationFrame(() => { window.__done = true; }));
+});
+</script>
+</body></html>

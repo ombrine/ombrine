@@ -2,6 +2,7 @@ package engine
 
 import (
 	"image"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -12,8 +13,11 @@ import (
 
 // Animated images (GIF, APNG, animated WebP).
 //
-// Every frame is decoded up front (within a per-image and per-document
-// pixel budget). The image handed to layout and canvas is a display buffer
+// Every frame is decoded once when the image arrives (within a per-image
+// and per-document pixel budget), which gives the frame count, the delays
+// and the loop count. A small animation keeps all its composed frames; a
+// larger one keeps its encoded data and decodes frames again as it plays
+// (animdec.go). The image handed to layout and canvas is a display buffer
 // whose pixels are replaced with the current frame, so advancing a frame
 // needs no relayout: the engine repaints only the boxes of the <img>
 // elements showing the animation (the whole viewport if the image is also
@@ -33,7 +37,9 @@ const (
 )
 
 type animState struct {
-	frames []*image.RGBA
+	frames []*image.RGBA // every composed frame; nil: decoded on demand (dec)
+	n      int           // number of frames
+	dec    *animDecoder  // decodes the frames as the animation plays (animdec.go)
 	delays []time.Duration
 	loops  int // 0 forever, n > 0 play n times, -1 once
 	buf    *image.RGBA
@@ -58,12 +64,15 @@ func frameDelay(d time.Duration) time.Duration {
 // for still images, unsupported formats or when the budget is exhausted
 // (the caller then decodes the first frame only).
 func decodeAnimated(b []byte, budget *atomic.Int64) *animState {
-	return decodeAnimatedLimit(b, budget, maxAnimFramePixels)
+	return decodeAnimatedLimit(b, budget, maxAnimFramePixels, math.MaxInt64)
 }
 
 // decodeAnimatedLimit is decodeAnimated with a smaller frame pixel limit
-// (the decoded-memory budget, imagebudget.go).
-func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels int64) *animState {
+// (the decoded-memory budget, imagebudget.go). All frames are decoded, one
+// at a time; they are kept if together they take at most keep bytes, else
+// the animation decodes them again as it plays (animState.dec, which then
+// holds the canvas showing the second frame).
+func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels, keep int64) *animState {
 	head := b
 	if len(head) > 64 {
 		head = head[:64]
@@ -85,30 +94,70 @@ func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels int64) *animS
 	if limit <= 0 {
 		return nil
 	}
-	a, _, err := imagecodec.DecodeAllBytes(b, imagecodec.Options{Limits: imagecodec.Limits{
+	d, _, err := imagecodec.NewAnimDecoder(b, imagecodec.Options{Limits: imagecodec.Limits{
 		MaxPixels: maxImagePixels, MaxWidth: maxImageDim, MaxHeight: maxImageDim, MaxInputBytes: 64 << 20,
 		MaxFrames: maxAnimFrames, MaxTotalFramePixels: limit,
 	}})
-	if err != nil || a == nil || len(a.Frames) < 2 || a.Width <= 0 || a.Height <= 0 {
+	if err != nil || d == nil || !d.Stepwise() || d.Width() <= 0 || d.Height() <= 0 {
 		return nil
 	}
-	px := int64(a.Width) * int64(a.Height) * int64(len(a.Frames)+1)
+	// every frame is decoded once: an animation with a frame that does
+	// not decode, or over a limit, is shown as a still image
+	size := int64(d.Width()) * int64(d.Height()) * 4
+	st := &animState{}
+	var frames []*image.RGBA
+	kept := true
+	for {
+		f, delay, err := d.Next()
+		if err != nil {
+			return nil
+		}
+		if f == nil {
+			break
+		}
+		st.n++
+		st.delays = append(st.delays, frameDelay(delay))
+		if kept && int64(st.n)*size <= keep {
+			frames = append(frames, &image.RGBA{Pix: append([]byte(nil), f.Pix...), Stride: f.Stride, Rect: f.Rect})
+		} else {
+			kept, frames = false, nil
+		}
+	}
+	if st.n < 2 {
+		return nil
+	}
+	px := int64(d.Width()) * int64(d.Height()) * int64(st.n+1)
 	if budget != nil && budget.Add(px) > maxDocAnimPixels {
 		budget.Add(-px)
 		return nil
 	}
-	st := &animState{frames: a.Frames, loops: a.LoopCount}
-	st.delays = make([]time.Duration, len(a.Frames))
-	for i := range st.delays {
-		var d time.Duration
-		if i < len(a.Delays) {
-			d = a.Delays[i]
-		}
-		st.delays[i] = frameDelay(d)
+	st.loops = d.LoopCount()
+	st.buf = image.NewRGBA(image.Rect(0, 0, d.Width(), d.Height()))
+	if kept {
+		st.frames = frames
+		copy(st.buf.Pix, frames[0].Pix)
+		return st
 	}
-	f0 := a.Frames[0]
-	st.buf = image.NewRGBA(f0.Rect)
+	// decoded on demand: the display buffer gets the first frame and the
+	// decoder is left on the second, the next one shown
+	fail := func() *animState {
+		if budget != nil {
+			budget.Add(-px)
+		}
+		return nil
+	}
+	d.Rewind()
+	f0, _, err := d.Next()
+	if f0 == nil || err != nil || len(f0.Pix) != len(st.buf.Pix) {
+		return fail()
+	}
 	copy(st.buf.Pix, f0.Pix)
+	f1, _, err := d.Next()
+	if f1 == nil || err != nil {
+		return fail()
+	}
+	st.dec = &animDecoder{d: d, canvas: f1, have: 1, size: d.CanvasBytes(), work: 2 * size}
+	st.dec.charged = st.dec.size
 	return st
 }
 
@@ -169,6 +218,9 @@ func (ds *docState) startAnimation(e *imgEntry) {
 	a.running = true
 	a.next = time.Now().Add(a.delays[0])
 	ds.anims = append(ds.anims, e)
+	if a.dec != nil && (ds.p.hidden || ds.bf.frozen) {
+		ds.releaseAnimCanvas(e) // decoded again when the page shows
+	}
 }
 
 // nextAnimation returns the time of the next due animation frame.
@@ -199,6 +251,11 @@ func (ds *docState) advanceAnimations(now time.Time) bool {
 		if a.done {
 			if a.cur != a.shown {
 				live = append(live, e) // last frame not painted yet
+				if a.dec != nil {
+					ds.animIdleCheck(e, now)
+				}
+			} else if a.dec != nil {
+				ds.animFinished(e) // nothing more to decode
 			}
 			continue
 		}
@@ -207,14 +264,14 @@ func (ds *docState) advanceAnimations(now time.Time) bool {
 			continue
 		}
 		steps := 0
-		for !a.done && !a.next.After(now) && steps < len(a.frames) {
+		for !a.done && !a.next.After(now) && steps < a.n {
 			steps++
 			a.cur++
-			if a.cur >= len(a.frames) {
+			if a.cur >= a.n {
 				a.plays++
 				if a.loops != 0 && (a.loops < 0 || a.plays >= a.loops) {
 					// stay on the last frame
-					a.cur = len(a.frames) - 1
+					a.cur = a.n - 1
 					a.done = true
 					break
 				}
@@ -228,7 +285,10 @@ func (ds *docState) advanceAnimations(now time.Time) bool {
 		}
 		if a.cur != a.shown {
 			changed = true
-			ds.markAnimDirty(e)
+			near := ds.markAnimDirty(e)
+			if a.dec != nil {
+				ds.animFrameDue(e, near, now) // animdec.go
+			}
 		}
 	}
 	clear(ds.anims[len(live):])
@@ -241,19 +301,21 @@ func (ds *docState) advanceAnimations(now time.Time) bool {
 // as a CSS image (layout.Tree.NodeInk). A frame change outside the
 // viewport only invalidates cached tiles (at the next frame, animOff):
 // it asks for no frame, so offscreen and hidden animations cost no
-// painting.
-func (ds *docState) markAnimDirty(e *imgEntry) {
+// painting. It reports whether e shows near the viewport (animNearRect;
+// true when where it shows is not known).
+func (ds *docState) markAnimDirty(e *imgEntry) (near bool) {
 	if ds.tree == nil {
 		ds.animFull = true
-		return
+		return true
 	}
 	if e.bgUse {
 		r, ok := ds.bgAnimRect(e)
 		if !ok {
 			ds.animFull = true
-			return
+			return true
 		}
 		ds.addAnimRect(r)
+		near = ds.animNearRect(r)
 	}
 	for n := range ds.imgNodesOf(e.url) {
 		if !n.IsConnected() {
@@ -261,8 +323,10 @@ func (ds *docState) markAnimDirty(e *imgEntry) {
 		}
 		if r, ok := ds.tree.BorderBox(n); ok && !r.Empty() {
 			ds.addAnimRect(r)
+			near = near || ds.animNearRect(r)
 		}
 	}
+	return near
 }
 
 // maxBgNodes bounds the elements tracked per image used as a CSS image.
@@ -336,6 +400,10 @@ func (ds *docState) bgAnimRect(e *imgEntry) (geom.Rect, bool) {
 func (ds *docState) syncAnimBuffers() {
 	for _, e := range ds.anims {
 		a := e.anim
+		if a.dec != nil {
+			ds.syncAnimDecoded(e) // animdec.go
+			continue
+		}
 		if a.cur != a.shown && a.cur < len(a.frames) {
 			f := a.frames[a.cur]
 			if len(f.Pix) == len(a.buf.Pix) {

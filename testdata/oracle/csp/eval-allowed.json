@@ -1,0 +1,19 @@
+{
+  "title": "CSP with 'unsafe-eval': eval, Function constructors and string timers all work, no violations",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "[R.eval,R.indirect,R.evalNonString,R.newFunction,R.callFunction,R.fnCtor,R.asyncCtor,R.genCtor]"
+    },
+    {
+      "js": "[R.timeoutFn,R.timeoutStr,R.intervalStr]"
+    },
+    {
+      "js": "(R.timers||[]).slice().sort()"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

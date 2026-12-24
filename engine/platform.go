@@ -36,6 +36,7 @@ type pagePlat struct {
 	caretKnown bool
 	caretOK    bool
 	caretRect  image.Rectangle
+	ti         textInputTrack // OnTextInputState (textinput.go)
 
 	// fullscreen
 	fsEl       *dom.Node
@@ -66,6 +67,9 @@ func (p *Page) platInputPre(ev platform.Event) bool {
 	switch e := ev.(type) {
 	case platform.CompositionEvent:
 		p.handleComposition(e)
+		return true
+	case platform.TextEditEvent:
+		p.handleTextEdit(e) // textinput.go
 		return true
 	case platform.KeyEvent:
 		if !e.Down && e.Key == "Escape" && st.fsEscapeUp {
@@ -157,7 +161,9 @@ func (p *Page) afterRender() {
 			p.finishComposition("")
 		}
 	}
+	p.reportTextInput() // textinput.go
 	p.reportCaret()
+	p.touchAfterRender() // touchsel.go: touch selection, overlay scroll indicators
 	p.checkFavicon()
 	p.a11yStep() // a11y.go
 }

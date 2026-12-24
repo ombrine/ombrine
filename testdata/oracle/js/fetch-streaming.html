@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>fetch(): the response resolves at the headers and body chunks are read as they arrive (the server sends the second chunk only after the client read the first)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>
+var K=Math.random().toString(36).slice(2);
+(async function(){
+  var log=[];
+  try{
+    var r=await fetch("/oracle/chunked?k="+K);
+    log.push("resolved "+r.status+" "+r.bodyUsed);
+    var rd=r.body.getReader(),dec=new TextDecoder(),first=await rd.read();
+    log.push("first "+dec.decode(first.value));
+    await (await fetch("/oracle/chunked-release?k="+K)).text();
+    var rest="";for(;;){var x=await rd.read();if(x.done)break;rest+=dec.decode(x.value,{stream:true})}
+    log.push("rest "+rest+" "+r.bodyUsed);
+    var r2=await fetch("/oracle/chunked?k="+K+"2");
+    var tp=r2.text();
+    await (await fetch("/oracle/chunked-release?k="+K+"2")).text();
+    log.push("text "+await tp);
+    var ac=new AbortController(),r3=await fetch("/oracle/chunked?k="+K+"3",{signal:ac.signal}),rd3=r3.body.getReader();
+    await rd3.read();var p=rd3.read();ac.abort();
+    try{await p;log.push("abort read ok")}catch(e){log.push("abort read "+e.name)}
+    var r4=await fetch("/oracle/chunked?k="+K+"4"),c4=r4.clone(),rd4=c4.body.getReader();
+    log.push("clone first "+dec.decode((await rd4.read()).value));
+    await (await fetch("/oracle/chunked-release?k="+K+"4")).text();
+    log.push("clone orig "+await r4.text());
+    rd4.cancel();
+  }catch(e){log.push("ERR "+e)}
+  R.log=log;window.done=true;
+})();
+</script>
+</body></html>

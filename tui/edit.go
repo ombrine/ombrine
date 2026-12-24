@@ -8,6 +8,7 @@ import (
 
 	"browser/dom"
 	"browser/engine"
+	"browser/internal/i18n"
 	"browser/textgrid"
 	"browser/tui/vt"
 )
@@ -25,6 +26,9 @@ type lineEditor struct {
 
 func newLineEditor(s string) lineEditor {
 	r := []rune(s)
+	if len(r) > maxEditLen {
+		r = r[:maxEditLen]
+	}
 	return lineEditor{buf: r, pos: len(r)}
 }
 
@@ -132,26 +136,29 @@ func (e *lineEditor) view(w int, mask bool) (string, int) {
 		return "", 0
 	}
 	buf := e.buf
-	if mask {
-		buf = []rune(strings.Repeat("*", len(e.buf)))
-	}
-	// start so that the cursor fits
-	start := 0
-	width := func(i, j int) int {
-		n := 0
-		for _, r := range buf[i:j] {
-			n += max(1, vt.RuneWidth(r))
+	rw := func(r rune) int {
+		if mask {
+			return 1
 		}
-		return n
+		return max(1, vt.RuneWidth(r))
 	}
-	for start < e.pos && width(start, e.pos) > w-1 {
-		start++
+	// start so that the cursor fits (walking back from the cursor: linear
+	// in what is shown, whatever the length of the text)
+	pos := min(max(e.pos, 0), len(buf))
+	start, cw := pos, 0
+	for start > 0 && cw+rw(buf[start-1]) <= w-1 {
+		start--
+		cw += rw(buf[start])
 	}
-	end := start
-	for end < len(buf) && width(start, end+1) <= w {
+	end, n := start, 0
+	for end < len(buf) && n+rw(buf[end]) <= w {
+		n += rw(buf[end])
 		end++
 	}
-	return string(buf[start:end]), width(start, e.pos)
+	if mask {
+		return strings.Repeat("*", end-start), cw
+	}
+	return string(buf[start:end]), cw
 }
 
 // prompt is a question in the status line.
@@ -218,21 +225,34 @@ func (a *app) flushValue() {
 	s.busy, s.pending = true, false
 	n, v, then := s.node, s.value, s.then
 	s.then = nil
-	p := a.page
+	p, t := a.page, a.tabState
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		p.Do(ctx, func(d *engine.Doc) { d.TextSetValue(n, v) })
 		cancel()
 		a.post(func() {
-			s.busy = false
-			if then != nil && !s.pending {
-				then()
-			} else if then != nil {
-				s.then = then
-			}
-			a.flushValue()
+			a.onTab(t, func() {
+				s.busy = false
+				if then != nil && !s.pending {
+					then()
+				} else if then != nil {
+					s.then = chain(s.then, then)
+				}
+				a.flushValue()
+			})
 		})
 	}()
+}
+
+// chain returns a function that runs f, then g (either may be nil).
+func chain(f, g func()) func() {
+	switch {
+	case f == nil:
+		return g
+	case g == nil:
+		return f
+	}
+	return func() { f(); g() }
 }
 
 // fieldEdit is inline editing of a single-line text field.
@@ -290,18 +310,36 @@ func (a *app) editEvent(ev vt.Event) {
 	if ev.Kind == vt.EvKey {
 		switch ev.Key {
 		case vt.KeyEnter:
-			n := fe.node
-			a.endEdit()
-			a.setValue(n, a.setter.value, func() { a.do(func(d *engine.Doc) { d.TextSubmit(n) }) })
-			if !a.setter.busy && !a.setter.pending {
-				a.do(func(d *engine.Doc) { d.TextSubmit(n) })
+			// submit what this field holds: its own edited text (never
+			// the value last sent for another field or document)
+			n, v := fe.node, fe.ed.String()
+			a.edit, a.mode = nil, modeNormal
+			submit := func() { a.do(func(d *engine.Doc) { d.TextSubmit(n) }) }
+			switch {
+			case v != fe.orig || a.setter.node == n:
+				a.setValue(n, v, submit) // after the value is in
+			case a.setter.busy || a.setter.pending:
+				a.setter.then = chain(a.setter.then, submit) // in order
+			default:
+				submit()
 			}
 			return
+		case vt.KeyRune:
+			if ev.Mod&vt.ModCtrl != 0 && ev.Rune == 'q' {
+				a.endEdit()
+				a.askQuit()
+				return
+			}
+			if !(ev.Mod&vt.ModCtrl != 0 && (ev.Rune == 'c' || ev.Rune == 'g')) {
+				break
+			}
+			fallthrough
 		case vt.KeyEscape:
-			if fe.ed.String() != fe.orig {
+			// cancel: the page gets its old value back if it saw changes
+			if a.setter.node == fe.node {
 				a.setValue(fe.node, fe.orig, nil)
 			}
-			a.endEdit()
+			a.edit, a.mode = nil, modeNormal
 			return
 		case vt.KeyTab, vt.KeyDown:
 			a.endEdit()
@@ -352,7 +390,7 @@ func (a *app) startArea(i int) {
 		return
 	}
 	if e.Node != nil && !isTextArea(e) {
-		a.setStatus("editable regions are not supported in text mode", true)
+		a.setStatus(i18n.T("tui.edit.no_regions", "editable regions are not supported in text mode"), true)
 		return
 	}
 	r := []rune(e.Value)
@@ -514,5 +552,38 @@ func (a *app) areaEvent(ev vt.Event) {
 			}
 		}
 		ae.pos = min(starts[nl]+off, end)
+	}
+}
+
+// followEdits keeps the open editor, text area and list on their element
+// when a new grid of the same document renumbers the elements (a script
+// inserted something above): the element is looked up by node; when it
+// is gone the editor closes.
+func (a *app) followEdits(g *textgrid.Grid) {
+	find := func(n *dom.Node) int {
+		if n == nil {
+			return -1
+		}
+		for i := range g.Elems {
+			if g.Elems[i].Node == n {
+				return i
+			}
+		}
+		return -1
+	}
+	if fe := a.edit; fe != nil {
+		if fe.idx = find(fe.node); fe.idx < 0 {
+			a.endEdit()
+		}
+	}
+	if ae := a.area; ae != nil {
+		if ae.idx = find(ae.node); ae.idx < 0 && ae.node != nil {
+			a.area, a.mode = nil, modeNormal
+		}
+	}
+	if pp := a.popup; pp != nil && !pp.tabs {
+		if pp.idx = find(pp.node); pp.idx < 0 {
+			a.popup, a.mode = nil, modeNormal
+		}
 	}
 }

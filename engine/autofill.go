@@ -3,7 +3,7 @@ package engine
 // Password manager and form autofill, engine side (the store is
 // profile/vault, the UI bubble and key icon are in ui/passwords.go).
 //
-// Security model (SECURITY.md STATE-04, UI-03; Chromium's password
+// Security model (docs/security-guidelines.md STATE-04, UI-03; Chromium's password
 // manager design):
 //   - Only top-level documents with an http(s) tuple origin take part:
 //     never frames (cross-origin or not), sandboxed/opaque documents,
@@ -1111,7 +1111,7 @@ func (ds *docState) afRows(f *dom.Node, origin string) []afRow {
 	v := ds.p.cfg.Vault
 	kind, tok := afFieldKind(f)
 	fm := ds.afClassify(f)
-	var rows []afRow
+	rows := ds.pkRows(pkWantsWebAuthn(f)) // passkey.go: conditional mediation
 	isUser := f == fm.user
 	isCurrent := f == fm.current
 	isNew := f == fm.newPw || f == fm.confirm
@@ -1119,7 +1119,7 @@ func (ds *docState) afRows(f *dom.Node, origin string) []afRow {
 	switch {
 	case isNew:
 		if st == vault.StateDisabled || st == vault.StateBroken || !ds.p.afSaveEnabled() {
-			return nil
+			return rows // passkey rows (conditional mediation) still apply
 		}
 		pw := vault.GeneratePassword(vault.GenerateOptions{
 			Rules:     f.GetAttr("passwordrules"),
@@ -1163,7 +1163,7 @@ func (ds *docState) afRows(f *dom.Node, origin string) []afRow {
 		}
 	case kind == afAddress:
 		if !ds.p.afAddressesEnabled() || autocompleteField(f) == "off" || st != vault.StateOpen {
-			return nil
+			return rows // passkey rows (an "email webauthn" field) still apply
 		}
 		prefix := strings.ToLower(ds.afPrefix(f))
 		for _, a := range v.Addresses() {
@@ -1328,10 +1328,11 @@ func (ds *docState) afPaint(c *gfx.Canvas, pp *selectPopup) {
 	if m := pp.af; m.shown.IsZero() || m.painted != r {
 		m.painted, m.shown = r, time.Now() // (re)starts the pick delay
 	}
-	c.SetShadow(gfx.Shadow{OffsetY: 2, Blur: 8, Color: gfx.SolidRGBA(0, 0, 0, 70)})
-	c.FillRect(r, gfx.SolidRGBA(255, 255, 255, 255))
+	pal := afPalette(ds.p.prefersDarkScheme()) // follows the browser theme
+	c.SetShadow(gfx.Shadow{OffsetY: 2, Blur: 8, Color: pal.shadow})
+	c.FillRect(r, pal.bg)
 	c.SetShadow(gfx.Shadow{})
-	c.StrokeRect(r.Inset(0.5, 0.5, 0.5, 0.5), gfx.StrokeStyle{Width: 1}, gfx.SolidRGBA(190, 190, 190, 255))
+	c.StrokeRect(r.Inset(0.5, 0.5, 0.5, 0.5), gfx.StrokeStyle{Width: 1}, pal.border)
 	face := ds.p.fonts.Match([]string{"sans-serif"}, 400, text.StyleNormal, 100)
 	bold := ds.p.fonts.Match([]string{"sans-serif"}, 600, text.StyleNormal, 100)
 	c.Save()
@@ -1339,39 +1340,63 @@ func (ds *docState) afPaint(c *gfx.Canvas, pp *selectPopup) {
 	for i, row := range pp.af.rows {
 		y := r.Min.Y + 1 + float64(i)*afRowH
 		if i == pp.hi {
-			c.FillRect(geom.RectXYWH(r.Min.X+1, y, r.W()-2, afRowH), gfx.SolidRGBA(232, 240, 254, 255))
+			c.FillRect(geom.RectXYWH(r.Min.X+1, y, r.W()-2, afRowH), pal.hi)
 		}
 		if row.kind == afRowManage || row.kind == afRowUnlock && i > 0 {
-			c.FillRect(geom.RectXYWH(r.Min.X+1, y, r.W()-2, 1), gfx.SolidRGBA(225, 225, 225, 255))
+			c.FillRect(geom.RectXYWH(r.Min.X+1, y, r.W()-2, 1), pal.sep)
 		}
 		x := r.Min.X + 12
 		// key glyph for logins / generation
 		switch row.kind {
-		case afRowLogin, afRowGenerate, afRowUnlock:
-			ds.afKeyIcon(c, x+6, y+afRowH/2)
+		case afRowLogin, afRowGenerate, afRowUnlock, afRowPasskey:
+			afKeyIcon(c, x+6, y+afRowH/2, pal.icon)
 			x += 22
 		}
 		if row.sub == "" {
-			drawString(c, face, 13, afClip(row.label), x, y+afRowH/2+4.5, gfx.SolidRGBA(40, 40, 40, 255))
+			drawString(c, face, 13, afClip(row.label), x, y+afRowH/2+4.5, pal.text)
 			continue
 		}
 		f := face
 		if row.kind == afRowGenerate {
 			f = bold
 		}
-		drawString(c, f, 13, afClip(row.label), x, y+15, gfx.SolidRGBA(32, 33, 36, 255))
-		sub := gfx.SolidRGBA(95, 99, 104, 255)
+		drawString(c, f, 13, afClip(row.label), x, y+15, pal.text)
+		sub := pal.sub
 		if row.psl {
-			sub = gfx.SolidRGBA(26, 115, 232, 255)
+			sub = pal.link
 		}
 		drawString(c, face, 12, afClip(row.sub), x, y+30, sub)
 	}
 	c.Restore()
 }
 
+// afColors is the dropdown's palette.
+type afColors struct {
+	bg, border, shadow, hi, sep, text, sub, link, icon gfx.Solid
+}
+
+// afPalette returns the dropdown colours for the browser's light or dark
+// theme (Chromium's autofill popup follows the browser theme, not the
+// page).
+func afPalette(dark bool) afColors {
+	if dark {
+		return afColors{
+			bg: gfx.SolidRGBA(41, 42, 45, 255), border: gfx.SolidRGBA(95, 99, 104, 255), shadow: gfx.SolidRGBA(0, 0, 0, 140),
+			hi: gfx.SolidRGBA(60, 64, 67, 255), sep: gfx.SolidRGBA(72, 75, 79, 255),
+			text: gfx.SolidRGBA(232, 234, 237, 255), sub: gfx.SolidRGBA(154, 160, 166, 255),
+			link: gfx.SolidRGBA(138, 180, 248, 255), icon: gfx.SolidRGBA(154, 160, 166, 255),
+		}
+	}
+	return afColors{
+		bg: gfx.SolidRGBA(255, 255, 255, 255), border: gfx.SolidRGBA(190, 190, 190, 255), shadow: gfx.SolidRGBA(0, 0, 0, 70),
+		hi: gfx.SolidRGBA(232, 240, 254, 255), sep: gfx.SolidRGBA(225, 225, 225, 255),
+		text: gfx.SolidRGBA(32, 33, 36, 255), sub: gfx.SolidRGBA(95, 99, 104, 255),
+		link: gfx.SolidRGBA(26, 115, 232, 255), icon: gfx.SolidRGBA(95, 99, 104, 255),
+	}
+}
+
 // afKeyIcon draws a small key centred at (cx, cy).
-func (ds *docState) afKeyIcon(c *gfx.Canvas, cx, cy float64) {
-	col := gfx.SolidRGBA(95, 99, 104, 255)
+func afKeyIcon(c *gfx.Canvas, cx, cy float64, col gfx.Paint) {
 	var ring gfx.Path
 	ring.Arc(cx-3, cy, 3.2, 0, 6.2832, false)
 	c.Stroke(&ring, gfx.StrokeStyle{Width: 1.6}, col)
@@ -1412,6 +1437,8 @@ func (ds *docState) afChoose(i int) {
 		ds.afFillLogin(m, row.id)
 	case afRowGenerate:
 		ds.afFillGenerated(m, row.pw)
+	case afRowPasskey:
+		ds.pkChoose(row.id) // passkey.go
 	case afRowAddress:
 		a, ok := v.Address(row.id)
 		if !ok {

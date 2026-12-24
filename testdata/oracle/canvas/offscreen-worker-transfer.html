@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>offscreen-worker-transfer</title>
+<style>
+html,body{margin:0;padding:0}body{background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="60" height="30"></canvas>
+<canvas id="g" width="40" height="20"></canvas>
+<script id="wsrc" type="text/worker">
+onmessage = async (e) => {
+  const {canvas: oc, gl: og} = e.data, r = {};
+  r.recv = [oc instanceof OffscreenCanvas, oc.width, oc.height, typeof requestAnimationFrame];
+  const ctx = oc.getContext('2d');
+  oc.width = 120; oc.height = 80;
+  await new Promise((res) => requestAnimationFrame(res));
+  ctx.fillStyle = '#3366cc'; ctx.fillRect(0, 0, 120, 80);
+  ctx.fillStyle = '#ee8800'; ctx.fillRect(10, 10, 40, 30);
+  ctx.fillStyle = 'rgba(0, 160, 0, 0.5)'; ctx.fillRect(30, 20, 60, 40);
+  const blob = await oc.convertToBlob();
+  r.blob = [blob.type, blob.size > 100];
+  const scratch = new OffscreenCanvas(4, 2), sx = scratch.getContext('2d');
+  sx.fillStyle = '#ff0000'; sx.fillRect(0, 0, 4, 2);
+  const bm = scratch.transferToImageBitmap();
+  r.bitmap = [bm.width, bm.height, scratch.width];
+  const gl = og.getContext('webgl');
+  gl.clearColor(0, 0.5, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  await new Promise((res) => requestAnimationFrame(res));
+  postMessage(r);
+};
+</script>
+<script>
+var R = {}; window.done = false;
+function ex(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+var c = document.getElementById('c'), g = document.getElementById('g');
+var oc = c.transferControlToOffscreen(), og = g.transferControlToOffscreen();
+var w = new Worker(URL.createObjectURL(new Blob([document.getElementById('wsrc').textContent], {type: 'text/javascript'})));
+w.postMessage({canvas: oc, gl: og}, [oc, og]);
+R.detached = [oc.width, oc.height, ex(() => oc.getContext('2d')), ex(() => w.postMessage(oc, [oc]))];
+R.placeholder = [ex(() => c.getContext('2d')), ex(() => { c.width = 10; }), c.width, c.height];
+var k = new OffscreenCanvas(2, 2); k.getContext('2d');
+R.withContext = ex(() => w.postMessage(k, [k]));
+R.notTransferred = ex(() => w.postMessage(new OffscreenCanvas(2, 2)));
+w.onmessage = (e) => {
+  R.worker = e.data;
+  var tries = 0;
+  (function check() {
+    if ((c.width !== 120 || c.height !== 80) && ++tries < 120) { requestAnimationFrame(check); return; }
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      R.resized = [c.width, c.height, getComputedStyle(c).width, getComputedStyle(c).height];
+      var d = document.createElement('canvas'); d.width = 120; d.height = 80;
+      var x = d.getContext('2d'); x.drawImage(c, 0, 0);
+      R.readback = [Array.from(x.getImageData(20, 15, 1, 1).data), Array.from(x.getImageData(100, 70, 1, 1).data)];
+      window.done = true;
+    }));
+  })();
+};
+</script>
+</body></html>

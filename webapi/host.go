@@ -135,6 +135,28 @@ type DevicePixelRatioer interface {
 	DevicePixelRatio() float64
 }
 
+// ScreenInfo is the geometry behind the Screen object and the window's
+// outer size and position, in CSS px (integers, as browsers report
+// them). Left/Top and AvailLeft/AvailTop are desktop coordinates.
+type ScreenInfo struct {
+	Width, Height                                int
+	AvailLeft, AvailTop, AvailWidth, AvailHeight int
+	// HasFrame: OuterWidth/OuterHeight (the window with its frame and
+	// the browser chrome) and ScreenX/ScreenY (its top left corner) are
+	// known; otherwise outer* is the viewport and screenX 0.
+	HasFrame                bool
+	OuterWidth, OuterHeight int
+	ScreenX, ScreenY        int
+}
+
+// ScreenHost may be implemented by a Host that knows the monitor showing
+// the page. ScreenInfo is read live by every screen.* and outer*/screenX
+// getter; ok=false falls back to Options.ScreenWidth/Height (or
+// 1920x1080). Call Window.ScreenChanged after the monitor changes.
+type ScreenHost interface {
+	ScreenInfo() (si ScreenInfo, ok bool)
+}
+
 // FocusHandler is notified when script moves the focus (element.focus(),
 // blur()) so the engine can update caret/scroll state.
 type FocusHandler interface {

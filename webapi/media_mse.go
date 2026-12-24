@@ -547,7 +547,7 @@ func (w *Window) installMediaSource() {
 		}
 		b := sbh(c)
 		checkUsable(c, b, "execute 'changeType' on 'SourceBuffer'")
-		if !support.IsTypeSupported(t) {
+		if !support.IsTypeSupportedFor(t, w.noPlatformVideo()) {
 			c.DOMError("NotSupportedError", "Failed to execute 'changeType' on 'SourceBuffer': Changing to the type provided ('"+t+"') is not supported.")
 		}
 		b.ms.reopen()
@@ -620,7 +620,7 @@ func (w *Window) installMediaSource() {
 		if t == "" {
 			c.TypeError("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty.")
 		}
-		if !support.IsTypeSupported(t) {
+		if !support.IsTypeSupportedFor(t, w.noPlatformVideo()) {
 			c.DOMError("NotSupportedError", "Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('"+t+"') is unsupported.")
 		}
 		if ms.readyState != "open" {
@@ -731,7 +731,10 @@ func (w *Window) installMediaSource() {
 		ms.live = nil
 		return js.Undefined
 	})
-	isTS := func(c *Call) js.Value { c.Need(1); return Bool(support.IsTypeSupported(c.Str(0))) }
+	isTS := func(c *Call) js.Value {
+		c.Need(1)
+		return Bool(support.IsTypeAdvertisedFor(c.Str(0), w.noPlatformVideo()))
+	}
 	msc.Static("isTypeSupported", 1, isTS)
 	msc.JS.Ctor().DefineAccessor("canConstructInDedicatedWorker", w.Func("get canConstructInDedicatedWorker", 0, func(c *Call) js.Value { return Bool(false) }), nil, true, true)
 

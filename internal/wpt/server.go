@@ -418,10 +418,22 @@ func (s *Server) static(clean string, r *http.Request, sc *subContext) *response
 		resp.add(hd[0], hd[1])
 	}
 	if strings.Contains(base, ".sub.") {
-		resp.body = sc.substitute(resp.body, "html")
+		resp.body = sc.substitute(resp.body, subFileEscape(base))
 	}
 	applyRange(resp, r)
 	return resp
+}
+
+// subFileEscape is the escaping of a .sub. file's substitutions: HTML only
+// in markup files (wptserve FileHandler: sub(html) for .html, .htm, .xht,
+// .xhtml, .xml and .svg, sub(none) otherwise), so a value in a .sub.js
+// script or a .sub.css sheet is inserted as is.
+func subFileEscape(base string) string {
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".html", ".htm", ".xht", ".xhtml", ".xml", ".svg":
+		return "html"
+	}
+	return "none"
 }
 
 // applyRange serves a single byte range of a static file (wptserve's

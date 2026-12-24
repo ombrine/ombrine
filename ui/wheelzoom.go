@@ -33,6 +33,9 @@ func (b *Browser) handleWheel(e platform.WheelEvent) {
 	if b.assistWheel(e) { // assistant_panel.go
 		return
 	}
+	if b.vtabsWheel(e) { // vtabs.go: scrolls the vertical tab list
+		return
+	}
 	zoomMods := e.Mods.Ctrl() || accelMods(e.Mods)
 	if !zoomMods && b.tabWheel(e) { // tabstrip.go: scrolls an overflowing tab strip
 		return
@@ -51,6 +54,7 @@ func (b *Browser) handleWheel(e platform.WheelEvent) {
 		b.printWheel(t, e) // print.go
 		return
 	}
+	e.X -= b.pageX() // vtabs.go
 	e.Y -= b.ch
 	if !zoomMods {
 		t.page.SendInput(e)

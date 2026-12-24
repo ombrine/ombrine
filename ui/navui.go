@@ -127,13 +127,15 @@ func (b *Browser) userAction(t *tab) *engine.Page {
 func (b *Browser) openTabFromPage(r engine.NewTabRequest) {
 	t := b.newTabWith("", r.Sandbox)
 	if t == nil {
+		r.Popup.Discard() // window.open's proxy reads closed (popup.go)
 		return
 	}
+	b.jsInherit(t) // jstier.go: the opener's temporary JavaScript tiers
 	if b.cur() == t {
 		b.addrFocus = false
 	}
 	b.setAddrOptimistic(t, displayURL(r.URL))
-	t.page.NavigateFrom(r.URL, r.Initiator)
+	t.page.NavigateNewTab(r) // NavigateFrom, plus window.open's opener link (popup.go)
 }
 
 // noticeHost is the host shown in the fullscreen notice and dialog

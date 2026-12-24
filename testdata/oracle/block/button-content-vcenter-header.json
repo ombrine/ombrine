@@ -1,0 +1,13 @@
+{
+  "title": "Inline-block button taller than its label in a header: centred label and baseline",
+  "source": "dogfood reduction (desmos Save button 7px low)",
+  "probes": [
+    {
+      "js": "document.getElementById(\"out\").textContent"
+    },
+    {
+      "js": "(function(){var e=document.querySelector('#save');var b=e.getBoundingClientRect();var r=document.createRange();r.selectNodeContents(e);var t=r.getBoundingClientRect();return [Math.round(b.height),Math.round(t.top-b.top),Math.round(b.bottom-t.bottom)]})()"
+    }
+  ],
+  "allow_errors": true
+}

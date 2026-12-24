@@ -1,6 +1,8 @@
 package idb
 
 import (
+	"slices"
+
 	"browser/profile/idb/kv"
 )
 
@@ -133,7 +135,10 @@ func (t *Txn) finish() {
 	d := t.d
 	for i, u := range d.txs {
 		if u == t {
-			d.txs = append(d.txs[:i], d.txs[i+1:]...)
+			// (slices.Delete clears the vacated slot: a finished
+			// transaction left there kept its connection's callbacks,
+			// and through them a closed page, alive)
+			d.txs = slices.Delete(d.txs, i, i+1)
 			break
 		}
 	}

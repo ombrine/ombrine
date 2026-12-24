@@ -233,13 +233,24 @@ func textNodesUnder(root *dom.Node, limit int) []*dom.Node {
 		}
 		if n.Type == dom.ElementNode {
 			switch n.LocalName {
-			case "script", "style", "template", "head", "title", "select", "textarea", "input", "noscript":
+			case "script", "style", "template", "head", "title", "select", "textarea", "input":
 				return false
+			case "noscript":
+				return noscriptShown(n) // descend only into shown content
 			}
 		}
 		return true
 	})
 	return out
+}
+
+// noscriptShown reports whether a <noscript> element's content renders:
+// when scripting is off for its document (JavaScript blocked for the
+// site, a sandboxed or third-party frame), the parser builds it as
+// ordinary markup and the UA sheet shows it, so selection, copy and
+// editing must treat it as text (as agentapi_text.go does).
+func noscriptShown(n *dom.Node) bool {
+	return n.OwnerDocument != nil && !n.OwnerDocument.ScriptingEnabled
 }
 
 // textPosAt returns the text position nearest to the document point
@@ -450,8 +461,12 @@ func (ds *docState) selectedText() string {
 		}
 		if n.Type == dom.ElementNode {
 			switch n.LocalName {
-			case "script", "style", "template", "head", "noscript":
+			case "script", "style", "template", "head":
 				return false
+			case "noscript":
+				if !noscriptShown(n) {
+					return false
+				}
 			}
 			if isBlockish(n) && r.IntersectsNode(n) && b.Len() > 0 {
 				needNL = true

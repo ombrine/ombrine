@@ -8,7 +8,7 @@ import (
 )
 
 // Strict MIME type checks for style sheets and classic scripts
-// (mimecheck.go; SECURITY_STATUS.md top 4, FETCH-03).
+// (mimecheck.go; docs/security-status.md top 4, FETCH-03).
 
 func TestStrictStyleSheetMIME(t *testing.T) {
 	const red = "rgb(255, 0, 0)"

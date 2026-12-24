@@ -122,28 +122,30 @@ func (w *Window) formatConsole(args []js.Value) string {
 				a := rest[0]
 				rest = rest[1:]
 				switch spec {
+				// Console Standard Formatter: %s is %String%(current),
+				// %d/%i %parseInt%(current, 10), %f %parseFloat%(current)
+				// (Symbols give NaN), so objects convert through their
+				// toString as in browsers.
 				case 's':
 					if a.IsString() {
 						b.WriteString(a.StringValue())
-					} else if a.IsObject() && !a.IsCallable() {
-						b.WriteString(js.Inspect(w.rt, a))
+					} else if s, ok := w.consoleToString(a); ok {
+						b.WriteString(s)
 					} else {
 						b.WriteString(w.consoleString(a))
 					}
 				case 'd', 'i':
-					if a.IsObject() {
-						b.WriteString("NaN")
-					} else {
-						f, _ := w.rt.ToNumber(a)
-						if math.IsNaN(f) {
-							b.WriteString("NaN")
-						} else {
-							b.WriteString(strconv.FormatFloat(math.Trunc(f), 'f', -1, 64))
-						}
+					s, ok := w.consoleToString(a)
+					if !ok || a.IsSymbol() {
+						s = ""
 					}
+					b.WriteString(consoleNumber(consoleParseInt(s)))
 				case 'f':
-					f, _ := w.rt.ToNumber(a)
-					b.WriteString(formatJSNumber(f))
+					s, ok := w.consoleToString(a)
+					if !ok || a.IsSymbol() {
+						s = ""
+					}
+					b.WriteString(consoleNumber(consoleParseFloat(s)))
 				case 'o', 'O':
 					b.WriteString(js.Inspect(w.rt, a))
 				}
@@ -168,17 +170,125 @@ func (w *Window) consoleString(v js.Value) string {
 	if v.IsString() {
 		return v.StringValue()
 	}
-	if o := v.Object(); o != nil {
+	// Printing an argument never runs page code (no getters, no
+	// toString, no Proxy traps), as in browsers with DevTools closed:
+	// pages probe for an open console by logging objects whose "stack"
+	// or "id" getters record the access. js.Inspect prints an error's
+	// own data "stack" or its captured trace without side effects.
+	if v.Object() != nil {
 		if n := w.nodeOf(v); n != nil {
 			return w.describeNode(v)
 		}
-		if isErr, err := w.rt.Call(w.helper("tag"), js.Undefined, v); err == nil && isErr.StringValue() == "[object Error]" {
-			if st, err := o.Get(w.rt, "stack"); err == nil && st.IsString() && st.StringValue() != "" {
-				return st.StringValue()
-			}
-		}
 	}
 	return js.Inspect(w.rt, v)
+}
+
+// consoleToString is %String%(v) for the Formatter; ok is false for
+// Symbols and when the conversion throws (the message then shows the
+// value as console.log would).
+func (w *Window) consoleToString(v js.Value) (string, bool) {
+	if v.IsSymbol() {
+		return "", false
+	}
+	s, err := w.rt.ToString(v)
+	if err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// consoleNumber formats a Formatter number like Number::toString.
+func consoleNumber(f float64) string {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "Infinity"
+	case math.IsInf(f, -1):
+		return "-Infinity"
+	}
+	return formatJSNumber(f)
+}
+
+// isJSSpace reports ECMAScript WhiteSpace and LineTerminator code points
+// (what parseInt and parseFloat skip).
+func isJSSpace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', ' ', 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF:
+		return true
+	}
+	return r >= 0x2000 && r <= 0x200A
+}
+
+// consoleParseInt is %parseInt%(s, 10).
+func consoleParseInt(s string) float64 {
+	s = strings.TrimLeftFunc(s, isJSSpace)
+	neg := false
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		neg = s[0] == '-'
+		s = s[1:]
+	}
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	if n == 0 {
+		return math.NaN()
+	}
+	f, _ := strconv.ParseFloat(s[:n], 64) // out of range: ±Inf, as parseInt
+	if neg {
+		f = -f
+	}
+	return f
+}
+
+// consoleParseFloat is %parseFloat%(s): the longest StrDecimalLiteral
+// prefix after leading white space.
+func consoleParseFloat(s string) float64 {
+	s = strings.TrimLeftFunc(s, isJSSpace)
+	i := 0
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		i++
+	}
+	if strings.HasPrefix(s[i:], "Infinity") {
+		if s[0] == '-' {
+			return math.Inf(-1)
+		}
+		return math.Inf(1)
+	}
+	digits := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+		digits++
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+			digits++
+		}
+	}
+	if digits == 0 {
+		return math.NaN()
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		j := i + 1
+		if j < len(s) && (s[j] == '+' || s[j] == '-') {
+			j++
+		}
+		k := j
+		for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+			k++
+		}
+		if k > j {
+			i = k
+		}
+	}
+	f, err := strconv.ParseFloat(s[:i], 64)
+	if err != nil && !math.IsInf(f, 0) {
+		return math.NaN()
+	}
+	return f
 }
 
 func (w *Window) describeNode(v js.Value) string {

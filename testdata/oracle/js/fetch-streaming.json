@@ -1,0 +1,8 @@
+{
+  "title": "fetch(): the response resolves at the headers and body chunks are read as they arrive (the server sends the second chunk only after the client read the first)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.log"}
+  ]
+}

@@ -26,3 +26,15 @@ function snapshot(el) {
     videoWidth: el.videoWidth, videoHeight: el.videoHeight
   };
 }
+// Chromium runs the metadata events (durationchange, resize,
+// loadedmetadata) in a task queued at HAVE_METADATA. If its main thread is
+// busy (a loaded host), the ready state can already be HAVE_ENOUGH_DATA
+// when the listeners run, so they read 4 instead of 1. metaSettled()
+// writes "1+" for the readyState of those events (any value from 1 up),
+// so only their order is checked.
+function metaSettled(log) {
+  return log.map(function (e) {
+    var m = /^(durationchange|resize|loadedmetadata):([1-4])$/.exec(e);
+    return m ? m[1] + ':1+' : e;
+  });
+}

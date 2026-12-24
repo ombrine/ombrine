@@ -1,0 +1,16 @@
+{
+  "title": "CSP frame-src 'none': a src iframe is blocked (child never runs, load still fires); srcdoc and about:blank frames are not subject to it",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.child||null"
+    },
+    {
+      "js": "(R.loads||[]).slice().sort()"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<title>WebCodecs codec state machine, errors, chunks and AudioData</title>
+<body>
+<script>
+var R = {syncError: ''};
+try {
+function ex(f) { try { var v = f(); return v === undefined ? 'ok' : v; } catch (e) { return e.name; } }
+var noop = {output: function () {}, error: function () {}};
+var vp8key = new Uint8Array([0x10, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x00, 0x40, 0x00]);
+R.ctor = [ex(function () { new VideoDecoder(); }), ex(function () { new VideoDecoder({}); }), ex(function () { new VideoDecoder({output: 1, error: function () {}}); }),
+  ex(function () { return new VideoDecoder(noop).state; }), ex(function () { return new VideoEncoder(noop).encodeQueueSize; }),
+  ex(function () { return new AudioDecoder(noop).decodeQueueSize; })];
+var d = new VideoDecoder(noop);
+R.unconfigured = [ex(function () { d.decode(new EncodedVideoChunk({type: 'key', timestamp: 0, data: vp8key})); }), ex(function () { d.reset(); }),
+  ex(function () { d.configure({codec: ''}); }), ex(function () { d.configure({codec: 'vp8', codedWidth: 4}); }), d.state];
+d.configure({codec: 'vp8'});
+R.configured = [d.state, ex(function () { d.decode(new EncodedVideoChunk({type: 'delta', timestamp: 0, data: vp8key})); }),
+  ex(function () { d.decode(new EncodedAudioChunk({type: 'key', timestamp: 0, data: vp8key})); })];
+d.decode(new EncodedVideoChunk({type: 'key', timestamp: 0, data: vp8key}));
+R.queue = [d.decodeQueueSize];
+d.reset();
+R.queue.push(d.decodeQueueSize, d.state);
+d.close();
+R.closed = [d.state, ex(function () { d.configure({codec: 'vp8'}); }), ex(function () { d.reset(); }), ex(function () { d.close(); })];
+var chunk = new EncodedVideoChunk({type: 'key', timestamp: -10, duration: 5, data: new Uint8Array([1, 2, 3])});
+var buf = new ArrayBuffer(4);
+var tchunk = new EncodedAudioChunk({type: 'delta', timestamp: 0, data: buf, transfer: [buf]});
+R.chunks = [chunk.type, chunk.timestamp, chunk.duration, chunk.byteLength, tchunk.duration, tchunk.byteLength, buf.byteLength,
+  ex(function () { new EncodedVideoChunk({type: 'foo', timestamp: 0, data: new Uint8Array(1)}); }),
+  ex(function () { new EncodedVideoChunk({type: 'key', data: new Uint8Array(1)}); }),
+  ex(function () { new EncodedVideoChunk({type: 'key', timestamp: 0, data: 5}); }),
+  ex(function () { chunk.copyTo(new Uint8Array(2)); }),
+  Object.getOwnPropertyNames(EncodedVideoChunk.prototype).sort().join()];
+var s16 = new Int16Array([0, 32767, -32768, 16384, -16384, 1]);
+var a = new AudioData({format: 's16', sampleRate: 8000, numberOfFrames: 3, numberOfChannels: 2, timestamp: 5, data: s16});
+function conv(fmt, plane) {
+  var o = {planeIndex: plane, format: fmt};
+  var n = a.allocationSize(o);
+  var T = fmt.indexOf('f32') == 0 ? Float32Array : fmt.indexOf('s32') == 0 ? Int32Array : fmt.indexOf('s16') == 0 ? Int16Array : Uint8Array;
+  var dst = new T(n / T.BYTES_PER_ELEMENT);
+  a.copyTo(dst, o);
+  return Array.from(dst).map(function (x) { return Math.round(x * 1e4) / 1e4; }).join(' ');
+}
+R.audio = [a.format, a.sampleRate, a.numberOfFrames, a.numberOfChannels, a.duration, a.timestamp,
+  ex(function () { return conv('f32-planar', 0); }), ex(function () { return conv('f32-planar', 1); }), ex(function () { return conv('u8', 0); }), ex(function () { return conv('s32-planar', 1); }), ex(function () { return conv('s16', 0); }),
+  ex(function () { return a.allocationSize({planeIndex: 1}); }), ex(function () { return a.allocationSize({planeIndex: 0, frameOffset: 4}); }),
+  ex(function () { return a.allocationSize({planeIndex: 0, frameOffset: 1, frameCount: 1}); }),
+  ex(function () { new AudioData({format: 'f32', sampleRate: 8000, numberOfFrames: 4, numberOfChannels: 2, timestamp: 0, data: new Float32Array(4)}); })];
+a.close();
+R.audioClosed = [a.format, a.sampleRate, a.numberOfFrames, a.duration, a.timestamp, ex(function () { a.clone(); })];
+var cs = new VideoColorSpace({primaries: 'bt709', fullRange: true});
+R.colorSpace = [cs.primaries, cs.transfer, cs.matrix, cs.fullRange, JSON.stringify(cs.toJSON()), ex(function () { new VideoColorSpace({matrix: 'foo'}); })];
+} catch (e) { R.syncError = e.name + ': ' + e.message; }
+Promise.resolve().then(function () {
+  var err = '';
+  var bad = new VideoDecoder({output: function () {}, error: function (e) { err = e.name; }});
+  bad.configure({codec: 'bogus'});
+  return bad.flush().then(function () { return 'resolved'; }, function (e) { return [err, e.name, bad.state].join(); });
+}).then(function (x) {
+  R.notSupported = x;
+  window.done = true;
+});
+</script>

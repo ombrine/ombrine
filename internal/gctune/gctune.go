@@ -18,7 +18,9 @@
 //     memory on real pages is unchanged;
 //   - a soft memory limit (debug.SetMemoryLimit) at a fraction of physical
 //     memory, so the collector runs more often only when the machine is
-//     actually short of memory;
+//     actually short of memory; when the live heap itself does not fit
+//     under it, the runtime's limit follows the heap so that the
+//     collector does not run back to back (limit.go);
 //   - a transient boost (Boost): while a page loads, the heap grows fast
 //     and most of what it allocates is short-lived (parser, style and
 //     layout temporaries), so collections cost CPU in proportion to the
@@ -65,6 +67,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"browser/internal/androidenv"
 	"browser/internal/scratch"
 )
 
@@ -125,6 +128,10 @@ func Start(c Config) {
 	if !started.CompareAndSwap(false, true) {
 		return
 	}
+	mobile := mobileMemory() // Android (android.go); 0 elsewhere
+	if mobile > 0 {
+		c = mobileConfig(c, mobile)
+	}
 	if c.Floor <= 0 {
 		c.Floor = 32 << 20
 	}
@@ -165,16 +172,23 @@ func Start(c Config) {
 			runtime.GOMAXPROCS(n)
 		}
 	}
+	// the soft limit, which the runtime's limit follows when the live
+	// heap does not fit (limit.go)
+	follow := false
 	if os.Getenv("GOMEMLIMIT") == "" {
-		if total := physicalMemory(); total > 0 {
+		if mobile > 0 {
+			installLimit(mobileLimit(mobile, androidenv.MemoryClassMB(), androidenv.LowRAM()), mobileHardRatio, mobile/100*mobileHardPct)
+			follow = true
+		} else if total := physicalMemory(); total > 0 {
 			limit := int64(float64(total) * c.MemoryFraction)
 			if limit < c.MinLimit {
 				limit = c.MinLimit
 			}
-			debug.SetMemoryLimit(limit)
+			installLimit(limit, desktopHardFraction/c.MemoryFraction, int64(float64(total)*desktopHardFraction))
+			follow = true
 		}
 	}
-	if tuning {
+	if tuning || follow {
 		retune()
 		armCleanup()
 	}
@@ -370,6 +384,10 @@ func Boost(d time.Duration) {
 func retune() {
 	mu.Lock()
 	defer mu.Unlock()
+	retuneLimit() // limit.go
+	if !tuning {
+		return
+	}
 	metrics.Read(liveSample)
 	var live int64
 	if liveSample[0].Value.Kind() == metrics.KindUint64 {

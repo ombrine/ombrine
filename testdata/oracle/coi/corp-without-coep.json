@@ -1,0 +1,8 @@
+{
+  "title": "Cross-Origin-Resource-Policy same-origin blocks a cross-origin no-cors image even without COEP; images without CORP load",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "[R.xplain, R.xso, R.own, crossOriginIsolated]"}
+  ]
+}

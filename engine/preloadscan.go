@@ -6,6 +6,7 @@ import (
 
 	"browser/css"
 	htmlp "browser/html"
+	"browser/internal/csp"
 	"browser/netload"
 	"browser/webapi"
 )
@@ -54,10 +55,13 @@ import (
 //     corsPreloadKey).
 //   - Referrer policy: the element's referrerpolicy attribute, else the
 //     last <meta name=referrer> seen, applies to the preload request.
-//   - CSP: the engine enforces no fetch directives yet (SECURITY_STATUS
-//     PARSE-03); so that the scanner can never run ahead of a policy the
-//     parser would install, it stops preloading at a <meta
-//     http-equiv=content-security-policy>.
+//   - CSP (csp.go): every speculative fetch is checked against the
+//     document's policies with the element's nonce, integrity and parser
+//     metadata (startPreload -> cspPrecheck), silently: the consumer
+//     reports the violation when it makes the real request. A <base>
+//     the policy refuses (base-uri) is not used. So that the scanner can
+//     never run ahead of a policy the parser would install, it stops
+//     preloading at a <meta http-equiv=content-security-policy>.
 func (ds *docState) preloadScan(src string) {
 	ds.scanPreloads(&preloadScanner{}, src, 0, true)
 }
@@ -461,7 +465,11 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 				return
 			}
 			if b, err := netload.Resolve(sc.base, href); err == nil {
-				sc.base = b
+				// a base URL the document's policy refuses (base-uri)
+				// stays unused (the parser reports it)
+				if l := ds.cspList(); l.Empty() || l.CheckRequest(csp.Request{Directive: csp.BaseURI, URL: b}).Allowed {
+					sc.base = b
+				}
 			}
 		}
 		return
@@ -655,7 +663,13 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 	// a module script's preload is not compiled as a classic script
 	// (scripts.go compileWhenFetched)
 	ds.preloadNoCompile = name == "script" && scanScriptKind(t) == "module"
-	ds.scanStart(sc, u, dest, cors, prio, sc.referrerPolicy(t))
+	// Content Security Policy (csp.go): the speculative fetch is checked
+	// with the element's nonce and parser metadata, silently
+	nonce, _ := t.attr("nonce")
+	integ, _ := t.attr("integrity")
+	ds.withFetchCSP(cspReq{nonce: nonce, integrity: integ, parserInserted: name == "script"}, func() {
+		ds.scanStart(sc, u, dest, cors, prio, sc.referrerPolicy(t))
+	})
 	ds.preloadNoCompile = false
 }
 
@@ -678,7 +692,7 @@ func (ds *docState) mediaMatches(m string) bool {
 // referrerpolicy attribute, else the document's <meta name=referrer>.
 func (sc *preloadScanner) referrerPolicy(t *scanTag) string {
 	if v, ok := t.attr("referrerpolicy"); ok {
-		if p := netload.ParseReferrerPolicy(v); p != "" && !strings.Contains(v, ",") {
+		if p := attrRefPolicy(v); p != "" { // as the consumer (referrer.go)
 			return p
 		}
 	}
@@ -696,7 +710,7 @@ func (ds *docState) scanRefOK(sc *preloadScanner, t *scanTag, u *url.URL) bool {
 	if p == "" || p != sc.refPol || referrerAtLeastDefault(p) || ds.url == nil {
 		return true
 	}
-	if v, ok := t.attr("referrerpolicy"); ok && netload.ParseReferrerPolicy(v) == p {
+	if v, ok := t.attr("referrerpolicy"); ok && attrRefPolicy(v) == p {
 		return true // the element's own attribute
 	}
 	return len(netload.ReferrerFor(p, ds.url, u)) <= len(netload.ReferrerFor(netload.PolicyStrictOriginWhenCrossOrigin, ds.url, u))
@@ -715,7 +729,8 @@ func referrerAtLeastDefault(p string) bool {
 // metaReferrerPolicy maps a <meta name=referrer> content value to a
 // referrer policy (HTML: including the legacy keywords); "" if invalid.
 func metaReferrerPolicy(v string) string {
-	switch strings.ToLower(strings.TrimSpace(v)) {
+	// ASCII case-insensitive, no whitespace trimming (as Chromium)
+	switch strings.ToLower(v) {
 	case "never":
 		return netload.PolicyNoReferrer
 	case "default":
@@ -725,10 +740,10 @@ func metaReferrerPolicy(v string) string {
 	case "origin-when-crossorigin":
 		return netload.PolicyOriginWhenCrossOrigin
 	}
-	if strings.Contains(v, ",") {
-		return ""
+	if p := netload.ParseReferrerPolicy(v); strings.EqualFold(v, p) {
+		return p
 	}
-	return netload.ParseReferrerPolicy(v)
+	return ""
 }
 
 // fontTypeSupported reports font MIME types a font preload may name.
@@ -783,6 +798,10 @@ func scanImgAttrs(t *scanTag) imgSourceAttrs {
 	a.srcset, a.hasSrcset = t.attr("srcset")
 	a.sizes, a.hasSizes = t.attr("sizes")
 	a.media, _ = t.attr("media")
+	// the value becomes a key of ds.srcMedia (sourceMedia): as a
+	// substring of the scanned text it kept the whole document source
+	// alive with the document
+	a.media = strings.Clone(a.media)
 	a.typ, a.hasType = t.attr("type")
 	a.src, a.hasSrc = t.attr("src")
 	return a

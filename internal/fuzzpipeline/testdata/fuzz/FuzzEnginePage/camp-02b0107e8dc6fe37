@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>custom-properties</title>\n<style>\nhtml,body{margin:0}body{font:16px/20px \"DejaVu Sans\",sans-serif;color:#000;background:#fff}:root{--ink:rgb(31,71,111);--pad:12px}#a{color:var(--ink)}#b{--ink:rgb(137,47,83);color:var(--ink);padding-left:var(--pad)}#c{color:var(--mis\x00\x02\x00\x00,rgb(53,123,67));margin-left:calc(var(--pad) * 2)}\n</styl\x12\x84\xd9yJQe></head>\n<body>\n<div id=a><div id=b><div id=c>x</div></div></div>\n</body></html>\n")

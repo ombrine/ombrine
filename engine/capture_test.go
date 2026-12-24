@@ -420,7 +420,8 @@ func TestCaptureSharedPrompt(t *testing.T) {
 	if len(ra.Tracks) != 2 || len(rb.Tracks) != 1 {
 		t.Fatalf("shared results: %+v / %+v", ra, rb)
 	}
-	waitOpen(t, set, headless.FakeCameraID, 2)
+	// both requests share the one open camera (capturesrc share.go)
+	waitOpen(t, set, headless.FakeCameraID, 1)
 	cp.StopCapture()
 	waitOpen(t, set, headless.FakeCameraID, 0)
 }
@@ -477,10 +478,34 @@ func TestCaptureNoDevice(t *testing.T) {
 	set := fakeCapture(t)
 	set.Unplug(headless.FakeCameraID)
 	srv := newServer(t, map[string]string{"/": "<p>x"})
-	cp := newCapPage(t, true)
+	var mu sync.Mutex
+	var notices []CaptureNotice
+	cp := newCapPage(t, true, func(c *Config) {
+		c.OnCaptureNotice = func(n CaptureNotice) { mu.Lock(); notices = append(notices, n); mu.Unlock() }
+	})
 	cp.load(srv.URL + "/")
+	state := func() (s string) {
+		cp.do(func(d *Doc) { s = webHost{d.ds.h}.PermissionState("camera") })
+		return
+	}
+	// Chromium: "prompt" before anything was asked, even with no camera
+	if s := state(); s != "prompt" {
+		t.Fatalf("state before request %q", s)
+	}
 	if r := waitRes(t, cp.gum(camReq)); r.ErrName != "NotFoundError" || cp.pr.count() != 0 {
 		t.Fatalf("no camera: %+v", r)
+	}
+	if s := state(); s != "prompt" {
+		t.Fatalf("state after NotFoundError %q", s)
+	}
+	// a retry inside the interval: still NotFoundError, no second notice
+	if r := waitRes(t, cp.gum(camReq)); r.ErrName != "NotFoundError" {
+		t.Fatalf("retry: %+v", r)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(notices) != 1 || !notices[0].NoCamera || notices[0].NoMicrophone || notices[0].Origin != srv.URL {
+		t.Fatalf("notices %+v", notices)
 	}
 }
 
@@ -901,4 +926,20 @@ func TestCaptureAutoAccept(t *testing.T) {
 	waitOpen(t, set, headless.FakeCameraID, 1)
 	cp.StopCapture()
 	waitOpen(t, set, headless.FakeCameraID, 0)
+}
+
+func TestSanitizeLabelID(t *testing.T) {
+	for in, want := range map[string]string{
+		"win:window:197184":            "197184",
+		"x11:window:0x1a00007":         "0x1a00007",
+		"197184":                       "197184",
+		"mac:window:42/../x":           "42x",
+		"":                             "",
+		"win:window:":                  "",
+		"a:" + strings.Repeat("9", 64): strings.Repeat("9", 32),
+	} {
+		if got := sanitizeLabelID(in); got != want {
+			t.Errorf("sanitizeLabelID(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

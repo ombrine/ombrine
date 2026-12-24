@@ -1072,12 +1072,6 @@
     "shape-margin: _dashed_attribute v. CSS.supports",
     "shape-outside: _camel_cased_attribute v. CSS.supports",
     "shape-outside: _dashed_attribute v. CSS.supports",
-    "text-emphasis-color: _camel_cased_attribute v. CSS.supports",
-    "text-emphasis-color: _dashed_attribute v. CSS.supports",
-    "text-emphasis-position: _camel_cased_attribute v. CSS.supports",
-    "text-emphasis-position: _dashed_attribute v. CSS.supports",
-    "text-emphasis-style: _camel_cased_attribute v. CSS.supports",
-    "text-emphasis-style: _dashed_attribute v. CSS.supports",
     "transform-style: _camel_cased_attribute v. CSS.supports",
     "transform-style: _dashed_attribute v. CSS.supports",
     "zoom: _camel_cased_attribute v. CSS.supports"

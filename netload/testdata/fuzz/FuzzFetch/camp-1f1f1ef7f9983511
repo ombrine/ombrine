@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("301\nLoCAtion:\xe9\xbd\xce껨\xee\xae\xc6%\uabee")
+string("0")
+byte('\t')
+byte('\x00')

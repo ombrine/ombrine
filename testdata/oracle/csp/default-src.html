@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP default-src 'self' 'nonce-t' covers scripts, styles, images, connect and frames; violation events name the effective and violated directives</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.violatedDirective,N(e.blockedURI)].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},500)});</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'nonce-t'">
+</head>
+<body>
+<style>#a{color:rgb(255,0,0)}</style><style nonce="t">#b{color:rgb(0,128,0)}</style>
+<div id="a">a</div><div id="b">b</div>
+<img id="self" src="/case/paint/res-quad.png"><img id="cross" src="">
+<script>L("log","no-nonce")</script>
+<script nonce="t">
+L("log","nonce");
+document.getElementById("cross").src=X+"/case/paint/res-quad.png";
+fetch(X+"/case/dom/res-data.txt",{mode:"no-cors"}).then(function(){R.fetch="resolved"},function(e){R.fetch="rejected:"+e.name});
+var f=document.createElement("iframe");f.src=X+"/case/csp/res-child.html?cross";document.body.appendChild(f);
+</script>
+</body></html>

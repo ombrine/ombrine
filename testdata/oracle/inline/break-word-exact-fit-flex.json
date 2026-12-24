@@ -1,0 +1,16 @@
+{
+  "title": "a word exactly as wide as its fixed-width container (negative letter-spacing, fractional font sizes, flex item or block) stays whole under word-break:break-word / overflow-wrap:anywhere, and is broken when the container is 1px narrower",
+  "source": "medium.com mobile hero (Human stories & ideas in a 253px flex span with word-break:break-word, letter-spacing:-0.055em), rewritten",
+  "tolerance": 1,
+  "probes": [
+    {"js": "['r1','r2','r3','r4','r5','r6','r7','r8'].map(lines)"},
+    {"layout": "#r1 h2"},
+    {"layout": "#r3 h2"},
+    {"layout": "#r5 h2"},
+    {"layout": "#r7 h2"},
+    {"paint": "#ff0000"},
+    {"paint": "#00c000"},
+    {"paint": "#0000ff"},
+    {"paint": "#ff00ff"}
+  ]
+}

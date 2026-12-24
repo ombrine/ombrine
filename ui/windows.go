@@ -2,10 +2,12 @@ package ui
 
 import (
 	"errors"
+	"slices"
 	"sync"
 
 	"browser/contentblock"
 	"browser/gfx/text"
+	"browser/internal/brand"
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
@@ -33,13 +35,18 @@ type app struct {
 	// newWin opens a platform window (nil: single window, e.g. tests
 	// that pass Config.Window).
 	newWin func(title string, w, h int) (platform.Window, error)
+	// newWinAt opens a platform window at a saved placement (nil: newWin;
+	// winstate.go)
+	newWinAt func(title string, w, h int, o platform.OpenOptions) (platform.Window, error)
 
-	mu        sync.Mutex
-	wins      []*Browser
-	quitting  bool                         // Ctrl+Q: every window closes
-	sessions  map[*Browser]profile.Session // each window's part of the session (tabsession.go)
-	sessOrder []*Browser
-	wg        sync.WaitGroup // windows after the first
+	mu         sync.Mutex
+	wins       []*Browser
+	quitting   bool                               // Ctrl+Q: every window closes
+	sessions   map[*Browser]profile.SessionWindow // each window's part of the session (tabsession.go)
+	sessOrder  []*Browser
+	closedWins []profile.ClosedWindow // recently closed windows, newest first (tabsession.go)
+	lastWin    profile.WindowGeometry // placement of the window that last wrote the session (winstate.go)
+	wg         sync.WaitGroup         // windows after the first
 
 	muteOnce sync.Once
 	mute     *mutedSites
@@ -93,6 +100,8 @@ func (a *app) acquirePrivate() *profile.Profile {
 			prefs, sites = ps.Get(), ps.Sites()
 		}
 		p := profile.OpenPrivate(prefs, sites)
+		p.InheritSecureDNS(a.prof) // DNS over HTTPS settings (feature section)
+		p.LinkRegular(a.prof)      // bookmarks and settings are the regular profile's, as in Firefox (alwaysprivate.go)
 		l := p.NewLoader()
 		ps := &privateSet{prof: p, loader: l}
 		if a.loader != nil {
@@ -130,6 +139,21 @@ func (a *app) releasePrivate(p *profile.Profile) {
 	}
 	_ = ps.prof.Close()
 	ps.prof.ClearNetworkState()
+	releaseProfileRegs(a, ps.prof)
+}
+
+// releaseProfileRegs drops the process-wide registry entries of profile
+// p that belong to the run of a (nil: a single window without a run):
+// when its private windows' profile goes away, and when the run ends.
+// They hold the run, its windows and their pages; a later run with the
+// same profile creates new ones.
+func releaseProfileRegs(a *app, p *profile.Profile) {
+	if p == nil {
+		return
+	}
+	releaseAssistApp(a, p)  // assistant_app.go
+	releaseVault(a, p)      // passwords.go
+	releaseContainers(a, p) // containers.go
 }
 
 func (c Config) fontsFor() *text.FontDB {
@@ -145,15 +169,21 @@ func newApp(b *Browser, cfg Config) *app {
 	if a := cfg.app; a != nil {
 		a.mu.Lock()
 		a.wins = append(a.wins, b)
+		a.sessOrder = append(a.sessOrder, b) // the session lists windows in the order they opened (tabsession.go)
 		a.mu.Unlock()
 		return a
 	}
 	base := cfg
 	base.Window = nil
-	a := &app{base: base, first: b, prof: b.prof, loader: b.loader, fonts: b.fonts, wins: []*Browser{b}}
-	if cfg.Window == nil {
+	a := &app{base: base, first: b, prof: b.prof, loader: b.loader, fonts: b.fonts, wins: []*Browser{b}, sessOrder: []*Browser{b}}
+	if cfg.Window == nil && !singleWindowPlatform() { // phone_layout.go: Android has one window
 		a.newWin = func(title string, w, h int) (platform.Window, error) { return platform.Open(title, w, h) }
+		a.newWinAt = platform.OpenWith
 	}
+	if cfg.Dev != nil && cfg.Dev.NewWindow != nil {
+		a.newWin = cfg.Dev.NewWindow // devhooks.go
+	}
+	runningApp.Store(a) // external.go: QuitAll, OpenExternal
 	return a
 }
 
@@ -217,6 +247,12 @@ func (b *Browser) privateWindow() bool {
 // keeps its page, so its new window has b's profile; Ctrl+N from a
 // private window opens a regular window, as in Chromium.
 func (b *Browser) openWindowAs(move *tab, g *tabGroup, private bool) (*Browser, error) {
+	return b.openWindowWith(move, g, private, nil)
+}
+
+// openWindowWith is openWindowAs; restore != nil opens a window of a
+// saved session with its size and tabs (sessionrestore.go).
+func (b *Browser) openWindowWith(move *tab, g *tabGroup, private bool, restore *windowRestore) (*Browser, error) {
 	if !b.canOpenWindows() {
 		return nil, errNoWindows
 	}
@@ -231,7 +267,17 @@ func (b *Browser) openWindowAs(move *tab, g *tabGroup, private bool) (*Browser, 
 	case private:
 		cfg.Private = true // a -private run: every window shares its in-memory profile
 	}
-	win, err := a.newWin("Browser", a.base.Width, a.base.Height+int(chromeH))
+	ww, wh := a.base.Width, a.base.Height
+	var at platform.OpenOptions
+	switch {
+	case restore != nil && restore.sw.Width > 0 && restore.sw.Height > 0:
+		ww, wh, at = openPlacement(restore.sw.Geometry(), ww, wh) // winstate.go: size, position, maximized
+	case restore == nil:
+		if g, ok := b.cascadeGeometry(); ok { // winstate.go: like this window, offset, or maximized
+			ww, wh, at = openPlacement(g, ww, wh)
+		}
+	}
+	win, err := a.openWin(brand.Name, ww, wh+int(chromeH), at)
 	if err != nil {
 		if cfg.Profile != a.prof {
 			a.releasePrivate(cfg.Profile)
@@ -239,8 +285,9 @@ func (b *Browser) openWindowAs(move *tab, g *tabGroup, private bool) (*Browser, 
 		return nil, err
 	}
 	cfg.Window, cfg.Home = win, ""
+	cfg.Width, cfg.Height = ww, wh
 	cfg.ForcedDark = b.cfg.ForcedDark
-	cfg.app, cfg.adopt = a, move
+	cfg.app, cfg.adopt, cfg.restore = a, move, restore
 	started := make(chan *Browser, 1)
 	handed := make(chan struct{})
 	done := make(chan struct{})
@@ -272,6 +319,11 @@ func (b *Browser) openWindowTabs() bool {
 	if b.cfg.app == nil {
 		return false
 	}
+	if r := b.cfg.restore; r != nil {
+		b.cfg.restore = nil
+		b.restoreWindowTabs(r.sw, r.crashed) // sessionrestore.go
+		return true
+	}
 	if t := b.cfg.adopt; t != nil && t.owner() == b {
 		b.cfg.adopt = nil
 		b.adoptTab(t)
@@ -293,14 +345,18 @@ func (b *Browser) windowDone() {
 	a.mu.Lock()
 	for i, w := range a.wins {
 		if w == b {
-			a.wins = append(a.wins[:i], a.wins[i+1:]...)
+			a.wins = slices.Delete(a.wins, i, i+1) // (clears the vacated slot, which kept the closed window alive)
 			break
 		}
 	}
 	if !a.quitting && len(a.wins) > 0 {
 		a.dropWindowSession(b)
 	}
+	last := len(a.wins) == 0
 	a.mu.Unlock()
+	if last {
+		a.saveCleanExit() // tabsession.go: the session, marked as ended cleanly
+	}
 	if b.prof != a.prof {
 		a.releasePrivate(b.prof) // the last private window drops the private profile
 	}

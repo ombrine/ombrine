@@ -1,0 +1,10 @@
+{
+  "title": "Referrer policy: referrerpolicy on same- and cross-origin iframes sets the Referer and document.referrer",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ]
+}

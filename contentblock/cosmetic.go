@@ -18,20 +18,44 @@ type cosmeticSet struct {
 	keyOff  []uint32
 	keyIDs  []uint32
 	generic []uint32 // other generic selectors (always injected)
-	// domain-specific rules and exceptions, sorted by host hash; the high
-	// bit of specVals marks an exception
+	// domain-specific rules and exceptions, sorted by host hash. A
+	// specVals entry is a rule index (ruleSel, ruleExc) or, with
+	// specGenExc, a generic selector that does not apply on the host (a
+	// generic rule's ~domain); specException marks an exception rule.
 	specKeys []uint64
 	specVals []uint32
+	// ruleSel is each domain-specific rule's selector; ruleExc its
+	// excluded domains (~domain): 0 none, else 1 + the offset in excl of
+	// a count followed by the sorted host hashes
+	ruleSel []uint32
+	ruleExc []uint32
+	excl    []uint64
 
+	procs    sync.Map // stored procedural selector -> *Procedural (compiled on use)
 	once     sync.Once
 	sheet    *css.Stylesheet // the generic selectors as one sheet (lazily parsed)
 	features *selFeatures    // what the generic selectors depend on
 }
 
-const specException = 1 << 31
+const (
+	specException = 1 << 31
+	specGenExc    = 1 << 30
+	specIndex     = specGenExc - 1
+)
 
 func (cs *cosmeticSet) memBytes() int {
-	return len(cs.selOff)*6 + len(cs.keyKeys)*8 + len(cs.keyIDs)*4 + len(cs.generic)*4 + len(cs.specKeys)*12
+	return len(cs.selOff)*6 + len(cs.keyKeys)*8 + len(cs.keyIDs)*4 + len(cs.generic)*4 + len(cs.specKeys)*12 +
+		len(cs.ruleSel)*8 + len(cs.excl)*8
+}
+
+// ruleExcludes returns the sorted excluded-host hashes of rule r.
+func (cs *cosmeticSet) ruleExcludes(r uint32) []uint64 {
+	off := cs.ruleExc[r]
+	if off == 0 {
+		return nil
+	}
+	n := cs.excl[off-1]
+	return cs.excl[off : uint64(off)+n]
 }
 
 func (e *Engine) selector(id uint32) string {
@@ -107,6 +131,7 @@ func hasTopLevelComma(s string) bool {
 func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 	cs := &e.cos
 	selIDs := map[string]uint32{}
+	var selText []string
 	selID := func(s string) uint32 {
 		if id, ok := selIDs[s]; ok {
 			return id
@@ -115,6 +140,7 @@ func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 		cs.selOff = append(cs.selOff, intern(s))
 		cs.selLen = append(cs.selLen, uint16(len(s)))
 		selIDs[s] = id
+		selText = append(selText, s)
 		return id
 	}
 	// generic exceptions (#@#sel with no domain) cancel the generic rule
@@ -135,7 +161,43 @@ func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 		id  uint32
 	}
 	var keys []keyed
-	genericSeen := map[uint32]bool{}
+	// addRule records a domain-specific rule (or exception) with its own
+	// ~domain exclusions: they never affect other rules
+	exclMap := map[string]uint32{}
+	addRule := func(sel uint32, exclude []string) uint32 {
+		r := uint32(len(cs.ruleSel))
+		cs.ruleSel = append(cs.ruleSel, sel)
+		off := uint32(0)
+		if len(exclude) > 0 {
+			hs := make([]uint64, len(exclude))
+			for i, d := range exclude {
+				hs[i] = hash64(d)
+				e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
+			}
+			sortU64(hs)
+			var k strings.Builder
+			for _, h := range hs {
+				writeU64(&k, h)
+			}
+			var ok bool
+			if off, ok = exclMap[k.String()]; !ok {
+				cs.excl = append(cs.excl, uint64(len(hs)))
+				off = uint32(len(cs.excl))
+				cs.excl = append(cs.excl, hs...)
+				exclMap[k.String()] = off
+			}
+		}
+		cs.ruleExc = append(cs.ruleExc, off)
+		return r
+	}
+	// generic rules with ~domain exclusions: a selector is left out on a
+	// host only if every generic rule with it excludes that host
+	type genInfo struct {
+		open bool            // some generic rule has no exclusion
+		excl map[string]bool // hosts every rule so far excludes
+	}
+	gen := map[uint32]*genInfo{}
+	var genOrder []uint32
 	for i := range b.cos {
 		c := &b.cos[i]
 		e.stats.Cosmetic++
@@ -145,49 +207,79 @@ func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 				continue // generic exception (done above) or "~a.com#@#": meaningless
 			}
 			id := selID(c.selector)
+			r := addRule(id, c.exclude)
 			for _, d := range c.include {
-				specs = append(specs, spec{hash64(d), id | specException})
+				specs = append(specs, spec{hash64(d), r | specException})
 				e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
 			}
 		case len(c.include) == 0:
 			// generic, possibly with ~domain exclusions
-			for _, d := range c.exclude {
-				e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
-			}
-			if genericOff[c.selector] {
+			if genericOff[c.selector] || isProcedural(c.selector) {
 				continue
 			}
 			id := selID(c.selector)
-			for _, d := range c.exclude {
-				specs = append(specs, spec{hash64(d), id | specException})
-			}
-			if genericSeen[id] {
-				continue
-			}
-			genericSeen[id] = true
-			if k := selectorKey(c.selector); k != "" {
-				keys = append(keys, keyed{hash32(k), id})
-				e.stats.GenericKeyed++
-			} else if k := attrKey(c.selector); k != "" {
-				keys = append(keys, keyed{hash32(k), id})
-				e.stats.GenericAttrKeyed++
-			} else if len(cs.generic) >= maxGenericOther || !genericSafe(c.selector) {
-				// injected into every document and matched against every
-				// element: bounded, and never a universal subject or :has()
-				e.stats.Ignored++
-			} else {
-				cs.generic = append(cs.generic, id)
-				e.stats.GenericOther++
+			g := gen[id]
+			if g == nil {
+				g = &genInfo{}
+				gen[id] = g
+				genOrder = append(genOrder, id)
+				if len(c.exclude) == 0 {
+					g.open = true
+				} else {
+					g.excl = map[string]bool{}
+					for _, d := range c.exclude {
+						g.excl[d] = true
+						e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
+					}
+				}
+			} else if !g.open {
+				if len(c.exclude) == 0 {
+					g.open, g.excl = true, nil
+				} else {
+					keep := map[string]bool{}
+					for _, d := range c.exclude {
+						if g.excl[d] {
+							keep[d] = true
+						}
+					}
+					g.excl = keep
+				}
 			}
 		default:
 			id := selID(c.selector)
+			r := addRule(id, c.exclude)
 			for _, d := range c.include {
-				specs = append(specs, spec{hash64(d), id})
+				specs = append(specs, spec{hash64(d), r})
 				e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
 			}
-			for _, d := range c.exclude {
-				specs = append(specs, spec{hash64(d), id | specException})
+		}
+	}
+	for _, id := range genOrder {
+		g := gen[id]
+		if !g.open {
+			hosts := make([]string, 0, len(g.excl))
+			for d := range g.excl {
+				hosts = append(hosts, d)
 			}
+			sort.Strings(hosts)
+			for _, d := range hosts {
+				specs = append(specs, spec{hash64(d), id | specGenExc})
+			}
+		}
+		sel := selText[id]
+		if k := selectorKey(sel); k != "" {
+			keys = append(keys, keyed{hash32(k), id})
+			e.stats.GenericKeyed++
+		} else if k := attrKey(sel); k != "" {
+			keys = append(keys, keyed{hash32(k), id})
+			e.stats.GenericAttrKeyed++
+		} else if len(cs.generic) >= maxGenericOther || !genericSafe(sel) {
+			// injected into every document and matched against every
+			// element: bounded, and never a universal subject or :has()
+			e.stats.Ignored++
+		} else {
+			cs.generic = append(cs.generic, id)
+			e.stats.GenericOther++
 		}
 	}
 	sort.Slice(specs, func(i, j int) bool {
@@ -371,6 +463,7 @@ type Cosmetic struct {
 	e        *Engine
 	generic  bool            // generic rules apply
 	except   map[uint32]bool // selectors excepted on this host
+	genExc   map[uint32]bool // generic selectors a ~domain leaves out here
 	specific []uint32        // domain-specific selectors of this host
 	active   map[uint32]bool // keyed selectors injected so far
 	keyed    []uint32        // in activation order
@@ -383,7 +476,16 @@ type Cosmetic struct {
 	docDirty  bool
 	features  *selFeatures // of specific + keyed selectors
 	gfeatures *selFeatures // of the generic sheet in use
+	// procedural rules (procedural.go): procs are evaluated by the
+	// engine against the document; styles are `sel:style(...)` rules,
+	// written into docSheet with their own declarations
+	procs  []*Procedural
+	styles []*Procedural
 }
+
+// genOff reports whether generic selector id is excepted or left out on
+// this host.
+func (c *Cosmetic) genOff(id uint32) bool { return c.except[id] || c.genExc[id] }
 
 // maxDocSelectors bounds the keyed selectors one document may activate.
 const maxDocSelectors = 20000
@@ -398,29 +500,49 @@ func (e *Engine) Cosmetic(host string, pf PageFlags) *Cosmetic {
 	c := &Cosmetic{e: e, generic: !pf.GenericHide, active: map[uint32]bool{}, docDirty: true}
 	cs := &e.cos
 	var spec []uint32
-	var keys [16 + maxEntityLevels]uint64
-	nk := 0
-	suffixes(host, func(s string) bool {
-		if nk < 16 {
-			keys[nk] = hash64(s)
-			nk++
-		}
-		return true
-	})
+	// the host's suffixes, most specific first, then its entity forms:
+	// a rule's ~domain wins over its included domain when it is at least
+	// as specific
+	var keys [maxSuffixes + maxEntityLevels]uint64
+	var sfx [maxSuffixes]string
+	nk := hostSuffixes(host, sfx[:])
+	for i := 0; i < nk; i++ {
+		keys[i] = hash64(sfx[i])
+	}
 	if e.hasEntities {
 		nk += entityHashes(host, keys[nk:])
 	}
-	for _, h := range keys[:nk] {
+	excluded := func(r uint32, upto int) bool {
+		ex := cs.ruleExcludes(r)
+		if len(ex) == 0 {
+			return false
+		}
+		for j := 0; j <= upto; j++ {
+			if containsSorted(ex, keys[j]) {
+				return true
+			}
+		}
+		return false
+	}
+	for ki, h := range keys[:nk] {
 		i := sort.Search(len(cs.specKeys), func(m int) bool { return cs.specKeys[m] >= h })
 		for ; i < len(cs.specKeys) && cs.specKeys[i] == h; i++ {
 			v := cs.specVals[i]
-			if v&specException != 0 {
+			idx := v & specIndex
+			switch {
+			case v&specGenExc != 0:
+				if c.genExc == nil {
+					c.genExc = map[uint32]bool{}
+				}
+				c.genExc[idx] = true
+			case excluded(idx, ki):
+			case v&specException != 0:
 				if c.except == nil {
 					c.except = map[uint32]bool{}
 				}
-				c.except[v&^specException] = true
-			} else if !pf.SpecificHide {
-				spec = append(spec, v)
+				c.except[cs.ruleSel[idx]] = true
+			case !pf.SpecificHide:
+				spec = append(spec, cs.ruleSel[idx])
 			}
 		}
 	}
@@ -428,24 +550,31 @@ func (e *Engine) Cosmetic(host string, pf PageFlags) *Cosmetic {
 	for _, id := range spec {
 		if !c.except[id] && !seen[id] {
 			seen[id] = true
+			if sel := e.selector(id); isProcedural(sel) {
+				c.addProcedural(sel)
+				continue
+			}
 			c.specific = append(c.specific, id)
 		}
 	}
 	c.shared = true
-	if c.generic && len(c.except) > 0 {
+	if c.generic && len(c.except)+len(c.genExc) > 0 {
 		for _, id := range cs.generic {
-			if c.except[id] {
+			if c.genOff(id) {
 				c.shared = false
 				break
 			}
 		}
 	}
-	if len(c.specific) == 0 && !c.generic {
+	if len(c.specific) == 0 && len(c.procs) == 0 && len(c.styles) == 0 && !c.generic {
 		return nil
 	}
 	c.features = newSelFeatures()
 	for _, id := range c.specific {
 		c.features.add(e.selector(id))
+	}
+	for _, p := range c.styles {
+		c.features.add(p.plain) // a :style() sheet depends on what its selector does
 	}
 	return c
 }
@@ -518,7 +647,10 @@ func (c *Cosmetic) activate(prefix, k string) bool {
 	key := prefix + k
 	found := false
 	for _, id := range ids {
-		if c.active[id] || c.except[id] || len(c.keyed) >= maxDocSelectors {
+		if len(c.keyed) >= maxDocSelectors {
+			break // the rest of the bucket cannot be activated either
+		}
+		if c.active[id] || c.genOff(id) {
 			continue
 		}
 		if sel := c.e.selector(id); !strings.HasPrefix(sel, key) && attrKey(sel) != key {
@@ -557,7 +689,7 @@ func (c *Cosmetic) Sheets() []*css.Stylesheet {
 				var b strings.Builder
 				f := newSelFeatures()
 				for _, id := range c.e.cos.generic {
-					if c.except[id] {
+					if c.genOff(id) {
 						continue
 					}
 					s := c.e.selector(id)
@@ -577,6 +709,9 @@ func (c *Cosmetic) Sheets() []*css.Stylesheet {
 		for _, id := range c.specific {
 			b.WriteString(c.e.selector(id))
 			b.WriteString(hideDecl)
+		}
+		for _, p := range c.styles {
+			b.WriteString(p.styleRule())
 		}
 		for _, id := range c.keyed {
 			b.WriteString(c.e.selector(id))
@@ -601,7 +736,7 @@ func (c *Cosmetic) Selectors() []string {
 	var out []string
 	if c.generic {
 		for _, id := range c.e.cos.generic {
-			if !c.except[id] {
+			if !c.genOff(id) {
 				out = append(out, c.e.selector(id))
 			}
 		}
@@ -644,6 +779,8 @@ type selFeatures struct {
 	anyClass bool // a selector we could not analyse depends on classes
 	anyID    bool
 	anyAttr  bool // ... on some attribute
+	sib      bool // a selector has a sibling combinator (+, ~)
+	has      bool // a selector has :has()
 }
 
 func newSelFeatures() *selFeatures {
@@ -654,6 +791,12 @@ const maxCondsPerAttr = 4096
 
 // add records the classes, ids and attribute conditions of sel.
 func (f *selFeatures) add(sel string) {
+	if strings.Contains(strings.ToLower(sel), ":has(") {
+		f.has = true
+	}
+	if !f.sib && strings.ContainsAny(sel, "+~") && hasSiblingCombinator(sel) {
+		f.sib = true
+	}
 	if strings.IndexByte(sel, '\\') >= 0 {
 		f.anyClass, f.anyID, f.anyAttr = true, true, true
 		return
@@ -768,26 +911,123 @@ func (f *selFeatures) matters(name, old, new string, hadOld, hasNew bool) bool {
 	return false
 }
 
+// hasSiblingCombinator reports a '+' or '~' combinator outside
+// brackets, parentheses and strings.
+func hasSiblingCombinator(sel string) bool {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(sel); i++ {
+		c := sel[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			i++
+		case '"', '\'':
+			quote = c
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		case '+', '~':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Relational reports whether injected selectors look beyond an element's
+// subtree: through sibling combinators, or with :has() at its ancestors.
+// The engine then restyles those too when a change matters (AttrMatters,
+// ElementMatters).
+func (c *Cosmetic) Relational() (siblings, has bool) {
+	if c == nil {
+		return false, false
+	}
+	for _, f := range []*selFeatures{c.features, c.gfeatures} {
+		if f != nil {
+			siblings, has = siblings || f.sib, has || f.has
+		}
+	}
+	return siblings, has
+}
+
+// ElementMatters reports whether an element with these classes and id
+// can match a class or id condition of an injected selector (an inserted
+// element's ancestors may then match a :has() rule).
+func (c *Cosmetic) ElementMatters(classAttr, id string) bool {
+	if c == nil {
+		return false
+	}
+	for _, f := range []*selFeatures{c.features, c.gfeatures} {
+		if f == nil {
+			continue
+		}
+		if f.anyClass && classAttr != "" || f.anyID && id != "" || id != "" && f.ids[id] {
+			return true
+		}
+		if classAttr != "" && len(f.classes) > 0 {
+			for _, cl := range strings.Fields(classAttr) {
+				if f.classes[cl] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // tokensDiffer reports whether a class in set was added or removed.
+// Linear in the two lists (a set of the other side's classes, not a scan
+// of it per class: an element with thousands of classes must not make a
+// class change quadratic).
 func tokensDiffer(old, new string, set map[string]bool) bool {
 	if old == new || len(set) == 0 {
 		return false
 	}
-	has := func(list, tok string) bool {
-		for _, t := range strings.Fields(list) {
-			if t == tok {
+	oldF, newF := strings.Fields(old), strings.Fields(new)
+	if len(oldF)+len(newF) <= 16 {
+		has := func(list []string, tok string) bool {
+			for _, t := range list {
+				if t == tok {
+					return true
+				}
+			}
+			return false
+		}
+		for _, t := range newF {
+			if set[t] && !has(oldF, t) {
+				return true
+			}
+		}
+		for _, t := range oldF {
+			if set[t] && !has(newF, t) {
 				return true
 			}
 		}
 		return false
 	}
-	for _, t := range strings.Fields(new) {
-		if set[t] && !has(old, t) {
+	inOld := make(map[string]struct{}, len(oldF))
+	for _, t := range oldF {
+		inOld[t] = struct{}{}
+	}
+	inNew := make(map[string]struct{}, len(newF))
+	for _, t := range newF {
+		inNew[t] = struct{}{}
+		if _, ok := inOld[t]; !ok && set[t] {
 			return true
 		}
 	}
-	for _, t := range strings.Fields(old) {
-		if set[t] && !has(new, t) {
+	for _, t := range oldF {
+		if _, ok := inNew[t]; !ok && set[t] {
 			return true
 		}
 	}

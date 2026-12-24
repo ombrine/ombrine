@@ -1,0 +1,14 @@
+{
+  "title": "@property with the union syntax \"<length>|<percentage>\" and initial-value: 0 keeps calc(var() + var()) valid",
+  "source": "dogfood reduction (observablehq.com navbar collapsed to 384px)",
+  "probes": [
+    {
+      "layout": "#nav"
+    },
+    {
+      "css": "#nav",
+      "prop": "right"
+    }
+  ],
+  "allow_errors": true
+}

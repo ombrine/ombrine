@@ -5,15 +5,14 @@ import (
 	"image"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"browser/dom"
 	"browser/gfx/text"
 	"browser/layout"
 	"browser/netload"
+	"browser/profile"
 	"browser/style"
 )
 
@@ -21,8 +20,12 @@ import (
 // PostTask must be called on the page's loop goroutine.
 type host struct{ ds *docState }
 
-func (h *host) Document() *dom.Document          { return h.ds.doc }
-func (h *host) Resolver() *style.Resolver        { return h.ds.res }
+func (h *host) Document() *dom.Document { return h.ds.doc }
+
+// Resolver returns the document's style resolver, with the content
+// blocker's keyed hiding selectors found since the last frame injected
+// first (getComputedStyle right after a class change must see them).
+func (h *host) Resolver() *style.Resolver        { h.ds.cbFlush(); return h.ds.res }
 func (h *host) Layout() *layout.Tree             { return h.ds.layoutTree() }
 func (h *host) Loader() *netload.Loader          { return h.ds.p.loader }
 func (h *host) Fonts() *text.FontDB              { return h.ds.fontDB() }
@@ -138,11 +141,12 @@ func (h *host) PostTask(source string, fn func()) { h.ds.post(source, fn) }
 func (h *host) RequestRender() { h.ds.p.dirty = true }
 
 func (h *host) Viewport() (w, hgt float64) {
+	h.ds.syncViewportMeta() // viewport.go
 	vp := h.ds.viewport()
 	return vp.W, vp.H
 }
 
-func (h *host) DevicePixelRatio() float64 { return h.ds.p.dpr }
+func (h *host) DevicePixelRatio() float64 { return h.ds.p.cssDPR() } // viewport.go
 
 func (h *host) Scroll() (x, y float64) { return h.ds.scrollX, h.ds.scrollY }
 
@@ -214,7 +218,7 @@ func (h *host) Storage(session bool) storageArea {
 	}
 	s := m[memKey]
 	if s == nil {
-		s = &memStorage{m: map[string]string{}}
+		s = profile.NewMemoryStorage(h.ds.org.Serialize())
 		m[memKey] = s
 	}
 	return s
@@ -267,8 +271,8 @@ func (p *Page) console(level, msg string) {
 // Verbose makes pages without OnConsole print console output to stderr.
 var Verbose = false
 
-// storageArea is a Web Storage area (method set of webapi.Storage):
-// *memStorage or *profile.Storage.
+// storageArea is a Web Storage area (method set of webapi.Storage): a
+// *profile.Storage, from the profile or page memory (memStorage).
 type storageArea interface {
 	Len() int
 	Key(i int) (string, bool)
@@ -278,77 +282,8 @@ type storageArea interface {
 	Clear()
 }
 
-// memStorage is an in-memory Web Storage area (per origin, per page).
-type memStorage struct {
-	mu   sync.Mutex
-	m    map[string]string
-	keys []string
-	size int
-}
-
-const maxStorageBytes = 5 << 20
-
-func (s *memStorage) Len() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.m)
-}
-
-func (s *memStorage) Key(i int) (string, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.keys == nil {
-		for k := range s.m {
-			s.keys = append(s.keys, k)
-		}
-		sort.Strings(s.keys)
-	}
-	if i < 0 || i >= len(s.keys) {
-		return "", false
-	}
-	return s.keys[i], true
-}
-
-func (s *memStorage) Get(k string) (string, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.m[k]
-	return v, ok
-}
-
-func (s *memStorage) Set(k, v string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	old, had := s.m[k]
-	ns := s.size + len(k) + len(v)
-	if had {
-		ns -= len(k) + len(old)
-	}
-	if ns > maxStorageBytes {
-		return &dom.DOMException{Name: "QuotaExceededError", Message: "storage quota exceeded"}
-	}
-	s.size = ns
-	s.m[k] = v
-	if !had {
-		s.keys = nil
-	}
-	return nil
-}
-
-func (s *memStorage) Remove(k string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if v, ok := s.m[k]; ok {
-		s.size -= len(k) + len(v)
-		delete(s.m, k)
-		s.keys = nil
-	}
-}
-
-func (s *memStorage) Clear() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.m = map[string]string{}
-	s.keys = nil
-	s.size = 0
-}
+// memStorage is an in-memory Web Storage area of a page: sessionStorage,
+// and localStorage without a profile or under an opaque top-level
+// origin. It has the per-area quota and storage events of a profile
+// area (storageevent.go).
+type memStorage = profile.Storage

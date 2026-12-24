@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"browser/dom"
+	"browser/internal/i18n"
 	"browser/netload"
 	"browser/xml"
 )
@@ -70,13 +71,13 @@ func (ds *docState) loadXML(resp *netload.Response, ct string) {
 		if ds.unloaded || ds.aborted || ds.parseDone {
 			return
 		}
-		ds.p.safely("xml parser", func() {
+		ds.p.safely("xml parser", func() { // i18n:ignore (task name)
 			_, err := xml.ParseBytes(body, xml.Options{
 				ContentType: ct,
 				Charset:     charset,
 				Document:    ds.doc,
 				OnScript:    ds.onScript,
-				Abort:       func() bool { return ds.unloaded || ds.aborted },
+				Abort:       func() bool { return ds.unloaded || ds.aborted || ds.doc.BudgetExceeded() },
 			})
 			if err != nil && err != xml.ErrAborted && !ds.unloaded {
 				ds.xmlParseError(err)
@@ -95,7 +96,7 @@ func (ds *docState) xmlParseError(err error) {
 	d := ds.doc
 	pe := d.NewElementPrefix(dom.NamespaceHTML, "", "parsererror")
 	pe.SetAttribute("style", "display:block;white-space:pre-wrap;border:2px solid #c77;margin:0 0 1em;padding:1em;background:#fdd;color:#000;font:13px monospace")
-	_ = pe.AppendChild(d.CreateTextNode("This page contains the following errors:\n" + err.Error()))
+	_ = pe.AppendChild(d.CreateTextNode(i18n.T("xmldoc.parse_errors", "This page contains the following errors:") + "\n" + err.Error()))
 	if root := d.DocumentElement(); root != nil {
 		_ = root.InsertBefore(pe, root.FirstChild)
 	} else {

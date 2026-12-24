@@ -62,6 +62,7 @@ func (ds *docState) setImgCurrent(n *dom.Node, u string) {
 	}
 	ds.unregisterImg(n)
 	n.SetUserData(imgReqKey, &imgNodeReq{owner: ds.nodeOwner(), u: u})
+	ds.setImgHeld(n, "") // a detached element shows nothing (imghold.go)
 }
 
 // parkImg moves the current request of a removed element from the
@@ -73,6 +74,7 @@ func (ds *docState) parkImg(n *dom.Node) {
 	}
 	ds.unregisterImg(n)
 	n.SetUserData(imgReqKey, &imgNodeReq{owner: ds.nodeOwner(), u: u})
+	ds.setImgHeld(n, "") // a detached element shows nothing (imghold.go)
 }
 
 // registerImg and unregisterImg maintain ds.imgNodes together with its

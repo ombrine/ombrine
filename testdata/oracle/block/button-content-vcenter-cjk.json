@@ -1,0 +1,16 @@
+{
+  "title": "Search buttons with explicit heights centre their CJK labels",
+  "source": "dogfood reduction (jd.com, baidu, weibo search buttons)",
+  "probes": [
+    {
+      "js": "(function(){var e=document.querySelector('.jd');var b=e.getBoundingClientRect();var r=document.createRange();r.selectNodeContents(e);var t=r.getBoundingClientRect();return [Math.round(b.height),Math.round(t.top-b.top),Math.round(b.bottom-t.bottom)]})()"
+    },
+    {
+      "js": "(function(){var e=document.querySelector('.baidu');var b=e.getBoundingClientRect();var r=document.createRange();r.selectNodeContents(e);var t=r.getBoundingClientRect();return [Math.round(b.height),Math.round(t.top-b.top),Math.round(b.bottom-t.bottom)]})()"
+    },
+    {
+      "js": "(function(){var e=document.querySelector('.weibo');var b=e.getBoundingClientRect();var r=document.createRange();r.selectNodeContents(e);var t=r.getBoundingClientRect();return [Math.round(b.height),Math.round(t.top-b.top),Math.round(b.bottom-t.bottom)]})()"
+    }
+  ],
+  "allow_errors": true
+}

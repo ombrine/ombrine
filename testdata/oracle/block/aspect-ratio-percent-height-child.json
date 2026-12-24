@@ -1,0 +1,19 @@
+{
+  "title": "height:100% children inside an aspect-ratio parent with a definite width and auto height",
+  "source": "dogfood reduction (nos.nl hero photo collapses to 0px; wired.com portrait video)",
+  "probes": [
+    {
+      "layout": "#fig"
+    },
+    {
+      "layout": "#btn"
+    },
+    {
+      "layout": "#gridWrap"
+    },
+    {
+      "layout": "#gridChild"
+    }
+  ],
+  "allow_errors": true
+}

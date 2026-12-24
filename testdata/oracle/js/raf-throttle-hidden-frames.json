@@ -1,0 +1,14 @@
+{
+  "title": "requestAnimationFrame is throttled in hidden and offscreen cross-origin frames, not in same-origin ones",
+  "source": "original (Android dogfood idle CPU: rendering of offscreen and hidden cross-origin frames, as ad frames, is throttled by Chromium)",
+  "wait": "Object.keys(R).length==7",
+  "probes": [
+    {"js": "R.visible"},
+    {"js": "R.displaynone"},
+    {"js": "R.offscreen"},
+    {"js": "R.hidden"},
+    {"js": "R.zerosize"},
+    {"js": "R.samedisplaynone"},
+    {"js": "R.sameoffscreen"}
+  ]
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"browser/internal/i18n"
 	"browser/profile"
 )
 
@@ -44,12 +45,14 @@ type ntpField struct{ Name, Value string }
 
 type ntpData struct {
 	Private      bool
+	SharedBM     bool // a private window of a regular run: bookmarks and passwords are the regular profile's (profile.ShareBookmarks)
 	Tiles        []ntpTile
 	Action       htmltemplate.URL // search form
 	Field        string           // query parameter
 	Hidden       []ntpField
 	EngineName   string
 	HistoryEmpty bool
+	PrivateText  htmltemplate.HTML // the private window's explanation
 }
 
 // newTabPage builds about:newtab; ok is false for other URLs.
@@ -58,12 +61,19 @@ func (p *Page) newTabPage(u *url.URL) (string, bool) {
 		return "", false
 	}
 	prof := p.cfg.Profile
-	d := ntpData{Private: prof.Private()}
+	d := ntpData{Private: prof.Private(), SharedBM: prof.BookmarksShared()}
 	prefs := profile.DefaultPrefs()
 	if prof != nil {
 		prefs = prof.Prefs().Get()
 	}
 	d.Action, d.Field, d.Hidden, d.EngineName = ntpSearchForm(prefs)
+	if d.Private {
+		kept := i18n.T("newtabpage.private_kept_files", "Files you download are kept.")
+		if d.SharedBM {
+			kept = i18n.T("newtabpage.private_kept_shared", "Bookmarks you add, passwords you choose to save and files you download are kept.")
+		}
+		d.PrivateText = markupHTML(i18n.T("newtabpage.private_text", "Others who use this device won't see your activity here. Pages you open in private windows are not kept in the browser's history, and their cookies, site data and cache are deleted when you close {all}.", "all", emph(i18n.T("newtabpage.private_all", "all private windows"))) + " " + kept)
+	}
 	if prof != nil && !d.Private {
 		favs := prof.Favicons()
 		for _, s := range prof.History().TopSites(ntpTiles) {
@@ -101,7 +111,7 @@ func (p *Page) newTabPage(u *url.URL) (string, bool) {
 // template whose %s is not a whole query value, uses about:search.
 func ntpSearchForm(prefs profile.Prefs) (action htmltemplate.URL, field string, hidden []ntpField, name string) {
 	const mark = "ntpquerymark"
-	action, field, name = "about:search", "q", "the web"
+	action, field, name = "about:search", "q", i18n.T("newtabpage.the_web", "the web")
 	for _, e := range profile.SearchEngines {
 		if e.ID == prefs.SearchEngine && e.Template != "" {
 			name = e.Name
@@ -189,7 +199,8 @@ form.search input[type=search]:focus{border-color:#1a73e8;box-shadow:0 1px 6px r
 .tile:hover .ic{background:#e8eaed}
 .tile img{width:24px;height:24px}
 .tile .lt{font-size:20px;color:#5f6368}
-.tile .t{display:block;font-size:13px;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:13px;line-height:16px;padding:0 8px;overflow:hidden;overflow-wrap:anywhere}
+.tile:focus-visible,a:focus-visible,button:focus-visible{outline:2px solid #1a73e8;outline-offset:2px}
 .hint{color:#5f6368;font-size:14px}
 @media (prefers-color-scheme: dark){
 body{background:#202124;color:#e8eaed}
@@ -199,6 +210,7 @@ form.search input[type=search]:focus{border-color:#8ab4f8;box-shadow:none}
 .tile:hover{background:#303134}
 .tile .ic,.tile:hover .ic{background:#3c4043}
 .tile .lt,.hint{color:#bdc1c6}
+.tile:focus-visible,a:focus-visible,button:focus-visible{outline-color:#8ab4f8}
 }
 html.private{color-scheme:dark}
 html.private body{background:#241f2d;color:#ece8f2}
@@ -211,16 +223,19 @@ html.private body{background:#241f2d;color:#ece8f2}
 .private h2{font-size:15px;margin:0 0 6px;color:#ece8f2}
 .private ul{margin:0;padding-left:20px;line-height:1.7;color:#d4cee0}
 .private b{color:#c9a0ff;font-weight:normal}
+html.private a:focus-visible{outline-color:#c9a0ff}
 `
 
-var ntpTemplate = htmltemplate.Must(htmltemplate.New("ntp").Parse(`<!DOCTYPE html>
-<html{{if .Private}} class="private"{{end}}><head><meta charset="utf-8"><title>New Tab</title><style>` + ntpCSS + `</style></head><body><main>
+// The <title> stays "New Tab": the tab strip shows that placeholder title
+// translated (ui/tabstrip.go).
+var ntpTemplate = htmltemplate.Must(htmltemplate.New("ntp").Funcs(i18n.Funcs()).Parse(`<!DOCTYPE html>
+<html lang="{{Lang}}"{{if .Private}} class="private"{{end}}><head><meta charset="utf-8"><title>New Tab</title><style>` + ntpCSS + `</style></head><body><main>
 {{if .Private}}<div class="glyph"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><g fill="#c9a0ff"><rect x="12" y="7" width="16" height="9" rx="3"/><rect x="6" y="16" width="28" height="3" rx="1.5"/></g><g fill="none" stroke="#c9a0ff" stroke-width="2.6"><circle cx="13" cy="27" r="5"/><circle cx="27" cy="27" r="5"/><path d="M18 27h4"/></g></svg></div>
-<h1>You're in a private window</h1>
-<p>Others who use this device won't see your activity here. Pages you open in private windows are not kept in the browser's history, and their cookies, site data and cache are deleted when you close <b>all private windows</b>. Files you download are kept.</p>
-<div class="cols"><div><h2>The browser won't save</h2><ul><li>Your browsing history</li><li>Cookies and site data</li><li>Information entered in forms</li></ul></div>
-<div><h2>Your activity might still be visible to</h2><ul><li>Websites you visit</li><li>Your employer or school</li><li>Your internet service provider</li></ul></div></div>
-{{else}}<form class="search" action="{{.Action}}" method="get" role="search">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="search" name="{{.Field}}" maxlength="` + "2048" + `" placeholder="Search {{.EngineName}}" aria-label="Search {{.EngineName}}"></form>
-{{if .Tiles}}<nav class="tiles" aria-label="Shortcuts">{{range .Tiles}}<a class="tile" href="{{.Link}}" title="{{.Title}}"><span class="ic">{{if .Icon}}<img src="{{.Icon}}" alt="">{{else}}<span class="lt">{{.Letter}}</span>{{end}}</span><span class="t">{{.Title}}</span></a>{{end}}</nav>
-{{else if .HistoryEmpty}}<p class="hint">Sites you visit often will appear here.</p>{{end}}
+<h1>{{T "newtabpage.private_title" "You're in a private window"}}</h1>
+<p>{{.PrivateText}}</p>
+<div class="cols"><div><h2>{{T "newtabpage.wont_save" "The browser won't save"}}</h2><ul><li>{{T "newtabpage.wont_save_history" "Your browsing history"}}</li><li>{{T "newtabpage.wont_save_cookies" "Cookies and site data"}}</li><li>{{T "newtabpage.wont_save_forms" "Information entered in forms"}}</li></ul></div>
+<div><h2>{{T "newtabpage.visible_to" "Your activity might still be visible to"}}</h2><ul><li>{{T "newtabpage.visible_sites" "Websites you visit"}}</li><li>{{T "newtabpage.visible_employer" "Your employer or school"}}</li><li>{{T "newtabpage.visible_isp" "Your internet service provider"}}</li></ul></div></div>
+{{else}}<form class="search" action="{{.Action}}" method="get" role="search">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="search" name="{{.Field}}" maxlength="` + "2048" + `" placeholder="{{T "newtabpage.search_ph" "Search {engine}" "engine" .EngineName}}" aria-label="{{T "newtabpage.search_ph" "Search {engine}" "engine" .EngineName}}"></form>
+{{if .Tiles}}<nav class="tiles" aria-label="{{T "newtabpage.shortcuts" "Shortcuts"}}">{{range .Tiles}}<a class="tile" href="{{.Link}}" title="{{.Title}}"><span class="ic">{{if .Icon}}<img src="{{.Icon}}" alt="">{{else}}<span class="lt">{{.Letter}}</span>{{end}}</span><span class="t">{{.Title}}</span></a>{{end}}</nav>
+{{else if .HistoryEmpty}}<p class="hint">{{T "newtabpage.hint" "Sites you visit often will appear here."}}</p>{{end}}
 {{end}}</main></body></html>`))

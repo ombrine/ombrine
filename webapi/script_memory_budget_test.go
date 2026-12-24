@@ -1,7 +1,7 @@
 package webapi_test
 
 // Go memory that script makes the bindings hold outside the JS heap is
-// charged to the page's budget (SECURITY_STATUS.md: script-held memory
+// charged to the page's budget (docs/security-status.md: script-held memory
 // outside every budget): script-built Blob/File bytes, blob URL store
 // entries, queued BroadcastChannel messages, IndexedDB values staged by
 // a transaction, queued Web Crypto jobs on big inputs. And Web

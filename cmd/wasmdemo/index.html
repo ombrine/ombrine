@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ombrine (WebAssembly)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #202124; }
+  #browsergo { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+  #status { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%);
+    color: #e8eaed; font: 15px/1.5 sans-serif; text-align: center; white-space: pre-line; }
+</style>
+</head>
+<body>
+<canvas id="browsergo"></canvas>
+<div id="status">Loading Ombrine…</div>
+<script src="config.js"></script>
+<script src="wasm_exec.js"></script>
+<script>
+"use strict";
+// Query parameters (all optional): url = first page; proxy = relay
+// WebSocket URL (cmd/wsproxy); token = relay token; wasm = module URL;
+// args = extra command-line flags, space-separated; env = environment
+// variables, comma-separated NAME=value (e.g. GOGC=50).
+const q = new URLSearchParams(location.search);
+globalThis.browserGo = Object.assign({}, globalThis.browserGo || {});
+if (q.has("proxy")) browserGo.proxy = q.get("proxy");
+if (q.has("token")) browserGo.token = q.get("token");
+const stats = globalThis.browserGoStats = { start: performance.now(), log: [] };
+// keep the module's stderr/stdout (console) for test drivers, bounded
+for (const k of ["log", "warn", "error"]) {
+  const orig = console[k].bind(console);
+  console[k] = (...a) => { if (stats.log.length < 2000) stats.log.push(a.join(" ")); orig(...a); };
+}
+// milestones on the console too (headless drivers read it)
+const mark = (k) => { stats[k] = performance.now(); console.log("wasmdemo: " + k + " at " + Math.round(stats[k]) + " ms"); };
+const fp = setInterval(() => {
+  if (stats.firstPaint) { clearInterval(fp); console.log("wasmdemo: firstPaint at " + Math.round(stats.firstPaint) + " ms"); }
+}, 100);
+const status = document.getElementById("status");
+const say = (s) => { status.textContent = s; };
+
+async function boot() {
+  const go = new Go();
+  const url = q.get("url") || browserGo.home || "http://demo.test/";
+  go.argv = ["browser", "-no-first-run"].concat((q.get("args") || "").split(" ").filter(Boolean), [url]);
+  go.env = Object.assign({ HOME: "/home/web", LANG: (navigator.language || "en-US").replace("-", "_") + ".UTF-8" }, browserGo.env || {});
+  for (const kv of (q.get("env") || "").split(",").filter(Boolean)) {
+    const i = kv.indexOf("=");
+    if (i > 0) go.env[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  const src = q.get("wasm") || browserGo.wasm || "browser.wasm";
+  // the module has no certificate store: hand it the server's bundle
+  if (!browserGo.roots) {
+    try { const r = await fetch("roots.pem"); if (r.ok) browserGo.roots = await r.text(); } catch (e) {}
+  }
+  let inst;
+  if (WebAssembly.instantiateStreaming) {
+    inst = await WebAssembly.instantiateStreaming(fetch(src), go.importObject);
+  } else {
+    const buf = await (await fetch(src)).arrayBuffer();
+    mark("fetched");
+    inst = await WebAssembly.instantiate(buf, go.importObject);
+  }
+  mark("instantiated");
+  globalThis.browserGoInstance = inst.instance;
+  say("");
+  status.style.display = "none";
+  mark("running");
+  await go.run(inst.instance);
+  mark("exited");
+  status.style.display = "";
+  say("Ombrine exited (code " + go.exitCode + ").");
+}
+boot().catch((e) => { stats.error = String(e); say("Ombrine failed to start:\n" + e); console.error(e); });
+</script>
+</body>
+</html>

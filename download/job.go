@@ -70,6 +70,7 @@ func (j *job) snapshot() Item {
 	it.CanResume = it.State == StatePaused || it.State == StateFailed && j.retryable() && j.tmp != "" && j.resumable
 	it.CanRetry = !j.running && (it.State == StateFailed || it.State == StateCancelled) && j.retryable()
 	it.Executable = it.Name != "" && IsExecutable(it.Name) || j.execContent
+	it.Kept = j.kept
 	return it
 }
 
@@ -505,6 +506,9 @@ func (j *job) progress(gen int, n int64) {
 func (j *job) fetch(ctx context.Context, offset int64) (*netload.Response, *netload.Stream, error) {
 	r := j.req
 	l := j.m.cfg.Loader
+	if r.Loader != nil {
+		l = r.Loader // the initiating tab's profile (Request.Loader)
+	}
 	if l == nil {
 		return nil, nil, errors.New("no loader")
 	}
@@ -514,7 +518,8 @@ func (j *job) fetch(ctx context.Context, offset int64) (*netload.Response, *netl
 	}
 	nreq := netload.Request{URL: r.URL, Method: r.method(), Body: r.Body, Dest: dest,
 		Initiator: r.Initiator, TopLevel: r.TopLevel, ReferrerPolicy: r.ReferrerPolicy, NoReferrer: r.NoReferrer,
-		InitiatorAddressSpace: r.InitiatorAddressSpace, Download: true, MaxBodySize: maxDownloadBytes}
+		InitiatorAddressSpace: r.InitiatorAddressSpace, Download: true, MaxBodySize: maxDownloadBytes,
+		CrossSiteAncestor: r.CrossSiteAncestor}
 	h := http.Header{}
 	if r.ContentType != "" {
 		h.Set("Content-Type", r.ContentType)
@@ -631,7 +636,7 @@ func (j *job) end(gen int, err error) {
 func shortErr(err error) string {
 	s := err.Error()
 	if errors.Is(err, context.Canceled) {
-		s = "Cancelled"
+		s = "Canceled"
 	}
 	if len(s) > 200 {
 		s = s[:200]

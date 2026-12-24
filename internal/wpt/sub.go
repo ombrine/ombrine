@@ -185,6 +185,9 @@ func (sc *subContext) eval(expr string) (string, bool) {
 				if !ok && field == "headers" {
 					v, ok = m[strings.ToLower(t.val)]
 				}
+				if !ok && field == "GET" {
+					v, ok = "", true // wptserve's FirstWrapper: a missing parameter is ""
+				}
 				if !ok {
 					return "", false
 				}

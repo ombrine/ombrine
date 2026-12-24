@@ -1,0 +1,13 @@
+{
+  "title": "Display:block button with padding and a fixed height, and a button with a block child span",
+  "source": "dogfood reduction (easyjet cookie buttons, ebay Search)",
+  "probes": [
+    {
+      "js": "document.getElementById(\"out\").textContent"
+    },
+    {
+      "js": "(function(){var e=document.querySelector('#btn-block');var b=e.getBoundingClientRect();var r=document.createRange();r.selectNodeContents(e);var t=r.getBoundingClientRect();return [Math.round(b.height),Math.round(t.top-b.top),Math.round(b.bottom-t.bottom)]})()"
+    }
+  ],
+  "allow_errors": true
+}

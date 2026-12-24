@@ -52,7 +52,11 @@ type Cookie struct {
 	Expires     time.Time // zero for session cookies
 	Created     time.Time
 	LastAccess  time.Time
-	seq         uint64
+	// Partition is the cookie partition key (the top-level site the
+	// cookie was set under, "https://example.com"; cookiepartition.go),
+	// "" for unpartitioned cookies.
+	Partition string
+	seq       uint64
 }
 
 // CookieContext describes the request a cookie operation belongs to.
@@ -68,6 +72,12 @@ type CookieContext struct {
 	// FromScript marks document.cookie access: HttpOnly cookies are
 	// neither returned nor settable.
 	FromScript bool
+	// TopLevelSite is the top-level document's URL: its site is the
+	// partition key of the operation (cookiepartition.go). Unlike
+	// SiteForCookies it stays the real top-level site in nested
+	// cross-site frames. nil: the request URL for top-level navigations,
+	// else SiteForCookies.
+	TopLevelSite *url.URL
 }
 
 // CookieJar is an in-memory cookie store implementing http.CookieJar with
@@ -87,33 +97,29 @@ type CookieJar struct {
 	count    int
 	seq      uint64
 	now      func() time.Time
-	// blockTP reports whether third-party cookies are blocked
-	// (SetThirdPartyBlocker)
-	blockTP atomic.Pointer[func() bool]
+	// policy decides third-party contexts (SetThirdPartyPolicy,
+	// cookiepartition.go)
+	policy atomic.Pointer[ThirdPartyCookiePolicy]
 }
 
-// SetThirdPartyBlocker installs fn, asked on every cookie operation: when
-// it returns true, cookies are neither sent nor stored (nor visible to
-// document.cookie) in a third-party context, i.e. when the request's or
-// document's site for cookies is cross-site with the cookie URL; top-level
-// navigations stay first-party. nil removes it. Goroutine-safe; fn must be
-// cheap and goroutine-safe (the profile reads its prefs).
+// SetThirdPartyBlocker installs fn, asked on every cookie operation in a
+// third-party context (the request's or document's site for cookies is
+// cross-site with the cookie URL; top-level navigations stay
+// first-party): true blocks every cookie there, false allows
+// unpartitioned ones (SetThirdPartyPolicy with ThirdPartyCookiesBlock or
+// ThirdPartyCookiesAllow). nil removes the policy. Goroutine-safe; fn
+// must be cheap and goroutine-safe.
 func (j *CookieJar) SetThirdPartyBlocker(fn func() bool) {
 	if fn == nil {
-		j.blockTP.Store(nil)
+		j.SetThirdPartyPolicy(nil)
 		return
 	}
-	j.blockTP.Store(&fn)
-}
-
-// thirdPartyBlocked reports whether a cookie operation for u in ctx is
-// refused by third-party cookie blocking.
-func (j *CookieJar) thirdPartyBlocked(u *url.URL, ctx CookieContext, sameSite bool) bool {
-	if sameSite || (ctx.TopLevelNav && !ctx.FromScript) {
-		return false
-	}
-	fn := j.blockTP.Load()
-	return fn != nil && (*fn)()
+	j.SetThirdPartyPolicy(func(top, site string) ThirdPartyCookieMode {
+		if fn() {
+			return ThirdPartyCookiesBlock
+		}
+		return ThirdPartyCookiesAllow
+	})
 }
 
 // NewCookieJar returns an empty jar with default limits.
@@ -346,8 +352,19 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	if c.SameSite != http.SameSiteNoneMode && !sameSiteCtx && !(ctx.TopLevelNav && !ctx.FromScript) {
 		return false, false
 	}
-	if j.thirdPartyBlocked(u, ctx, sameSiteCtx) {
+	// partitioning (cookiepartition.go): a Partitioned cookie (Secure
+	// only, as in Chromium) goes to the top-level site's partition; so
+	// does every cookie of a third-party context that only has one
+	sc := j.scope(u, ctx, sameSiteCtx)
+	if sc.none() || (c.Partitioned && !c.Secure) {
 		return false, false
+	}
+	partition := ""
+	if c.Partitioned || !sc.unpart {
+		if sc.part == "" {
+			return false, false
+		}
+		partition = sc.part
 	}
 	now := j.clock()
 	var expires time.Time
@@ -368,7 +385,7 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 		}
 	}
 
-	reg := registrableDomain(domain)
+	reg := bucketKey(registrableDomain(domain), partition)
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.byDomain == nil {
@@ -399,7 +416,7 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	}
 	nc := &Cookie{Name: c.Name, Value: c.Value, Domain: domain, Path: path, HostOnly: hostOnly,
 		Secure: c.Secure, HttpOnly: c.HttpOnly, SameSite: c.SameSite, Persistent: persistent,
-		Priority: httpCookiePriority(c), Expires: expires, Created: now, LastAccess: now}
+		Priority: httpCookiePriority(c), Expires: expires, Created: now, LastAccess: now, Partition: partition}
 	if old != nil {
 		nc.Created, nc.seq = old.Created, old.seq
 	} else {
@@ -434,6 +451,9 @@ func (j *CookieJar) enforceLimits(reg string, now time.Time) {
 		if b := j.byDomain[reg]; len(b) > maxPer {
 			j.purgeDomain(b, maxPer)
 		}
+	}
+	if b := j.byDomain[reg]; b != nil && bucketPartitioned(reg) {
+		j.enforcePartitionBytes(b)
 	}
 	if j.count > maxTotal {
 		j.purgeExpired(now)
@@ -670,15 +690,38 @@ func (j *CookieJar) matching(u *url.URL, ctx CookieContext) []*Cookie {
 	host := canonicalHost(u)
 	secureURL := cookieURLSecure(u)
 	sameSite := SameSite(u, ctx.SiteForCookies)
-	if j.thirdPartyBlocked(u, ctx, sameSite) {
+	sc := j.scope(u, ctx, sameSite)
+	if sc.none() {
 		return nil
 	}
 	now := j.clock()
 	path := u.EscapedPath()
+	reg := registrableDomain(host)
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	bucket := j.byDomain[registrableDomain(host)]
 	var out []*Cookie
+	var buckets [2]map[string]*Cookie
+	if sc.unpart {
+		buckets[0] = j.byDomain[reg]
+	}
+	if sc.part != "" {
+		buckets[1] = j.byDomain[bucketKey(reg, sc.part)]
+	}
+	for _, bucket := range buckets {
+		out = j.matchBucket(out, bucket, host, path, secureURL, sameSite, ctx, now)
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if len(out[a].Path) != len(out[b].Path) {
+			return len(out[a].Path) > len(out[b].Path)
+		}
+		return out[a].seq < out[b].seq
+	})
+	return out
+}
+
+// matchBucket appends the cookies of bucket to send to host/path
+// (j.mu held); expired cookies are dropped on the way.
+func (j *CookieJar) matchBucket(out []*Cookie, bucket map[string]*Cookie, host, path string, secureURL, sameSite bool, ctx CookieContext, now time.Time) []*Cookie {
 	for id, c := range bucket {
 		if c.Persistent && !c.Expires.After(now) {
 			delete(bucket, id)
@@ -709,12 +752,6 @@ func (j *CookieJar) matching(u *url.URL, ctx CookieContext) []*Cookie {
 		c.LastAccess = now
 		out = append(out, c)
 	}
-	sort.Slice(out, func(a, b int) bool {
-		if len(out[a].Path) != len(out[b].Path) {
-			return len(out[a].Path) > len(out[b].Path)
-		}
-		return out[a].seq < out[b].seq
-	})
 	return out
 }
 
@@ -751,9 +788,22 @@ func (j *CookieJar) DocumentCookie(u, siteForCookies *url.URL) string {
 	return j.CookieHeader(u, CookieContext{SiteForCookies: siteForCookies, FromScript: true})
 }
 
+// DocumentCookieIn is DocumentCookie with the top-level document's URL,
+// whose site is the cookie partition key (cookiepartition.go); nil
+// means siteForCookies.
+func (j *CookieJar) DocumentCookieIn(u, siteForCookies, topLevel *url.URL) string {
+	return j.CookieHeader(u, CookieContext{SiteForCookies: siteForCookies, FromScript: true, TopLevelSite: topLevel})
+}
+
 // SetDocumentCookie implements the document.cookie setter. It reports
 // whether the cookie was stored (or deleted).
 func (j *CookieJar) SetDocumentCookie(u, siteForCookies *url.URL, line string) bool {
+	return j.SetDocumentCookieIn(u, siteForCookies, nil, line)
+}
+
+// SetDocumentCookieIn is SetDocumentCookie with the top-level document's
+// URL (DocumentCookieIn).
+func (j *CookieJar) SetDocumentCookieIn(u, siteForCookies, topLevel *url.URL, line string) bool {
 	if len(line) > 2*DefaultMaxCookieSize {
 		return false
 	}
@@ -761,7 +811,7 @@ func (j *CookieJar) SetDocumentCookie(u, siteForCookies *url.URL, line string) b
 	if c == nil {
 		return false
 	}
-	ok, p := j.setOneP(u, c, CookieContext{SiteForCookies: siteForCookies, FromScript: true})
+	ok, p := j.setOneP(u, c, CookieContext{SiteForCookies: siteForCookies, FromScript: true, TopLevelSite: topLevel})
 	if p {
 		j.changed()
 	}
@@ -842,6 +892,9 @@ func (j *CookieJar) Import(cookies []Cookie) {
 		if c.Priority < CookiePriorityLow || c.Priority > CookiePriorityHigh {
 			c.Priority = CookiePriorityMedium
 		}
+		if c.Partition != "" && (!validPartitionKey(c.Partition) || !c.Secure) {
+			continue
+		}
 		nc := c
 		nc.Domain = domain
 		if nc.Created.IsZero() || nc.Created.After(now) {
@@ -850,7 +903,7 @@ func (j *CookieJar) Import(cookies []Cookie) {
 		if nc.LastAccess.IsZero() || nc.LastAccess.After(now) {
 			nc.LastAccess = nc.Created
 		}
-		reg := registrableDomain(domain)
+		reg := bucketKey(registrableDomain(domain), nc.Partition)
 		bucket := j.byDomain[reg]
 		if bucket == nil {
 			bucket = map[string]*Cookie{}

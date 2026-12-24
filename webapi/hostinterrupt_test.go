@@ -11,7 +11,7 @@ import (
 	"browser/webapi/webapitest"
 )
 
-// Regression tests for SECURITY_STATUS top 9: native work started by one
+// Regression tests for docs/security-status.md top 9: native work started by one
 // host call must either finish quickly or stop soon after the script is
 // interrupted (Stop, time limit, close).
 

@@ -207,8 +207,8 @@ func TestContentEditableEditing(t *testing.T) {
 	// select all and paste plain text with a line break
 	cb := &memClip{s: "one\ntwo"}
 	tp.do(func(d *Doc) { d.ds.p.cfg.Clipboard = cb })
-	tp.key("a", platform.ModCtrl)
-	tp.key("v", platform.ModCtrl)
+	tp.key("a", primaryMod())
+	tp.key("v", primaryMod())
 	wantJS(t, tp, "[ed.textContent,ed.getElementsByTagName('br').length>0]", `["onetwo",true]`)
 }
 

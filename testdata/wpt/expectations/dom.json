@@ -50,7 +50,6 @@
    ]
   },
   "/dom/events/Event-dispatch-single-activation-behavior.html": {
-   "status": "TIMEOUT",
    "fail": [
     "When clicking child \u003cFORM\u003e\u003cBUTTON type=reset\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cINPUT type=reset\u003e\u003c/INPUT\u003e\u003c/FORM\u003e, only child should be activated.",
     "When clicking child \u003cFORM\u003e\u003cBUTTON type=submit\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cINPUT type=image\u003e\u003c/INPUT\u003e\u003c/FORM\u003e, only child should be activated.",
@@ -81,11 +80,6 @@
     "Constructed GamepadEvent timestamp should be high resolution and have the same time origin as performance.now()"
    ]
   },
-  "/dom/events/Event-timestamp-safe-resolution.html": {
-   "fail": [
-    "Event timestamp should not have a resolution better than 5 microseconds"
-   ]
-  },
   "/dom/events/EventListener-handleEvent-cross-realm.html": {
    "fail": [
     "EventListener is cross-realm callable revoked Proxy",
@@ -99,9 +93,6 @@
    "status": "TIMEOUT"
   },
   "/dom/events/EventListener-incumbent-global-2.sub.html": {
-   "status": "TIMEOUT"
-  },
-  "/dom/events/EventListener-invoke-legacy.html": {
    "status": "TIMEOUT"
   },
   "/dom/events/EventListenerOptions-capture.html": {
@@ -120,23 +111,13 @@
     "Click on pseudo-element that disappears on mousedown"
    ]
   },
-  "/dom/events/event-global-event-targets.html": {
-   "fail": [
-    "An event target's _document property does not affect window.event",
-    "window.event is set when dispatching on AbortSignal",
-    "window.event is set when dispatching on EventTarget",
-    "window.event is set when dispatching on FileReader",
-    "window.event is set when dispatching on Performance"
-   ]
-  },
   "/dom/events/event-global-extra.window.html": {
    "fail": [
     "Listener from a different global",
     "window.event and element from another document",
     "window.event and moving an element post-dispatch",
     "window.event for constructors from another global: EventTarget",
-    "window.event for constructors from another global: XMLHttpRequest",
-    "window.event should not be affected by nodes moving post-dispatch"
+    "window.event for constructors from another global: XMLHttpRequest"
    ]
   },
   "/dom/events/event-global-is-still-set-when-coercing-beforeunload-result.html": {
@@ -147,22 +128,6 @@
   "/dom/events/event-global-is-still-set-when-reporting-exception-onerror.html": {
    "fail": [
     "window.onerror handler restores window.event after it reports an exception"
-   ]
-  },
-  "/dom/events/event-global-set-before-handleEvent-lookup.window.html": {
-   "fail": [
-    "window.event is set before 'handleEvent' lookup"
-   ]
-  },
-  "/dom/events/event-global.html": {
-   "fail": [
-    "window.event is only defined during dispatch",
-    "window.event is set to the current event during dispatch",
-    "window.event is set to the current event, which is the event passed to dispatch",
-    "window.event is set to the current event, which is the event passed to dispatch (2)",
-    "window.event is undefined if the target is in a shadow tree (event dispatched inside shadow tree)",
-    "window.event is undefined if the target is in a shadow tree (event dispatched outside shadow tree)",
-    "window.event is undefined inside window.onerror if the target is in a shadow tree (ErrorEvent dispatched inside shadow tree)"
    ]
   },
   "/dom/events/event-listener-not-fully-active-adopted-node.html": {
@@ -177,9 +142,6 @@
     "Dispatch still happens for an EventTarget in a removed iframe, only the listeners are skipped",
     "Window of a removed iframe"
    ]
-  },
-  "/dom/events/no-focus-events-at-clicking-editable-content-in-link.html": {
-   "status": "TIMEOUT"
   },
   "/dom/events/non-cancelable-when-passive/non-passive-mousewheel-event-listener-on-body.html": {
    "fail": [
@@ -362,42 +324,6 @@
     "Synthetic touchend event with interface TouchEvent is not cancelable",
     "Synthetic touchmove event with interface TouchEvent is not cancelable",
     "Synthetic touchstart event with interface TouchEvent is not cancelable"
-   ]
-  },
-  "/dom/events/passive-by-default.html": {
-   "fail": [
-    "mousewheel listener is passive by default for HTMLBodyElement",
-    "mousewheel listener is passive by default for HTMLDocument",
-    "mousewheel listener is passive by default for HTMLHtmlElement",
-    "mousewheel listener is passive by default for Window",
-    "mousewheel listener is passive with {passive:undefined} for HTMLBodyElement",
-    "mousewheel listener is passive with {passive:undefined} for HTMLDocument",
-    "mousewheel listener is passive with {passive:undefined} for HTMLHtmlElement",
-    "mousewheel listener is passive with {passive:undefined} for Window",
-    "touchmove listener is passive by default for HTMLBodyElement",
-    "touchmove listener is passive by default for HTMLDocument",
-    "touchmove listener is passive by default for HTMLHtmlElement",
-    "touchmove listener is passive by default for Window",
-    "touchmove listener is passive with {passive:undefined} for HTMLBodyElement",
-    "touchmove listener is passive with {passive:undefined} for HTMLDocument",
-    "touchmove listener is passive with {passive:undefined} for HTMLHtmlElement",
-    "touchmove listener is passive with {passive:undefined} for Window",
-    "touchstart listener is passive by default for HTMLBodyElement",
-    "touchstart listener is passive by default for HTMLDocument",
-    "touchstart listener is passive by default for HTMLHtmlElement",
-    "touchstart listener is passive by default for Window",
-    "touchstart listener is passive with {passive:undefined} for HTMLBodyElement",
-    "touchstart listener is passive with {passive:undefined} for HTMLDocument",
-    "touchstart listener is passive with {passive:undefined} for HTMLHtmlElement",
-    "touchstart listener is passive with {passive:undefined} for Window",
-    "wheel listener is passive by default for HTMLBodyElement",
-    "wheel listener is passive by default for HTMLDocument",
-    "wheel listener is passive by default for HTMLHtmlElement",
-    "wheel listener is passive by default for Window",
-    "wheel listener is passive with {passive:undefined} for HTMLBodyElement",
-    "wheel listener is passive with {passive:undefined} for HTMLDocument",
-    "wheel listener is passive with {passive:undefined} for HTMLHtmlElement",
-    "wheel listener is passive with {passive:undefined} for Window"
    ]
   },
   "/dom/events/relatedTarget.window.html": {
@@ -631,34 +557,39 @@
    ]
   },
   "/dom/events/webkit-animation-end-event.html": {
-   "fail_others": true,
-   "pass": [
-    "dispatchEvent of a webkitAnimationEnd event does not trigger an unprefixed event handler or listener",
-    "webkitAnimationEnd event listener is case sensitive",
-    "webkitAnimationEnd event listener should not trigger if an unprefixed event handler also exists",
-    "webkitAnimationEnd event listener should not trigger if an unprefixed listener also exists"
+   "fail": [
+    "dispatchEvent of a webkitAnimationEnd event does trigger a prefixed event handler or listener",
+    "dispatchEvent of an animationend event does not trigger a prefixed event handler or listener",
+    "event types for prefixed and unprefixed animationend event handlers should be named appropriately",
+    "onanimationend and onwebkitanimationend are not aliases",
+    "onwebkitanimationend event handler should not trigger if an unprefixed event handler also exists",
+    "onwebkitanimationend event handler should not trigger if an unprefixed listener also exists",
+    "onwebkitanimationend event handler should trigger for an animation"
    ]
   },
   "/dom/events/webkit-animation-iteration-event.html": {
-   "fail_others": true,
-   "pass": [
-    "dispatchEvent of a webkitAnimationIteration event does not trigger an unprefixed event handler or listener",
-    "webkitAnimationIteration event listener is case sensitive",
-    "webkitAnimationIteration event listener should not trigger if an unprefixed event handler also exists",
-    "webkitAnimationIteration event listener should not trigger if an unprefixed listener also exists"
+   "fail": [
+    "dispatchEvent of a webkitAnimationIteration event does trigger a prefixed event handler or listener",
+    "dispatchEvent of an animationiteration event does not trigger a prefixed event handler or listener",
+    "event types for prefixed and unprefixed animationiteration event handlers should be named appropriately",
+    "onanimationiteration and onwebkitanimationiteration are not aliases",
+    "onwebkitanimationiteration event handler should not trigger if an unprefixed event handler also exists",
+    "onwebkitanimationiteration event handler should not trigger if an unprefixed listener also exists",
+    "onwebkitanimationiteration event handler should trigger for an animation"
    ]
   },
   "/dom/events/webkit-animation-start-event.html": {
-   "fail_others": true,
-   "pass": [
-    "dispatchEvent of a webkitAnimationStart event does not trigger an unprefixed event handler or listener",
-    "webkitAnimationStart event listener is case sensitive",
-    "webkitAnimationStart event listener should not trigger if an unprefixed event handler also exists",
-    "webkitAnimationStart event listener should not trigger if an unprefixed listener also exists"
+   "fail": [
+    "dispatchEvent of a webkitAnimationStart event does trigger a prefixed event handler or listener",
+    "dispatchEvent of an animationstart event does not trigger a prefixed event handler or listener",
+    "event types for prefixed and unprefixed animationstart event handlers should be named appropriately",
+    "onanimationstart and onwebkitanimationstart are not aliases",
+    "onwebkitanimationstart event handler should not trigger if an unprefixed event handler also exists",
+    "onwebkitanimationstart event handler should not trigger if an unprefixed listener also exists",
+    "onwebkitanimationstart event handler should trigger for an animation"
    ]
   },
   "/dom/events/webkit-transition-end-event.html": {
-   "status": "TIMEOUT",
    "fail": [
     "dispatchEvent of a webkitTransitionEnd event does trigger a prefixed event handler or listener",
     "dispatchEvent of an transitionend event does not trigger a prefixed event handler or listener",
@@ -667,11 +598,6 @@
     "onwebkittransitionend event handler should not trigger if an unprefixed event handler also exists",
     "onwebkittransitionend event handler should not trigger if an unprefixed listener also exists",
     "onwebkittransitionend event handler should trigger for an animation"
-   ]
-  },
-  "/dom/events/window-event-restored-after-throwing-onerror.html": {
-   "fail": [
-    "window.event is restored after a throwing window.onerror handler"
    ]
   },
   "/dom/idlharness.window.html?exclude=Node": {
@@ -1350,13 +1276,17 @@
    "status": "TIMEOUT"
   },
   "/dom/nodes/moveBefore/continue-css-transition-left.html": {
-   "status": "TIMEOUT"
+   "fail": [
+    "Node.moveBefore should preserve CSS transition state (left)"
+   ]
   },
   "/dom/nodes/moveBefore/continue-css-transition-transform-pseudo.html": {
    "status": "TIMEOUT"
   },
   "/dom/nodes/moveBefore/continue-css-transition-transform.html": {
-   "status": "TIMEOUT"
+   "fail": [
+    "Node.moveBefore should preserve CSS transition state (transform)"
+   ]
   },
   "/dom/nodes/moveBefore/css-animation-commit-styles.html": {
    "fail": [
@@ -1364,13 +1294,19 @@
    ]
   },
   "/dom/nodes/moveBefore/css-transition-cross-document.html": {
-   "status": "TIMEOUT"
+   "fail": [
+    "Moving a transition across documents should reset its state"
+   ]
   },
   "/dom/nodes/moveBefore/css-transition-cross-shadow.html": {
-   "status": "TIMEOUT"
+   "fail": [
+    "Moving an element with a transition across shadow boundaries preserves the transition"
+   ]
   },
   "/dom/nodes/moveBefore/css-transition-to-disconnected-document.html": {
-   "status": "TIMEOUT"
+   "fail": [
+    "Moving an element with a transition to a disconnected document should reset the transitionm state"
+   ]
   },
   "/dom/nodes/moveBefore/css-transition-trigger.html": {
    "fail": [

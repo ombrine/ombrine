@@ -1,0 +1,16 @@
+{
+  "title": "A CSP <meta> outside <head> is ignored",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "document.getElementById('i').naturalWidth"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

@@ -47,7 +47,9 @@ func (ds *docState) startModuleGraph(ps *pendingScript) {
 			return
 		}
 		resp := ps.fut.resp
-		if ps.fut.err != nil || resp == nil || !resp.OK() || !secfetch.ScriptMIMEOK(resp) {
+		if ps.fut.err != nil || resp == nil || !resp.OK() || !secfetch.ScriptMIMEOK(resp) ||
+			!ds.scriptResponseAdmitted(resp) || // first-party only: redirected off the site (sitesettings.go)
+			!ds.sriPassed(ps) { // Subresource Integrity (sri.go)
 			ps.graph = graphReady // execFetched reports the failure
 			return
 		}
@@ -65,7 +67,10 @@ func (ds *docState) startModuleGraph(ps *pendingScript) {
 	if block {
 		ds.renderBlockScripts++
 	}
-	mg.PrefetchModuleGraph(url, src, func() {
+	if n, ok := ds.win.(moduleScriptNoter); ok && ps.el != nil {
+		n.NoteModuleScript(url, ps.el) // its imports' referrer policy, nonce (referrer.go)
+	}
+	finish := func() {
 		ps.graph = graphReady
 		ws := ps.graphWait
 		ps.graphWait = nil
@@ -75,7 +80,17 @@ func (ds *docState) startModuleGraph(ps *pendingScript) {
 		if block {
 			ds.renderBlockScripts--
 		}
-	})
+	}
+	if mr, ok := ds.win.(moduleGraphResultFetcher); ok {
+		// a module of the graph that failed to fetch (network, MIME,
+		// CSP, Subresource Integrity) fails the script: error, no run
+		mr.PrefetchModuleGraphResult(url, src, func(ok bool) {
+			ps.graphFailed = !ok
+			finish()
+		})
+	} else {
+		mg.PrefetchModuleGraph(url, src, finish)
+	}
 }
 
 // whenModuleReady runs fn once ps can execute: at once for classic

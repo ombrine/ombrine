@@ -62,6 +62,10 @@ type jsTrack struct {
 	obj    *js.Object
 	ended  bool // the page saw readyState "ended"
 	canvas *canvasCapture
+	// applyQ: applyConstraints calls waiting for one that switches the
+	// device format off the event loop (mediadevices.go applyLater)
+	applyQ    []func()
+	applyBusy bool
 }
 
 // jsStream is the host of a MediaStream object.
@@ -761,10 +765,18 @@ func (w *Window) installMediaStreamTrack() {
 			return w.RejectedPromise(TypeErr("Failed to execute 'applyConstraints' on 'MediaStreamTrack': %s", err.Error()))
 		}
 		p, resolve, reject := w.rt.NewPromise()
-		if oe := jt.t.ApplyConstraints(w.translateIDs(cons, jt.t.Settings())); oe != nil {
-			reject(w.newOverconstrained(oe.Constraint, ""))
+		tc := w.translateIDs(cons, jt.t.Settings())
+		finish := func(oe *mstream.OverconstrainedError) {
+			if oe != nil {
+				reject(w.newOverconstrained(oe.Constraint, ""))
+			} else {
+				resolve(js.Undefined)
+			}
+		}
+		if jt.applyBusy || jt.t.WouldReconfigure(tc) {
+			w.applyLater(jt, tc, finish) // a device reopen: off the loop, in order
 		} else {
-			resolve(js.Undefined)
+			finish(jt.t.ApplyConstraints(tc))
 		}
 		return p.Value()
 	})

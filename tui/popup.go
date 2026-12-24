@@ -6,6 +6,7 @@ import (
 
 	"browser/dom"
 	"browser/engine"
+	"browser/internal/i18n"
 	"browser/textgrid"
 	"browser/tui/vt"
 )
@@ -19,12 +20,13 @@ type selectPopup struct {
 	top      int    // first option shown
 	chosen   []bool // multiple: toggled state
 	multiple bool
+	tabs     bool // the tab list (tabs.go), not a select element
 }
 
 func (a *app) openPopup(i int) {
 	e := a.elem(i)
 	if e == nil || len(e.Options) == 0 {
-		a.setStatus("empty list", true)
+		a.setStatus(i18n.T("tui.popup.empty", "empty list"), true)
 		return
 	}
 	pp := &selectPopup{idx: i, node: e.Node, opts: e.Options, multiple: e.Multiple, sel: -1}
@@ -53,12 +55,14 @@ func (a *app) popupBox() (x, y, w, h int) {
 	w = min(w, a.cols-2)
 	h = min(len(pp.opts)+2, a.rows-2)
 	x, y = 1, 1
-	if e := a.elem(pp.idx); e != nil && len(e.Rects) > 0 {
+	if pp.tabs {
+		x, y = (a.cols-w)/2, max(1, (a.rows-h)/2)
+	} else if e := a.elem(pp.idx); e != nil && len(e.Rects) > 0 {
 		r := e.Rects[0]
 		x = r.C0 - a.left
-		y = r.R1 - a.top + 1
+		y = r.R1 - a.top + a.pageTop()
 		if y+h > a.rows-1 {
-			y = r.R0 - a.top + 1 - h
+			y = r.R0 - a.top + a.pageTop() - h
 		}
 	}
 	x = max(0, min(x, a.cols-w))
@@ -82,6 +86,10 @@ func (a *app) popupEvent(ev vt.Event) {
 	choose := func() {
 		n, i := pp.node, pp.sel
 		a.popup, a.mode = nil, modeNormal
+		if pp.tabs {
+			a.switchTab(i)
+			return
+		}
 		if pp.multiple {
 			for k, o := range pp.opts {
 				if pp.chosen[k] != o.Selected {
@@ -136,7 +144,15 @@ func (a *app) popupEvent(ev vt.Event) {
 		choose()
 	case vt.KeyEscape, vt.KeyLeft:
 		a.popup, a.mode = nil, modeNormal
+	case vt.KeyDelete:
+		if pp.tabs {
+			a.closeTabFromList(pp.sel)
+		}
 	case vt.KeyRune:
+		if pp.tabs && (ev.Rune == 'W' || ev.Rune == 'w' && ev.Mod&vt.ModCtrl != 0) {
+			a.closeTabFromList(pp.sel)
+			return
+		}
 		if ev.Rune == ' ' && pp.multiple {
 			if !pp.opts[pp.sel].Disabled {
 				pp.chosen[pp.sel] = !pp.chosen[pp.sel]

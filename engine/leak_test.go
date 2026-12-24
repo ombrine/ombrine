@@ -7,9 +7,13 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"runtime/metrics"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
+
+	"browser/internal/retain"
 )
 
 // leakPages exercise the page features that hold process-wide state:
@@ -48,6 +52,72 @@ func liveHeap() uint64 {
 	return s[0].Value.Uint64()
 }
 
+// docWatch tracks documents until they are collected.
+type docWatch struct {
+	created, freed atomic.Int64
+	mu             sync.Mutex
+	docs           []weak.Pointer[docState]
+}
+
+func (w *docWatch) add(ds *docState) {
+	w.created.Add(1)
+	runtime.AddCleanup(ds, func(struct{}) { w.freed.Add(1) }, struct{}{})
+	w.mu.Lock()
+	w.docs = append(w.docs, weak.Make(ds))
+	w.mu.Unlock()
+}
+
+// addPage tracks the documents p holds now (its current document, its
+// frames and the cached ones).
+func (w *docWatch) addPage(ctx context.Context, p *Page) {
+	p.Do(ctx, func(d *Doc) {
+		for _, ds := range d.ds.p.allDocs() {
+			w.add(ds)
+		}
+	})
+}
+
+func (w *docWatch) alive() int64 { return w.created.Load() - w.freed.Load() }
+
+// leakWait is how long the leak tests wait for documents to be
+// collected. Only a failing run waits that long: a passing one returns
+// as soon as the documents are gone, however loaded the machine is.
+const leakWait = 30 * time.Second
+
+// wait collects until at most keep documents are alive or leakWait
+// passed, and returns the number alive.
+func (w *docWatch) wait(keep int64) int64 {
+	deadline := time.Now().Add(leakWait)
+	for {
+		liveHeap()
+		time.Sleep(10 * time.Millisecond) // cleanups run on their own goroutine
+		if n := w.alive(); n <= keep || time.Now().After(deadline) {
+			return n
+		}
+	}
+}
+
+// why reports what keeps (at most four of) the documents still alive:
+// the reference paths from the GC roots (internal/retain).
+func (w *docWatch) why() string {
+	var addrs []uintptr
+	w.mu.Lock()
+	for _, d := range w.docs {
+		if a := retain.Addr(d.Value()); a != 0 && len(addrs) < 4 {
+			addrs = append(addrs, a)
+		}
+	}
+	w.mu.Unlock()
+	if len(addrs) == 0 {
+		return ""
+	}
+	s, err := retain.Why(addrs...)
+	if err != nil {
+		return "retain: " + err.Error()
+	}
+	return "kept by:\n" + s
+}
+
 // TestClosedPagesAreFreed opens and closes pages with the real window
 // bindings and checks that every closed page's documents are collected and
 // that the heap returns to its baseline. Global caches keyed by a
@@ -72,47 +142,36 @@ func TestClosedPagesAreFreed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	var created, freed atomic.Int64
-	open := func() {
+	var w docWatch
+	open := func(track bool) {
 		p := NewPage(Config{Width: 800, Height: 600, ScriptingEnabled: true, ScriptTimeLimit: 5 * time.Second,
 			OnFrame: func(*image.RGBA, image.Rectangle) {}, OnConsole: func(string, string) {}})
 		p.Navigate(srv.URL + "/")
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		p.WaitIdle(ctx)
 		p.Snapshot(false)
-		p.Do(ctx, func(d *Doc) {
-			for _, ds := range d.ds.p.allDocs() {
-				created.Add(1)
-				runtime.AddCleanup(ds, func(struct{}) { freed.Add(1) }, struct{}{})
-			}
-		})
+		if track {
+			w.addPage(ctx, p)
+		}
 		cancel()
-		p.Close()
+		p.Close() // returns once the page's event loop exited
 	}
 	// warm up process-wide lazy state (UA sheet, fonts, tables)
 	for i := 0; i < 3; i++ {
-		open()
+		open(false)
 	}
 	base := liveHeap()
 	for i := 0; i < n; i++ {
-		open()
+		open(true)
 	}
-	var end uint64
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		end = liveHeap()
-		time.Sleep(20 * time.Millisecond) // cleanups run on their own goroutine
-		if freed.Load() >= created.Load()-1 || time.Now().After(deadline) {
-			break
-		}
+	lost := w.wait(0)
+	end := liveHeap()
+	t.Logf("%d pages: heap %.1f MB -> %.1f MB; documents freed %d/%d", n, float64(base)/(1<<20), float64(end)/(1<<20), w.freed.Load(), w.created.Load())
+	if w.created.Load() < int64(n) {
+		t.Fatalf("only %d documents tracked for %d pages", w.created.Load(), n)
 	}
-	t.Logf("%d pages: heap %.1f MB -> %.1f MB; documents freed %d/%d", n, float64(base)/(1<<20), float64(end)/(1<<20), freed.Load(), created.Load())
-	if created.Load() < int64(n) {
-		t.Fatalf("only %d documents tracked for %d pages", created.Load(), n)
-	}
-	// the last page's documents may still be referenced from stacks
-	if lost := created.Load() - freed.Load(); lost > 3 {
-		t.Errorf("%d of %d documents of closed pages were not freed", lost, created.Load())
+	if lost > 0 {
+		t.Errorf("%d of %d documents of closed pages were not freed after %v; %s", lost, w.created.Load(), leakWait, w.why())
 	}
 	if end > base+16<<20 {
 		t.Errorf("heap grew from %.1f MB to %.1f MB after %d closed pages", float64(base)/(1<<20), float64(end)/(1<<20), n)
@@ -140,8 +199,9 @@ func TestNavigatedAwayDocumentsAreFreed(t *testing.T) {
 	p := NewPage(Config{Width: 800, Height: 600, ScriptingEnabled: true, ScriptTimeLimit: 5 * time.Second,
 		OnFrame: func(*image.RGBA, image.Rectangle) {}, OnConsole: func(string, string) {}})
 	defer p.Close()
-	var created, freed atomic.Int64
+	var w docWatch
 	const n = 10
+	seen := map[*docState]bool{}
 	for i := 0; i < n; i++ {
 		p.Navigate(srv.URL + "/?n=" + string(rune('a'+i)))
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
@@ -149,22 +209,15 @@ func TestNavigatedAwayDocumentsAreFreed(t *testing.T) {
 		p.Snapshot(false)
 		p.Do(ctx, func(d *Doc) {
 			for _, ds := range d.ds.p.allDocs() {
-				created.Add(1)
-				runtime.AddCleanup(ds, func(struct{}) { freed.Add(1) }, struct{}{})
+				if !seen[ds] { // (cached documents are listed again)
+					seen[ds] = true
+					w.add(ds)
+				}
 			}
 		})
 		cancel()
 	}
-	waitFreed := func(keep int64) int64 {
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			liveHeap()
-			time.Sleep(20 * time.Millisecond)
-			if freed.Load() >= created.Load()-keep || time.Now().After(deadline) {
-				return created.Load() - freed.Load()
-			}
-		}
-	}
+	seen = nil
 	// the current document and its two frames stay, and so do the cached
 	// ones (bfMaxEntries documents, three each); evicted ones are freed
 	cached := 0
@@ -175,12 +228,12 @@ func TestNavigatedAwayDocumentsAreFreed(t *testing.T) {
 		t.Errorf("%d documents in the back/forward cache, want %d", cached, min(bfMaxEntries, n-1))
 	}
 	keep := int64(3 + 3*cached)
-	if lost := waitFreed(keep); lost > keep {
-		t.Errorf("%d of %d documents navigated away from (or evicted from the bfcache) were not freed", lost-keep, created.Load()-keep)
+	if lost := w.wait(keep); lost > keep {
+		t.Errorf("%d of %d documents navigated away from (or evicted from the bfcache) were not freed", lost-keep, w.created.Load()-keep)
 	}
 	p.Do(ctx, func(d *Doc) { d.ds.p.bfFlush("cache-limit") })
-	if lost := waitFreed(3); lost > 3 {
-		t.Errorf("%d of %d documents flushed from the back/forward cache were not freed", lost-3, created.Load()-3)
+	if lost := w.wait(3); lost > 3 {
+		t.Errorf("%d of %d documents flushed from the back/forward cache were not freed", lost-3, w.created.Load()-3)
 	}
 }
 
@@ -200,7 +253,8 @@ func TestBFCacheClosedPageFreesCachedDocuments(t *testing.T) {
 		w.Write([]byte(body))
 	}))
 	defer srv.Close()
-	var created, freed, cachedTotal atomic.Int64
+	var w docWatch
+	var cachedTotal atomic.Int64
 	for i := 0; i < 4; i++ {
 		p := NewPage(Config{Width: 800, Height: 600, ScriptingEnabled: true, ScriptTimeLimit: 5 * time.Second,
 			OnFrame: func(*image.RGBA, image.Rectangle) {}, OnConsole: func(string, string) {}})
@@ -208,12 +262,7 @@ func TestBFCacheClosedPageFreesCachedDocuments(t *testing.T) {
 			p.Navigate(srv.URL + q)
 			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 			p.WaitIdle(ctx)
-			p.Do(ctx, func(d *Doc) {
-				for _, ds := range d.ds.p.allDocs() {
-					created.Add(1)
-					runtime.AddCleanup(ds, func(struct{}) { freed.Add(1) }, struct{}{})
-				}
-			})
+			w.addPage(ctx, p)
 			cancel()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
@@ -224,15 +273,59 @@ func TestBFCacheClosedPageFreesCachedDocuments(t *testing.T) {
 	if cachedTotal.Load() == 0 {
 		t.Fatal("nothing was cached")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for freed.Load() < created.Load()-3 && time.Now().Before(deadline) {
-		liveHeap()
-		time.Sleep(20 * time.Millisecond)
-	}
-	if lost := created.Load() - freed.Load(); lost > 3 {
-		t.Errorf("%d of %d documents of closed pages (cached ones included) were not freed", lost, created.Load())
+	if lost := w.wait(0); lost > 0 {
+		t.Errorf("%d of %d documents of closed pages (cached ones included) were not freed after %v; %s", lost, w.created.Load(), leakWait, w.why())
 	}
 	if n := bfProcBytes.Load(); n != 0 {
 		t.Errorf("process bfcache byte count %d after closing every page, want 0", n)
+	}
+}
+
+// TestPendingTimersDoNotKeepClosedPages closes pages that left timers
+// pending: a meta refresh an hour away (in the page and in a frame), the
+// reader view's second probe (a page without an article), the tile
+// cache trim check (a painted page). Their documents must be collected
+// before any of those timers fires: a timer callback capturing the page
+// or a document strongly keeps a closed page alive until then. The
+// short timers are pushed an hour away so that the test does not depend
+// on how fast a loaded machine collects.
+func TestPendingTimersDoNotKeepClosedPages(t *testing.T) {
+	if raceSlowdown > 1 {
+		t.Skip("slow under the race detector")
+	}
+	defer func(r, q time.Duration) { readerReprobeDelay, tileTrimQuiet = r, q }(readerReprobeDelay, tileTrimQuiet)
+	readerReprobeDelay, tileTrimQuiet = time.Hour, time.Hour
+	pages := map[string]string{
+		"/":      `<!doctype html><meta http-equiv=refresh content="3600"><p>not an article</p><iframe src="/frame"></iframe>`,
+		"/frame": `<!doctype html><meta http-equiv=refresh content="3600;url=/frame?again"><p>frame</p>`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := pages[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	var w docWatch
+	const n = 8
+	for i := 0; i < n; i++ {
+		p := NewPage(Config{Width: 400, Height: 300, OnFrame: func(*image.RGBA, image.Rectangle) {}})
+		p.Navigate(srv.URL + "/")
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		p.WaitIdle(ctx)
+		p.Snapshot(false)
+		w.addPage(ctx, p)
+		cancel()
+		p.Close()
+	}
+	lost := w.wait(0) // (well before any of the timers fires)
+	if w.created.Load() < 2*n {
+		t.Fatalf("only %d documents tracked for %d pages with a frame", w.created.Load(), n)
+	}
+	if lost > 0 {
+		t.Errorf("%d of %d documents of closed pages with pending timers were not freed; %s", lost, w.created.Load(), w.why())
 	}
 }

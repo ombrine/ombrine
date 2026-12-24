@@ -29,6 +29,7 @@ type blobData struct {
 	isFile       bool
 	name         string
 	lastModified float64 // ms since epoch
+	relPath      string  // webkitRelativePath
 }
 
 // pinned is the number of bytes b keeps alive.
@@ -274,7 +275,7 @@ func (w *Window) installBlob() {
 	}
 	fl.Getter("name", func(c *Call) js.Value { return Str(fh(c).name) })
 	fl.Getter("lastModified", func(c *Call) js.Value { return Num(fh(c).lastModified) })
-	fl.Getter("webkitRelativePath", func(c *Call) js.Value { fh(c); return Str("") })
+	fl.Getter("webkitRelativePath", func(c *Call) js.Value { return Str(fh(c).relPath) })
 
 	w.RegisterCloneable(func(o *js.Object) (any, bool) {
 		b, ok := o.Host().(*blobData)

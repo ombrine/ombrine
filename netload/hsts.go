@@ -45,7 +45,9 @@ func parseHSTSPreload(data string) map[string]bool {
 }
 
 // IsHSTSPreloaded reports whether host is covered by the built-in preload
-// list (as an exact entry or a superdomain with include_subdomains).
+// list, as an exact entry or a superdomain with include_subdomains. The
+// list is compiled in and changes with each release: nothing refreshes
+// it at run time.
 func IsHSTSPreloaded(host string) bool {
 	host = normalizeHSTSHost(host)
 	if host == "" || isIPHost(host) {
@@ -60,6 +62,9 @@ func IsHSTSPreloaded(host string) bool {
 	}
 	return false
 }
+
+// HSTSPreloadBuiltinLen is the number of hosts of the built-in list.
+func HSTSPreloadBuiltinLen() int { return len(hstsPreload) }
 
 // HSTSEntry is a dynamic (header-learned) HSTS policy (RFC 6797).
 type HSTSEntry struct {

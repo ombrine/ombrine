@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"browser/internal/csp"
 	"browser/js"
 	"browser/netload"
 )
@@ -236,6 +237,13 @@ func (w *Window) installWebSocket() {
 			}
 			seen[strings.ToLower(p)] = true
 		}
+		// CSP upgrade-insecure-requests: ws: becomes wss: before the
+		// Mixed Content check, and the url attribute shows it (Chromium)
+		if rec.Scheme == "ws" && w.CSPList().UpgradeInsecureRequests() {
+			if r2, ok := parseURL("wss"+strings.TrimPrefix(rec.String(), "ws"), nil); ok {
+				rec = r2
+			}
+		}
 		// Mixed Content and HSTS (the host's WebSocketURLHost hook, or
 		// webapi's own check): ws: from an https context throws, as in
 		// Chrome; HSTS hosts are connected to over wss:
@@ -246,6 +254,14 @@ func (w *Window) installWebSocket() {
 		ws := &webSocket{w: w, url: rec.String(), binaryType: "blob", origin: w.origin()}
 		ws.SetJSObject(c.This.Object())
 		c.This.Object().SetHost(ws)
+		if cu, err := netload.ParseURL(rec.String()); err == nil && !w.cspAllowsRequest(csp.ConnectSrc, cu) {
+			// blocked by connect-src: no exception; readyState is CLOSED
+			// at once and only an error event follows (no close event),
+			// as in Chromium
+			ws.state, ws.closed = wsClosed, true
+			w.Post("networking", func() { w.FireEvent(ws, "error", false, false) })
+			return js.Undefined
+		}
 		w.bf.sockets++ // until wsFinish (back/forward cache blocker)
 		w.wsConnect(ws, target, protocols)
 		return js.Undefined

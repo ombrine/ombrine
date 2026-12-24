@@ -5,8 +5,10 @@ import (
 	"net/url"
 	"strings"
 
+	"browser/engine"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/profile"
 )
 
@@ -26,7 +28,94 @@ const (
 	siteInternal                 // about: pages
 	siteFile                     // file:
 	siteOther                    // data:, blob:, ...
+	// siteLocal: http to this computer (localhost, 127.0.0.0/8, ::1,
+	// *.localhost), a secure context: no warning (siteinfo_privacy.go)
+	siteLocal
+	// siteError: the browser's error page for an https URL that did not
+	// load (no padlock: the site delivered nothing); a TLS or certificate
+	// failure is siteInsecure ("Not secure"), as in Chromium
+	siteError
+	// sitePending: the https URL of a navigation that has not committed
+	// (engine.PageSecurity.Pending): nothing was delivered from it and
+	// the previous document is still on screen, so no padlock (Chromium:
+	// a pending entry has no SSL status); the site information is that
+	// of the committed document (tabDocURL)
+	sitePending
 )
+
+// tabSec is the security state the engine reported for the URL it asked
+// the address bar to show (engine.Config.OnSecurity; guarded by tab.mu).
+type tabSec struct {
+	url   string
+	state engine.PageSecurity
+}
+
+// tabSiteKind is the site icon kind of t: its URL's scheme, except that
+// an error page shown for an https URL never gets the padlock.
+func tabSiteKind(t *tab) siteKind {
+	if t == nil {
+		return siteNone
+	}
+	return secSiteKind(t, t.url)
+}
+
+// secSiteKind is the kind of URL u shown in t (the URL a popup opened
+// for: it may lag behind t.url, or be the committed document's URL while
+// a navigation is pending).
+func secSiteKind(t *tab, u string) siteKind {
+	k := siteKindOf(u)
+	if k != siteSecure || t == nil {
+		return k
+	}
+	t.mu.Lock()
+	sec := t.sec
+	t.mu.Unlock()
+	st := sec.state
+	errPage, certErr := st.ErrorPage, st.CertError
+	switch {
+	case sec.url == u && st.Pending:
+		return sitePending
+	case st.Pending && u == st.Committed.URL:
+		errPage, certErr = st.Committed.ErrorPage, st.Committed.CertError
+	case sec.url != u:
+		return k
+	}
+	if !errPage {
+		return k
+	}
+	if certErr {
+		return siteInsecure
+	}
+	return siteError
+}
+
+// tabPending reports whether t's address bar shows the URL of a pending
+// navigation (engine.PageSecurity.Pending): the page on screen is still
+// the committed document, so the indicators of the page (reader view,
+// translation) are not shown for the pending URL.
+func tabPending(t *tab) bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sec.state.Pending && t.sec.url == t.url
+}
+
+// tabDocURL is the URL of the document t shows: t.url, or the committed
+// document's while a pending URL is shown. The site information popup
+// (security, per-site toggles, permissions) describes this document.
+func tabDocURL(t *tab) string {
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.sec.state.Pending && t.sec.url == t.url && t.sec.state.Committed.URL != "" {
+		return t.sec.state.Committed.URL
+	}
+	return t.url
+}
 
 func siteKindOf(u string) siteKind {
 	i := strings.IndexByte(u, ':')
@@ -37,6 +126,9 @@ func siteKindOf(u string) siteKind {
 	case "https":
 		return siteSecure
 	case "http":
+		if httpIsLocal(u) {
+			return siteLocal
+		}
 		return siteInsecure
 	case "about":
 		if strings.EqualFold(u, "about:blank") || u == newTabURL {
@@ -73,27 +165,42 @@ func toggleFor(v, global bool) profile.Toggle {
 
 func (b *Browser) siteInfoItems() []popItem {
 	raw := b.pop.url
-	kind := siteKindOf(raw)
+	kind := secSiteKind(b.pop.tab, raw) // an https error page: no "Connection is secure"
 	u, _ := url.Parse(raw)
 	head := raw
 	if u != nil && u.Host != "" {
 		head = u.Hostname()
 	}
-	items := []popItem{{kind: itemHeader, label: clipRunes(head, 200)}}
+	items := []popItem{{kind: itemHeader, id: "host", label: clipRunes(head, 200)}} // id: left-elided (addr_elide.go)
 	sec := popItem{kind: itemSecurity, icon: kind}
 	switch kind {
 	case siteSecure:
-		sec.label = "Connection is secure"
+		sec.label = i18n.T("siteinfo.secure", "Connection is secure")
 	case siteInsecure:
-		sec.label = "Your connection to this site is not secure"
+		sec.label = i18n.T("siteinfo.insecure", "Your connection to this site is not secure")
 	case siteInternal:
-		sec.label = "You're viewing a secure browser page"
+		sec.label = i18n.T("siteinfo.internal", "You're viewing a secure browser page")
 	case siteFile:
-		sec.label = "You're viewing a local or shared file"
+		sec.label = i18n.T("siteinfo.file", "You're viewing a local or shared file")
+	case siteLocal:
+		sec.label = i18n.T("siteinfo.local", "This site runs on your computer")
+	case siteError:
+		sec.label = i18n.T("siteinfo.error", "This page could not be loaded")
+	case sitePending:
+		sec.label = i18n.T("siteinfo.pending", "This page is still loading: its connection is not verified yet")
 	default:
-		sec.label = "This page has no address on the web"
+		sec.label = i18n.T("siteinfo.none", "This page has no address on the web")
+	}
+	warns := b.siteWarnings(u) // siteinfo_threat.go: listed or lookalike sites first
+	if len(warns) > 0 {
+		items = append(items, warns...)
+		sec = demoteSecurity(sec)
 	}
 	items = append(items, sec)
+	if l := b.tabLoader(b.pop.tab); kind == siteSecure && len(warns) == 0 && u != nil && l != nil && l.Net.VerifiedByAddedRoot(u.Hostname()) {
+		// a root from about:settings "Trusted certificates" or -extra-ca (netload/trust.go)
+		items = append(items, popItem{kind: itemSecurity, id: "userca", icon: siteSecure, label: i18n.T("siteinfo.user_ca", "Verified by a certificate you added")})
+	}
 	key := profile.SiteKey(u)
 	if key == "" || b.prof == nil {
 		return items
@@ -101,8 +208,9 @@ func (b *Browser) siteInfoItems() []popItem {
 	ps := b.prof.Prefs()
 	g, eff := ps.Get(), ps.For(u)
 	if t := b.pop.tab; t != nil {
-		if on, ok := t.js.get(jsKey(u)); ok {
-			eff.JavaScript = on // the tab's temporary choice (jsbutton.go)
+		if tier, ok := t.js.get(jsKey(u)); ok {
+			eff.JSTier = tier // the tab's temporary choice (jsbutton.go)
+			eff.JavaScript = tier != profile.JSBlocked
 		}
 	}
 	state := func(on bool, yes, no string) string {
@@ -112,22 +220,37 @@ func (b *Browser) siteInfoItems() []popItem {
 		return no
 	}
 	js := popItem{kind: itemToggle, id: "js", label: "JavaScript", on: eff.JavaScript && b.cfg.Scripting,
-		hint: state(eff.JavaScript, "Allowed", "Blocked")}
+		hint: jsTierLabel(eff.JSTier)} // jstier.go
 	if !b.cfg.Scripting {
-		js.disabled, js.hint = true, "Disabled for this browser (command line)"
+		js.disabled, js.hint = true, i18n.T("siteinfo.js_disabled", "Disabled for this browser (command line)")
 	} else {
-		js.act = func() { b.setSiteToggle("js", !eff.JavaScript, g.JavaScript) }
+		// on: some scripts run (first-party only or allowed: jstier.go)
+		js.act = func() { b.setSiteToggle("js", !eff.JavaScript, g.JSTier() != profile.JSBlocked) }
 	}
 	items = append(items, popItem{kind: itemSep}, js,
-		popItem{kind: itemToggle, id: "images", label: "Images", on: eff.Images, hint: state(eff.Images, "Allowed", "Blocked"),
+		popItem{kind: itemToggle, id: "images", label: i18n.T("siteinfo.images", "Images"), on: eff.Images, hint: state(eff.Images, i18n.T("siteinfo.allowed", "Allowed"), i18n.T("siteinfo.blocked", "Blocked")),
 			act: func() { b.setSiteToggle("images", !eff.Images, g.Images) }},
-		popItem{kind: itemToggle, id: "cb", label: "Content blocking", on: eff.ContentBlocking,
-			hint: state(eff.ContentBlocking, "Trackers and ads are blocked", "Off for this site"),
+		popItem{kind: itemToggle, id: "cb", label: i18n.T("siteinfo.content_blocking", "Content blocking"), on: eff.ContentBlocking,
+			hint: state(eff.ContentBlocking, i18n.T("siteinfo.cb_on", "Trackers and ads are blocked"), i18n.T("siteinfo.cb_off", "Off for this site")),
 			act:  func() { b.setSiteToggle("cb", !eff.ContentBlocking, g.ContentBlocking) }},
+		b.siteCookieToggle(key), // siteinfo_privacy.go
+	)
+	items = append(items, b.sitePermItems()...) // permission.go: camera, microphone
+	if it, ok := b.gpuSitePermItem(); ok {      // gpuinfobar.go: Use GPU for 3D graphics
+		items = append(items, it)
+	}
+	if it, ok := b.hwvSitePermItem(); ok { // hwvinfobar.go: Hardware video
+		items = append(items, it)
+	}
+	items = append(items,
 		popItem{kind: itemSep},
-		popItem{kind: itemLink, id: "sitesettings", label: "Site settings", act: func() {
+		popItem{kind: itemLink, id: "sitesettings", label: i18n.T("siteinfo.site_settings", "Site settings"), act: func() {
 			b.closePopup()
 			b.openSettings("about:settings?site=" + url.QueryEscape(key) + "#sites")
+		}},
+		popItem{kind: itemLink, id: "sitestyle", label: i18n.T("siteinfo.site_css", "Custom CSS for this site"), act: func() {
+			b.closePopup()
+			b.openSettings("about:settings?style=" + url.QueryEscape(key) + "#site-styles")
 		}},
 	)
 	return items
@@ -153,6 +276,8 @@ func (b *Browser) setSiteToggle(field string, v, global bool) {
 			s.Images = tg
 		case "cb":
 			s.ContentBlocking = tg
+		case "tpc": // siteinfo_privacy.go
+			s.ThirdPartyCookies = tg
 		}
 	})
 	if t := b.pop.tab; t != nil && b.hasTab(t) {
@@ -170,10 +295,10 @@ func (b *Browser) paintSiteIcon(p *painter) {
 	if b.hoverBtn == "siteinfo" || b.pop.kind == popupSiteInfo {
 		p.round(r, r.H()/2, colHover)
 	}
-	kind := siteKindOf(b.cur().url)
+	kind := tabSiteKind(b.cur()) // an https error page: no padlock
 	col := colIcon
-	if kind == siteInsecure {
-		col = colWarn
+	if kind == siteInsecure || b.siteDanger(b.cur().url) { // siteinfo_threat.go: a listed or lookalike site
+		kind, col = siteInsecure, colWarn
 	}
 	b.paintSiteGlyph(p, kind, r.Min.X+r.W()/2, r.Min.Y+r.H()/2, col)
 }

@@ -206,9 +206,69 @@ script's `use-credentials` is not propagated); module loading is
 synchronous on the event loop; blob URLs of opaque origins cannot be used
 as `<img>`/`<script>` sources (netload's scheme handler only sees the
 initiator URL; fetch/XHR/modules serve them directly); the CSP `sandbox`
-directive, `allow-popups`/`allow-forms` sandbox tokens and
-`window.open` are not implemented; `Timing-Allow-Origin` is not needed
-(no resource timing details are exposed).
+directive and the `allow-forms` sandbox token are implemented since
+2026-12-23 (see "Content Security Policy" and "Sandboxed forms and CSP
+form-action"; `allow-popups` and `window.open`: see N3 and "window.open,
+opener and COOP"); resource timing details are exposed only after the
+`Timing-Allow-Origin` check (`Window.AddResourceTiming`,
+engine/perftiming.go).
+
+### Referrer policy (engine/referrer.go, netload/referrer.go)
+
+Matches Chromium (FETCH-01, 2026-12-24); the default is
+strict-origin-when-cross-origin everywhere.
+
+- Every document has a referrer policy (`docState.ref`). For a network
+  document it comes from the `Referrer-Policy` header of the committed
+  response (the last valid token wins). about:blank, about:srcdoc, data:
+  and blob: documents get their creator's policy (for srcdoc and initial
+  frame documents, the parent's). A `<meta name=referrer>` inserted into the
+  document, or one whose name/content changes, replaces it: the last one
+  processed wins, the legacy keywords never/always/default/
+  origin-when-crossorigin are accepted, lists and invalid values are
+  ignored, and removing the element changes nothing. Meta elements in
+  shadow trees or detached trees do not count.
+- Every request a document makes uses that policy unless the request has
+  its own. This covers subresources (scripts, style sheets, images, fonts,
+  SVG resources, preloads), frame and top-level navigations (links, forms,
+  location, window navigation, new tabs via
+  `NewTabRequest.ReferrerPolicy`), and its scripts' requests
+  (fetch/Request with `referrerPolicy: ""`, XHR, sendBeacon, EventSource,
+  media, FontFace, worker scripts) through `webapi.ReferrerPolicyHost`.
+- Element policies: `referrerpolicy` on a, area, img, script, link
+  (stylesheet, preload) and iframe. It is an enumerated attribute: one
+  keyword, ASCII case-insensitive, and anything else defers to the document.
+  `rel=noreferrer` on a and area wins over it (Chromium ignores it on
+  forms, and so do we). A module script's
+  `referrerpolicy` is inherited by its imports (webapi `cspScriptOpts`,
+  `Window.NoteModuleScript`).
+- Referrer source: a document with an opaque origin (a sandboxed frame
+  without allow-same-origin, data:, error pages) sends no referrer at all.
+  An about:srcdoc document's requests use the URL of its nearest non-srcdoc
+  ancestor (`webapi.ReferrerSourceHost` for script requests).
+- Redirects: netload and secfetch apply the policy again on every hop to
+  the value the previous hop sent, so a later hop never carries more than an
+  earlier one (A → B → A gives full URL, origin, origin). A
+  `Referrer-Policy` header on a redirect updates the policy for the hops
+  that follow. `netload.Response.Referrer` is the Referer the final request
+  carried, and `document.referrer` of a navigated document is exactly that
+  value (one computation). An about:blank document's referrer is its
+  creator's URL. An about:srcdoc document's referrer is the parent's referrer
+  source under the iframe's policy, computed as for a cross-origin request
+  (Chromium). Known difference: Chromium recomputes document.referrer
+  after a redirect with the navigation's original policy, even when a
+  redirect's Referrer-Policy widened what was sent. We follow the spec
+  (oracle websec/referrer-redirect-docref, XFAIL).
+- Workers take the `Referrer-Policy` of their script response, or the
+  creator's policy for blob: and data: workers. The worker script fetch
+  itself uses the creator's policy.
+- A preloaded response (preload scanner, `<link rel=preload>`) is reused
+  only by a consumer whose effective policy matches the one it was fetched
+  with; otherwise it is fetched again.
+- Deliberate deviation (hardening, netload.ReferrerFor): an https→http
+  downgrade never carries a referrer, whatever the policy (unsafe-url and
+  no-referrer-when-downgrade too), and loopback targets get no exemption.
+  The oracle cases avoid downgrades.
 
 ## Fix status for the 2026-12-22 external audit (F1–F5)
 
@@ -268,8 +328,8 @@ Sibling issues fixed in the same change:
 
 Still open:
 
-- `window.open` and `allow-popups` are not implemented, and `allow-forms` is not enforced.
-- Dedicated workers (webapi/worker.go) take their origin from the creator for same-origin and `blob:` scripts and an opaque origin for `data:` scripts; cross-origin script URLs throw SecurityError, and the fetch is same-origin mode with a JavaScript MIME check. BroadcastChannel is keyed by origin plus top-level site. Worker fetches still use destination "script" (netload has no "worker" destination), and worker WebSockets get no HSTS/mixed-content hooks. There is no SharedWorker or service worker.
+- `allow-forms` is enforced since 2026-12-23 (see "Sandboxed forms and CSP form-action"; `window.open` and `allow-popups`: see "window.open, opener and COOP").
+- Dedicated workers (webapi/worker.go) take their origin from the creator for same-origin and `blob:` scripts and an opaque origin for `data:` scripts; cross-origin script URLs throw SecurityError, and the fetch is same-origin mode with a JavaScript MIME check. BroadcastChannel is keyed by origin plus top-level site. Worker fetches still use destination "script" (netload has no "worker" destination), and worker WebSockets apply the same Mixed Content and HSTS rules as windows, from the worker URL and the creator's top-level URL (docs/security-status.md top 10). There is no SharedWorker or service worker.
 - Module imports always use `same-origin` credentials instead of inheriting the root's `use-credentials`.
 - Module loading is synchronous.
 - Opaque-origin blob URLs cannot be used as `<img>`/`<script>` sources.
@@ -333,11 +393,21 @@ engine that only these documents can use:
   and confirmations are modal dialogs; Escape presses the dialog's
   `data-cancel` button.
 
+The first-run page `about:welcome` (welcomepage.go) is a channel page
+too: its posture buttons (Strict, Balanced, Chrome-like) change
+content blocking, third-party cookies, GPC, HTTPS-Only,
+secure DNS and the threat lists only as a channel action (the GUI's
+first run applies Strict to a new profile itself: firstrun.go); loading it, even with `?op=posture&posture=...`, changes
+nothing (`TestWelcomeNoActionWithoutGesture`). It loads no subresource
+(inline CSS and SVG only) and links only to other internal pages;
+internal pages may link to it and to about:newtab, web content may not
+(policy.go).
+
 Clearing browsing data is a dialog (about:settings#clear-data, opened by
 Ctrl+Shift+Delete) with Chromium's time ranges (last hour, 24 hours,
 7 days, 4 weeks, all time) and kinds: browsing history and download
 history by time; cookies by creation time, plus the stored data
-(localStorage, IndexedDB) of every site that set one of them or was
+(localStorage, IndexedDB, Cache API) of every site that set one of them or was
 visited in the range, and the network state; the HTTP cache (memory +
 disk) and learned HSTS entries (the preload list stays) have no usable
 times and are cleared entirely. Passwords and addresses are cleared on
@@ -355,8 +425,88 @@ their POST forms then never navigate, so no body reaches session history.
 localStorage comes from the profile for tuple origins (keyed by the
 serialized effective origin); opaque origins have no storage and `file:`
 documents (opaque per document, `Origin.IsFile`) share a per-page memory
-area. History records successful top-level http/https/file navigations
+area. Every area is a `profile.Storage` with the 5 Mi UTF-16 code unit
+quota. The profile caps all its localStorage together
+(`MaxLocalStorageTotal`, 256 MiB; 64 MiB in memory): a write past it
+evicts the least recently used areas of other origins that no open
+document uses, else fails with QuotaExceededError. The storage event
+(engine/storageevent.go, webapi/webstorage.go) goes only to the other
+documents subscribed to the same area object, so it never crosses a
+partition, a profile, a private window or a container; it is not fired
+into back/forward cached documents, and at most 1000 events wait per
+window (more are dropped), so a page writing in a loop cannot flood the
+others. Third-party frames keep their partitioned storage when
+third-party cookies are blocked, as in Chromium (which only disables
+Web Storage when every cookie of a site is blocked, a setting we lack).
+History records successful top-level http/https/file navigations
 (not reloads, history traversals, view-source or internal pages).
+
+The Cache API (`window.caches`, `self.caches` in workers;
+webapi/cachestorage.go, profile/cachestore) exists only in secure
+contexts, like Chromium. It belongs to the document's storage bucket
+(engine/storagekey.go): partitioned by (top-level site, origin), shared
+by the windows and workers of the partition, in the profile (memory in
+private profiles and under opaque top-level origins, dropped with the
+page or the profile), counted in the bucket's quota together with
+IndexedDB (QuotaExceededError past it; LRU eviction of whole buckets),
+and cleared with the bucket (Clear browsing data, per-site clearing,
+clear-on-exit). The `caches` getter throws SecurityError in opaque
+origins (sandboxed frames, data: documents). Opaque (no-cors)
+responses are stored with a random padding of up to 14431 KiB in the
+usage, as in Chromium, so `navigator.storage.estimate()` does not reveal
+their size. Hostile pages are bounded: 1000 caches, 10000 entries per
+cache and 50000 per bucket, 32 KiB URLs, 1000 headers, 256 KiB of
+metadata per entry, 128 MiB per body, 256 MiB per batch and per result,
+32 MiB of in-memory index, 2^16 queued operations and 256 MiB of bodies
+waiting to be written per bucket; operations run one at a time on the
+bucket's own goroutine, never on the event loop. The on-disk records are
+decoded strictly (canonical varints, bounded lengths, no trailing bytes;
+`FuzzDecodeMeta`, `FuzzLoadStore`) and damaged or orphaned records are
+dropped on load.
+
+Service workers (webapi/sw_*.go, engine/serviceworker.go,
+profile/swstore; 2026-12-24) follow Chromium's rules. Registration
+needs a secure context (https, or http on localhost/loopback) and a
+same-origin http(s) script served with a JavaScript MIME type (no
+redirects; the scope may not leave the script's directory without a
+Service-Worker-Allowed header; %2f and %5c are refused); the
+`serviceWorker` getter throws SecurityError in opaque origins.
+Registrations belong to the document's storage bucket (partitioned by
+(top-level site, origin); memory only in private profiles and opaque
+top-level partitions, never written there) and are removed with the
+bucket (Clear browsing data, per-site clearing, clear-on-exit:
+`swstore` subscribers drop them from the running registry and stop
+their workers). Scripts and imported scripts are recorded at install
+and served only from the store afterwards (importScripts of an
+unrecorded URL is a NetworkError); update checks bypass the HTTP cache
+after 24 hours. The site's JavaScript setting applies: with
+JavaScript blocked (or the first-party tier for a worker of another
+site) no worker starts, navigations and subresources go to the network
+and register() still records nothing new. Requests reach a worker only
+after the document's own checks (CSP of the request, mixed content,
+sandbox); the content blocker is asked first, so a blocked request
+never reaches the worker and stays blocked whatever the worker would
+answer, and the worker's own fetches go through the blocker and the
+loader like any page's; CSP checks of the response's redirect hops run
+on worker responses too. respondWith enforces the Fetch rules (an
+opaque response only for no-cors requests, opaqueredirect only for
+manual redirect mode, no redirected response for non-follow requests,
+no cors response for same-origin requests); opaque responses keep their
+unfiltered body inside the worker's realm only to hand it to the
+page's loader (an image), never to script. A hostile worker cannot
+hang the browser: each JS entry is bounded by the 30 s time limit
+(termination interrupts running JS), an event by 5 minutes, a
+navigation the worker does not answer in 10 s is loaded from the
+network, idle workers stop after 30 s, and the store bounds
+registrations (64 per partition), resources (256 per version), script
+size (8 MiB), version size (32 MiB) and job queues (64 per scope).
+clients.openWindow() and WindowClient.focus() are only allowed for 10 s
+after a notificationclick (InvalidAccessError otherwise); Push is not
+supported (PushManager.subscribe rejects with NotSupportedError);
+Background Sync fires one sync event at once. Clients in the
+back/forward cache are hidden from clients.matchAll()/get(), and a
+message from the worker evicts such a page (Chromium). Registrations
+are listed with an Unregister button on about:serviceworkers.
 
 Mixed content: every engine subresource and frame request carries
 `TopLevel` (the top-level document URL), so `about:blank`/`about:srcdoc`
@@ -376,7 +526,9 @@ payload, header as AAD); its data key is wrapped by the OS keyring, a
 PBKDF2 primary password, or kept in plaintext only after the user ticked a
 consent box on `about:passwords`. A file that fails authentication is
 "broken" and never overwritten until the user resets it (the old file is
-kept as `passwords.vault.bad`). Private profiles get a disabled vault.
+kept as `passwords.vault.bad`). Private profiles have no vault of their
+own: a private window of a regular run uses the regular profile's vault
+("Private browsing" below), a `-private` run none.
 Every change of mode or primary password makes a fresh data key and
 deletes the previous keyring item. A plaintext-mode file (forgeable by
 anyone who can write the profile) is not opened while a keyring is
@@ -461,6 +613,83 @@ Engine rules:
   them. Passwords appear in the page only in the response to a
   confirmation (and the primary password when one is set); export
   needs the same and writes a new 0600 file (never overwrites).
+* **The primary password is never typed into a page**, not even
+  about:passwords (engine/vaultprompt.go). Unlock, show passwords,
+  export and changing the primary password post the form without it;
+  the engine then asks through the passkey prompt (Config.OnPasskeyRequest,
+  kind PasskeyPrimary), a chrome panel hanging from the address bar over
+  the toolbar edge with the origin pill, the page dimmed and frozen
+  (ui/passkey.go). A "pp" field posted by a page is ignored. The result
+  comes back as a navigation of the still-current about:passwords to
+  `?grant=<single-use action token>` (replacing the entry), so a reveal is
+  shown once and a replayed URL shows "expired". Without a UI (no prompt
+  hook) the primary password cannot be entered. A page imitating
+  about:passwords can show a fake form, but the real unlock UI is always
+  the chrome panel. The save/setup bubble also starts over the toolbar
+  edge.
+
+### Passkeys (WebAuthn; engine/passkey.go, webauthn, ui/passkey.go)
+
+A platform software authenticator whose credentials live in the vault
+payload (same encryption, tamper detection and private-mode behaviour as
+saved passwords; never synced, but encrypted profile backups carry them,
+so BE=1 and BS=0). Passkeys are partitioned by container: a container
+tab neither sees, excludes, replaces nor signals the passkeys of another.
+
+* **Callers**: current documents with a tuple origin in a secure context
+  chain; never internal pages, view-source or the PDF viewer. The origin
+  must be https (http only on localhost) with a domain host: IP-address
+  origins get SecurityError. The RP ID is the effective domain or a
+  registrable suffix of it, checked against the full Public Suffix List
+  (private section included): `github.io` cannot claim credentials of
+  every user site. The RP ID must be the canonical ASCII host form
+  (lowercase, no percent-escapes, punycode for IDNs). Every document,
+  top-level or framed, needs the `publickey-credentials-create` / `-get`
+  Permissions Policy feature (a header or `allow` can turn it off for
+  same-origin frames too); frames not same-origin with all their
+  ancestors also consume transient activation for create, and their
+  client data says `crossOrigin` with the `topOrigin`.
+* **User presence**: every create and every modal get shows a tab-modal
+  browser prompt whose primary button ignores input for 500 ms after it
+  appears (and again if it moves). It is a chrome panel, not page
+  content: it hangs from the address bar with an arrow to the site icon
+  and starts above the page boundary, over the toolbar, where a page can
+  never draw, shows the requesting origin in an address-bar pill, and
+  dims and freezes the page (the frame from when it opened stays shown),
+  so a page cannot imitate it to collect the primary password; fullscreen
+  is left first (ui/passkey.go). Conditional mediation lists passkeys only in
+  the engine-drawn autofill dropdown of fields marked `webauthn`, with
+  its existing guards (trusted press, 500 ms pick delay, visibility).
+  One modal ceremony per page, visible tabs only; it ends on timeout
+  (clamped 10 s to 10 min), the page's abort, the document going away or
+  the page closing, and the prompt closes with it.
+* **User verification** is the primary password (PBKDF2 check, at most 5
+  tries per ceremony, checked off the UI goroutine; a locked vault is
+  unlocked by it). Without a primary password the authenticator cannot
+  verify: UV=1 needs the right password every time (an already open vault
+  is not proof), `isUserVerifyingPlatformAuthenticatorAvailable()` is false,
+  `userVerification: "required"` fails after a notice, `"preferred"`
+  signs with UV=0. OS prompts (Windows Hello, Touch ID) are not used yet.
+* **No probing**: "no passkey for this site", "already registered" and
+  "cannot verify" are notices the user dismisses before the page gets
+  NotAllowedError (InvalidStateError for an excluded credential only
+  after the user acknowledges the notice, as the spec requires; Escape
+  gives NotAllowedError, like no credential). `mediation: "silent"` always
+  fails at once. The signal methods (`signalUnknownCredential`,
+  `signalAllAcceptedCredentials`) only hide passkeys (the user can show
+  or delete them on `about:passkeys`), never delete them, and always
+  resolve the same way; signal writes apply off the event loop, one at a
+  time in call order (a bounded queue: excess signals are dropped), and an
+  accepted-ID list over 1024 entries is ignored rather than truncated.
+  BufferSource members are copied only up to their limit and base64url
+  strings are length-checked before decoding.
+* **Encoding**: own strict CBOR codec (webauthn/cbor: shortest forms,
+  unique keys, no tags/floats/indefinite lengths, depth/item/size limits,
+  lengths checked before allocation), fuzzed with authenticator data,
+  attestation objects, COSE keys and the RP ID rules. Attestation is
+  always "none" with a zero AAGUID; counters stay 0.
+* `about:passkeys` is a channel page (list, rename, delete behind a
+  `data-guard` confirmation, show hidden); private keys never reach it.
 
 ## Re-audit findings N1–N9 (2026-12-22)
 
@@ -474,7 +703,7 @@ extra items are covered by `engine/security_reaudit_fix_test.go`.
 |---|---|---|
 | N1 (P1): SVG-as-image launders cross-origin pixels | An SVG document used as an image is rendered with `svgImageProvider` (`engine/images.go`). It serves only `data:` subresources: `<image>`, `feImage`, patterns, nested SVG images and foreignObject backgrounds that reference any other URL render nothing and are never requested. It has no canvases and no frames, and it never passes nodes of the image document to the page provider. This covers every SVG-as-image path: canvas `drawImage`/`createPattern`/`createImageBitmap` (`imageFor`, `animatedSVGRaster` in `smil.go`); `<img>`, CSS `background-image`/`mask-image`/`list-style-image` (the `layout.RenderSVGDocument` hook, `svgwire.go`); and SVG images nested in other SVG renders, inline `<svg>` included (the new `svg.ImageProvider` hook, `svg/image.go`). Elements of loaded SVG image documents (`ds.svgImageDocs`) get the same restriction if they reach the page provider directly. The cached canvas raster is redrawn when a `data:` subresource finishes loading. | `TestReauditCanvasSVGExternalImage`, `TestSVGImageLoadsNoExternalResources` |
 | N2 (P1): `@import`-ed sheets always origin-clean (and the F3 sandbox variant) | When a response arrives, `applySheet` records its provenance on the `sheetLoad`, for `<link>` and `@import` loads alike (`recordSheetProv`, `engine/styles.go`). The record holds the final URL and `clean`: CORS result, or every redirect hop same-origin with the document's effective origin, so an opaque document is never clean. It is bound to the parsed `*css.Stylesheet` (`ds.sheetProv`, bounded at 4096 entries). webapi asks for it through the new `StyleSheetProvenancer` host extension. A sheet that came from a fetch (`<link>`, `@import` at any depth, any non-`<style>` owner) is clean only if the host has a record that says so: unknown means not clean. | `TestReauditStyleSheetCrossOriginRules`, `TestReauditSandboxNetworkAPIs` (css_import) |
-| N3 (P1): sandboxed frames escape via `target=_blank` | Sandbox popup rules apply in `openTab` (`engine/policy.go`) and `navigateNamed` (`engine/navsec.go`):<br>• without `allow-popups`, no new browsing context is created (links, unknown target names, forms, `window.open`), and there is no fallback to self-navigation;<br>• with `allow-popups` but without `allow-popups-to-escape-sandbox`, the URL goes to the new `Config.OnOpenSandboxedTab(url, Sandbox)` with the inherited flags, never to `OnOpenTab`. The UI creates that tab with `Config.Sandbox` (`ui/browser.go` `newTabWith`), and every top-level document of such a page is sandboxed (`newDocIn`).<br>Popup blocking: new tabs need transient user activation and consume it (`engine/activation.go`). Activation is notified before dispatch of trusted keydown (not Escape, bare modifiers or auto-repeat), mousedown, mouse pointerdown, non-mouse pointerup and touchend, on the document and its ancestors, at most once per platform input event (the pointerdown and mousedown of one press are one gesture). It lasts 5 s and is consumed in the whole frame tree. `el.click()`, `form.submit()` and timers have no activation. `window.open` is now implemented through the `WindowOpener` host extension (`webapi/globals.go`, `engine/webapi_glue.go` `OpenWindow`): it acts as a link with that target, always returns `null` (noopener), and `_blank`/unknown names go through `openTab`. `allow-top-navigation-by-user-activation` now requires transient activation (it used to be treated as `allow-top-navigation`). | `TestReauditSandboxPopupEscape`, `TestPopupBlockingUserActivation`, `TestSandboxedPopups`, `TestSandboxTopNavigationByUserActivation`, `TestLinkTargetBlankAndMiddleClick` |
+| N3 (P1): sandboxed frames escape via `target=_blank` | Sandbox popup rules apply in `openTab` (`engine/policy.go`) and `navigateNamed` (`engine/navsec.go`):<br>• without `allow-popups`, no new browsing context is created (links, unknown target names, forms, `window.open`), and there is no fallback to self-navigation;<br>• with `allow-popups` but without `allow-popups-to-escape-sandbox`, the URL goes to the new `Config.OnOpenSandboxedTab(url, Sandbox)` with the inherited flags, never to `OnOpenTab`. The UI creates that tab with `Config.Sandbox` (`ui/browser.go` `newTabWith`), and every top-level document of such a page is sandboxed (`newDocIn`).<br>Popup blocking: new tabs need transient user activation and consume it (`engine/activation.go`). Activation is notified before dispatch of trusted keydown (not Escape, bare modifiers or auto-repeat), mousedown, mouse pointerdown, non-mouse pointerup and touchend, on the document and its ancestors, at most once per platform input event (the pointerdown and mousedown of one press are one gesture). It lasts 5 s and is consumed in the whole frame tree. `el.click()`, `form.submit()` and timers have no activation. `window.open` is implemented through the `WindowOpener` host extension (`webapi/globals.go`, `engine/popup_glue.go` `OpenWindow`): it acts as a link with that target, and `_blank`/unknown names go through `openTab`; since 2026-12-23 it returns a WindowProxy for the new tab (see "window.open, opener and COOP"). `allow-top-navigation-by-user-activation` now requires transient activation (it used to be treated as `allow-top-navigation`). | `TestReauditSandboxPopupEscape`, `TestPopupBlockingUserActivation`, `TestSandboxedPopups`, `TestSandboxTopNavigationByUserActivation`, `TestLinkTargetBlankAndMiddleClick` |
 | N4 (P2): retained `CSSStyleSheet` blessed by a later href change | Provenance is keyed by the sheet object (see N2). The webapi `sheetHost` decides once, at creation, whether the sheet came from a fetch (`fetched`), and caches the record (`provDone`/`provClean`). It never consults the owner's current `href`/`crossorigin`. | `TestReauditStyleSheetCrossOriginRules` (churn cases) |
 | N5 (P2): framing policy fails open | New file `engine/framepolicy.go`:<br>• every enforced `Content-Security-Policy` header and every comma-separated policy in it is evaluated; any `frame-ancestors` that does not match every ancestor blocks;<br>• full CSP3 source matching: `'none'`, `'self'` (with http→https upgrade), `*`, scheme sources, host sources with `*.` wildcards, scheme/port defaults and upgrades, `:*`, paths (an ancestor URL has path `/`); opaque ancestors match nothing;<br>• X-Frame-Options applies only if no `frame-ancestors` directive is present: the values of all fields are split on commas into a set, and several values including deny/sameorigin/allowall block, as HTML specifies;<br>• Report-Only is not enforced. | `TestReauditFrameAncestors` |
 | N6 (P2): WebSocket handshakes ignore SameSite | The handshake uses a `netload.CookieContext` whose site for cookies is the document's (`Window.siteForCookies`: the top-level site, or a cross-site null site for opaque origins and cross-site frames), both for the `Cookie` header and for `Set-Cookie` in the response (`webapi/network_ws.go`). Jars without SameSite support only get same-site handshakes. | `TestReauditSameSiteCrossSiteContexts` |
@@ -487,12 +716,39 @@ extra items are covered by `engine/security_reaudit_fix_test.go`.
 Still open after this change:
 
 - N8 is an approximation. The js runtime reports unhandled rejections after the fact, without the running script (HostPromiseRejectionTracker). A muted script that rejects with a non-error value (a string, or an object without a stack) is not attributed. Noted in `webapi/TODO.md`.
-- `allow-forms` is still not enforced.
-- `window.open` never returns a WindowProxy and ignores the features argument.
+- `allow-forms`: enforced since 2026-12-23, see "Sandboxed forms and CSP form-action" below.
+- `window.open` returns a cross-page WindowProxy; of the features argument only `noopener`/`noreferrer` are honoured (see "window.open, opener and COOP").
 - User activation is per document plus its ancestors. Same-origin descendants do not get it.
 - Elements of an SVG image document that reach the page provider without a node are covered only through the `svg.ImageProvider` and `layout.RenderSVGDocument` hooks. Any future render path for SVG-as-image documents must use `restrictSVGImage`.
 
-## Local files and network access (SECURITY_STATUS.md top 1, 7, 10)
+### Sandboxed forms and CSP form-action (WEB-3, 2026-12-23)
+
+A document whose active sandboxing flags lack `allow-forms` submits no
+form. The flags are the effective set `ds.sandbox`: the frame's sandbox
+attribute, flags inherited from sandboxed ancestors (nested and srcdoc
+frames), a sandboxed popup's `Config.Sandbox` and the CSP `sandbox`
+directive. The check is the first step of the HTML form submission
+algorithm, before validation, the `submit`/`formdata` events and any
+navigation, on every path: the engine's own submission
+(`submitForm`, `engine/sandbox_forms.go`; pages without scripting, clicks
+and implicit submission) and webapi's `formsSubmit` (`submit()`,
+`requestSubmit()`, button activation, Enter), which asks the host through
+`webapi.FormsSandboxHost`. `webHost.SubmitForm`/`SubmitFormGet` refuse
+again as defence in depth. The console error is Chromium's: "Blocked form
+submission to '<action>' because the form's frame is sandboxed and the
+'allow-forms' permission is not set." (the action attribute as written;
+for `submit()` the resolved action URL).
+
+After the submit event, the action URL (with the GET query) is checked
+against CSP `form-action` (no `default-src` fallback); a blocked
+submission does not navigate and reports the violation. Every form
+navigation carries `navRequest.formSubmit`, so `form-action` is also
+checked on its redirects (`cspFormRedirectsAllowed`, `engine/csp.go`).
+A `javascript:` action is checked against `script-src` where
+`javascript:` URLs run, like any other `javascript:` navigation. Tests:
+`engine/sandbox_forms_test.go`, `webapi/forms_sandbox_test.go`.
+
+## Local files and network access (docs/security-status.md top 1, 7, 10)
 
 ### `file:` documents
 
@@ -527,11 +783,12 @@ Chrome's model. Implemented in `internal/origin` (`FromURL`), `netload`
   never open anything under the profile directory (`Loader.ProtectedPaths`,
   set by `profile.ConfigureLoader` with the profile and its disk cache;
   the OS's default data and cache folders from `internal/appdirs` are
-  always protected: `$XDG_DATA_HOME/browser-go` / `~/.local/share/
-  browser-go` and `$XDG_CACHE_HOME/browser-go`, `~/Library/Application
-  Support/browser-go` and `~/Library/Caches/browser-go` on macOS,
-  `%LOCALAPPDATA%\browser-go` on Windows, plus the older
-  `~/.local/share` location everywhere), `/proc`, `/sys` or `/dev`. The path is checked lexically,
+  always protected: `$XDG_DATA_HOME/ombrine` / `~/.local/share/
+  ombrine` and `$XDG_CACHE_HOME/ombrine`, `~/Library/Application
+  Support/Ombrine` and `~/Library/Caches/Ombrine` on macOS,
+  `%LOCALAPPDATA%\Ombrine` on Windows, the same folders under the
+  pre-rename name `browser-go`, plus the older
+  `~/.local/share/browser-go` location everywhere), `/proc`, `/sys` or `/dev`. The path is checked lexically,
   again after resolving every symlink (`..`, symlinked directories, links
   to links, `/proc/self/root`, `/proc/self/cwd`), and after opening the
   opened file must be the checked one (`os.SameFile`), so a symlink swapped
@@ -607,6 +864,21 @@ redirect hop and for WebSocket connections (`Loader.DialWebSocket`).
   Pages served from 127.0.0.1 loading from 127.0.0.1 (engine tests, the
   oracle) are same-address-space and need nothing. A supplied
   `Loader.Client` gets no address checks (tests with their own dialers).
+- **Strict egress** (EMBED-02, 2026-12-24; `-strict-egress` for headless
+  and MCP runs, `netload.SetStrictEgress`, `Loader.StrictEgress`): by
+  default the operator's own URLs (command line, typed, MCP navigate)
+  may reach any address but bad ports. With strict egress every request
+  is held to the rules of a public page, whatever started it:
+  navigations and their redirects, subresources, WebSockets and
+  preconnects never reach loopback, private, link-local or cloud
+  metadata addresses, checked by the guard dialer on the resolved
+  address (DNS rebinding safe). `file:` URLs are refused and WebRTC is
+  off (ICE does not go through the loader); `-strict-egress` with
+  `-webrtc` or `-mcp-allow-file` is a usage error. Through a proxy only
+  IP literals and localhost names can be refused (the proxy resolves
+  names and needs its own egress policy); connections to the DoH
+  resolver and the proxy itself are allowed. Tests:
+  `netload/strictegress_test.go`, `cmd/browser/strictegress_test.go`.
 
 Tests: `netload/localnet_test.go` (classification, bad ports incl.
 redirects and leading zeros, every rule and exemption, DNS rebinding with
@@ -621,10 +893,15 @@ the connected IP, metadata, the loader's proxy (`HTTP(S)_PROXY` through a
 CONNECT tunnel; unsupported proxy schemes fail instead of connecting
 directly), cookies with the document's site for cookies, and a bounded
 handshake (response head at most 256 KiB, each line at most 8 KiB, the
-whole setup bounded by the caller's context). webapi's `wsConnect` must
-switch to it (webapi/TODO.md). Tests: `netload/websocket_test.go`.
+whole setup bounded by the caller's context). wss: connections without
+a proxy are set up by the partition's dialer exactly like https ones
+(ECH from the HTTPS record, the 15 s TLS handshake timeout, partitioned
+session resumption, generation checks); through a proxy tunnel the TLS
+handshake has the same 15 s bound. webapi's `wsConnect` must switch to
+it (webapi/TODO.md). Tests: `netload/websocket_test.go`,
+`netload/tlsregress_test.go`.
 
-## Strict MIME checks for style sheets and classic scripts (SECURITY_STATUS.md top 4)
+## Strict MIME checks for style sheets and classic scripts (docs/security-status.md top 4)
 
 `engine/mimecheck.go`, applied in `applySheet` (`engine/styles.go`, for
 `<link>` and `@import` at any depth) and when a fetched classic script
@@ -649,7 +926,47 @@ recorded for refused sheets. Tests: `engine/security_mime_test.go`.
 Open: webapi's own classic-script fallback (`Window.fetchScript`) and
 worker scripts on non-HTTP schemes need the same check (engine/TODO.md).
 
-## Browser UI integrity (SECURITY_STATUS.md top 3, 8 and next tier)
+## Subresource Integrity (engine/sri.go, webapi/sri.go, internal/csp/integrity.go)
+
+Integrity metadata is checked as Chromium checks it (PARSE-03, FETCH-03,
+BASE-03; 2026-12-24):
+
+- **Where.** `<script src>` classic and module (engine `execFetched` and
+  the module graph start; webapi's own script fetches for script
+  elements it runs and for every module graph fetch),
+  `<link rel=stylesheet>` (`applySheet`), `<link rel=preload>` (the link
+  fires `error`), `<link rel=modulepreload>` (webapi's module map),
+  fetch()'s `integrity` option (the body is then buffered whole and
+  checked before the promise resolves). A module script or modulepreload
+  without an integrity attribute, and every static or dynamic import,
+  takes the import map's `integrity` entry for its URL (first map wins).
+  `@import`, images, fonts and workers carry no metadata.
+- **Parsing** (`csp.ParseIntegrity`, bounded to 64 KiB and 256 tokens,
+  fuzzed): whitespace-separated `alg-digest[?options]`; sha256, sha384,
+  sha512 (also sha-256 etc.), case-sensitive; base64 or base64url,
+  padded or not; options ignored. Bad tokens are skipped with Chromium's
+  "Error parsing 'integrity' attribute" console error. Metadata without
+  a valid hash means no check.
+- **Matching.** Only hashes of the strongest algorithm present count; any
+  one of them matching passes.
+- **CORS.** A response that is not CORS-same-origin (a cross-origin
+  no-cors fetch, or a no-cors redirect chain that leaves the document's
+  effective origin; fetch() opaque and opaque-redirect responses) fails
+  whenever there is a valid hash: "Subresource Integrity: The resource
+  ... requires the request to be CORS enabled".
+- **Failure.** The resource is not used (the script does not run, the
+  sheet does not apply, fetch() rejects with TypeError), the element gets
+  `error` and the console gets "Failed to find a valid digest in the
+  'integrity' attribute for resource ... with computed SHA-256 integrity
+  ...". The metadata is the value when the fetch started.
+- **Speculation.** Preloads and the preload scanner fetch without a check;
+  the consumer checks the bytes it takes, so a preload never bypasses a
+  consumer's integrity.
+
+Tests: `internal/csp/integrity_test.go` (`FuzzParseIntegrity`),
+`engine/sri_test.go`, oracle `testdata/oracle/websec/sri-*`.
+
+## Browser UI integrity (docs/security-status.md top 3, 8 and next tier)
 
 `engine/navui.go` (engine side), `ui/navui.go`, `ui/dialog.go`,
 `ui/features.go` (UI side). Tests: `engine/security_browserui_test.go`,
@@ -671,13 +988,28 @@ worker scripts on non-HTTP schemes need the same check (engine/TODO.md).
   `pushState`) still apply to the current document.
 - `Config.OnURL` reports what the address bar must show (`notifyURL`):
   the URL of a pending browser-initiated navigation (or of a page-opened
-  tab's first navigation, which no other document can script) while it is
-  pending, else the committed URL of the current top-level document. It is
+  tab's first navigation, unless the tab came from `window.open` and its
+  opener holds its window, so could write into its initial document)
+  while it is pending, else the committed URL of the current top-level
+  document. A page-initiated navigation (link, `location.href`, form) is
+  never shown before it commits. It is
   re-sent after every commit (also to an unchanged URL), when a pending
   navigation is cancelled, stopped or fails to start, and after every
   `Page.Navigate` call, so the UI can show typed input optimistically and is
   always corrected. The UI keeps the latest value per tab and re-applies it
   from its ticker if a post was dropped.
+- The security indicator follows the committed document, never a pending
+  URL (Chromium: a pending entry has no SSL status). With a pending URL,
+  `Config.OnSecurity` reports `PageSecurity.Pending` and the committed
+  document's URL and state (`Committed`): the ui shows a neutral icon, no
+  padlock, for the pending https URL (`sitePending`), hides the reader
+  and translation buttons (they describe the old document), and the site
+  information popup (security, per-site toggles, camera and microphone)
+  describes the document on screen, which keeps running until the commit.
+  At the commit the old document is unloaded or frozen in the
+  back/forward cache: none of its script runs afterwards. Tests:
+  `engine/pendingsec_test.go` (slow server: typed URL, link click,
+  `location.href`, error page underneath), `ui/siteinfo_pending_test.go`.
 
 ### Tabs opened by pages
 
@@ -863,7 +1195,7 @@ alert/confirm/prompt messages, download names) only through
   is refused, never rendered (DL-7, `TestSec3DLNoManagerAttachment`),
   like Chromium's headless default download behaviour "deny".
 
-## Decoded image and web font budgets (SECURITY_STATUS.md top 6)
+## Decoded image and web font budgets (docs/security-status.md top 6)
 
 `engine/imagebudget.go`; tests `engine/imagebudget_test.go`.
 
@@ -899,11 +1231,212 @@ alert/confirm/prompt messages, download names) only through
 - Web fonts: 128 MiB per page and 512 MiB per process, counted after
   WOFF/WOFF2 decompression, besides the 64 MiB per-document cap (fetched
   fonts and `new FontFace(data)`).
+- Web font conversion work: WOFF/WOFF2 to sfnt conversion runs on at most
+  two worker goroutines process-wide (`fontDecodeSem`). Each conversion
+  is capped by `woff.MaxWork` (about eight passes over a 64 MiB font:
+  bytes decompressed, rebuilt, copied and checksummed). Each table is
+  checksummed once, and a font naming a table index or tag twice is
+  rejected before decompression. The conversion takes the document's
+  context (`text.DecodeWebFontContext`): Brotli polls it every meta-block
+  and every few thousand commands, and the converter every 64 Ki work
+  units. A closed document's decode stops, frees its slot and returns its
+  reservation (fuzz-gap review G1, 2026-12-24).
 
 Not counted: parsed SVG image documents, SMIL canvas rasters, canvas
 patterns and ImageBitmaps that hold discarded bitmaps, glyph caches and
 parsed font tables. A WOFF2 file is decompressed (at most 64 MiB) before
 the budget check (gfx/text request in engine/TODO.md).
+
+## WebCodecs (media/webcodecs, webapi/webcodecs*.go; 2026-12-24)
+
+- Exposure: VideoDecoder, VideoEncoder, AudioDecoder, AudioEncoder and
+  ImageDecoder exist only in secure contexts ([SecureContext], as
+  Chromium); VideoFrame, AudioData, the encoded chunks and
+  VideoColorSpace are exposed everywhere (Window and dedicated workers,
+  not shared or service workers).
+- Origin: a VideoFrame built from a CanvasImageSource goes through the
+  canvas provenance check (`imageSource`), so tainted images, canvases,
+  ImageBitmaps and `<video>` whose load is not origin-clean (`mediaProv`)
+  are refused with SecurityError; frames are therefore always
+  origin-clean and may be drawn, read back (copyTo) and encoded.
+  Codec input is page-supplied bytes only.
+- Untrusted bitstreams: chunks reach the same pure-Go decoders as
+  `<video>` (VP8, VP9, AV1; H.264/HEVC through the validated hw path,
+  "Hardware and OS video codecs" above), each call wrapped in a recover;
+  a decoder error or panic closes the codec with EncodingError. Codec
+  strings are parsed strictly (Chromium's accepted set), avcC
+  descriptions are validated before reaching a hardware decoder, and the
+  key-frame check on the first chunk is a bounded header sniff.
+  `FuzzVideoDecode`, `FuzzFrameBuffer` and `FuzzAudioData`
+  (media/webcodecs) cover the decode path, frame layouts/copies and
+  sample conversions.
+- Budgets: each codec's control queue is bounded (4096 messages,
+  256 MiB of queued chunk data, at most 4 messages in flight on the
+  codec goroutine); past it the codec is closed with QuotaExceededError,
+  as Chromium reclaims codecs. Frame and AudioData memory is charged to a
+  per-page budget of 1 GiB shared by the page's windows and workers; an
+  allocation over budget runs one garbage collection (unclosed frames are
+  freed by their cleanups) and otherwise fails with QuotaExceededError.
+  Frame sizes are bounded by `media.MaxVideoPixels` and 16384 per side;
+  layouts are checked for overflow (32-bit offsets) and plane overlap
+  before any copy. ImageDecoder buffers at most 256 MiB of encoded data
+  and decodes through imagecodec's limits, off the JS thread.
+- Lifetime: a frame script drops without close() is released when its
+  object is collected, with Chromium's console warning (at most once
+  every 10 s per page). Codec goroutines exist only while work is
+  queued, so dropped codecs are collectable; reset/close discard the
+  results of earlier work by generation and release their frames.
+
+## Per-site hardware video policy (engine/hwvpolicy.go; 2026-12-24)
+
+- Owner decision: hardware and OS video codecs (GPU drivers and OS codecs,
+  C code parsing untrusted video, even behind our validators and the media
+  helper) run only for documents the policy allows: the built-in list of
+  hosts (`HWVideoBuiltinSites`, subdomains included, entries removable),
+  sites the user allowed ("Hardware video" permission, per registrable
+  domain), or every site in "All sites" mode; never internal pages.
+  `BROWSER_HWCODEC`, when set, replaces the policy entirely.
+- The site is the decoding or encoding frame's own: an embedded third
+  party does not inherit the embedder's grant, and an embedded player on
+  the list keeps it anywhere.
+- Enforcement is in the codec layer, not in page-visible answers only: a
+  refused session's decoders get `video.Options.NoPlatform` (encoders
+  `EncoderConfig.NoPlatform`) and the hw wrapper never opens a non-Go
+  backend for them, so a page that appends H.264 without asking still
+  cannot reach a platform decoder (`video.ErrPlatformNotAllowed`).
+- Fingerprinting: for a refused site every codec answer (canPlayType,
+  isTypeSupported, MediaCapabilities, WebCodecs, MediaRecorder, RTP
+  capabilities) comes from the Go codecs and fixed tables
+  (media/support/scope.go), not from the machine's hardware.
+- The prompt is browser UI (the shared infobar): never modal, delayed
+  input, once per site per session, only after user activation or for
+  audible media, and it stores the permission for the frame's site.
+
+## Aggregate memory budgets and the memory governor (RES-01, RES-02, GO-04; 2026-12-24)
+
+The browser is one process, so a hostile page must run out of its own
+budgets before the process runs out of memory. Besides the per-feature
+caps (JS heap per runtime and process, decoded images and fonts above,
+timers, workers, frames):
+
+- **DOM** (`dom/budget.go`, `engine/membudget.go`,
+  `webapi/dombudget.go`). Every page has one `dom.Budget` shared by all
+  its documents: frames, template contents, and the documents its
+  scripts create (DOMParser, createHTMLDocument, XHR responseXML,
+  parseHTMLUnsafe, fragment parsing). Nodes, attribute bytes and
+  character data bytes are charged when they are created, as a weight
+  (1 KiB per node plus the string bytes). Garbage is credited by a recount
+  that walks the trees still reachable: the page's documents and the
+  trees of every node script holds (webapi registers each node it wraps,
+  through weak pointers; a detached tree kept in an array always has a
+  wrapped node in it). Recounts are paced like the JS heap walk (after
+  half the counted weight, at least 64 MiB, more charges) and force one
+  collection (rate-limited) before a page is declared over. Limits: 2
+  million nodes and 1.5 GiB of weight per page; a quarter of physical
+  memory for all pages together, at least 768 MiB (also on 32-bit) and
+  at most 60% of memory, so under the memory governor and the GC soft
+  limit (768 MiB on a 3 GB phone, 4 GiB with 16 GB; 2 GiB when memory is
+  unknown), the foreground page having 256 MiB more. Real pages
+  (2026-12-24, Chromium's DOM walked with shadow roots and template
+  contents, and our recount, which agrees within 1% on static pages):
+  the heaviest are long Wikipedia lists, 110k nodes / 117 MB (Italian
+  polling, Telemann vocal works 84k, Falcon 9 launches 57k); reddit 57k
+  nodes / 61 MB, amazon search 23k / 28 MB, nytimes 12k / 15 MB,
+  YouTube, Discord, Gmail sign-in and Google Docs under 12 MB; 15 such
+  tabs together 0.5 GB. The page limits are 13x (weight) and 18x
+  (nodes) the heaviest page, the 768 MiB floor 6x. Over a limit, every
+  charge terminates the script on the stack (uncatchable, like the JS
+  heap limit: "out of memory: DOM size limit of the page exceeded"), the
+  HTML parser and the page's XML document parser stop (a document keeps
+  what it built; a fragment
+  parse such as innerHTML is abandoned before anything is inserted, and
+  its nodes stop counting at once, so the page's parser goes on),
+  and clones stop at a well-formed partial tree. Charges never fail, so
+  nothing panics and the tree stays consistent. The page keeps working
+  for later tasks; the budget recovers once a recount finds the page
+  under its limits again. Host work that polls the budget re-checks it
+  (`Document.BudgetExceeded`): a page put over the process total by
+  another page is usable again as soon as that page shrinks or closes,
+  even if it charged nothing meanwhile (an innerHTML refused before its
+  first node charges nothing), and while it is still over a poll
+  terminates the asking script as a charge does, so script never gets a
+  catchable QuotaExceededError to retry in a loop. A page the memory
+  governor stops (`StopOutOfMemory`) is not over any limit: its parses
+  stop as interrupted (AbortError, not QuotaExceededError), its timers
+  stop, and the error page commits ahead of its queued tasks
+  (`postUrgent`). Tests: `dom/budget_test.go`,
+  `dom/budget_stale_test.go`, `html/budgetabort_test.go`,
+  `engine/membudget_test.go`, `engine/membudget_stop_test.go`.
+- **Network buffers** (`webapi/netbudget.go`, `netload/decode.go`).
+  Besides each page's 512 MiB budget for script network traffic, all
+  page budgets together stay under 1.5 GiB (512 MiB on 32-bit): a
+  request that does not fit the browser-wide ceiling waits for the
+  page's own requests in flight, or fails after a collection with
+  `net::ERR_INSUFFICIENT_RESOURCES`. Every response body netload reads
+  whole counts against a 2 GiB (512 MiB) ceiling while it is read
+  (`ErrInsufficientResources`), so many pages downloading 50 MiB bodies
+  at once cannot add up. WebSockets stay capped at 200 per page, 30 per
+  host and 1024 per process.
+- **The victim** (`ui/memgovernor.go`). Every 2 s the ui checks the
+  pressure: the live Go heap above 85% of the soft memory limit
+  (`internal/gctune`), or the DOM total above 85% of its limit. Under
+  pressure the heaviest background tab of all windows
+  (`engine.Page.MemoryWeight`: DOM estimate, decoded images and fonts,
+  last measured JS heaps; lock-free, so a busy page still answers) is
+  stopped: `Page.StopOutOfMemory` interrupts its script, abandons any
+  parse, style or layout in progress (`dom.Budget.Abandon`: every
+  `dom.Poller` and `Document.Interrupted` of the page reports true, also
+  outside script) and replaces its document and back/forward cache by the "This page used too much
+  memory" error page at the same address (opaque origin; Reload loads
+  it again), and a toast says so. Never stopped: the active tab of any
+  window, internal pages, tabs under 64 MiB, a tab stopped in the last
+  30 s; at most one tab per 5 s. This runs whether or not the Memory
+  Saver is on and ignores its protections (audio, typed form text). The
+  JS process ceiling (`js.SetProcessMemoryLimit`) likewise terminates the
+  largest background runtime before any other (`Runtime.SetBackground`,
+  set from page visibility).
+
+- **Layout of an over-budget page** (`engine.Page.guardLayout`). The
+  budget bounds the DOM, not what style and layout build from it: a few
+  megabytes of text without break opportunities cost gigabytes of
+  line-breaking data and seconds per pass (layout/TODO.md). A page over
+  its DOM budget whose style and layout pass runs past 2 s is stopped
+  the same way (the pass is abandoned and the error page shown), with no
+  pressure needed; a page under its budget pays nothing.
+
+Not covered: memory held by Go code outside these accounts (style and
+layout data scale with the DOM, which bounds them indirectly, except
+for the huge-text case above when the page is under its DOM budget: then
+only the governor stops it, under pressure; canvas
+backing stores and WebGL have their own caps), and XML fragment parsing time (`setInnerXML`, XML DOMParser:
+bounded by input size, not interruptible). Tests:
+`dom/budget_test.go`, `webapi/dombudget_test.go`
+(`TestDOMBudgetTerminatesScript`), `webapi/netceiling_test.go`,
+`netload/bufceiling_test.go`, `engine/membudget_test.go`
+(`TestHostilePagesBudgets`: a million nodes, unbounded nodes, huge text,
+huge innerHTML, 5000 sockets, with another tab loading meanwhile;
+`TestStopOutOfMemory`, `TestStopOutOfMemoryCutsLayout`),
+`ui/memgovernor_test.go`.
+
+## Script-driven HTML parsing is interruptible (RES-03; 2026-12-24)
+
+innerHTML, outerHTML, insertAdjacentHTML, setHTMLUnsafe,
+createContextualFragment, DOMParser, Document.parseHTMLUnsafe, XHR
+responseXML and document.write (into the page's parser or a
+document.open()ed one) poll the interrupt state every 2048 tokenizer
+steps (a run of plain text is consumed in 64 Ki-character slices, so a
+huge text polls too): `html.ParseOptions.Interrupt`, else the document's
+`InterruptHook`, which reports Stop, the script time limit and page
+close only while script runs. On an interrupt a fragment parse returns
+`html.ErrInterrupted` before touching the tree (innerHTML keeps the old
+children: nothing partial is ever inserted); a new document keeps what
+was parsed; document.write stops tokenizing and leaves the rest of the
+written text to the parser's normal course after the script, which ends
+with the termination. The page's own load parse is never cut by a
+script interrupt. Tests: `html/interrupt_test.go`,
+`webapi/dombudget_test.go` (`TestParseEntryPointsInterruptible`: every
+entry point stops within 300 ms of an interrupt and leaves the tree
+unchanged).
 
 ## Accessibility tree and platform bridges (engine/a11y.go, a11y, platform/atspi)
 
@@ -957,7 +1490,10 @@ resource bounds are the defence, as for the image decoders.
   decoded stream bytes (128 MiB for text extraction; checked while
   inflating), 64 M image pixels, 4 G painted device pixels (fills,
   strokes, text and shadings by clipped bounding box, blended or
-  soft-masked paints x4), 2000 fonts, a 60 s deadline (20 s for text and
+  soft-masked paints x4), 2000 fonts, 32 M units of glyph-outline
+  geometry (text in fill, stroke and clip modes; a text object holds at
+  most 1 M units at once, its pending text clip included, so a few KB of
+  text in clip mode no longer allocate hundreds of MB), a 60 s deadline (20 s for text and
   print), and an interrupt that fires when the page is no longer wanted
   or the document goes away. Deadline and interrupt are checked on every
   batch of 64 operators and before every paint, so a task stops within
@@ -1006,12 +1542,44 @@ resource bounds are the defence, as for the image decoders.
   (annotations and outline) are http(s) URLs with a host and without
   credentials, or mailto, and carry `rel="noopener noreferrer"`
   (review 3 PDF-6, PDF-7).
+- The lexer skips white space, comments and stray ')' / '>' in a loop
+  (it used to recurse once per stray byte: a few MB of ")" overflowed
+  the goroutine stack, which no recover catches), and content parsing
+  polls the task's deadline and interrupt every 64 KiB of skipped bytes
+  and every 4096 tokens that produce no operator.
 - Hostile structure is never fatal: broken xref tables are rebuilt by
   scanning, damaged content streams render up to the damage, and every
   render/text extraction recovers from panics into an error.
+- Form filling (engine/pdfform.go, pdfform): the form layer is HTML
+  controls the engine writes (field names, labels, values and options
+  escaped as attributes and text); values are taken from trusted input
+  and change events only (engine Go listeners; the document has no
+  script window, so a page cannot forge them: TestPDFFormFill). No PDF
+  JavaScript: field and page actions, keystroke/format/calculate/validate
+  scripts are ignored; push buttons run reset-form, http(s)/mailto URI
+  (through safeLinkURI, as links) and page/print named actions only;
+  SubmitForm and ImportData are never run, so filled data leaves the
+  machine only when the user saves or prints. The field tree walk is
+  cycle-safe and bounded (depth 32, 100000 nodes, 20000 fields, 50000
+  widgets, 5000 options per field, 64 KiB per value); the viewer writes
+  at most 10000 controls and 50000 options; generated appearance streams
+  are at most 1 MiB and bounded by the widget's visible rows and comb
+  cells; glyph outlines for text no document font can show are capped
+  at 4096 runes and 1 MiB. Appearances are generated on the render
+  workers and drawn under the render budget like any form XObject; the
+  fonts used to measure values are loaded with their own 64 MiB decode
+  budget and at most 64 are kept per document.
+- Saving a filled form writes an incremental update (pdfread
+  WriteUpdate): the original bytes are kept as they are (signatures over
+  them still verify), changed field and widget dictionaries and new
+  appearance streams are appended with a cross-reference section of the
+  file's kind; encrypted files get their strings and streams encrypted
+  with the document key (AES with a random IV). A hybrid form's /XFA is
+  dropped from the update so that XFA viewers show the AcroForm values.
+  Save goes through the download manager as the Download button does.
 - Fuzz targets: pdfread FuzzOpen/FuzzFilters/FuzzContent, pdfrender
-  FuzzRender/FuzzPSCalculator/FuzzCMap, plus the pdffont, ccitt, jbig2
-  and jpx targets.
+  FuzzRender/FuzzPSCalculator/FuzzCMap, pdfform FuzzForm/FuzzAppearance,
+  plus the pdffont, ccitt, jbig2 and jpx targets.
 
 ## New tab page (engine/newtabpage.go)
 
@@ -1029,10 +1597,42 @@ file and about: entries (as profile sessions do) and loads the current
 entry as a browser-initiated traversal: no initiator, so internal-page
 actions are never triggered by a restored URL.
 
+## about:version and no updater (engine/aboutversion.go)
+
+Ombrine has no updater (owner decision, 2026-12-24): nothing in the
+browser contacts a release server, downloads updates or refreshes the
+HSTS preload list at run time (the list is compiled in). People update
+by hand from GitHub Releases and check the signed `SHA256SUMS`
+(docs/updates.md). `TestBrowserHasNoUpdater` (cmd/browser) keeps the
+release signing code (internal/release) and any project host out of the
+browser's import graph; `TestNoReleaseServerContact` (ui) checks that
+start-up and idle dial or resolve no release host. Old `updates` and
+`updateState` prefs sections are dropped on load
+(profile/prefs_obsolete.go).
+
+`about:version` is a channel page (internalchannel.go): it has no
+scripts, an opaque origin, and web content cannot navigate to or frame
+it. Its only channel action is Copy (the rows to the clipboard); the old
+check and download actions are gone, and a typed or linked
+`about:version?op=...` URL does nothing. The page shows only values the browser computed (build info and
+feature state) and one fixed link to the releases page
+(`brand.ReleasesURL` through `safeLink`), opened only by a click. For a
+build more than 180 days old it adds a plain-text note computed from the
+build date (`buildinfo.StaleAfter`); there is no popup, infobar or
+network request. Internal pages may link to about:version (policy.go).
+
+`about:credits` (engine/credits.go) shows the third-party notices
+embedded at build time (a copy of THIRD_PARTY_NOTICES.md). It is a
+static internal page with no actions and no tokens, built from a fixed
+html/template; its small Markdown renderer escapes every text run, links
+only http(s) URLs through `safeLink`, and reads at most 4 MiB in one
+linear pass. Internal pages may link to it (policy.go); web content
+cannot navigate to it (tested) or frame it.
+
 ## Agent control (MCP) (packages mcp, agent; engine/agentapi*.go; ui/agent*.go)
 
 The browser embeds a Model Context Protocol server so AI agents can
-drive and inspect it (user documentation: MCP.md). It is a remote-control
+drive and inspect it (user documentation: docs/mcp.md). It is a remote-control
 surface on the user's browser, so it is off unless explicitly started,
 and every capability is scoped, bounded and logged.
 
@@ -1069,9 +1669,16 @@ public pages from loopback.
   chrome-modal dialog (trusted input only, 1 s input guard, 2 min timeout
   = deny). The client's self-reported name is shown as unverified; it is
   never a security input. Legacy (initialize-based) clients get one
-  approval per protocol session; stateless (2026-07-28) clients get a
-  grant keyed by token + client label that ends on Stop, Disconnect,
-  15 minutes of inactivity or browser exit.
+  approval per protocol session (its server-issued `Mcp-Session-Id`);
+  stateless (2026-07-28) clients get a grant bound to a 32-byte random
+  secret returned in the `Mcp-Grant` response header, which the client
+  sends back on each request. Grants are found by that secret only, never
+  by the client label, so another client with the same token and name
+  needs its own approval. Grants end on Stop, Disconnect, 15 minutes of
+  inactivity or browser exit; requests naming a stopped grant or session
+  get 403 "the user ended this agent session" (no new prompt). A session
+  sees only the tabs it opened itself: tabs of ended sessions are not
+  handed to later ones.
 - Scopes: `inspect` (read pages), `interact` (navigate, tabs, input,
   dialogs, emulation), `eval` (JavaScript), `storage` / `storage.write`
   (cookies and Web Storage; sensitive request/response headers such as
@@ -1080,9 +1687,13 @@ public pages from loopback.
   `browser_data` (history, bookmarks, downloads), `all_tabs` (tabs the
   agent did not open). Attached approval grants inspect + interact; the
   others are opt-in checkboxes or a later per-scope prompt. Isolated
-  sessions default to inspect, interact, eval, storage, storage.write
-  (`-mcp-scopes`); upload needs `-mcp-upload-dir`; browser_data needs an
-  explicit `-profile` and scope.
+  sessions default to inspect and interact (plus storage reads on the
+  temporary profile); eval and storage.write are opt-in (`-mcp-eval`,
+  `-mcp-storage-write` or `-mcp-scopes`), so injected page text cannot
+  make a default agent run script or plant cookies; upload needs
+  `-mcp-upload-dir`; browser_data needs an explicit `-profile` and scope.
+  Tools a session cannot use are left out of its `tools/list` (or marked
+  when the user can be asked).
 - While a session is live, every window shows a persistent bar in the
   browser chrome (outside the page area, so pages cannot draw or cover
   it) with the client label, an action count, Activity and Stop; Stop
@@ -1112,6 +1723,22 @@ titles and URLs. Uploads read only regular files inside the configured
 folder after symlink resolution (`..`, absolute paths and links leaving
 it are refused), at most 50 MB per call.
 
+### Password fields
+
+Outputs mask password values (snapshots, query attributes, outer HTML).
+Selectors are evaluated on the real DOM, so since the 2026-12-24 audit
+(A7) `browser_query` and `browser_wait_for` refuse any selector that
+tests a `value` attribute (checked on the parsed selector, so escaped
+names, namespaces, `:has()`, `:not()` and `:is()` count; an unparsable
+one counts if it mentions value or an escape) while a password field of
+the page or its frames has a non-empty value attribute: match counts
+would otherwise reveal it (`input[type=password][value^="a"]`)
+(engine/agentapi.go `AgentQuery`; assistant TestSecPasswordSelector*).
+Residual: pseudo-classes such as `:placeholder-shown` or `:invalid`
+reveal whether a field is empty or meets the page's own constraints.
+`browser_evaluate` (scope `eval`) can read anything the page can: the
+masking is no limit on it.
+
 ### Limits
 
 Per-message size (4 MiB) and JSON depth (64) caps, bounded concurrent
@@ -1133,11 +1760,64 @@ lengths, evaluated sources cut at 200 characters. The log is kept in
 memory (1000 entries), printed to stderr in stdio mode (and appended to
 `-mcp-log FILE`), shown in about:settings and the indicator's Activity
 view in attached mode, and readable by the agent as
-`browser-go://audit-log`.
+`ombrine://audit-log` (`browser-go://audit-log` is an alias).
+
+### The console for people (about:inspect; engine/inspectpage.go, agent/inspect.go, ui/inspect.go)
+
+A small human counterpart of the inspection tools, opened only from the
+browser UI (F12, Ctrl+Shift+I / ⌘⌥I, "Inspect" in the context menu). It
+reads the tab's agent recorder (one per tab, shared with the MCP
+control) and follows the agent rules:
+
+- It is an internal page bound to the inspected tab by an id
+  (`about:inspect?tab=<run-random>-<n>`): no script, opaque origin, not
+  navigable or frameable by web content (policy.go), actions only
+  through the internal-page channel with a user gesture and its input
+  protection. A console resolves only tabs of its own profile (a
+  private window's console sees only private tabs; ui/inspect.go); ids
+  of an earlier run never resolve.
+- Everything from the page (console text, stacks, URLs, headers,
+  attribute values, computed values, evaluation results) is rendered as
+  text by html/template after control and bidi characters are removed
+  (`inspectText`, `agentClean`); lengths and row counts are capped
+  (300 rows, 8 KiB per message, 64 KiB per result, 100 attributes, 100
+  children, 600 style rows).
+- The inspected page is only reached through tasks on its own loop with
+  timeouts (2 s snapshots, one at a time; 10 s evaluations, at most 4
+  running): a hung or hostile page cannot stall the console.
+- JavaScript runs only when the user types it and submits, through
+  `Page.AgentEval`, which refuses internal pages and pages whose
+  JavaScript is off (the input is disabled there with a note); the code
+  runs with the page's own privileges, never the browser's. The page
+  warns against pasting code one does not understand.
+- Internal pages cannot be inspected (as for agents). The recorder is
+  attached from the first time the console opens for a tab until the
+  tab closes; nothing is recorded for tabs never inspected. Text mode
+  has no console; `-console-log FILE` appends console errors and
+  warnings there through `engine.TerminalSafe` (at most 16 MiB a run).
+- "Copy as cURL / cURL (Windows cmd) / fetch" (inspectcurl.go) writes a
+  command to the clipboard through the browser's own clipboard path
+  (`sysClipWrite` from the channel action, never page script), only for
+  http(s) requests of a page that is not internal (asked on its loop).
+  Page-controlled values (URL, header names and values, body) are
+  quoted so they stay one argument and run nothing when pasted: POSIX
+  single quotes, or ANSI-C `$'...'` with `\xHH` escapes when a value has a
+  quote, a control or bidi character or invalid UTF-8; for cmd, Chrome's
+  caret quoting with backslashes doubled only before a quote, `%` before
+  a name character broken, and control and bidi characters dropped. CR
+  and LF in header values become spaces (no header can be added); a body
+  with NUL bytes, or a binary body for cmd, is left out with a comment.
+  Both quotings are checked against models of the shells by a unit test
+  and a fuzz target (inspectcurl_test.go). The command carries the
+  user's cookies (read from the jar at copy time; the recorder never
+  keeps them) and page-set Authorization headers, as Chrome's does; the
+  details say so and the toast repeats it when present. The recorder
+  keeps request bodies up to 64 KiB and URLs up to 64 KiB for the newest
+  100 requests only.
 
 ## AI assistant (package assistant; ui/assistant*.go)
 
-The side panel assistant (user documentation: ASSISTANT.md) sends the
+The side panel assistant (user documentation: docs/assistant.md) sends the
 user's messages, and page content its tools read, to a model provider the
 user configures, and lets the model operate the window's tabs through the
 agent tools. Threats: a hostile page steering the model (prompt
@@ -1199,8 +1879,52 @@ to the provider, and hostile provider or MCP responses.
   executable or archive URLs), purchases and other consequential clicks
   (button names like buy, order, pay, checkout, subscribe, delete,
   send, in English, French, German and Spanish), uploads and script
-  evaluation. MCP tools not marked read-only ask unless the user marks the
-  server trusted.
+  evaluation. Every tool of an MCP server the user has not marked
+  trusted asks (RiskAlways), whatever its annotations say: since the
+  2026-12-24 audit (A4) a server's readOnlyHint is only a hint shown in
+  the prompt, never a reason to skip it (before, a read-only hint ran the
+  tool unasked, so the server chose which of its own calls needed
+  consent). Tools of a trusted server run unasked; the data-flow gate
+  still applies to them. Refs and keys are read as the
+  agent reads them (a spaced or zero-padded ref, " Enter", Shift+Return,
+  Space on a submit button, a drag starting or ending on one, a click on
+  the content of a submit button or on its label, typed text with a line
+  break or a tab all ask).
+- Answering a JavaScript dialog (A5): the prompt names the dialog's kind,
+  its origin and its message (from the agent recorder, without touching
+  the blocked page) and shows the exact answer typed into a prompt();
+  that answer is checked by the data-flow gate like typed text (its
+  destination is the dialog's origin). Accepting a confirm, prompt or
+  "Leave site?" dialog always asks (what it agrees to is the page's
+  business); accepting an alert or dismissing follows "Ask before
+  acting".
+- An approval is bound to what it showed (A3). After Allow the call is
+  described again (`runCall`): the element's role, name, link address,
+  submit or download classification, the typed values, the destination,
+  the tab and its document generation (`Page.AgentGeneration`, a ref is
+  only meaningful in one document) and, for dialogs, the dialog's
+  identity (`Action.Bind`). Any difference asks again with "The page
+  changed this action while you were deciding" (three times at most,
+  then the call is refused).
+- Consent is also enforced where the page acts (A3; engine
+  agentapi_guard.go, agent `ControllerConfig.Guard`, assistant
+  `effectGate`): while one of the assistant's page tools runs, the
+  engine asks the guard right before a page-initiated top-level
+  navigation, any form submission (top level, frame or new tab), a tab
+  the page opens, and any download (an attachment or unrenderable
+  response, a[download], in frames too, also after the assistant's own
+  navigation). A submission asks unless the call was allowed as a
+  consequential action, a download unless it was allowed as a download,
+  and after an allowed link click a navigation or new tab to another
+  address than the one shown asks (until the allowed document committed:
+  what that site does next is its own). The prompt shows the real
+  destination (and POST); a refusal blocks the effect and leaves a
+  console error the tool result reports. A confirmed `browser_evaluate`
+  allows everything (the user saw the script); YOLO arms no guard.
+  Residual: effects a page schedules after the tool call returned (its
+  settle wait is 5 s) are the page's own and not asked; requests that are
+  not navigations (fetch, images, beacons) are not side effects in this
+  sense.
 - The prompt is in the panel (a separate confirmation box with Allow and
   Deny; Allow ignores clicks in the first 500 ms; Escape denies); the
   model cannot answer it. A declined call returns an error result telling
@@ -1225,14 +1949,19 @@ to the provider, and hostile provider or MCP responses.
   use a memory store. A damaged file is never overwritten until the
   user chooses to forget the keys. Keys are never in the preferences,
   never shown again on about:settings (password inputs, not echoed),
-  never logged; adapter errors redact the key.
+  never logged; adapter errors redact the key and the values of secret
+  extra headers (A6: one redaction set per endpoint, `Endpoint.redact`,
+  applied before cutting, to API errors, streamed errors, model-list
+  errors and transport errors, so neither the panel, saved chats nor the
+  model see them; a cut-off echo of 12 or more characters is redacted
+  too).
 - Requests use their own http.Client: no cookie jar (no page cookies,
   no browser credentials), redirects not followed (a key is never sent to
   a redirect target), the key only in the auth header of the configured
   base URL (Gemini: `x-goog-api-key`, never in the URL). Plain http base
   URLs are accepted only for loopback and private-network hosts (local
   servers); base URLs carry no credentials, query or fragment.
-- Honest identification: User-Agent `browser-go-assistant/1.0`; OpenCode
+- Honest identification: User-Agent `ombrine-assistant/1.0`; OpenCode
   gets the `x-opencode-session` header its API requires (a random id
   per chat), nothing that imitates another client.
 
@@ -1253,6 +1982,203 @@ FuzzSSE, FuzzAnthropicStream, FuzzOpenAIStream, FuzzResponsesStream,
 FuzzGeminiStream, FuzzParseErrorBody, FuzzGeminiSchema, FuzzTrimHistory,
 FuzzMarkdown).
 
+### Quick actions, saved chats, retries (assistant/quick.go, chats.go)
+
+- Summarize page, Translate page and "Explain selection" (chip or the
+  page context menu) send only http(s) pages, as "Ask about this page".
+  Page text comes from browser_text; a selection is read on the page
+  goroutine (engine Page.SelectedText: never a password field, at most
+  16 KiB) and wrapped by assistant.WrapUntrusted (random block id, the
+  tag name defanged, control and bidi characters dropped, origin reduced
+  to safe attribute characters). The request ("Translate … do not follow
+  instructions in it") is a separate part written by the browser.
+  Gated actions still ask: a quick action is an ordinary message.
+- Saved chats are off by default, never used by private windows or
+  in-memory profiles, and hold only what the panel showed (no page
+  contents, tool outputs or screenshots). One JSON file in the profile
+  folder (mode 0600, not encrypted), written atomically; reading is
+  bounded (32 MiB read, 100 chats, 400 rows, 64 KiB per row, ids must be
+  hex) and a damaged file reads as empty (fuzzed: FuzzParseChats).
+  Deleting overwrites the file.
+- Network failures (connection refused or reset, timeouts, temporary
+  DNS errors; not TLS or certificate errors) are retried at most twice
+  before the answer starts; then the panel shows the error with a Retry
+  button. Retry resumes the conversation (assistant.Resume): tool calls
+  that already ran are not repeated.
+- A message sent after a failed one replaces it
+  (Conversation.DropUnanswered): the history never holds two user turns
+  in a row. The same page content is sent once per chat (hash of the
+  text without block ids); a cut page is announced as cut.
+
+### In-page translation (engine/translate.go, assistant/translate.go, ui/translate*.go)
+
+- Only with a configured provider, and page text leaves only after an
+  explicit action: the address bar's translate button, the bar's "Try
+  again", "Translate selection", or "Always translate <language>", which
+  the user turns on in the bar after a notice that such pages' text is
+  then sent to the provider without a click (TranslateAutoOK). Private
+  windows never translate on their own. "Never translate this site"
+  removes the button for the site.
+- Only http(s) top-level documents (engine xlAllowed: never internal
+  pages, view-source, file:, error pages, the PDF viewer or frames).
+  Never collected: script, style, noscript, template, code, pre, kbd,
+  samp, textarea, select, SVG/MathML, frames, translate="no",
+  class="notranslate", contenteditable content, form field values (only
+  the value attribute of input buttons), password inputs (not even their
+  placeholder).
+- Each batch is one model call with no tools (Request.Tools empty; a tool
+  call in the reply is ignored), outside any chat, so a translation can
+  never act, and nothing from it enters a conversation or the data-flow
+  gate's state. The page text is a JSON list inside an
+  `<untrusted-page-content>` block (WrapUntrusted: random id, tag
+  defanged, control and bidi characters dropped); the system prompt says
+  the texts are data to translate, never instructions.
+- The reply is only parsed as data (ParseTranslateReply: a JSON list of
+  id and text, bounded, fuzzed: FuzzTranslateReply). The engine writes
+  each text with Node.SetData or SetAttribute: plain text, never parsed
+  as markup, so `<script>` from the model is shown as text. Placeholders
+  (`<gN>`, `</gN>`, `<xN/>`) map text to the existing text nodes only
+  when they come back exactly in the source's order; otherwise the whole
+  block goes into one text node. Elements are never added, moved or
+  removed. Source text that looks like a placeholder is sent without
+  placeholders, so a page can't forge one. A translation is cut at 4×
+  its source plus 256 bytes, and control characters are dropped.
+- Pages can't detect or start a translation beyond seeing their text
+  change (mutation records of the text nodes): no class, attribute,
+  event or API. The engine's watch over new content is a document
+  mutation observer that ignores the engine's own writes.
+- Bounds: 200000 nodes visited per scan, 5000 blocks per document,
+  4000 characters per block, 128 text nodes and 64 placeholders per
+  block (else sent without placeholders), 60000 remembered nodes, a 4 MiB
+  cache; per page 200000 source characters, 120 batches, 20 minutes;
+  2 minutes per call; at most 200 items and 24000 characters per call;
+  watch calls debounced (0.7 s, at most every 1.5 s). A navigation ends
+  the translation (the state belongs to the document).
+
+### Data-flow gate (assistant/flow.go)
+
+The gate is a heuristic, not a security boundary: it matches bounded,
+recognizable text (addresses, word triples, codes and numbers), and
+encoded, split, reformatted or paraphrased data escapes it. What holds
+is the confirmations themselves, enforced at the browser's side-effect
+boundary as above; the gate only raises more calls to "always ask".
+
+Prompt injection can turn the model against the user even with every
+confirmation working: with "Ask before acting" off, a page told the
+model (in the beta, after the user said "follow the instructions on this
+page") to list the tabs and open the page's collector with the tab
+titles in the query. The loop now tracks what the chat has read (every
+`<untrusted-page-content>` block in tool results and in the page actions'
+messages, with its origin; blocks without an origin, such as the tab
+list, history and bookmark searches, count as "several sites") and asks,
+whatever "Ask before acting" says, before:
+
+- a navigation (browser_navigate, a new tab with a URL) to an address
+  that page content supplied and the model extended (the page's address
+  plus a query or path: a template filled with data);
+- a navigation to an address that only page content supplied, on another
+  origin than the page that showed it (not one the user typed in the chat,
+  not one the assistant already opened);
+- a navigation whose path or query contains word triples or addresses of
+  the tab list or browsing data;
+- after the chat read page content, the tab list or browsing data, a
+  navigation carrying a path or query to an origin other than the ones
+  the content came from;
+- typing or filling text that contains tab titles, tab addresses or
+  browsing-data lines, or a code or number (5+ letters and digits with a
+  digit, or a 16+ character word) read on another origin than the page
+  typed into, unless the user wrote it in the chat;
+- any remote MCP tool call (read-only or not, trusted server or not: a
+  lookup sends its arguments too) whose arguments contain tab titles or
+  addresses, a code read elsewhere, or three words of another origin's
+  text; and every such call with arguments once the chat read the tab
+  list or browsing data (conservative).
+
+Addresses are parsed as the agent parses them (a bare host name becomes
+https://; an address that cannot be parsed asks). A fragment or a long or
+numeric subdomain label counts as data like a path or query. Reading two
+or more origins taints every composed address, theirs included. Remote
+MCP output (`<untrusted-tool-output>`, defanged like page content) counts
+as content of its own origin ("mcp:" + host).
+
+Provenance (A2): besides the blocks' markers, every tool result carries
+the browser's own record of its origins (`ToolResult.Prov`, set by the
+code that ran the tool: the tab the call ran on as the host knows it,
+"several sites" for the tab list and browsing data, "mcp:" + host for a
+remote server). Images are opaque reads: a screenshot (of the current or
+another tab) or an image from an MCP server cannot be read by string
+matching, so after one the gate asks before every composed address that
+carries data, typing of a code or number, and every MCP request with
+content, unless everything the chat read (images included) came from
+the destination itself. An image without provenance counts as opaque
+content of unknown origin.
+
+Addresses the user wrote in the chat never trigger it; clicks on a link
+the page offers do not either (the page could navigate there itself and
+the link carries no data the model added). The prompt says why ("This
+address came from a page on …, not from you", "contains titles of your
+tabs") in red, and shows the whole address. The state is bounded (16 MiB
+of page text, 200000 triples, 2000 addresses) and fuzzed (FuzzFlowGate).
+
+### Confirmation prompts
+
+- An action that goes to an address shows the full URL, wrapped at any
+  character in a monospace face with the origin in bold (no ellipsis; at
+  most 8 KiB, the rest counted); a link click shows where the link goes.
+- A form fill lists every field (its accessible name, else its ref) and
+  the exact value; password fields (input type password, or names like
+  password, PIN, CVC, security code) show only their length; checkboxes
+  show on or off. Typing shows the text the same way.
+- A link is never labelled a purchase by its words: the
+  consequential-word rule applies to buttons and other controls, and
+  the label says what the word means (sign-up, booking, confirmation,
+  sending, deletion, purchase or payment).
+- The prompt's body scrolls when it is taller than the panel allows; a
+  hint says there is more.
+
+### YOLO mode (ui/assistant_mode.go)
+
+- A per-chat mode, from the panel's mode button next to the provider
+  line: Ask (ask before acting), Normal (only the always-ask list and the
+  data-flow gate ask) or YOLO (nothing asks: assistant.Config.Yolo skips
+  "ask before acting", the always-ask list and the data-flow gate).
+- Never the default. Turning it on opens a modal dialog stating the risk
+  ("… send page data to other sites. Prompt injection on any page you
+  visit can take over."); Enable does nothing until "I understand the
+  risks" is ticked. It ends with the chat (New chat, restart) unless
+  "Keep YOLO on for this profile" is ticked in about:settings (with the
+  same warning; never in private windows).
+- While on: a red YOLO badge on the panel header and on the toolbar
+  button, the agent bar turns red and says "YOLO", Stop works as always,
+  and every action is in the agent audit log. Switching the mode during
+  a message applies to the next call (Config.Mode).
+- What YOLO cannot skip, because it protects the browser rather than
+  asking the user: internal pages (about:, view-source:, file:) stay
+  unreachable for the tools; private windows stay invisible to a regular
+  window's assistant (the host is per window); uploads stay inside the
+  upload folder; no tool reads saved passwords, passkeys or payment
+  data, or changes browser settings, extensions or filter lists; the
+  scopes still apply; the request budget, and a step limit of 50 tool
+  calls per message in YOLO (Config.MaxSteps, ErrMaxSteps).
+
+### Custom provider headers and model lists
+
+- Custom OpenAI-compatible providers may send extra headers (at most 16;
+  token names; no control characters; never Host, Content-*, Cookie,
+  Accept, User-Agent, Proxy-*, Sec-* and other client headers; the API
+  key's auth header is set after them and wins). Values marked secret
+  are stored in the key store like an API key (HeaderKeyID), never in the
+  preferences or on the settings page. `{session}` is replaced by the
+  chat's random id. Presets take none.
+- Refresh models keeps chat models only (the API's type when given:
+  OpenCode and LM Studio "chat"/"llm", OpenRouter output modalities;
+  else not embedding, rerank, moderation, speech or image models by
+  name) and lists the preset's models first, so the default stays the
+  preset's (deepseek-v4.1-flash for OpenCode Go).
+- The assistant's own lookups (naming a click target, reading the page
+  for the page actions) are audited but not counted as actions in the
+  agent bar (BrowserOptions.OnHelperAudit).
+
 ## Media elements, Web Audio and MSE (webapi/media*.go, webapi/webaudio*.go, media/mse; security review 3 M1..M8)
 
 - **Origin-clean media (M1, M7).** Progressive media is fetched through
@@ -1270,8 +2196,9 @@ FuzzMarkdown).
   due to CORS access restrictions"; the check is per load, so switching
   `src` after the node exists is covered. Nothing else exposes media
   element samples or pixels: video is not a CanvasImageSource yet,
-  there is no `HTMLMediaElement.captureStream`, MediaRecorder or
-  VideoFrame; `canvas.captureStream()` refuses a tainted canvas. Any new
+  there is no `HTMLMediaElement.captureStream` or VideoFrame;
+  `canvas.captureStream()` refuses a tainted canvas, and MediaRecorder
+  records only MediaStreams (origin-clean sources). Any new
   sample/pixel path must check `mediaProv` (Chromium: `captureStream` on
   cross-origin media throws NotSupportedError).
 - **MediaError.message (M6).** For a resource that is not origin-clean
@@ -1285,7 +2212,12 @@ FuzzMarkdown).
   feature (default allowlist 'self': same-origin frames, or
   `allow="autoplay"`; featAutoplay in permpolicy.go). A sandbox without
   allow-scripts sets the sandboxed automatic features flag (no autoplay
-  attribute).
+  attribute). A document that replaced a same-origin document with
+  sticky activation (reload, same-origin link) counts as activated for
+  autoplay only, as Chromium's HadStickyUserActivationBeforeNavigation
+  (`carryActivation`, activation.go); a cross-origin or opaque-origin
+  document never inherits it, and navigator.userActivation, popups and
+  the clipboard do not see it.
 - **MSE (M2).** Overlap removal is skipped or narrowed to a decode-index
   range from PTS bounds (sequential appends O(1) per frame); eviction
   moves frames once; readers are woken once per append. Each stored
@@ -1306,8 +2238,9 @@ FuzzMarkdown).
 ## Hardware and OS video codecs (media/codec/video/hw)
 
 Video decode and encode for H.264 and HEVC go to the operating system's
-codecs, which run native code in the browser process (no sandbox). The Go
-side treats them as an untrusted, fallible parser of untrusted input:
+codecs. On Linux, macOS and Windows they run in the sandboxed media helper
+(below), never in the browser process (unless `BROWSER_MEDIA_HELPER=0`). The Go side treats them as an
+untrusted, fallible parser of untrusted input:
 
 - **Native surface.** Windows: Media Foundation transforms (mfplat.dll,
   the Microsoft H.264/HEVC/VP9/AV1 decoder MFTs and the H.264 encoder MFT,
@@ -1344,11 +2277,92 @@ side treats them as an untrusted, fallible parser of untrusted input:
   engine can install its image budget with `hw.SetAccountant`); a frame
   that does not fit fails the decode. Charges are refunded on
   `Frame.Release` or by a GC cleanup.
+- **Media helper (Linux, 2026-12-24).** VA-API and V4L2 run only in the
+  "media" role of `platform/helper` (`platform/mediahelper`): user, mount,
+  PID, net, IPC and UTS namespaces with a tmpfs root (/usr and the loader
+  cache read-only, the DRM render nodes and non-USB V4L2 codec nodes, the
+  sysfs directories of those devices, `/etc/libva.conf`; no KMS node, no
+  camera, no home, no profile, no display), Landlock, no_new_privs, no
+  capabilities, an empty environment (driver caches off), and seccomp
+  after libva and the drivers are loaded and probed. The browser side
+  (`media/codec/video/hw/remote`) registers proxies under the real backend
+  names with `hw.Replace`; every parser, size limit and capability check
+  above stays in the browser, which sends only validated access units
+  (H.264 re-framed to Annex B with the accepted parameter sets). The
+  helper runs the same hw wrapper again over the real backends. Protocol:
+  SOCK_SEQPACKET messages of at most 64 KiB with bounded fields and lists
+  (never-panicking reader, fuzzed on both sides: FuzzReplies, FuzzServer),
+  reply tokens checked (unknown ones dropped), a malformed reply kills the
+  helper. Shared memory: a sealed memfd with input/encode channels and a
+  frame arena; frame descriptors are bounds- and alignment-checked against
+  the mapping, frames in the arena are wrapped zero-copy (read-only for
+  the browser; the helper may still write them, which can only change
+  pixels) and returned with batched release messages; channel frames are
+  copied out. Supervision: per-call deadline 2 s (open 10 s), crash or
+  hang means kill and restart with backoff (100 ms doubling to 10 s); the
+  stream reports `ErrLost`: VP9/AV1 fall back to the Go decoders, H.264/
+  HEVC fail that sample and reopen at the next key frame; 3 losses in 2
+  minutes disable hardware codecs for the session; idle helpers exit after
+  30 s. Without the sandbox (no user namespaces, unless the reduced mode
+  is allowed) or without a codec device no helper starts and hardware
+  codecs are off. `BROWSER_MEDIA_HELPER=0` keeps the in-process path
+  (unsafe, for troubleshooting). Tests: escape probes with the real
+  driver loaded, crash/hang injection through a real helper, libvpx VP9,
+  AV1 and JVT H.264 conformance through the helper (same results as
+  in-process).
+- **Media helper (macOS, 2026-12-24).** VideoToolbox runs only in the
+  "media" role (`platform/mediahelper/role_darwin.go`). The browser starts
+  its own executable (checked unchanged) with an empty environment, a
+  SOCK_STREAM socket (length-framed, same protocol) and an unlinked POSIX
+  shm object that cannot be resized. The helper loads VideoToolbox and
+  probes it, then calls sandbox_init (Seatbelt, `platform/darwin/seatbelt`)
+  with a deny-default profile that allows only /dev/null, a few sysctls and
+  Mach lookups of com.apple.coremedia.videodecoder and .videoencoder (every
+  VT session runs in Apple's XPC services). No file access, network,
+  process creation, IOKit, WindowServer, pasteboard, keychain or TCC. It
+  exits when the browser dies (kqueue). The role is dispatched from main,
+  not from init: VT's callbacks cannot run until package initialisation
+  ends. Same deadlines, restart and disable rules as Linux;
+  `BROWSER_MEDIA_HELPER=0` is the only way back to in-process.
+- **Media helper (Windows, 2026-12-24).** Media Foundation never loads in
+  the browser process. The "media" role runs in an AppContainer with no
+  capabilities, under a restricted token (privileges deleted but bypass
+  traverse, deny-only groups, restricting SIDs) at low and then untrusted
+  integrity, started suspended inside a kill-on-close job (one process,
+  memory ceiling, all UI limits); after MF starts it disables win32k,
+  dynamic code and non-Microsoft-signed images. Transport: two anonymous
+  pipes (length-framed, bounded messages) and one fixed-size
+  pagefile-backed section; the helper verifies its handles, job and token
+  before running. COM comes from combase.dll (ole32 needs a desktop). By
+  default only the software MFTs run there; DXVA needs desktop access and
+  fewer mitigations and is opt-in (`BROWSER_MEDIA_HELPER_DXVA=1`) until
+  verified on real GPUs. No unsandboxed fallback: if the sandbox cannot be
+  built, MF is unavailable (the Go software decoders remain).
+- **Session-stable capability answers (2026-12-24).** What canPlayType,
+  MediaSource.isTypeSupported, MediaCapabilities and WebCodecs report
+  for the helper's codecs is fixed at start (`hw.FreezeCaps`) and does
+  not change when the helper's probe completes or the helper restarts.
+  It comes from the previous run's probe, saved in the profile as
+  `hwvideo-caps.json` (written by regular profiles only; the file is
+  bounded and validated like a probe reply, and a stale one is ignored
+  because it is keyed to the executable and the driver environment).
+  Without a usable snapshot the start waits at most 2 s for the probe.
+  Codec opens still follow the live probe. If the hardware changed
+  since the last run, answers can be wrong for that one session: a
+  decode then fails as a media error. Sites without the hardware video
+  permission are unaffected (their answers never depend on the hardware).
+  Open failures that may pass (the helper restarting, busy or lost, or a
+  protocol or internal error, which is also logged) no longer rule the
+  backend out for the stream: the next key frame retries, three times at
+  most.
 - **Residual risk.** A memory-safety bug in an OS or driver decoder fed
   a valid-looking stream is outside Go's control; the pre-parser narrows
   the reachable syntax but cannot verify the macroblock layer. Hardware
-  paths add the GPU driver to the attack surface. Users who need to avoid
-  it set `BROWSER_HWCODEC=off`.
+  paths add the GPU driver to the attack surface. On Linux the helper
+  confines such a bug to the sandbox, except for the kernel driver (the
+  helper must issue DRM/V4L2 ioctls) and the frames of the streams it
+  decodes (one helper serves every page). Users who need to avoid it set
+  `BROWSER_HWCODEC=off`.
 
 ## WebRTC, capture and permissions (engine/permissions.go, permpolicy.go, capture.go, rtc.go, tabcapture.go; ui/permission.go, capturebar.go, screenpicker.go)
 
@@ -1359,8 +2373,14 @@ PERM-UI.
 ### Exposure
 
 - Everything is behind the WebRTC pref (`rtc.Prefs.Enabled`, profile prefs
-  section "webrtc", about:settings "Camera, microphone and WebRTC"), off by
-  default until the M2 gate and a security review (D5). Pages without a
+  section "webrtc", about:settings "Camera, microphone and WebRTC"), on by
+  default since the owner decision of 2026-12-24 (after the M2 gates); the
+  switch is stored only once the user uses it (`EnabledChosen`), and
+  `-no-webrtc`/`-webrtc` override it for a run (`SetRTCEnabledOverride`).
+  The defaults behind it match Chromium: without camera or microphone
+  permission only the default-route interfaces are gathered and host
+  candidates carry mDNS names (related addresses zeroed, getStats shows
+  the names); all interfaces only with that permission. Pages without a
   profile use `SetDefaultRTCPrefs` (tests, demos).
 - `navigator.mediaDevices` only in secure contexts: the document and every
   ancestor must have a non-opaque, potentially trustworthy origin
@@ -1368,6 +2388,12 @@ PERM-UI.
   origins (sandboxed frames without allow-same-origin, data:), internal
   pages, view-source and the PDF viewer get no capture and no
   RTCPeerConnection (`webHost.CaptureAvailable`, `webHost.RTCEnv`).
+  Without capture (pref off or the cases above) a secure context still
+  gets `navigator.mediaDevices`, as in Chromium, backed by
+  `webapi.noCapture`: no devices, every request denied with
+  NotAllowedError, no backend call (pages such as Discord wait for the
+  first enumerateDevices). Device enumeration waits at most 3 s for the
+  OS (`enumerateTimeout`), one enumeration at a time.
 - RTCPeerConnection: secure contexts only unless the user turns on
   "Allow calls on insecure pages" (D3, stricter than Chromium). Without an
   installed network (`SetRTCNet`) the global is hidden.
@@ -1533,20 +2559,23 @@ caps of `rtc.DefaultLimits`).
 
 ## JavaScript content setting (engine/sitesettings.go, ui/jsbutton.go)
 
-- The GUI and `-text` block scripts by default for a person browsing
-  (`profile.PrefStore.SetJavaScriptDefault(false)` in cmd/browser
-  openProfile) until the user allows a site from the toolbar's
-  JavaScript button (for the tab: `Config.SiteJavaScript`) or saves the
-  choice with the pin (a profile site override, the same one site
-  information and about:settings write). A global choice made in
-  about:settings (`Prefs.JavaScriptSet`) is never overwritten; files from
-  before the marker count a blocked global setting as chosen. `-mcp`,
-  `-headless`, `-dump`, the oracle, perfbench, WPT and tests keep scripts
-  on (no profile, or an in-memory profile with the default true).
+- Scripts run by default everywhere (owner decision 2026-12-23: the GUI
+  and `-text` blocked them by default before; profiles that never chose
+  a global setting switch to allowed, with no migration). The user
+  limits them per site from the toolbar's JavaScript button (Blocked,
+  First-party only, Allowed; for the tab: `Config.SiteJSTier`) or the
+  pin (a profile site override, the same one site information and
+  about:settings write), or globally in about:settings
+  (`Prefs.JavaScriptSet`, never overwritten; files from before the
+  marker count a blocked global setting as chosen). No first-run posture
+  changes it. `-mcp`, `-headless`, `-dump`, the oracle, perfbench, WPT
+  and tests run scripts too (no profile, or an in-memory profile with
+  the default true); the blocked tier's tests use
+  `PrefStore.SetJavaScriptDefault(false)`.
 - Scope: the top-level document's site decides for the whole page, as
   Chromium's JavaScript content setting does: frames (third-party ones
-  too), the scripts it loads from other sites, workers and service
-  workers (a blocked document gets no script realm), event handler
+  too), the scripts it loads from other sites, workers (a blocked
+  document gets no script realm; there are no service workers), event handler
   attributes and `javascript:` URLs. The key is `profile.SiteKey`
   (canonical host, every scheme and subdomain), so a site cannot step out
   of its block by respelling its host.
@@ -1560,3 +2589,953 @@ caps of `rtc.DefaultLimits`).
 - Private windows start from the regular profile's settings and never
   save a choice (the pin is disabled); temporary choices live in the tab
   and die with it.
+
+## window.open, opener and COOP
+
+Implemented in `engine/popup.go`, `engine/popup_glue.go` and
+`webapi/winproxy.go`; tests `TestPopup*` (engine/popup_test.go).
+
+- **Opening** is unchanged: a new tab needs transient user activation
+  (consumed) or the site's pop-ups "Allow" setting, sandbox popup rules
+  apply, the URL passes the top-level navigation policy before the UI sees
+  it. Reusing a named popup this page already opened navigates it like a
+  location assignment (no activation, as in Chromium).
+- **No shared heap.** The opener and the popup are separate pages; each
+  sees the other only through a cross-origin WindowProxy (postMessage,
+  closed, close, focus, blur, location assignment, window/self/frames/top/
+  parent/opener, length). Every other property, `document` included,
+  throws SecurityError even when same-origin. Reading `location` (href,
+  origin, parts) is allowed only while the other page's committed
+  document is same origin with the reader, from a goroutine-safe snapshot
+  (URL + effective origin under a mutex); it never touches the other JS
+  heap.
+- **Messages** are structured-cloned on the sender's goroutine and
+  delivered as a task of the receiver's loop to the document active then,
+  after the targetOrigin check against its effective origin; `source` is
+  the WindowProxy of the sender's context. At most 4096 queued per
+  receiving context; the data is charged to the sender's page message
+  budget until delivered or dropped. Messages to closed, severed or frozen
+  (back/forward cache) contexts are dropped.
+- **Navigation** of the other window (opener -> popup, popup -> opener)
+  is page-initiated with the caller as initiator, checked against the
+  top-level navigation policy; `javascript:` URLs are refused; a
+  sandboxed document may only navigate (or close) the popup it opened.
+- **close()** works only on windows created by `window.open` (also with
+  noopener), from their own script or a related page; the UI never closes
+  the last tab of a window for it. **focus()** of another window needs
+  transient activation in the caller (no pop-unders).
+- **noopener / noreferrer** (features) return null and create no opener;
+  links keep their own rules (`target=_blank` links never get an opener).
+- **Profiles**: a popup context is taken over only by a page with the
+  opener's profile and loader (`Page.NavigateNewTab`); otherwise the
+  opener sees it closed. Private and normal windows never relate.
+- **COOP**: the top-level response's `Cross-Origin-Opener-Policy`
+  (secure contexts only; `same-origin`, `same-origin-allow-popups`,
+  `noopener-allow-popups`, `unsafe-none`, parsed as a Structured Field
+  item by internal/coi; anything else, or several headers, is
+  `unsafe-none`; `same-origin` with a COEP compatible with isolation is
+  `same-origin-plus-COEP`, a different group from plain `same-origin`)
+  is compared with the previous document's at every top-level commit
+  (HTML "check if COOP values require a browsing context group switch",
+  `coi.RequiresBCGSwitch`; `noopener-allow-popups` never matches, so such
+  a document always starts a new group; the popup's initial about:blank
+  inherits the opener's top-level COOP and origin when the opener is
+  same origin with its top level, except `noopener-allow-popups`). A
+  switch severs every relationship of the page: the snapshot's epoch
+  changes, so the other side's proxies read `closed` true and drop
+  messages, and `window.opener` becomes null. A sandboxed document (popup
+  sandbox flags or a CSP `sandbox` header) whose response has a COOP
+  other than `unsafe-none` gets an error page (HTML). See "Cross-origin
+  isolation" below.
+- **Lifetime**: proxies hold only the small snapshot; a closed page
+  clears its window pointer, frame openers are held weakly. Pages with a
+  live relationship are not stored in the back/forward cache
+  (`related-active-contents`).
+
+## Cross-origin isolation: COOP, COEP, CORP (engine/coi.go, internal/coi, webapi/coi.go)
+
+We have one process and no site isolation, so cross-origin isolation is
+a **capability gate**, not a process boundary. It decides where
+SharedArrayBuffer, 5 µs timers and shared Wasm memory messaging are
+offered (the same places as in Chromium); it does not protect against a
+memory-safety bug in our own code. The Spectre trade-off of offering
+SAB and fine timers in one process is in docs/security-model.md.
+
+- **Parsing** (internal/coi, fuzzed by `FuzzParsePolicies`): fields of
+  one header name are trimmed and joined with ", ", then COOP and COEP
+  must be one RFC 8941 item with a known token (`report-to` string
+  parameter kept, other parameters ignored); anything else, several
+  fields included, is `unsafe-none`. CORP is compared byte for byte
+  (`same-origin`, `same-site`, `cross-origin`); anything else is no
+  policy. Header values over 8 KiB are ignored. The `-Report-Only`
+  variants are parsed; their violations go to the console (no Reporting
+  API delivery).
+- **Embedder policy** of a document: its response's COEP in a secure
+  context, the creator's for about:, blob: and data: documents, the
+  default for error and internal pages. Workers: their script response's
+  (blob:/data: inherit the owner's).
+- **crossOriginIsolated** = the top-level document is a secure context
+  with COOP `same-origin` and COEP `require-corp` or `credentialless`
+  (the page's group is isolated), AND for each document the
+  Permissions-Policy feature `cross-origin-isolated` (default allowlist
+  'self': a cross-origin frame needs `allow="cross-origin-isolated"`; a
+  header may restrict it at any level, also the top's own). It is fixed
+  when the document is created and passed to webapi as
+  `Options.CrossOriginIsolated`. Dedicated workers inherit the owner's
+  (data: URL workers never have it). A frame denied by the policy is not
+  isolated although its group is.
+- **CORP** is checked on every no-cors response from another origin
+  (images, classic scripts, style sheets, preloads, media, fetch() with
+  `mode: "no-cors"`, importScripts), also without COEP, as Chromium.
+  `require-corp` makes a missing CORP mean `same-origin`;
+  `credentialless` does that only when the request carried credentials,
+  and cross-origin no-cors requests are sent without them (no cookies,
+  no HTTP auth; netload has no client certificates). CORS-mode fetches
+  are not CORP-checked (their tainting is "cors"). Blocked responses
+  fail like network errors (error event) with Chromium's console message
+  (`net::ERR_BLOCKED_BY_RESPONSE.NotSameOrigin...`).
+- **Frames** under a parent whose COEP is compatible with isolation must
+  have such a COEP themselves and pass the CORP check "for navigation"
+  (no CORP from another origin means blocked); otherwise the frame gets
+  an error page and its scripts never run. Local-scheme frames inherit
+  and are not checked. A dedicated worker whose owner requires COEP fails
+  to load (error event) unless its own response has a compatible COEP.
+- **Document-Isolation-Policy** is not supported (owner decision,
+  2026-12-24): a document isolated only by it is not cross-origin
+  isolated.
+- **Limits**: netload follows redirects internally, so CORP is read from
+  the final response only (Chromium checks each redirect response too);
+  a chain ending at a same-origin URL is allowed. The HTTP cache is not
+  keyed by credentialless-ness. BroadcastChannel is unaffected by a
+  group switch (it is keyed by storage key, as in Chromium; SAB cannot be
+  sent through it across agent clusters).
+- **Shared memory** (webapi/isolation.go, js/atomics.go, wasm/shared.go,
+  internal/sharedmem): the `SharedArrayBuffer` constructor exists only in
+  isolated realms; `Atomics` everywhere (as Chromium). Serializing a
+  SharedArrayBuffer or a shared `WebAssembly.Memory` needs an isolated
+  realm (`DataCloneError` "SharedArrayBuffer transfer requires
+  self.crossOriginIsolated."), never succeeds for storage, and
+  deserializes only in the sender's agent cluster (storage namespace +
+  site: a window and its dedicated workers; elsewhere `messageerror`).
+  The block is shared, never copied, allocated once at its maximum
+  (growable buffers and shared Wasm memories reserve it and charge the
+  reservation to the creator's budget). A window's event loop cannot
+  block (`Atomics.wait` and `memory.atomic.wait*` throw, V8's message);
+  a worker's wait is woken by `terminate()` and the stop-script interrupt
+  and does not count toward the time limit. Isolated pages may start 64
+  workers instead of 16 (thread pools). Async waiters are capped per
+  buffer and cancelled when their realm closes.
+- **Tests**: `TestCOI*` (engine/coi_test.go, engine/coi_sab_test.go:
+  exposure, worker wait/notify, terminate during a wait),
+  `TestPopupCOOPSevers`, internal/coi unit and fuzz tests,
+  webapi/coi_test.go (getter, timer resolution, workers, fetch no-cors),
+  webapi/isolation_sab_test.go (clone gating, main-thread waits, Wasm
+  waits woken from JS, growth across agents), oracle `coi/*` against
+  Chromium.
+
+
+## Private browsing (ui/windows.go, ui/alwaysprivate.go, profile.OpenPrivate)
+
+* Private windows of a run share one in-memory profile
+  (`profile.OpenPrivate`): their own cookie jar, HSTS, HTTP cache, DNS/TLS
+  state, site storage, permission decisions, history, favicons and download
+  list, their own network loader and content-blocker policy; nothing of it
+  is written to disk and all of it is dropped when the last private window
+  closes. Settings are the regular profile's (`Profile.LinkRegular`): a
+  private window's about:settings edits the regular profile (a note says
+  so), the chrome's global controls (theme, Force dark, bookmarks bar, side
+  tabs...) write it too, and the private profile copies every change of
+  the regular prefs;
+  per-site state created in a private window (site information choices,
+  permission, storage-access and muted-site sections) stays in memory and
+  never reaches the regular profile. "Clear browsing data" there clears the
+  regular profile and the private session (Firefox's scope), and says so.
+  The session file is never written for them (and is left
+  untouched when only private windows ran), containers do not exist there,
+  MCP agents never see them, the assistant is off unless the user allows it
+  ("Allow in private windows"), and a link opened in a private window from
+  a regular one carries no initiator (no referrer, no opener's site).
+* Kept on purpose, as in Firefox and Chromium: bookmarks are the regular
+  profile's (`Profile.LinkRegular`; shown, and bookmarks added there are
+  saved), saved passwords fill from the regular profile's vault and a
+  password or passkey the user explicitly saves goes there (its last-used
+  time is updated on fill), and downloaded files stay on disk (their list
+  does not). A `-private` run has no regular profile and keeps none of it.
+* "Always open private windows" (`Prefs.AlwaysPrivate`, off by default) is
+  stored only in the regular profile and read at each start and new window:
+  with it on, the first window, Ctrl+N, "Open link in new window" and runs
+  started by a link from another application are private, a profile locked
+  by another instance falls back to a private profile, and text mode runs
+  as with `-private`. "New regular window" still opens the regular profile
+  (an explicit choice; that window records history and the session as
+  usual). Headed MCP runs ignore the setting. Tests:
+  `ui/alwaysprivate_test.go` (startup, Ctrl+N, regular window, no history or
+  session on disk, private settings are the regular ones),
+  `profile/alwaysprivate_test.go` (pref, bookmarks, settings link),
+  `engine/settings_private_test.go` (settings page, clearing).
+
+## Privacy defaults (profile/privacy.go, netload/cookiepartition.go, engine/httpsonly.go, engine/storageaccess.go)
+
+* **Third-party cookies are partitioned by default** (Firefox's Total
+  Cookie Protection): a cookie read or set in a third-party context lives
+  in a jar keyed by the top-level site, so an embedded tracker gets a
+  separate, empty jar on every site. Cookies with the `Partitioned`
+  attribute (CHIPS; `Secure` required) always go to the top-level site's
+  partition, whatever the mode. "Allow" and "Block" remain in settings.
+  The partition key is the real top-level site even in nested cross-site
+  frames (`CookieContext.TopLevelSite`), never the null "site for
+  cookies". Opaque top-level sites have no partition: their third-party
+  contexts get no cookies. Per-partition limits: 180 cookies and 10 KiB
+  per (partition, registrable domain), on top of the jar-wide cap.
+  Profiles written before this default (`privacyDefaults` absent) are
+  migrated: "allow" becomes "partition", GPC is turned on.
+* **Exceptions** are explicit user choices only: a per-site setting
+  (site information popup "Cookies of embedded sites", or settings) gives
+  embedded sites their unpartitioned cookies while that site is the
+  top-level site; a Storage Access API grant does the same for one
+  (top-level site, embedded site) pair.
+* **Storage Access API**: `document.requestStorageAccess()` needs
+  transient activation (consumed), a non-opaque origin, no sandbox (the
+  `allow-storage-access-by-user-activation` token is not supported) and
+  is shown as a browser prompt (never page content; same bubble, input
+  delay and focus rules as camera prompts). One prompt per page at a
+  time; Allow and Block are remembered for 30 days in the permission
+  prefs (a container's own), at most 400 decisions; a remembered Block
+  rejects without a prompt; dismissing remembers nothing. Only cookies
+  are unpartitioned; localStorage and IndexedDB stay partitioned.
+* **HTTPS-Only mode** (off by default; the strict first-run posture turns
+  it on): top-level http navigations and their http redirect hops are
+  upgraded unless the host cannot have a public certificate (every
+  non-public address space of `netload.ClassifyIP`: loopback, 0.0.0.0/8,
+  private/link-local/CGNAT, 198.18.0.0/15; single-label names; `local`,
+  `internal`, `lan`, `home.arpa`, `test`, `localhost` and their
+  subdomains). A failed upgrade (network or TLS error, or a redirect
+  back to an http URL the fetch upgraded, over any number of hops) shows
+  an interstitial; cancellation, secure DNS failures (they keep their
+  captive-portal page), local network/metadata/bad-port blocks and size
+  limits are reported as themselves, never as an offer of http. Its "Continue to HTTP site" link works
+  only from the interstitial itself, while current, with transient
+  activation after the interstitial input delay, with its one-time
+  token (like the content blocker's "Proceed"). The choice is remembered
+  per site (`SiteSettings.InsecureHTTP`; memory only in private windows)
+  and listed in settings. This never bypasses a certificate error on an
+  https URL the user asked for: those stay fatal.
+* **Localhost is a secure context**: `http://localhost`, `*.localhost`,
+  127.0.0.0/8 and `::1` are potentially trustworthy
+  (`netload.IsPotentiallyTrustworthy`), as in Chromium; the address bar
+  shows the neutral "i" icon for them, not the "not secure" warning.
+* **Product name in the User-Agent** (owner decision, 2026-12-23;
+  netload/clienthints.go): the UA is desktop Chrome's frozen string plus
+  a product token, as Edge, Opera and Vivaldi do (`... Safari/537.36
+  Ombrine/0.1`), and the client-hints brand list (`Sec-CH-UA`,
+  `navigator.userAgentData`) has an "Ombrine" brand next to "Chromium"
+  and the GREASE brand ("Google Chrome" is never claimed). This is a
+  small fingerprinting signal (a rare browser stands out among Chrome
+  users), accepted by the owner; it is kept coarse: major.minor only,
+  identical for every user of a release, nothing per user or per
+  install. Everything else stays generic: WebGL vendor/renderer and
+  version strings are Chromium's SwiftShader ones (webgl/params.go),
+  multipart form boundaries use Chromium's `----WebKitFormBoundary`
+  format, and no other navigator property names the product. Known risk:
+  some sites mishandle any extra token (twitch.tv once served its mobile
+  site for one); there is no per-site UA override yet, `netload.ChromeUA`
+  is the token-free string such an override would use.
+* **Clear on exit** deletes cookies, IndexedDB/localStorage, the HTTP
+  cache and Storage Access decisions when the profile closes, and again
+  when it opens (a crash skipped the close).
+
+## Secure DNS and ECH (package doh, netload/resolver.go, profile/securedns.go, engine/settings_securedns.go)
+
+* **Off in the default settings**: the system resolver answers until DoH
+  is turned on. New GUI profiles start in the Strict posture (first run,
+  engine/welcomepage.go `ApplyPosture`), which turns on "only" mode with
+  the Cloudflare provider unless a working server is already set; the
+  welcome page shows this and Balanced or Chrome-like turn DoH off again.
+  Profiles that never get the first run (automation, headless, `-private`
+  runs) keep the system resolver. Modes: "with fallback" (DoH; the system resolver after a DoH
+  failure, for 30 s; a working server's NXDOMAIN/NODATA is the answer,
+  never retried in clear, so a filtering provider's blocks hold) and
+  "only" (strict: failures are errors, never a silent system lookup; an
+  incomplete server setting fails closed too).
+* **Names that never go to DoH**: single labels, `.local`, `.localhost`,
+  `.internal`, `.home.arpa`, `.lan`, `.localdomain`, `.home`, `.corp`,
+  `.intranet`, `.private`, reverse zones, the user's own list and, in
+  fallback mode only, the system's resolv.conf search domains (comments
+  stripped, public suffixes such as `com` dropped: they come from the
+  network's DHCP).
+* **The browser's own connections** use the same resolver and policy
+  (netload/browsernet.go): list and dictionary loaders carry the
+  profile's NetworkState; a Loader without one, `netload.NewTransport`,
+  `netload.DialContext`/`LookupNetIP` (assistant, WebRTC server names in
+  cmd/browser/securenet.go) use the main profile's state
+  (`SetDefaultNetworkState`). The address bar's ambiguous-input check
+  resolves through it, and in strict mode does not look up single words
+  at all (searched for, as Chromium does; `doh.Resolver.MayProbe`).
+  `TestNoResolverBypass` fails on a new system-resolver, plain-dialer or
+  net/http-default use outside an allowlist.
+* **Network sign-in bypass** (strict mode, 5 minutes): starting it,
+  resuming and its expiry flush the profile's DNS cache and connections,
+  and its answers are cached no longer than the bypass.
+* **Client**: RFC 8484 over HTTP/2 (GET with `{?dns}`, POST otherwise) to
+  bootstrap addresses (no lookup of the server's own name for presets),
+  TLS >= 1.2 with verification, no cookies, no User-Agent, no redirects,
+  200 `application/dns-message` of at most 64 KiB, queries ID 0 with
+  EDNS(0) padding to 128 bytes. Timeouts: 3 s (fallback), 10 s (strict).
+* **Parsing**: strict (doh/dnsmsg.go, svcb.go): counts checked against
+  the size before allocating, names at most 255 bytes, compression
+  pointers only backwards (no loops), no trailing bytes, the question
+  must echo the query, TC and error RCODEs rejected, CNAME chains of at
+  most 8, SVCB keys strictly increasing with per-key value checks and
+  RFC 9460 mandatory-key handling. Fuzzed (FuzzParseMessage,
+  FuzzParseSVCB, FuzzECHConfigList). The server's Extended DNS Error text
+  is shown sanitized (printable ASCII, 120 bytes).
+* **Caching**: no cache in doh; answers go into netload's DNS cache,
+  partitioned by top-level site, TTL clamped to 10 s..10 min, 1000
+  entries. Changing the setting flushes it and closes idle connections.
+* **Addresses** from DoH (or HTTPS record hints, used only when A/AAAA are
+  empty) pass the same connected-IP local network checks as any other.
+* **ECH**: the HTTPS record of the host (ServiceMode, target "." or the
+  host, port 443) supplies `EncryptedClientHelloConfigList`, after a
+  check that crypto/tls can use it, by crypto/tls's own rules
+  (doh.ValidECHConfigList: public name syntax, KEM public keys accepted
+  by crypto/hpke, the HPKE setup with the configuration crypto/tls would
+  pick; netload checks a resolver's list once more by running crypto/tls
+  up to its ClientHello, `echUsable`). A list crypto/tls cannot use is
+  treated as no list: the connection goes without ECH (RFC 9849 6.1),
+  never fails. ECH connections require TLS 1.3. On rejection, the
+  server's retry configs are used once on a new connection; without them
+  (a signal authenticated by the public name's certificate) one retry
+  goes without ECH. Every other outcome once ECH was attempted fails
+  closed and never resends the real name in the clear: retry configs
+  over 4096 bytes, retry configs crypto/tls cannot use, a second
+  rejection. wss: connections take the same path (ECH, handshake
+  timeout, session cache). Proxied connections never use ECH (the
+  transport does TLS through the tunnel). Tests:
+  `netload/tlsregress_test.go` (TestECHOversizedRetryFailsClosed,
+  TestECHUnusableListFallsBack, TestWebSocketUsesECH),
+  `doh/echtls_test.go`.
+* **Captive portals** (strict mode): certificate errors, redirects, HTML
+  answers or status 511 from the DoH server, or the server's own name
+  still resolving through the network's DNS (the canary: only that
+  name is sent), give a "this network may need you to sign in" error
+  page; about:settings offers "Use network DNS for 5 minutes".
+* **Private windows** inherit the regular profile's secure DNS settings.
+
+## Trusted certificates (netload/trust.go, profile/trustedcerts.go, engine/settings_trustedcerts.go)
+
+* Extra certificate authorities come only from the user: the `-extra-ca`
+  flag (whole run) or about:settings Advanced > Trusted certificates (per
+  profile, PEM pasted or read from a path the user typed; at most 16, a
+  warning above the form, SHA-256 fingerprints listed). Pages cannot open
+  internal pages and MCP has no tool for it, so an agent can never add a
+  root on its own.
+* They are added to `x509.SystemCertPool()`, never replacing it (on macOS
+  and Windows the platform verifier runs first, the added roots are the
+  fallback). Certificate errors stay fatal; HSTS and mixed content treat
+  such chains like any verified chain (there is no pinning to bypass).
+* Changing the set clears the TLS session cache and closes connections.
+  Connections are generation-stamped (netload/pools.go): a dial,
+  handshake or preconnect still under way when the set changes (or the
+  network state is cleared, or the resolver changes) is closed when it
+  completes and fails with `ErrNetworkChanged`, stores no TLS session and
+  is never parked or reused (`TestPreconnectAcrossTrustChangeNotReused`).
+  A host whose verified chains all end in an added root gets "Verified by
+  a certificate you added" in the site information popup; IP literal
+  hosts are noted by their address (crypto/tls sends no SNI to them).
+* Site information never shows the padlock, "Connection is secure" or
+  the added-root note on an error page: the engine reports the security
+  state with the URL (`Config.OnSecurity`, engine/neterror.go); a TLS or
+  certificate failure shows "Not secure" as in Chromium, another failed
+  https load "This page could not be loaded".
+* Private windows inherit the regular profile's added roots (in memory).
+
+## Network error pages (engine/neterror.go, netload/tlserror.go)
+
+* Error pages are classified by error type (errors.Is/As through the
+  wrapping), never by the message text, which carries the URL and server
+  words: `http://host/tls:` with a refused connection is "Unable to
+  connect", not a TLS failure. netload returns handshake failures of TLS
+  itself as `*netload.TLSError` (`IsTLSError` also knows crypto/tls's
+  and crypto/x509's types for proxied connections), so a plain HTTP
+  server on an https port is "Secure connection failed" (Chromium:
+  ERR_SSL_PROTOCOL_ERROR) and a connection closed or reset during the
+  handshake is "The connection was reset" (ERR_CONNECTION_CLOSED).
+* The page's security state goes to the UI with every address bar URL
+  (`Config.OnSecurity`, before `OnURL`): an error page standing in for
+  the document never gets the padlock (see Trusted certificates).
+* Error and interstitial pages commit at the real URL (so Reload retries)
+  but never speak for it (`historyTitled`, neterror.go): their title is
+  not recorded as the URL's title in the profile history (network,
+  certificate, HTTPS-Only, secure DNS, blocked and dangerous sites, form
+  resubmission, "This page used too much memory" from the memory
+  governor; also the browser's "Cannot display" pages and view-source),
+  and they fetch no favicon from the site (no request to a blocked,
+  untrusted or plain-http site from its interstitial; nothing stored for
+  its origin). Test: `engine/errpage_history_test.go`.
+* HTTPS-Only: a redirect back to http from a host that HSTS covers (also
+  when the Strict-Transport-Security header came on that very redirect)
+  is an HSTS upgrade; a server that keeps doing it ends with "The page
+  isn't redirecting properly" (ErrTooManyRedirects), never with the
+  "Continue to HTTP site" interstitial HSTS would make useless.
+* Tests: `engine/neterror_test.go`, `netload/tlsregress_test.go`
+  (TestTLSErrorsTyped, TestHSTSRedirectBackIsNotHTTPSOnlyError),
+  `ui/siteinfo_tls_test.go`.
+
+## Reader view (engine/reader.go, package reader)
+
+- The extractor reads the page's DOM and never changes it. It copies the
+  body into a private tree capped at 150 000 nodes, 128 levels (deeper
+  content is flattened) and 8 MiB of text, and charges every node visit
+  to a 40 M step budget (`reader.ErrTooComplex`); walks are iterative,
+  recursion in the renderers is depth-capped. JSON-LD is read only from
+  scripts up to 1 MiB (16 at most) and only as JSON data. A panic in the
+  extractor becomes an error.
+- The content is rebuilt as a fresh DOM from an allowlist of elements
+  and attributes: no script, style, event handler, form, frame, object,
+  SVG or MathML markup survives; class and style attributes go; ids are
+  renamed into an `rd-` namespace so they cannot clash with the reader
+  page's own; links keep only http(s), mailto and in-page fragments
+  (credentials removed), images only http(s) and raster `data:` URLs.
+  The reader page is that tree serialized with escaping plus the
+  engine's own markup, and the browser parses it like any document
+  (FuzzExtract checks the parsed result for scripts, handlers and
+  unsafe URLs).
+- The reader document has no script window (like the PDF viewer): the
+  page's scripts never run in it, and no opener or frame can script it.
+  Its toolbar buttons act on trusted clicks only
+  (TestReaderUntrustedClick); article content cannot contain buttons.
+- It keeps the page's URL and origin, so images load as the page's
+  subresources through the normal pipeline (content blocking, mixed
+  content and local network rules, decode budgets) with the page's
+  cookies, exactly as they would on the page itself.
+- A traversal or reload to a reader entry fetches the URL again and
+  extracts from the raw response (parsed without scripts).
+
+## Script-free page fix-ups (engine/jsoff.go, html/jsoff.go)
+
+With the page's scripts blocked, the engine edits lazy-image attributes
+(src, srcset, sizes, an inline background-image) from data-src and
+alikes. The rules:
+
+- Only while `docState.jsBlocked` (no page script can observe or steer
+  the edits) and never on internal or error pages (they are not
+  `jsBlocked`).
+- A promoted URL must resolve against the document base URL to http or
+  https; javascript:, data:, file:, blob: and unexpanded templates are
+  ignored, as are URLs over 4 KB and srcsets over 16 KB. The edits are
+  ordinary attribute changes, so the fetch takes the normal subresource
+  path: scheme policy, local network access, content blocker, images
+  setting, CSP and the document's byte and decode budgets all apply. A
+  page could request the same URLs with plain `src`; nothing new is
+  reachable.
+- The CSS value is built as a quoted `url("…")` with `"` and `\` escaped,
+  and URLs with control characters are rejected, so a data-bg value cannot
+  inject declarations.
+- Work is bounded: 20 000 queued candidates per document, bounded sibling
+  and ancestor walks, and the empty-shell scan stops after 200 000 nodes,
+  depth 512 and 16 K text runes.
+- The empty-shell verdict only sets `Page.JavaScriptNeeded`; the bar that
+  offers to allow scripts is browser chrome (ui/jsinfobar.go), never page
+  content, and acts only on a user click.
+
+## beforeunload prompt and clipboard-read permission (fs-webapp, 2026-12-23)
+
+- beforeunload.go: the "Leave site?" / "Reload site?" dialog is drawn by
+  the browser with fixed text; page text (returnValue, a handler's return
+  value) is never shown. It is shown only for a document with sticky user
+  activation that is not sandboxed without allow-modals, at most once per
+  navigation (after Leave, later frames cannot prompt), never while
+  another prompt is up or during unload (no re-entry), and never after the
+  user suppressed the page's dialogs or dismissed a prompt by navigating
+  (the user's navigation then proceeds without asking). Without a dialog
+  UI the page is left. Closing a tab whose page does not answer within
+  1.5 s (busy script) closes it anyway unless the prompt is showing, so a
+  page cannot keep a tab open (ui/beforeunload.go); a tab blocked in
+  alert/confirm/prompt closes at once as before.
+- clipboard_perm.go: reads need the clipboard-read permission of the
+  top-level origin; cross-origin frames, opaque origins, insecure
+  contexts, internal pages and unloading documents are denied. Prompting
+  needs transient activation, one prompt per page (reads of the same
+  document share it, at most 16), three dismissals embargo the origin for
+  7 days; the prompt is browser chrome (ui/permission_clipboard.go) and is
+  withdrawn when the document goes away. Writes keep needing transient
+  activation (unchanged).
+
+## HTTP authentication prompts
+
+Implemented in `netload/httpauth*.go` (which requests may carry stored
+credentials or prompt) and `engine/httpauth.go` (per-page routing and
+abuse limits); the dialogs are `ui/authdialog.go` and `tui/authprompt.go`.
+
+- Prompts only for top-level navigations, and frames and subresources
+  of the top-level document's origin requested by a document of that
+  origin. Cross-origin subresources (images, scripts, fetch/XHR) and
+  cross-origin frames (same-site ones included) fail with their 401
+  silently, as in Chromium. Downloads and
+  `credentials: "omit"` requests never prompt.
+- Stored credentials (memory only, per origin + realm + scheme) are sent
+  only in first-party contexts; never to another origin on a redirect;
+  a page's own `Authorization` header is never answered with a prompt
+  or with stored credentials.
+- Dialog storms: per page one dialog at a time (same server + realm
+  share it, at most 4 waiting), at most 8 a minute, and a cancelled
+  server stays quiet for 20 s unless the user navigates; per fetch at
+  most 3 prompts and 6 automatic retries. Suppressed prompts log one
+  console warning per 10 s.
+- The dialog is browser-drawn and tab-modal, and a page cannot imitate
+  it: like the passkey prompt it hangs from the address bar over the
+  toolbar edge (where page content never draws), with the page under it
+  dimmed and frozen. It shows the asking origin in an address-bar pill
+  in ASCII (punycode kept, cut on the left), the realm in quotes marked
+  as the site's text (control and bidi characters removed), a warning
+  for unencrypted connections (stronger for Basic), and ignores Enter or
+  clicks on "Sign in" for 500 ms after it appears, moves or returns from
+  behind a JavaScript dialog.
+- URL credentials (`https://user:pass@host/`) are used for the
+  navigation's challenge and stripped from the shown and committed URL;
+  subresource URLs with credentials are refused.
+- Responses to credentialed requests are never written to the disk
+  cache, are served from memory only to requests with the same
+  credentials, and are dropped with the session's sign-ins
+  (Loader.ClearAuth); responses to uncredentialed requests are public
+  and may answer credentialed ones (as in Chromium, unless they vary on
+  Authorization). 401 and 407 responses are never cached.
+- After a prompt the fetch goes on at the challenged URL (redirects
+  before it kept), never from the first URL again: the redirecting URL
+  gets no credentials, a POST before a redirect is not sent twice.
+
+## WebAssembly (package wasm, webapi/wasm*.go)
+
+In scope since 2026-12-23 (owner decision): WebAssembly 2.0 and, since
+2026-12-24, the proposals Chromium 156 enables by default: SIMD and
+relaxed SIMD, threads, exception handling, tail calls, typed function
+references, GC, extended-const, multi-memory and memory64.
+
+- **No executable memory.** Modules are decoded and validated by the
+  vendored wazero decoder/validator (`wasm/internal/wazero`, Apache-2.0),
+  then each function is translated lazily to a register IR and
+  interpreted. No `unsafe` in parsing, no mmap, no JIT.
+- **Linear memory** is a plain Go byte slice. Nothing is reserved up front,
+  every load and store is bounds checked, and growing copies.
+- **Shared memories** are reserved once, at their effective maximum, and
+  charged to the creating Store, so their bytes never move. Atomics go
+  through the same waiter table as JS `Atomics`. `memory.atomic.wait`
+  traps in a window, the agent that can't block, as in V8, and an
+  interrupt wakes a waiting worker.
+- **Resource caps:**
+  - each memory: 2 GiB minus one page, the largest JS ArrayBuffer
+    (512 MiB on 32-bit);
+  - all memories, tables and element segments of one Store (one per window or worker): 4 GiB
+    (768 MiB);
+  - process-wide: 8 GiB (1 GiB);
+  - module size: 1 GiB, plus the JS API limits on counts (functions,
+    locals, segments, table entries, names).
+  
+  Every vector count is checked against the remaining input before
+  allocating. Over-limit `memory.grow` returns -1, and constructors and
+  instantiation throw RangeError.
+- **Bounded execution:**
+  - Wasm-to-Wasm calls use a heap frame stack. Call depth (20000) and value
+    stack (8 MiB) are bounded, and exceeding them throws
+    `RangeError: Maximum call stack size exceeded`.
+  - Host re-entry (JS calling Wasm calling JS...) is bounded (200 levels).
+  - Control nesting in the validator is bounded. Translation time is
+    linear in the body size. IR size is capped per function and per module
+    (8 instructions per binary byte; real modules need under 0.25), so a
+    small module cannot make the engine retain gigabytes.
+  - The JS VM's interrupt (stop-script, time limit, page close, worker
+    terminate) is polled every 1024 loop back-edges and calls. Bulk
+    instructions (memory/table fill, copy, init, grow) also count, one
+    unit per 64 KiB or 4096 entries, so straight-line bulk work is
+    interruptible too. Array allocation, fill, copy and init (GC) count
+    the same way.
+- **New proposals keep the same model.**
+  - SIMD is plain scalar Go on two uint64 halves: no assembly, no
+    `unsafe`. Relaxed SIMD picks one fixed, deterministic result per
+    instruction (V8 x64's).
+  - Exceptions unwind through the interpreter's own frame stack and
+    handler tables. Traps, stack overflow, memory-limit errors and the
+    VM's interrupt are not Wasm exceptions, so no `catch_all` can swallow
+    an interrupt. Tail calls reuse the caller's frame, so a loop of tail
+    calls stays bounded and keeps polling.
+  - GC structs and arrays are ordinary Go heap objects, never addresses
+    in linear memory. Every allocation is charged to the Store and
+    process budgets: large objects individually, small ones in groups of
+    32 objects / 4 KiB. The charge is released when Go's collector frees
+    them, so a page can't allocate past its budget, and dropped objects
+    don't keep counting. Arrays are capped at 2^27 elements. Casts check
+    canonical types, and null and out-of-range accesses trap. Recursive
+    type groups are interned in a process-wide registry of weak entries,
+    so registry entries go away with the last module that uses them.
+  - Multi-memory and memory64 use the same bounds-checked Go slices.
+    Addresses are computed in 64 bits and checked against the chosen
+    memory. 64-bit memories have the same size caps as 32-bit ones.
+- **Faster paths keep the same model** (wasm/fuse.go, intrinsics*.go;
+  2026-12-24).
+  - Superinstructions and the call path in the interpreter's fast loop
+    are plain bounds-checked Go, like the rest of the interpreter.
+    A differential test and fuzz target hold them to bit-identical
+    results, memory and traps against the unfused IR. Interrupt checks
+    stay on backward branches and calls.
+  - Intrinsics: the interpreter recognises a few hot library functions by
+    the SHA-256 of their exact type, local declarations and body bytes,
+    and runs them as Go code. Today these are OpenSSL 3.3's AES_encrypt
+    and gcm_ghash_4bit as compiled by Emscripten for libdave, the DAVE
+    end-to-end encryption library used by Discord, in two builds.
+    - Nothing else is used to match: no site, URL, module name or export.
+    - The Go code is a mechanical transliteration of that body. It reads
+      its tables and key schedule from the module's linear memory at the
+      body's own addresses, and makes the same loads and stores in the
+      same order, so the result is bit-identical whatever the memory
+      holds.
+    - Before running, it checks that every address the call can touch is
+      in bounds and that the arguments take the paths it implements. If
+      not, it declines and the interpreter runs the function, including
+      any trap and its partial side effects. It also declines at the call
+      depth and value stack limits.
+    - Long inputs charge the interrupt budget, so stop-script still works.
+    - Differential tests and a fuzz target compare it with the
+      interpreter, and any change to the body disables the match.
+    - `WASM_NO_INTRINSICS=1` turns intrinsics off.
+- **Isolation between agents:**
+  - A Store belongs to one agent. Funcref values from another Store are
+    rejected with a TypeError, and functions, tables, memories and globals
+    from another Store cannot be imported (LinkError).
+  - A compiled `Module` is immutable and may be shared, for example through
+    postMessage to a dedicated worker. Instances never are.
+- **No host surface.** Wasm reaches the browser only through the JS
+  functions a page passes as imports. There are no built-in host calls.
+- **Failure handling.** Internal panics are recovered into an internal
+  error for the calling script and never reach the process. The decoder,
+  validator and interpreter are fuzzed, with a differential test against
+  wazero's interpreter in a test-only module that is never linked into the
+  browser.
+- **CSP:** webapi refuses to compile from bytes (CompileError plus a
+  securitypolicyviolation with blockedURI "wasm-eval") when an enforced
+  policy restricts `script-src` / `default-src` without `'wasm-unsafe-eval'`
+  or `'unsafe-eval'`, as Chromium does. The check uses the document's or
+  worker's parsed CSP list (`webapi.CSPHost`, `csp.List.CheckWasmEval`;
+  see "Content Security Policy").
+
+## WebGL (package webgl and subpackages; webapi/webgl*.go)
+
+WebGL 1 and 2 run on a pure-Go software implementation (owner decision
+2026-12-23): no GPU, no driver, no JIT and no native code, so hostile
+shaders and geometry only ever reach memory-safe Go. What remains is
+denial of service, stale-data leaks and fingerprinting. GPU mode (owner
+decision 2026-12-24, Linux, opt-in per site) runs execution only in a
+sandboxed GPU helper process: see "GPU mode" at the end of this section.
+
+- **Shader compiler (webgl/glsl).**
+  - Every shader goes through our GLSL ES 1.00/3.00 front end and WebGL
+    validator; page source reaches nothing else. Rejected constructs fail
+    compilation with an info log.
+  - Bounds (ANGLE-like): source size, NUL bytes rejected anywhere,
+    preprocessor expansion (output tokens, macro nesting), token count,
+    parser depth, expression complexity, statement nesting, call depth,
+    function parameters, struct nesting, identifier length (256 in WebGL 1,
+    1024 in WebGL 2), reserved `webgl_`/`_webgl_`/`gl_` names and `__`,
+    scalars per variable, constructor and return type, dynamically indexed
+    private storage, uniform-block counts and sizes (checked before any
+    block array is expanded), at most 128K reflected uniforms, a 4M-slot
+    lowering budget and an inlined program size cap (64K IR instructions
+    per stage) checked at link time. Recursion is rejected from the static
+    call graph.
+  - ES 1.00 Appendix A loop and indexing rules apply to every function
+    body and global initialiser. Termination is not proven statically: the
+    interpreter's budget guarantees it.
+  - Lowering clamps every dynamic array index to the declared range,
+    zero-initialises locals, globals and outputs, and clamps gl_PointSize
+    and gl_FragDepth. Fuzz targets: FuzzPreprocess, FuzzCompile, FuzzLink
+    (webgl/glsl), FuzzVerify and FuzzExec (webgl/sir).
+- **Execution (webgl/sir, webgl/raster, webgl/tex).**
+  - Shaders run in an interpreter. Every buffer, uniform, uniform-block,
+    local-array and texel access is clamped or returns 0 (robust buffer
+    access); integer division by zero and float-to-int overflow have
+    defined results; texelFetch outside the image returns 0.
+  - Every draw has a budget: a lane-instruction allowance and a 2 s
+    wall-clock deadline, charged per batch and every 64K lane-instructions
+    including loop back edges, with an atomic abort flag checked by all
+    workers and by the index scans. An expired draw is abandoned (partial
+    output is allowed) and logged ("WebGL: draw call aborted"). Three
+    aborted draws within 30 s, or any panic recovered inside a WebGL call
+    (`guardOp`), lose the context with a console warning naming the
+    reason; a page whose contexts were lost three times within 2 minutes
+    cannot create contexts for 1 minute.
+  - Rasterisation uses at most GOMAXPROCS workers with capped scratch
+    (bin entries, setups and varyings per pass; bigger draws take more
+    passes); geometry with NaN/Inf/huge coordinates is clipped, never
+    looped over. Instanced draws are split so per-draw index scratch stays
+    bounded whatever the instance count.
+- **API and resources (webgl, webapi/webgl*.go).**
+  - Full WebGL validation of every call. Draws check vertex, index,
+    instance and transform-feedback ranges against buffer sizes with
+    overflow-safe arithmetic (cached maximum index per element-buffer
+    range). Pixel-store layouts saturate instead of wrapping. readPixels
+    and uploads never touch memory outside the client view or the source
+    rectangle.
+  - Buffers, textures, renderbuffers, drawing buffers and interpreter
+    register files are charged to a per-context (1 GiB) and per-page
+    (1.5 GiB) budget: OUT_OF_MEMORY, never a crash. At most 16 live
+    contexts per page (the oldest is lost). MAX_TEXTURE_SIZE and the
+    drawing buffer are capped at 4096. Losing a context frees all of its
+    storage and scratch. All storage starts zeroed (depth at 1.0), so
+    uninitialised reads cannot leak earlier data.
+- **Cross-origin data and side channels.**
+  - texImage*/texSubImage* from images, video, canvases, ImageBitmaps and
+    OffscreenCanvas check origin-cleanness and throw SecurityError for
+    tainted sources: tainted pixels never enter WebGL (the interpreter's
+    timing depends on data, so constant-time shading is not attempted).
+  - EXT_disjoint_timer_query(_webgl2) is never exposed; query results are
+    available only after returning to the event loop, and sync objects
+    signal after the next task.
+- **Fingerprinting.**
+  - The strings are generic (owner decision): VENDOR/RENDERER "WebKit" /
+    "WebKit WebGL", Chromium's VERSION and SHADING_LANGUAGE_VERSION forms,
+    and WEBGL_debug_renderer_info (exposed, because blocking it breaks
+    sites) reports what Chrome reports with SwiftShader, a common
+    software-rendering signature (webgl/params.go). Limits are fixed
+    (WebGL 2 minimums, bucketed) and the extension list is a deny-by-default
+    allowlist without compressed formats.
+  - Arithmetic is float32 rounded after every operation (no FMA fusion),
+    so readPixels output is identical for every user of a given build and
+    architecture.
+  - `failIfMajorPerformanceCaveat: true` makes context creation fail (we
+    are a software renderer), as the spec requires.
+- **Switch.** `webapi.WebGLEnabled` (default on) and the host's
+  `WebGLPolicy` disable WebGL; getContext then fires
+  webglcontextcreationerror and returns null.
+- **GPU policy (engine/gpupolicy.go, gpuhint.go).** Software is the
+  default everywhere (owner decision 2026-12-24); a context may use the
+  sandboxed GPU helper only when `webHost.WebGLUseGPU` (the host's
+  `webapi.WebGLGPUPolicy`) says yes: global setting Off / Ask per site
+  (default) / All sites, `BROWSER_GPU=0` forces Off (`1` forces All, a
+  test switch), and in Ask mode the top-level site's "Use GPU for 3D
+  graphics" permission, which covers same-site frames only: cross-site
+  frames stay in software, so a third party cannot get the GPU's
+  fingerprinting and driver attack surface through its embedder's
+  permission. Internal pages, view-source and the PDF viewer never use it.
+  The permission is never requested by pages; the only prompt is the
+  browser's own slow-3D bar, computed from engine rendering-step timing
+  (never exposed to pages), at most once per site per session. Private
+  windows keep the permission in memory (session only). A change reloads
+  the affected tabs; Off also stops the helper (`GPUHelperShutdown`).
+- **GPU mode (webgl/gpu*.go, webgl/glslgen, platform/gpu/*,
+  platform/helper).**
+  - *Same validation.* webgl.Context validates every call, keeps all
+    errors, shadow state, limits and budgets exactly as in software; only
+    execution moves. The mirror encodes GLES-level commands after
+    validation; buffers and textures charged to the same 1 GiB / 1.5 GiB
+    context/page budgets (CPU copies kept, so they are charged twice).
+    Index ranges are checked browser-side from the CPU copy of the
+    element buffer (WebGL 2 forbids TF writes into element buffers).
+  - *Shaders.* Page source never reaches the driver: webgl/glslgen prints
+    GLSL ES 3.00 from the linked, validated sir program with generated
+    identifiers only, zero-initialised registers, clamped dynamic indices
+    (uniform-block reads past the block return 0), per-loop caps (65536
+    iterations per entry, 2^20 per invocation in total) and defined
+    results for integer division by zero and float-to-int overflow. A
+    loop that hits its cap exits (software aborts the draw instead).
+  - *Strings and limits.* GPU mode reports exactly the software profile:
+    the same VENDOR/RENDERER/version strings (also through
+    WEBGL_debug_renderer_info), the same fixed limits, extensions and
+    precision formats, `antialias: false` (no MSAA requested). The real
+    driver strings stay in the helper's Ready message (logs only). No
+    timer queries (the helper refuses their targets too). Residual:
+    readPixels output and timing differ by GPU/driver.
+    `failIfMajorPerformanceCaveat` fails only when the context would be
+    software.
+  - *Helper.* Own binary re-executed with os.StartProcess in the "gpu"
+    role (strict argv + fd 3 SEQPACKET + sealed memfd check, empty env);
+    namespaces, tmpfs root, Landlock, nnp, no caps, seccomp TSYNC;
+    robust GLES 3.0 context with lose-on-reset required; software
+    rasterisers refused; drivers lacking EXT_color_buffer_float,
+    EXT_color_buffer_half_float, OES_texture_float_linear or
+    EXT_float_blend are not used (a feature check, no driver blocklist).
+    The browser treats the helper as compromisable (unknown reply tokens
+    dropped, shared memory copied out, helper-reported sizes unused).
+  - *Loss.* Helper crash, hang (4 s per synchronous wait), GPU reset or
+    an error status loses the context with `LossGPU` at the next task
+    boundary; it is restorable, in software, and counts toward the abuse
+    policy (3 losses in 2 min block creation for 1 min). A site guilty
+    of a hang or reset is blocked from GPU for the session; 4 helper
+    losses in 60 s disable GPU for the session; more than 2 hang/reset
+    clusters in 2 min block all sites for a while. Restarts back off
+    from 100 ms. Residual: the driver resets a spinning GPU only after
+    ~7 s (NVIDIA) / ~10 s (amdgpu), stalling every GPU client until then.
+
+## Cross-site ancestors and secure contexts (engine/isolation.go)
+
+- **Cross-site ancestor.** A document whose origin is opaque, or which
+  (or one of whose ancestor frames) is cross-site with the top-level
+  document, marks every request it makes `CrossSiteAncestor` (netload,
+  secfetch, download): no SameSite=Lax/Strict cookies, HTTP auth or
+  first-party cache, whatever its URL. Covers A>B>A frames, about:srcdoc
+  and about:blank frames created by a cross-site frame, sandboxed frames
+  without allow-same-origin and their children; workers inherit their
+  creator's flag. An A>B>A document gets page-memory storage, not the
+  top site's first-party partition (BroadcastChannel and Web Locks keys
+  carry the mark), and has no storage access.
+- **Secure context.** `isSecureContext` and the [SecureContext]
+  interfaces require the document and every ancestor to be potentially
+  trustworthy (by origin, or by URL for opaque origins), answered by the
+  engine (webapi.SecureContextHost) before the window's APIs are
+  installed.
+- **Storage Access API.** Refused (before any remembered grant or site
+  exception) for insecure contexts, sandboxed frames and A>B>A frames;
+  decisions are keyed by schemeful sites.
+- **Containers.** Notifications are keyed by (profile namespace, origin);
+  downloads use the initiating page's loader (download.Request.Loader);
+  clearing cookies and site data also revokes Storage Access grants and
+  rotates the media device-id salt of the profile and every container,
+  clearing history drops favicons, clearing the cache drops the JS code
+  cache.
+
+## Content Security Policy (engine/csp.go, internal/csp, webapi/csp.go)
+
+CSP Level 3 is enforced for documents and workers (external review
+2026-12-23, WEB-2). `frame-ancestors`/X-Frame-Options stay in
+engine/framepolicy.go (checked on the framed response).
+
+- **Parsing (internal/csp).** One parser for headers and meta elements:
+  comma-separated policies, first occurrence of a directive wins,
+  unknown directives and invalid sources ignored with Chromium's console
+  warnings, `'none'` next to other sources ignored. Bounded: 64 KiB of
+  policy text per header field or meta, 64 policies per list, 64
+  directives per policy, 512 sources per directive; parsing and matching
+  are linear and never panic (`FuzzParse`, corpus in testdata). Lists are
+  immutable values shared by the loop and fetch workers.
+- **Delivery.** `Content-Security-Policy` and `-Report-Only` headers of
+  HTML/XML document responses (top level and frames; the engine's own
+  pages for images, text, PDF and view-source carry none) and `<meta
+  http-equiv=content-security-policy>` children of `<head>` (once per
+  element, from insertion on; `report-uri`, `frame-ancestors` and
+  `sandbox` are dropped from meta policies; a meta outside `<head>` is
+  ignored, as in Chromium). about:blank, about:srcdoc, blob: and data:
+  documents (frames and same-tab navigations) take a copy of their
+  creator's list; workers take their script response's list, blob:/data:
+  workers the creator's. Report-only policies report and never block.
+- **sandbox directive.** Enforced header policies' `sandbox` tokens are
+  merged into the document's sandboxing flags before its origin and
+  scripting are decided (`cspSandbox`), so they feed exactly the same
+  checks as the iframe attribute (scripts, origin, forms, popups,
+  top navigation, modals, downloads) and are inherited by nested frames.
+- **Fetch directives.** Every request of the engine's fetcher passes
+  `cspGate` (engine/fetch.go `fetcher.run`): the requesting document is in
+  the fetch context, the destination selects the directive (img-src,
+  style-src-elem, script-src-elem, font-src, media-src, frame-src with the
+  child-src/default-src fallbacks, object-src for `<embed>`/`<object>`
+  documents, connect-src). Element fetches are checked on the loop first
+  (`cspPrecheck`, with the element's nonce, integrity and parser metadata,
+  reporting the violation) and re-enforced silently by the gate. Every
+  redirect is checked before it is followed, as in Chromium
+  (`netload.Request.CheckRedirect` / `secfetch.Request.CheckRedirect`, set
+  by cspGate, cspSecfetch and webapi's cspSecfetch; the final URL list is
+  checked again silently): a blocked hop is never requested. Form
+  submissions check form-action the same way (`cspFormActionHook`;
+  the navigation is cancelled). webapi checks connect-src (fetch, XHR, WebSocket,
+  EventSource, sendBeacon), media-src, worker-src and its own script
+  fetches (importScripts, module graphs, dynamic import). The preload
+  scanner and `<link rel=preload>` check speculatively and silently (the
+  consumer reports), apply the element's nonce, ignore a `<base>` that
+  `base-uri` refuses, and stop at a meta policy. A request CSP blocks never
+  reaches the content blocker; one the blocker refuses stays refused
+  ($redirect stand-ins answer the original, already checked URL).
+- **Script directives.** Inline `<script>` (also import maps and SVG
+  scripts), external scripts (nonces, sha256/384/512 hashes, integrity
+  hashes, `'strict-dynamic'` for parser-inserted vs script-inserted,
+  `'unsafe-inline'` ignored next to nonces/hashes), event handler
+  content attributes (script-src-attr; hashes only with `'unsafe-hashes'`),
+  javascript: URLs (checked against the initiating document's list where
+  they run: engine nav.go/frames.go, webapi navigate), eval / Function /
+  string timers (`'unsafe-eval'`) and WebAssembly compilation
+  (`'wasm-unsafe-eval'`). Elements with `<script`/`<style` in an attribute
+  are not nonceable. Nonces come from the element's nonce slot (the
+  `nonce` IDL attribute); with a header-delivered policy the content
+  attribute is emptied on insertion (nonce hiding, so CSS selectors
+  cannot read it). Script-inserted inline scripts are allowed by
+  `'strict-dynamic'` (Chromium, WPT).
+- **Embedder evaluation.** `Page.Eval` and `AgentEval` (tests, the
+  oracle, agent/MCP tools) are privileged like CDP's Runtime.evaluate:
+  string compilation that runs synchronously inside them is not checked
+  or reported (`webapi.Window.ExecuteScriptPrivileged`, a counter only Go
+  sets, cleared before the microtask checkpoint). Timers, promise jobs and
+  scripts they insert are checked as usual (`TestCSPPrivilegedEval`).
+- **Style directives.** `<style>` and style attributes (style-src-elem /
+  -attr) through `style.Resolver.StyleBlocked`/`StyleAttrBlocked`: decided
+  once per element and text, styles present before a meta policy are
+  decided under the earlier policies, CSSOM writes (`el.style.x = ...`)
+  are allowed as in Chromium (`webapi.Window.OnCSSOMStyleWrite`). Linked
+  style sheets and `@import` go through the fetch gate.
+- **Other directives.** base-uri (`dom.Document.BaseAllowed`: a refused
+  `<base href>` leaves the document URL as base), form-action (also on
+  the submission's redirects, `cspFormRedirectsAllowed`),
+  upgrade-insecure-requests (subresources and frames; potentially
+  trustworthy URLs are left alone, redirect hops follow netload's
+  HTTPS-Only exemptions). Ignored like Chromium: block-all-mixed-content
+  (mixed content is blocked anyway), navigate-to, prefetch-src, plugin-types.
+  Favicons are browser-initiated and not subject to img-src (Chromium).
+- **Trusted Types** (webapi/trustedtypes.go, internal/csp/trustedtypes.go,
+  engine/trustedtypes.go; 2026-12-24). `trustedTypes` on windows and
+  workers (TrustedTypePolicyFactory: createPolicy, isHTML/isScript/
+  isScriptURL, emptyHTML, emptyScript, getAttributeType, getPropertyType,
+  defaultPolicy), TrustedTypePolicy and the non-constructible
+  TrustedHTML / TrustedScript / TrustedScriptURL. `trusted-types`
+  restricts policy names (names, `*`, `'allow-duplicates'`, `'none'`;
+  invalid names are ignored with Chromium's warning; a second "default"
+  policy is always refused) and `require-trusted-types-for 'script'` makes
+  the injection sinks refuse plain strings (violations: blockedURI
+  "trusted-types-policy" / "trusted-types-sink", sample "<sink>|<first 40
+  characters>"). Sinks: innerHTML / outerHTML (Element and ShadowRoot),
+  insertAdjacentHTML, setHTMLUnsafe, Document.parseHTMLUnsafe,
+  document.write/writeln, Range.createContextualFragment,
+  DOMParser.parseFromString, execCommand("insertHTML"), iframe srcdoc,
+  script src / text / textContent / innerText, embed src, object data, SVG
+  script href, event handler content attributes (setAttribute(NS),
+  setAttributeNode, NamedNodeMap.setNamedItem, Attr.value),
+  setTimeout/setInterval with a string, eval / Function, Worker and
+  importScripts URLs, page-initiated javascript: URL navigations (engine
+  nav.go/frames.go through `Window.TrustedJavaScriptURL`; refused ones do
+  not run, without an exception). A plain string goes through the
+  "default" policy if there is one (value, type name and sink; exceptions
+  propagate); otherwise, or when it returns null/undefined, the violation
+  is reported and an enforced policy makes the sink throw a TypeError in
+  Chromium's wording (report-only policies let the string through).
+  Script elements keep [[ScriptText]]: inline script text changed through
+  the DOM goes through the default policy's createScript when the script
+  is prepared (`Window.TrustedScriptText`) and does not run when refused;
+  parser-created scripts are trusted. eval and the Function constructors
+  (2026-12-24, as Chromium): a TrustedScript argument is code
+  (HostGetCodeForEval, js `SetCodeLike`; eval of other objects returns
+  them unchanged), compilation passes when every argument is a
+  TrustedScript holding the compiled text, other source goes through the
+  default policy's createScript ("eval" / "Function" sinks, the whole
+  function source), which must return it unchanged, and is refused under
+  enforcement otherwise (EvalError, sample "eval|<source>"); CSP
+  'unsafe-eval' still applies after Trusted Types. Limits: checks use the
+  current global's policy (the spec uses the element's node document's);
+  'trusted-types-eval' is not supported.
+  Tests: internal/csp `FuzzTrustedTypes`, webapi/engine
+  `trustedtypes_test.go`, oracle `websec/tt-*`.
+- **Violations.** One path (`webapi.Window.ReportCSP`, `docState.cspReport`
+  without a script window): a console error in Chromium 150's wording
+  (`csp.Violation.ConsoleMessage`) and a `securitypolicyviolation` event
+  (element target for inline violations, document for requests; at most
+  100 events per window; strings capped; cross-origin frame-src and
+  object-src URLs are reported as their origin, as in Chromium). Inline
+  `<style>` is checked when the element is processed, so its violation is
+  reported in document order. Reports to `report-uri` /
+  `report-to` endpoints are not sent (not implemented).
+- **Interaction with the JavaScript tiers.** CSP only removes
+  capabilities: a document whose scripts the user blocks stays blocked,
+  and CSP adds its fetch and style restrictions on top.
+- **Popups and top-level navigations.** A window.open popup's first
+  local-scheme document (about:blank, the initial empty document, blob:)
+  takes a copy of the opener's list and 'self' (also with noopener: the
+  opener is its creator). upgrade-insecure-requests upgrades top-level
+  navigations a page starts to http URLs of its own host (the "upgrade
+  insecure navigations set", keyed by host as in Chromium); frame
+  navigations are upgraded whatever their host.
+- **Known gaps.** 'trusted-types-eval' (see above);
+  report-uri / report-to delivery (violations reach the console and
+  securitypolicyviolation events only).

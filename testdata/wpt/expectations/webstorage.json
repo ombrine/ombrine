@@ -1,0 +1,69 @@
+{
+ "comment": "WPT expectations for webstorage/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "tests": {
+  "/webstorage/document-domain.html": {
+   "fail": [
+    "localStorage and document.domain"
+   ]
+  },
+  "/webstorage/event_local_window_open_oldvalue.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/event_session_window_open_scope.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/localstorage-about-blank-3P-iframe-opens-3P-window.partitioned.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/localstorage-basic-partitioned.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/sessionStorage-basic-partitioned.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/set.window.html": {
+   "fail_others": true,
+   "pass": [
+    "Setting property for key 9 on localStorage",
+    "Setting property for key 9 on sessionStorage",
+    "Setting property for key x on localStorage",
+    "Setting property for key x on sessionStorage",
+    "Setting property with toString for key 9 on localStorage",
+    "Setting property with toString for key 9 on sessionStorage",
+    "Setting property with toString for key x on localStorage",
+    "Setting property with toString for key x on sessionStorage"
+   ]
+  },
+  "/webstorage/storage_builtins.window.html": {
+   "fail": [
+    "Builtins in localStorage",
+    "Builtins in sessionStorage"
+   ]
+  },
+  "/webstorage/storage_local_window_open.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/storage_session_window_noopener.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/storage_session_window_open.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/webstorage/storage_session_window_reopen.window.html": {
+   "status": "ERROR",
+   "fail": [
+    "ensure that re-opening a named window doesn't copy sessionStorage"
+   ]
+  },
+  "/webstorage/storage_setitem.window.html": {
+   "fail": [
+    "localStorage[] = \"a�\"",
+    "localStorage[] = \"�\"",
+    "localStorage[] = \"�a\"",
+    "sessionStorage[] = \"a�\"",
+    "sessionStorage[] = \"�\"",
+    "sessionStorage[] = \"�a\""
+   ]
+  }
+ }
+}

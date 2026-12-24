@@ -1,0 +1,11 @@
+{
+  "title": "new Worker(blobURL) followed at once by URL.revokeObjectURL still runs the worker",
+  "source": "dogfood reduction (apnews.com worker)",
+  "wait": "window.__done === true",
+  "probes": [
+    {
+      "js": "window.__result"
+    }
+  ],
+  "allow_errors": true
+}

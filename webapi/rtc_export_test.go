@@ -55,9 +55,9 @@ func SetRTCBackendForTest(f func(env *pc.Env, c pc.Configuration) (rtcPeer, erro
 
 // SetRTCCapabilitiesForTest replaces the capability source.
 func SetRTCCapabilitiesForTest(f func(mstream.Kind, bool) pc.RTPCapabilities) func() {
-	old := rtcCapabilities
-	rtcCapabilities = f
-	return func() { rtcCapabilities = old }
+	old, oldO := rtcCapabilities, rtcCapsOverridden
+	rtcCapabilities, rtcCapsOverridden = f, true
+	return func() { rtcCapabilities, rtcCapsOverridden = old, oldO }
 }
 
 // ParseICECandidateForTest exposes the candidate parser (fuzzing).

@@ -1,0 +1,18 @@
+{
+  "title": "link stylesheet: sheet and load/error for garbage, 404, wrong MIME and network errors",
+  "source": "WPT css/cssom/stylesheet-same-origin.sub.html (loading error), reduced",
+  "wait": "done",
+  "probes": [
+    {
+      "js": "['garbage','missing','neterr'].map(function (id) { return id + '=' + info(id) + '/' + (ev[id] || '') }).join(' ')"
+    },
+    {
+      "js": "'badmime=' + info('badmime')",
+      "note": "a same-origin text/plain sheet is refused (strict MIME check): an empty, readable sheet. Chromium fires load for it, Firefox and the HTML spec error; we fire error, so the event is not probed"
+    },
+    {
+      "css": "#b",
+      "prop": "color"
+    }
+  ]
+}

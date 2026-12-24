@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><style>
+body { font: 16px sans-serif; }
+.toggle { display: inline; background: transparent; border-color: transparent; }
+.toggle::after { display: inline-block; content: "\2013"; margin-left: .5em; width: 1em; }
+.toggle[aria-expanded=false]::after { content: "+"; }
+.joined::after { content: "\2013"; }
+.blockafter::after { content: "end"; display: block; }
+.badge span::after { content: 'Live'; display: inline-block; text-transform: uppercase; margin-inline-start: .5em; font-size: .65em; }
+.badge2 span::after { content: 'Live'; text-transform: uppercase; }
+.pre::before { content: "Step"; display: inline-block; margin-right: 4px; }
+.tail::after { content: " tail"; text-transform: uppercase; }
+.fl::after { content: "Right"; float: right; }
+.abs { position: relative; }
+.abs::after { content: "Pinned"; position: absolute; left: 0; top: 20px; }
+</style></head><body>
+<p><button class="toggle" aria-expanded="true">Hide Section</button></p>
+<p><button class="toggle" aria-expanded="false">Show Section</button></p>
+<p><button class="joined">Joined</button></p>
+<p><button class="blockafter">Block</button></p>
+<ul>
+<li><a class="badge" href="#plus"><span>Media+</span></a></li>
+<li><a class="badge2" href="#plus2"><span>Media+</span></a></li>
+<li><a class="pre" href="#one">One</a></li>
+<li><a class="tail" href="#two">Two</a></li>
+<li><a class="fl" href="#three">Three</a></li>
+<li><a class="abs" href="#four">Four</a></li>
+</ul>
+</body></html>

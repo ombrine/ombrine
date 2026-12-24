@@ -48,6 +48,9 @@ func (ds *docState) openSelectPopup(sel *dom.Node) {
 		ds.p.dirty = true
 		return
 	}
+	if ds.touchSelectSheet(sel) { // touchforms.go: the ui's list sheet on touch screens
+		return
+	}
 	bb, ok := t.BorderBox(sel)
 	if !ok {
 		return
@@ -269,6 +272,7 @@ func (ds *docState) popupKey(k platform.KeyEvent) bool {
 		ds.p.dirty = true
 		return false
 	default:
+		ds.popupNavKey(k) // selectkeys.go: Home, End, PageUp/Down, type-ahead
 		return true
 	}
 	return true
@@ -334,6 +338,12 @@ func (ds *docState) paintPopup(c *gfx.Canvas) {
 		}
 		base := y + (pp.rowH-(m.Ascent+m.Descent))/2 + m.Ascent
 		drawString(c, face, 13, o.OptionText(), r.Min.X+indent, base, col)
+	}
+	if n := len(pp.opts); n > pp.rows && pp.rows > 0 {
+		// scroll position (the wheel and the keys scroll the list)
+		th := math.Max(16, (r.H()-4)*float64(pp.rows)/float64(n))
+		ty := r.Min.Y + 2 + (r.H()-4-th)*float64(pp.first)/float64(n-pp.rows)
+		c.FillRect(geom.RectXYWH(r.Max.X-6, ty, 4, th), gfx.SolidRGBA(0, 0, 0, 90))
 	}
 	c.Restore()
 }

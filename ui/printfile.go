@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"browser/internal/i18n"
 )
 
 // Saving printed PDFs to the downloads folder.
@@ -66,9 +68,9 @@ func sanitizeFileName(s string) string {
 	}
 	stem = strings.TrimRight(stem, " ")
 	switch stem {
-	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$",
+		"COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
+		"LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³":
 		out = "_" + out
 	}
 	return out
@@ -131,7 +133,7 @@ func xdgDownloadDir(home string) string {
 // exists, never replacing a file (exclusive create). It returns the path.
 func writeUniqueFile(dir, name string, data []byte) (string, error) {
 	if dir == "" {
-		return "", errors.New("no downloads folder")
+		return "", errors.New(i18n.T("printfile.no_folder", "no downloads folder"))
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -160,5 +162,5 @@ func writeUniqueFile(dir, name string, data []byte) (string, error) {
 		}
 		return path, werr
 	}
-	return "", errors.New("too many files with the same name")
+	return "", errors.New(i18n.T("printfile.too_many", "too many files with the same name"))
 }

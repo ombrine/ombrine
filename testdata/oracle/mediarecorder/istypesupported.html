@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<title>MediaRecorder.isTypeSupported</title>
+<script>
+// Types whose answer does not depend on optional encoders.
+var types = ["", "video/webm", "audio/webm", "video/webm;codecs=vp8", "video/webm;codecs=vp8,opus",
+  "video/webm;codecs=vp8.0", "video/webm;codecs=\"vp8,opus\"", "video/webm; codecs=vp8, opus", "video/webm;codecs=VP8",
+  "video/webm;codecs=opus", "video/webm;codecs=pcm", "video/webm;codecs=vorbis", "audio/webm;codecs=opus", "audio/webm;codecs=pcm",
+  "audio/webm;codecs=vorbis", "audio/webm;codecs=vp8", "video/x-matroska", "video/x-matroska;codecs=vp8", "video/x-matroska;codecs=hevc",
+  "video/x-matroska;codecs=pcm", "audio/x-matroska", "video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=hvc1",
+  "video/mp4;codecs=mp4a.40.2", "audio/mp4;codecs=mp4a.40.2", "audio/mp4;codecs=aac", "video/mp4;codecs=h264", "audio/ogg",
+  "audio/ogg;codecs=opus", "video/ogg", "audio/wav", "audio/mpeg", "text/html", "video/WEBM", "VIDEO/WEBM;CODECS=VP8",
+  "video/webm;codecs=", "video/webm;codecs=,", "video/webm;codecs=vp8,", "video/webm;foo=bar", "video", "video/",
+  "video/webm;codecs=opus,opus", "audio/webm;codecs=opus,pcm", "video/webm;codecs=vp09.00.10.08", "audio/webm;codecs=\"opus\"",
+  "video/webm ;codecs=vp8", " video/webm", "audio/aac", "audio/mp4a-latm"];
+var R = types.map(function (t) { return JSON.stringify(t) + ':' + MediaRecorder.isTypeSupported(t); });
+</script>

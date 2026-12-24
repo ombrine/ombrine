@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repro: position:fixed top+bottom with height:max-content</title>
+<style>
+  body { margin: 0; font-family: "DejaVu Sans", sans-serif; background: #e5e7eb; height: 1200px; }
+  /* Mirrors easyjet.com #ensNotifyBanner */
+  #modal-webkit {
+    position: fixed;
+    top: 80px;
+    bottom: 0;
+    left: 40px;
+    width: 500px;
+    height: -webkit-max-content;
+    padding: 26px 40px 40px;
+    box-sizing: content-box;
+    background: #ffffff;
+    border: 2px solid #f60;
+    border-radius: 6px;
+  }
+  #modal-std {
+    position: fixed;
+    top: 80px;
+    bottom: 0;
+    left: 660px;
+    width: 500px;
+    height: max-content;
+    padding: 26px 40px 40px;
+    box-sizing: content-box;
+    background: #ffffff;
+    border: 2px solid #2563eb;
+    border-radius: 6px;
+  }
+</style>
+<div id="modal-webkit">
+  <h2>COOKIES (-webkit-max-content)</h2>
+  <p>Short modal content that should wrap tightly to ~150px height, not stretch to bottom:0 (720px).</p>
+  <pre id="out1"></pre>
+</div>
+<div id="modal-std">
+  <h2>COOKIES (max-content)</h2>
+  <p>Short modal content that should wrap tightly to ~150px height, not stretch to bottom:0 (720px).</p>
+  <pre id="out2"></pre>
+</div>
+<script>
+  const r1 = document.getElementById('modal-webkit').getBoundingClientRect();
+  const r2 = document.getElementById('modal-std').getBoundingClientRect();
+  document.getElementById('out1').textContent = 'height=' + Math.round(r1.height) + ' (computed ' + getComputedStyle(document.getElementById('modal-webkit')).height + ')';
+  document.getElementById('out2').textContent = 'height=' + Math.round(r2.height) + ' (computed ' + getComputedStyle(document.getElementById('modal-std')).height + ')';
+</script>

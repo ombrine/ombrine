@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"browser/internal/geom"
+	"browser/internal/i18n"
 )
 
 // Tab hover cards: resting the pointer on a tab shows its title, address
@@ -32,14 +33,14 @@ func (b *Browser) cardLines(p *painter, t *tab) (title []string, host, state str
 		host = clipRunes(displayURL(u), 200)
 	}
 	switch {
-	case t.x.disc != nil:
-		state = "This tab was discarded to save memory"
+	case t.x.disc != nil && !t.x.disc.restored: // (sessionrestore.go: a restored tab not loaded yet)
+		state = i18n.T("hovercard.discarded", "This tab was discarded to save memory")
 	case b.tabMuted(t) && t.x.audible:
-		state = "Muted"
+		state = i18n.T("hovercard.muted", "Muted")
 	case b.tabMuted(t):
-		state = "Site muted"
+		state = i18n.T("hovercard.site_muted", "Site muted")
 	case t.x.audible:
-		state = "Playing audio"
+		state = i18n.T("hovercard.playing", "Playing audio")
 	}
 	return
 }
@@ -86,7 +87,7 @@ func (b *Browser) paintCard(p *painter) {
 	}
 	y += 4
 	if host != "" {
-		p.text(host, r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colTextDim)
+		p.text(elideHostLeft(p, host, r.W()-24), r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colTextDim) // addr_elide.go
 		y += cardLineH
 	}
 	if state != "" {

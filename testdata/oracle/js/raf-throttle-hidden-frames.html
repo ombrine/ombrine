@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>requestAnimationFrame is throttled in hidden and offscreen cross-origin frames, not in same-origin ones</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;height:4000px}iframe{width:50px;height:50px;border:0}</style></head>
+<body>
+<script>
+window.R={};
+addEventListener("message",function(e){var d=JSON.parse(e.data);var n=d.n;R[d.id]=n>=30?"runs":n<=20?"throttled":"n="+n;});
+var S=location.href.replace(/[^\/]*$/,"raf-throttle-hidden-frames-child.html");
+var X=S.replace("127.0.0.1","localhost");
+document.write(
+ '<iframe src="'+X+'?visible"></iframe>'+
+ '<iframe style="display:none" src="'+X+'?displaynone"></iframe>'+
+ '<iframe style="position:absolute;left:0;top:3000px" src="'+X+'?offscreen"></iframe>'+
+ '<iframe style="visibility:hidden" src="'+X+'?hidden"></iframe>'+
+ '<iframe width="0" height="0" style="width:0;height:0" src="'+X+'?zerosize"></iframe>'+
+ '<iframe style="display:none" src="'+S+'?samedisplaynone"></iframe>'+
+ '<iframe style="position:absolute;left:0;top:3000px" src="'+S+'?sameoffscreen"></iframe>');
+</script>
+</body></html>

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Repro: @property union syntax "&lt;length&gt;|&lt;percentage&gt;" with initial-value: 0 breaks calc()</title>
+<style>
+  @property --sidebar-right {
+    syntax: "<length>|<percentage>";
+    inherits: true;
+    initial-value: 0;
+  }
+  @property --panel-right {
+    syntax: "<length>|<percentage>";
+    inherits: true;
+    initial-value: 0;
+  }
+  body { margin: 0; font: 16px sans-serif; }
+  .nav {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: calc(var(--sidebar-right) + var(--panel-right));
+    min-width: 384px;
+    height: 56px;
+    background: #2563eb;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    box-sizing: border-box;
+  }
+  #out { margin-top: 80px; padding: 16px; font: 14px monospace; }
+</style>
+<div class="nav" id="nav">
+  <span>Observable</span>
+  <button>Sign up</button>
+</div>
+<pre id="out"></pre>
+<script>
+  const nav = document.getElementById('nav');
+  const cs = getComputedStyle(nav);
+  const r = nav.getBoundingClientRect();
+  document.getElementById('out').textContent = JSON.stringify({
+    viewportW: window.innerWidth,
+    navWidth: Math.round(r.width),
+    computedRight: cs.right,
+    sidebarRight: cs.getPropertyValue('--sidebar-right'),
+  }, null, 2);
+</script>

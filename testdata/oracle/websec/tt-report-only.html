@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trusted Types report-only (Content-Security-Policy-Report-Only header): sinks accept plain strings and disallowed policy names are created, violations are reported with disposition report</title>
+<script>window.R={};window.V=[];window.done=false;
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":String(v)}catch(e){R[n]="threw:"+(e&&e.name)+": "+(e&&e.message)}}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.violatedDirective,e.blockedURI,e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+</head>
+<body>
+<div id="d"></div>
+<script>
+var d = document.getElementById("d");
+T("inner", function() { d.innerHTML = "<i>x</i>"; return d.innerHTML; });
+T("policy", function() { return trustedTypes.createPolicy("nope", {}).name; });
+T("attr", function() { d.setAttribute("onclick", "1"); return d.getAttribute("onclick"); });
+</script>
+</body></html>

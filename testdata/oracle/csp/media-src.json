@@ -1,0 +1,13 @@
+{
+  "title": "CSP media-src 'none': an audio element's source is blocked (error event, MediaError code, networkState)",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "R.ev"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

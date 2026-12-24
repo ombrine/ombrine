@@ -41,8 +41,8 @@ func onUI(t *testing.T, b *Browser, fn func()) {
 
 func quitUI(t *testing.T, win *fancyWindow, done chan error) {
 	t.Helper()
-	win.Inject(platform.KeyEvent{Key: "q", Mods: platform.ModCtrl, Down: true})
-	win.Inject(platform.KeyEvent{Key: "q", Mods: platform.ModCtrl})
+	win.Inject(platform.KeyEvent{Key: "q", Mods: accelMod(), Down: true})
+	win.Inject(platform.KeyEvent{Key: "q", Mods: accelMod()})
 	select {
 	case err := <-done:
 		if err != nil {
@@ -233,6 +233,42 @@ func TestSiteInfoToggleJavaScript(t *testing.T) {
 			}
 		}
 		b.closePopup()
+	})
+	quitUI(t, win, done)
+}
+
+// The ☰ menu offers the password manager right above the history, as
+// Chromium does, and it opens about:passwords.
+func TestMenuPasswordsEntry(t *testing.T) {
+	prof := profile.OpenInMemory()
+	defer prof.Close()
+	win := newFancy(900, 500, 1)
+	b, done := startMenuUI(t, Config{Window: win, Home: "about:blank", Profile: prof, Quiet: true})
+	var act func()
+	onUI(t, b, func() {
+		items := b.menuItems()
+		for i, it := range items {
+			if it.id != "passwords" {
+				continue
+			}
+			if it.label != "Passwords" || i+1 >= len(items) || items[i+1].id != "history" {
+				t.Errorf("passwords row %+v at %d, next %v", it, i, items[min(i+1, len(items)-1)].id)
+			}
+			act = it.act
+		}
+	})
+	if act == nil {
+		t.Fatal("no Passwords entry in the menu")
+	}
+	onUI(t, b, func() { b.openPopup(popupMenu, false); act() })
+	waitUntil(t, "about:passwords", func() bool {
+		u := ""
+		onUI(t, b, func() {
+			if c := b.cur(); c != nil {
+				u = c.url
+			}
+		})
+		return strings.HasPrefix(u, "about:passwords")
 	})
 	quitUI(t, win, done)
 }

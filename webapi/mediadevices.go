@@ -6,11 +6,12 @@ package webapi
 // devicechange event, plus Chromium's legacy navigator.getUserMedia /
 // webkitGetUserMedia.
 //
-// Exposure: only in secure contexts and only when the host implements
-// CaptureHost (the engine does while capture is allowed for the
-// document). The host runs the whole permission flow and opens the
-// devices; this file validates arguments with Chromium's errors and turns
-// results into MediaStream objects.
+// Exposure: in every secure context, as in Chromium. When the host
+// implements CaptureHost and capture is available to the document, the
+// host runs the whole permission flow and opens the devices; otherwise
+// (WebRTC pref off, opaque origin) the interface lists no devices and
+// denies every request (noCapture). This file validates arguments with
+// Chromium's errors and turns results into MediaStream objects.
 
 import (
 	"browser/js"
@@ -56,14 +57,48 @@ func (w *Window) captureHost() (CaptureHost, bool) {
 	return h, ok
 }
 
-func (w *Window) installMediaDevices() {
+// mdHost is the CaptureHost behind navigator.mediaDevices: the host's
+// when capture is available to the document, else noCapture. Chromium
+// exposes mediaDevices in every secure context, and pages wait for
+// enumerateDevices (Discord's login page gives up after 40 s when its
+// first device list never comes), so with the WebRTC pref off, an opaque
+// origin or no capture host at all the interface is still there: no
+// devices, every request denied.
+func (w *Window) mdHost() CaptureHost {
 	host, ok := w.captureHost()
-	if !ok || !w.secureContext() || w.classes["MediaDevices"] != nil {
-		return
+	if !ok {
+		return noCapture{w}
 	}
 	if ca, ok := host.(CaptureAvailability); ok && !ca.CaptureAvailable() {
+		return noCapture{w}
+	}
+	return host
+}
+
+// noCapture is the CaptureHost of a document without capture.
+type noCapture struct{ w *Window }
+
+func (n noCapture) deny(done func(res CaptureResult)) {
+	n.w.Post("mediadevices", func() {
+		done(CaptureResult{ErrName: "NotAllowedError", ErrMessage: "Permission denied"})
+	})
+}
+
+func (n noCapture) RequestCapture(_ CaptureRequest, done func(res CaptureResult)) { n.deny(done) }
+func (n noCapture) RequestDisplayCapture(_ DisplayRequest, done func(res CaptureResult)) {
+	n.deny(done)
+}
+func (n noCapture) Devices(done func(devs []DeviceEntry)) {
+	n.w.Post("mediadevices", func() { done(nil) })
+}
+func (noCapture) WatchDevices(func()) func()         { return func() {} }
+func (noCapture) PermissionState(name string) string { return "denied" }
+
+func (w *Window) installMediaDevices() {
+	if !w.secureContext() || w.classes["MediaDevices"] != nil {
 		return
 	}
+	host := w.mdHost()
 	nav := w.classes["Navigator"]
 	if nav == nil {
 		return
@@ -175,11 +210,7 @@ func (w *Window) getUserMedia(c *Call, arg js.Value, pfx string, ok, fail *js.Ob
 		}
 		return js.Undefined
 	}
-	host, hok := w.captureHost()
-	if !hok {
-		reject(w.newDOMException("NotSupportedError", "Not supported"))
-		return done()
-	}
+	host := w.mdHost()
 	o := arg.Object()
 	if !arg.IsNullish() && o == nil {
 		reject(w.ErrorValue(TypeErr("%sThe provided value is not of type 'MediaStreamConstraints'.", pfx)))
@@ -255,7 +286,7 @@ func (w *Window) callCallback(fn *js.Object, v js.Value) {
 
 func (w *Window) getDisplayMedia(c *Call) js.Value {
 	const pfx = "Failed to execute 'getDisplayMedia' on 'MediaDevices': "
-	host, _ := w.captureHost()
+	host := w.mdHost()
 	arg := c.Arg(0)
 	o := arg.Object()
 	if !arg.IsNullish() && o == nil {
@@ -331,4 +362,67 @@ func (w *Window) getDisplayMedia(c *Call) js.Value {
 		w.Post("mediadevices", func() { w.settleCapture(res, resolve, reject) })
 	})
 	return p.Value()
+}
+
+// maxQueuedApply bounds the applyConstraints calls of one track waiting
+// for a device reconfiguration.
+const maxQueuedApply = 64
+
+// applyLater runs applyConstraints of jt off the event loop (it reopens
+// the camera at another format, which blocks), after the calls queued
+// before it; finish runs on the loop.
+func (w *Window) applyLater(jt *jsTrack, c mstream.Constraints, finish func(*mstream.OverconstrainedError)) {
+	if len(jt.applyQ) >= maxQueuedApply {
+		finish(&mstream.OverconstrainedError{Constraint: ""})
+		return
+	}
+	jt.applyQ = append(jt.applyQ, func() {
+		t := jt.t
+		go func() {
+			var oe *mstream.OverconstrainedError
+			func() {
+				defer func() {
+					if recover() != nil {
+						oe = &mstream.OverconstrainedError{}
+					}
+				}()
+				oe = t.ApplyConstraints(c)
+			}()
+			w.Post("media", func() {
+				finish(oe)
+				w.applyNext(jt)
+			})
+		}()
+	})
+	if !jt.applyBusy {
+		w.applyNext(jt)
+	}
+}
+
+// applyNext starts the next queued applyConstraints call of jt.
+func (w *Window) applyNext(jt *jsTrack) {
+	if len(jt.applyQ) == 0 {
+		jt.applyBusy = false
+		return
+	}
+	fn := jt.applyQ[0]
+	jt.applyQ[0] = nil
+	jt.applyQ = jt.applyQ[1:]
+	jt.applyBusy = true
+	fn()
+}
+
+// CaptureActiveHost is an optional Host extension: true while the page
+// captures the camera or microphone for this document's top-level
+// origin. Such a document may start audio without a user gesture (an
+// AudioContext starts "running"), so pre-join microphone meters work as
+// in Chromium.
+type CaptureActiveHost interface {
+	CapturingMedia() bool
+}
+
+// capturingMedia reports the capture autoplay exception.
+func (w *Window) capturingMedia() bool {
+	h, ok := w.host.(CaptureActiveHost)
+	return ok && h.CapturingMedia()
 }

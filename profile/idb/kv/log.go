@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -114,12 +116,104 @@ func Open(path string, opts Options) (*Store, error) {
 	}
 	_ = f.Chmod(filePerm) // best effort tighten (no-op on some systems)
 	s := &Store{opts: opts.withDefaults(), path: path, f: f}
-	if err := s.load(); err != nil {
+	err = s.load()
+	if errors.Is(err, errForeign) {
+		// not a log of ours (or a newer format): moved aside, never
+		// overwritten, and the store starts empty
+		f.Close()
+		if !SetAside(path, "unknown header", false) {
+			return nil, err
+		}
+		if f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, filePerm); err != nil {
+			return nil, err
+		}
+		s = &Store{opts: opts.withDefaults(), path: path, f: f}
+		err = s.load()
+	}
+	if err != nil {
 		f.Close()
 		return nil, err
 	}
 	removeStaleTemps(path)
 	return s, nil
+}
+
+// errForeign: the file has data but not this format's header.
+var errForeign = errors.New("kv: not a store file (unknown header)")
+
+// Logf reports a store file set aside (SetAside); the default writes
+// to standard error.
+var Logf = func(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "kv: "+format+"\n", args...)
+}
+
+// maxAside is how many set-aside copies of one file are kept.
+const maxAside = 3
+
+// SetAside preserves a file that cannot be used as it is: it is copied
+// (copy true: the caller keeps using path) or renamed to
+// path.corrupt-<UTC time>; the newest maxAside copies are kept. It
+// reports whether the file was preserved; if not, the caller must not
+// overwrite or truncate it.
+func SetAside(path, why string, copy bool) bool {
+	dst := path + ".corrupt-" + time.Now().UTC().Format("20060102T150405.000000000")
+	var err error
+	if copy {
+		err = copyFile(path, dst)
+	} else {
+		err = os.Rename(path, dst)
+	}
+	if err != nil {
+		Logf("%s: %s, and it could not be set aside (%v): left as it is", path, why, err)
+		return false
+	}
+	Logf("%s: %s; a copy was kept as %s", path, why, filepath.Base(dst))
+	dir, base := filepath.Split(path)
+	if ents, err := os.ReadDir(filepath.Clean(dir)); err == nil {
+		var copies []string
+		for i, e := range ents {
+			if i >= 100000 {
+				break
+			}
+			if strings.HasPrefix(e.Name(), base+".corrupt-") && e.Type().IsRegular() {
+				copies = append(copies, e.Name())
+			}
+		}
+		sort.Strings(copies)
+		for len(copies) > maxAside {
+			os.Remove(filepath.Join(dir, copies[0]))
+			copies = copies[1:]
+		}
+	}
+	return true
+}
+
+// copyFile copies src to dst (created; synced, then renamed into place).
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 func tempPrefix(path string) string { return "." + filepath.Base(path) + ".compact-" }
@@ -160,8 +254,11 @@ func (s *Store) load() error {
 			return err
 		}
 	}
-	if size < headerLen || string(hdr[:]) != fileMagic {
-		// Missing or foreign header: start over.
+	if size >= headerLen && string(hdr[:]) != fileMagic {
+		return errForeign // Open sets the file aside
+	}
+	if size < headerLen {
+		// new, or a crash before the header was written: start over
 		if err := s.f.Truncate(0); err != nil {
 			return err
 		}
@@ -171,9 +268,13 @@ func (s *Store) load() error {
 		s.size = headerLen
 		return s.syncFile()
 	}
-	end, err := s.replay(size)
+	end, corrupt, err := s.replay(size)
 	if err != nil {
 		return err
+	}
+	if end < size && corrupt && !SetAside(s.path, fmt.Sprintf("damaged record at offset %d", end), true) {
+		// the damaged part cannot be preserved: do not cut it off
+		return fmt.Errorf("kv: %s: damaged record at offset %d", s.path, end)
 	}
 	if end < size {
 		if err := s.f.Truncate(end); err != nil {
@@ -202,8 +303,12 @@ func isTrunc(err error) bool {
 }
 
 // replay applies the valid records of a size-byte log and returns the end
-// of the last valid record. Only real I/O errors are returned.
-func (s *Store) replay(size int64) (int64, error) {
+// of the last valid record. corrupt reports that replay stopped at a
+// complete record that is damaged (bad CRC, impossible length, malformed
+// operations) rather than at the torn tail an interrupted append leaves
+// (a zero placeholder header, or the file ending inside a record). Only
+// real I/O errors are returned.
+func (s *Store) replay(size int64) (end int64, corrupt bool, err error) {
 	pos := headerLen
 	br := bufio.NewReaderSize(io.NewSectionReader(s.f, pos, size-pos), 256<<10)
 	var buf []byte
@@ -213,7 +318,7 @@ func (s *Store) replay(size int64) (int64, error) {
 			if isTrunc(err) {
 				break
 			}
-			return 0, err
+			return 0, false, err
 		}
 		n := int64(binary.LittleEndian.Uint32(hdr[0:4]))
 		sum := binary.LittleEndian.Uint32(hdr[4:8])
@@ -232,9 +337,10 @@ func (s *Store) replay(size int64) (int64, error) {
 				if isTrunc(err) {
 					break
 				}
-				return 0, err
+				return 0, false, err
 			}
 			if crc32.Checksum(buf, crcTable) != sum {
+				corrupt = true
 				break
 			}
 			ops, ok = parseOps(&sliceSrc{b: buf}, start, n)
@@ -244,21 +350,23 @@ func (s *Store) replay(size int64) (int64, error) {
 				if isTrunc(err) {
 					break
 				}
-				return 0, err
+				return 0, false, err
 			}
 			if h.Sum32() != sum {
+				corrupt = true
 				break
 			}
 			ops, ok = parseOps(bufio.NewReaderSize(io.NewSectionReader(s.f, start, n), 256<<10), start, n)
 			br.Reset(io.NewSectionReader(s.f, start+n, size-start-n))
 		}
 		if !ok {
+			corrupt = true
 			break
 		}
 		s.applyReplay(ops)
 		pos = start + n
 	}
-	return pos, nil
+	return pos, corrupt, nil
 }
 
 func (s *Store) applyReplay(ops []replayOp) {

@@ -1,0 +1,13 @@
+{
+  "title": "WebCodecs: VideoFrame buffer constructors (I420 tight/padded layouts, NV12, RGBA, rotation/flip, visibleRect/display size), default color spaces, allocationSize, copyTo plane layouts, rects and RGB conversion/swizzles, errors, closed frames",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.attrs"},
+    {"js": "R.sizes"},
+    {"js": "R.ctorErrors"},
+    {"js": "R.copies"},
+    {"js": "R.rgb"},
+    {"js": "R.closed"}
+  ]
+}

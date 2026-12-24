@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"browser/engine"
+	"browser/internal/i18n"
 	"browser/tui/vt"
 )
 
@@ -18,6 +19,7 @@ type jsDialog struct {
 	ed     lineEditor
 	reply  chan engine.DialogResult // nil: a TUI message
 	shown  time.Time
+	auth   *authFields // an HTTP authentication prompt (authprompt.go)
 }
 
 // dialogInputDelay: keys other than Esc, Ctrl-C and Ctrl-Q are ignored for
@@ -28,20 +30,37 @@ var dialogInputDelay = 500 * time.Millisecond
 
 // dialogHint is shown on the frame of a page's dialogs: the ways out
 // that the page cannot take away (T-2).
-const dialogHint = " Esc: cancel  Ctrl-C: block dialogs  Ctrl-Q: quit "
+func dialogHint() string {
+	return i18n.T("tui.dialog.hint", " Esc: cancel  Ctrl-C: block dialogs  Ctrl-Q: quit ")
+}
 
 // jsDialogRequest is the engine's OnJSDialog: it runs on the page's
 // goroutine and blocks until the user answers (or the page closes).
-func (a *app) jsDialogRequest(r engine.DialogRequest) engine.DialogResult {
-	if a.noDialogs.Load() {
+func (a *app) jsDialogRequest(t *tabState, r engine.DialogRequest) engine.DialogResult {
+	if t.noDialogs.Load() {
 		return engine.DialogResult{}
 	}
 	d := &jsDialog{kind: r.Kind, msg: r.Message, ed: newLineEditor(r.Default), reply: make(chan engine.DialogResult, 1)}
 	if r.Origin != "" && r.Origin != "null" {
 		d.origin = originText(r.Origin)
 	}
-	d.title = "This page says"
-	a.post(func() { a.showDialog(d) })
+	d.title = i18n.T("tui.dialog.page_says", "This page says")
+	a.post(func() {
+		switch {
+		case t == a.tabState:
+			a.showDialog(d)
+		case a.tabIndex(t) < 0: // the tab was closed
+			d.reply <- engine.DialogResult{}
+		default:
+			// a background tab: shown when it becomes current (one at a
+			// time: the older one is dismissed)
+			if old := t.waiting; old != nil && old.reply != nil {
+				old.reply <- engine.DialogResult{}
+			}
+			t.waiting = d
+			a.setStatus(i18n.T("tui.dialog.tab_has", "tab {n} has a dialog", "n", a.tabIndex(t)+1), false)
+		}
+	})
 	select {
 	case res := <-d.reply:
 		return res
@@ -51,9 +70,14 @@ func (a *app) jsDialogRequest(r engine.DialogRequest) engine.DialogResult {
 }
 
 func (a *app) showDialog(d *jsDialog) {
-	if a.dialog != nil && a.dialog.reply != nil {
-		// one at a time: the older one is dismissed
-		a.dialog.reply <- engine.DialogResult{}
+	if old := a.dialog; old != nil && old.reply != nil {
+		if old.auth != nil && d.auth == nil {
+			// a sign-in prompt waits behind a page's dialog
+			a.authQueue = append([]*jsDialog{old}, a.authQueue...)
+		} else {
+			// one at a time: the older one is dismissed
+			old.reply <- engine.DialogResult{}
+		}
 	}
 	if a.mode == modeEdit {
 		a.endEdit()
@@ -70,6 +94,7 @@ func (a *app) closeDialog(res engine.DialogResult) {
 	if d != nil && d.reply != nil {
 		d.reply <- res
 	}
+	a.nextAuthDialog() // authprompt.go
 }
 
 func (a *app) dialogEvent(ev vt.Event) {
@@ -100,11 +125,15 @@ func (a *app) dialogEvent(ev vt.Event) {
 			a.noDialogs.Store(true)
 		}
 		a.closeDialog(engine.DialogResult{})
-		a.setStatus("dialogs from this page are blocked until you navigate", false)
+		a.setStatus(i18n.T("tui.dialog.blocked", "dialogs from this page are blocked until you navigate"), false)
 		return
 	}
 	if d.reply != nil && time.Since(d.shown) < dialogInputDelay && !(ev.Kind == vt.EvKey && ev.Key == vt.KeyEscape) {
 		return // too soon after the dialog opened (Esc, which cancels, is fine)
+	}
+	if d.auth != nil {
+		a.authEvent(ev) // authprompt.go
+		return
 	}
 	if d.kind == "prompt" {
 		if ev.Kind == vt.EvKey {

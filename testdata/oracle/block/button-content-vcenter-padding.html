@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repro: button vertical centering</title>
+<style>
+  body { font-family: "DejaVu Sans", sans-serif; padding: 24px; background: #fff; }
+  .row { display: flex; gap: 24px; align-items: flex-start; margin-bottom: 24px; }
+  /* Case 1: easyjet.com #ensRejectAds — display:block button with explicit height */
+  #btn-block {
+    display: block;
+    width: 230px;
+    height: 50px;
+    padding: 8px 2px;
+    font-size: 16px;
+    background: #ff6600;
+    color: #fff;
+    border: 1px solid #ff6600;
+    box-sizing: content-box;
+  }
+  /* Case 2: ebay.com #gh-search-btn — button with explicit height and block child span */
+  #btn-ebay {
+    display: inline-block;
+    width: 158px;
+    height: 44px;
+    border-radius: 22px;
+    background: #3665f3;
+    color: #fff;
+    border: none;
+    padding: 0 16px;
+    font-size: 15px;
+    font-weight: bold;
+  }
+  #btn-ebay > span {
+    display: block;
+  }
+</style>
+<div class="row">
+  <button id="btn-block">Decline Advertising Cookies</button>
+  <button id="btn-ebay"><span id="ebay-lbl">Search</span></button>
+</div>
+<pre id="out"></pre>
+<script>
+  const b1 = document.getElementById('btn-block').getBoundingClientRect();
+  const b2 = document.getElementById('btn-ebay').getBoundingClientRect();
+  const sp = document.getElementById('ebay-lbl').getBoundingClientRect();
+  document.getElementById('out').textContent = JSON.stringify({
+    btnBlock: { top: Math.round(b1.top), height: Math.round(b1.height) },
+    btnEbay: { top: Math.round(b2.top), height: Math.round(b2.height) },
+    ebaySpan: { top: Math.round(sp.top), height: Math.round(sp.height), offsetFromBtnTop: Math.round(sp.top - b2.top) }
+  }, null, 2);
+</script>

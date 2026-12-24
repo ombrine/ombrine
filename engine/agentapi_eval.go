@@ -159,12 +159,12 @@ func (d *Doc) agentEval(run *agentEvalRun, src string, el *dom.Node, maxBytes in
 	rt := w.Runtime()
 	run.begin(rt)
 	defer run.end()
-	v, err := w.Eval("(" + src + "\n)")
+	v, err := w.EvalPrivileged("(" + src + "\n)")
 	var se *js.SyntaxError
 	if err != nil && errors.As(err, &se) && el == nil {
 		// statements: the completion value of a block (lexical
 		// declarations stay local to it)
-		if v2, err2 := w.Eval("{\n" + src + "\n}"); err2 == nil || !errors.As(err2, &se) {
+		if v2, err2 := w.EvalPrivileged("{\n" + src + "\n}"); err2 == nil || !errors.As(err2, &se) {
 			v, err = v2, err2
 		}
 	}
@@ -178,9 +178,9 @@ func (d *Doc) agentEval(run *agentEvalRun, src string, el *dom.Node, maxBytes in
 			send(agentEvalResult{err: errors.New("with an element the script must be a function, like (el) => el.textContent")})
 			return
 		}
-		v, err = rt.Call(v, js.Undefined, w.Wrap(el))
+		v, err = w.CallPrivileged(v, js.Undefined, w.Wrap(el))
 	case v.IsCallable() && agentFuncSrc.MatchString(src):
-		v, err = rt.Call(v, js.Undefined)
+		v, err = w.CallPrivileged(v, js.Undefined)
 	}
 	if err != nil {
 		send(agentEvalResult{err: agentJSError(rt, err)})

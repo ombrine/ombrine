@@ -18,7 +18,7 @@ const (
 	fkImg          = "webapi.forms.img"
 	fkNoForceAsync = "webapi.forms.noForceAsync"
 	fkReturnValue  = "webapi.forms.returnValue"
-	fkModal        = "webapi.forms.modal"
+	fkPrevFocus    = "webapi.forms.dialogPrevFocus"
 )
 
 func (w *Window) installFormsMedia() {
@@ -342,7 +342,9 @@ func (w *Window) installFormsScript() {
 		return
 	}
 	sc.Prop("text", func(c *Call) js.Value { return Str(c.Node().ChildTextContent()) },
-		func(c *Call, v js.Value) { c.Node().SetTextContent(w.toStr(v)) })
+		func(c *Call, v js.Value) {
+			c.Node().SetTextContent(w.ttScriptTextSetter(c, c.Node(), v, "text", false)) // trustedtypes.go
+		})
 	sc.Prop("async", func(c *Call) js.Value {
 		n := c.Node()
 		if n.HasAttribute("async") {
@@ -362,6 +364,14 @@ func (w *Window) installFormsScript() {
 		t := c.Str(0)
 		return Bool(t == "classic" || t == "module")
 	})
+}
+
+// ScriptInOrder reports whether external script el, inserted by script,
+// goes in the "list of scripts that will execute in order as soon as
+// possible" (HTML prepare the script element): no async attribute and
+// its force-async flag cleared (script.async = false).
+func ScriptInOrder(el *dom.Node) bool {
+	return !el.ParserInserted() && !el.HasAttribute("async") && el.UserData(fkNoForceAsync) != nil
 }
 
 // ---------------------------------------------------------------------------
@@ -388,19 +398,20 @@ func (w *Window) installFormsDialog() {
 	d.Method("show", 0, func(c *Call) js.Value {
 		n := c.Node()
 		if n.HasAttribute("open") {
-			if n.UserData(fkModal) != nil {
+			if n.IsModal() {
 				c.DOMError("InvalidStateError", "The dialog is already open as a modal dialog, and therefore cannot be opened as a non-modal one.")
 			}
 			return js.Undefined
 		}
 		n.SetAttribute("open", "")
+		n.SetUserData(fkPrevFocus, n.OwnerDocument.Focused())
 		w.formsDialogFocus(n)
 		return js.Undefined
 	})
 	d.Method("showModal", 0, func(c *Call) js.Value {
 		n := c.Node()
 		if n.HasAttribute("open") {
-			if n.UserData(fkModal) == nil {
+			if !n.IsModal() {
 				c.DOMError("InvalidStateError", "The dialog is already open as a non-modal dialog, and therefore cannot be opened as a modal one.")
 			}
 			return js.Undefined
@@ -408,8 +419,9 @@ func (w *Window) installFormsDialog() {
 		if !n.IsConnected() {
 			c.DOMError("InvalidStateError", "The element is not in a Document.")
 		}
-		n.SetUserData(fkModal, true)
 		n.SetAttribute("open", "")
+		n.SetUserData(fkPrevFocus, n.OwnerDocument.Focused())
+		n.SetModal(true) // dom: :modal, top layer, the rest of the document inert
 		w.formsDialogFocus(n)
 		return js.Undefined
 	})
@@ -460,7 +472,23 @@ func (w *Window) formsDialogFocus(dlg *dom.Node) {
 		w.Focus(auto)
 	} else if first != nil {
 		w.Focus(first)
+	} else if f := dlg.OwnerDocument.Focused(); f != nil && f.Inert() {
+		w.Blur(f) // behind a modal dialog: inert, cannot keep focus
 	}
+}
+
+// DialogCloseRequest runs a close request for dialog dlg (Escape on a
+// modal dialog, engine/dialogmodal.go): a cancel event, cancelable as the
+// engine decided (user activation), then the dialog closes unless the
+// event was canceled.
+func (w *Window) DialogCloseRequest(dlg *dom.Node, cancelable bool) {
+	if dlg == nil || !dlg.HasAttribute("open") {
+		return
+	}
+	if !w.FireEvent(dlg, "cancel", false, cancelable) && cancelable {
+		return
+	}
+	w.formsDialogClose(dlg, nil)
 }
 
 // formsDialogClose implements "close the dialog" with an optional result.
@@ -468,12 +496,18 @@ func (w *Window) formsDialogClose(dlg *dom.Node, result *string) {
 	if !dlg.HasAttribute("open") {
 		return
 	}
-	dlg.RemoveAttribute("open")
-	dlg.SetUserData(fkModal, nil)
+	wasModal := dlg.IsModal()
+	dlg.RemoveAttribute("open") // (dom drops it from the modal dialogs)
 	if result != nil {
 		dlg.SetUserData(fkReturnValue, *result)
 	}
-	if f := dlg.OwnerDocument.Focused(); f != nil && dlg.IsInclusiveAncestorOf(f) {
+	prev, _ := dlg.UserData(fkPrevFocus).(*dom.Node)
+	dlg.SetUserData(fkPrevFocus, nil)
+	f := dlg.OwnerDocument.Focused()
+	inside := f != nil && dlg.IsShadowIncludingInclusiveAncestorOf(f)
+	if prev != nil && (wasModal || inside) && prev.IsConnected() && prev.OwnerDocument == dlg.OwnerDocument && prev.IsFocusable() {
+		w.Focus(prev) // back to the element focused before show/showModal
+	} else if inside {
 		w.Blur(f)
 	}
 	w.Post("dialog-close", func() { w.FireEvent(dlg, "close", false, false) })

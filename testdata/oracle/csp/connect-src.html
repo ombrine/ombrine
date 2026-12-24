@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP connect-src 'self': same-origin fetch works; cross-origin fetch (no-cors), XHR, EventSource, WebSocket and sendBeacon are blocked</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},1000)});</script>
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self'">
+</head>
+<body>
+<script>
+fetch("/case/dom/res-data.txt").then(function(r){return r.text()}).then(function(t){R.self="ok:"+t.trim().length},function(e){R.self="rejected:"+e.name});
+fetch(X+"/case/dom/res-data.txt",{mode:"no-cors"}).then(function(r){R.cross="resolved:"+r.type},function(e){R.cross="rejected:"+e.name});
+var x=new XMLHttpRequest();x.open("GET",X+"/case/dom/res-data.txt");
+["load","error","abort","loadend"].forEach(function(t){x.addEventListener(t,function(){L("xhr",t+":"+x.status+":"+x.readyState)})});
+try{x.send();L("xhr","sent")}catch(e){L("xhr","threw:"+e.name)}
+try{var es=new EventSource(X+"/oracle/sse/csp-blocked");es.onopen=function(){L("es","open")};es.onerror=function(){L("es","error:"+es.readyState);es.close()};L("es","created")}catch(e){L("es","threw:"+e.name)}
+try{var ws=new WebSocket("ws://localhost:"+location.port+"/oracle/ws");ws.onopen=function(){L("ws","open")};ws.onerror=function(){L("ws","error")};ws.onclose=function(e){L("ws","close:"+e.code+":"+e.wasClean)};L("ws","created")}catch(e){L("ws","threw:"+e.name)}
+T("beacon",function(){return navigator.sendBeacon(X+"/case/dom/res-data.txt","x")});
+</script>
+</body></html>

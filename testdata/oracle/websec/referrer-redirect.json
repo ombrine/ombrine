@@ -1,0 +1,10 @@
+{
+  "title": "Referrer policy: redirects re-apply the policy per hop (a Referrer-Policy on a redirect updates it), and a frame document.referrer equals the Referer of its final request",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import (
 
 	"browser/dom"
 	"browser/netload"
+	"browser/webapi"
 )
 
 // activation is dom's ActivationHook: activation behaviour that the dom
@@ -17,6 +18,9 @@ func (ds *docState) activation(target *dom.Node, ev *dom.Event) {
 		return
 	}
 	if ds.pdf != nil && ev.IsTrusted && ds.pdf.onClick(target) { // viewer toolbar (pdfview.go)
+		return
+	}
+	if ds.rd.req != nil && ev.IsTrusted && ds.readerClick(target) { // reader view toolbar (reader.go)
 		return
 	}
 	newTab := false
@@ -50,6 +54,8 @@ func (ds *docState) activation(target *dom.Node, ev *dom.Event) {
 			if f := target.FormOwner(); f != nil {
 				ds.resetForm(f)
 			}
+		case "file":
+			ds.openFileChooser(target, false) // filechooser.go
 		}
 	case target.IsHTMLElement("button"):
 		t := strings.ToLower(strings.TrimSpace(target.GetAttr("type")))
@@ -120,7 +126,7 @@ func (ds *docState) followLink(n *dom.Node, newTab bool) {
 	if newTab {
 		target = "_blank"
 	}
-	ds.navigateNamed(target, navRequest{url: href})
+	ds.navigateNamed(target, navRequest{url: href, refPolicy: elemRefPolicy(n)}) // referrerpolicy, rel=noreferrer (referrer.go)
 }
 
 func labelable(n *dom.Node) bool {
@@ -172,7 +178,35 @@ func (ds *docState) activateLabel(label *dom.Node, ev *dom.Event) {
 	if isButtonLike(control) {
 		d := ds.mouseDetail(0, ptZero)
 		ds.click(control, d)
+		return
 	}
+	// every other control gets the synthetic click too (HTML: "run
+	// synthetic click activation steps on the labeled control"; Chromium
+	// dispatches it after focusing): pages open their pickers and search
+	// sheets from a click listener on a text input inside a label
+	// (booking.com's readonly destination field). Only the event: a
+	// <select> keeps its popup closed, as in Chromium.
+	ds.labelClick(label, control, ev.IsTrusted)
+}
+
+// labelClick dispatches the synthetic click of a label's activation on
+// its non-button control (untrusted when the label's click was).
+func (ds *docState) labelClick(label, control *dom.Node, trusted bool) {
+	const busy = "engine.labelClick"
+	if label.UserData(busy) != nil || ds.unloaded || !control.IsConnected() {
+		return // a click listener re-entering the label's activation
+	}
+	label.SetUserData(busy, true)
+	defer label.SetUserData(busy, nil)
+	if !trusted {
+		if c, ok := ds.win.(interface{ Click(*dom.Node, bool) }); ok {
+			c.Click(control, false)
+		}
+		return
+	}
+	d := ds.mouseDetail(0, ptZero)
+	d.Detail = 0
+	ds.dispatch(control, mouseEvent("click", true, true, d, "PointerEvent"))
 }
 
 func (ds *docState) resetForm(form *dom.Node) {
@@ -240,7 +274,12 @@ func isSubmitButton(n *dom.Node) bool {
 	return false
 }
 
-type formEntry struct{ name, value string }
+// formEntry is an entry of a form's entry list; file entries (from
+// <input type=file>) have file set and value = the file's name.
+type formEntry struct {
+	name, value string
+	file        *webapi.FormFile
+}
 
 // formData constructs the entry list of form.
 func formData(form, submitter *dom.Node) []formEntry {
@@ -260,7 +299,7 @@ func formData(form, submitter *dom.Node) []formEntry {
 			if name != "" {
 				pre = name + "."
 			}
-			out = append(out, formEntry{pre + "x", "0"}, formEntry{pre + "y", "0"})
+			out = append(out, formEntry{name: pre + "x", value: "0"}, formEntry{name: pre + "y", value: "0"})
 			continue
 		}
 		if name == "" {
@@ -272,11 +311,11 @@ func formData(form, submitter *dom.Node) []formEntry {
 				if o.IsDisabled() {
 					continue
 				}
-				out = append(out, formEntry{name, o.Value()})
+				out = append(out, formEntry{name: name, value: o.Value()})
 			}
 		case el.IsHTMLElement("textarea"):
 			v := strings.ReplaceAll(strings.ReplaceAll(el.Value(), "\r\n", "\n"), "\n", "\r\n")
-			out = append(out, formEntry{name, v})
+			out = append(out, formEntry{name: name, value: v})
 		case el.IsHTMLElement("input"):
 			switch el.InputType() {
 			case "checkbox", "radio":
@@ -287,18 +326,26 @@ func formData(form, submitter *dom.Node) []formEntry {
 				if !ok {
 					v = "on"
 				}
-				out = append(out, formEntry{name, v})
+				out = append(out, formEntry{name: name, value: v})
 			case "file":
-				out = append(out, formEntry{name, ""})
+				// the selection (webapi.SetInputFiles), or one empty file
+				files := webapi.InputFiles(el)
+				if len(files) == 0 {
+					out = append(out, formEntry{name: name, file: &webapi.FormFile{Type: "application/octet-stream"}})
+				}
+				for i := range files {
+					f := files[i]
+					out = append(out, formEntry{name: name, value: f.Name, file: &f})
+				}
 			default:
 				if name == "_charset_" && el.InputType() == "hidden" {
-					out = append(out, formEntry{name, "UTF-8"})
+					out = append(out, formEntry{name: name, value: "UTF-8"})
 					continue
 				}
-				out = append(out, formEntry{name, el.Value()})
+				out = append(out, formEntry{name: name, value: el.Value()})
 			}
 		case el.IsHTMLElement("button"):
-			out = append(out, formEntry{name, el.GetAttr("value")})
+			out = append(out, formEntry{name: name, value: el.GetAttr("value")})
 		}
 	}
 	return out
@@ -328,6 +375,9 @@ func formURLEncodedByte(c byte) bool {
 // webapi form bindings submit). fromScript skips the submit event.
 func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 	if ds.unloaded || form == nil {
+		return
+	}
+	if ds.formSubmissionSandboxed(form) { // sandbox without allow-forms (sandbox_forms.go)
 		return
 	}
 	attr := func(formAttr, attr string) string {
@@ -376,7 +426,7 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 	enctype := strings.ToLower(strings.TrimSpace(attr("formenctype", "enctype")))
 	tgt := strings.TrimSpace(attr("formtarget", "target"))
 	entries := formData(form, submitter)
-	req := navRequest{initiator: ds.url}
+	req := navRequest{initiator: ds.url, formSubmit: true}
 	switch method {
 	case "dialog":
 		return
@@ -388,6 +438,17 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 			mw := multipart.NewWriter(&buf)
 			for _, e := range entries {
 				h := textproto.MIMEHeader{}
+				if e.file != nil {
+					h.Set("Content-Disposition", `form-data; name="`+escapeQuotes(e.name)+`"; filename="`+escapeQuotes(string(netload.EncodeHTML(enc, e.file.Name)))+`"`)
+					ct := e.file.Type // normalized by webapi.SetInputFiles
+					if ct == "" {
+						ct = "application/octet-stream"
+					}
+					h.Set("Content-Type", ct)
+					w, _ := mw.CreatePart(h)
+					w.Write(e.file.Data)
+					continue
+				}
 				h.Set("Content-Disposition", `form-data; name="`+escapeQuotes(e.name)+`"`)
 				w, _ := mw.CreatePart(h)
 				w.Write(netload.EncodeHTML(enc, e.value))
@@ -417,6 +478,9 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 		u.ForceQuery = true
 		u.Fragment, u.RawFragment = "", ""
 		req.url = u.String()
+	}
+	if !ds.formActionURLAllowed(req.url) { // CSP form-action (sandbox_forms.go)
+		return
 	}
 	ds.navigateNamed(tgt, req)
 }

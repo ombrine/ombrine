@@ -12,6 +12,7 @@ func FuzzDecoder(f *testing.F) {
 		"a", "\x1b", "\x1b[1;5A", "\x1b[<0;10;5M", "\x1b[M !!", "\x1b[200~x\x1b[201~",
 		"\x1bOP", "\x1b\x1b[A", "\x1b[27;5;105~", "\x1b[97;5u", "\x1b[[A", "\xe2\x82\xac",
 		"\x1b[I", "\x1b[5^", "\x1b[3$", "\x1b[?1;2c", "\x1b[200~\x1b[20", "\xff\x9b\x1b\xc3",
+		"\x1b_Gi=31;OK\x1b\\", "\x1bP1+r544E=6B69747479\x1b\\", "\x1b]11;rgb:0/0/0\x07", "\x1b[6;20;10t", "\x1bPabc", "\x1b\x1b[200~",
 	} {
 		f.Add([]byte(s), uint8(3))
 	}
@@ -62,6 +63,10 @@ func checkEvents(t *testing.T, in []byte, evs []Event) {
 				t.Fatalf("bad paste len %d", len(ev.Text))
 			}
 		case EvFocus:
+		case EvReply:
+			if len(ev.Text) > MaxReply+64 {
+				t.Fatalf("reply too long: %d", len(ev.Text))
+			}
 		default:
 			t.Fatalf("bad kind %+v", ev)
 		}
@@ -110,5 +115,34 @@ func FuzzScreen(f *testing.F) {
 		if got := SafeString(text); checkText([]byte(got)) != nil {
 			t.Fatalf("SafeString(%q) = %q unsafe", text, got)
 		}
+	})
+}
+
+// FuzzCaps feeds terminal replies (the answers to ProbeQuery) through the
+// decoder into Caps: whatever a hostile terminal or program says, the
+// cell size stays sane and the name short and printable.
+func FuzzCaps(f *testing.F) {
+	for _, s := range []string{"\x1b_Gi=31;OK\x1b\\", "\x1bP>|kitty(0.35)\x1b\\", "\x1bP1+r544E=6B69747479\x1b\\",
+		"\x1b[6;20;10t", "\x1b[4;99999999;0t", "\x1b[?62;4;22c", "\x1bP1+r544E=zz\x1b\\", "\x1b[6;1;1t"} {
+		f.Add([]byte(s), uint8(80), uint8(24))
+	}
+	f.Fuzz(func(t *testing.T, in []byte, cols, rows uint8) {
+		var d Decoder
+		var c Caps
+		for _, ev := range append(d.Feed(in), d.Flush()...) {
+			c.Reply(ev, int(cols), int(rows))
+		}
+		if c.CellW < 0 || c.CellW > 512 || c.CellH < 0 || c.CellH > 512 || (c.CellW == 0) != (c.CellH == 0) {
+			t.Fatalf("cell size %dx%d", c.CellW, c.CellH)
+		}
+		if len(c.Name) > 64 {
+			t.Fatalf("name of %d bytes", len(c.Name))
+		}
+		for _, r := range c.Name {
+			if r < 0x20 || r >= 0x7f {
+				t.Fatalf("name %q", c.Name)
+			}
+		}
+		_ = c.Best()
 	})
 }

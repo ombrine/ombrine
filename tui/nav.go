@@ -183,28 +183,61 @@ func (a *app) scrollBy(n int) {
 
 // elemAt returns the element whose cells include screen cell (x, y).
 func (a *app) elemAt(x, y int) int {
-	if a.grid == nil || y < 1 || y > a.pageRows() {
+	top := a.pageTop()
+	if a.grid == nil || y < top || y >= top+a.pageRows() {
 		return -1
 	}
-	c := a.grid.At(x+a.left, y-1+a.top)
+	c := a.grid.At(x+a.left, y-top+a.top)
 	return int(c.Elem) - 1
 }
 
 // mouse handles a mouse event.
 func (a *app) mouse(ev vt.Event) {
-	switch ev.Button {
-	case vt.MouseWheelUp:
+	horiz := func(n int) {
+		a.left = max(0, a.left+n)
+		a.clampScroll()
+	}
+	switch {
+	case ev.Button == vt.MouseWheelUp && ev.Mod&vt.ModShift != 0, ev.Button == vt.MouseWheelLeft:
+		horiz(-8)
+		return
+	case ev.Button == vt.MouseWheelDown && ev.Mod&vt.ModShift != 0, ev.Button == vt.MouseWheelRight:
+		horiz(8)
+		return
+	case ev.Button == vt.MouseWheelUp:
 		a.scrollBy(-3)
 		return
-	case vt.MouseWheelDown:
+	case ev.Button == vt.MouseWheelDown:
 		a.scrollBy(3)
 		return
 	}
-	if ev.Button != vt.MouseLeft || ev.Action != vt.MousePress {
+	if ev.Action != vt.MousePress {
 		return
 	}
-	if i := a.elemAt(ev.X, ev.Y); i >= 0 {
+	if ev.Y == 1 && a.pageTop() == 2 {
+		// the tab bar: left click switches, middle click closes
+		if i := a.tabAt(ev.X); i >= 0 {
+			if ev.Button == vt.MouseMiddle {
+				a.closeTab(i)
+			} else if ev.Button == vt.MouseLeft {
+				a.switchTab(i)
+			}
+		}
+		return
+	}
+	i := a.elemAt(ev.X, ev.Y)
+	if i < 0 {
+		return
+	}
+	switch ev.Button {
+	case vt.MouseLeft:
 		a.setCur(i)
 		a.activate()
+	case vt.MouseMiddle:
+		// a link in a new background tab, as in graphical browsers
+		a.setCur(i)
+		if e := a.elem(i); e != nil && e.Kind == textgrid.ElemLink {
+			a.openLinkInTab()
+		}
 	}
 }

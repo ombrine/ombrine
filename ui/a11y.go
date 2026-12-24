@@ -7,7 +7,9 @@ import (
 	"sync"
 
 	"browser/a11y"
+	"browser/internal/brand"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/platform"
 )
 
@@ -89,7 +91,7 @@ func (b *Browser) initAccessibility() {
 	if b.cfg.Window == nil && os.Getenv("BROWSER_NO_A11Y") == "" {
 		win := b.win
 		go func() {
-			stop, err := platform.StartAccessibility(win, ax.hub, platform.AccessibilityOptions{AppName: "browser-go"})
+			stop, err := platform.StartAccessibility(win, ax.hub, platform.AccessibilityOptions{AppName: brand.Name})
 			if err != nil {
 				if os.Getenv("BROWSER_A11Y_DEBUG") != "" {
 					fmt.Fprintln(os.Stderr, "accessibility:", err)
@@ -169,7 +171,7 @@ func (b *Browser) a11ySync() {
 	}
 	ax.active = true
 	changed := b.reconcileTrees()
-	if !reset && !changed && !b.dirtyCh && ax.popup == b.pop.kind && b.pop.kind == popupNone {
+	if !reset && !changed && !b.dirtyCh && ax.popup == b.pop.kind && b.pop.kind == popupNone && !b.assistAXDirty() {
 		return
 	}
 	b.publishChrome(reset)
@@ -203,9 +205,10 @@ func (b *Browser) reconcileTrees() bool {
 		}
 	}
 	// every tab tree sits below the chrome, in the page area
-	pr := geom.Rect{Min: geom.Pt(0, float64(b.ch)), Max: geom.Pt(float64(b.w), float64(b.h))}
+	px := float64(b.pageX()) // vtabs.go: right of the vertical tabs
+	pr := geom.Rect{Min: geom.Pt(px, float64(b.ch)), Max: geom.Pt(float64(b.w), float64(b.h))}
 	for _, m := range ax.trees {
-		m.SetOrigin(0, float64(b.ch), pr)
+		m.SetOrigin(px, float64(b.ch), pr)
 	}
 	return changed
 }
@@ -249,9 +252,9 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		return n
 	}
 
-	title := "browser-go"
+	title := brand.Name
 	if t != nil {
-		title = tabTitle(t) + " - browser-go"
+		title = tabTitle(t) + " - " + brand.Name
 	}
 	win := a11y.Node{ID: axWindow, Role: a11y.RoleWindow, Name: title, NameFrom: a11y.NameFromAttribute,
 		States: a11y.StateActive | a11y.StateShowing,
@@ -263,7 +266,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		// tab strip
 		L := b.layoutStrip()
 		rects := L.tabs
-		tl := a11y.Node{ID: axTabList, Parent: axWindow, Role: a11y.RoleTabList, Name: "Tabs",
+		tl := a11y.Node{ID: axTabList, Parent: axWindow, Role: a11y.RoleTabList, Name: i18n.T("a11y.tabs", "Tabs"),
 			NameFrom: a11y.NameFromAttribute, States: a11y.StateShowing | a11y.StateHorizontal,
 			Bounds: b.dev(geom.RectXYWH(0, 0, b.uiW(), tabH))}
 		for i, tb := range b.tabs {
@@ -286,10 +289,10 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 				}
 			}
 			if tb.x.pinned {
-				n.Description = "Pinned"
+				n.Description = i18n.T("a11y.pinned", "Pinned")
 			}
 			if tb.x.group != nil && tb.x.group.title != "" {
-				n.Description = strings.TrimSpace(n.Description + " Group " + tb.x.group.title)
+				n.Description = strings.TrimSpace(n.Description + " " + i18n.T("a11y.group", "Group {title}", "title", tb.x.group.title))
 			}
 			if i == b.active {
 				n.States |= a11y.StateSelected
@@ -306,7 +309,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			var cb a11y.Node
 			if !r.Empty() && b.tabShowsClose(i, r) {
 				n.Children = []a11y.NodeID{id + 1}
-				cb = a11y.Node{ID: id + 1, Parent: id, Role: a11y.RoleButton, Name: "Close", NameFrom: a11y.NameFromAttribute,
+				cb = a11y.Node{ID: id + 1, Parent: id, Role: a11y.RoleButton, Name: i18n.T("common.close", "Close"), NameFrom: a11y.NameFromAttribute,
 					Bounds: b.dev(tabCloseRect(r)), States: a11y.StateShowing, Actions: a11y.ActDefault}
 				names[id+1] = fmt.Sprintf("close%d", i)
 			}
@@ -315,7 +318,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 				rest = append(rest, cb)
 			}
 		}
-		ts := a11y.Node{ID: axTabSearch, Parent: axTabList, Role: a11y.RoleButton, Name: "Search tabs",
+		ts := a11y.Node{ID: axTabSearch, Parent: axTabList, Role: a11y.RoleButton, Name: i18n.T("a11y.search_tabs", "Search tabs"),
 			NameFrom: a11y.NameFromAttribute, Bounds: b.dev(L.search), KeyShortcuts: accelLabel(true, "A"),
 			States: a11y.StateShowing | a11y.StateFocusable, Actions: a11y.ActDefault | a11y.ActFocus}
 		if focusName == "tabsearch" {
@@ -323,7 +326,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			focus = axTabSearch
 		}
 		names[axTabSearch] = "tabsearch"
-		nt := a11y.Node{ID: axNewTab, Parent: axTabList, Role: a11y.RoleButton, Name: "New Tab",
+		nt := a11y.Node{ID: axNewTab, Parent: axTabList, Role: a11y.RoleButton, Name: i18n.T("a11y.new_tab", "New Tab"),
 			NameFrom: a11y.NameFromAttribute, Bounds: b.dev(L.plus), KeyShortcuts: accelLabel(false, "T"),
 			States: a11y.StateShowing | a11y.StateFocusable, Actions: a11y.ActDefault | a11y.ActFocus}
 		if focusName == "newtab" {
@@ -332,27 +335,30 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		}
 		names[axNewTab] = "newtab"
 		tl.Children = append(tl.Children, axNewTab, axTabSearch)
+		if b.vtabsOn() {
+			rest = b.vtA11yFix(&tl, rest, &nt, names, focusName, &focus) // vtabs_paint.go
+		}
 		rest = append([]a11y.Node{tl}, append(rest, nt, ts)...)
 
 		// toolbar
-		tb := a11y.Node{ID: axToolbar, Parent: axWindow, Role: a11y.RoleToolbar, Name: "Navigation",
+		tb := a11y.Node{ID: axToolbar, Parent: axWindow, Role: a11y.RoleToolbar, Name: i18n.T("a11y.navigation", "Navigation"),
 			NameFrom: a11y.NameFromAttribute, States: a11y.StateShowing | a11y.StateHorizontal,
 			Bounds: b.dev(geom.RectXYWH(0, tabH, b.uiW(), toolH))}
 		var kids []a11y.Node
-		kids = append(kids, btn(axBack, "back", "Back", t != nil && t.back, b.buttonRect("back")))
-		kids = append(kids, btn(axForward, "forward", "Forward", t != nil && t.fwd, b.buttonRect("forward")))
-		reload := "Reload"
+		kids = append(kids, btn(axBack, "back", i18n.T("a11y.back", "Back"), t != nil && t.back, b.buttonRect("back")))
+		kids = append(kids, btn(axForward, "forward", i18n.T("a11y.forward", "Forward"), t != nil && t.fwd, b.buttonRect("forward")))
+		reload := i18n.T("a11y.reload", "Reload")
 		if t != nil && (t.loading || t.hung) {
-			reload = "Stop"
+			reload = i18n.T("a11y.stop", "Stop")
 		}
 		kids = append(kids, btn(axReload, "reload", reload, t != nil, b.buttonRect("reload")))
 		if b.siteIconShown() {
-			kids = append(kids, btn(axSite, "siteinfo", "View site information", true, b.siteIconRect()))
+			kids = append(kids, btn(axSite, "siteinfo", i18n.T("a11y.site_info", "View site information"), true, b.siteIconRect()))
 			kids[len(kids)-1].HasPopup = "dialog"
 			kids[len(kids)-1].States |= a11y.StateHasPopup
 		}
-		addr := a11y.Node{ID: axAddr, Parent: axToolbar, Role: a11y.RoleTextField, Name: "Address and search bar",
-			NameFrom: a11y.NameFromAttribute, Value: string(b.addr), Placeholder: "Search or enter address",
+		addr := a11y.Node{ID: axAddr, Parent: axToolbar, Role: a11y.RoleTextField, Name: i18n.T("a11y.address_bar", "Address and search bar"),
+			NameFrom: a11y.NameFromAttribute, Value: string(b.addr), Placeholder: addrPlaceholder(), // browser.go
 			Bounds: b.dev(b.addressRect()), KeyShortcuts: accelLabel(false, "L"),
 			States:  a11y.StateShowing | a11y.StateFocusable | a11y.StateEditable | a11y.StateSingleLine | a11y.StateAutocomplete,
 			Actions: a11y.ActDefault | a11y.ActFocus | a11y.ActSetValue, SelStart: -1, SelEnd: -1, AutoComplete: "both"}
@@ -364,13 +370,19 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		}
 		names[axAddr] = "addr"
 		kids = append(kids, addr)
-		if t != nil && bookmarkable(t.url) {
-			s := btn(axStar, "star", "Bookmark this tab", true, b.starRect())
+		if b.readerShown() {
+			kids = append(kids, b.readerAX(btn)) // reader.go
+		}
+		if b.xlChipShown() {
+			kids = append(kids, b.xlChipAX(btn)) // translate.go
+		}
+		if t != nil && bookmarkable(t.url) && b.starShown() {
+			s := btn(axStar, "star", i18n.T("a11y.bookmark_tab", "Bookmark this tab"), true, b.starRect())
 			s.Role = a11y.RoleToggleButton
 			s.States |= a11y.StatePressable
 			if b.isBookmarked(t) {
 				s.States |= a11y.StatePressed
-				s.Name = "Edit bookmark for this tab"
+				s.Name = i18n.T("a11y.edit_bookmark", "Edit bookmark for this tab")
 			}
 			s.KeyShortcuts = accelLabel(false, "D")
 			kids = append(kids, s)
@@ -382,11 +394,13 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		if b.privateLabelShown() {
 			kids = append(kids, b.privateLabelAX()) // private.go
 		}
+		if b.assistButtonShown() {
+			kids = append(kids, b.assistButtonAX(btn)) // toolbar_custom.go
+		}
 		if b.downloadsButtonShown() {
 			kids = append(kids, b.downloadsAX(btn)) // downloads.go
 		}
-		m := btn(axMenuBtn, "menu", "Chrome menu", true, b.menuButtonRect())
-		m.Name = "Customize and control browser-go"
+		m := btn(axMenuBtn, "menu", i18n.T("a11y.menu_name", "Customize and control {name}", "name", brand.Name), true, b.menuButtonRect())
 		m.HasPopup = "menu"
 		m.States |= a11y.StateHasPopup
 		if b.pop.kind == popupMenu {
@@ -395,6 +409,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			m.States |= a11y.StateCollapsed
 		}
 		kids = append(kids, m)
+		b.toolbarAXShortcuts(kids) // toolbar_custom.go: shortcuts and tooltips
 		for _, k := range kids {
 			tb.Children = append(tb.Children, k.ID)
 		}
@@ -404,7 +419,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		// bookmarks bar
 		if bar := b.barItems(); len(bar) > 0 {
 			st := &b.fx.bar
-			bb := a11y.Node{ID: axBar, Parent: axWindow, Role: a11y.RoleToolbar, Name: "Bookmarks",
+			bb := a11y.Node{ID: axBar, Parent: axWindow, Role: a11y.RoleToolbar, Name: i18n.T("a11y.bookmarks", "Bookmarks"),
 				NameFrom: a11y.NameFromAttribute, States: a11y.StateShowing | a11y.StateHorizontal,
 				Bounds: b.dev(b.barRect())}
 			for _, item := range bar {
@@ -413,11 +428,11 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 				switch item {
 				case "bmchev":
 					id = axBarChevron
-					n = btn(id, item, "Hidden bookmarks", true, st.chevron)
+					n = btn(id, item, i18n.T("a11y.hidden_bookmarks", "Hidden bookmarks"), true, st.chevron)
 					n.HasPopup, n.States = "menu", n.States|a11y.StateHasPopup
 				case "bmother":
 					id = axBarOther
-					n = btn(id, item, "Other bookmarks", true, st.other)
+					n = btn(id, item, i18n.T("a11y.other_bookmarks", "Other bookmarks"), true, st.other)
 					n.HasPopup, n.States = "menu", n.States|a11y.StateHasPopup
 				default:
 					i, _ := hitIndex(item, "bm")
@@ -443,7 +458,12 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			rest = append(rest, bb)
 		}
 	}
-	winKids, rest, focus = b.agentAXNodes(btn, winKids, rest, focus) // agent_ui.go: agent bar and prompt
+	winKids, rest, focus = b.agentAXNodes(btn, winKids, rest, focus)  // agent_ui.go: agent bar and prompt
+	winKids, rest, focus = b.assistPanelAX(btn, winKids, rest, focus) // assistant_a11y.go: AI assistant panel
+	winKids, rest = b.sessionBarAXNodes(btn, winKids, rest)           // sessionbar.go
+	winKids, rest = b.jsBarAXNodes(btn, winKids, rest)                // jsinfobar.go
+	winKids, rest = b.gpuBarAXNodes(btn, winKids, rest)               // gpuinfobar.go
+	winKids, rest = b.xlBarAXNodes(btn, winKids, rest)                // translate_bar.go
 
 	// open popup (menu or site information)
 	if items := b.popupItems(); len(items) > 0 && b.pop.kind != popupNone {
@@ -452,14 +472,18 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			Bounds: b.dev(pr)}
 		if b.pop.kind == popupSiteInfo {
 			menu.Role = a11y.RoleDialog
-			menu.Name = "Site information"
+			menu.Name = i18n.T("a11y.site_information", "Site information")
 		} else if b.pop.kind == popupShield {
 			menu.Role = a11y.RoleDialog
-			menu.Name = "Content blocking"
+			menu.Name = i18n.T("a11y.content_blocking", "Content blocking")
 		} else if b.pop.kind == popupTheme {
-			menu.Name = "Appearance"
+			menu.Name = i18n.T("a11y.appearance", "Appearance")
+		} else if b.pop.kind == popupJS {
+			menu.Name = "JavaScript" // jstier.go
+		} else if b.pop.kind == popupToolbar {
+			menu.Name = i18n.T("a11y.show_in_toolbar", "Show in toolbar") // toolbar_custom.go
 		} else {
-			menu.Name = "Menu"
+			menu.Name = i18n.T("a11y.menu", "Menu")
 		}
 		var rowNodes []a11y.Node
 		for i, it := range items {
@@ -491,8 +515,8 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 					n.States |= a11y.StateChecked
 				}
 			case itemZoom:
-				n.Name = fmt.Sprintf("Zoom %d%%", b.zoomPercent())
-			case itemHeader, itemSecurity:
+				n.Name = i18n.T("a11y.zoom", "Zoom {pct}", "pct", i18n.Percent(b.zoomPercent()))
+			case itemHeader, itemSecurity, itemNote:
 				n.Role = a11y.RoleStaticText
 				if it.hint != "" {
 					n.Name = strings.TrimSpace(it.label + " " + it.hint)
@@ -524,7 +548,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 
 	// the current tab's document
 	wv := a11y.Node{ID: axWebView, Parent: axWindow, Role: a11y.RoleWebView, States: a11y.StateShowing | a11y.StateFocusable,
-		Bounds: geom.Rect{Min: geom.Pt(0, float64(b.ch)), Max: geom.Pt(float64(b.w), float64(b.h))}}
+		Bounds: geom.Rect{Min: geom.Pt(float64(b.pageX()), float64(b.ch)), Max: geom.Pt(float64(b.w), float64(b.h))}}
 	if t != nil {
 		wv.Name = tabTitle(t)
 		if m := ax.trees[t]; m != nil {
@@ -560,6 +584,9 @@ func (b *Browser) publishChrome(reset bool) {
 	}
 	if b.addrFocus {
 		u.Caret = a11y.Position{Node: axAddr, Offset: b.caret}
+	}
+	if a, f, ok := b.assistAXSel(); ok { // the assistant chat's selection (assistant_select.go)
+		u.SelAnchor, u.SelFocus = a, f
 	}
 	cur := make(map[a11y.NodeID]a11y.Node, len(nodes))
 	for _, n := range nodes {
@@ -616,6 +643,7 @@ func (b *Browser) publishChrome(reset bool) {
 			u.Events = append(u.Events, a11y.Event{Kind: a11y.EventMenuPopupEnd, Node: axMenu})
 		}
 	}
+	u.Events = append(u.Events, b.assistAXEvents(u.Reset)...) // assistant_a11y.go: live announcements
 	ax.last, ax.focus, ax.addr, ax.caret, ax.popup = cur, focus, addr, b.caret, b.pop.kind
 	if u.Reset || len(u.Nodes) > 0 || len(u.Removed) > 0 || len(u.Events) > 0 {
 		ax.root.Apply(u)
@@ -742,6 +770,10 @@ func (b *Browser) chromeAction(a a11y.Action) {
 	if name == "" {
 		return
 	}
+	if strings.HasPrefix(name, "as:") {
+		b.assistAXAction(name, a) // assistant_a11y.go
+		return
+	}
 	if name == "addr" {
 		b.addrAction(a)
 		return
@@ -837,4 +869,10 @@ func (b *Browser) addrAction(a a11y.Action) {
 	b.navSeq++
 	b.dirtyCh = true
 	b.updateTextInputRect()
+}
+
+// addrPlaceholder is the address bar's placeholder (painted by
+// browser.go, and its accessible placeholder).
+func addrPlaceholder() string {
+	return i18n.T("a11y.addr_placeholder", "Search or enter address")
 }

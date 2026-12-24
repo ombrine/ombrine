@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"strings"
 	"sync"
@@ -237,7 +238,13 @@ func runEngine(ctx context.Context, srv *Server, c *Case) (res sideResult) {
 	res.Probes = make([]probeResult, len(c.Spec.Probes))
 	if needsShot(c) {
 		sctx, sc := context.WithTimeout(ctx, 15*time.Second)
-		img, err := ep.p.Screenshot(sctx)
+		var img *image.RGBA
+		var err error
+		if c.Spec.ShotNow {
+			img, err = ep.p.Snapshot(false) // the state the wait condition saw
+		} else {
+			img, err = ep.p.Screenshot(sctx)
+		}
 		sc()
 		if err != nil {
 			res.Fatal = fmt.Errorf("screenshot: %v", err)

@@ -1,6 +1,7 @@
 package webapi_test
 
 import (
+	"runtime"
 	"testing"
 
 	"browser/netload"
@@ -13,17 +14,20 @@ func TestUserAgentData(t *testing.T) {
 	e := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/"})
 	check(t, e,
 		`navigator.userAgent === `+jsQuote(netload.DefaultUserAgent), "true",
-		`/^Mozilla\/5\.0 \((X11; Linux x86_64|Windows NT 10\.0; Win64; x64|Macintosh; Intel Mac OS X 10_15_7)\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/.test(navigator.userAgent)`, "true",
+		`/^Mozilla\/5\.0 \((X11; Linux x86_64|Windows NT 10\.0; Win64; x64|Macintosh; Intel Mac OS X 10_15_7)\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36 Ombrine\/\d+\.\d+$/.test(navigator.userAgent)`, "true",
 		`navigator.vendor + ',' + ('oscpu' in navigator)`, "Google Inc.,false",
 		`navigator.userAgentData instanceof NavigatorUAData`, "true",
 		`navigator.userAgentData === navigator.userAgentData && navigator.userAgentData.brands === navigator.userAgentData.brands`, "true",
-		`navigator.userAgentData.brands.map(b => b.brand + '/' + b.version).join()`, "Chromium/"+netload.ChromeMajor+",Not_A Brand/24,browser-go/"+netload.BrowserGoMajor,
+		`navigator.userAgentData.brands.map(b => b.brand + '/' + b.version).join()`, "Chromium/"+netload.ChromeMajor+",Not_A Brand/24,Ombrine/"+netload.ProductMajor,
 		`Object.isFrozen(navigator.userAgentData.brands) && Object.isFrozen(navigator.userAgentData.brands[0])`, "true",
 		`navigator.userAgentData.mobile + ',' + navigator.userAgentData.platform`, "false,"+netload.UAPlatform,
-		`JSON.stringify(navigator.userAgentData)`, `{"brands":[{"brand":"Chromium","version":"`+netload.ChromeMajor+`"},{"brand":"Not_A Brand","version":"24"},{"brand":"browser-go","version":"`+netload.BrowserGoMajor+`"}],"mobile":false,"platform":"`+netload.UAPlatform+`"}`,
+		`JSON.stringify(navigator.userAgentData)`, `{"brands":[{"brand":"Chromium","version":"`+netload.ChromeMajor+`"},{"brand":"Not_A Brand","version":"24"},{"brand":"Ombrine","version":"`+netload.ProductMajor+`"}],"mobile":false,"platform":"`+netload.UAPlatform+`"}`,
 		`var hev; navigator.userAgentData.getHighEntropyValues(['bitness', 'uaFullVersion', 'bogus']).then(v => hev = v); 0`, "0",
 		`Object.keys(hev).join() + '|' + hev.bitness + '|' + hev.uaFullVersion`, "brands,mobile,platform,bitness,uaFullVersion|64|"+netload.ChromeMajor+".0.0.0",
-		`typeof SharedArrayBuffer + ',' + typeof Atomics + ',' + crossOriginIsolated`, "undefined,undefined,false",
+		`var fvl; navigator.userAgentData.getHighEntropyValues(['fullVersionList']).then(v => fvl = v.fullVersionList); 0`, "0",
+		`fvl.map(b => b.brand + '/' + b.version).join()`, "Chromium/"+netload.ChromeMajor+".0.0.0,Not_A Brand/24.0.0.0,Ombrine/"+netload.ProductVersion+".0.0",
+		`navigator.userAgentData.brands.some(b => b.brand == 'Google Chrome')`, "false",
+		`typeof SharedArrayBuffer + ',' + typeof Atomics + ',' + crossOriginIsolated`, "undefined,object,false", // Atomics stays, as in Chromium
 		`/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID())`, "true",
 	)
 
@@ -33,10 +37,25 @@ func TestUserAgentData(t *testing.T) {
 		`typeof navigator.userAgentData + ',' + typeof NavigatorUAData`, "undefined,undefined",
 	)
 
-	// a custom non-Chromium UA keeps the generic navigator shape
+	// Chrome for Android's UA: mobile, "Android", and an empty
+	// architecture and bitness (as Chrome on Android phones reports, and
+	// the Sec-CH-UA-Arch/-Bitness headers say: netload.UAArchBitness)
+	ea := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/", Window: webapi.Options{UserAgent: netload.AndroidUA()}})
+	check(t, ea,
+		`navigator.userAgentData.mobile + ',' + navigator.userAgentData.platform + ',' + navigator.platform`, "true,Android,Linux armv81",
+		`var hea; navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'formFactors']).then(v => hea = v); 0`, "0",
+		`JSON.stringify([hea.architecture, hea.bitness, hea.formFactors])`, `["","",["Mobile"]]`,
+	)
+
+	// a custom non-Chromium UA keeps the generic navigator shape (oscpu
+	// from the build's architecture, as Chromium on Linux)
+	wantOscpu := "Linux x86_64"
+	if runtime.GOARCH == "arm64" {
+		wantOscpu = "Linux aarch64"
+	}
 	e3 := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/", Window: webapi.Options{UserAgent: "TestUA/1.0"}})
 	check(t, e3,
-		`typeof navigator.userAgentData + ',' + navigator.vendor + ',' + navigator.oscpu`, "undefined,,Linux x86_64",
+		`typeof navigator.userAgentData + ',' + navigator.vendor + ',' + navigator.oscpu`, "undefined,,"+wantOscpu,
 	)
 }
 

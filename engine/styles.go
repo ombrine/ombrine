@@ -42,6 +42,8 @@ type sheetLoad struct {
 	provKnown bool
 	finalURL  string
 	clean     bool
+	// integrity is the <link>'s SRI metadata when the fetch started (sri.go)
+	integrity string
 }
 
 // maxSheetProv bounds the style sheet provenance records of a document;
@@ -137,16 +139,25 @@ func (ds *docState) linkChanged(n *dom.Node) {
 			ds.removeBlocker()
 		}
 	}
-	sl := &sheetLoad{link: n, href: u.String(), cors: cors}
+	sl := &sheetLoad{link: n, href: u.String(), cors: cors, integrity: n.GetAttr("integrity")}
 	sl.renderBlock, sl.scriptBlock = ds.sheetBlocking(n)
 	prio := sheetPrio(ds, n)
-	if cors != webapi.CORSNone {
-		// <link crossorigin>: CORS request; a failed CORS check fails
-		// the load (provenance decides CSSOM cssRules access)
-		sl.prov = &fetchProv{}
-		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchCORSPrio(u, netload.DestStyle, cors, sl.prov, prio))
-	} else {
-		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchSubPrio(u, netload.DestStyle, prio))
+	// style-src nonce (csp.go); the metadata selects a preload, which
+	// may hand its own metadata to a sheet without one (sri.go)
+	ds.takePreloadInteg()
+	ds.withFetchCSP(cspReq{nonce: cspNonce(n), integrity: sl.integrity}, func() {
+		defer ds.pushRefPolicy(elemRefPolicy(n))() // referrerpolicy (referrer.go)
+		if cors != webapi.CORSNone {
+			// <link crossorigin>: CORS request; a failed CORS check fails
+			// the load (provenance decides CSSOM cssRules access)
+			sl.prov = &fetchProv{}
+			sl.fut = ds.parseSheetOffLoop(sl, ds.fetchCORSPrio(u, netload.DestStyle, cors, sl.prov, prio))
+		} else {
+			sl.fut = ds.parseSheetOffLoop(sl, ds.fetchSubPrio(u, netload.DestStyle, prio))
+		}
+	})
+	if ti := ds.takePreloadInteg(); sl.integrity == "" && ti != "" {
+		sl.integrity = ti // a preload's metadata, adopted (sri.go)
 	}
 	ds.sheets[n] = sl
 	ds.addBlocker()
@@ -250,10 +261,18 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 	}
 	sl.applied = true
 	defer ds.removeBlocker()
+	// once applied, the load is asked for its provenance only
+	// (sheetOriginClean), never for the bytes: a <link> stays in
+	// ds.sheets while it is in the document, and the raw body of every
+	// style sheet stayed alive with it
+	defer func() { sl.fut = sl.fut.withoutBody() }()
 	resp, err := sl.fut.resp, sl.fut.err
 	var sheet *css.Stylesheet
 	mimeOK := true
-	if err == nil && resp != nil && resp.OK() {
+	if err == nil && resp != nil && sl.integrity != "" && !ds.sriAllowed(sl.integrity, resp, sl.prov) {
+		mimeOK = false // Subresource Integrity (sri.go): blocked, fires error
+	}
+	if err == nil && resp != nil && resp.OK() && mimeOK {
 		// strict MIME type checking (mimecheck.go): a non-CSS response,
 		// cross-origin or under nosniff, is a load failure
 		var mime string
@@ -286,7 +305,21 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 		// the cached layout is invalidated before load/error fires, so
 		// the handlers observe the new sheet set
 		if sheet == nil {
-			ds.res.SetLinkedSheet(sl.link, nil)
+			// as in Chromium, a failed load still gives the link an empty
+			// sheet (link.sheet non-null, no rules) and fires error. After
+			// a network error or an error status the sheet is origin-dirty
+			// (cssRules throws); a response refused by the MIME or
+			// integrity check keeps its own provenance
+			sheet = css.ParseStylesheet("", sl.href, css.OriginAuthor)
+			if err != nil || resp == nil || !resp.OK() {
+				sl.clean = false
+			}
+			ds.recordSheetProv(sl, sheet)
+			if m := linkMedia(sl.link); m != "" {
+				sheet.Media = css.ParseMediaQueryList(m)
+			}
+			sl.sheet = sheet
+			ds.res.SetLinkedSheet(sl.link, sheet)
 			ds.sheetsChanged()
 			ds.fireSimple(sl.link, "error")
 			return

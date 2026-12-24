@@ -282,3 +282,18 @@ func TestGetDisplayMedia(t *testing.T) {
 	}
 	noErrors(t, e)
 }
+
+// TestCapturePermissionQuery: navigator.permissions.query for the capture
+// features answers from the CaptureHost (the engine's permission store),
+// not a fixed "denied".
+func TestCapturePermissionQuery(t *testing.T) {
+	e, _ := newCaptureEnv(t, ``)
+	for _, n := range []string{"camera", "microphone", "display-capture"} {
+		if got := await(t, e, `navigator.permissions.query({name:'`+n+`'}).then(s => s.state)`); got != "granted" {
+			t.Errorf("%s: %q", n, got)
+		}
+	}
+	if got := await(t, e, `navigator.permissions.query({name:'midi'}).then(s => s.state)`); got != "denied" {
+		t.Errorf("midi: %q", got)
+	}
+}

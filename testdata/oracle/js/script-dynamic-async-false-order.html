@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repro: dynamic script async=false execution order</title>
+<style>body{font:16px sans-serif;padding:16px}#out{font:bold 20px monospace;padding:12px;border:2px solid #333}</style>
+<p>Expected (Chromium / HTML &sect;4.12.1.1): <code>a,b</code> (no error). Actual (browser-go): <code>b,ERR,a</code> (b runs before a because a.js is delayed 300ms).</p>
+<div id="out">running...</div>
+<script>
+window.__log = [];
+function load(src) {
+  var s = document.createElement('script');
+  s.async = false;
+  s.src = src;
+  document.head.appendChild(s);
+}
+load('script-dynamic-async-false-order-a.js');
+load('data:text/javascript,'+encodeURIComponent('try { class Sub extends window.Base {} window.__log.push("b"); } catch (e) { window.__log.push("ERR:" + e.message); }'));
+</script>

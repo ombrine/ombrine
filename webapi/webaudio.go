@@ -5,8 +5,9 @@ package webapi
 // AudioDestinationNode, AudioParam, AudioScheduledSourceNode,
 // OscillatorNode, AudioBufferSourceNode, ConstantSourceNode, GainNode,
 // AnalyserNode, MediaElementAudioSourceNode, AudioBuffer, PeriodicWave,
-// OfflineAudioCompletionEvent. Interfaces we do not implement (filters,
-// panners, worklets, ...) are absent, so feature detection works.
+// OfflineAudioCompletionEvent; AudioWorklet in webaudio_worklet.go.
+// Interfaces we do not implement (convolver, panner, ...) are absent, so
+// feature detection works.
 //
 // Threading: the engine renders on its own goroutine; methods here run on
 // the event loop and take the engine's lock briefly. Engine callbacks
@@ -38,6 +39,10 @@ type webAudioState struct {
 	// routes maps a media element to the MediaElementAudioSourceNode that
 	// captured it (see mediaAudioRoute).
 	routes map[*dom.Node]*webaudio.Node
+	// realms counts the live AudioWorklet realms (webaudio_worklet.go).
+	realms int
+	// sinks holds the media elements' non-default sinkId (webaudio_sink.go).
+	sinks map[*dom.Node]string
 }
 
 var (
@@ -58,11 +63,18 @@ func (w *Window) webAudioSt() *webAudioState {
 				waMu.Lock()
 				st := webAudioStates[w]
 				delete(webAudioStates, w)
-				waMu.Unlock()
+				var hs []*audioCtxHost
 				if st != nil {
 					for h := range st.contexts {
-						h.ctx.Close()
+						hs = append(hs, h)
 					}
+				}
+				waMu.Unlock()
+				for _, h := range hs {
+					// worklets first: a running process() holds the
+					// engine lock that ctx.Close takes until interrupted
+					h.closeWorklets()
+					h.ctx.Close()
 				}
 			}()
 		}
@@ -113,6 +125,9 @@ type audioCtxHost struct {
 	pending  []func(js.Value) // resume() promises waiting for activation
 	rendered js.Value         // OfflineAudioContext result
 	started  bool             // startRendering called
+	worklet  *audioWorkletObj // audioWorklet, once used (webaudio_worklet.go)
+	realms   []*workletRealm  // its AudioWorkletGlobalScope (at most one)
+	sinkID   js.Value         // sinkId (webaudio_sink.go); undefined: ""
 }
 
 type audioNodeHost struct {
@@ -125,6 +140,7 @@ type audioNodeHost struct {
 	media  js.Value // MediaElementAudioSourceNode.mediaElement
 	curve  js.Value // WaveShaperNode.curve (a private copy) or null
 	ended  bool
+	wk     *workletNodeState // AudioWorkletNode (webaudio_worklet.go)
 }
 
 type audioParamHost struct {
@@ -418,7 +434,7 @@ func (w *Window) installWebAudio() {
 		h := ctxOf(c)
 		o := w.rt.NewObject()
 		o.Set(w.rt, "contextTime", Num(h.ctx.CurrentTime()))
-		o.Set(w.rt, "performanceTime", Num(float64(w.host.Now().Sub(w.timeOrigin).Microseconds())/1000))
+		o.Set(w.rt, "performanceTime", Num(w.nowMS())) // clamped (timeclamp.go)
 		return o.Value()
 	})
 	ac.PromiseMethod("resume", 0, func(c *Call) js.Value {
@@ -450,13 +466,17 @@ func (w *Window) installWebAudio() {
 	})
 	ac.PromiseMethod("close", 0, func(c *Call) js.Value {
 		h := ctxOf(c)
+		// worklets first, before anything that takes the engine lock
+		// (State, Close): a running process() holds it until interrupted
+		// (a closed context's worklets are already stopped)
+		h.closeWorklets()
 		if h.ctx.State() == webaudio.StateClosed {
 			return w.RejectedPromise(DOMErr("InvalidStateError", "Cannot close a closed AudioContext."))
 		}
 		h.ctx.Close()
-		w.webAudioSt()
+		st := w.webAudioSt()
 		waMu.Lock()
-		delete(webAudioStates[w].contexts, h)
+		delete(st.contexts, h)
 		waMu.Unlock()
 		return w.ResolvedPromise(js.Undefined)
 	})
@@ -532,10 +552,27 @@ func (w *Window) installWebAudio() {
 		return p.Value()
 	})
 	oac.PromiseMethod("suspend", 1, func(c *Call) js.Value {
-		return w.RejectedPromise(DOMErr("NotSupportedError", "OfflineAudioContext.suspend() is not supported"))
+		h := ctxOf(c)
+		c.Need(1)
+		t := c.Num(0)
+		p, resolve, reject := w.NewPromise()
+		err := h.ctx.SuspendAt(t, func() { resolve(js.Undefined) })
+		if err != nil {
+			msg := fmt.Sprintf("Failed to execute 'suspend' on 'OfflineAudioContext': cannot schedule a suspend at %g seconds.", t)
+			if errors.Is(err, webaudio.ErrRange) {
+				reject(w.ErrorValue(RangeErr("%s", msg)))
+			} else {
+				reject(w.ErrorValue(DOMErr("InvalidStateError", msg)))
+			}
+		}
+		return p.Value()
 	})
 	oac.PromiseMethod("resume", 0, func(c *Call) js.Value {
-		return w.RejectedPromise(DOMErr("InvalidStateError", "cannot resume an offline context that has not been suspended"))
+		h := ctxOf(c)
+		if err := h.ctx.ResumeOffline(); err != nil {
+			return w.RejectedPromise(DOMErr("InvalidStateError", "Failed to execute 'resume' on 'OfflineAudioContext': cannot resume an offline context that has not started."))
+		}
+		return w.ResolvedPromise(js.Undefined)
 	})
 
 	evc := w.DefineClass("OfflineAudioCompletionEvent", "Event", func(c *Call) js.Value {
@@ -1174,6 +1211,8 @@ func (w *Window) installWebAudio() {
 		return js.Undefined
 	}, 1)
 	_ = pw
+	w.installAudioWorklet() // webaudio_worklet.go
+	w.installAudioSink(ac)  // webaudio_sink.go
 }
 
 // waAllowedToStart reports whether an AudioContext may start (autoplay
@@ -1183,6 +1222,9 @@ func (w *Window) waAllowedToStart() bool {
 		return true
 	}
 	if h, ok := w.host.(StickyActivationHost); ok && h.HasStickyActivation() {
+		return true
+	}
+	if w.capturingMedia() { // the page captures camera or microphone (mediadevices.go)
 		return true
 	}
 	return w.hasTransientActivation()

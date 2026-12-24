@@ -101,6 +101,10 @@ func TestInjectMonitor(t *testing.T) {
 	if !strings.HasPrefix(out, "<script>") {
 		t.Errorf("monitor not at start: %.40q", out)
 	}
+	out = string(injectMonitorNonce([]byte("<!doctype html><p>x"), true))
+	if !strings.HasPrefix(out, `<!doctype html><script nonce="oracle-monitor">(function(){`) {
+		t.Errorf("nonce'd monitor: %.60q", out)
+	}
 }
 
 func TestPixelCompare(t *testing.T) {

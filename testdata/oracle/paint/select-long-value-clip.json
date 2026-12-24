@@ -1,0 +1,12 @@
+{
+  "title": "a drop-down <select> whose selected value is wider than the control clips the text before the drop-down arrow instead of painting it under the arrow",
+  "source": "about:settings Site settings grid in Spanish: narrow selects painted \"Predeterminado\" over the arrow",
+  "tolerance": 2,
+  "wait": "document.fonts.status == 'loaded'",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#e"},
+    {"layout": "#s"},
+    {"paint": "#ff00ff", "note": "magenta text pixels: their right edge must stop before the arrow column in every row (Blink: 4 px start padding, 16 px arrow area; no ellipsis even with text-overflow: ellipsis); tolerance 2 for the vertical centring of the text, which this case is not about (Chromium itself puts it 1-2 px apart on different hosts; the bug moves the right edge by 16 px)"}
+  ]
+}

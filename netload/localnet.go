@@ -402,6 +402,9 @@ func (l *Loader) initiatorSpace(req *Request) AddressSpace {
 // is never a browser-initiated request (a typed URL may name a cloud
 // metadata address, a redirect to one is refused).
 func (l *Loader) netClassFor(req *Request, target *url.URL, method string, redirected bool) netClass {
+	if l.strictEgress() {
+		return classPublic // the operator's own URLs too (EMBED-02)
+	}
 	if req.Initiator == nil {
 		if redirected {
 			return classPage
@@ -426,6 +429,19 @@ func (l *Loader) netClassFor(req *Request, target *url.URL, method string, redir
 	}
 	return classPublic
 }
+
+// strictEgressAll is SetStrictEgress.
+var strictEgressAll atomic.Bool
+
+// SetStrictEgress turns strict egress on (or off) for every Loader of the
+// process, as Loader.StrictEgress does for one (the -strict-egress flag
+// of headless and MCP runs).
+func SetStrictEgress(on bool) { strictEgressAll.Store(on) }
+
+// strictEgress reports whether l holds every request, browser-initiated
+// navigations and their redirects included, to the public address rules
+// and refuses file: URLs (Loader.StrictEgress, SetStrictEgress).
+func (l *Loader) strictEgress() bool { return l.StrictEgress || strictEgressAll.Load() }
 
 // transportClasses returns the transports a request of logical class c
 // to host tries, in order. A connection may serve every class whose
@@ -548,25 +564,40 @@ type guardDialer struct {
 	key poolKey
 	// limits caps the loader's connections (nil: none)
 	limits *connLimits
+	// stale reports that the network state this dialer was made for has
+	// changed since (pools.go: added roots, resolver, clearing): a
+	// connection it finishes setting up is then closed, never used
+	// (ErrNetworkChanged). nil: never stale.
+	stale func() bool
+	// dialIP replaces the connection to one resolved address, after its
+	// checks (tests)
+	dialIP func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func newGuardDialer(c netClass, spaces *hostSpaces, lookup func(context.Context, string) ([]netip.Addr, error)) *guardDialer {
 	g := &guardDialer{class: c, spaces: spaces, lookup: lookup}
 	g.d = net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	g.d.ControlContext = func(ctx context.Context, network, address string, _ syscall.RawConn) error {
-		if di := dialInfoFrom(ctx); di != nil && di.proxied.Load() {
-			return nil // connecting to the proxy, not to the target
-		}
-		ap, err := netip.ParseAddrPort(address)
-		if err != nil {
-			return fmt.Errorf("netload: unexpected dial address %q", address)
-		}
-		if IsBadPort(int(ap.Port())) {
-			return fmt.Errorf("%w: %d", ErrBadPort, ap.Port())
-		}
-		return g.class.addrAllowed(ap.Addr())
+		return g.checkDial(ctx, address)
 	}
 	return g
+}
+
+// checkDial applies the dialer's rules to address ("ip:port"), an
+// address a connection of ctx's request is about to be made to: no bad
+// port, and the address rules of the dialer's class.
+func (g *guardDialer) checkDial(ctx context.Context, address string) error {
+	if di := dialInfoFrom(ctx); di != nil && di.proxied.Load() {
+		return nil // connecting to the proxy, not to the target
+	}
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("netload: unexpected dial address %q", address)
+	}
+	if IsBadPort(int(ap.Port())) {
+		return fmt.Errorf("%w: %d", ErrBadPort, ap.Port())
+	}
+	return g.class.addrAllowed(ap.Addr())
 }
 
 // DialContext dials addr and records the address space the host name
@@ -585,6 +616,13 @@ func (g *guardDialer) DialContext(ctx context.Context, network, addr string) (ne
 // dialRecord dials (never from the warm pool) under the loader's
 // connection caps and records the address space of the host.
 func (g *guardDialer) dialRecord(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, _, err := g.dialRecordAns(ctx, network, addr)
+	return c, err
+}
+
+// dialRecordAns is dialRecord also returning the DNS answer used (zero
+// for IP literals, proxies and test resolvers).
+func (g *guardDialer) dialRecordAns(ctx context.Context, network, addr string) (net.Conn, dnsAnswer, error) {
 	release := func() {}
 	if g.limits != nil {
 		host, _, err := net.SplitHostPort(addr)
@@ -592,19 +630,23 @@ func (g *guardDialer) dialRecord(ctx context.Context, network, addr string) (net
 			host = addr
 		}
 		if release, err = g.limits.acquire(ctx, normHost(host)); err != nil {
-			return nil, err
+			return nil, dnsAnswer{}, err
 		}
 	}
-	c, err := g.dial(ctx, network, addr)
+	c, ans, err := g.dial(ctx, network, addr)
 	if err != nil {
 		release()
-		return nil, err
+		return nil, dnsAnswer{}, err
 	}
 	if g.limits != nil {
 		c = &countedConn{Conn: c, release: release}
 	}
+	if g.stale != nil && g.stale() {
+		c.Close()
+		return nil, dnsAnswer{}, ErrNetworkChanged
+	}
 	if di := dialInfoFrom(ctx); di != nil && di.proxied.Load() {
-		return c, nil
+		return c, ans, nil
 	}
 	if host, _, err := net.SplitHostPort(addr); err == nil && g.spaces != nil {
 		h := normHost(host)
@@ -616,7 +658,7 @@ func (g *guardDialer) dialRecord(ctx context.Context, network, addr string) (net
 			}
 		}
 	}
-	return c, nil
+	return c, ans, nil
 }
 
 // DialTLSContext dials addr and runs the TLS handshake with the
@@ -635,11 +677,18 @@ func (g *guardDialer) DialTLSContext(ctx context.Context, network, addr string) 
 }
 
 func (g *guardDialer) dialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
-	raw, err := g.dialRecord(ctx, network, addr)
+	return g.dialTLSProtos(ctx, network, addr, nil)
+}
+
+// dialTLSProtos is dialTLS offering the ALPN protocols protos (nil: the
+// transport's, h2 and http/1.1); WebSocket connections (websocket.go)
+// offer http/1.1 only.
+func (g *guardDialer) dialTLSProtos(ctx context.Context, network, addr string, protos []string) (net.Conn, error) {
+	raw, ans, err := g.dialRecordAns(ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}
-	host, _, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		raw.Close()
 		return nil, err
@@ -656,9 +705,13 @@ func (g *guardDialer) dialTLS(ctx context.Context, network, addr string) (net.Co
 	if cfg.ServerName == "" {
 		cfg.ServerName = host
 	}
+	if protos != nil {
+		cfg.NextProtos = protos
+	}
 	if len(cfg.NextProtos) == 0 {
 		cfg.NextProtos = []string{"h2", "http/1.1"}
 	}
+	cfg.NextProtos = ans.nextProtos(cfg.NextProtos)
 	cfg.ClientSessionCache = nil
 	if g.state != nil && g.key.part != "" {
 		sp := g.key.part
@@ -666,165 +719,110 @@ func (g *guardDialer) dialTLS(ctx context.Context, network, addr string) (net.Co
 			sp += " anon" // Chromium keys sessions by privacy mode too
 		}
 		cfg.ClientSessionCache = g.state.TLS.forPartition(sp)
+		if g.stale != nil && cfg.ClientSessionCache != nil {
+			// no session from a handshake that finishes after a trust
+			// or clearing change (tlserror.go)
+			cfg.ClientSessionCache = genSessionCache{c: cfg.ClientSessionCache, stale: g.stale}
+		}
 	}
-	tc := tls.Client(raw, cfg)
-	hctx, cancel := context.WithTimeout(ctx, tlsHandshakeTimeout)
-	defer cancel()
-	if err := tc.HandshakeContext(hctx); err != nil {
-		raw.Close()
-		return nil, err
+	if cfg.RootCAs == nil {
+		if ta := g.state.anchors(); ta != nil { // added roots (trust.go)
+			g.state.useAnchors(cfg, ta)
+		}
 	}
-	return tc, nil
+	c, err := g.handshakeECH(ctx, network, addr, raw, cfg, ans.echFor(port))
+	if err == nil {
+		g.noteIPVerified(host, cfg, c)
+	}
+	return c, err
 }
 
-func (g *guardDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	if g.lookup == nil && g.state == nil {
-		return g.d.DialContext(ctx, network, addr)
+// noteIPVerified records for site information whether the connection c
+// to an IP literal host was verified only by added roots: crypto/tls
+// sends no SNI to an IP and leaves ConnectionState.ServerName empty, so
+// useAnchors' VerifyConnection cannot tell the host (trust.go).
+func (g *guardDialer) noteIPVerified(host string, cfg *tls.Config, c net.Conn) {
+	tc, ok := c.(*tls.Conn)
+	if !ok || g.state == nil || cfg.RootCAs == nil {
+		return
+	}
+	if _, isIP, err := hostIP(normHost(host)); err != nil || !isIP {
+		return
+	}
+	if ta := g.state.anchors(); ta != nil && ta.pool == cfg.RootCAs {
+		g.state.noteVerified(host, ta, tc.ConnectionState())
+	}
+}
+
+func (g *guardDialer) dial(ctx context.Context, network, addr string) (net.Conn, dnsAnswer, error) {
+	if c, ok, err := dialOverridden(ctx, network, addr); ok { // dialhook.go
+		return c, dnsAnswer{}, err
+	}
+	if g.lookup == nil && g.state == nil && resolverOf(nil) == nil {
+		c, err := g.d.DialContext(ctx, network, addr) // the system resolver
+		return c, dnsAnswer{}, err
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, err
+		return nil, dnsAnswer{}, err
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
-		return g.d.DialContext(ctx, network, addr)
+		if _, err := netip.ParseAddrPort(addr); err != nil {
+			c, err := g.d.DialContext(ctx, network, addr) // a named port: the dialer's checks
+			return c, dnsAnswer{}, err
+		}
+		// checked before a socket is made, as a resolved address is: a
+		// system without IPv6 has no socket for an IPv6 literal, and
+		// what refuses a local or metadata address must be its rule
+		c, err := g.dialAddr(ctx, network, addr)
+		return c, dnsAnswer{}, err
 	}
 	di := dialInfoFrom(ctx)
 	if di != nil && di.proxied.Load() {
 		// the proxy's name: resolved by the dialer, never cached with
 		// the pages' lookups
-		return g.d.DialContext(ctx, network, addr)
+		c, err := g.d.DialContext(ctx, network, addr)
+		return c, dnsAnswer{}, err
 	}
-	resolve := g.lookup
-	if resolve == nil {
-		resolve = func(ctx context.Context, h string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", h)
-		}
-	}
-	var ips []netip.Addr
-	if g.state != nil {
-		ips, err = g.state.DNS.lookup(ctx, g.key.part, host, resolve)
-	} else {
-		ips, err = resolve(ctx, host)
-	}
+	ans, err := g.resolveHost(ctx, g.key.part, host)
 	if err != nil {
-		return nil, &net.OpError{Op: "dial", Net: network, Err: err}
+		return nil, dnsAnswer{}, &net.OpError{Op: "dial", Net: network, Err: err}
 	}
+	ips := ans.addrs
 	if len(ips) == 0 {
-		return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("no addresses for " + host)}
+		return nil, dnsAnswer{}, &net.OpError{Op: "dial", Net: network, Err: errors.New("no addresses for " + host)}
 	}
 	if len(ips) > dnsMaxAddrs {
 		ips = ips[:dnsMaxAddrs]
 	}
-	return g.dialAddrs(ctx, network, ips, port)
+	c, err := g.dialAddrs(ctx, network, ips, port)
+	return c, ans, err
 }
 
-// fallbackDelay is how long the first address family gets before the
-// other one is tried in parallel (RFC 8305 "Happy Eyeballs", as
-// net.Dialer does when it resolves names itself).
-const fallbackDelay = 300 * time.Millisecond
-
-// dialAddrs connects to one of ips (in the resolver's order), racing the
-// other address family after fallbackDelay. Every attempt goes through
-// the dialer's address checks.
+// dialAddrs connects to one of ips, the addresses of one host in the
+// resolver's order: a race between them, the address families
+// alternating (RFC 8305 "Happy Eyeballs", happyeyeballs.go). Every
+// attempt goes through the dialer's address checks.
 func (g *guardDialer) dialAddrs(ctx context.Context, network string, ips []netip.Addr, port string) (net.Conn, error) {
-	var primary, fallback []netip.Addr
-	for _, ip := range ips {
-		switch {
-		case network == "tcp4" && !ip.Is4(), network == "tcp6" && ip.Is4():
-			continue
-		}
-		if len(primary) == 0 || ip.Is4() == primary[0].Is4() {
-			primary = append(primary, ip)
-		} else {
-			fallback = append(fallback, ip)
-		}
-	}
-	if len(primary) == 0 {
-		return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("no suitable address")}
-	}
-	if len(fallback) == 0 {
-		return g.dialSerial(ctx, network, primary, port)
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type result struct {
-		c       net.Conn
-		err     error
-		primary bool
-	}
-	results := make(chan result, 2)
-	start := func(list []netip.Addr, isPrimary bool) {
-		c, err := g.dialSerial(ctx, network, list, port)
-		results <- result{c, err, isPrimary}
-	}
-	go start(primary, true)
-	timer := time.NewTimer(fallbackDelay)
-	defer timer.Stop()
-	fallbackStarted := false
-	var firstErr error
-	pending := 1
-	for pending > 0 || !fallbackStarted {
-		select {
-		case <-timer.C:
-			if !fallbackStarted {
-				fallbackStarted = true
-				pending++
-				go start(fallback, false)
-			}
-		case r := <-results:
-			pending--
-			if r.err == nil {
-				// the loser (if any) is cancelled; a connection it
-				// already made is closed
-				if pending > 0 {
-					go func() {
-						if o := <-results; o.c != nil {
-							o.c.Close()
-						}
-					}()
-				}
-				return r.c, nil
-			}
-			if firstErr == nil || r.primary {
-				firstErr = r.err
-			}
-			if !fallbackStarted {
-				fallbackStarted = true
-				pending++
-				go start(fallback, false)
-			}
-		}
-	}
-	return nil, firstErr
+	return addrRace{dial: g.dialAddr}.run(ctx, network, raceOrder(network, ips), port)
 }
 
-// dialSerial tries ips in order, splitting the remaining time between
-// them (at least 2s each), like net.Dialer.
-func (g *guardDialer) dialSerial(ctx context.Context, network string, ips []netip.Addr, port string) (net.Conn, error) {
-	var firstErr error
-	for i, ip := range ips {
-		actx := ctx
-		if dl, ok := ctx.Deadline(); ok && len(ips)-i > 1 {
-			part := time.Until(dl) / time.Duration(len(ips)-i)
-			if part < 2*time.Second {
-				part = min(2*time.Second, time.Until(dl))
-			}
-			var cancel context.CancelFunc
-			actx, cancel = context.WithTimeout(ctx, part)
-			defer cancel()
+// dialAddr is one attempt of dialAddrs, to addr ("ip:port"). The address
+// is checked before a socket is made for it, and by the dialer again as
+// the address the socket connects to (ControlContext): an address the
+// class may not reach only costs the race its turn.
+func (g *guardDialer) dialAddr(ctx context.Context, network, addr string) (net.Conn, error) {
+	if err := g.checkDial(ctx, addr); err != nil {
+		oe := &net.OpError{Op: "dial", Net: network, Err: err}
+		if ap, perr := netip.ParseAddrPort(addr); perr == nil {
+			oe.Addr = net.TCPAddrFromAddrPort(ap)
 		}
-		c, err := g.d.DialContext(actx, network, net.JoinHostPort(ip.String(), port))
-		if err == nil {
-			return c, nil
-		}
-		if firstErr == nil {
-			firstErr = err
-		}
-		if ctx.Err() != nil {
-			break
-		}
+		return nil, oe
 	}
-	return nil, firstErr
+	if g.dialIP != nil {
+		return g.dialIP(ctx, network, addr)
+	}
+	return g.d.DialContext(ctx, network, addr)
 }
 
 // proxyFunc wraps http.ProxyFromEnvironment: requests that go through a
@@ -843,7 +841,7 @@ func (g *guardDialer) proxyFunc(base func(*http.Request) (*url.URL, error)) func
 		if di := dialInfoFrom(r.Context()); di != nil {
 			di.proxied.Store(true)
 		}
-		return pu, nil
+		return proxyWithAuth(r.Context(), pu), nil // stored proxy credentials (httpauth_fetch.go)
 	}
 }
 
@@ -855,6 +853,7 @@ func newClassTransport(g *guardDialer) *http.Transport {
 	t.DialContext = g.DialContext
 	t.DialTLSContext = g.DialTLSContext
 	t.Proxy = g.proxyFunc(http.ProxyFromEnvironment)
+	t.OnProxyConnectResponse = proxyConnectResponse // 407 challenges (httpauth_fetch.go)
 	g.tr = t
 	return t
 }

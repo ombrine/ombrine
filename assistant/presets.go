@@ -55,11 +55,11 @@ var Presets = []*Preset{
 	{ID: "mistral", Name: "Mistral", API: APIOpenAI, BaseURL: "https://api.mistral.ai/v1", NeedsKey: true,
 		KeyHint: "Create a key on console.mistral.ai.", MaxTokensField: "max_tokens", NoStreamOptions: true, ShortIDs: true,
 		Models: []string{"mistral-large-latest", "mistral-medium-latest", "mistral-small-latest"}},
-	{ID: "xai", Name: "xAI (Grok)", API: APIOpenAI, BaseURL: "https://api.grok.com/v1", NeedsKey: true,
+	{ID: "xai", Name: "xAI (Grok)", API: APIOpenAI, BaseURL: "https://api.grok.com/v1", NeedsKey: true, // xAI's documented base since docs.x.ai moved to docs.grok.com (api.x.ai still answers)
 		KeyHint: "Create a key in the xAI console.", MaxTokensField: "max_tokens",
 		Models: []string{"grok-4.7", "grok-4.6"}},
 	{ID: "openrouter", Name: "OpenRouter", API: APIOpenAI, BaseURL: "https://openrouter.ai/api/v1", NeedsKey: true,
-		KeyHint: "Create a key on openrouter.ai. Model ids look like vendor/model.", MaxTokensField: "max_tokens"},
+		KeyHint: "Create a key on openrouter.ai. Model IDs look like vendor/model.", MaxTokensField: "max_tokens"},
 	{ID: "opencode-zen", Name: "OpenCode Zen", API: APIOpenAI, BaseURL: "https://opencode.ai/inference", NeedsKey: true,
 		KeyHint: "Create a key on opencode.ai (Zen).", MaxTokensField: "max_tokens", ModelsURL: "https://opencode.ai/inference/v1/models",
 		Route: openCodeRoute, SessionHeader: "x-opencode-session"},
@@ -111,6 +111,12 @@ type ProviderConfig struct {
 	// Vision: the models take images (screenshots). Default true for
 	// cloud providers; local servers often run text-only models.
 	NoVision bool `json:"noVision,omitempty"`
+	// Headers are extra headers of a custom provider (headers.go);
+	// SecretHeaders name those whose values are in the KeyStore
+	// (HeaderKeyID), copied into HeaderValues before use.
+	Headers       map[string]string `json:"headers,omitempty"`
+	SecretHeaders []string          `json:"secretHeaders,omitempty"`
+	HeaderValues  map[string]string `json:"-"`
 }
 
 // DisplayName is the provider's name for the UI.
@@ -210,11 +216,18 @@ func NewProviderSession(cfg ProviderConfig, key, model, session string) (Provide
 		return nil, ErrNoKey
 	}
 	ep := Endpoint{BaseURL: strings.TrimRight(base, "/"), Key: key, Auth: p.Auth}
+	if session == "" {
+		session = NewSessionID()
+	}
+	if p.Custom {
+		ep.Headers = cfg.extraHeaders(session)
+		ep.Secrets = cfg.secretHeaderValues(session)
+	}
 	if p.SessionHeader != "" {
-		if session == "" {
-			session = NewSessionID()
+		if ep.Headers == nil {
+			ep.Headers = map[string]string{}
 		}
-		ep.Headers = map[string]string{p.SessionHeader: session}
+		ep.Headers[p.SessionHeader] = session
 	}
 	switch api {
 	case APIAnthropic:
@@ -290,3 +303,31 @@ func parseIP(h string) net.IP { return net.ParseIP(strings.Trim(h, "[]")) }
 
 // NewSessionID returns a random conversation id.
 func NewSessionID() string { return "bgo-" + randomHex(12) }
+
+// OrderModels puts the preset's own models (its default first) ahead of
+// the rest of a fetched list, so a refresh keeps the preset's default
+// model for new chats instead of the alphabetically first id.
+func (c ProviderConfig) OrderModels(ids []string) []string {
+	p := PresetByID(c.Preset)
+	if p == nil || len(p.Models) == 0 {
+		return ids
+	}
+	have := map[string]bool{}
+	for _, id := range ids {
+		have[id] = true
+	}
+	out := make([]string, 0, len(ids))
+	used := map[string]bool{}
+	for _, m := range p.Models {
+		if have[m] && !used[m] {
+			used[m] = true
+			out = append(out, m)
+		}
+	}
+	for _, id := range ids {
+		if !used[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}

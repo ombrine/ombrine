@@ -440,6 +440,10 @@ func (d *decoder) next(tag Tag) (rawValue, error) {
 	if !ok {
 		return rawValue{}, malformed("truncated value length")
 	}
+	if vl > 0x7FFF {
+		// RFC 8010 3.1.1: value-length is a SIGNED-SHORT
+		return rawValue{}, malformed("value length %d", vl)
+	}
 	val, ok := d.bytes(vl)
 	if !ok {
 		return rawValue{}, malformed("truncated value")
@@ -469,6 +473,9 @@ func Decode(p []byte) (*Message, error) {
 			break
 		}
 		if tag < 0x10 {
+			if tag == 0 {
+				return nil, malformed("reserved group tag 0x00") // as Encode refuses it
+			}
 			if len(m.Groups) >= maxGroups {
 				return nil, malformed("too many groups")
 			}

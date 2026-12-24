@@ -144,11 +144,14 @@ func (ds *docState) chooseTarget(name string) (target *docState, newTab bool) {
 func (ds *docState) navigateNamed(target string, req navRequest) {
 	req.source = ds
 	req.initiator = ds.url
+	if !ds.agentAllowSubmit(&req) { // agentapi_guard.go: consent for an AI assistant action
+		return
+	}
 	t, newTab := ds.chooseTarget(target)
 	isJS := strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.url)), "javascript:")
 	if newTab {
 		if ds.p.canOpenTabs() && req.method == "" && !isJS {
-			ds.openTab(req.url) // sandbox popup rules and popup blocking
+			ds.openTabRef(req.url, req.refPolicy) // sandbox popup rules and popup blocking
 			return
 		}
 		if ds.sandbox.on && !ds.sandbox.popups {

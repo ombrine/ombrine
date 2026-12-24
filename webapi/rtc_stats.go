@@ -125,6 +125,7 @@ func (w *Window) newStatsReport(r pc.Report) js.Value {
 		max = st.env.Limits.MaxStatsObjects
 	}
 	rep := &rtcStatsReport{vals: map[string]js.Value{}}
+	hwOK := w.rtcExposeHardware()
 	for i := range r.Stats {
 		if len(rep.ids) >= max {
 			break
@@ -143,7 +144,7 @@ func (w *Window) newStatsReport(r pc.Report) js.Value {
 		o.Set(w.rt, "type", Str(s.Type))
 		keys := make([]string, 0, len(s.Fields))
 		for k := range s.Fields {
-			if allowed[k] {
+			if allowed[k] && (hwOK || !rtcHardwareMembers[k]) {
 				keys = append(keys, k)
 			}
 		}
@@ -157,6 +158,18 @@ func (w *Window) newStatsReport(r pc.Report) js.Value {
 		rep.vals[s.ID] = o.Value()
 	}
 	return w.rt.NewHostObject(w.classes["RTCStatsReport"].JS, rep).Value()
+}
+
+// rtcHardwareMembers are shown only when "exposing hardware is allowed"
+// (webrtc-stats): they name the codec implementation, a fingerprinting
+// surface.
+var rtcHardwareMembers = map[string]bool{"encoderImplementation": true, "decoderImplementation": true,
+	"powerEfficientEncoder": true, "powerEfficientDecoder": true}
+
+// rtcExposeHardware is webrtc-stats' "exposing hardware is allowed": the
+// document was granted camera or microphone capture (Chromium's rule).
+func (w *Window) rtcExposeHardware() bool {
+	return w.permissionState("camera") == "granted" || w.permissionState("microphone") == "granted"
 }
 
 // rtcStatsTime is a DOMHighResTimeStamp relative to the Unix epoch.

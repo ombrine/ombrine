@@ -33,19 +33,22 @@ const (
 func (c *Controller) registerPageTools() {
 	c.add(&toolDef{
 		name: "browser_snapshot", title: "Accessibility snapshot of the page", scope: ScopeInspect, page: true, readOnly: true,
-		desc:   "Return the page as a compact accessibility outline (roles, names, states, values) where every element has a ref like [ref=e12] for the interaction tools. Use `ref` to expand only a subtree, `viewport_only` for what is on screen.",
-		schema: schema(`"ref": {"type": "string", "description": "Only this element's subtree"}, "viewport_only": {"type": "boolean"}, "max_nodes": {"type": "integer", "description": "Default 4000, max 20000"}, "all": {"type": "boolean", "description": "Keep unnamed generic containers"}`),
+		desc:   "Return the page as a compact accessibility outline (roles, names, states, values, input types) where every element has a ref like [ref=e12] for the interaction tools. Refs are per tab and stop working when the tab navigates. Cost: at most `max_chars` (default 32000 chars, about 8k tokens); a large page is cut there and the rest is summarized by its headings and landmarks with refs, so expand a part with `ref`. `viewport_only` (what is on screen, usually 1-4k tokens) is the cheapest way to read a page. Link URLs are left out unless `urls` is true.",
+		schema: schema(`"ref": {"type": "string", "description": "Only this element's subtree"}, "viewport_only": {"type": "boolean", "description": "Only what is in the viewport"}, "max_chars": {"type": "integer", "description": "Size bound in characters (about 4 per token): default 32000, max 1000000"}, "urls": {"type": "boolean", "description": "Add [url=...] to links (costly on link-heavy pages)"}, "max_nodes": {"type": "integer", "description": "Default 4000, max 20000"}, "all": {"type": "boolean", "description": "Keep unnamed generic containers"}`),
 		handler: func(ctx context.Context, t *call) (string, []mcp.Content, error) {
 			var a struct {
 				Ref          string `json:"ref"`
 				ViewportOnly bool   `json:"viewport_only"`
 				MaxNodes     int    `json:"max_nodes"`
+				MaxChars     int    `json:"max_chars"`
+				URLs         bool   `json:"urls"`
 				All          bool   `json:"all"`
 			}
 			if err := t.parse(&a); err != nil {
 				return "", nil, err
 			}
-			s, err := snapshotText(ctx, t.tab, a.Ref, a.ViewportOnly, a.MaxNodes, a.All)
+			s, err := snapshotText(ctx, t.tab, engine.AgentSnapshotOptions{MaxNodes: a.MaxNodes, MaxChars: a.MaxChars,
+				ViewportOnly: a.ViewportOnly, All: a.All, URLs: a.URLs}, a.Ref)
 			return s, nil, err
 		},
 	})
@@ -75,8 +78,27 @@ func (c *Controller) registerPageTools() {
 	})
 }
 
-// snapshotText renders the tab's accessibility snapshot for the agent.
-func snapshotText(ctx context.Context, tab Tab, ref string, viewportOnly bool, maxNodes int, all bool) (string, error) {
+// waitPDFText lets the PDF viewer build its text layers (at most 5 s)
+// so that snapshots and text include the document's text.
+func waitPDFText(ctx context.Context, tab Tab) {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		pending := false
+		if do(ctx, tab.Page, func(d *engine.Doc) { pending = d.AgentPDFText() }) != nil || !pending || time.Now().After(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// snapshotText renders the tab's accessibility snapshot for the agent
+// (o.Root is set from ref).
+func snapshotText(ctx context.Context, tab Tab, o engine.AgentSnapshotOptions, ref string) (string, error) {
+	waitPDFText(ctx, tab)
 	var snap engine.AgentSnapshot
 	var info engine.AgentInfo
 	var rerr error
@@ -88,7 +110,8 @@ func snapshotText(ctx context.Context, tab Tab, ref string, viewportOnly bool, m
 				return
 			}
 		}
-		snap = d.AgentSnapshot(engine.AgentSnapshotOptions{Root: root, MaxNodes: maxNodes, ViewportOnly: viewportOnly, All: all})
+		o.Root = root
+		snap = d.AgentSnapshot(o)
 	})
 	if err != nil {
 		return "", err
@@ -98,13 +121,13 @@ func snapshotText(ctx context.Context, tab Tab, ref string, viewportOnly bool, m
 	}
 	head := fmt.Sprintf("Snapshot of tab %s (%d nodes", tab.ID, snap.Nodes)
 	if snap.Truncated {
-		head += ", truncated"
+		head += fmt.Sprintf(", cut: %d more not shown", snap.Omitted)
 	}
 	if info.Loading {
 		head += ", page still loading"
 	}
 	head += "):"
-	body := "URL: " + info.URL + "\nTitle: " + info.Title + "\n" + snap.Text
+	body := "URL: " + showURL(info.URL) + "\nTitle: " + showTitle(info.Title) + "\n" + snap.Text
 	return head + "\n" + wrapUntrusted(originOf(info.URL), body), nil
 }
 
@@ -317,7 +340,7 @@ func (c *Controller) queryTool(ctx context.Context, t *call) (string, []mcp.Cont
 				line += " (hidden)"
 			}
 			if a.HTML {
-				line += "\n    " + strings.ReplaceAll(d.AgentOuterHTML(n, 2000), "\n", "\n    ")
+				line += "\n    " + strings.ReplaceAll(d.AgentOuterHTML(n, 2000), "\n", "\n    ") // password values masked by the engine before the cut
 			}
 			lines = append(lines, line)
 		}
@@ -339,12 +362,18 @@ func (c *Controller) queryTool(ctx context.Context, t *call) (string, []mcp.Cont
 }
 
 // keyAttrs lists the attributes that identify an element, bounded.
+// Password fields show their value masked.
 func keyAttrs(n *dom.Node) string {
 	var b strings.Builder
+	pw := n.IsHTMLElement("input") && n.InputType() == "password"
 	for _, at := range n.Attrs {
 		switch at.Name {
 		case "id", "class", "name", "type", "href", "src", "role", "aria-label", "placeholder", "value", "title", "alt", "for", "action", "method", "data-testid":
-			fmt.Fprintf(&b, " %s=%q", at.Name, oneLine(at.Value, 80))
+			v := oneLine(at.Value, 80)
+			if pw && at.Name == "value" && v != "" {
+				v = maskedValue
+			}
+			fmt.Fprintf(&b, " %s=%q", at.Name, v)
 		}
 		if b.Len() > 400 {
 			b.WriteString(" …")
@@ -379,10 +408,11 @@ func (c *Controller) textTool(ctx context.Context, t *call) (string, []mcp.Conte
 		if info, err = pageInfo(ctx, t.tab); err != nil {
 			return "", nil, err
 		}
-		if text, err = c.dumpText(ctx, info.URL, a.Cols); err != nil {
+		if text, err = c.dumpText(ctx, t.tab, info, a.Cols); err != nil {
 			return "", nil, err
 		}
 	} else {
+		waitPDFText(ctx, t.tab)
 		var rerr error
 		err := do(ctx, t.tab.Page, func(d *engine.Doc) {
 			info = d.AgentInfo()
@@ -412,9 +442,17 @@ func (c *Controller) textTool(ctx context.Context, t *call) (string, []mcp.Conte
 
 // dumpText renders u with the text-mode renderer (cmd/browser -dump) on
 // a separate, short-lived page sharing the host's profile.
-func (c *Controller) dumpText(ctx context.Context, u string, cols int) (string, error) {
-	if c.blockedURL(u) != "" || u == "" || u == "about:blank" {
+//
+// The page is loaded again in a separate text-mode page under the tab's
+// policy: JavaScript only if the tab runs it, the tab's network
+// recording and offline emulation (its requests show in browser_network).
+func (c *Controller) dumpText(ctx context.Context, tab Tab, info engine.AgentInfo, cols int) (string, error) {
+	u := info.URL
+	if info.Internal || c.blockedURL(u) != "" || u == "" || u == "about:blank" {
 		return "", userErr("nothing to dump")
+	}
+	if tab.Rec.offline.Load() {
+		return "", userErr("the tab emulates offline (browser_emulate): mode=dump loads the page again; use mode=text")
 	}
 	if cols <= 0 {
 		cols = 100
@@ -422,15 +460,20 @@ func (c *Controller) dumpText(ctx context.Context, u string, cols int) (string, 
 	cols = max(20, min(cols, textgrid.MaxCols))
 	cfg := engine.Config{
 		Width: int(float64(cols) * textgrid.CellW), Height: 50 * int(textgrid.CellH), DPR: 1,
-		ScriptingEnabled: true, Fonts: engine.TextFonts(), TextMode: true,
+		ScriptingEnabled: info.Scripting, Fonts: engine.TextFonts(), TextMode: true,
 		OnConsole: func(string, string) {},
 	}
 	if prof := c.cfg.Host.Profile(); prof != nil {
 		l := prof.NewLoader()
+		WrapLoader(l)
 		cfg.Loader, cfg.Profile = l, prof
 	}
 	p := engine.NewPage(cfg)
-	defer func() { go p.Close() }()
+	registerPage(p, tab.Rec) // network attribution and offline emulation
+	defer func() {
+		unregisterPage(p)
+		go p.Close()
+	}()
 	p.Navigate(u)
 	wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	_ = p.WaitIdle(wctx)
@@ -503,3 +546,5 @@ func (c *Controller) styleTool(ctx context.Context, t *call) (string, []mcp.Cont
 
 // b64 is used by resources for blobs.
 var b64 = base64.StdEncoding
+
+const maskedValue = "••••••"

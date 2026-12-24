@@ -29,8 +29,8 @@ func TestOverlayDamage(t *testing.T) {
 		for _, dpr := range []float64{1, 1.5} {
 			t.Run(fmt.Sprint(dpr, tiledMode), func(t *testing.T) {
 				tp := newTestPage(t, false, func(c *Config) { c.DPR = dpr })
-				forceDirectPaint = !tiledMode
-				defer func() { forceDirectPaint = false }()
+				forceDirectPaint.Store(!tiledMode)
+				defer forceDirectPaint.Store(false)
 				tp.load(s.URL + "/p")
 				// damage of the last frame: direct (damage.go) or tiled
 				// recomposited in place (vpcache.go)

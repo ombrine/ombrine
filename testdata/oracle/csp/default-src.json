@@ -1,0 +1,27 @@
+{
+  "title": "CSP default-src 'self' 'nonce-t' covers scripts, styles, images, connect and frames; violation events name the effective and violated directives",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "css": "#a",
+      "prop": "color"
+    },
+    {
+      "css": "#b",
+      "prop": "color"
+    },
+    {
+      "js": "[document.getElementById('self').naturalWidth,document.getElementById('cross').naturalWidth,R.fetch]"
+    },
+    {
+      "js": "R.child||null"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

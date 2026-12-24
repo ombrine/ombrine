@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repro: inline-block button does not vertically center text or baseline</title>
+<style>
+body { margin: 24px; font: 16px sans-serif; }
+.hdr { display: flex; height: 46px; line-height: 46px; background: #222; color: #fff; padding: 0 12px; align-items: center; }
+.wrap { line-height: 46px; font-size: 14.4px; }
+.tip { display: inline-block; height: 34px; line-height: normal; }
+button.save {
+  display: inline-block; height: 34px; line-height: normal; padding: 0 15px;
+  box-sizing: border-box; background: #2563eb; color: #fff; border: 0; border-radius: 4px;
+  font-size: 14.4px;
+}
+</style>
+<p>Desmos header Save button: expected vertically centered inside 46px dark bar (<code>top=5.5px</code>, text centered inside 34px button). Actual (browser-go): text sits at top of button and button protrudes below header (<code>top=12.5px</code>).</p>
+<div class="hdr">
+  <span style="margin-right:16px">Untitled Graph</span>
+  <div class="wrap"><div class="tip"><button class="save" id="save">Save</button></div></div>
+</div>
+<pre id="out"></pre>
+<script>
+var b = document.getElementById('save');
+var h = document.querySelector('.hdr');
+var r = document.createRange(); r.selectNodeContents(b);
+var br = b.getBoundingClientRect(), tr = r.getBoundingClientRect(), hr = h.getBoundingClientRect();
+document.getElementById('out').textContent = JSON.stringify({
+  btnTopRelHeader: Math.round((br.top - hr.top)*10)/10,
+  textTopRelBtn: Math.round((tr.top - br.top)*10)/10,
+  btnBottomOverflow: Math.round((br.bottom - hr.bottom)*10)/10
+});
+</script>

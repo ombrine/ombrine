@@ -3,9 +3,11 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -47,8 +49,15 @@ type ClientInfo struct {
 	Version    string // protocol version requested
 }
 
+// GrantHeader carries the per-client secret of a modern (stateless)
+// client: the server returns it with the first response after the user
+// approved the client, and the client sends it with every later request.
+// Approval is bound to it, never to the self-reported client name.
+const GrantHeader = "Mcp-Grant"
+
 const (
 	approveTimeout = 2 * time.Minute
+	maxRevoked     = 1024 // remembered ended grants and legacy sessions (precise error messages)
 	denyCooldown   = 5 * time.Second // repeated requests after a denial are refused without prompting
 	maxHTTPSess    = 256             // live grants + legacy sessions
 )
@@ -60,10 +69,53 @@ type HTTPHandler struct {
 	tokenSum [32]byte
 
 	mu      sync.Mutex
-	grants  map[string]*Session       // modern: clientInfo.name -> grant
+	grants  map[string]*Session       // modern: grantKey(secret) -> grant
 	legacy  map[string]*legacySession // Mcp-Session-Id -> session
 	pending map[string]*pendingApproval
 	denied  map[string]time.Time
+	// revoked: grant keys and legacy session ids of ended sessions ->
+	// why they ended (bounded; oldest dropped first)
+	revoked    map[string]string
+	revokedSeq []string
+	ending     map[*Session]string // reason recorded just before a session is closed
+	stops      uint64              // CloseAll calls (an approval answered across one is void)
+}
+
+// grantKey is the map key of a grant secret.
+func grantKey(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+const (
+	reasonStopped = "the user ended this agent session (Stop or Disconnect in the browser); do not reconnect unless the user asks you to"
+	reasonExpired = "this agent session expired after a period of inactivity; reconnect (without the old grant) to ask the user for approval again"
+	reasonEnded   = "this agent session has ended; reconnect to ask the user for approval again"
+)
+
+// revokeLocked remembers why the session under key ended (h.mu held).
+func (h *HTTPHandler) revokeLocked(key string, s *Session) {
+	why := h.ending[s]
+	delete(h.ending, s)
+	if why == "" {
+		why = reasonEnded
+	}
+	if _, ok := h.revoked[key]; !ok {
+		h.revokedSeq = append(h.revokedSeq, key)
+		if len(h.revokedSeq) > maxRevoked {
+			delete(h.revoked, h.revokedSeq[0])
+			h.revokedSeq = append(h.revokedSeq[:0:0], h.revokedSeq[1:]...)
+		}
+	}
+	h.revoked[key] = why
+}
+
+func newGrantSecret() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("mcp: no randomness: " + err.Error())
+	}
+	return "g1." + base64.RawURLEncoding.EncodeToString(b[:])
 }
 
 type legacySession struct {
@@ -75,9 +127,7 @@ type legacySession struct {
 }
 
 type pendingApproval struct {
-	done chan struct{}
-	sess *Session
-	err  *RPCError
+	done chan struct{} // closed when the user answered
 }
 
 // NewHTTPHandler returns the Streamable HTTP handler for s.
@@ -99,6 +149,8 @@ func (s *Server) NewHTTPHandler(o HTTPOptions) *HTTPHandler {
 		legacy:   map[string]*legacySession{},
 		pending:  map[string]*pendingApproval{},
 		denied:   map[string]time.Time{},
+		revoked:  map[string]string{},
+		ending:   map[*Session]string{},
 	}
 }
 
@@ -136,12 +188,17 @@ func (h *HTTPHandler) Sessions() []*Session {
 // CloseAll ends every session and grant (the Stop button).
 func (h *HTTPHandler) CloseAll() {
 	h.mu.Lock()
+	h.stops++
 	var all []*Session
-	for _, s := range h.grants {
+	for k, s := range h.grants {
 		all = append(all, s)
+		h.ending[s] = reasonStopped
+		h.revokeLocked(k, s)
 	}
-	for _, ls := range h.legacy {
+	for k, ls := range h.legacy {
 		all = append(all, ls.sess)
+		h.ending[ls.sess] = reasonStopped
+		h.revokeLocked(k, ls.sess)
 	}
 	h.grants = map[string]*Session{}
 	h.legacy = map[string]*legacySession{}
@@ -158,12 +215,16 @@ func (h *HTTPHandler) Close(id string) {
 	for k, s := range h.grants {
 		if s.ID == id {
 			found = append(found, s)
+			h.ending[s] = reasonStopped
+			h.revokeLocked(k, s)
 			delete(h.grants, k)
 		}
 	}
 	for k, ls := range h.legacy {
 		if ls.sess.ID == id {
 			found = append(found, ls.sess)
+			h.ending[ls.sess] = reasonStopped
+			h.revokeLocked(k, ls.sess)
 			delete(h.legacy, k)
 		}
 	}
@@ -176,11 +237,13 @@ func (h *HTTPHandler) Close(id string) {
 func (h *HTTPHandler) pruneLocked() {
 	for k, s := range h.grants {
 		if s.Closed() {
+			h.revokeLocked(k, s)
 			delete(h.grants, k)
 		}
 	}
 	for k, ls := range h.legacy {
 		if ls.sess.Closed() {
+			h.revokeLocked(k, ls.sess)
 			delete(h.legacy, k)
 		}
 	}
@@ -209,6 +272,11 @@ func (h *HTTPHandler) watchIdle(sess *Session) {
 			t.Reset(rest)
 			return
 		}
+		h.mu.Lock()
+		if _, ok := h.ending[sess]; !ok {
+			h.ending[sess] = reasonExpired
+		}
+		h.mu.Unlock()
 		sess.Close()
 	}
 	h.mu.Lock() // t must be assigned before check can run
@@ -395,6 +463,10 @@ func (h *HTTPHandler) delete(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	ls := h.legacy[sid]
 	delete(h.legacy, sid)
+	if ls != nil {
+		h.ending[ls.sess] = "the client ended this session"
+		h.revokeLocked(sid, ls.sess)
+	}
 	h.mu.Unlock()
 	if ls == nil || ls.sess.Closed() {
 		writeError(w, http.StatusNotFound, nil, newError(CodeSessionNotFound, "session not found"))
@@ -444,16 +516,29 @@ func (h *HTTPHandler) post(w http.ResponseWriter, r *http.Request) {
 	// (unless it declares the modern protocol version).
 	pv := r.Header.Get("Mcp-Protocol-Version")
 	modernHeader := pv == LatestVersion
-	if m.method == "initialize" && m.isRequest() && !modernHeader {
+	// (initialize naming a session goes to that session: refused there)
+	if m.method == "initialize" && m.isRequest() && !modernHeader && r.Header.Get("Mcp-Session-Id") == "" {
 		h.legacyInitialize(r, m, rep)
 		return
 	}
 	if sid := r.Header.Get("Mcp-Session-Id"); sid != "" && !modernHeader {
 		h.mu.Lock()
+		h.pruneLocked()
 		ls := h.legacy[sid]
+		why := h.revoked[sid]
 		h.mu.Unlock()
 		if ls == nil || ls.sess.Closed() {
-			writeError(w, http.StatusNotFound, m.id, newError(CodeSessionNotFound, "session not found: start a new session with initialize"))
+			if why == reasonStopped {
+				// not 404: that would make the client re-initialize at
+				// once and prompt the user again
+				writeError(w, http.StatusForbidden, m.id, newError(CodeNotApproved, "%s", why))
+				return
+			}
+			msg := "session not found: start a new session with initialize"
+			if why != "" {
+				msg = why
+			}
+			writeError(w, http.StatusNotFound, m.id, newError(CodeSessionNotFound, "%s", msg))
 			return
 		}
 		h.legacyRequest(r, m, ls, rep)
@@ -587,10 +672,13 @@ func (h *HTTPHandler) modern(r *http.Request, m *message, rep *httpReply) {
 	}
 	c := &conn{transport: "http"}
 	if m.method != "server/discover" {
-		sess, aerr := h.grant(r, mi)
+		sess, secret, aerr := h.grant(r, mi)
 		if aerr != nil {
 			rep.error(m.id, aerr, false)
 			return
+		}
+		if secret != "" {
+			rep.w.Header().Set(GrantHeader, secret)
 		}
 		c.sess = sess
 		h.dispatch(r.Context(), c, m, rep, nil)
@@ -600,25 +688,42 @@ func (h *HTTPHandler) modern(r *http.Request, m *message, rep *httpReply) {
 	rep.finish(m.id, res, rerr, false)
 }
 
-// grant returns the live grant for the client's label, asking Approve
-// (once for concurrent requests) if there is none.
-func (h *HTTPHandler) grant(r *http.Request, mi metaInfo) (*Session, *RPCError) {
+// grant returns the session of a modern request. A request carrying a
+// grant secret (GrantHeader) gets that grant's session, or an error when
+// it ended; one without asks Approve (once for concurrent requests of a
+// client label) and returns a new grant with its secret, which the
+// client must send back. Grants are never found by the self-reported
+// client name: a second client with the same token and name is a new
+// client and needs the user's approval.
+func (h *HTTPHandler) grant(r *http.Request, mi metaInfo) (*Session, string, *RPCError) {
+	if gs := strings.TrimSpace(r.Header.Get(GrantHeader)); gs != "" {
+		key := grantKey(gs)
+		h.mu.Lock()
+		h.pruneLocked()
+		s := h.grants[key]
+		why := h.revoked[key]
+		h.mu.Unlock()
+		if s != nil && !s.Closed() {
+			return s, "", nil
+		}
+		if why == "" {
+			why = "unknown " + GrantHeader + " value: reconnect without it to ask the user for approval"
+		}
+		return nil, "", &RPCError{Code: CodeNotApproved, Message: why, HTTPStatus: http.StatusForbidden}
+	}
 	key := mi.client.Name
 	h.mu.Lock()
-	if s := h.grants[key]; s != nil && !s.Closed() {
-		h.mu.Unlock()
-		return s, nil
-	}
 	if t, ok := h.denied[key]; ok && time.Since(t) < denyCooldown {
 		h.mu.Unlock()
-		return nil, &RPCError{Code: CodeNotApproved, Message: "not approved by the user", HTTPStatus: http.StatusForbidden}
+		return nil, "", &RPCError{Code: CodeNotApproved, Message: "not approved by the user", HTTPStatus: http.StatusForbidden}
 	}
 	p := h.pending[key]
 	if p == nil {
+		stops := h.stops
 		h.pruneLocked()
 		if len(h.grants)+len(h.legacy) >= maxHTTPSess {
 			h.mu.Unlock()
-			return nil, &RPCError{Code: CodeBusy, Message: "too many sessions", HTTPStatus: http.StatusServiceUnavailable}
+			return nil, "", &RPCError{Code: CodeBusy, Message: "too many sessions", HTTPStatus: http.StatusServiceUnavailable}
 		}
 		p = &pendingApproval{done: make(chan struct{})}
 		h.pending[key] = p
@@ -629,28 +734,43 @@ func (h *HTTPHandler) grant(r *http.Request, mi metaInfo) (*Session, *RPCError) 
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), approveTimeout)
 		sess, err := h.approve(ctx, ci)
 		cancel()
+		secret := ""
 		h.mu.Lock()
 		delete(h.pending, key)
-		if err != nil {
+		switch {
+		case err != nil:
 			h.denied[key] = time.Now()
-			p.err = err
-		} else {
-			h.grants[key] = sess
-			p.sess = sess
+		case sess.Closed() || h.stops != stops:
+			// Stop while the prompt was open or right after the answer:
+			// the session never starts
+			err = &RPCError{Code: CodeNotApproved, Message: reasonStopped, HTTPStatus: http.StatusForbidden}
+		default:
+			secret = newGrantSecret()
+			h.grants[grantKey(secret)] = sess
 		}
 		close(p.done)
 		h.mu.Unlock()
-		if sess != nil {
-			h.watchIdle(sess)
+		if err != nil {
+			if sess != nil {
+				sess.Close()
+			}
+			return nil, "", err
 		}
-		return sess, err
+		h.watchIdle(sess)
+		return sess, secret, nil
 	}
 	h.mu.Unlock()
+	// Another request without a grant and with the same client label is
+	// waiting for the user. Its approval (and grant secret) belongs to
+	// that request's client only: the label is self-reported, so this
+	// request may come from a different client. Wait for the answer, then
+	// let the client retry: with the Mcp-Grant header if the approved
+	// response was its own, otherwise with a prompt of its own.
 	select {
 	case <-p.done:
-		return p.sess, p.err
+		return nil, "", &RPCError{Code: CodeBusy, Message: "another request with this client name was waiting for the user's approval; retry, sending the " + GrantHeader + " header if a response gave you one", HTTPStatus: http.StatusServiceUnavailable}
 	case <-r.Context().Done():
-		return nil, newError(CodeNotApproved, "request cancelled while waiting for approval")
+		return nil, "", newError(CodeNotApproved, "request cancelled while waiting for approval")
 	}
 }
 
@@ -736,6 +856,9 @@ func (h *HTTPHandler) legacyInitialize(r *http.Request, m *message, rep *httpRep
 		rep.error(m.id, &RPCError{Code: CodeNotApproved, Message: "not approved by the user", HTTPStatus: http.StatusForbidden}, true)
 		return
 	}
+	h.mu.Lock()
+	stops := h.stops
+	h.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), approveTimeout)
 	sess, aerr := h.approve(ctx, ClientInfo{Client: client, RemoteAddr: r.RemoteAddr, Legacy: true, Version: v})
 	cancel()
@@ -749,6 +872,12 @@ func (h *HTTPHandler) legacyInitialize(r *http.Request, m *message, rep *httpRep
 	ls := &legacySession{sess: sess, conn: &conn{sess: sess, transport: "http"}, inflight: map[string]context.CancelFunc{}}
 	ls.conn.legacy.Store(&legacyState{version: v, client: client})
 	h.mu.Lock()
+	if sess.Closed() || h.stops != stops {
+		h.mu.Unlock()
+		sess.Close()
+		rep.error(m.id, &RPCError{Code: CodeNotApproved, Message: reasonStopped, HTTPStatus: http.StatusForbidden}, true)
+		return
+	}
 	h.legacy[sess.ID] = ls
 	h.mu.Unlock()
 	h.watchIdle(sess)

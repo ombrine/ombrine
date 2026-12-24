@@ -110,6 +110,10 @@ func (w *Window) bodyStreamValue(b *body) js.Value {
 	if st == nil {
 		return js.Null
 	}
+	if b.stream == nil && b.live != nil && !b.used {
+		// a streaming fetch() body (fetch_live.go)
+		b.stream, b.streamOnly = b.live.jsStream(st), true
+	}
 	if b.stream == nil {
 		b.stream = st.bytesStream(b.data)
 		if b.used {
@@ -270,6 +274,9 @@ func (st *streamsRT) readAllBytes(s *readableStream, done func([]byte), fail fun
 
 // cloneBody implements "clone a body": a body with a stream is teed.
 func (w *Window) cloneBody(b *body) body {
+	if b.live != nil && b.stream == nil && !b.null {
+		w.bodyStreamValue(b) // a streaming body is teed through its stream
+	}
 	cp := *b
 	if b.stream == nil || b.null {
 		return cp

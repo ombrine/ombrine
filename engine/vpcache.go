@@ -67,6 +67,9 @@ type vpCache struct {
 	// its viewport-layer content changed (commitCompositor keeps its
 	// viewport layer capture)
 	vpSame bool
+	// vpChanged: the last stationary recomposite repainted viewport-layer
+	// content (reset by commitCompositor)
+	vpChanged bool
 }
 
 // stationaryFrames enables partial recomposition of stationary tiled
@@ -96,14 +99,16 @@ func (p *Page) bandDamage(tc *tileCache, first, last, syDev int) (devs []image.R
 			devs = addDisjoint(devs, d)
 		}
 	}
-	for i := first; i <= last; i++ {
-		b := tc.bands[i]
-		switch {
-		case b == nil || !b.valid:
-			add(i, image.Rect(0, 0, tc.w, tileBandDev))
-		default:
-			for _, r := range b.dirty {
-				add(i, r)
+	for sl := 0; sl < max(tc.nScroll, 1); sl++ {
+		for i := first; i <= last; i++ {
+			b := tc.bands[bandKey(sl, i)]
+			switch {
+			case b == nil || !b.valid:
+				add(i, image.Rect(0, 0, tc.w, tileBandDev))
+			default:
+				for _, r := range b.dirty {
+					add(i, r)
+				}
 			}
 		}
 	}
@@ -164,9 +169,6 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 			vsigs[v] = true
 		}
 	}
-	if !animRect.Empty() {
-		rects = append(rects, animRect)
-	}
 	sel := selectionRects(tree)
 	rects = append(rects, rectsChanged(vc.sel, sel)...) // (find.go)
 	ovlSt := ds.overlayState()
@@ -178,14 +180,31 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 	vpSame := true
 	devs := append([]image.Rectangle(nil), band...)
 	frameR := p.frame.Rect
-	for _, r := range rects {
+	// (animated images: a viewport-layer change only where a viewport
+	// item painting an image is; one in the scrolling content, the usual
+	// case, keeps the compositor's capture)
+	if !animRect.Empty() {
+		rects = append(rects, animRect)
+	}
+	animAt := len(rects) - 1
+	if animRect.Empty() {
+		animAt = -1
+	}
+	for j, r := range rects {
 		if r.Empty() || !finiteRectE(r) {
 			continue
 		}
 		d := image.Rect(int(math.Floor(math.Max((r.Min.X-ds.scrollX)*dpr, -1e9)))-1, int(math.Floor(math.Max((r.Min.Y-ds.scrollY)*dpr, -1e9)))-1,
 			int(math.Ceil(math.Min((r.Max.X-ds.scrollX)*dpr, 1e9)))+1, int(math.Ceil(math.Min((r.Max.Y-ds.scrollY)*dpr, 1e9)))+1).Intersect(frameR)
-		if !d.Empty() {
-			devs = addDisjoint(devs, d)
+		if d.Empty() {
+			continue
+		}
+		devs = addDisjoint(devs, d)
+		if j != animAt {
+			vpSame = false
+			continue
+		}
+		if tree.ViewportImagesIn(r) {
 			vpSame = false
 		}
 	}
@@ -193,11 +212,22 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 	// read the whole border box under them: damage touching one
 	// recomposites whole
 	if len(devs) > 0 {
-		for _, sg := range tree.ViewportSegments(geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY))) {
-			if sg.Backdrop == nil {
-				continue
+		base := geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY))
+		var bds []image.Rectangle
+		for _, sg := range tree.ViewportSegments(base) {
+			if sg.Backdrop != nil {
+				bds = append(bds, sg.Backdrop.Dev())
 			}
-			bd := sg.Backdrop.Dev()
+		}
+		if tc.nScroll > 1 {
+			// (and those of the layers in paint order, scrolling content's)
+			for _, l := range tc.plan {
+				for _, bd := range tree.LayerBackdrops(l, base) {
+					bds = append(bds, bd.Dev())
+				}
+			}
+		}
+		for _, bd := range bds {
 			for _, d := range devs {
 				if d.Overlaps(bd) {
 					return false
@@ -238,7 +268,7 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 	vc.tree, vc.dgen, vc.escGen = tree, tree.ViewportGen(), ds.elemScrollGen
 	vc.items, vc.fragile, vc.vsigs, vc.sel = items, fragile, vsigs, sel
 	vc.ovl, vc.ovlPh, vc.ovlSt = ovl, ds.in.blinkPhase(), ovlSt
-	vc.vpSame = vpSame
+	vc.vpSame, vc.vpChanged = vpSame, !vpSame
 	return true
 }
 
@@ -277,9 +307,13 @@ func (p *Page) recomposite(ds *docState, tree *layout.Tree, devs []image.Rectang
 	c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
 	m := float64(layout.BandMargin)
 	docU := geom.Rect{Min: geom.Pt(float64(u.Min.X)/dpr+sx-m, float64(u.Min.Y)/dpr+sy-m), Max: geom.Pt(float64(u.Max.X)/dpr+sx+m, float64(u.Max.Y)/dpr+sy+m)}
-	c.Save()
-	tree.PaintViewportLayer(c, docU.Intersect(p.vpView(ds)))
-	c.Restore()
+	if tc.nScroll > 1 {
+		p.composeLayers(ds, tree, devs) // (layers in paint order: complayers.go)
+	} else {
+		c.Save()
+		tree.PaintViewportLayer(c, docU.Intersect(p.vpView(ds)))
+		c.Restore()
+	}
 	ds.paintFrames(c)
 }
 

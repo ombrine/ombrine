@@ -95,6 +95,12 @@ func (p *Page) a11yStep() {
 	if st.m == nil {
 		return
 	}
+	if p.layoutHeld() {
+		// a hidden page that gave its layout back (hiddenlayout.go):
+		// the tree is brought up to date when the page is shown;
+		// actions and queries from the bridges still lay out
+		return
+	}
 	ds := p.cur
 	if ds == nil || ds.doc == nil {
 		return

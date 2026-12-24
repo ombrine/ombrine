@@ -291,7 +291,7 @@ func TestTabsPinnedAndGroups(t *testing.T) {
 	})
 	h.shot("tabs-group-collapsed.png")
 	// activating a tab of a collapsed group (Ctrl+2) expands it
-	h.key("2", "2", platform.ModCtrl)
+	h.key("2", "2", accelMod())
 	h.waitFor("expand", func() bool { return !g.collapsed && h.b.active == 1 })
 	// closing a tab left of the active one keeps the active tab
 	h.on(func() {
@@ -386,7 +386,7 @@ func TestTabsSearchShortcutsOverflow(t *testing.T) {
 	srv := tabServer(t)
 	h := startTabs(t, Config{Home: srv.URL + "/p/0"}, false)
 	h.openTabs(srv, 1, 5)
-	h.key("A", "", platform.ModCtrl|platform.ModShift)
+	h.key("A", "", accelMod()|platform.ModShift)
 	h.waitFor("tab search", func() bool { return h.b.tx.search != nil })
 	for _, r := range "p3" {
 		h.key(string(r), string(r), 0)
@@ -395,9 +395,9 @@ func TestTabsSearchShortcutsOverflow(t *testing.T) {
 	h.shot("tabs-search.png")
 	h.key("Enter", "", 0)
 	h.waitFor("switched", func() bool { return h.b.tx.search == nil && tabTitle(h.b.cur()) == "P3" })
-	h.key("1", "1", platform.ModCtrl)
+	h.key("1", "1", accelMod())
 	h.waitFor("ctrl+1", func() bool { return h.b.active == 0 })
-	h.key("9", "9", platform.ModCtrl)
+	h.key("9", "9", accelMod())
 	h.waitFor("ctrl+9", func() bool { return h.b.active == len(h.b.tabs)-1 })
 	h.key("PageUp", "", platform.ModCtrl|platform.ModShift)
 	h.waitFor("move left", func() bool { return h.b.active == len(h.b.tabs)-2 && tabTitle(h.b.cur()) == "P5" })
@@ -506,11 +506,8 @@ func TestTabsMemorySaver(t *testing.T) {
 		if text.x.disc != nil {
 			t.Error("tab with typed text discarded")
 		}
-		form.mu.Lock()
-		img := form.img
-		form.mu.Unlock()
-		if img != nil || tabTitle(form) != "Form" {
-			t.Errorf("discarded tab: frame kept %v, title %q", img != nil, tabTitle(form))
+		if has := tabHasFrame(form); has || tabTitle(form) != "Form" { // (framemem.go)
+			t.Errorf("discarded tab: frame kept %v, title %q", has, tabTitle(form))
 		}
 		if form.x.disc.scrollY < 1000 || len(form.x.disc.controls) != 2 {
 			t.Errorf("saved state: scroll %v controls %+v", form.x.disc.scrollY, form.x.disc.controls)
@@ -526,8 +523,12 @@ func TestTabsMemorySaver(t *testing.T) {
 	h.shot("tabs-discarded.png")
 	// activating it reloads and restores the state
 	h.on(func() { h.b.switchTab(h.b.tabIndex(form)) })
-	h.waitFor("restored", func() bool { return form.x.disc == nil && h.b.tx.toast != "" })
-	h.shot("tabs-discard-notice.png")
+	h.waitFor("restored", func() bool { return form.x.disc == nil })
+	h.on(func() {
+		if h.b.tx.toast != "" {
+			t.Errorf("notice %q shown for a reactivated tab", h.b.tx.toast) // (no toast each time)
+		}
+	})
 	waitUntil(t, "state restored", func() bool {
 		ok := false
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -615,6 +616,10 @@ func TestTabsDiscardFreesMemory(t *testing.T) {
 		for _, x := range h.b.tabs {
 			if x.x.disc != nil {
 				n++
+			} else if x != h.b.cur() {
+				// a busy page can miss the state check's deadline (2 s,
+				// under load): try again, as the memory saver would
+				h.b.discardTab(x)
 			}
 		}
 		return n == 19
@@ -624,8 +629,14 @@ func TestTabsDiscardFreesMemory(t *testing.T) {
 	if !ok {
 		t.Fatal("discarded pages did not shut down")
 	}
-	time.Sleep(200 * time.Millisecond)
+	// the pages' goroutines, cleanups and timers let go asynchronously
+	// (and other tests' leftovers may still be collectable): collect
+	// until the heap settles, with a deadline
 	after := liveHeap()
+	for deadline := time.Now().Add(15 * time.Second); after > before/2 && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+		after = liveHeap()
+	}
 	t.Logf("live heap with 20 heavy tabs: %.1f MB; after discarding 19: %.1f MB (%.0f%% freed)",
 		float64(before)/(1<<20), float64(after)/(1<<20), 100*(1-float64(after)/float64(before)))
 	if after > before/2 {
@@ -666,7 +677,7 @@ func TestTabsWindows(t *testing.T) {
 	h.mu.Unlock()
 	waitUntil(t, "window title", func() bool { return strings.HasPrefix(w2.Title(), "moved 42") })
 	// Ctrl+N in the first window opens a third window
-	h.key("n", "n", platform.ModCtrl)
+	h.key("n", "n", accelMod())
 	waitUntil(t, "third window", func() bool { return h.b.app.count() == 3 })
 	// closing the second window leaves the others running
 	w2.Inject(platform.CloseEvent{})

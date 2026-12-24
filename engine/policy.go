@@ -91,7 +91,7 @@ func navigationAllowed(initiator, u *url.URL, topLevel bool) error {
 				return errBlockedScheme
 			}
 			return nil
-		case "search", "history", "bookmarks", "settings", "downloads", "passwords", "addresses":
+		case "search", "history", "bookmarks", "settings", "downloads", "passwords", "passkeys", "addresses", "welcome", "newtab", "version", "credits", "help":
 			// an internal page may link to further result pages and to
 			// the other internal pages
 			if topLevel && isInternalPage(initiator) {
@@ -167,10 +167,22 @@ func redactURL(u *url.URL) string {
 // OnOpenTab. Popup blocking: a new tab needs (and consumes) transient
 // user activation (engine/activation.go), so script cannot open tabs
 // without a user gesture (el.click() and form.submit() included).
-func (ds *docState) openTab(href string) {
+func (ds *docState) openTab(href string) { ds.openTabRef(href, "") }
+
+// openTabRef is openTab with the referrer policy of the initiating
+// element ("" = the document's; referrer.go).
+func (ds *docState) openTabRef(href, refPolicy string) {
 	p := ds.p
 	if !p.canOpenTabs() {
 		return
+	}
+	for d, i := ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
+		if d.unloading || d.unloaded {
+			// no pop-ups from pagehide/unload (Chrome): the page is
+			// leaving, or the tab is closing
+			p.console("error", "Blocked opening a new window during pagehide or unload.")
+			return
+		}
 	}
 	u, err := netload.Resolve(ds.baseURL(), href)
 	if err != nil || u == nil {
@@ -197,13 +209,17 @@ func (ds *docState) openTab(href string) {
 		p.console("error", "Blocked opening '"+redactURL(u)+"' in a new window: not supported for this document")
 		return
 	}
-	if !ds.consumeActivation() {
+	if !p.agentAllowEffect(AgentEffect{Kind: AgentEffectNewTab, URL: u.String()}) { // agentapi_guard.go
+		return
+	}
+	if !ds.consumeActivation() && !ds.popupsWithoutGesture() { // the site's pop-ups setting (popups.go)
 		p.console("error", "Blocked opening '"+redactURL(u)+"' in a new window: popup blocked (no user activation)")
 		return
 	}
 	if p.cfg.OnNewTab != nil {
 		// the new tab's navigation keeps its initiator (NavigateFrom)
-		r := NewTabRequest{URL: u.String(), Initiator: ds.url.String()}
+		r := NewTabRequest{URL: u.String(), Initiator: ds.url.String(), ReferrerPolicy: ds.reqRefPolicy(refPolicy)}
+		r.Popup = p.takePopupLink() // window.open's context (popup.go)
 		if sb != nil {
 			r.Sandbox = *sb
 		}

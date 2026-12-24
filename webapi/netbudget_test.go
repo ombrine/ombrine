@@ -1,6 +1,6 @@
 package webapi_test
 
-// Network resource limits (SECURITY_STATUS.md top 2, 5, 10): request
+// Network resource limits (docs/security-status.md top 2, 5, 10): request
 // scheduling, buffered-body budget, WebSocket caps and backpressure,
 // timer pass limits, WebSocket Mixed Content / HSTS.
 
@@ -139,9 +139,12 @@ func TestNetConnectionFlood(t *testing.T) {
 	}
 }
 
-// Unread response bodies are charged to the page's budget: past it,
-// fetches fail with a network error instead of growing memory, and the
-// charge returns when the responses become garbage.
+// Unread response bodies cannot grow memory: fetch() bodies stream
+// (fetch_live.go), so an unread body holds at most its read-ahead
+// (charged to the page's budget) and its connection, and later requests
+// to the host wait for a connection, as in Chromium over HTTP/1.1. When
+// the responses become garbage their bodies are closed and the waiting
+// requests proceed.
 func TestNetUnreadBodyFlood(t *testing.T) {
 	// small by default; BROWSERGO_FLOOD=1 (lab machines only) runs the real
 	// 512 MiB budget against 200 x 8 MiB responses
@@ -163,29 +166,41 @@ func TestNetUnreadBodyFlood(t *testing.T) {
 	var before runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	e.Run(fmt.Sprintf(`var keep = [], ok = 0, err = 0;
-	  for (let i = 0; i < %d; i++) fetch("/b?" + i).then(r => { keep.push(r); ok++ }, () => err++);`, n))
-	if !e.Wait(60*time.Second, func() bool { return e.String(`String(ok + err)`) == fmt.Sprint(n) }) {
-		t.Fatalf("fetches did not settle: %s", e.String(`ok + "/" + err`))
+	e.Run(fmt.Sprintf(`var keep = [], keepOn = true, ok = 0, err = 0;
+	  for (let i = 0; i < %d; i++) fetch("/b?" + i).then(r => { if (keepOn) keep.push(r); ok++ }, () => err++);`, n))
+	if !e.Wait(10*time.Second, func() bool { return e.Eval(`ok`).Export().(float64) >= 4 }) {
+		t.Fatalf("fetches did not start: %s", e.String(`ok + "/" + err`))
 	}
-	held, reserved, _, _, _ := e.W.NetBudgetUsageForTest()
+	time.Sleep(500 * time.Millisecond)
+	e.RunTasks()
+	held, reserved, inflight, queued, _ := e.W.NetBudgetUsageForTest()
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
-	t.Logf("ok %s err %s, held %d MiB, reserved %d, heap +%d MiB (peak sys %d MiB)", e.String(`String(ok)`), e.String(`String(err)`),
-		held>>20, reserved, (int64(after.HeapInuse)-int64(before.HeapInuse))>>20, after.Sys>>20)
+	t.Logf("ok %s err %s, held %d KiB, reserved %d, in flight %d, queued %d, heap +%d MiB (peak sys %d MiB)", e.String(`String(ok)`), e.String(`String(err)`),
+		held>>10, reserved, inflight, queued, (int64(after.HeapInuse)-int64(before.HeapInuse))>>20, after.Sys>>20)
 	if held > limit {
 		t.Errorf("held %d > limit %d", held, limit)
 	}
-	if ok := int64(e.Eval(`ok`).Export().(float64)); ok > limit/int64(size) || ok < 4 {
-		t.Errorf("%v unread %d MiB responses kept with a %d MiB budget", ok, size>>20, limit>>20)
+	if ok := int64(e.Eval(`ok`).Export().(float64)); held > ok*(1<<20) {
+		t.Errorf("%d bytes held for %d unread bodies", held, ok)
 	}
 	if d := int64(after.HeapInuse) - int64(before.HeapInuse); d > 3*limit {
 		t.Errorf("heap grew by %d MiB", d>>20)
 	}
-	// drop them: after a collection the budget is free again
-	e.Run(`keep = []`)
+	// drop them: once collected, their bodies close and the waiting
+	// requests run (and are dropped too)
+	e.Run(`keep = []; keepOn = false;`)
+	if !e.Wait(60*time.Second, func() bool {
+		runtime.GC()
+		return e.String(`String(ok + err)`) == fmt.Sprint(n)
+	}) {
+		t.Fatalf("fetches did not settle after the responses were dropped: %s", e.String(`ok + "/" + err`))
+	}
 	e.Run(fmt.Sprintf(`var ok2 = 0, err2 = 0; for (let i = 0; i < 8; i++) fetch("/c?" + i).then(r => r.text()).then(t => ok2 += t.length === %d, () => err2++);`, size))
-	if !e.Wait(60*time.Second, func() bool { return e.String(`String(ok2 + err2)`) == "8" }) {
+	if !e.Wait(60*time.Second, func() bool {
+		runtime.GC()
+		return e.String(`String(ok2 + err2)`) == "8"
+	}) {
 		t.Fatalf("fetches after release did not settle")
 	}
 	if got := e.String(`ok2 + "/" + err2`); got != "8/0" {

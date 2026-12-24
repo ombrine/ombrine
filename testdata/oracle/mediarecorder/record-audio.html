@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<title>MediaRecorder recording Web Audio (audio/webm, Opus and PCM)</title>
+<script src="reclog.js"></script>
+<body>
+<script>
+var R = {};
+var ac = new AudioContext();
+var osc = ac.createOscillator();
+var dst = ac.createMediaStreamDestination();
+osc.connect(dst);
+osc.start();
+var as = dst.stream;
+(async function () {
+  R.ctx = ac.state;
+  await sleep(200);
+  var m = new MediaRecorder(as);
+  var log = recLog(m);
+  m.start();
+  await sleep(600);
+  m.stop();
+  await waitLog(log, 'stop:');
+  R.log = log;
+  R.head = await head(m.blobs[0], 4);
+  R.state = m.state;
+  var m2 = new MediaRecorder(as, {mimeType: 'audio/webm;codecs=pcm'});
+  var log2 = recLog(m2);
+  m2.start(100);
+  await sleep(600);
+  m2.stop();
+  await waitLog(log2, 'stop:');
+  R.log2 = [log2[0], log2[1], log2[log2.length - 1]];
+  R.slices = m2.blobs.length >= 3;
+  var m3 = new MediaRecorder(as, {mimeType: 'video/webm'});
+  var log3 = recLog(m3);
+  m3.start();
+  await sleep(300);
+  m3.stop();
+  await waitLog(log3, 'stop:');
+  R.log3 = log3;
+  R.done = true;
+})().catch(function (e) { R.err = String(e); R.done = true; });
+</script>

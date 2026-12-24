@@ -53,10 +53,11 @@ func TestMCPRemoteTools(t *testing.T) {
 	if !strings.Contains(search.Spec.Description, "[notes MCP server]") {
 		t.Errorf("description %q", search.Spec.Description)
 	}
-	if a := search.describe(ctxT(t), json.RawMessage(`{"q":"x"}`)); a.Risk != RiskRead {
-		t.Errorf("read-only tool risk %v", a.Risk)
+	// an untrusted server's readOnlyHint is only a hint: it still asks
+	if a := search.describe(ctxT(t), json.RawMessage(`{"q":"x"}`)); a.Risk != RiskAlways {
+		t.Errorf("read-only tool of an untrusted server: risk %v", a.Risk)
 	}
-	if a := del.describe(ctxT(t), nil); a.Risk != RiskAct {
+	if a := del.describe(ctxT(t), nil); a.Risk != RiskAlways {
 		t.Errorf("unannotated tool risk %v", a.Risk)
 	}
 	out, err := search.Run(ctxT(t), json.RawMessage(`{"q":"milk"}`))
@@ -85,6 +86,9 @@ func TestMCPRemoteTools(t *testing.T) {
 	conn2.AddTools(ts2, tools2)
 	if a := ts2.Get("mcp_notes_delete_note").describe(ctxT(t), nil); a.Risk != RiskRead {
 		t.Errorf("trusted server risk %v", a.Risk)
+	}
+	if a := ts2.Get("mcp_notes_search_notes").describe(ctxT(t), json.RawMessage(`{"q":"x"}`)); a.Risk != RiskRead {
+		t.Errorf("trusted server read-only risk %v", a.Risk)
 	}
 
 	// wrong token: an error that does not contain the token

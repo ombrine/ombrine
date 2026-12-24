@@ -160,7 +160,11 @@ func TestHistoryPageDaysAndActions(t *testing.T) {
 
 	// delete a day: yesterday
 	yday := atDay(1, 0, 0).Format("2006-01-02")
-	ipAct(tp, formWith("op", "delsel"), nil, "delday="+yday)
+	ipAct(tp, formWith("op", "delsel"), nil, "confirmday="+yday) // asks first
+	if !strings.Contains(docText(tp), "Delete the history of") || h.Len() < 2 {
+		t.Fatalf("no confirmation before deleting a day: %q", docText(tp))
+	}
+	ipAct(tp, formWith("delday", yday), nil, "delday="+yday)
 	for _, v := range h.Visits() {
 		if sameDay(v.Time.Local(), atDay(1, 0, 0)) {
 			t.Fatalf("visit of yesterday left after delday: %+v", v)

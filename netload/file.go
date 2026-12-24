@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"syscall"
 )
 
 var (
@@ -69,7 +68,7 @@ func (l *Loader) fetchFile(req *Request, limit int64) (*Response, error) {
 	}
 	// O_NONBLOCK: opening a FIFO without a writer (or some devices) would
 	// otherwise block forever; non-regular files are rejected below.
-	const flag = os.O_RDONLY | syscall.O_NONBLOCK
+	const flag = os.O_RDONLY | oNonblock
 	var f *os.File
 	switch {
 	case !guarded:

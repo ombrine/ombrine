@@ -45,7 +45,11 @@ func (ds *docState) fetchCORSPrio(u *url.URL, dest netload.Destination, cred web
 // fetchCORSPolicy is fetchCORSPrio with a referrer policy ("" for the
 // default; the preload scanner passes the element's).
 func (ds *docState) fetchCORSPolicy(u *url.URL, dest netload.Destination, cred webapi.CORSSetting, prov *fetchProv, prio int, refPolicy string) *future {
-	if f := ds.takeCORSPreload(u, dest, cred, prov); f != nil {
+	ri := ds.takeCSPReq()
+	if !ds.cspPrecheck(dest, u, &ri) { // Content Security Policy (csp.go)
+		return cspBlockedFuture(u)
+	}
+	if f := ds.takeCORSPreload(u, dest, cred, prov, ri.integrity); f != nil {
 		return f
 	}
 	key := u.String()
@@ -60,15 +64,24 @@ func (ds *docState) fetchCORSPolicy(u *url.URL, dest netload.Destination, cred w
 		ds.p.console("error", err.Error()+": "+redactURL(u))
 		return f
 	}
+	if dest == netload.DestScript && !ds.scriptURLAdmitted(u) { // scripts off, or first-party only (sitesettings.go)
+		f := newFuture(key)
+		f.resolve(nil, &netload.BlockedError{URL: u})
+		return f
+	}
 	ds.resCount++
 	req := secfetch.Request{URL: u, Dest: dest, Mode: secfetch.CORS, Origin: ds.org,
-		Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace, ReferrerPolicy: refPolicy}
+		Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace, ReferrerPolicy: ds.reqRefPolicy(refPolicy),
+		Referrer: ds.refURL(), NoReferrer: ds.refNone(), // referrer.go
+		CrossSiteAncestor: ds.crossSiteAncestor()}
 	if cred == webapi.CORSUseCredentials {
 		req.Credentials = secfetch.CredInclude
 	}
 	loader := ds.p.loader
 	warn := ds.mixedContentObserver(u, dest)
-	return ds.trackRes(ds.p.fetch.startFunc(ds.ctx, u, dest, prio, func(ctx context.Context) (*netload.Response, error) {
+	f := ds.trackRes(ds.p.fetch.startFunc(ds.cspFetchCtx(ri), u, dest, prio, func(ctx context.Context) (*netload.Response, error) {
+		req := req
+		cspSecfetch(ctx, &req) // upgrade-insecure-requests, redirect checks (csp.go)
 		r, err := secfetch.Fetch(ctx, loader, req)
 		if err != nil {
 			warn(err)
@@ -77,6 +90,8 @@ func (ds *docState) fetchCORSPolicy(u *url.URL, dest netload.Destination, cred w
 		prov.tainting = r.Tainting
 		return r.Response, nil
 	}, nil), dest, true)
+	f.refPol = req.ReferrerPolicy // (preloadRefOK)
+	return f
 }
 
 // noCORSClean reports whether a no-cors response is CORS-same-origin with

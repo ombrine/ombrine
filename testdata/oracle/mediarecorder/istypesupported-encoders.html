@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<title>MediaRecorder.isTypeSupported for codecs that need optional encoders</title>
+<script>
+var types = ["video/webm;codecs=vp9", "video/webm;codecs=vp9.0", "video/webm;codecs=h264", "video/webm;codecs=avc1",
+  "video/webm;codecs=av1", "video/webm;codecs=av01", "video/x-matroska;codecs=avc1", "video/x-matroska;codecs=h264",
+  "video/webm;codecs=vp8,vp9", "video/webm;codecs=avc1.42E01E", "video/mp4", "audio/mp4", "video/mp4;codecs=avc1",
+  "video/mp4;codecs=avc1,opus", "video/mp4;codecs=vp9", "video/mp4;codecs=av01", "video/mp4;codecs=opus", "audio/mp4;codecs=opus"];
+var R = types.map(function (t) { return JSON.stringify(t) + ':' + MediaRecorder.isTypeSupported(t); });
+</script>

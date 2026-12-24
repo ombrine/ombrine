@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<title>WebCodecs answers where we follow the spec and WPT rather than Chromium 156</title>
+<body>
+<script>
+var R = {};
+function sup(cls, cfg) {
+  return cls.isConfigSupported(cfg).then(function (s) { return s.supported; }, function (e) { return e.name; });
+}
+Promise.all([
+  // VP9 profile constraints and AV1 12-bit outside profile 2 (WPT vp9-codec-string-profile-constraints)
+  Promise.all(['vp09.00.10.10', 'vp09.02.10.08', 'av01.0.04M.12'].map(function (c) { return sup(VideoDecoder, {codec: c}); })),
+  // Opus bitrate 0 and below 6000 are invalid (WPT audio-encoder-config: TypeError)
+  Promise.all([1, 0].map(function (b) { return sup(AudioEncoder, {codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: b}); }))
+]).then(function (r) { R.strict = r; window.done = true; });
+var rgba = new VideoFrame(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), {format: 'RGBA', codedWidth: 2, codedHeight: 1, timestamp: 2});
+R.swizzle = [];
+['BGRA', 'RGBX'].forEach(function (f) {
+  var d = new Uint8Array(8);
+  rgba.copyTo(d, {format: f}).then(function () { R.swizzle.push(f + ':' + Array.from(d).join(' ')); }, function (e) { R.swizzle.push(f + ':' + e.name); });
+});
+</script>

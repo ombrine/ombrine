@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"browser/internal/i18n"
 	"browser/js"
 	"browser/netload"
 )
@@ -23,6 +24,7 @@ type pageSec struct {
 	// address bar (notifyURL)
 	shownURL string
 	shownSet bool
+	shownSec PageSecurity // sent with shownURL (Config.OnSecurity)
 
 	// Back/Forward state last reported (notifyHistory)
 	histSet           bool
@@ -44,6 +46,9 @@ type pageSec struct {
 	// form resubmission interstitial (confirmResubmit)
 	resubDoc   *docState
 	resubToken string
+
+	// the beforeunload prompt is up (beforeunload.go)
+	inUnloadPrompt bool
 }
 
 // ---------------------------------------------------------------------------
@@ -59,24 +64,33 @@ func (r *navRequest) browserInitiated() bool {
 // shownWhilePending reports whether the address bar shows the URL of this
 // navigation while it is pending (Chrome's "pending entry" rule): only
 // browser-initiated navigations and the first navigation of a tab opened
-// by a page (which no other document can script: noopener) are shown;
-// a page-initiated navigation shows its URL only once it commits.
-func (n *pendingNav) shownWhilePending() bool {
-	return n != nil && n.u != nil && (n.req.browserInitiated() || n.req.openerTab)
+// by a page are shown; a page-initiated navigation shows its URL only
+// once it commits. A tab opened by window.open whose opener holds its
+// window (opener != nil: popup.go) is page-initiated too: the opener can
+// write into its initial document while the address bar would show the
+// pending URL (Chromium stops showing it once the initial document is
+// accessed; we never show it then).
+func (n *pendingNav) shownWhilePending(opener bool) bool {
+	return n != nil && n.u != nil && (n.req.browserInitiated() || n.req.openerTab && !opener)
 }
 
 func (n *pendingNav) displayURL() string {
+	u := *n.u
+	u.User = nil // credentials in the URL are used, never shown (httpauth.go)
 	if n.req.viewSource {
-		return "view-source:" + n.u.String()
+		return "view-source:" + u.String()
 	}
-	return n.u.String()
+	return u.String()
 }
 
 // notifyURL tells the UI (Config.OnURL) the URL it must show: the URL of
 // a pending browser-initiated navigation while there is one, else the
 // committed URL of the current document. force re-sends an unchanged URL
 // (after every commit and every Navigate call, so a URL the UI showed
-// optimistically is always corrected).
+// optimistically is always corrected). Config.OnSecurity gets the state
+// of what is shown: for a pending URL, PageSecurity.Pending with the
+// committed document's state (engine/SECURITY.md "Browser UI
+// integrity").
 func (p *Page) notifyURL(force bool) {
 	s := p.urlStr
 	if p.cur != nil && p.cur.viewSource && s != "" {
@@ -85,13 +99,26 @@ func (p *Page) notifyURL(force bool) {
 	p.mu.Lock()
 	nav := p.nav
 	p.mu.Unlock()
-	if nav.shownWhilePending() {
+	var ps PageSecurity
+	if p.cur != nil {
+		ps = p.cur.bf.sec // the committed document (bfcache.go, neterror.go)
+	}
+	if nav.shownWhilePending(p.rel.snap.Load() != nil) {
+		// nothing delivered yet: the security state is that of the
+		// document on screen, which is still running
+		ps = PageSecurity{Pending: true, Committed: CommittedDoc{URL: s, ErrorPage: ps.ErrorPage, CertError: ps.CertError}}
+		if p.histIdx >= 0 && p.histIdx < len(p.hist) && p.hist[p.histIdx].initial {
+			ps.Committed = CommittedDoc{} // a new tab's initial empty document: nothing on screen
+		}
 		s = nav.displayURL()
 	}
-	if !force && p.sec.shownSet && s == p.sec.shownURL {
+	if !force && p.sec.shownSet && s == p.sec.shownURL && ps == p.sec.shownSec {
 		return
 	}
-	p.sec.shownURL, p.sec.shownSet = s, true
+	p.sec.shownURL, p.sec.shownSet, p.sec.shownSec = s, true, ps
+	if p.cfg.OnSecurity != nil {
+		p.cfg.OnSecurity(s, ps)
+	}
 	if p.cfg.OnURL != nil {
 		p.cfg.OnURL(s)
 	}
@@ -122,12 +149,17 @@ func (p *Page) pageNavBlocked(req navRequest, u *url.URL) bool {
 // applies again). An unparsable initiator is treated as an opaque
 // (cross-site) one.
 func (p *Page) NavigateFrom(rawURL, initiator string) {
+	p.navigateFromRef(rawURL, initiator, "")
+}
+
+// navigateFromRef is NavigateFrom with a referrer policy (referrer.go).
+func (p *Page) navigateFromRef(rawURL, initiator, refPolicy string) {
 	init, err := netload.ParseURL(initiator)
 	if err != nil || init == nil {
 		init, _ = url.Parse("about:blank")
 	}
 	p.post("navigation", func() {
-		p.navigate(navRequest{url: rawURL, initiator: init, openerTab: true})
+		p.navigate(navRequest{url: rawURL, initiator: init, openerTab: true, refPolicy: refPolicy})
 		p.notifyURL(true)
 	})
 }
@@ -137,6 +169,13 @@ type NewTabRequest struct {
 	URL       string  // absolute URL that passed the top-level navigation policy
 	Initiator string  // URL of the opener document (pass to Page.NavigateFrom)
 	Sandbox   Sandbox // sandboxing flags the new top-level context inherits (On=false: none)
+	// Popup is the browsing context window.open created (nil for links
+	// and forms): start the tab with Page.NavigateNewTab (popup.go).
+	Popup *PopupLink
+	// ReferrerPolicy is the referrer policy of the navigation (the
+	// link's referrerpolicy or rel=noreferrer, else the opener
+	// document's); Page.NavigateNewTab applies it.
+	ReferrerPolicy string
 }
 
 func (p *Page) canOpenTabs() bool {
@@ -176,15 +215,16 @@ func (p *Page) resubmitPageHTML(ds *docState, u *url.URL) string {
 		return errorPageHTML(u.String(), errConfirmResubmit)
 	}
 	p.sec.resubDoc, p.sec.resubToken = ds, hex.EncodeToString(b[:])
-	return `<!DOCTYPE html><html><head><title>Confirm Form Resubmission</title><style>
+	title := html.EscapeString(i18n.T("navui.resubmit_title", "Confirm Form Resubmission"))
+	return `<!DOCTYPE html><html lang="` + i18n.Current().Tag() + `"><head><title>` + title + `</title><style>
 body{font-family:sans-serif;background:#f5f5f7;color:#222;margin:0}
 .box{max-width:640px;margin:12vh auto;padding:32px;background:#fff;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 h1{font-size:22px;margin:0 0 12px} p{line-height:1.5} code{word-break:break-all;color:#555}
 a.btn{display:inline-block;margin-top:12px;padding:8px 18px;background:#1a73e8;color:#fff;border-radius:4px;text-decoration:none}
-` + internalDarkCSS + `</style></head><body><div class="box"><h1>Confirm Form Resubmission</h1>
-<p>This page needs data that you entered earlier. You can send this data again, but by doing so you will repeat any action this page previously performed.</p>
+` + internalDarkCSS + `</style></head><body><div class="box"><h1>` + title + `</h1>
+<p>` + html.EscapeString(i18n.T("navui.resubmit_text", "This page needs data that you entered earlier. You can send this data again, but by doing so you will repeat any action this page previously performed.")) + `</p>
 <p><code>` + html.EscapeString(u.Redacted()) + `</code></p>
-<p><a class="btn" href="about:resubmit?token=` + p.sec.resubToken + `">Continue</a></p></div></body></html>`
+<p><a class="btn" href="about:resubmit?token=` + p.sec.resubToken + `">` + html.EscapeString(i18n.T("common.continue", "Continue")) + `</a></p></div></body></html>`
 }
 
 // interstitialInputDelay is the input protection of the browser's own
@@ -241,9 +281,14 @@ func (p *Page) resubmitAction(req navRequest, u *url.URL) {
 // (Config.OnJSDialog). The handler runs on the page's event loop, which
 // stays blocked (as in browsers) until it returns.
 type DialogRequest struct {
-	Kind    string // "alert", "confirm" or "prompt"
+	// Kind is "alert", "confirm", "prompt" or "beforeunload" (the
+	// browser's "Leave site?" prompt, beforeunload.go: no page text; OK
+	// leaves, Cancel stays).
+	Kind    string
 	Message string // page text (untrusted; at most maxDialogText bytes)
 	Default string // prompt default value
+	// Reload: a beforeunload prompt for a reload ("Reload site?").
+	Reload bool
 	// Origin is the serialized origin of the document ("null" for opaque
 	// origins); the UI shows "<origin> says".
 	Origin string

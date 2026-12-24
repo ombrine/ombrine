@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -60,7 +61,7 @@ func (c *Controller) registerDevTools() {
 		name: "browser_cookies", title: "Cookies", scope: ScopeStorage, page: true, dialogOK: true,
 		desc:     "List cookies for the current page (or `url`); set or delete one (needs the storage.write permission). Set takes name, value and optional domain, path, secure, http_only, same_site (lax, strict, none), expires (Unix seconds; omitted = session cookie).",
 		schema:   schema(`"action": {"type": "string", "enum": ["list", "set", "delete"]}, "url": {"type": "string"}, "name": {"type": "string"}, "value": {"type": "string"}, "domain": {"type": "string"}, "path": {"type": "string"}, "secure": {"type": "boolean"}, "http_only": {"type": "boolean"}, "same_site": {"type": "string", "enum": ["lax", "strict", "none"]}, "expires": {"type": "number"}`),
-		scopeFor: writeScope,
+		scopeFor: writeScope, alsoScope: ScopeStorageWrite,
 		handler:  c.cookiesTool,
 		redact: func(args json.RawMessage) string {
 			var a struct{ Action, URL, Name, Value string }
@@ -72,7 +73,7 @@ func (c *Controller) registerDevTools() {
 		name: "browser_storage", title: "localStorage / sessionStorage", scope: ScopeStorage, page: true, dialogOK: true,
 		desc:     "Read or change the current page origin's Web Storage. action get (all keys, or `key`), set, remove, clear; area local (default) or session. Changes need the storage.write permission.",
 		schema:   schema(`"action": {"type": "string", "enum": ["get", "set", "remove", "clear"]}, "area": {"type": "string", "enum": ["local", "session"]}, "key": {"type": "string"}, "value": {"type": "string"}`),
-		scopeFor: writeScope,
+		scopeFor: writeScope, alsoScope: ScopeStorageWrite,
 		handler:  c.storageTool,
 	})
 	c.add(&toolDef{
@@ -285,8 +286,8 @@ func (c *Controller) networkDetail(t *call, id int64, body bool, maxChars int) (
 			if len([]rune(s)) > maxChars {
 				s = string([]rune(s)[:maxChars]) + "\n… (cut)"
 			}
-			if e.Streamed {
-				b.WriteString("body (first bytes only: the rest was streamed):\n")
+			if e.streaming { // netobs.go ObserveStream
+				b.WriteString("body so far (still arriving):\n")
 			} else {
 				b.WriteString("body:\n")
 			}
@@ -341,7 +342,7 @@ func (c *Controller) evalTool(ctx context.Context, t *call) (string, []mcp.Conte
 	}
 	ectx, cancel := context.WithTimeout(ctx, seconds(a.Timeout, 10, 60))
 	defer cancel()
-	before := actionStart(t.tab)
+	before := t.actionStart()
 	res, err := t.tab.Page.AgentEval(ectx, src, el, maxEvalBytes)
 	if err != nil {
 		if ectx.Err() != nil && ctx.Err() == nil {
@@ -465,13 +466,23 @@ func (c *Controller) cookiesTool(ctx context.Context, t *call) (string, []mcp.Co
 	}
 	switch a.Action {
 	case "", "list":
+		// the cookies the jar would send to u as a top-level page: domain
+		// and path match, Secure only to secure URLs, partitioned cookies
+		// of u's own partition only
 		host := strings.ToLower(u.Hostname())
+		secure := u.Scheme == "https" || netload.IsPotentiallyTrustworthy(u)
+		part := netload.CookiePartitionKey(u)
+		reqPath := u.EscapedPath()
 		var lines []string
 		for _, ck := range jar.All() {
-			if !domainMatch(host, ck.Domain, ck.HostOnly) {
+			if !domainMatch(host, ck.Domain, ck.HostOnly) || !cookiePathMatch(reqPath, ck.Path) ||
+				(ck.Secure && !secure) || (ck.Partition != "" && ck.Partition != part) {
 				continue
 			}
 			attrs := []string{"path=" + ck.Path}
+			if ck.Partition != "" {
+				attrs = append(attrs, "partitioned")
+			}
 			if ck.HostOnly {
 				attrs = append(attrs, "host-only")
 			} else {
@@ -537,7 +548,21 @@ func domainMatch(host, domain string, hostOnly bool) bool {
 	if host == domain {
 		return true
 	}
-	return !hostOnly && strings.HasSuffix(host, "."+domain)
+	return !hostOnly && net.ParseIP(host) == nil && strings.HasSuffix(host, "."+domain)
+}
+
+// cookiePathMatch is RFC 6265 5.1.4 path-match (as the jar applies it).
+func cookiePathMatch(reqPath, cp string) bool {
+	if reqPath == "" {
+		reqPath = "/"
+	}
+	if reqPath == cp {
+		return true
+	}
+	if strings.HasPrefix(reqPath, cp) {
+		return strings.HasSuffix(cp, "/") || reqPath[len(cp)] == '/'
+	}
+	return false
 }
 
 func sameSiteName(s http.SameSite) string {

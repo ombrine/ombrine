@@ -1,0 +1,9 @@
+{
+  "title": "Web Storage named properties (assignment coerces to string, prototype names, in, delete, defineProperty, freeze), the code unit quota and StorageEvent construction; key order is not compared (Chromium's is a hash table's)",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

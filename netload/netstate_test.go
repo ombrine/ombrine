@@ -157,12 +157,16 @@ type netTestServer struct {
 	resumed  atomic.Int64 // requests on resumed TLS sessions
 	requests atomic.Int64
 	lookups  atomic.Int64
+	delay    atomic.Int64 // every response waits this long (ns)
 }
 
 func newNetTestServer(t *testing.T, h2 bool) *netTestServer {
 	ts := &netTestServer{}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ts.requests.Add(1)
+		if d := ts.delay.Load(); d > 0 {
+			time.Sleep(time.Duration(d))
+		}
 		if r.TLS != nil && r.TLS.DidResume {
 			ts.resumed.Add(1)
 		}

@@ -30,6 +30,19 @@ type NetworkState struct {
 	// (private browsing).
 	TLS *TLSSessionCache
 
+	resolver atomic.Pointer[Resolver] // SetResolver (resolver.go); nil: the system resolver
+	// followDefault: made by a Loader without a NetworkState; without a
+	// resolver of its own it uses the default state's (browsernet.go)
+	followDefault bool
+	trust         trustState // added root certificates (trust.go)
+
+	preflights PreflightCache // CORS preflights (Loader.Preflights, isolation.go)
+
+	// connGen counts the changes after which no connection set up
+	// before is used: Clear, CloseConnections, added roots, resolver
+	// (pools.go generation stamps)
+	connGen atomic.Uint64
+
 	mu      sync.Mutex
 	loaders []weak.Pointer[Loader]
 }
@@ -63,7 +76,7 @@ func (s *NetworkState) register(l *Loader) {
 	}
 }
 
-// Clear forgets every cached resolution and TLS session, closes the idle
+// Clear forgets every cached resolution, TLS session and CORS preflight, closes the idle
 // and preconnected connections of the loaders using this state and drops
 // their connection pools (pools.go): no connection open before Clear is
 // used for a request after it.
@@ -71,18 +84,22 @@ func (s *NetworkState) Clear() {
 	if s == nil {
 		return
 	}
+	s.connGen.Add(1) // first: a handshake finishing now is not kept
 	s.DNS.Clear()
 	s.TLS.Clear()
+	s.preflights.Clear()
 	s.CloseConnections()
 }
 
 // CloseConnections closes the idle and preconnected connections of every
 // partition of the loaders using this state and drops their pools (a
-// profile closing); the caches are kept.
+// profile closing); the caches are kept. Connections still being set up
+// fail with ErrNetworkChanged instead of being used.
 func (s *NetworkState) CloseConnections() {
 	if s == nil {
 		return
 	}
+	s.connGen.Add(1)
 	s.mu.Lock()
 	var ls []*Loader
 	for _, w := range s.loaders {
@@ -126,15 +143,15 @@ type DNSCache struct {
 type dnsKey struct{ partition, host string }
 
 type dnsEntry struct {
-	addrs   []netip.Addr
+	ans     dnsAnswer
 	err     error
 	expires time.Time
 }
 
 type dnsCall struct {
-	done  chan struct{}
-	addrs []netip.Addr
-	err   error
+	done chan struct{}
+	ans  dnsAnswer
+	err  error
 }
 
 // NewDNSCache returns an empty cache.
@@ -166,6 +183,16 @@ func (c *DNSCache) Len() int {
 // a query. partition "" bypasses the cache (still bounded in
 // concurrency).
 func (c *DNSCache) lookup(ctx context.Context, partition, host string, resolve func(context.Context, string) ([]netip.Addr, error)) ([]netip.Addr, error) {
+	ans, err := c.lookupAnswer(ctx, partition, host, func(ctx context.Context, h string) (dnsAnswer, error) {
+		addrs, err := resolve(ctx, h)
+		return dnsAnswer{addrs: addrs}, err
+	})
+	return ans.addrs, err
+}
+
+// lookupAnswer is lookup for resolvers that report more than addresses
+// (TTL, ECH configuration: resolver.go).
+func (c *DNSCache) lookupAnswer(ctx context.Context, partition, host string, resolve func(context.Context, string) (dnsAnswer, error)) (dnsAnswer, error) {
 	host = normHost(host)
 	if partition == "" {
 		return c.resolve(ctx, host, resolve)
@@ -176,9 +203,9 @@ func (c *DNSCache) lookup(ctx context.Context, partition, host string, resolve f
 		if c.now().Before(e.expires) {
 			c.mu.Unlock()
 			if e.err != nil {
-				return nil, e.err
+				return dnsAnswer{}, e.err
 			}
-			return append([]netip.Addr(nil), e.addrs...), nil
+			return e.ans.clone(), nil
 		}
 		delete(c.m, k)
 	}
@@ -192,14 +219,14 @@ func (c *DNSCache) lookup(ctx context.Context, partition, host string, resolve f
 			// fail the others waiting on the same query
 			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dnsLookupLimit)
 			defer cancel()
-			addrs, err := c.resolve(lctx, host, resolve)
+			ans, err := c.resolve(lctx, host, resolve)
 			c.mu.Lock()
 			delete(c.inflight, k)
 			if gen == c.gen {
-				c.store(k, addrs, err)
+				c.store(k, ans, err)
 			}
 			c.mu.Unlock()
-			call.addrs, call.err = addrs, err
+			call.ans, call.err = ans, err
 			close(call.done)
 		}()
 	}
@@ -207,27 +234,34 @@ func (c *DNSCache) lookup(ctx context.Context, partition, host string, resolve f
 	select {
 	case <-call.done:
 		if call.err != nil {
-			return nil, call.err
+			return dnsAnswer{}, call.err
 		}
-		return append([]netip.Addr(nil), call.addrs...), nil
+		return call.ans.clone(), nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return dnsAnswer{}, ctx.Err()
 	}
 }
 
+// clone copies the slices of a (cached answers are shared).
+func (a dnsAnswer) clone() dnsAnswer {
+	a.addrs = append([]netip.Addr(nil), a.addrs...)
+	return a // ech and alpn are never modified
+}
+
 // resolve runs one bounded query.
-func (c *DNSCache) resolve(ctx context.Context, host string, resolve func(context.Context, string) ([]netip.Addr, error)) ([]netip.Addr, error) {
+func (c *DNSCache) resolve(ctx context.Context, host string, resolve func(context.Context, string) (dnsAnswer, error)) (dnsAnswer, error) {
 	select {
 	case c.sem <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return dnsAnswer{}, ctx.Err()
 	}
 	defer func() { <-c.sem }()
 	c.lookups.Add(1)
-	addrs, err := resolve(ctx, host)
+	ans, err := resolve(ctx, host)
 	if err != nil {
-		return nil, err
+		return dnsAnswer{}, err
 	}
+	addrs := ans.addrs
 	out := make([]netip.Addr, 0, min(len(addrs), dnsMaxAddrs))
 	for _, a := range addrs {
 		if len(out) == dnsMaxAddrs {
@@ -238,15 +272,22 @@ func (c *DNSCache) resolve(ctx context.Context, host string, resolve func(contex
 		}
 	}
 	if len(out) == 0 {
-		return nil, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
+		return dnsAnswer{}, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
 	}
-	return out, nil
+	ans.addrs = out
+	if len(ans.ech) > maxECHConfig {
+		ans.ech = nil
+	}
+	return ans, nil
 }
 
 // store caches a result (c.mu held): answers for dnsTTL, "not found" for
 // dnsNegativeTTL, other failures (timeouts, cancellation) not at all.
-func (c *DNSCache) store(k dnsKey, addrs []netip.Addr, err error) {
+func (c *DNSCache) store(k dnsKey, ans dnsAnswer, err error) {
 	ttl := dnsTTL
+	if ans.ttl > 0 {
+		ttl = min(max(ans.ttl, minResolverTTL), maxResolverTTL)
+	}
 	if err != nil {
 		var de *net.DNSError
 		if !errors.As(err, &de) || !de.IsNotFound {
@@ -269,7 +310,7 @@ func (c *DNSCache) store(k dnsKey, addrs []netip.Addr, err error) {
 			delete(c.m, key)
 		}
 	}
-	c.m[k] = &dnsEntry{addrs: addrs, err: err, expires: c.now().Add(ttl)}
+	c.m[k] = &dnsEntry{ans: ans, err: err, expires: c.now().Add(ttl)}
 }
 
 // ---------------------------------------------------------------------------

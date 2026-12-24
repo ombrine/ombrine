@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>COI: worker shares memory with an isolated page</title>
+<script>
+window.R = {}; window.done = false;
+var sab = new SharedArrayBuffer(8), a = new Int32Array(sab);
+var w = new Worker("res-worker.js");
+w.onerror = function(e) { R.error = String(e.message); done = true };
+var step = 0;
+function poke() { Atomics.store(a, 0, 123); if (Atomics.notify(a, 0) == 0) setTimeout(poke, 5) }
+w.onmessage = function(e) {
+  if (e.data === "waiting") { setTimeout(poke, 5); return }
+  if (step++ == 0) {
+    R.wait = e.data;
+    window.mem = new WebAssembly.Memory({initial: 1, maximum: 2, shared: true});
+    window.b0 = window.mem.buffer;
+    w.postMessage({op: "mem", mem: window.mem});
+  } else {
+    R.mem = e.data;
+    R.seen = [b0.byteLength, window.mem.buffer.byteLength, new Uint8Array(window.mem.buffer)[3], b0 === window.mem.buffer];
+    done = true;
+  }
+};
+w.postMessage({op: "wait", sab: sab});
+</script>

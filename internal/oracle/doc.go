@@ -61,6 +61,10 @@
 // box rect), css (computed value), link (href of the link at a point), hit
 // (element at a point), js (expression → JSON), paint (bounding box of the
 // pixels painted in a marker colour) and pixels (screenshot comparison).
+// A case may set extra response headers (Spec.Headers; static resources
+// use a "<file>.headers" sidecar), e.g. Content-Security-Policy for
+// header-only directives; the monitor then carries nonce="oracle-monitor"
+// (testdata/oracle/csp).
 //
 // Our engine answers layout/link/hit probes from layout.Tree (BorderBox,
 // LinkAt, HitTest), css/js probes through Page.Eval (getComputedStyle and

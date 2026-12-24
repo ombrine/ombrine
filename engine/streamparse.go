@@ -59,6 +59,7 @@ func (ds *docState) loadStream(resp *netload.Response, st *netload.Stream, cance
 	s := &docStream{}
 	ds.stream = s
 	s.scanPos = ds.scanPreloads(&s.scan, ds.parseSrc, 0, false)
+	s.releaseScanText(false)
 	ds.queueParse()
 
 	done := make(chan struct{})
@@ -152,7 +153,24 @@ func (ds *docState) streamTake() bool {
 		}
 	}
 	s.scanPos = ds.scanPreloads(&s.scan, ds.parseSrc, s.scanPos, final)
+	s.releaseScanText(final)
 	return true
+}
+
+// releaseScanText drops the preload scanner's references into the text
+// it scanned. Its reused attribute storage holds substrings of that
+// text: between two pieces they kept superseded copies of parseSrc
+// alive (each streamTake makes a new string), and after the last one
+// the whole source of the document, for as long as the document lived
+// (0.8 MB per document on average, 2.3 MB for an amazon.fr search
+// page). When the scan is over the rest of the state goes too: the
+// <picture> sources and namespace names are substrings as well.
+func (s *docStream) releaseScanText(over bool) {
+	if over {
+		s.scan = preloadScanner{done: true}
+		return
+	}
+	clear(s.scan.attrBuf[:cap(s.scan.attrBuf)])
 }
 
 // queueParse posts a parseStep task unless one is pending.

@@ -1,0 +1,15 @@
+{
+  "title": "MediaRecorder: start/stop, pause/resume and requestData in one task, restart from a stop task, track added or removed (ErrorEvent with InvalidModificationError), track ended",
+  "wait": "window.R && R.done",
+  "probes": [
+    {
+      "js": "R.err || [R.startStop, R.pauseSeq]"
+    },
+    {
+      "js": "[R.requestData, R.restart]"
+    },
+    {
+      "js": "[R.addTrack, R.removeTrack, R.ended]"
+    }
+  ]
+}

@@ -180,17 +180,33 @@ func validHostname(h string) bool {
 	return true
 }
 
-// suffixes calls fn for host and each parent domain ("a.b.c", "b.c",
-// "c"), stopping when fn returns false.
-func suffixes(host string, fn func(string) bool) {
-	for n := 0; host != "" && n < 32; n++ {
-		if !fn(host) {
-			return
-		}
-		i := strings.IndexByte(host, '.')
-		if i < 0 {
-			return
-		}
-		host = host[i+1:]
+// maxSuffixes bounds the host suffixes one lookup uses.
+const maxSuffixes = 16
+
+// hostSuffixes stores host and its parent domains in out, most specific
+// first ("a.b.c", "b.c", "c"), and returns their number. A host with
+// more labels than out holds keeps itself and its len(out)-1 shortest
+// parents: rules name registrable domains and the few labels above them,
+// so prefixing a blocked host with many labels must not hide it.
+func hostSuffixes(host string, out []string) int {
+	if host == "" || len(out) == 0 {
+		return 0
 	}
+	out[0] = host
+	n := 1
+	var starts [maxSuffixes]int
+	k := 0
+	for i := len(host) - 1; i >= 0 && k < len(out)-1 && k < len(starts); i-- {
+		if host[i] == '.' {
+			starts[k] = i + 1
+			k++
+		}
+	}
+	for j := k - 1; j >= 0; j-- {
+		if s := host[starts[j]:]; s != "" && s != host {
+			out[n] = s
+			n++
+		}
+	}
+	return n
 }

@@ -21,6 +21,24 @@ type Observer interface {
 	ObserveFetch(ctx context.Context, req *Request) (done func(resp *Response, err error), fail error)
 }
 
+// StreamObserver is an optional interface of an Observer: it also sees
+// the part of a streamed body (FetchStream; Live fetch() and EventSource
+// bodies, live.go) that follows the Response handed to done.
+type StreamObserver interface {
+	// ObserveStream is called on the fetching goroutine right after
+	// done, with the same non-nil resp, for every fetch whose
+	// ObserveFetch returned a done function; streamed reports whether
+	// the body continues as a Stream (resp.Body is then only its first
+	// bytes). For a streamed body the returned function, if not nil, is
+	// called on the goroutine reading the Stream with each further chunk
+	// of the decoded body (valid only during the call: copy what is
+	// kept) and a nil error, then once with a nil chunk and the end:
+	// io.EOF for a complete body, else what ended it (io.ErrClosedPipe
+	// when the reader closed it early). It must be fast and must not
+	// call back into the Loader or the Stream.
+	ObserveStream(resp *Response, streamed bool) func(chunk []byte, err error)
+}
+
 // observedFetch is Fetch with the Observer's calls around it. A panic in
 // the observer is the observer's bug, but it must not take the fetch
 // down with it.
@@ -36,8 +54,31 @@ func (l *Loader) observedFetch(ctx context.Context, req Request) (*Response, err
 			defer func() { _ = recover() }()
 			done(resp, err)
 		}()
+		if so, ok := l.Observer.(StreamObserver); ok && resp != nil {
+			if tap := observeStream(so, resp); tap != nil && resp.stream != nil {
+				resp.stream.tap = tap
+			}
+		}
 	}
 	return resp, err
+}
+
+// observeStream asks so for resp's stream tap; a panicking observer
+// loses its tap, never the fetch.
+func observeStream(so StreamObserver, resp *Response) (tap func([]byte, error)) {
+	defer func() {
+		if recover() != nil {
+			tap = nil
+		}
+	}()
+	fn := so.ObserveStream(resp, resp.stream != nil)
+	if fn == nil {
+		return nil
+	}
+	return func(b []byte, err error) {
+		defer func() { _ = recover() }()
+		fn(b, err)
+	}
 }
 
 func (l *Loader) observeStart(ctx context.Context, req *Request) (done func(*Response, error), fail error) {

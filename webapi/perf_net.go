@@ -55,6 +55,23 @@ const maxNetHops = 32
 // NewNetTimer starts a timer: the fetch's startTime is now.
 func NewNetTimer() *NetTimer { return &NetTimer{start: time.Now()} }
 
+// Restart moves the fetch's startTime to now, while no request was made
+// yet: the engine creates a navigation's timer when the navigation
+// starts (the time origin) and restarts it when the document fetch
+// begins, so fetchStart follows beforeunload and the hop to the network
+// goroutine as in Navigation Timing (and Chromium) instead of equalling
+// the time origin.
+func (t *NetTimer) Restart() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	if len(t.hops) == 0 && !t.finished {
+		t.start = time.Now()
+	}
+	t.mu.Unlock()
+}
+
 type netTimerKey struct{}
 
 func netTimerFrom(ctx context.Context) *NetTimer {

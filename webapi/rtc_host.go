@@ -13,7 +13,7 @@ import (
 // means the feature is not exposed at all: no RTCPeerConnection global, no
 // navigator.mediaDevices. That is the state of headless tools and tests
 // that do not opt in, and of every page while the WebRTC pref
-// (rtc.Prefs.Enabled, off by default) is off. Missing UI never means
+// (rtc.Prefs.Enabled, on by default) is off. Missing UI never means
 // approval: a host without a permission prompt denies.
 
 // RTCHost exposes RTCPeerConnection. RTCEnv returns the page's

@@ -190,8 +190,8 @@ func TestFindHighlightPaint(t *testing.T) {
 	}
 	for _, direct := range []bool{false, true} {
 		t.Run(fmt.Sprintf("direct=%v", direct), func(t *testing.T) {
-			forceDirectPaint = direct
-			defer func() { forceDirectPaint = false }()
+			forceDirectPaint.Store(direct)
+			defer forceDirectPaint.Store(false)
 			tp.do(func(d *Doc) { tileStep(t, d, "initial", !direct) })
 			tp.find(rec, "paragraph", FindOptions{})
 			tp.do(func(d *Doc) { tileStep(t, d, "new query", !direct) })

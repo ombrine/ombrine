@@ -47,11 +47,14 @@ func wrapUntrusted(origin, payload string) string {
 // controls other than tab and newline, invalid UTF-8).
 func defang(s string) string {
 	s = sanitizeText(s)
-	if !strings.Contains(strings.ToLower(s), untrustedTag) {
+	// ASCII-only case folding: strings.ToLower changes the byte length
+	// of some runes (U+023A, U+212A, ...), so its offsets would not be
+	// offsets into s; the tag is ASCII, and only ASCII letters spell it
+	low := asciiLower(s)
+	if !strings.Contains(low, untrustedTag) {
 		return s
 	}
 	var b strings.Builder
-	low := strings.ToLower(s)
 	for {
 		i := strings.Index(low, untrustedTag)
 		if i < 0 {
@@ -63,6 +66,27 @@ func defang(s string) string {
 		s, low = s[i+len(untrustedTag):], low[i+len(untrustedTag):]
 	}
 	return b.String()
+}
+
+// Page titles and URLs in results are cut (a page controls both: a
+// megabyte title must not blow every result's size budget).
+const (
+	maxShownTitle = 500  // runes
+	maxShownURL   = 4096 // bytes
+)
+
+func showTitle(s string) string { return oneLine(s, maxShownTitle) }
+func showURL(s string) string   { return clipString(oneLine(s, maxShownURL), maxShownURL) }
+
+// asciiLower lowers ASCII letters only (same length as s).
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // sanitizeText drops control and bidi formatting characters (keeping tab

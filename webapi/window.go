@@ -15,6 +15,7 @@ import (
 	"browser/css"
 	"browser/dom"
 	"browser/html"
+	"browser/internal/coi"
 	"browser/js"
 	"browser/netload"
 )
@@ -34,7 +35,8 @@ type Options struct {
 	// DevicePixelRatio is window.devicePixelRatio (0 = 1, unless the host
 	// implements DevicePixelRatioer).
 	DevicePixelRatio float64
-	// ScreenWidth/ScreenHeight are screen.width/height (0 = 1920x1080).
+	// ScreenWidth/ScreenHeight are screen.width/height (0 = 1920x1080)
+	// when the host is no ScreenHost (screen.go).
 	ScreenWidth, ScreenHeight int
 	// Language is navigator.language ("" = "en-US").
 	Language string
@@ -58,6 +60,57 @@ type Options struct {
 	// another site (or a normal window) loaded. Precompiled scripts run by
 	// ExecutePrecompiled must use the same key.
 	CodeCachePartition string
+
+	// StorageNamespace isolates the process-wide registries keyed by
+	// storage key or origin (BroadcastChannel, Web Locks) between
+	// profiles: the embedder passes profile.Profile.Namespace ("" for
+	// the regular profile, a unique value per private or container
+	// profile), so a private window or another container never shares a
+	// channel or a lock with the page. Workers inherit it.
+	StorageNamespace string
+
+	// NetContext, if set, supplies values (not cancellation) for the
+	// contexts of the window's network requests: the embedder's HTTP
+	// authentication prompter (netload.WithAuthPrompter).
+	NetContext context.Context
+
+	// ScriptURLAllowed, if set, decides whether a script URL may be
+	// fetched and run: module imports, dynamic import(), scripts
+	// document.write() inserts, workers' importScripts and audio worklet
+	// modules are refused before the fetch, and after it when a hop of
+	// the redirect chain is refused (the embedder's JavaScript
+	// "first-party only" tier, engine/sitesettings.go). Workers and
+	// worklets inherit it. Called on any goroutine; must be fast.
+	ScriptURLAllowed func(*url.URL) bool
+
+	// ServiceWorkers is the profile's service worker registry (nil:
+	// no navigator.serviceWorker); ServiceWorkerClient is the window's
+	// client in it, created by the embedder with the storage key and
+	// the controller of the navigation (sw_container.go).
+	ServiceWorkers      *SWRegistry
+	ServiceWorkerClient *SWClient
+
+	// CrossOriginIsolated is the global's cross-origin isolated
+	// capability (the embedder's decision: COOP/COEP of the top-level
+	// document and the Permissions-Policy feature cross-origin-isolated;
+	// engine/coi.go): crossOriginIsolated, 5 µs timers and the
+	// isolation-gated features (coi.go). Dedicated workers inherit it
+	// (data: URL workers excepted).
+	CrossOriginIsolated bool
+	// EmbedderPolicy is the global's Cross-Origin-Embedder-Policy, applied
+	// to webapi's own no-cors fetches (coi.go). Workers start with their
+	// owner's and take their script response's.
+	EmbedderPolicy coi.EmbedderPolicy
+
+	// Hidden creates the window's document hidden (visibilityState
+	// "hidden", no visibilitychange event): a document of a background
+	// tab. HiddenSince is when the page was hidden (zero: now), for the
+	// timer throttling stages (timerthrottle.go). TimerThrottleExempt
+	// exempts the window, and the frames below it, from background timer
+	// throttling (the embedder's own pages).
+	Hidden              bool
+	HiddenSince         time.Time
+	TimerThrottleExempt bool
 }
 
 // DefaultTimeLimit is the default per-entry script time limit.
@@ -83,7 +136,10 @@ type Window struct {
 	fnIntrinsics                [3]js.Value // Function.prototype.toString, call, apply (frames.go)
 
 	hostPoll hostPollState // interrupt polling inside host work (hostinterrupt.go)
-	callFree []*Call       // recycled Call records (binding.go wrapFn)
+	// rmBudgetHook removes w's exceed hook from the page's DOM budget
+	// (dombudget.go)
+	rmBudgetHook func()
+	callFree     []*Call // recycled Call records (binding.go wrapFn)
 
 	docSheets docSheetsCache // cssom.go documentSheets
 
@@ -99,6 +155,7 @@ type Window struct {
 	reportingError bool
 
 	timeOrigin time.Time
+	clampKey   uint64 // jitter secret of clamped timestamps (timeclamp.go)
 	timers     timerState
 	raf        rafState
 
@@ -121,8 +178,11 @@ type Window struct {
 	// per-window singletons
 	locationObj, historyObj, navigatorObj, screenObj, consoleObj *js.Object
 	performanceObj, localStorageObj, sessionStorageObj           *js.Object
+	storageEv                                                    storageEvents // the storage event (webstorage.go)
 	visualViewport                                               *js.Object
 	customElements                                               *js.Object
+	screenTarget                                                 *Target    // the Screen object ("change" events)
+	lastScreen                                                   ScreenInfo // screen at the last ScreenChanged (screen.go)
 
 	historyState  any // serialized state of the current entry
 	historyLength int
@@ -183,6 +243,16 @@ type Window struct {
 	// OnStylesheetChange, if set, is called when a <link rel=stylesheet>
 	// is inserted or its href changes (the engine fetches it).
 	OnStylesheetChange func(el *dom.Node)
+	// OnCSSOMStyleWrite, if set, is called on the loop right before the
+	// CSSOM (el.style.color = ..., el.style.cssText = ...) writes an
+	// element's style attribute; the engine treats that value as allowed
+	// by CSP (style-src-attr governs only parser and setAttribute writes).
+	OnCSSOMStyleWrite func(el *dom.Node, value string)
+	// OnNodeCloned, if set, is called on the loop after cloneNode()
+	// cloned src into clone (same shape): the engine copies its CSP
+	// decisions for style attributes, as a clone copies the inline style
+	// declaration rather than parsing the attribute again (Chromium).
+	OnNodeCloned func(src, clone *dom.Node)
 
 	wk  *workerScope // non-nil for a worker global (worker_scope.go)
 	idb *idbState    // IndexedDB state (idb.go)
@@ -192,8 +262,19 @@ type Window struct {
 	stopPass atomic.Bool // Interrupt was called: the current timer/rAF pass stops (timers.go)
 
 	cspViolations atomic.Int32 // securitypolicyviolation events queued (cspviolation.go)
+	// privilegedEval > 0 while an embedder evaluation runs synchronously
+	// (ExecuteScriptPrivileged): string compilation is exempt from CSP
+	privilegedEval int
+	hidingNonce    bool                     // hideNonce is clearing a nonce attribute (csp.go)
+	scriptOpts     map[string]cspScriptOpts // CSP fetch options by script URL (csp.go); loop goroutine
+	tt             *ttState                 // Trusted Types: trustedTypes and its policies (trustedtypes.go)
 
 	bf bfWindowState // back/forward cache (bfcache.go)
+
+	// service workers (sw_*.go)
+	swo      *swObjects   // the realm's registration/worker objects
+	swClient *SWClient    // the window's client
+	swCont   *swContainer // navigator.serviceWorker
 }
 
 type rejection struct {
@@ -206,10 +287,12 @@ type rejection struct {
 func NewWindow(h Host, opts Options) *Window {
 	w := newWindowCore(h, opts)
 	w.install()
+	w.initThrottle(opts) // timerthrottle.go
 	if w.doc != nil {
 		w.doc.Window = w
 		w.attachDocument(w.doc)
 		w.setInterruptHook(w.doc)
+		w.installDOMBudget() // dombudget.go
 		prev := w.doc.OnSelectionChange
 		w.doc.OnSelectionChange = func() {
 			if prev != nil {
@@ -224,7 +307,7 @@ func NewWindow(h Host, opts Options) *Window {
 			w.doc.ValidityHook = w.selectorValidity
 		}
 	}
-	w.rt.SetCompileStringsCheck(w.checkCompileStrings)
+	w.installCompileHooks()
 	return w
 }
 
@@ -234,18 +317,45 @@ func NewWindow(h Host, opts Options) *Window {
 // builtins and document, as in browsers), but no script of that document
 // runs: no script elements, event handler content attributes,
 // javascript: URLs or string timers (ExecuteScript/ExecuteModule), and no
-// code generation from strings in its realm (checkCompileStrings), even
+// code generation from strings in its realm (checkCompileStringsReq), even
 // when the parent asks for it.
 func (w *Window) scriptingDisabled() bool {
 	return w.doc != nil && !w.doc.ScriptingEnabled
 }
 
-// checkCompileStrings is the realm's HostEnsureCanCompileStrings: eval and
-// the Function constructors throw an EvalError while scripting is disabled
-// for the document (as with a CSP without 'unsafe-eval').
-func (w *Window) checkCompileStrings() error {
+// installCompileHooks installs the realm's HostEnsureCanCompileStrings
+// (checkCompileStringsReq) and HostGetCodeForEval (a TrustedScript is
+// code for eval, trustedtypes.go).
+func (w *Window) installCompileHooks() {
+	w.rt.SetCompileStringsHook(w.checkCompileStringsReq)
+	w.rt.SetCodeLike(ttCodeLike)
+}
+
+// checkCompileStringsReq is the realm's HostEnsureCanCompileStrings: eval
+// and the Function constructors throw an EvalError while scripting is
+// disabled for the document, when Trusted Types refuse the source, or
+// when its CSP list has no 'unsafe-eval' (the violation is reported, with
+// the source as sample for 'report-sample').
+func (w *Window) checkCompileStringsReq(req *js.CompileRequest) error {
 	if w.scriptingDisabled() {
 		return w.rt.NewError(js.EvalError, "Refused to evaluate a string as JavaScript because scripting is disabled in this document (sandboxed frame without 'allow-scripts').")
+	}
+	// string compilation inside a privileged embedder evaluation
+	// (ExecuteScriptPrivileged, EvalPrivileged) is exempt from CSP and not
+	// reported, as CDP's Runtime.evaluate (allowUnsafeEvalBlockedByCSP)
+	if w.privilegedEval > 0 {
+		return nil
+	}
+	// Trusted Types (trustedtypes.go), then CSP (csp.go)
+	if err := w.ttCheckEval(req); err != nil {
+		return err
+	}
+	sample := ""
+	if req != nil {
+		sample = req.Code
+	}
+	if d := w.cspAllowsEval(sample); d != "" {
+		return w.rt.NewError(js.EvalError, "%s", cspEvalErrorMessage(d))
 	}
 	return nil
 }
@@ -267,7 +377,11 @@ func newWindowCore(h Host, opts Options) *Window {
 		historyStateJS: js.Undefined,
 		namedDirty:     true,
 	}
-	w.ctx, w.cancelCtx = context.WithCancel(context.Background())
+	base := context.Background()
+	if opts.NetContext != nil {
+		base = context.WithoutCancel(opts.NetContext)
+	}
+	w.ctx, w.cancelCtx = context.WithCancel(base)
 	w.timeOrigin = h.Now()
 	w.global = w.rt.Global()
 	w.global.SetHost(w)
@@ -397,19 +511,28 @@ func (w *Window) Close() {
 	}
 	w.closed = true
 	if a := w.agent; a != nil {
-		a.prune() // agent.go: idle closed windows leave the member list
+		a.forget(w) // frames.go: the others' WindowProxy caches let go of it
+		a.prune()   // agent.go: idle closed windows leave the member list
 	}
 	w.stopPass.Store(true)
 	w.cancelCtx()
 	if w.wk == nil || w.nb != nil {
 		w.netBudget().dropOwner(w) // requests still waiting for a slot
 	}
-	w.closeMessaging() // workers, ports, broadcast channels (messaging.go)
-	w.idbClose()       // IndexedDB connections and transactions (idb.go)
+	w.closeMessaging()      // workers, ports, broadcast channels (messaging.go)
+	w.rt.CancelAsyncWaits() // pending Atomics.waitAsync waiters (isolation.go)
+	w.swRelease()           // service worker client and objects (sw_objects.go)
+	w.closeStorage()        // storage event subscriptions (webstorage.go)
+	w.idbClose()            // IndexedDB connections and transactions (idb.go)
 	w.revokeOwnBlobURLs()
-	w.mediaClose() // players, fetches, audio outputs (media.go)
-	w.rtcClose()   // RTCPeerConnections, without events (rtc_install.go)
+	w.mediaClose()     // players, fetches, audio outputs (media.go)
+	w.rtcClose()       // RTCPeerConnections, without events (rtc_install.go)
+	w.webglClose()     // WebGL contexts and their memory (webgl.go)
+	w.offscreenClose() // placeholder links, canvas budget share (offscreen_xfer.go)
 	w.rt.Interrupt("window closed")
+	if w.rmBudgetHook != nil {
+		w.rmBudgetHook()
+	}
 	w.timers = timerState{}
 	w.raf = rafState{}
 	for _, rm := range w.removeDomObs {
@@ -476,7 +599,8 @@ func (w *Window) ExecuteScript(el *dom.Node, src, url string) {
 		return
 	}
 	prev := w.currentScript
-	w.currentScript = el
+	w.currentScript = scriptForCurrentScript(el)
+	w.noteScriptOpts(url, el) // the nonce its import() calls inherit (csp.go)
 	external := el != nil && el.HasAttribute("src")
 	if external {
 		w.ignoreDestructiveWrites++
@@ -486,11 +610,25 @@ func (w *Window) ExecuteScript(el *dom.Node, src, url string) {
 	if external {
 		w.ignoreDestructiveWrites--
 	}
-	w.currentScript = prev
 	if err != nil {
 		w.reportException(err)
 	}
-	w.exit()
+	w.exit()               // the microtask checkpoint ("clean up after running script")
+	w.currentScript = prev // only now: its microtasks saw el (HTML, Chromium)
+}
+
+// scriptForCurrentScript is the document.currentScript value while the
+// classic script el runs: el, or null for a script in a shadow tree
+// (HTML "execute the script element"). It stays set through the
+// microtask checkpoint that ends the script's run, so promise reactions
+// the script's top-level code queued see it too, as in Chromium (Next.js
+// and Turbopack runtime chunks read document.currentScript from such
+// reactions to find their chunk URL).
+func scriptForCurrentScript(el *dom.Node) *dom.Node {
+	if el == nil || el.ContainingShadowRoot() != nil {
+		return nil
+	}
+	return el
 }
 
 // ExecutePrecompiled runs a classic script compiled off the loop by
@@ -505,7 +643,8 @@ func (w *Window) ExecutePrecompiled(el *dom.Node, p *js.PrecompiledScript, url s
 		w.muteScriptURL(url)
 	}
 	prev := w.currentScript
-	w.currentScript = el
+	w.currentScript = scriptForCurrentScript(el)
+	w.noteScriptOpts(url, el) // the nonce its import() calls inherit (csp.go)
 	external := el != nil && el.HasAttribute("src")
 	if external {
 		w.ignoreDestructiveWrites++
@@ -515,11 +654,58 @@ func (w *Window) ExecutePrecompiled(el *dom.Node, p *js.PrecompiledScript, url s
 	if external {
 		w.ignoreDestructiveWrites--
 	}
+	if err != nil {
+		w.reportException(err)
+	}
+	w.exit() // microtask checkpoint first (scriptForCurrentScript)
+	w.currentScript = prev
+}
+
+// ExecuteScriptPrivileged runs src as ExecuteScript does with no
+// element, for the embedder (engine Page.Eval: tests, the oracle,
+// tooling): eval and the Function constructors called synchronously
+// inside it are exempt from the CSP eval check and not reported (CDP
+// Runtime.evaluate's allowUnsafeEvalBlockedByCSP). Only Go sets the
+// exemption; it ends before the microtask checkpoint, so promise jobs,
+// timers and other callbacks the script schedules are not exempt.
+func (w *Window) ExecuteScriptPrivileged(src, url string) {
+	defer w.guard("ExecuteScript", w.depth)
+	if w.halted() || w.scriptingDisabled() {
+		return
+	}
+	prev := w.currentScript
+	w.currentScript = nil
+	w.enter()
+	_, err := w.runPrivileged(func() (js.Value, error) { return w.rt.RunScript(url, src) })
 	w.currentScript = prev
 	if err != nil {
 		w.reportException(err)
 	}
 	w.exit()
+}
+
+// EvalPrivileged is Eval with the exemption of ExecuteScriptPrivileged
+// (agent and MCP evaluation).
+func (w *Window) EvalPrivileged(src string) (js.Value, error) {
+	w.enter()
+	v, err := w.runPrivileged(func() (js.Value, error) { return w.rt.RunScript("eval", src) })
+	w.exit()
+	return v, err
+}
+
+// CallPrivileged calls fn with the exemption of ExecuteScriptPrivileged
+// (an agent's evaluated function, called right after EvalPrivileged).
+func (w *Window) CallPrivileged(fn js.Value, this js.Value, args ...js.Value) (js.Value, error) {
+	w.enter()
+	v, err := w.runPrivileged(func() (js.Value, error) { return w.rt.Call(fn, this, args...) })
+	w.exit()
+	return v, err
+}
+
+func (w *Window) runPrivileged(f func() (js.Value, error)) (js.Value, error) {
+	w.privilegedEval++
+	defer func() { w.privilegedEval-- }()
+	return f()
 }
 
 // Eval runs src as a classic script and returns its completion value
@@ -552,14 +738,15 @@ func (w *Window) ExecuteModule(el *dom.Node, src, url string) {
 		}
 		url += fmt.Sprintf("#inline-module-%d", w.inlineModules)
 	}
+	w.noteScriptOpts(url, el)   // the nonce and parser metadata its imports inherit (csp.go)
 	w.ignoreDestructiveWrites++ // every module script, inline or external
 	_, err := w.rt.RunModule(url, src)
 	w.ignoreDestructiveWrites--
-	w.currentScript = prev
 	if err != nil {
 		w.reportException(err)
 	}
-	w.exit()
+	w.exit() // its microtasks also see null
+	w.currentScript = prev
 }
 
 // CallFunction calls a JS function as a callback (reporting exceptions
@@ -586,7 +773,28 @@ func (w *Window) CallFunction(fn js.Value, this js.Value, args ...js.Value) (js.
 // is skipped if the window was closed and followed by a microtask
 // checkpoint.
 func (w *Window) Post(source string, fn func()) {
-	w.host.PostTask(source, func() {
+	w.host.PostTask(source, w.taskFn(source, fn))
+}
+
+// TaskTryPoster is a Host whose task queue can refuse a task (a
+// worker's bounded loop): TryPostTask reports whether fn was queued.
+type TaskTryPoster interface {
+	TryPostTask(source string, fn func()) bool
+}
+
+// tryPost is Post that reports a task the host's queue refused (only
+// hosts implementing TaskTryPoster can refuse; others report true).
+func (w *Window) tryPost(source string, fn func()) bool {
+	if tp, ok := w.host.(TaskTryPoster); ok {
+		return tp.TryPostTask(source, w.taskFn(source, fn))
+	}
+	w.Post(source, fn)
+	return true
+}
+
+// taskFn wraps fn as an event loop task of w (Post).
+func (w *Window) taskFn(source string, fn func()) func() {
+	return func() {
 		if w.halted() {
 			return
 		}
@@ -600,7 +808,7 @@ func (w *Window) Post(source string, fn func()) {
 			fn()
 		}()
 		w.exit()
-	})
+	}
 }
 
 // PerformMicrotaskCheckpoint drains the promise job queue (which also
@@ -835,7 +1043,7 @@ func (w *Window) consoleOut(level, s string) {
 func (w *Window) NowMS() float64 { return w.nowMS() }
 
 func (w *Window) nowMS() float64 {
-	return float64(w.host.Now().Sub(w.timeOrigin)) / float64(time.Millisecond)
+	return w.clampMS(float64(w.host.Now().Sub(w.timeOrigin)) / float64(time.Millisecond)) // timeclamp.go
 }
 
 // ---------------------------------------------------------------------------
@@ -866,7 +1074,7 @@ func (w *Window) docURL() *url.URL {
 
 // secureContext reports whether w is a secure context (HTML "secure
 // context"): a worker has its creator's flag; a window is one when its
-// top-level creation URL is potentially trustworthy. A top-level
+// document and every ancestor document are potentially trustworthy. An
 // about:blank (or about:srcdoc) document with a tuple origin, such as a
 // popup's initial document, takes it from that origin, i.e. from its
 // creator.
@@ -874,15 +1082,7 @@ func (w *Window) secureContext() bool {
 	if w.wk != nil {
 		return w.wk.secure
 	}
-	top := w.topWindow()
-	u := top.docURL()
-	if strings.EqualFold(u.Scheme, "about") {
-		if o := top.effOrigin(); !o.IsOpaque() {
-			ou, err := netload.ParseURL(o.Serialize())
-			return err == nil && netload.IsPotentiallyTrustworthy(ou)
-		}
-	}
-	return netload.IsPotentiallyTrustworthy(u)
+	return w.windowSecureContext() // securecontext.go
 }
 
 // baseURL is the base URL for resolving relative URLs (dom caches the
@@ -934,11 +1134,13 @@ func (m *moduleLoader) ResolveModule(spec, referrer string) (string, error) {
 		norm = spec
 	}
 	if u, ok := m.w.imports.resolve(norm, referrer); ok {
+		m.w.inheritScriptOpts(u, referrer) // CSP nonce/parser metadata (csp.go)
 		return u, nil
 	}
 	if !urlLike {
 		return "", fmt.Errorf("Failed to resolve module specifier %q", spec)
 	}
+	m.w.inheritScriptOpts(norm, referrer)
 	return norm, nil
 }
 

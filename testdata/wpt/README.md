@@ -44,6 +44,11 @@ streams, WebCryptoAPI, workers and webmessaging rows were re-measured later on 2
 (lab), after the WebIDL binding and realm work (idlharness conformance, reflection,
 per-realm wrappers for other windows' nodes).
 
+The wasm rows were measured (lab) on 2026-12-23 after the WebAssembly JS API work
+(webapi/wasm*.go; before it 6 of 1854 subtests passed). Most remaining failures are
+proposals outside M1 (esm-integration, exception handling, GC, JSPI, JS string builtins,
+type reflection and WebAssembly.Function, shared memory) and cross-realm frame tests.
+
 The subtest % counts subtests of testharness tests; a test without subtests counts as
 one unit. The reftest % counts whole reftests. Rows overlap: css/*/parsing includes the
 parsing directories of the css rows below it, and "dom (all)" includes the dom rows above it.
@@ -78,6 +83,7 @@ parsing directories of the css rows below it, and "dom (all)" includes the dom r
 | WebCryptoAPI | 340 | 3 | 335 | 2 | 0 | 70579 | 61453 | 87.1% | 0 | 0 | - |
 | workers | 353 | 53 | 278 | 10 | 12 | 1133 | 776 | 68.5% | 0 | 0 | - |
 | webmessaging | 174 | 7 | 161 | 3 | 3 | 308 | 278 | 90.3% | 0 | 0 | - |
+| webstorage (2026-12-24; before the storage event: 31 OK, 24 timeouts, 1231 subtests pass) | 57 | 1 | 47 | 1 | 8 | 1298 | 1268 | 97.7% | 0 | 0 | - |
 | css/cssom | 310 | 0 | 268 | 2 | 10 | 4441 | 3841 | 86.5% | 31 | 26 | 83.9% |
 | css/css-syntax | 50 | 0 | 45 | 1 | 0 | 527 | 418 | 79.3% | 4 | 4 | 100.0% |
 | css/*/parsing | 1232 | 0 | 1228 | 1 | 0 | 33766 | 30090 | 89.1% | 3 | 2 | 66.7% |
@@ -95,6 +101,9 @@ parsing directories of the css rows below it, and "dom (all)" includes the dom r
 | web-animations | 214 | 1 | 201 | 9 | 3 | 4214 | 3639 | 86.4% | 67 | 59 | 88.1% |
 | css/\*/\*-interpolation\* (other css dirs) | 168 | 0 | 154 | 14 | 0 | 26366 | 17423 | 66.1% | 30 | 16 | 53.3% |
 | svg | 1467 | 0 | 583 | 23 | 27 | 14451 | 11006 | 76.2% | 834 | 472 | 56.6% |
+| wasm/jsapi | 174 | 2 | 150 | 21 | 1 | 2349 | 2020 | 86.0% | 0 | 0 | - |
+| wasm/webapi | 87 | 27 | 48 | 8 | 4 | 600 | 574 | 95.7% | 0 | 0 | - |
+| wasm/serialization | 30 | 3 | 24 | 2 | 1 | 64 | 37 | 57.8% | 0 | 0 | - |
 | acid (Acid2, Acid3) | 3 | 0 | 1 | 0 | 0 | 100 | 79 | 79.0% | 2 | 0 | 0.0% |
 
 Totals:

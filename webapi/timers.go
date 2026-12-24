@@ -16,6 +16,7 @@ type timer struct {
 	interval time.Duration
 	repeat   bool
 	nesting  int
+	zero     bool // scheduled with a zero delay (Blink's immediate timers; timerthrottle.go)
 	fn       js.Value
 	args     []js.Value
 	src      string // string handler
@@ -53,6 +54,8 @@ type timerState struct {
 	nesting int    // nesting level of the currently running timer task
 	yieldTo *timer // another window's timer this window's last pass yielded to (RunDueTimers)
 
+	thr throttleState // background throttling (timerthrottle.go)
+
 	idle idleState // requestIdleCallback
 }
 
@@ -71,13 +74,14 @@ func (w *Window) newTimer(delayMS float64, repeat bool) *timer {
 		delayMS = 2147483647
 	}
 	nesting := ts.nesting + 1
+	zero := delayMS == 0
 	if ts.nesting >= 5 && delayMS < 4 {
 		delayMS = 4
 	}
 	ts.nextID++
 	ts.seq++
 	d := time.Duration(delayMS * float64(time.Millisecond))
-	t := &timer{id: ts.nextID, seq: ts.seq, when: w.host.Now().Add(d), interval: d, repeat: repeat, nesting: nesting}
+	t := &timer{id: ts.nextID, seq: ts.seq, when: w.host.Now().Add(d), interval: d, repeat: repeat, nesting: nesting, zero: zero}
 	if a := w.agent; a != nil {
 		a.timerSeq++
 		t.gseq = a.timerSeq
@@ -114,10 +118,14 @@ func (w *Window) clearTimer(id int) {
 	}
 }
 
-// NextTimerDeadline returns the earliest pending timer time.
+// NextTimerDeadline returns the earliest pending timer time: in a hidden
+// page, the earliest throttled wake-up (timerthrottle.go).
 func (w *Window) NextTimerDeadline() (time.Time, bool) {
 	if w.closed || len(w.timers.heap) == 0 {
 		return time.Time{}, false
+	}
+	if m := w.throttleModeAt(w.host.Now()); m.on {
+		return w.throttledNextDeadline(m), true
 	}
 	return w.timers.heap[0].when, true
 }
@@ -144,10 +152,17 @@ const (
 // deadline and scheduling order across documents (a frame's timers set
 // before the parent's run first, as in browsers), while the host runs the
 // windows' passes one document after the other.
+//
+// In a hidden page (timerthrottle.go) a due timer runs only once its
+// throttled wake-up has come; the others wait in the heap.
 func (w *Window) RunDueTimers(now time.Time) {
 	defer w.guard("RunDueTimers", w.depth)
 	ts := &w.timers
 	w.stopPass.Store(false)
+	if m := w.throttleModeAt(now); m.on {
+		w.runThrottledTimers(now, m)
+		return
+	}
 	start := time.Now()
 	for i := 0; i < timerPassMax && !w.halted() && len(ts.heap) > 0; i++ {
 		if i > 0 && (w.stopPass.Load() || time.Since(start) >= timerPassBudget) {
@@ -194,6 +209,86 @@ func (w *Window) RunDueTimers(now time.Time) {
 			delete(ts.byID, t.id)
 		}
 		w.runTimer(t)
+	}
+}
+
+// runThrottledTimers is RunDueTimers under throttling mode m: the due
+// timers whose wake-up has come run in deadline order; the CPU budget is
+// charged with the callbacks' run time; repeating timers re-arm on their
+// interval grid after the current time.
+func (w *Window) runThrottledTimers(now time.Time, m throttleMode) {
+	ts := &w.timers
+	pg := &m.top.timers.thr
+	var held []*timer // due, but their wake-up has not come
+	defer func() {
+		for _, t := range held {
+			if !t.canceled {
+				heap.Push(&ts.heap, t)
+			}
+		}
+	}()
+	start := time.Now()
+	ran := 0
+	for ran < timerPassMax && !w.halted() && len(ts.heap) > 0 {
+		if ran > 0 && (w.stopPass.Load() || time.Since(start) >= timerPassBudget) {
+			return
+		}
+		t := ts.heap[0]
+		if t.when.After(now) {
+			return
+		}
+		if t.canceled {
+			heap.Pop(&ts.heap)
+			continue
+		}
+		if w.timerWake(t, m).After(now) {
+			heap.Pop(&ts.heap)
+			held = append(held, t)
+			continue
+		}
+		if a := w.agent; a != nil {
+			if o := a.earlierTimer(w, t, now); o != nil && ts.yieldTo != o {
+				ts.yieldTo = o
+				return
+			}
+			ts.yieldTo = nil
+		}
+		heap.Pop(&ts.heap)
+		ran++
+		throttled := t.throttleable()
+		if m.intensive && throttled && t.nesting > throttleHighNesting {
+			pg.lastIntensive = now
+		}
+		if t.repeat {
+			ts.seq++
+			t.seq = ts.seq
+			if a := w.agent; a != nil {
+				a.timerSeq++
+				t.gseq = a.timerSeq
+			}
+			iv := t.interval
+			if t.nesting >= 5 && iv < 4*time.Millisecond {
+				iv = 4 * time.Millisecond
+			}
+			throttledRearm(t, iv, w.host.Now())
+			if t.nesting < math.MaxInt32 {
+				t.nesting++
+			}
+			heap.Push(&ts.heap, t)
+		} else if t.id > 0 {
+			delete(ts.byID, t.id)
+		}
+		if !m.budget || !throttled {
+			w.runTimer(t)
+			continue
+		}
+		clock := ts.thr.costNow
+		if clock == nil {
+			clock = time.Now
+		}
+		t0 := clock()
+		w.runTimer(t)
+		pg.chargeBudget(clock().Sub(t0))
 	}
 }
 
@@ -247,6 +342,7 @@ func (w *Window) HasAnimationFrameCallbacks() bool {
 // Callbacks registered during the run wait for the next frame.
 func (w *Window) RunAnimationFrameCallbacks(ts float64) {
 	defer w.guard("RunAnimationFrameCallbacks", w.depth)
+	ts = w.clampMS(ts) // the frame time a script sees is coarsened (timeclamp.go)
 	list := w.raf.list
 	w.raf.list = nil
 	w.stopPass.Store(false)
@@ -273,6 +369,23 @@ func (w *Window) installTimers(win *Class) {
 	timerFn := func(repeat bool) Fn {
 		return func(c *Call) js.Value {
 			h := c.Arg(0)
+			var src string
+			if !h.IsCallable() {
+				// a string handler: CSP 'unsafe-eval' (csp.go); blocked,
+				// the violation is reported and no timer is created
+				// (Chromium returns 0, nothing is thrown)
+				// Trusted Types first (trustedtypes.go: a TypeError when
+				// blocked), as in Chromium
+				op := "setTimeout"
+				if repeat {
+					op = "setInterval"
+				}
+				src = w.ttTimerSource(c, h, op)
+				if w.cspAllowsEval(src) != "" {
+					c.NumOr(1, 0)
+					return Int(0)
+				}
+			}
 			t := w.newTimer(c.NumOr(1, 0), repeat)
 			if h.IsCallable() {
 				t.fn = h
@@ -280,7 +393,7 @@ func (w *Window) installTimers(win *Class) {
 					t.args = append([]js.Value(nil), c.Args[2:]...)
 				}
 			} else {
-				t.src = c.Str(0)
+				t.src = src
 				if t.src == "" {
 					t.src = " "
 				}
@@ -391,8 +504,9 @@ const maxIdlePeriod = 50 * time.Millisecond
 func (w *Window) SetIdleDriven() { w.timers.idle.driven = true }
 
 // HasIdleCallbacks reports whether idle callbacks are pending.
+// They are not run 10 s after the page was hidden (timerthrottle.go).
 func (w *Window) HasIdleCallbacks() bool {
-	return !w.closed && len(w.timers.idle.list) > 0
+	return !w.closed && len(w.timers.idle.list) > 0 && !w.idleSuspended()
 }
 
 // RunIdleCallbacks runs an idle period ending at deadline: the idle
@@ -485,7 +599,8 @@ func (w *Window) runIdle(e *idleEntry, deadline time.Time, timedOut bool) {
 		if timedOut {
 			return Num(0)
 		}
-		ms := float64(deadline.Sub(w.host.Now())) / float64(time.Millisecond)
+		// deadline - performance.now(), both clamped (timeclamp.go)
+		ms := w.clampMS(float64(deadline.Sub(w.timeOrigin))/float64(time.Millisecond)) - w.nowMS()
 		return Num(math.Max(0, math.Min(ms, float64(maxIdlePeriod/time.Millisecond))))
 	}).Value(), true, true, true)
 	w.CallFunction(e.fn, w.global.Value(), dl.Value())

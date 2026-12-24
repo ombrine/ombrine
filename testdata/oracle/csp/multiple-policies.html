@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Two CSP metas are both enforced: a script must satisfy both (only the nonce common to both runs); violations carry the violated policy</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.originalPolicy,N(e.blockedURI)].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-a' 'nonce-b'">
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-b' 'nonce-c'">
+</head>
+<body>
+<script nonce="a">L("log","a")</script><script nonce="b">L("log","b")</script><script nonce="c">L("log","c")</script>
+</body></html>

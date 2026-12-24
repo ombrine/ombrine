@@ -247,7 +247,7 @@ func mdLink(s string) (text, target string, n int, ok bool) {
 		raw = raw[:sp] // drop a title
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return "", "", 0, false
 	}
 	return s[1:close], u.String(), close + 2 + end + 1, true

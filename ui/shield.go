@@ -10,6 +10,7 @@ import (
 	"browser/contentblock"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/i18n"
 	"browser/profile"
 )
 
@@ -63,13 +64,13 @@ func (b *Browser) shieldSpace() float64 {
 	return shieldW
 }
 
-// shieldRect is the shield button, right of the bookmark star.
-func (b *Browser) shieldRect() geom.Rect {
-	ar := b.addressRect()
-	return geom.RectXYWH(ar.Max.X+starW, tabH+(toolH-30)/2, shieldW-4, 30)
-}
+// shieldRect is the shield button, right of the bookmark star
+// (toolbar_layout.go; empty while hidden or collapsed into the menu).
+func (b *Browser) shieldRect() geom.Rect { return b.toolbarItemRect(tbShield) }
 
-func (b *Browser) shieldShown() bool { return b.contentBlocker() != nil && b.chromeShown() }
+func (b *Browser) shieldShown() bool {
+	return b.contentBlocker() != nil && b.chromeShown() && !b.shieldRect().Empty()
+}
 
 // paintShield draws the shield button and its badge.
 func (b *Browser) paintShield(p *painter) {
@@ -96,7 +97,7 @@ func (b *Browser) paintShield(p *painter) {
 		p.size = 9.5
 		tw := p.measure(label)
 		bw := max(tw+6, 13)
-		br := geom.RectXYWH(r.Max.X-bw+1, r.Max.Y-14, bw, 12)
+		br := geom.RectXYWH(r.Max.X-bw+2, r.Max.Y-13, bw, 12) // same place as the JS badge
 		p.round(br.Inset(-1, -1, -1, -1), 7, colToolbar)
 		p.round(br, 6, colBadge)
 		p.text(label, br.Min.X+(bw-tw)/2, br.Max.Y-3, 0, colOnBadge)
@@ -128,12 +129,12 @@ func paintShieldGlyph(p *painter, cx, cy float64, on bool) {
 
 // shieldAX is the accessibility node of the shield button (a11y.go).
 func (b *Browser) shieldAX(btn func(id a11y.NodeID, item, name string, enabled bool, r geom.Rect) a11y.Node) a11y.Node {
-	name := "Content blocking"
+	name := i18n.T("shield.name", "Content blocking")
 	if t := b.cur(); t != nil && t.page != nil {
 		if n, en, act := t.page.ContentBlocking(); act && en {
-			name = "Content blocking: " + strconv.Itoa(n) + " blocked"
+			name = i18n.T("shield.name_n", "Content blocking: {n} blocked", "n", n)
 		} else if act {
-			name = "Content blocking: off for this site"
+			name = i18n.T("shield.name_off", "Content blocking: off for this site")
 		}
 	}
 	n := btn(axShield, "shield", name, true, b.shieldRect())
@@ -151,7 +152,7 @@ func (b *Browser) shieldAX(btn func(id a11y.NodeID, item, name string, enabled b
 func (b *Browser) shieldItems() []popItem {
 	raw := b.pop.url
 	u, _ := url.Parse(raw)
-	head := "Content blocking"
+	head := i18n.T("shield.name", "Content blocking")
 	if u != nil && u.Hostname() != "" {
 		head = u.Hostname()
 	}
@@ -162,43 +163,58 @@ func (b *Browser) shieldItems() []popItem {
 	}
 	key := profile.SiteKey(u)
 	if key == "" || b.prof == nil || !active {
-		items = append(items, popItem{kind: itemAction, id: "cbnone", label: "Nothing is blocked on this page", disabled: true})
+		items = append(items, popItem{kind: itemNote, id: "cbnone", label: i18n.T("shield.nothing", "Nothing is blocked on this page")})
 	} else {
 		ps := b.prof.Prefs()
 		g, eff := ps.Get(), ps.For(u)
-		hint := "Off for this site"
+		hint := i18n.T("shield.off_site", "Off for this site")
 		if eff.ContentBlocking {
-			hint = "Ads and trackers are blocked"
+			hint = i18n.T("shield.on_site", "Ads and trackers are blocked")
 		}
 		if !g.ContentBlocking && !eff.ContentBlocking {
-			hint = "Off in settings"
+			hint = i18n.T("shield.off_settings", "Off in settings")
+		} else if svc := b.contentBlocker(); svc != nil {
+			if p, _ := svc.Paused(); p {
+				hint = i18n.T("shield.paused", "Paused everywhere")
+				if blocked > 0 { // this page was filtered before the pause
+					hint = i18n.T("shield.paused_reload", "Paused everywhere: reload to apply")
+				}
+			}
 		}
-		items = append(items, popItem{kind: itemToggle, id: "cb", label: "Block ads and trackers on this site", on: eff.ContentBlocking,
+		items = append(items, popItem{kind: itemToggle, id: "cb", label: i18n.T("shield.toggle", "Block ads and trackers on this site"), on: eff.ContentBlocking,
 			hint: hint, act: func() { b.setSiteToggle("cb", !eff.ContentBlocking, g.ContentBlocking) }}) // siteinfo.go: reloads
-		count := "No requests blocked on this page"
-		switch {
-		case blocked == 1:
-			count = "1 request blocked on this page"
-		case blocked > 1:
-			count = strconv.Itoa(blocked) + " requests blocked on this page"
-		}
-		items = append(items, popItem{kind: itemAction, id: "cbcount", label: count, disabled: true})
+		// direct blocks: what a blocked script would have loaded in turn
+		// is never requested, so the page makes even fewer requests
+		count := i18n.T("shield.count", "{n, plural, =0 {No requests blocked on this page} one {# request blocked, plus what it would have loaded} other {# requests blocked, plus what they would have loaded}}", "n", max(blocked, 0))
+		items = append(items, popItem{kind: itemNote, id: "cbcount", label: count})
 	}
-	if t := b.pop.tab; t != nil && t.page != nil && b.hasTab(t) && active {
+	// the page tools need a filtered document (none on the block page)
+	if t := b.pop.tab; t != nil && t.page != nil && b.hasTab(t) && active && t.page.ContentBlockLogID() != 0 {
 		items = append(items, popItem{kind: itemSep},
-			popItem{kind: itemLink, id: "cbpick", label: "Block element…", act: func() {
+			popItem{kind: itemAction, id: "cbpick", label: i18n.T("shield.block_element", "Block element…"), act: func() {
 				b.closePopup()
 				b.startEPick(t, image.Point{}, false) // picker.go
 			}},
-			popItem{kind: itemLink, id: "cblog", label: "Request log (details)", act: func() {
+			popItem{kind: itemAction, id: "cbzap", label: i18n.T("shield.zap", "Zap elements…"), act: func() {
+				b.closePopup()
+				b.startZap(t) // picker_zap.go
+			}},
+			popItem{kind: itemAction, id: "cblog", label: i18n.T("shield.log", "Request log (details)"), act: func() {
 				b.closePopup()
 				if id := t.page.ContentBlockLogID(); id != 0 {
 					b.newTab("about:blocked?page=" + strconv.FormatUint(id, 10))
 				}
 			}})
 	}
+	// everywhere: cookie banners, pause (shield_pause.go; web pages only)
+	if it, ok := b.shieldCookieItem(); ok && active && key != "" {
+		items = append(items, popItem{kind: itemSep}, it)
+	}
+	if ps := b.shieldPauseItems(); len(ps) > 0 && active && key != "" {
+		items = append(append(items, popItem{kind: itemSep}), ps...)
+	}
 	items = append(items, popItem{kind: itemSep},
-		popItem{kind: itemLink, id: "cbsettings", label: "Content blocking settings", act: func() {
+		popItem{kind: itemLink, id: "cbsettings", label: i18n.T("shield.settings", "Content blocking settings"), act: func() {
 			b.closePopup()
 			b.openSettings("about:settings#content-blocking")
 		}})

@@ -8,6 +8,7 @@ import (
 
 	"browser/dom"
 	"browser/gfx/pdf"
+	"browser/internal/brand"
 )
 
 // printPDF lays out the document for print and renders the selected
@@ -47,9 +48,11 @@ func (p *Page) renderPDF(ds *docState, job *printJob) ([]byte, PrintInfo, error)
 		ua = p.cfg.UserAgent
 	}
 	doc := pdf.New(&buf, pdf.Options{
-		Title:        job.title,
+		Title:        pdfTitle(job.title, job.url), // printoutline.go
+		Subject:      pdfSourceURL(job.url),
+		Lang:         docLang(ds),
 		Creator:      ua,
-		Producer:     "browser-go",
+		Producer:     brand.Name,
 		CreationDate: time.Now(),
 		JPEGData:     ds.jpegSource(),
 	})
@@ -81,6 +84,7 @@ func (p *Page) renderPDF(ds *docState, job *printJob) ([]byte, PrintInfo, error)
 			return nil, job.info(), err
 		}
 	}
+	doc.SetOutline(job.outline(ds, outIdx)) // bookmarks from the headings (printoutline.go)
 	if err := doc.Close(); err != nil {
 		return nil, job.info(), err
 	}

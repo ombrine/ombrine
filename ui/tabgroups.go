@@ -2,6 +2,7 @@ package ui
 
 import (
 	"browser/gfx"
+	"browser/internal/i18n"
 )
 
 // Tab groups: coloured, named, collapsible sets of contiguous tabs, as in
@@ -25,6 +26,29 @@ var groupColors = []struct {
 	name string
 }{
 	{"grey"}, {"blue"}, {"red"}, {"yellow"}, {"green"}, {"pink"}, {"purple"}, {"cyan"}, {"orange"},
+}
+
+// groupColorLabel is the colour's name shown to the user.
+func groupColorLabel(i int) string {
+	switch i {
+	case 1:
+		return i18n.T("tabgroups.color_blue", "Blue")
+	case 2:
+		return i18n.T("tabgroups.color_red", "Red")
+	case 3:
+		return i18n.T("tabgroups.color_yellow", "Yellow")
+	case 4:
+		return i18n.T("tabgroups.color_green", "Green")
+	case 5:
+		return i18n.T("tabgroups.color_pink", "Pink")
+	case 6:
+		return i18n.T("tabgroups.color_purple", "Purple")
+	case 7:
+		return i18n.T("tabgroups.color_cyan", "Cyan")
+	case 8:
+		return i18n.T("tabgroups.color_orange", "Orange")
+	}
+	return i18n.T("tabgroups.color_grey", "Grey")
 }
 
 func groupColor(i int) gfx.Solid {

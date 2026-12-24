@@ -22,7 +22,7 @@ import (
 
 const (
 	engineMagic   = "CBLKENG"
-	formatVersion = 6
+	formatVersion = 8 // 8: regex options, prose lines, redirect priorities parse differently
 	maxCacheBytes = 256 << 20
 )
 
@@ -101,6 +101,9 @@ func (e *Engine) Encode(meta string) []byte {
 	w.u32s(cs.generic)
 	w.u64s(cs.specKeys)
 	w.u32s(cs.specVals)
+	w.u32s(cs.ruleSel)
+	w.u32s(cs.ruleExc)
+	w.u64s(cs.excl)
 	st := e.stats
 	for _, v := range []int{st.Network, st.Exceptions, st.HostOnly, st.NoToken, st.Cosmetic, st.GenericKeyed,
 		st.GenericOther, st.Specific, st.Ignored, st.GenericAttrKeyed, st.Redirects, st.RemoveParams} {
@@ -260,6 +263,9 @@ func Decode(data []byte) (*Engine, string, error) {
 	cs.generic = r.u32s()
 	cs.specKeys = r.u64s()
 	cs.specVals = r.u32s()
+	cs.ruleSel = r.u32s()
+	cs.ruleExc = r.u32s()
+	cs.excl = r.u64s()
 	var st [12]int
 	for i := range st {
 		st[i] = int(r.u32())
@@ -386,8 +392,13 @@ func (e *Engine) valid() bool {
 			return false
 		}
 		// selectors are spliced into style sheets: re-check what
-		// validCosmeticSelector guaranteed when the cache was written
-		if s := e.selector(uint32(i)); s == "" || s[0] == '@' || strings.HasSuffix(s, "\\") ||
+		// validCosmeticSelector (or for procedural rules, their parser)
+		// guaranteed when the cache was written
+		if s := e.selector(uint32(i)); isProcedural(s) {
+			if _, ok := ParseProcedural(s[1:]); !ok {
+				return false
+			}
+		} else if s == "" || s[0] == '@' || strings.HasSuffix(s, "\\") ||
 			strings.ContainsAny(s, "{};\n\r\x00") || strings.Contains(s, "/*") || !balanced(s) {
 			return false
 		}
@@ -395,8 +406,25 @@ func (e *Engine) valid() bool {
 	if !tableOK(cs.keyKeys, cs.keyOff, cs.keyIDs, ns) || !idsOK(cs.generic, ns) {
 		return false
 	}
+	if len(cs.ruleSel) != len(cs.ruleExc) || !idsOK(cs.ruleSel, ns) {
+		return false
+	}
 	for _, v := range cs.specVals {
-		if v&^specException >= ns {
+		idx := v & specIndex
+		if v&specGenExc != 0 {
+			if v&specException != 0 || idx >= ns {
+				return false
+			}
+		} else if idx >= uint32(len(cs.ruleSel)) {
+			return false
+		}
+	}
+	for _, off := range cs.ruleExc {
+		if off == 0 {
+			continue
+		}
+		if uint64(off) > uint64(len(cs.excl)) || cs.excl[off-1] > uint64(len(cs.excl)) ||
+			uint64(off)+cs.excl[off-1] > uint64(len(cs.excl)) {
 			return false
 		}
 	}

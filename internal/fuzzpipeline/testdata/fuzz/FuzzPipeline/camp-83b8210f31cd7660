@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<input type=range><select><\xdb\xdb\xdb\xdbon>a</select><textarea>1</textarea><button>b</button><progress value=.5></progress><meter value=.3></meter>")

@@ -7,6 +7,7 @@ import (
 	"browser/a11y"
 	"browser/dom"
 	"browser/internal/geom"
+	"browser/webapi"
 )
 
 // Accessibility snapshot for agents: a compact YAML-like outline of the
@@ -17,14 +18,17 @@ import (
 //	  - heading "Example Domain" [level=1] [ref=e2]
 //	  - paragraph [ref=e3]:
 //	    - text: This domain is for use in illustrative examples.
-//	    - link "More information..." [ref=e4] [url=https://www.iana.org/domains/example]
+//	    - link "More information..." [ref=e4]
 //	  - textbox "Search" [ref=e5]: current value
 //
 // The tree comes from a11y/axtree (which bounds nodes and depth and
 // excludes hidden content); unnamed generic containers and inline
 // formatting roles are dropped with their children hoisted (unless All),
 // adjacent text is merged, and text equal to its parent's name is
-// folded into the parent.
+// folded into the parent. Link URLs are only output with URLs. The
+// outline is bounded by MaxChars: when the page is larger, the nodes
+// that do not fit are summarized by their headings and landmarks (with
+// refs, to expand with Root) and a count.
 
 // AgentSnapshotOptions selects what AgentSnapshot outputs.
 type AgentSnapshotOptions struct {
@@ -33,6 +37,8 @@ type AgentSnapshotOptions struct {
 	MaxText      int       // per name/value/text, default 160 runes ("…" when cut)
 	ViewportOnly bool      // only nodes whose bounds intersect the viewport (and their ancestors)
 	All          bool      // keep generic/ignored containers (default: drop unnamed generic nodes, hoisting children)
+	URLs         bool      // add [url=...] to links (off by default: URLs were most of the bytes of link-heavy pages)
+	MaxChars     int       // bound of Text in bytes, default 32000 (about 8k tokens), max 1000000
 }
 
 // AgentSnapshot is the result of Doc.AgentSnapshot.
@@ -40,7 +46,15 @@ type AgentSnapshot struct {
 	Text      string // the outline
 	Nodes     int    // nodes (lines) in Text
 	Truncated bool
+	Omitted   int // nodes left out (Truncated)
 }
+
+// Snapshot size bounds (bytes of outline text).
+const (
+	AgentSnapDefaultChars = 32000
+	agentSnapMaxChars     = 1000000
+	agentSnapMinChars     = 2000
+)
 
 // agentSnapMaxDepth bounds the outline's recursion (axtree's own depth
 // cap is 512 per document).
@@ -73,6 +87,10 @@ func (d *Doc) AgentSnapshot(o AgentSnapshotOptions) (res AgentSnapshot) {
 		o.MaxText = 160
 	}
 	o.MaxText = min(o.MaxText, 10000)
+	if o.MaxChars <= 0 {
+		o.MaxChars = AgentSnapDefaultChars
+	}
+	o.MaxChars = max(agentSnapMinChars, min(o.MaxChars, agentSnapMaxChars))
 	if agentInternal(d.ds) {
 		return AgentSnapshot{Text: "- document [internal page]\n", Nodes: 1}
 	}
@@ -191,7 +209,7 @@ func (b *snapBuilder) transform(s *snode, depth int) []*snode {
 	r := s.n.Role
 	if !b.o.All && s.dn != nil && s.dn.Type != dom.DocumentNode {
 		generic := r == a11y.RoleGeneric || r == a11y.RoleNone || r == a11y.RoleUnknown
-		if generic && strings.TrimSpace(s.n.Name) == "" || agentHoisted(r) {
+		if generic && strings.TrimSpace(s.n.Name) == "" && !agentEditableHost(s.dn) || agentHoisted(r) {
 			return kids
 		}
 	}
@@ -294,37 +312,101 @@ func agentMarkVisible(s *snode, view geom.Rect, depth int) bool {
 }
 
 // emit writes the outline (pre-order, explicit stack) up to MaxNodes
-// lines.
+// lines and MaxChars bytes. What does not fit is summarized: its
+// headings and landmarks (in a reserved eighth of the budget), then a
+// count of the nodes left out.
 func (b *snapBuilder) emit(d *Doc, roots []*snode) AgentSnapshot {
 	type item struct {
 		s     *snode
 		depth int
 	}
-	var out strings.Builder
+	var out, line strings.Builder
 	stack := make([]item, 0, 64)
 	for i := len(roots) - 1; i >= 0; i-- {
 		stack = append(stack, item{roots[i], 0})
 	}
+	budget := b.o.MaxChars
+	main := budget - budget/8
 	nodes := 0
 	for len(stack) > 0 {
 		it := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
 		if nodes >= b.o.MaxNodes {
-			more := agentCount(it.s, 0)
-			for _, x := range stack {
-				more += agentCount(x.s, 0)
-			}
-			out.WriteString(strings.Repeat("  ", it.depth))
-			out.WriteString("- ... (" + strconv.Itoa(more) + " more nodes; use ref= to expand a subtree or viewport_only)\n")
-			return AgentSnapshot{Text: out.String(), Nodes: nodes, Truncated: true}
+			break
 		}
-		b.line(&out, d, it.s, it.depth)
+		line.Reset()
+		b.line(&line, d, it.s, it.depth)
+		if out.Len()+line.Len() > main && nodes > 0 {
+			break
+		}
+		stack = stack[:len(stack)-1]
+		out.WriteString(line.String())
 		nodes++
 		for i := len(it.s.kids) - 1; i >= 0; i-- {
 			stack = append(stack, item{it.s.kids[i], it.depth + 1})
 		}
 	}
-	return AgentSnapshot{Text: out.String(), Nodes: nodes}
+	if len(stack) == 0 {
+		return AgentSnapshot{Text: out.String(), Nodes: nodes}
+	}
+	// the rest: its headings and landmarks, in document order
+	omitted := 0
+	for _, x := range stack {
+		omitted += agentCount(x.s, 0)
+	}
+	if nodes >= b.o.MaxNodes { // the caller's node limit: no summary either
+		out.WriteString("- ... (" + strconv.Itoa(omitted) + " more nodes; raise max_nodes, expand a subtree with ref= or use viewport_only)\n")
+		return AgentSnapshot{Text: out.String(), Nodes: nodes, Truncated: true, Omitted: omitted}
+	}
+	out.WriteString("- ... (" + strconv.Itoa(omitted) + " more nodes do not fit; their headings and landmarks follow. Expand one with ref=, or use viewport_only or a larger max_chars):\n")
+	full := false
+	region := "" // name of the last region listed: its own heading is not listed again
+	for len(stack) > 0 && !full {
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if it.depth > agentSnapMaxDepth {
+			continue
+		}
+		if !it.s.isText() && agentOutlineRole(it.s.n.Role) {
+			name := agentCollapse(it.s.n.Name)
+			if it.s.n.Role == a11y.RoleHeading && name != "" && name == region {
+				region = ""
+				omitted--
+				goto kids
+			}
+			region = ""
+			if it.s.n.Role == a11y.RoleRegion {
+				region = name
+			}
+			line.Reset()
+			b.line(&line, d, &snode{n: it.s.n, dn: it.s.dn}, 1)
+			if out.Len()+line.Len() > budget-80 || nodes >= b.o.MaxNodes {
+				full = true
+				break
+			}
+			out.WriteString(line.String())
+			nodes++
+			omitted--
+		}
+	kids:
+		for i := len(it.s.kids) - 1; i >= 0; i-- {
+			stack = append(stack, item{it.s.kids[i], it.depth + 1})
+		}
+	}
+	if full {
+		out.WriteString("  - ... (more headings not shown)\n")
+	}
+	return AgentSnapshot{Text: out.String(), Nodes: nodes, Truncated: true, Omitted: omitted}
+}
+
+// agentOutlineRole: roles listed in the summary of a cut snapshot.
+func agentOutlineRole(r a11y.Role) bool {
+	switch r {
+	case a11y.RoleHeading, a11y.RoleBanner, a11y.RoleNavigation, a11y.RoleMain, a11y.RoleContentInfo,
+		a11y.RoleComplementary, a11y.RoleSearch, a11y.RoleForm, a11y.RoleRegion, a11y.RoleDialog,
+		a11y.RoleAlertDialog, a11y.RoleSectionHeader, a11y.RoleSectionFooter, a11y.RoleIframe:
+		return true
+	}
+	return false
 }
 
 // agentCount counts the nodes of s's subtree.
@@ -404,7 +486,13 @@ func (b *snapBuilder) line(out *strings.Builder, d *Doc, s *snode, depth int) {
 	if s.dn != nil {
 		out.WriteString(" [ref=" + d.AgentRef(s.dn) + "]")
 	}
-	if r == a11y.RoleLink && n.URL != "" {
+	if s.dn != nil && s.dn.Type == dom.ElementNode {
+		agentElementMarks(out, s.dn, r)
+	}
+	if st.Has(a11y.StateModal) {
+		out.WriteString(" [modal]")
+	}
+	if b.o.URLs && r == a11y.RoleLink && n.URL != "" {
 		u := agentClean(n.URL, max(b.o.MaxText, 400))
 		u = strings.NewReplacer(" ", "%20", "]", "%5D", "[", "%5B").Replace(u)
 		out.WriteString(" [url=" + u + "]")
@@ -419,6 +507,53 @@ func (b *snapBuilder) line(out *strings.Builder, d *Doc, s *snode, depth int) {
 		out.WriteByte(':')
 	}
 	out.WriteByte('\n')
+}
+
+// agentElementMarks writes what the role does not tell about an
+// element: the type of inputs whose role hides it (date, file, ...) with
+// the chosen file names, and [editable] for contenteditable hosts.
+func agentElementMarks(out *strings.Builder, n *dom.Node, r a11y.Role) {
+	if n.IsHTMLElement("input") {
+		switch t := n.InputType(); t {
+		case "date", "time", "datetime-local", "month", "week", "color", "email", "password", "tel", "url", "range", "number":
+			out.WriteString(" [type=" + t + "]")
+		case "file":
+			out.WriteString(" [type=file]")
+			if names := agentFileNames(n); names != "" {
+				out.WriteString(" [files=\"" + agentQuote(agentClean(names, 200)) + "\"]")
+			}
+		}
+		return
+	}
+	if r != a11y.RoleTextField && r != a11y.RoleSearchBox && !n.IsHTMLElement("textarea") && agentEditableHost(n) {
+		out.WriteString(" [editable]")
+	}
+}
+
+// agentEditableHost reports a contenteditable element (rich text field).
+func agentEditableHost(n *dom.Node) bool {
+	if n == nil || n.Type != dom.ElementNode || !n.IsHTML() {
+		return false
+	}
+	v, ok := n.GetAttribute("contenteditable")
+	return ok && !strings.EqualFold(v, "false")
+}
+
+// agentFileNames returns the names of the files chosen in a file input
+// (comma-separated; the selection lives in webapi).
+func agentFileNames(n *dom.Node) string {
+	var b strings.Builder
+	for i, f := range webapi.InputFiles(n) {
+		if b.Len() > 200 {
+			b.WriteString(", ...")
+			break
+		}
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(f.Name)
+	}
+	return b.String()
 }
 
 // agentShowsValue: roles whose value follows ": ".

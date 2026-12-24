@@ -1,0 +1,15 @@
+{
+  "title": "WebCodecs: isConfigSupported answers for video/audio decoder codec strings (Chromium's strict parsing), invalid configs (TypeError), VP8 and Opus encoder configs, and the cloned config members",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.vdec"},
+    {"js": "[R.vdecSized, R.vdecInvalid]"},
+    {"js": "R.adec"},
+    {"js": "R.venc"},
+    {"js": "R.aenc"},
+    {"js": "R.vdecClone"},
+    {"js": "R.vencClone"},
+    {"js": "R.aencClone"}
+  ]
+}

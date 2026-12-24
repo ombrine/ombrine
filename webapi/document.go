@@ -121,7 +121,13 @@ func (w *Window) installDocument() {
 	})
 	d.Method("createEvent", 1, func(c *Call) js.Value {
 		c.Need(1)
-		iface, ok := legacyEventInterfaces[strings.ToLower(c.Str(0))]
+		key := strings.ToLower(c.Str(0))
+		iface, ok := legacyEventInterfaces[key]
+		if !ok && key == "touchevent" && w.maxTouchPoints() > 0 {
+			// Chromium creates a TouchEvent only where touch events are
+			// enabled (feature detection: it throws on a desktop)
+			iface, ok = "TouchEvent", true
+		}
 		if !ok {
 			c.DOMError("NotSupportedError", "The provided event type ('"+c.Str(0)+"') is invalid.")
 		}
@@ -293,13 +299,29 @@ func (w *Window) installDocument() {
 	write := func(nl bool) Fn {
 		return func(c *Call) js.Value {
 			var b strings.Builder
+			trusted := true
 			for i := range c.Args {
-				b.WriteString(c.Str(i))
+				if s, ok := trustedOf(c.Args[i], ttHTML); ok {
+					b.WriteString(s)
+				} else {
+					trusted = false
+					b.WriteString(c.Str(i))
+				}
+			}
+			text := b.String()
+			if !trusted {
+				// Trusted Types (trustedtypes.go): checked against the
+				// current global (the spec says the document's)
+				op := "write"
+				if nl {
+					op = "writeln"
+				}
+				text = w.ttCompliant(c, ttHTML, text, "Document "+op, ttExecErr("Document", op))
 			}
 			if nl {
-				b.WriteByte('\n')
+				text += "\n"
 			}
-			c.Check(w.documentWrite(doc(c), b.String()))
+			c.Check(w.documentWrite(doc(c), text))
 			return js.Undefined
 		}
 	}
@@ -325,15 +347,18 @@ func (w *Window) installDocument() {
 	d.Prop("designMode", func(c *Call) js.Value { return Str("off") }, func(c *Call, v js.Value) {})
 	// clipboard commands (clipboard.go) and the editing commands the
 	// host runs (editcmd.go: insertText, insertHTML, delete,
-	// forwardDelete); other commands are not implemented
+	// forwardDelete, undo, redo); other commands are not implemented
 	d.Method("execCommand", 1, func(c *Call) js.Value {
 		c.Need(1)
-		switch cmd := strings.ToLower(c.Str(0)); cmd {
+		cmd := strings.ToLower(c.Str(0))
+		switch cmd {
 		case "copy", "cut":
 			return Bool(w.execClipboardCommand(cmd))
 		}
 		value := ""
-		if c.Has(2) {
+		if c.Has(2) && cmd == "inserthtml" {
+			value = w.ttValue(c, c.Arg(2), ttHTML, false, "Document execCommand", ttExecErr("Document", "execCommand")) // trustedtypes.go
+		} else if c.Has(2) {
 			value = c.Str(2)
 		}
 		if ok, handled := w.execEditCommand(c.Str(0), value); handled {
@@ -344,7 +369,7 @@ func (w *Window) installDocument() {
 	d.Method("queryCommandEnabled", 1, func(c *Call) js.Value {
 		c.Need(1)
 		if w.editCommandSupported(c.Str(0)) {
-			return Bool(true)
+			return Bool(w.editCommandEnabled(c.Str(0)))
 		}
 		v, _ := w.queryClipboardCommand(c.Str(0), true)
 		return Bool(v)
@@ -471,6 +496,7 @@ func (w *Window) installDocument() {
 	})
 	d.Handlers(globalHandlerNames...)
 	d.Handlers("readystatechange", "visibilitychange", "fullscreenchange", "fullscreenerror")
+	w.installStorageAccess(d) // storageaccess.go
 
 	w.DefineClass("HTMLDocument", "Document", nil, 0)
 	w.DefineClass("XMLDocument", "Document", nil, 0)
@@ -578,7 +604,7 @@ func (w *Window) getCookie(d *dom.Document) string {
 		return ""
 	}
 	if j, ok := ld.Jar.(*netload.CookieJar); ok {
-		return j.DocumentCookie(u, w.siteForCookies(u))
+		return j.DocumentCookieIn(u, w.siteForCookies(u), w.cookieTopLevel())
 	}
 	var parts []string
 	for _, c := range ld.Jar.Cookies(u) {
@@ -597,8 +623,21 @@ func (w *Window) setCookie(d *dom.Document, line string) {
 		return
 	}
 	if j, ok := ld.Jar.(*netload.CookieJar); ok {
-		j.SetDocumentCookie(u, w.siteForCookies(u), line)
+		j.SetDocumentCookieIn(u, w.siteForCookies(u), w.cookieTopLevel(), line)
 	}
+}
+
+// cookieTopLevel is the URL whose site partitions the document's
+// cookies (netload cookie partitioning): the top-level document's, a
+// URL with an opaque site when the top-level origin is opaque.
+func (w *Window) cookieTopLevel() *url.URL {
+	if w.wk == nil && w.topWindow().effOrigin().IsOpaque() {
+		return crossSiteForCookies()
+	}
+	if u := w.topDocURL(); u != nil {
+		return u
+	}
+	return crossSiteForCookies()
 }
 
 // ---------------------------------------------------------------------------
@@ -666,10 +705,13 @@ func (w *Window) documentOpen(d *dom.Document) {
 	for d.FirstChild != nil {
 		d.RemoveChild(d.FirstChild)
 	}
+	// the document keeps its scripting flag: a sandboxed frame without
+	// allow-scripts, or a page whose scripts the user blocks, must not
+	// gain scripting from document.open() (NewParser sets the flag)
 	w.openParser = html.NewParser(html.ParseOptions{
 		Document:         d,
 		URL:              d.URL,
-		ScriptingEnabled: true,
+		ScriptingEnabled: d.ScriptingEnabled,
 		OnScript: func(el *dom.Node) {
 			el.SetScriptAlreadyStarted(true)
 			w.runParserScriptElement(el) // parser-blocking scripts run in order
@@ -713,6 +755,7 @@ func (w *Window) FireLifecycle(name string) {
 		w.FireEvent(w, "unload", false, false)
 	case "visibilitychange":
 		w.hidden = !w.hidden
+		w.noteHidden(w.hidden)
 		w.FireEvent(d, "visibilitychange", true, false)
 	default:
 		w.FireEvent(w, name, false, false)
@@ -726,7 +769,9 @@ func (w *Window) SetHidden(hidden bool) {
 		return
 	}
 	w.hidden = hidden
-	w.mediaVisibility(hidden) // media.go: no video decoding while hidden
+	w.noteHidden(hidden)         // timer throttling (timerthrottle.go)
+	w.swClient.SetHidden(hidden) // WindowClient.visibilityState (sw_registry.go)
+	w.mediaVisibility(hidden)    // media.go: no video decoding while hidden
 	w.FireEvent(w.doc, "visibilitychange", true, false)
 }
 

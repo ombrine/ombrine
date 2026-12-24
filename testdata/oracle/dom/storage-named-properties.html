@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>storage-named-properties</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<script>
+// sessionStorage: per tab, so parallel cases cannot interfere
+var R = {}, s = sessionStorage;
+function t(name, f) { try { R[name] = f(); } catch (e) { R[name] = 'EXC:' + e.name; } }
+s.clear();
+t('named', function() { s.foo = 1; return [typeof s.foo, s.foo, s.getItem('foo')].join(); });
+t('object', function() { s.obj = {a: 1}; return s.obj; });
+t('nullish', function() { s.nl = null; s.un = undefined; return [s.nl, typeof s.nl, s.un, s.getItem('missing'), s.missing].join(); });
+t('lengthAssign', function() { s.length = 5; return s.length + ':' + s.getItem('length'); });
+t('builtinAssign', function() { s.setItem = 'x'; var r = typeof s.setItem + ':' + s.getItem('setItem'); delete s.setItem; return r + ':' + typeof s.setItem; });
+t('in', function() { return ['foo' in s, 'nope' in s, 'getItem' in s, 'length' in s].join(); });
+t('hasOwn', function() { return [s.hasOwnProperty('foo'), s.hasOwnProperty('length'), s.hasOwnProperty('getItem')].join(); });
+t('descriptor', function() { return JSON.stringify(Object.getOwnPropertyDescriptor(s, 'foo')); });
+t('delete', function() { var a = delete s.foo, b = delete s.nope; return [a, b, s.getItem('foo'), s.length].join(); });
+t('deleteStrict', function() { 'use strict'; return delete s.nope2; });
+t('keysSorted', function() { return Object.keys(s).sort().join(); });
+t('keysMatchKeyIndex', function() { var a = []; for (var i = 0; i < s.length; i++) a.push(s.key(i)); return a.join() === Object.keys(s).join(); });
+t('forInHasMethods', function() { var a = []; for (var k in s) a.push(k); return a.indexOf('getItem') >= 0 && a.indexOf('obj') >= 0; });
+t('defineValue', function() { Object.defineProperty(s, 'dp', {value: 3}); return s.getItem('dp') + ':' + JSON.stringify(Object.getOwnPropertyDescriptor(s, 'dp')); });
+t('defineAccessor', function() { Object.defineProperty(s, 'dg', {get: function() { return 1; }}); return 'no'; });
+t('symbol', function() { var y = Symbol('q'); var n = s.length; s[y] = 1; return [s[y], s.length === n, Object.getOwnPropertySymbols(s).length].join(); });
+t('indexKey', function() { s[0] = 'zero'; return s[0] + ':' + s.getItem('0'); });
+t('freeze', function() { Object.freeze(s); return 'no'; });
+t('preventExtensions', function() { Object.preventExtensions(s); return 'no'; });
+t('stillWritable', function() { s.after = 'q'; return s.getItem('after'); });
+t('sameValueNoop', function() { s.setItem('after', 'q'); return s.length; });
+t('json', function() { s.clear(); s.a = '1'; return JSON.stringify(s); });
+t('toString', function() { return String(s) + ':' + Object.prototype.toString.call(localStorage); });
+t('quota', function() { s.clear(); s.setItem('k', 'x'.repeat(5 * 1024 * 1024 - 1)); var ok = s.getItem('k').length; try { s.setItem('j', 'x'); return 'no'; } catch (e) { s.clear(); return [ok, e.name, e.code, e instanceof DOMException, e.message].join('|'); } });
+t('quotaAstral', function() { try { s.setItem('k', '\ud83d\ude00'.repeat(2621439)); s.clear(); return 'ok'; } catch (e) { s.clear(); return e.name; } });
+t('missingArg', function() { s.getItem(); return 'no'; });
+t('eventCtor', function() { var e = new StorageEvent('storage', {key: 'k', newValue: 'n', url: 'u', storageArea: s}); return [e.key, e.oldValue, e.newValue, e.url, e.storageArea === s, e.bubbles, e.cancelable, e.isTrusted].join(); });
+t('eventCtorDefaults', function() { var e = new StorageEvent('storage'); return [e.key, e.oldValue, e.newValue, JSON.stringify(e.url), e.storageArea].join(); });
+t('eventCtorBadArea', function() { new StorageEvent('storage', {storageArea: {}}); return 'no'; });
+t('initStorageEvent', function() { var e = new StorageEvent('x'); e.initStorageEvent('storage', true, true, 'k', null, 'n', 'u', localStorage); return [e.type, e.bubbles, e.cancelable, e.key, e.oldValue, e.newValue, e.url, e.storageArea === localStorage].join(); });
+s.clear();
+</script>
+</body></html>

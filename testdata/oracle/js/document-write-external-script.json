@@ -1,0 +1,11 @@
+{
+  "title": "document.write of an external script from a running script pauses the parser until the writer returns",
+  "source": "original (found while testing document.currentScript)",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.slice().sort()"
+    }
+  ],
+  "known_failure": "engine runs a parser-blocking script written by document.write synchronously inside the write call (html parser has no pause for nested script end tags; html/TODO.md)"
+}

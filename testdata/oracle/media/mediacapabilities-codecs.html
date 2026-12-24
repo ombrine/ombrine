@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+// MediaCapabilities.decodingInfo (file, media-source), canPlayType and
+// MediaSource.isTypeSupported over codec strings (no H.264/HEVC: those
+// depend on the build and the machine's hardware decoders). Chromium:
+// ambiguous strings ("avc1", "mp4a.40", legacy "vp9"/"vp9.0") and
+// codec-less or multi-codec types are not supported by decodingInfo.
+var R = {}; window.done = false;
+var V = ['video/webm; codecs="vp8"','video/webm; codecs="vp8.0"','video/webm; codecs="vp9"','video/webm; codecs="vp9.0"','video/webm; codecs="vp09.00.10.08"','video/mp4; codecs="vp09.00.10.08"','video/mp4; codecs="av01.0.05M.08"','video/webm; codecs="av01.0.05M.08"','video/mp4; codecs="avc1"','video/mp4; codecs="avc3"','video/ogg; codecs="theora"','video/webm','video/mp4','video/webm; codecs="vp8,opus"','video/webm; codecs="VP8"'];
+var A = ['audio/webm; codecs="opus"','audio/ogg; codecs="opus"','audio/ogg; codecs="vorbis"','audio/webm; codecs="vorbis"','audio/flac','audio/ogg; codecs="flac"','audio/mpeg','audio/mp4; codecs="mp3"','audio/mp4; codecs="mp4a.40"','audio/mp4; codecs="mp4a.40.2"','audio/mp4; codecs="mp4a.40.5"','audio/mp4; codecs="mp4a.69"','audio/mp4; codecs="mp4a.6B"','audio/mp4; codecs="ac-3"','audio/wav; codecs="1"','audio/wav','audio/webm','audio/mp4','audio/ogg','audio/mp4; codecs="opus"','audio/mp4; codecs="flac"','audio/aac','audio/mp4; codecs="mp4a.40.2,mp4a.40.5"'];
+async function one(type, kind, ct) {
+  var cfg = {type: type};
+  if (kind === 'v') cfg.video = {contentType: ct, width: 640, height: 360, bitrate: 1000000, framerate: 30};
+  else cfg.audio = {contentType: ct};
+  try { var r = await navigator.mediaCapabilities.decodingInfo(cfg); return r.supported ? 'Y' : 'n'; } catch (e) { return e.name; }
+}
+(async function () {
+  for (var t of ['media-source', 'file']) {
+    var out = [];
+    for (var ct of V) out.push(ct.replace(/; codecs=/, ' ') + '=' + await one(t, 'v', ct));
+    for (var ct of A) out.push(ct.replace(/; codecs=/, ' ') + '=' + await one(t, 'a', ct));
+    R[t] = out;
+  }
+  var v = document.createElement('video'); var o = [];
+  for (var ct of V.concat(A)) if (!/avc/.test(ct)) o.push(ct.replace(/; codecs=/, ' ') + '=' + (v.canPlayType(ct) || '-') + '/' + (MediaSource.isTypeSupported(ct) ? 'Y' : 'n'));
+  R.cpt = o;
+  window.done = true;
+})();
+</script>
+</body></html>

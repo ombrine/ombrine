@@ -1,0 +1,9 @@
+{
+  "title": "Secure contexts: http pages of 127.0.0.1 and of localhost (also in a cross-site frame) are secure contexts",
+  "source": "original (privacy defaults: localhost and loopback are potentially trustworthy origins, Secure Contexts section 3.1)",
+  "wait": "R.frame !== undefined",
+  "probes": [
+    {"js": "R.top"},
+    {"js": "R.frame"}
+  ]
+}

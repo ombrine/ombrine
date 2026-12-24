@@ -1,0 +1,16 @@
+{
+  "title": "CSP script-src hashes: sha256/sha384/sha512 of the exact inline text allow it; other inline scripts are blocked even with 'unsafe-inline' (ignored when a hash is present)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "V.length"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

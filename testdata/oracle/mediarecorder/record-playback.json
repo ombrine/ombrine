@@ -1,0 +1,12 @@
+{
+  "title": "A MediaRecorder WebM recording loads in a video element through a blob URL: finite duration when delivered in one blob, infinite (live file) when recorded with timeslices",
+  "wait": "window.R && R.done",
+  "probes": [
+    {
+      "js": "R.err || R.whole"
+    },
+    {
+      "js": "R.live"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<title>Playing back a MediaRecorder recording in a video element</title>
+<script src="reclog.js"></script>
+<body>
+<script>
+var R = {};
+var vs = animatedCanvasStream(30);
+function load(blob) {
+  return new Promise(function (resolve) {
+    var v = document.createElement('video');
+    v.muted = true;
+    var done = false;
+    function finish(what) {
+      if (done) return;
+      done = true;
+      resolve([what, v.videoWidth, v.videoHeight, isFinite(v.duration), v.duration > 0.5 && v.duration < 1.5, v.readyState >= 1]);
+    }
+    v.onloadedmetadata = function () { finish('loadedmetadata'); };
+    v.onerror = function () { finish('error ' + (v.error && v.error.code)); };
+    setTimeout(function () { finish('timeout'); }, 5000);
+    v.src = URL.createObjectURL(blob);
+  });
+}
+(async function () {
+  await sleep(200);
+  // one blob: Chromium writes a seekable file (sizes, Duration, Cues)
+  var m = new MediaRecorder(vs, {videoBitsPerSecond: 300000});
+  var log = recLog(m);
+  m.start();
+  await sleep(900);
+  m.stop();
+  await waitLog(log, 'stop:');
+  R.whole = await load(new Blob(m.blobs, {type: m.mimeType}));
+  // timeslices: a live file (unknown sizes, no duration)
+  var m2 = new MediaRecorder(vs, {videoBitsPerSecond: 300000});
+  var log2 = recLog(m2);
+  m2.start(200);
+  await sleep(900);
+  m2.stop();
+  await waitLog(log2, 'stop:');
+  var live = await load(new Blob(m2.blobs, {type: m2.mimeType}));
+  R.live = live.slice(0, 3).concat([live[3]]);
+  R.done = true;
+})().catch(function (e) { R.err = String(e); R.done = true; });
+</script>

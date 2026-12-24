@@ -76,7 +76,7 @@ func canRender(ct string) bool {
 
 // mustDownload reports whether a navigation response is a download.
 func mustDownload(resp *netload.Response) bool {
-	if resp == nil || resp.Status < 200 || resp.Status > 299 || resp.Status == 204 || resp.Status == 205 {
+	if resp == nil || resp.Status < 200 || resp.Status > 299 || resp.Status == 204 || resp.Status == 205 || isMHTMLFile(resp) {
 		return false
 	}
 	if cd := resp.Header.Values("Content-Disposition"); len(cd) > 0 && download.ParseContentDisposition(cd[0]).Attachment {
@@ -96,8 +96,10 @@ const sandboxDownloadMsg = "Download is disallowed. The frame initiating or inst
 // downloadRequest describes a download started for navigation req.
 func (p *Page) downloadRequest(u *url.URL, req navRequest) download.Request {
 	r := download.Request{URL: u, Method: req.method, Body: req.body, ContentType: req.contentType,
-		Initiator: req.initiator, UserInitiated: req.browserInitiated(), Tab: p}
+		Initiator: req.initiator, UserInitiated: req.browserInitiated(), Tab: p,
+		Loader: p.loader} // the page's profile (a container's cookies), not the manager's
 	if src := req.source; src != nil {
+		r.CrossSiteAncestor = src.crossSiteAncestor() // isolation.go
 		top := src.top()
 		r.TopLevel = top.url
 		r.InitiatorAddressSpace = src.initiatorSpace()
@@ -132,8 +134,20 @@ func (p *Page) navDownload(nav *pendingNav, resp *netload.Response, st *netload.
 	p.setLoading(false)
 	p.notifyURL(false) // back to the committed URL: nothing was navigated
 	req := nav.req
-	if req.source.downloadsBlocked() {
-		p.console("error", sandboxDownloadMsg)
+	// a phishing/malware host: any redirect hop, or the page that started
+	// it (contentblock_threat.go)
+	threat := p.threatDownloadRefused(threatDownloadURLs(req.source, resp, nav.u)...)
+	if threat || req.source.downloadsBlocked() {
+		if !threat {
+			p.console("error", sandboxDownloadMsg)
+		}
+		if st != nil {
+			st.Close()
+		}
+		nav.cancel()
+		return
+	}
+	if p.agentDownloadRefused(nav.u, req.method, false) { // agentapi_guard.go
 		if st != nil {
 			st.Close()
 		}
@@ -170,6 +184,10 @@ func (ds *docState) frameDownload(sb sandboxFlags, req navRequest, resp *netload
 		ds.p.console("error", sandboxDownloadMsg)
 		return
 	}
+	reqURL, _ := netload.ParseURL(req.url)
+	if ds.p.threatDownloadRefused(append(threatDownloadURLs(ds, resp, reqURL), threatDownloadURLs(req.source, nil)...)...) { // contentblock_threat.go
+		return
+	}
 	if ds.p.cfg.Downloads == nil {
 		ds.p.console("error", "Download refused: downloads are disabled")
 		return
@@ -177,6 +195,9 @@ func (ds *docState) frameDownload(sb sandboxFlags, req navRequest, resp *netload
 	u := resp.URL
 	if u == nil {
 		u, _ = netload.ParseURL(req.url)
+	}
+	if ds.p.agentDownloadRefused(u, req.method, true) { // agentapi_guard.go
+		return
 	}
 	r := ds.p.downloadRequest(u, req)
 	if req.source == nil {
@@ -230,14 +251,21 @@ func (ds *docState) linkDownload(n *dom.Node, href, name string, force bool) boo
 		ds.p.console("error", sandboxDownloadMsg)
 		return true
 	}
+	if ds.p.threatDownloadRefused(threatDownloadURLs(ds, nil, u)...) { // data: and blob: too (contentblock_threat.go)
+		return true
+	}
+	if ds.p.agentDownloadRefused(u, "", ds.parent != nil) { // agentapi_guard.go
+		return true
+	}
 	top := ds.top()
 	rel := strings.ToLower(n.GetAttr("rel"))
 	// InitiatorOrigin: about:blank/srcdoc documents carry their creator's
 	// origin (permission key, and the download attribute's name is
 	// dropped if a redirect leaves it: download.suggestedNameAllowed)
 	req := download.Request{URL: u, Initiator: ds.url, InitiatorOrigin: ds.org.Serialize(), TopLevel: top.url, InitiatorAddressSpace: ds.initiatorSpace(),
-		ReferrerPolicy: strings.TrimSpace(n.GetAttr("referrerpolicy")), NoReferrer: strings.Contains(" "+rel+" ", " noreferrer "),
-		Suggested: name, Tab: ds.p, Activation: top.lastActivation, UserInitiated: force, Frame: ds.parent != nil}
+		ReferrerPolicy: ds.reqRefPolicy(elemRefPolicy(n)), NoReferrer: strings.Contains(" "+rel+" ", " noreferrer "), // referrer.go
+		Suggested: name, Tab: ds.p, Activation: top.lastActivation, UserInitiated: force, Frame: ds.parent != nil,
+		Loader: ds.p.loader, CrossSiteAncestor: ds.crossSiteAncestor()} // the page's profile, not the manager's
 	if scheme == "data" || scheme == "blob" {
 		// read the body now: the page may revoke the blob URL right after
 		// the click

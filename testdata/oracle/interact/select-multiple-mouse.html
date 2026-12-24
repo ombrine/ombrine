@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking, Ctrl+clicking, Shift+clicking and dragging in a select multiple list box changes the selection and fires input and change</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+select{position:absolute;left:10px;top:10px;width:150px;font:16px/20px "DejaVu Sans",sans-serif;margin:0}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head>
+<body>
+<select id=s multiple size=8>
+<option>a</option><option>b</option><option>c</option><option>d</option><option>e</option><option>f</option><option>g</option><option>h</option>
+</select>
+<script>
+var s=document.getElementById("s");
+function sel(){var r="";for(var i=0;i<s.options.length;i++)r+=s.options[i].selected?"1":"0";return r}
+function nm(e){return e===s?"s":e.localName==="option"?"o"+e.index:e.localName}
+["mousedown","mouseup","click","input","change","focus"].forEach(function(t){s.addEventListener(t,function(e){log(t+":"+nm(e.target)+":"+sel())})});
+</script>
+</body></html>

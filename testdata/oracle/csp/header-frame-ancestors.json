@@ -1,0 +1,13 @@
+{
+  "title": "CSP frame-ancestors (child response header): 'none' and a cross-origin child's 'self' block framing, same-origin 'self' allows it, and frame-ancestors in a <meta> is ignored",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "(R.msg||[]).slice().sort()"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

@@ -171,7 +171,7 @@ func TestSec3BackClickInternalActions(t *testing.T) {
 			h.Add("https://bank.example/account", "Bank", now.Add(-2*time.Minute))
 			tp := newWebPage(t, withProfile(prof))
 			tp.load("about:history")
-			x, y := sec3Center(tp, named("button", "delday", ""))
+			x, y := sec3Center(tp, named("button", "confirmday", ""))
 			before := h.Len()
 			clickWhere(tp, func(n *dom.Node) bool { return n.IsHTMLElement("a") && strings.HasSuffix(n.GetAttr("href"), "/lure") })
 			sec3DoubleClickBack(tp, x, y, gap)
@@ -186,6 +186,11 @@ func TestSec3BackClickInternalActions(t *testing.T) {
 			cur := h.Len()
 			time.Sleep(interstitialInputDelay + 50*time.Millisecond)
 			sec3ClickAt(tp, x, y)
+			// "Delete this day" asks first (internalpages.go): confirm in the dialog
+			tp.waitFor("the confirmation dialog", func(d *Doc) bool { return d.Document().GetElementByID("dlgt") != nil })
+			time.Sleep(interstitialInputDelay + 50*time.Millisecond)
+			cx, cy := sec3Center(tp, func(n *dom.Node) bool { return n.IsHTMLElement("button") && n.HasAttribute("data-guard") })
+			sec3ClickAt(tp, cx, cy)
 			deadline := time.Now().Add(3 * time.Second)
 			for h.Len() >= cur && time.Now().Before(deadline) {
 				time.Sleep(10 * time.Millisecond)
@@ -205,7 +210,8 @@ func TestSec3BackClickInternalActions(t *testing.T) {
 		allow := func(n *dom.Node) bool {
 			return n.IsHTMLElement("input") && n.GetAttr("name") == "cookies3p" && n.GetAttr("value") == "allow"
 		}
-		x, y := sec3Center(tp, allow)
+		x0, y0, x1, y1 := nodeBox(tp, allow, true) // (scrolled into view: the page restores its scroll position)
+		x, y := int((x0+x1)/2), int((y0+y1)/2)
 		tp.load(s.URL + "/lure")
 		sec3DoubleClickBack(tp, x, y, 100*time.Millisecond)
 		if v := ps.Get().ThirdPartyCookies; v != profile.CookiesBlock {

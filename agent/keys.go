@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,6 +32,29 @@ var keyAliases = map[string]string{
 	"spacebar": " ", "plus": "+",
 }
 
+// macKeys: the engine uses the macOS editing bindings (⌘ shortcuts) on
+// darwin, so ControlOrMeta and the caret moves sent by the tools follow
+// them (a variable for tests).
+var macKeys = runtime.GOOS == "darwin"
+
+// accelMod is the shortcut modifier of the engine's bindings: ⌘ on
+// macOS, Ctrl elsewhere.
+func accelMod() platform.Mods {
+	if macKeys {
+		return platform.ModMeta
+	}
+	return platform.ModCtrl
+}
+
+// docEndKey moves the caret to the end of an editable element: Ctrl+End,
+// or ⌘↓ with the macOS bindings (where Ctrl+End does nothing).
+func docEndKey() keySpec {
+	if macKeys {
+		return keySpec{key: "ArrowDown", code: "ArrowDown", mods: platform.ModMeta}
+	}
+	return keySpec{key: "End", code: "End", mods: platform.ModCtrl}
+}
+
 // parseKeyCombo parses "Control+Shift+a", "Enter", "ArrowDown", "a".
 func parseKeyCombo(s string) (keySpec, error) {
 	s = strings.TrimSpace(s)
@@ -58,7 +82,7 @@ func parseKeyCombo(s string) (keySpec, error) {
 			case "meta", "command", "cmd", "super":
 				ks.mods |= platform.ModMeta
 			case "controlormeta":
-				ks.mods |= platform.ModCtrl
+				ks.mods |= accelMod()
 			default:
 				return keySpec{}, userErr("unknown modifier %q (Alt, Control, Meta, Shift)", oneLine(p, 20))
 			}

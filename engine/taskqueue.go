@@ -56,6 +56,16 @@ func (r *taskRing) push(t task) {
 	r.n++
 }
 
+// pushFront queues t ahead of every task of r.
+func (r *taskRing) pushFront(t task) {
+	if r.n == len(r.buf) {
+		r.resize(max(16, 2*len(r.buf)))
+	}
+	r.head = (r.head - 1 + len(r.buf)) % len(r.buf)
+	r.buf[r.head] = t
+	r.n++
+}
+
 // peek returns the oldest task; r must not be empty.
 func (r *taskRing) peek() *task { return &r.buf[r.head] }
 
@@ -120,6 +130,14 @@ func (q *taskQueue) push(t task) bool {
 		q.doc.push(t)
 	}
 	return true
+}
+
+// pushUrgent queues the page-level task t ahead of every queued control
+// and document task (input tasks still run first): sequence 0 is older
+// than any document task (Page.postUrgent).
+func (q *taskQueue) pushUrgent(t task) {
+	t.gen, t.seq = 0, 0
+	q.control.pushFront(t)
 }
 
 func (q *taskQueue) pop() (task, bool) {

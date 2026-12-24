@@ -151,8 +151,9 @@
    ]
   },
   "/css/cssom/CSSStyleSheet-constructable.html": {
-   "status": "ERROR",
    "fail": [
+    "Adopting a shadow host will empty adoptedStyleSheets if adopting to a different document",
+    "Adopting a shadow host's ancestor will empty adoptedStyleSheets if adopting to a different document",
     "Stylesheet constructed on iframe cannot be used in the main Document"
    ]
   },
@@ -263,17 +264,15 @@
    ]
   },
   "/css/cssom/adoptedstylesheets-observablearray.html": {
-   "status": "ERROR"
+   "fail": [
+    "adoptedStyleSheets defineProperty should reject accessors that become non-callable during descriptor conversion",
+    "document.adoptedStyleSheets should allow mutation in-place",
+    "shadowRoot.adoptedStyleSheets should allow mutation in-place"
+   ]
   },
   "/css/cssom/at-namespace.html": {
    "fail": [
     "CSS Test: @namespace in CSSOM is not severely broken"
-   ]
-  },
-  "/css/cssom/base-uri.html": {
-   "fail": [
-    "KeyframeEffect constructor",
-    "KeyframeEffect.setKeyframes"
    ]
   },
   "/css/cssom/caretPositionFromPoint-audioVideo.html": {

@@ -36,8 +36,14 @@
 // operations (unknown op, oversized key, lengths running past the payload,
 // trailing garbage); nothing of that record is applied, everything before it
 // is kept, and the file is truncated to the end of the last good record so
-// later appends are clean. A missing or wrong header makes the store start
-// empty (the file is overwritten). Replay never allocates more than the
+// later appends are clean. Stopping at a torn tail (a zero placeholder
+// header or the file ending inside a record: an interrupted append) is
+// silent; stopping at a complete but damaged record first copies the
+// whole file aside (SetAside: path.corrupt-<time>, newest three kept), and
+// if that copy fails Open fails rather than cut the data off. A missing
+// header makes the store start empty; a wrong one (not a store file, or a
+// newer format) moves the file aside and starts empty, never overwriting
+// it. Replay never allocates more than the
 // bytes actually present in the file and never trusts a length field before
 // checking it against the remaining bytes. Records larger than the current
 // Options.MaxRecordSize are still accepted on replay (they are streamed, not

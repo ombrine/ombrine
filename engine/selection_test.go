@@ -70,7 +70,7 @@ document.addEventListener('selectionchange', function(){ changes++ });
 		t.Errorf("selected text not highlighted at %d,%d", at(6), int(y))
 	}
 	// Ctrl+C copies, getSelection() sees the same selection
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	tp.Eval(`var s = getSelection(); console.log('sel:' + s.toString() + ':' + s.type + ':' + s.anchorOffset + ':' + s.focusOffset + ':' + (changes > 0))`)
 	tp.waitFor("getSelection", func(d *Doc) bool { return len(tp.logs.get("log sel:")) > 0 })
 	if !tp.logs.has("log sel:ello wo:Range:1:8:true") {
@@ -90,14 +90,14 @@ document.addEventListener('selectionchange', function(){ changes++ });
 	// script selection is visible to the engine's copy
 	tp.Eval(`getSelection().selectAllChildren(document.getElementById('q'))`)
 	tp.waitFor("script selection", func(d *Doc) bool { return d.Document().Selection().String() == "second line" })
-	tp.key("c", platform.ModCtrl)
+	tp.key("c", primaryMod())
 	tp.do(func(d *Doc) {})
 	if cb.s != "second line" {
 		t.Errorf("clipboard after script selection %q", cb.s)
 	}
 	// Ctrl+A selects the page; the copy has line breaks between blocks
-	tp.key("a", platform.ModCtrl)
-	tp.key("c", platform.ModCtrl)
+	tp.key("a", primaryMod())
+	tp.key("c", primaryMod())
 	tp.do(func(d *Doc) {})
 	if !strings.HasPrefix(cb.s, "hello world foo\nsecond line") {
 		t.Errorf("select all copy %q", cb.s)

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP script-src nonces: matching nonce runs, wrong or missing nonce is blocked (also for script-inserted inline scripts), nonce IDL attribute and violation events</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-abc123'">
+</head>
+<body>
+<script nonce="abc123" id="s1">L("log","nonce-match")</script>
+<script nonce="wrong" id="s2">L("log","nonce-mismatch")</script>
+<script id="s3">L("log","no-nonce")</script>
+<script nonce="abc123">
+var s1=document.getElementById("s1");R.nonceProp=s1.nonce;R.nonceAttr=s1.getAttribute("nonce");
+var a=document.createElement("script");a.nonce="abc123";a.textContent='L("log","dyn-nonce-prop")';document.body.appendChild(a);
+var b=document.createElement("script");b.setAttribute("nonce","abc123");b.textContent='L("log","dyn-nonce-attr")';document.body.appendChild(b);
+var c=document.createElement("script");c.textContent='L("log","dyn-no-nonce")';document.body.appendChild(c);
+var d=document.createElement("script");d.nonce="nope";d.textContent='L("log","dyn-wrong-nonce")';document.body.appendChild(d);
+L("log","end");
+</script>
+</body></html>

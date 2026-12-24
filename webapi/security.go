@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"browser/dom"
+	"browser/internal/coi"
+	"browser/internal/csp"
 	"browser/internal/origin"
 	"browser/internal/secfetch"
 	"browser/netload"
@@ -60,7 +62,35 @@ func (w *Window) fetchScript(ctx context.Context, u *url.URL, module bool, cors 
 // goroutine) and returns the fetch itself, which may run on any
 // goroutine.
 func (w *Window) scriptFetcher(u *url.URL, module bool, cors CORSSetting) func(ctx context.Context) (*scriptFetch, error) {
-	sc := scriptFetchCtx{ld: w.host.Loader(), org: w.effOrigin(), initiator: w.docURL(), top: w.topDocURL(), space: w.addrSpace()}
+	base := csp.Request{Directive: csp.ScriptSrcElem}
+	if module && u != nil {
+		o := w.scriptOpts[u.String()]
+		base.Nonce, base.ParserInserted = o.nonce, o.parser
+	}
+	return w.scriptFetcherCSP(u, module, cors, base)
+}
+
+// scriptFetcherCSP is scriptFetcher with the CSP request (directive,
+// nonce, parser metadata) its redirect hops are checked with.
+func (w *Window) scriptFetcherCSP(u *url.URL, module bool, cors CORSSetting, base csp.Request) func(ctx context.Context) (*scriptFetch, error) {
+	sc := scriptFetchCtx{ld: w.host.Loader(), org: w.effOrigin(), initiator: w.docURL(), top: w.topDocURL(), space: w.addrSpace(),
+		allow: w.opts.ScriptURLAllowed, crossSite: w.crossSiteAncestor(),
+		coep: w.opts.EmbedderPolicy, coiReport: w.coiReporter()} // coi.go
+	if u != nil { // the script element's referrer policy, inherited by imports (referrer.go)
+		sc.refPolicy = w.refPolicyOr(w.scriptOpts[u.String()].refPolicy)
+	}
+	if l := w.CSPList(); !l.Empty() {
+		sc.csp, sc.cspBase, sc.w = l, base, w
+	}
+	// Subresource Integrity (sri.go): the element's integrity metadata,
+	// else (modules) the import map's entry for the URL
+	sc.integrity = base.Integrity
+	if sc.integrity == "" && module && u != nil {
+		sc.integrity = w.ModuleIntegrity(u.String())
+	}
+	if sc.integrity != "" {
+		sc.logErr = func(m string) { w.Post("networking", func() { w.consoleOut("error", m) }) }
+	}
 	return func(ctx context.Context) (*scriptFetch, error) { return sc.fetch(ctx, u, module, cors) }
 }
 
@@ -70,10 +100,49 @@ type scriptFetchCtx struct {
 	org            origin.Origin
 	initiator, top *url.URL
 	space          netload.AddressSpace
+	allow          func(*url.URL) bool // Options.ScriptURLAllowed
+	crossSite      bool                // netload.Request.CrossSiteAncestor (crosssite.go)
+	refPolicy      string              // referrer policy (referrer.go)
+	coep           coi.EmbedderPolicy  // the global's embedder policy (coi.go)
+	coiReport      func(level, msg string)
+	// csp checks the redirect hops (nil: no policy); violations are
+	// reported to w from a task
+	csp     *csp.List
+	cspBase csp.Request
+	w       *Window
+	// integrity is the SRI metadata to check ("" none); logErr posts
+	// its console errors to the window (goroutine-safe)
+	integrity string
+	logErr    func(string)
+}
+
+// errCSPBlocked is the error of a fetch a Content Security Policy
+// blocked (the violation is reported separately).
+var errCSPBlocked = errors.New("blocked by the page's Content Security Policy")
+
+// errScriptRefused is the error of a script fetch the embedder refused
+// (Options.ScriptURLAllowed).
+var errScriptRefused = errors.New("blocked by the JavaScript setting of this site (first-party scripts only)")
+
+// scriptURLsAllowed applies Options.ScriptURLAllowed to a request URL or
+// to every URL of a response's redirect chain.
+func scriptURLsAllowed(allow func(*url.URL) bool, urls ...*url.URL) bool {
+	if allow == nil {
+		return true
+	}
+	for _, u := range urls {
+		if u != nil && !allow(u) {
+			return false
+		}
+	}
+	return true
 }
 
 func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cors CORSSetting) (*scriptFetch, error) {
 	ld, org := sc.ld, sc.org
+	if !scriptURLsAllowed(sc.allow, u) {
+		return nil, errScriptRefused
+	}
 	if ld == nil {
 		return nil, fmt.Errorf("no loader")
 	}
@@ -87,11 +156,16 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 				return nil, fmt.Errorf("Failed to load module script: The server responded with a non-JavaScript MIME type of %q.", e.blob.typ)
 			}
 		}
+		if err := checkIntegrity(sc.integrity, e.blob.data, true, u, sc.logErr); err != nil {
+			sc.logErr(err.Error())
+			return nil, err
+		}
 		text, err := netload.DecodeText(e.blob.data, "")
 		return &scriptFetch{text: text, url: u.String()}, err
 	}
 	sr := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.NoCORS, Origin: org,
-		Initiator: sc.initiator, TopLevel: sc.top, InitiatorAddressSpace: sc.space}
+		Initiator: sc.initiator, TopLevel: sc.top, InitiatorAddressSpace: sc.space, CrossSiteAncestor: sc.crossSite,
+		ReferrerPolicy: sc.refPolicy}
 	if module || cors != CORSNone {
 		sr.Mode = secfetch.CORS
 		if cors == CORSUseCredentials {
@@ -100,15 +174,35 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 	} else {
 		sr.Credentials = secfetch.CredInclude
 	}
+	if sc.csp != nil {
+		cspSecfetch(&sr, sc.csp, sc.cspBase, sc.w.cspPostReport) // each redirect, before it is followed
+	}
+	coiNoCORSRequest(sc.coep, &sr) // coi.go
 	resp, err := secfetch.Fetch(ctx, ld, sr)
 	if err != nil {
 		return nil, err
+	}
+	if err := coiCheckResponse(sc.coep, org, sr, resp, sc.coiReport); err != nil {
+		return nil, err // CORP / COEP (coi.go)
+	}
+	if !scriptURLsAllowed(sc.allow, resp.URLList...) || !scriptURLsAllowed(sc.allow, resp.URL) {
+		return nil, errScriptRefused // redirected to a refused site
+	}
+	if sc.csp != nil {
+		r := cspCheckHops(sc.csp, sc.cspBase, resp.URLList) // silent: the hook reported
+		if !r.Allowed {
+			return nil, errCSPBlocked
+		}
 	}
 	if !resp.OK() {
 		return nil, fmt.Errorf("%s: HTTP %d", redactForConsole(u), resp.Status)
 	}
 	if module && !secfetch.ScriptMIMEOK(resp.Response) {
 		return nil, fmt.Errorf("Failed to load module script: Expected a JavaScript module script but the server responded with a MIME type of %q. Strict MIME type checking is enforced for module scripts per HTML spec.", resp.Header.Get("Content-Type"))
+	}
+	if err := checkIntegrity(sc.integrity, resp.Body, resp.Tainting != secfetch.Opaque, resp.URL, sc.logErr); err != nil {
+		sc.logErr(err.Error())
+		return nil, err
 	}
 	text, err := netload.DecodeText(resp.Body, resp.Charset)
 	if err != nil {
@@ -142,6 +236,13 @@ func (w *Window) loadModuleSource(u string) (string, error) {
 	pu, err := netload.ParseURL(u)
 	if err != nil {
 		return "", err
+	}
+	// CSP script-src-elem with the importer's nonce and parser metadata
+	// (csp.go), also for a module the graph prefetch got (its check
+	// reported nothing)
+	if !w.cspAllowsModule(pu, true) {
+		w.mods.drop(u)
+		return "", errModuleFetch
 	}
 	if text, err, ok := w.takeModule(u); ok {
 		// fetched ahead with the graph (modulegraph.go)

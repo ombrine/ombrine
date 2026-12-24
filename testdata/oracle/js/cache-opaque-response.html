@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cache API: opaque (no-cors) responses can be cached and come back opaque; estimate() counts caches</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+</head>
+<body>
+<script>window.done=false;window.R={};
+(async function(){
+  await caches.delete("ora-opaque");
+  var c=await caches.open("ora-opaque");
+  // the same server under another origin (localhost vs 127.0.0.1)
+  var other=location.href.replace("//127.0.0.1:","//localhost:");
+  var r=await fetch(other,{mode:"no-cors"});
+  R.fetched=[r.type,r.status,r.ok,r.url,r.headers.get("content-type")];
+  var before=(await navigator.storage.estimate()).usage;
+  await c.put(other,r);
+  var m=await c.match(other);
+  R.matched=[m.type,m.status,m.ok,m.url,m.statusText,m.body,m.headers.get("content-type"),[...m.headers].length];
+  R.addOpaque=await c.add(new Request(other,{mode:"no-cors"})).then(function(){return "ok"},function(e){return e.name});
+  var est=await navigator.storage.estimate();
+  R.estimate=[est.usage>before,typeof est.usageDetails,typeof est.usageDetails.caches,est.usageDetails.caches>0];
+  await caches.delete("ora-opaque");
+})().catch(function(e){R.err=String(e)}).then(function(){window.done=true});
+</script>
+</body></html>

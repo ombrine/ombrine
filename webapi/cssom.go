@@ -25,6 +25,7 @@ type styleDecl struct {
 	block    *css.DeclarationBlock
 	attrText string // style attribute text the block was parsed from
 	updating bool
+	setText  bool // cssText setter: the attribute is written even when unchanged
 
 	computed bool
 	pseudo   css.PseudoElement
@@ -62,8 +63,17 @@ func (s *styleDecl) sync() *css.DeclarationBlock {
 				return
 			}
 			text := b.CssText()
+			if text == s.attrText && !s.setText && s.el.HasAttribute("style") {
+				// an unchanged value queues no attribute mutation (as
+				// in Blink): observers that write the styles they
+				// observe must not loop forever
+				return
+			}
 			s.attrText = text
 			s.updating = true
+			if f := s.w.OnCSSOMStyleWrite; f != nil {
+				f(s.el, text)
+			}
 			s.el.SetAttribute("style", text)
 			s.updating = false
 		}
@@ -82,7 +92,7 @@ func declsText(ds []css.Declaration) string {
 func ruleDecls(r css.Rule) []css.Declaration {
 	switch r := r.(type) {
 	case *css.StyleRule:
-		return r.Decls
+		return r.Declarations()
 	case *css.FontFaceRule:
 		return r.Decls
 	case *css.PageRule:
@@ -387,7 +397,10 @@ func (w *Window) installCSSOM() {
 	}, func(c *Call, v js.Value) {
 		s := sh(c)
 		s.checkWritable(c)
-		s.sync().SetCssText(w.toStr(v))
+		b := s.sync()
+		s.setText = true
+		b.SetCssText(w.toStr(v))
+		s.setText = false
 	})
 	sd.Getter("length", func(c *Call) js.Value { return Int(sh(c).length()) })
 	sd.Method("item", 1, func(c *Call) js.Value { c.Need(1); return Str(sh(c).item(int(c.ULong(0)))) })
@@ -609,7 +622,7 @@ func (h *ruleHost) replaceWith(src string) bool {
 	if h.sheet != nil {
 		sheet = h.sheet.sheet
 	}
-	nr, ok := css.ParseRule(src, sheet)
+	nr, ok := css.ParseNestedRule(src, sheet, nestParent(h.parent))
 	if !ok || nr.Type() != h.rule.Type() {
 		return false
 	}
@@ -637,6 +650,17 @@ func (h *ruleHost) replaceWith(src string) bool {
 		}
 	}
 	return false
+}
+
+// nestParent is the style rule that rules in h's rule list are nested
+// in (through nested group rules), or nil at the top level.
+func nestParent(h *ruleHost) *css.StyleRule {
+	for i := 0; h != nil && i < 64; h, i = h.parent, i+1 {
+		if sr, ok := h.rule.(*css.StyleRule); ok {
+			return sr
+		}
+	}
+	return nil
 }
 
 func (h *ruleHost) replaceKeyframe(keyText, decls string) {
@@ -799,7 +823,7 @@ func (w *Window) insertRule(c *Call, sheet *sheetHost, parent *ruleHost, list *[
 	if sheet != nil {
 		s = sheet.sheet
 	}
-	r, ok := css.ParseRule(src, s)
+	r, ok := css.ParseNestedRule(src, s, nestParent(parent))
 	if !ok {
 		c.DOMError("SyntaxError", "Failed to parse the rule '"+src+"'.")
 	}
@@ -1193,7 +1217,7 @@ func (w *Window) installStyleSheets() {
 		if _, err := css.ParseSelector(sel); err != nil {
 			return
 		}
-		body := declsText(r.Decls)
+		body := declsText(r.Declarations())
 		for _, cr := range r.Rules {
 			body += " " + cr.CSSText()
 		}
@@ -1499,10 +1523,8 @@ func (w *Window) cachedRuleList(h *ruleHost) js.Value {
 // mediaEnv returns the media environment for matchMedia and rules.
 func (w *Window) mediaEnv() *css.MediaEnv {
 	vw, vh := w.host.Viewport()
-	sw, sh := float64(w.opts.ScreenWidth), float64(w.opts.ScreenHeight)
-	if sw <= 0 || sh <= 0 {
-		sw, sh = 1920, 1080
-	}
+	si := w.screenInfo() // screen.go
+	sw, sh := float64(si.Width), float64(si.Height)
 	env := css.MediaEnv{}
 	if h, ok := w.host.(MediaEnvHost); ok {
 		env = h.MediaEnv() // user preferences (color scheme, reduced motion, …)

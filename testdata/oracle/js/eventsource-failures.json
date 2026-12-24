@@ -1,0 +1,16 @@
+{
+  "title": "EventSource: non-200, 204 and wrong Content-Type fail the connection (no reconnection); redirects, request headers, split events, id reset",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {"js": "R['404']"},
+    {"js": "R['204']"},
+    {"js": "R.plain"},
+    {"js": "R.redirect"},
+    {"js": "R.headers"},
+    {"js": "R.split"},
+    {"js": "R.idreset"},
+    {"js": "R.count"}
+  ]
+}

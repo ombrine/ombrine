@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSP without 'wasm-unsafe-eval': WebAssembly.Module, compile and instantiate fail with CompileError; validate still works</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}iframe{width:40px;height:20px;border:0}</style>
+<script>window.R={};window.V=[];window.done=false;var O=location.origin,X=O.replace("127.0.0.1","localhost");
+function N(u){return String(u).split(O).join("SELF").split(X).join("CROSS").split(X.replace("http:","ws:")).join("WSCROSS")}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function L(k,v){(R[k]=R[k]||[]).push(v)}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,N(e.blockedURI),e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-t'">
+</head>
+<body>
+<script nonce="t">
+var bytes=new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]);
+T("validate",function(){return WebAssembly.validate(bytes)});
+T("module",function(){return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.f()});
+WebAssembly.compile(bytes).then(function(){R.compile="ok"},function(e){R.compile="rejected:"+e.name}).then(function(){
+ return WebAssembly.instantiate(bytes).then(function(r){R.inst="ok:"+r.instance.exports.f()},function(e){R.inst="rejected:"+e.name})}).then(function(){window.fin=true});
+T("eval",function(){return eval("1")});
+</script>
+</body></html>

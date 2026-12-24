@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html><head><style>
+body { font: 16px sans-serif; }
+.search { display: table; width: 100%; }
+.search-item { display: table-cell; vertical-align: top; }
+.action-link { position: relative; }
+.action-link__icon, .action-link__wrapper { display: table-cell; vertical-align: middle; }
+.action-link__icon { width: 30px; height: 20px; }
+.t { display: table; } .r { display: table-row; } .c { display: table-cell; padding: 2px; }
+.g { display: table-row-group; }
+</style></head><body>
+<form class="search" action="#">
+  <div class="search-item-wrapper">
+    <div class="search-item"><input type="search" title="Search" name="q"></div>
+    <div class="search-item"><button type="submit">Search the site</button></div>
+  </div>
+</form>
+<ul class="most-viewed">
+  <li><div class="action-link"><span class="action-link__icon"></span><span class="action-link__wrapper"><a href="#a">Account: sign in</a></span></div></li>
+  <li><div class="action-link"><span class="action-link__icon"></span><span class="action-link__wrapper"><a href="#b">Tax return: sign in</a></span></div></li>
+</ul>
+<div class="t"><div class="r"><div class="c">Real A1</div><div class="c">Real B1</div></div></div>
+<div class="t"><div class="g"><div class="r"><div class="c">Grouped cell</div></div></div></div>
+<div id="lonelyrow"><div class="r"><div class="c">Row without table</div></div></div>
+<div class="t"><span class="c">Cell without row</span></div>
+</body></html>

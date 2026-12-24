@@ -32,9 +32,20 @@ type imageDataHost struct {
 }
 
 type imageBitmapHost struct {
-	img    *image.RGBA // premultiplied, origin (0, 0)
+	img    *image.RGBA // premultiplied, origin (0, 0); straight alpha when straight
 	clean  bool
 	closed bool
+	// straight: created with premultiplyAlpha "none", img.Pix holds
+	// non-premultiplied RGBA (exact source values, as WebGL uploads need)
+	straight bool
+}
+
+// image returns the bitmap as an image.Image with the right alpha model.
+func (h *imageBitmapHost) image() image.Image {
+	if h.straight {
+		return &image.NRGBA{Pix: h.img.Pix, Stride: h.img.Stride, Rect: h.img.Rect}
+	}
+	return h.img
 }
 
 // imgSrc is a resolved CanvasImageSource; img is nil when the source is
@@ -228,7 +239,7 @@ func (w *Window) installImageData() {
 			if h.closed || !w.classes["ImageBitmap"].Is(o) {
 				return nil, false
 			}
-			return &imageBitmapClone{img: cloneRGBA(h.img), clean: h.clean}, true
+			return &imageBitmapClone{img: cloneRGBA(h.img), clean: h.clean, straight: h.straight}, true
 		}
 		return nil, false
 	}, func(v any) js.Value {
@@ -246,7 +257,7 @@ func (w *Window) installImageData() {
 			if !w.reservePixels(int64(b.Dx())*int64(b.Dy()), nil) {
 				return js.Null
 			}
-			return w.newImageBitmap(cloneRGBA(x.img), x.clean)
+			return w.newImageBitmapAlpha(cloneRGBA(x.img), x.clean, x.straight)
 		}
 		return js.Null
 	})
@@ -262,8 +273,9 @@ type imageDataClone struct {
 }
 
 type imageBitmapClone struct {
-	img   *image.RGBA
-	clean bool
+	img      *image.RGBA
+	clean    bool
+	straight bool
 }
 
 func (c *imageDataClone) cloneBytes() int   { return len(c.data) }
@@ -273,8 +285,14 @@ func (c *imageBitmapClone) cloneBytes() int { return len(c.img.Pix) }
 // ImageBitmap
 
 func (w *Window) newImageBitmap(img *image.RGBA, clean bool) js.Value {
+	return w.newImageBitmapAlpha(img, clean, false)
+}
+
+// newImageBitmapAlpha is newImageBitmap for a bitmap whose Pix may hold
+// straight alpha.
+func (w *Window) newImageBitmapAlpha(img *image.RGBA, clean, straight bool) js.Value {
 	w.trackBitmap(img)
-	return w.rt.NewHostObject(w.classes["ImageBitmap"].JS, &imageBitmapHost{img: img, clean: clean}).Value()
+	return w.rt.NewHostObject(w.classes["ImageBitmap"].JS, &imageBitmapHost{img: img, clean: clean, straight: straight}).Value()
 }
 
 type bitmapOpts struct {
@@ -282,6 +300,7 @@ type bitmapOpts struct {
 	rw, rh       int
 	hasRW, hasRH bool
 	quality      string
+	straight     bool // premultiplyAlpha "none"
 }
 
 func (c *Call) bitmapOptions(i int) bitmapOpts {
@@ -321,8 +340,11 @@ func (c *Call) bitmapOptions(i int) bitmapOpts {
 	}
 	// Dictionary members in lexicographic order.
 	enum("colorSpaceConversion", "ColorSpaceConversion", "none", "default")
+	// "from-image" (the default) applies the EXIF orientation; "none" is
+	// its former name (HTML: "renamed to from-image"; the WebGL CTS
+	// exif-orientation expects it upright too)
 	o.flipY = enum("imageOrientation", "ImageOrientation", "from-image", "flipY", "none") == "flipY"
-	enum("premultiplyAlpha", "PremultiplyAlpha", "none", "premultiply", "default")
+	o.straight = enum("premultiplyAlpha", "PremultiplyAlpha", "none", "premultiply", "default") == "none"
 	o.rh, o.hasRH = dim("resizeHeight")
 	if q := enum("resizeQuality", "ResizeQuality", "pixelated", "low", "medium", "high"); q != "" {
 		o.quality = q
@@ -405,7 +427,18 @@ func makeBitmap(src image.Image, rect *[4]int, o bitmapOpts) (*image.RGBA, error
 		return nil, errBitmapAlloc
 	}
 	crop := image.NewRGBA(image.Rect(0, 0, sw, sh))
-	draw.Draw(crop, crop.Rect, src, image.Pt(b.Min.X+sx, b.Min.Y+sy), draw.Src)
+	if o.straight {
+		// Pix holds straight alpha: copy straight sources exactly (colour
+		// under alpha 0 survives), convert the others through NRGBA
+		view := &image.NRGBA{Pix: crop.Pix, Stride: crop.Stride, Rect: crop.Rect}
+		if n, ok := src.(*image.NRGBA); ok {
+			copyNRGBA(view, n, image.Pt(b.Min.X+sx, b.Min.Y+sy))
+		} else {
+			draw.Draw(view, view.Rect, src, image.Pt(b.Min.X+sx, b.Min.Y+sy), draw.Src)
+		}
+	} else {
+		draw.Draw(crop, crop.Rect, src, image.Pt(b.Min.X+sx, b.Min.Y+sy), draw.Src)
+	}
 	if ow != sw || oh != sh {
 		var sc xdraw.Scaler
 		switch o.quality {
@@ -417,7 +450,13 @@ func makeBitmap(src image.Image, rect *[4]int, o bitmapOpts) (*image.RGBA, error
 			sc = xdraw.ApproxBiLinear
 		}
 		dst := image.NewRGBA(image.Rect(0, 0, ow, oh))
-		sc.Scale(dst, dst.Rect, crop, crop.Rect, xdraw.Src, nil)
+		if o.straight {
+			dv := &image.NRGBA{Pix: dst.Pix, Stride: dst.Stride, Rect: dst.Rect}
+			sv := &image.NRGBA{Pix: crop.Pix, Stride: crop.Stride, Rect: crop.Rect}
+			sc.Scale(dv, dv.Rect, sv, sv.Rect, xdraw.Src, nil)
+		} else {
+			sc.Scale(dst, dst.Rect, crop, crop.Rect, xdraw.Src, nil)
+		}
 		crop = dst
 	}
 	if o.flipY {
@@ -431,6 +470,17 @@ func makeBitmap(src image.Image, rect *[4]int, o bitmapOpts) (*image.RGBA, error
 		}
 	}
 	return crop, nil
+}
+
+// copyNRGBA copies the dst-sized rectangle of src at sp into dst exactly
+// (pixels outside src stay transparent).
+func copyNRGBA(dst, src *image.NRGBA, sp image.Point) {
+	r := dst.Rect.Add(sp).Intersect(src.Rect)
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		so := src.PixOffset(r.Min.X, y)
+		do := dst.PixOffset(r.Min.X-sp.X+dst.Rect.Min.X, y-sp.Y+dst.Rect.Min.Y)
+		copy(dst.Pix[do:do+4*r.Dx()], src.Pix[so:so+4*r.Dx()])
+	}
 }
 
 // Decode limits for createImageBitmap(blob): the same limits the engine
@@ -464,6 +514,8 @@ func decodeImageBytes(data []byte) (img image.Image, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// upright: imageOrientation "from-image" ("flipY" flips it after)
+	img = imagecodec.Orient(img, imagecodec.Orientation(data))
 	if b := img.Bounds(); b.Dx() <= 0 || b.Dy() <= 0 || b.Dx() > maxBitmapSide || b.Dy() > maxBitmapSide {
 		return nil, errors.New("image too large")
 	}
@@ -501,17 +553,20 @@ func (w *Window) createImageBitmap(c *Call) js.Value {
 		}
 		img, err := makeBitmap(src, rect, opts)
 		c.Check(err)
-		return w.ResolvedPromise(w.newImageBitmap(img, clean))
+		return w.ResolvedPromise(w.newImageBitmapAlpha(img, clean, opts.straight))
 	}
 	switch h := o.Host().(type) {
 	case *imageDataHost:
 		if w.classes["ImageData"].Is(o) {
 			return finish(imageDataImage(w.imageDataGo(c, h)), true)
 		}
-	case *dom.Node, *imageBitmapHost, *offscreenHost:
+	case *dom.Node, *imageBitmapHost, *offscreenHost, *videoFrameHost:
 		src := w.imageSource(c, 0)
 		if src.img == nil {
 			c.DOMError("InvalidStateError", "The source image is not available.")
+		}
+		if opts.straight {
+			src.img = w.straightImage(h, src.img)
 		}
 		return finish(src.img, src.clean)
 	}
@@ -547,7 +602,7 @@ func (w *Window) createImageBitmap(c *Call) js.Value {
 					}
 					// Blob data is already readable by script: a bitmap
 					// decoded from a Blob is origin-clean by provenance
-					resolve(w.newImageBitmap(bmp, true))
+					resolve(w.newImageBitmapAlpha(bmp, true, opts.straight))
 				})
 			}()
 			return p.Value()
@@ -558,6 +613,25 @@ func (w *Window) createImageBitmap(c *Call) js.Value {
 	}
 	c.TypeError("parameter 1 is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.")
 	return js.Undefined
+}
+
+// straightImage returns, for premultiplyAlpha "none", the decoder's own
+// (straight, full precision) image of an <img> when the host provides one
+// of the same size: unpremultiplying the 8-bit premultiplied ImageFor
+// result loses the color of translucent pixels. Otherwise img.
+func (w *Window) straightImage(h any, img image.Image) image.Image {
+	n, ok := h.(*dom.Node)
+	if !ok || n.Type != dom.ElementNode || !n.IsHTMLElement("img") {
+		return img
+	}
+	gh, ok := w.host.(WebGLImageHost)
+	if !ok {
+		return img
+	}
+	if s := gh.ImageForWebGL(n); s != nil && s.Bounds().Size() == img.Bounds().Size() {
+		return s
+	}
+	return img
 }
 
 // ---------------------------------------------------------------------------
@@ -581,7 +655,7 @@ func (w *Window) imageSource(c *Call, i int) imgSrc {
 		}
 		switch {
 		case h.IsHTMLElement("img") || (h.IsSVG() && h.LocalName == "image"):
-			img := w.host.ImageFor(h)
+			img := w.imageForDraw(c, h)
 			if img == nil || img.Bounds().Empty() {
 				if w.imageState(h) == ImageBroken {
 					c.DOMError("InvalidStateError", "The HTMLImageElement provided is in the 'broken' state.")
@@ -603,9 +677,13 @@ func (w *Window) imageSource(c *Call, i int) imgSrc {
 		if h.closed {
 			c.DOMError("InvalidStateError", "The image source is detached.")
 		}
-		return imgSrc{img: h.img, clean: h.clean}
+		return imgSrc{img: h.image(), clean: h.clean}
 	case *offscreenHost:
 		return w.surfaceImage(c, h.s)
+	case *videoFrameHost: // webcodecs_frame.go
+		if w.isClass(o, "VideoFrame") {
+			return w.videoFrameSource(c, h)
+		}
 	}
 	bad()
 	return imgSrc{}
@@ -630,8 +708,17 @@ func (w *Window) videoImageSource(n *dom.Node) imgSrc {
 
 // surfaceImage returns a canvas' bitmap as an image source.
 func (w *Window) surfaceImage(c *Call, s *surface) imgSrc {
+	if s.phLink != nil { // a placeholder: its latest committed frame (offscreen_xfer.go)
+		return w.placeholderImage(c, s)
+	}
 	if s.width == 0 || s.height == 0 {
 		c.DOMError("InvalidStateError", "The image argument is a canvas element with a width or height of 0.")
+	}
+	if s.gl != nil {
+		return imgSrc{img: w.glSnapshot(s), clean: true}
+	}
+	if s.bmr != nil {
+		return w.bmrImage(c, s)
 	}
 	if s.ctx != nil {
 		return imgSrc{img: s.ctx.Bitmap(), clean: s.ctx.OriginClean()}

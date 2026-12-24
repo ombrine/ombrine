@@ -1,0 +1,13 @@
+{
+  "title": "A section sized by aspect-ratio gives its height:100% image a definite height",
+  "source": "dogfood reduction (europa.eu banner)",
+  "probes": [
+    {
+      "layout": "#sec"
+    },
+    {
+      "layout": "#im"
+    }
+  ],
+  "allow_errors": true
+}

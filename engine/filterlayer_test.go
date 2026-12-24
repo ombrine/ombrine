@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"testing"
 	"time"
@@ -288,7 +289,91 @@ func TestCompositorBusyNoWhite(t *testing.T) {
 	if st.checker != before.checker {
 		t.Errorf("white bands shown after the wheel: %+v (stale frames %d)", st, st.stale-before.stale)
 	}
-	if st.stale == before.stale {
-		t.Errorf("no stale bands shown: %+v", st)
+	// (whether bands were still stale by then depends on the steps the
+	// loop ran before the script: TestComposeStale covers them)
+	t.Logf("stale frames %d", st.stale-before.stale)
+}
+
+// TestComposeStale: compose shows a stale band where the commit has no
+// current one, and white only where it has neither.
+func TestComposeStale(t *testing.T) {
+	band := func(v uint8) *image.RGBA {
+		img := image.NewRGBA(image.Rect(0, 0, 8, tileBandDev))
+		for i := range img.Pix {
+			img.Pix[i] = v
+		}
+		return img
 	}
+	c := &compCommit{w: 8, h: 2 * tileBandDev, dpr: 1,
+		bands: map[int]*image.RGBA{0: band(10)}, stale: map[int]*image.RGBA{0: band(20), 1: band(30)}}
+	dst := image.NewRGBA(image.Rect(0, 0, 8, 2*tileBandDev))
+	missing, stale := c.compose(dst, 0)
+	if missing || !stale || dst.Pix[0] != 10 || dst.Pix[dst.PixOffset(0, tileBandDev)] != 30 {
+		t.Errorf("missing %v stale %v pixels %d %d, want false true 10 30", missing, stale, dst.Pix[0], dst.Pix[dst.PixOffset(0, tileBandDev)])
+	}
+	missing, stale = c.compose(dst, tileBandDev)
+	if !missing || !stale || dst.Pix[0] != 30 || dst.Pix[dst.PixOffset(0, tileBandDev)] != 255 {
+		t.Errorf("at band 1: missing %v stale %v pixels %d %d, want true true 30 255", missing, stale, dst.Pix[0], dst.Pix[dst.PixOffset(0, tileBandDev)])
+	}
+}
+
+// A fixed box overlapped by later-painted scrolling content further down
+// (and one overlapped at the top): the display list is cut into layers in
+// paint order, the compositor scrolls across the overlap and its frames
+// equal the loop's.
+func TestCompositorHoistRange(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<!DOCTYPE html><style>body{margin:0;font:15px sans-serif}.r{height:60px;border-bottom:1px solid #999}</style>
+<div style="position:fixed;top:100px;left:0;width:200px;height:50px;background:rgba(200,0,0,.8)"></div>
+<div style="position:fixed;top:0;left:300px;width:200px;height:40px;background:rgb(0,150,0)"></div>
+<div style="position:relative;z-index:1;margin-left:350px;width:100px;height:20px;background:rgba(0,0,0,.5)">over</div>
+<div style="height:500px"></div>
+<div style="position:relative;z-index:1;width:300px;height:100px;background:rgb(0,0,200)">over <i>the</i> box</div>`)
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&b, `<div class=r style="position:relative">row %d <b>bold</b></div>`, i)
+	}
+	fl := &frameLog{keep: true}
+	tp := newCompPage(t, b.String(), fl)
+	waitBands(t, tp, 0, 1400)
+	tp.do(func(d *Doc) {
+		if n := d.ds.p.tiles.nScroll; n < 2 {
+			t.Fatalf("%d scrolling layers, want 2 or more", n)
+		}
+	})
+	busy(t, tp, busyPeriod)
+	before := compStatsOf(tp)
+	t0 := time.Now()
+	tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY, DY: 420})
+	deadline := time.Now().Add(busyFrameLimit())
+	for compStatsOf(tp).frames == before.frames && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	st := compStatsOf(tp)
+	if st.fast != before.fast+1 || st.frames == before.frames {
+		t.Fatalf("not scrolled by the compositor: %+v", st)
+	}
+	time.Sleep(20 * time.Millisecond)
+	fl.mu.Lock()
+	f := fl.frames[len(fl.frames)-1]
+	fl.mu.Unlock()
+	if !f.at.After(t0) {
+		t.Fatal("no frame after the wheel")
+	}
+	tp.idle()
+	if got := evalJS(tp, `scrollY`); got != "420" {
+		t.Fatalf("scrollY %s, want 420", got)
+	}
+	img, err := tp.Snapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, at := countDiff(f.img, img, 1); n > 0 {
+		t.Errorf("compositor frame differs from the loop's frame in %d pixels (first at %v: %v vs %v)", n, at, f.img.RGBAAt(at.X, at.Y), img.RGBAAt(at.X, at.Y))
+	}
+	tp.do(func(d *Doc) {
+		for _, y := range []float64{420, 0, 33, 700} {
+			d.ds.scrollTo(0, y)
+			tileStep(t, d, fmt.Sprintf("scroll %v", y), true)
+		}
+	})
 }

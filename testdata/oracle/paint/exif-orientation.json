@@ -1,0 +1,18 @@
+{
+  "title": "EXIF orientation 1-8 (JPEG APP1, PNG eXIf): <img>, image-orientation none, object-fit, backgrounds, canvas drawImage, naturalWidth",
+  "probes": [
+    {
+      "js": "window.res"
+    },
+    {
+      "pixels": true,
+      "clip": [
+        0,
+        0,
+        560,
+        100
+      ]
+    }
+  ],
+  "wait": "window.__done"
+}

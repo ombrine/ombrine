@@ -303,6 +303,7 @@ func (b *Browser) tabActivated(old, t *tab) {
 		b.restoreDiscarded(t)
 	}
 	b.tx.follow = true
+	b.vt.follow = true // vtabs.go
 	b.tx.ovDirty = true
 }
 
@@ -320,6 +321,12 @@ func (b *Browser) tabRemoved(t *tab) {
 	}
 	if b.tx.cardTab == t {
 		b.tx.cardTab = nil
+	}
+	if b.vt.press.t == t {
+		b.vt.press.t = nil // vtabs.go
+	}
+	if b.vt.drag != nil && b.vt.drag.t == t {
+		b.vt.drag = nil
 	}
 	b.tx.ovDirty = true
 	b.dirtyCh = true

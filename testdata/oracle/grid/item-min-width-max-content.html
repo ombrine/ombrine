@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repro: grid item min-width: max-content</title>
+<style>
+  body { font-family: "DejaVu Sans", sans-serif; padding: 24px; background: #fff; }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    width: 800px;
+    gap: 16px;
+    border: 1px solid #ccc;
+    padding: 16px;
+  }
+  .btn-side {
+    height: 48px;
+    background: #e5e5e5;
+    border: none;
+    font-size: 14px;
+  }
+  /* Mirrors otto.de #onetrust-pc-btn-handler */
+  button { font-family: "DejaVu Sans", sans-serif; }
+  /* two 60px atomic inlines: min-content 60px, max-content 120px (no font dependence) */
+  .w { display: inline-block; width: 60px; height: 10px; background: #333; }
+  #pc-btn {
+    display: block;
+    justify-self: center;
+    width: min-content;
+    min-width: max-content;
+    height: 48px;
+    padding: 0;
+    border: none;
+    background: #fde68a;
+    word-break: break-word;
+    overflow-wrap: break-word;
+    font-size: 14px;
+  }
+</style>
+<div class="grid" id="grid">
+  <button class="btn-side">Einwilligung ablehnen</button>
+  <button id="pc-btn"><i class="w"></i><i class="w"></i></button>
+  <button class="btn-side">OK</button>
+</div>
+<pre id="out"></pre>
+<script>
+  const g = getComputedStyle(document.getElementById('grid')).gridTemplateColumns;
+  const r = document.getElementById('pc-btn').getBoundingClientRect();
+  document.getElementById('out').textContent = JSON.stringify({
+    gridTemplateColumns: g,
+    btnWidth: Math.round(r.width),
+    btnHeight: Math.round(r.height)
+  }, null, 2);
+</script>

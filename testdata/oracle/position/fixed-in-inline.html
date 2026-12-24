@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>fixed-in-inline</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+p{margin:10px 0 0 40px;height:30px}
+#i1{transform:rotate(10deg)}
+#i2{translate:10px 10px}
+#i3{rotate:10deg}
+#i4{scale:2}
+#i5{perspective:100px}
+#i6{will-change:transform}
+#i7{filter:blur(0)}
+#i8{will-change:filter}
+#i9{contain:layout;transform:rotate(10deg)}
+#i10{contain:paint}
+#i11{backdrop-filter:blur(1px)}
+#i12{transform-style:preserve-3d}
+.f{position:fixed;width:15px;height:15px;background:#c60}
+</style></head>
+<body>
+<p><span id=i1>a<span id=f1 class=f style="left:5px;top:5px"></span></span></p>
+<p><span id=i2>a<span id=f2 class=f style="left:25px;top:5px"></span></span></p>
+<p><span id=i3>a<span id=f3 class=f style="left:45px;top:5px"></span></span></p>
+<p><span id=i4>a<span id=f4 class=f style="left:65px;top:5px"></span></span></p>
+<p><span id=i5>a<span id=f5 class=f style="left:85px;top:5px"></span></span></p>
+<p><span id=i6>a<span id=f6 class=f style="left:105px;top:5px"></span></span></p>
+<p><span id=i7>a<span id=f7 class=f style="left:125px;top:5px"></span></span></p>
+<p><span id=i8>a<span id=f8 class=f style="left:145px;top:5px"></span></span></p>
+<p><span id=i9>a<span id=f9 class=f style="left:165px;top:5px"></span></span></p>
+<p><span id=i10>a<span id=f10 class=f style="left:185px;top:5px"></span></span></p>
+<p><span id=i11>a<span id=f11 class=f style="left:205px;top:5px"></span></span></p>
+<p><span id=i12>a<span id=f12 class=f style="left:225px;top:5px"></span></span></p>
+</body></html>

@@ -42,12 +42,24 @@ type Spec struct {
 	// Wait is an optional JS condition polled (after load and settling)
 	// until it is truthy, on both engines, before probing.
 	Wait string `json:"wait,omitempty"`
+	// ShotNow takes the screenshot of paint/pixels probes as soon as the
+	// wait condition holds, without our engine first waiting for idle (no
+	// fetch in flight): cases about timing, such as font-display periods
+	// with a font still loading (Chromium's screenshot never waits).
+	ShotNow bool `json:"shot_now,omitempty"`
 	// AllowErrors lets the fixture throw (cases about error handling).
 	AllowErrors bool `json:"allow_errors,omitempty"`
 	// Cacheable serves the case page with Cache-Control: no-cache
 	// instead of no-store (every engine revalidates it but may keep it in
 	// its back/forward cache: cases about bfcache restoration).
 	Cacheable bool `json:"cacheable,omitempty"`
+	// Headers are extra response headers of the case page (e.g.
+	// Content-Security-Policy, for header-only directives). With a
+	// Content-Security-Policy header the injected monitor script carries
+	// nonce="oracle-monitor" (MonitorNonce): list 'nonce-oracle-monitor'
+	// in script-src. Static resources take theirs from a "<file>.headers"
+	// sidecar ("Name: value" lines).
+	Headers map[string]string `json:"headers,omitempty"`
 	// ColorScheme is the emulated prefers-color-scheme: "" or "light"
 	// (default) or "dark" (dark UA defaults of pages that opt in).
 	ColorScheme string `json:"color_scheme,omitempty"`
@@ -230,6 +242,11 @@ func (s *Spec) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown kind %q", s.Kind)
+	}
+	for k, v := range s.Headers {
+		if !headerNameRe.MatchString(k) || strings.ContainsAny(v, "\r\n") {
+			return fmt.Errorf("bad header %q", k)
+		}
 	}
 	if s.Width != 0 && (s.Width < 100 || s.Width > 4000) {
 		return fmt.Errorf("width %d out of range", s.Width)

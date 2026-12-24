@@ -1,0 +1,52 @@
+{
+  "title": "MediaCapabilities.decodingInfo supported answers (file, media-source), canPlayType and MediaSource.isTypeSupported over VP8/VP9/AV1/Theora and audio codec strings, ambiguous, codec-less and multi-codec types",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R['media-source'].slice(0,8).join(' | ')"
+    },
+    {
+      "js": "R['media-source'].slice(8,16).join(' | ')"
+    },
+    {
+      "js": "R['media-source'].slice(16,24).join(' | ')"
+    },
+    {
+      "js": "R['media-source'].slice(24,32).join(' | ')"
+    },
+    {
+      "js": "R['media-source'].slice(32,40).join(' | ')"
+    },
+    {
+      "js": "R['file'].slice(0,8).join(' | ')"
+    },
+    {
+      "js": "R['file'].slice(8,16).join(' | ')"
+    },
+    {
+      "js": "R['file'].slice(16,24).join(' | ')"
+    },
+    {
+      "js": "R['file'].slice(24,32).join(' | ')"
+    },
+    {
+      "js": "R['file'].slice(32,40).join(' | ')"
+    },
+    {
+      "js": "R['cpt'].slice(0,8).join(' | ')"
+    },
+    {
+      "js": "R['cpt'].slice(8,16).join(' | ')"
+    },
+    {
+      "js": "R['cpt'].slice(16,24).join(' | ')"
+    },
+    {
+      "js": "R['cpt'].slice(24,32).join(' | ')"
+    },
+    {
+      "js": "R['cpt'].slice(32,40).join(' | ')"
+    }
+  ]
+}

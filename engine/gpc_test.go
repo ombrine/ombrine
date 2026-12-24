@@ -46,6 +46,8 @@ func TestGlobalPrivacyControlPref(t *testing.T) {
 			t.Errorf("%s: requests %q, want Sec-GPC %q", path, hdrs, want)
 		}
 	}
+	check("/on0", "1") // on by default (profile/privacy.go)
+	prof.Prefs().Update(func(p *profile.Prefs) { p.GPC = false })
 	check("/off", "")
 	prof.Prefs().Update(func(p *profile.Prefs) { p.GPC = true })
 	check("/on", "1")
@@ -78,6 +80,7 @@ func TestThirdPartyCookiesPref(t *testing.T) {
 	t.Cleanup(srv.Close)
 	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
 	prof := profile.OpenInMemory()
+	prof.Prefs().Update(func(p *profile.Prefs) { p.ThirdPartyCookies = profile.CookiesAllow })
 	tp := newWebPage(t, withProfile(prof))
 	tp.load("http://localhost:" + port + "/set")
 	if !waitLog(tp, "SET:tp=1") {
@@ -99,6 +102,12 @@ func TestThirdPartyCookiesPref(t *testing.T) {
 	}
 	if hdr, js := frame("a"); hdr != "tp=1" || js != "tp=1" {
 		t.Fatalf("allowed: frame request Cookie %q, document.cookie %q", hdr, js)
+	}
+	// partitioned (the default): the frame has its own, empty jar under
+	// 127.0.0.1
+	prof.Prefs().Update(func(p *profile.Prefs) { p.ThirdPartyCookies = profile.CookiesPartition })
+	if hdr, js := frame("p"); hdr != "" || js != "" {
+		t.Fatalf("partitioned: frame request Cookie %q, document.cookie %q", hdr, js)
 	}
 	prof.Prefs().Update(func(p *profile.Prefs) { p.ThirdPartyCookies = profile.CookiesBlock })
 	if hdr, js := frame("b"); hdr != "" || js != "" {

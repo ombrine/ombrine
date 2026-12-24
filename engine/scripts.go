@@ -31,12 +31,18 @@ type pendingScript struct {
 	prov   *fetchProv // CORS-mode fetch (modules, crossorigin); nil: no-cors
 	// external classic scripts: compiled on the fetch goroutine
 	// (precompileAfter); written before fut completes
+	ready    bool // inOrder scripts: fetched (and the module graph is in)
 	pre      *js.PrecompiledScript
 	preSrc   string // the decoded text pre was compiled from
 	preLabel string // the encoding label it was decoded with
 	// module graph fetching (modgraph.go)
 	graph     int
 	graphWait []func()
+	// Subresource Integrity (sri.go): the metadata captured when the
+	// fetch started, and the check's outcome once made
+	integrity      string
+	sriDone, sriOK bool
+	graphFailed    bool // a module of its graph failed to fetch (modgraph.go)
 }
 
 // preloadKey identifies a speculative fetch: a preload is reused only by
@@ -57,8 +63,13 @@ func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
 // reused preload keeps the priority it was started with.
 func (ds *docState) fetchSubPrio(u *url.URL, dest netload.Destination, prio int) *future {
 	key := u.String()
+	ri := ds.takeCSPReq()
+	if !ds.cspPrecheck(dest, u, &ri) { // Content Security Policy (csp.go)
+		return cspBlockedFuture(u)
+	}
 	pk := preloadKey{dest, preloadKeyURL(u)}
-	if f, ok := ds.preloads[pk]; ok {
+	if f, ok := ds.preloads[pk]; ok && ds.preloadRefOK(f) && // fetched with this referrer policy (referrer.go)
+		ds.preloadSRIOK(f, ri.integrity) { // and integrity metadata (sri.go)
 		delete(ds.preloads, pk)
 		ds.untrackPreload(f)
 		return f
@@ -74,15 +85,24 @@ func (ds *docState) fetchSubPrio(u *url.URL, dest netload.Destination, prio int)
 		ds.p.console("error", err.Error()+": "+redactURL(u))
 		return f
 	}
+	if dest == netload.DestScript && !ds.scriptURLAdmitted(u) { // scripts off, or first-party only (sitesettings.go)
+		f := newFuture(key)
+		f.resolve(nil, &netload.BlockedError{URL: u})
+		return f
+	}
 	ds.resCount++
-	return ds.trackRes(ds.p.fetch.startObservedPrio(ds.ctx, ds.subRequest(u, dest), prio, ds.mixedContentObserver(u, dest)), dest, false)
+	return ds.trackRes(ds.p.fetch.startObservedPrio(ds.cspFetchCtx(ri), ds.subRequest(u, dest), prio, ds.mixedContentObserver(u, dest)), dest, false)
 }
 
 // subRequest is the netload request of a subresource of the document.
 // TopLevel lets netload apply the mixed content rules of the top-level
 // document to about:blank/srcdoc frames, whose own URL is not https.
 func (ds *docState) subRequest(u *url.URL, dest netload.Destination) netload.Request {
-	return netload.Request{URL: u, Dest: dest, Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace}
+	return netload.Request{URL: u, Dest: dest, Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace,
+		CrossSiteAncestor: ds.crossSiteAncestor(), // isolation.go
+		ReferrerPolicy:    ds.reqRefPolicy(""),    // referrer.go
+		Referrer:          ds.refURL(), NoReferrer: ds.refNone(),
+	}
 }
 
 // mixedContentObserver returns a fetch observer that logs a console
@@ -140,6 +160,19 @@ func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors weba
 	if dest == netload.DestImage && ds.imagesBlocked() {
 		return false // the user turned images off (sitesettings.go)
 	}
+	if dest == netload.DestScript && !ds.scriptURLAdmitted(u) {
+		// scripts off: no script fetch at all (<link rel=preload
+		// as=script>, the preload scanner); first-party only: not a
+		// script on another site (sitesettings.go)
+		return false
+	}
+	// Content Security Policy (csp.go): a speculative fetch the policy
+	// blocks is not started (silently; the consumer reports it)
+	ri := ds.takeCSPReq()
+	ri.speculative = true
+	if !ds.cspPrecheck(dest, u, &ri) {
+		return false
+	}
 	key := preloadKey{dest, preloadKeyURL(u)}
 	if cors != webapi.CORSNone {
 		ck := corsPreloadKey{key, corsCred(cors)}
@@ -150,7 +183,8 @@ func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors weba
 			ds.corsPreloads = map[corsPreloadKey]*corsPreload{}
 		}
 		pre := &corsPreload{prov: &fetchProv{}}
-		pre.fut = ds.fetchCORSPolicy(u, dest, cors, pre.prov, prio, refPolicy)
+		ds.withFetchCSP(ri, func() { pre.fut = ds.fetchCORSPolicy(u, dest, cors, pre.prov, prio, refPolicy) })
+		pre.fut.sriInteg = ri.integrity // sri.go
 		if dest == netload.DestScript {
 			ds.compileWhenFetched(pre.fut)
 		}
@@ -167,8 +201,10 @@ func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors weba
 	}
 	ds.resCount++
 	req := ds.subRequest(u, dest)
-	req.ReferrerPolicy = refPolicy
-	f := ds.trackRes(ds.p.fetch.startObservedPrio(ds.ctx, req, prio, ds.mixedContentObserver(u, dest)), dest, false)
+	req.ReferrerPolicy = ds.reqRefPolicy(refPolicy)
+	f := ds.trackRes(ds.p.fetch.startObservedPrio(ds.cspFetchCtx(ri), req, prio, ds.mixedContentObserver(u, dest)), dest, false)
+	f.refPol = req.ReferrerPolicy
+	f.sriInteg = ri.integrity // sri.go
 	if dest == netload.DestScript {
 		ds.compileWhenFetched(f)
 	}
@@ -195,10 +231,11 @@ type corsPreload struct {
 
 // takeCORSPreload returns the preloaded fetch for a CORS fetch, or nil.
 // Its provenance is copied to prov before the returned future resolves.
-func (ds *docState) takeCORSPreload(u *url.URL, dest netload.Destination, cors webapi.CORSSetting, prov *fetchProv) *future {
+func (ds *docState) takeCORSPreload(u *url.URL, dest netload.Destination, cors webapi.CORSSetting, prov *fetchProv, integ string) *future {
 	ck := corsPreloadKey{preloadKey{dest, preloadKeyURL(u)}, corsCred(cors)}
 	pre, ok := ds.corsPreloads[ck]
-	if !ok {
+	if !ok || !ds.preloadRefOK(pre.fut) || // fetched with this referrer policy (referrer.go)
+		!ds.preloadSRIOK(pre.fut, integ) { // and integrity metadata (sri.go)
 		return nil
 	}
 	delete(ds.corsPreloads, ck)
@@ -292,10 +329,19 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 		return
 	}
 	if el.Namespace == dom.NamespaceSVG {
-		if src, ok := el.GetAttribute("href"); !ok || src == "" {
-			if ds.scripting {
+		if !ds.scripting {
+			// counted for the toolbar like an HTML script, once it has
+			// a source (an empty one is prepared again at its end tag)
+			if el.GetAttr("href") != "" || el.TextContent() != "" {
 				el.SetScriptAlreadyStarted(true)
-				ds.runScript(el, el.TextContent(), ds.url.String(), false)
+				ds.noteBlockedScript(el)
+			}
+			return
+		}
+		if src, ok := el.GetAttribute("href"); !ok || src == "" {
+			el.SetScriptAlreadyStarted(true)
+			if txt, ok := ds.ttScriptText(el, el.TextContent()); ok && ds.cspInlineScriptAllowed(el, txt, parserInserted) { // trustedtypes.go, csp.go
+				ds.runScript(el, txt, ds.url.String(), false)
 			}
 		}
 		return
@@ -303,6 +349,16 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	srcAttr, hasSrc := el.GetAttribute("src")
 	if !hasSrc && el.TextContent() == "" {
 		return // wait for children (dynamic scripts)
+	}
+	// Trusted Types (trustedtypes.go) before the type is read: the
+	// default policy may change it, as in Chromium
+	inline := "" // the inline source, after Trusted Types' default policy
+	if !hasSrc && ds.scripting {
+		var ok bool
+		if inline, ok = ds.ttScriptText(el, el.TextContent()); !ok {
+			el.SetScriptAlreadyStarted(true)
+			return // modified script text refused
+		}
 	}
 	kind := scriptKind(el)
 	if kind == "" {
@@ -320,10 +376,13 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 		return
 	}
 	el.SetScriptAlreadyStarted(true)
+	if !hasSrc && !ds.cspInlineScriptAllowed(el, inline, parserInserted) {
+		return // Content Security Policy: blocked inline script (csp.go)
+	}
 	if kind == "importmap" {
 		// inline only; external import maps are not supported by browsers
 		if im, ok := ds.win.(importMapper); ok && !hasSrc {
-			im.AddImportMap(el.TextContent(), ds.baseURL())
+			im.AddImportMap(inline, ds.baseURL())
 		} else if hasSrc {
 			ds.post("dom-manipulation", func() { ds.fireSimple(el, "error") })
 		}
@@ -334,7 +393,7 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	module := kind == "module"
 
 	if !hasSrc {
-		src := el.TextContent()
+		src := inline
 		switch {
 		case module && parserInserted && !async:
 			ps := &pendingScript{el: el, src: src, url: ds.url.String(), module: true}
@@ -347,7 +406,9 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 			ds.post("dom-manipulation", func() {
 				ds.whenModuleReady(ps, func() {
 					ds.asyncCount--
-					ds.runScript(el, src, ds.url.String(), true)
+					if !ds.moduleGraphFailed(ps) { // sri.go
+						ds.runScript(el, src, ds.url.String(), true)
+					}
 					ds.checkLoad()
 				})
 			})
@@ -362,6 +423,13 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	srcAttr = strings.TrimSpace(srcAttr)
 	u, err := netload.ResolveEncoding(ds.baseURL(), srcAttr, ds.doc.CharacterSet)
 	if srcAttr == "" || err != nil {
+		ds.post("dom-manipulation", func() { ds.fireSimple(el, "error") })
+		return
+	}
+	if !ds.scriptURLAdmitted(u) {
+		// first-party only and the script is on another site: not
+		// fetched, an error event as for a blocked request (sitesettings.go)
+		ds.noteThirdPartyScript(u)
 		ds.post("dom-manipulation", func() { ds.fireSimple(el, "error") })
 		return
 	}
@@ -382,13 +450,26 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	prio = adjustPrio(prio, fp)
 	var fut *future
 	var prov *fetchProv
-	if cors := webapi.CrossOriginSetting(el); module || cors != webapi.CORSNone {
-		prov = &fetchProv{}
-		fut = ds.fetchCORSPrio(u, netload.DestScript, cors, prov, prio)
-	} else {
-		fut = ds.fetchSubPrio(u, netload.DestScript, prio)
+	// Content Security Policy (csp.go): nonce, integrity and parser
+	// metadata of the request (script-src, 'strict-dynamic')
+	ri := cspReq{nonce: cspNonce(el), integrity: el.GetAttr("integrity"), parserInserted: parserInserted}
+	if module && !el.HasAttribute("integrity") {
+		ri.integrity = ds.moduleIntegrity(u.String()) // the import map's entry (sri.go)
 	}
-	ps := &pendingScript{el: el, fut: fut, url: u.String(), module: module, prov: prov}
+	ds.takePreloadInteg() // sri.go: cleared, set again if a preload is adopted
+	ds.withFetchCSP(ri, func() {
+		defer ds.pushRefPolicy(elemRefPolicy(el))() // referrerpolicy (referrer.go)
+		if cors := webapi.CrossOriginSetting(el); module || cors != webapi.CORSNone {
+			prov = &fetchProv{}
+			fut = ds.fetchCORSPrio(u, netload.DestScript, cors, prov, prio)
+		} else {
+			fut = ds.fetchSubPrio(u, netload.DestScript, prio)
+		}
+	})
+	if ti := ds.takePreloadInteg(); ri.integrity == "" && ti != "" {
+		ri.integrity = ti // a preload's metadata, adopted (sri.go)
+	}
+	ps := &pendingScript{el: el, fut: fut, url: u.String(), module: module, prov: prov, integrity: ri.integrity}
 	if !module {
 		ps.fut = ds.precompileAfter(ps, fut)
 		fut = ps.fut
@@ -409,6 +490,17 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 		}
 		ds.waitForSheets()
 		ds.execFetched(ps)
+	case !parserInserted && webapi.ScriptInOrder(el) && len(ds.inOrder) < maxInOrderScripts:
+		// script.async = false: run in insertion order as soon as each
+		// is in (script loaders and Google's Boq depend on it)
+		ds.asyncCount++
+		ds.inOrder = append(ds.inOrder, ps)
+		ds.onDone(fut, "networking", func() {
+			ds.whenModuleReady(ps, func() {
+				ps.ready = true
+				ds.runInOrder()
+			})
+		})
 	default:
 		ds.asyncCount++
 		ds.onDone(fut, "networking", func() {
@@ -421,6 +513,22 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	}
 }
 
+// maxInOrderScripts bounds the in-order list; beyond it scripts run as
+// async ones (in completion order).
+const maxInOrderScripts = 4096
+
+// runInOrder runs the ready scripts at the head of the in-order list.
+func (ds *docState) runInOrder() {
+	for len(ds.inOrder) > 0 && ds.inOrder[0].ready && !ds.unloaded {
+		ps := ds.inOrder[0]
+		ds.inOrder[0] = nil
+		ds.inOrder = ds.inOrder[1:]
+		ds.asyncCount--
+		ds.execFetched(ps)
+		ds.checkLoad()
+	}
+}
+
 // execFetched runs a fetched external script and fires load/error.
 func (ds *docState) execFetched(ps *pendingScript) {
 	if ps.done {
@@ -429,10 +537,22 @@ func (ds *docState) execFetched(ps *pendingScript) {
 	ps.done = true
 	resp, err := ps.fut.resp, ps.fut.err
 	if err != nil || resp == nil || !resp.OK() {
-		if err != nil && err != errResourceLimit {
+		if err != nil && err != errResourceLimit && err != errCSPBlocked {
 			ds.p.console("warn", "failed to load script "+ps.url+": "+err.Error())
 		}
 		ds.fireSimple(ps.el, "error")
+		return
+	}
+	if !ds.scriptResponseAdmitted(resp) { // redirected to another site (sitesettings.go)
+		ds.noteThirdPartyScript(resp.URL)
+		ds.fireSimple(ps.el, "error")
+		return
+	}
+	if !ds.sriPassed(ps) { // Subresource Integrity (sri.go)
+		ds.fireSimple(ps.el, "error")
+		return
+	}
+	if ds.moduleGraphFailed(ps) { // a failed import (sri.go)
 		return
 	}
 	ds.accountBytes(resp)
@@ -639,6 +759,9 @@ type precompiledRunner interface {
 // runScriptWith is runScriptMuted for a classic script that may have
 // been compiled already (pre, compiled from src as url).
 func (ds *docState) runScriptWith(el *dom.Node, src, url string, module, muted bool, pre *js.PrecompiledScript) {
+	// Page.Eval's run only: a script it inserts runs unprivileged
+	priv := ds.evalPrivileged
+	ds.evalPrivileged = false
 	if ds.unloaded || !ds.scripting {
 		return
 	}
@@ -649,7 +772,9 @@ func (ds *docState) runScriptWith(el *dom.Node, src, url string, module, muted b
 	ds.parsing = false
 	ds.scriptDepth++
 	ds.p.safely("script", func() {
-		if pr, ok := ds.win.(precompiledRunner); ok && pre != nil && !module {
+		if pv, ok := ds.win.(privilegedRunner); ok && priv && !module && el == nil {
+			pv.ExecuteScriptPrivileged(src, url)
+		} else if pr, ok := ds.win.(precompiledRunner); ok && pre != nil && !module {
 			pr.ExecutePrecompiled(el, pre, url, muted)
 		} else if mr, ok := ds.win.(mutedRunner); ok && muted && !module {
 			mr.ExecuteClassicScript(el, src, url, true)
@@ -696,7 +821,13 @@ func (ds *docState) runDeferred() {
 				return
 			}
 		}
+		// the slot is cleared: the array would keep the script, its
+		// response body and its compiled code alive with the document
+		ds.deferred[0] = nil
 		ds.deferred = ds.deferred[1:]
+		if ds.moduleGraphFailed(ps) { // a failed import: error, no run (sri.go)
+			continue
+		}
 		if ps.fut == nil {
 			ds.runScript(ps.el, ps.src, ps.url, ps.module)
 		} else {

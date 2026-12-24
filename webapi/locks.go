@@ -100,7 +100,7 @@ func (w *Window) lockManagerFor(c *Call, cl *lockClient) *lockManager {
 	lockManagers.mu.Lock()
 	defer lockManagers.mu.Unlock()
 	if cl.mgr == nil {
-		key := org.Key()
+		key := w.opts.StorageNamespace + "\x00" + org.Key() // per profile (Options.StorageNamespace)
 		m := lockManagers.m[key]
 		if m == nil {
 			m = &lockManager{key: key, queues: map[string][]*lockReq{}}

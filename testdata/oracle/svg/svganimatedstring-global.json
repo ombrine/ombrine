@@ -1,0 +1,10 @@
+{
+  "title": "SVGAnimatedString is a global interface; SVG href and className are instances",
+  "source": "dogfood reduction (d3js.org and VitePress hydration)",
+  "probes": [
+    {
+      "js": "document.getElementById(\"out\").textContent"
+    }
+  ],
+  "allow_errors": true
+}

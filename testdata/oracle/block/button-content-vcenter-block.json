@@ -1,0 +1,10 @@
+{
+  "title": "Block and inline-block buttons with a fixed height centre their content vertically",
+  "source": "dogfood reduction (gov.uk Menu button label at the top edge)",
+  "probes": [
+    {
+      "js": "document.getElementById(\"out\").textContent"
+    }
+  ],
+  "allow_errors": true
+}

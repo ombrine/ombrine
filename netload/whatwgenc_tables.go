@@ -1,4 +1,5 @@
 // Code generated from the WHATWG Encoding Standard tables; DO NOT EDIT.
+// WHATWG data: BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 
 // Source: encodings.json and index-*.txt (2024 revision) from
 // https://encoding.spec.whatwg.org/. gb18030Patches is the difference between

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"browser/engine"
-	"browser/platform"
 	"browser/profile"
 )
 
@@ -24,7 +23,7 @@ func TestNewTabPageUI(t *testing.T) {
 	prof.Prefs().Update(func(p *profile.Prefs) { p.Theme = profile.ThemeDark })
 	h := startBrowse(t, Config{Profile: prof, Home: srv.URL + "/root"})
 	h.waitTitle("Page root")
-	h.key("t", "t", platform.ModCtrl)
+	h.key("t", "t", accelMod())
 	waitUntil(t, "new tab page", func() bool {
 		u := ""
 		h.call(func() { u = h.b.cur().url })

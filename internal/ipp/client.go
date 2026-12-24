@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,7 +19,8 @@ import (
 )
 
 // Default CUPS endpoints.
-var cupsSockets = []string{"/run/cups/cups.sock", "/var/run/cups/cups.sock"}
+// (Linux; macOS: /private/var/run/cupsd, /var being a link to /private/var).
+var cupsSockets = []string{"/run/cups/cups.sock", "/var/run/cups/cups.sock", "/private/var/run/cupsd"}
 
 const (
 	cupsPort       = "631"
@@ -278,7 +280,10 @@ var printerAttrs = []string{
 	"printer-make-and-model", "printer-state", "printer-state-message", "printer-state-reasons",
 	"printer-is-accepting-jobs", "document-format-supported", "media-supported", "media-default",
 	"sides-supported", "sides-default", "print-color-mode-supported", "print-color-mode-default",
-	"color-supported", "copies-supported", "printer-type",
+	"color-supported", "copies-supported", "printer-type", "printer-uuid",
+	"multiple-document-handling-supported", "number-up-supported", "print-quality-supported",
+	"media-source-supported", "pwg-raster-document-resolution-supported",
+	"pwg-raster-document-type-supported", "pwg-raster-document-sheet-back",
 }
 
 func requested(names []string) Attribute {
@@ -307,6 +312,17 @@ type Printer struct {
 	Color        bool // supports color output
 	Duplex       bool // supports two-sided output
 	MaxCopies    int  // upper bound of copies-supported (0: unknown)
+
+	// Optional capabilities (caps.go).
+	UUID      string   // printer-uuid without "urn:uuid:", lowercase
+	Collate   bool     // uncollated copies can be requested
+	NumberUp  []int    // number-up values besides 1, ascending
+	Qualities []string // "draft", "normal", "high" (print-quality-supported)
+	Sources   []string // media-source-supported keywords
+	// PWG Raster (image/pwg-raster) parameters for printers without PDF.
+	RasterResolutions []int    // dpi (square resolutions only), ascending
+	RasterTypes       []string // pwg-raster-document-type-supported ("srgb_8", "sgray_8", ...)
+	SheetBack         string   // pwg-raster-document-sheet-back ("normal", "flipped", "rotated", "manual-tumble")
 }
 
 // DisplayName is Info, or Name when there is no description.
@@ -371,6 +387,7 @@ func printerFrom(g *Group) Printer {
 			p.MaxCopies = int(min(v, 9999))
 		}
 	}
+	parseCaps(g, &p)
 	return p
 }
 
@@ -431,21 +448,26 @@ func (c *Client) Printer(ctx context.Context, name string) (Printer, error) {
 	if err := validPrinterName(name); err != nil {
 		return Printer{}, err
 	}
+	p, err := c.printerAttributes(ctx, c.PrinterURI(name), "/printers/"+url.PathEscape(name))
+	if err == nil && p.Name == "" {
+		p.Name = name
+	}
+	return p, err
+}
+
+// printerAttributes sends Get-Printer-Attributes for uri to resource.
+func (c *Client) printerAttributes(ctx context.Context, uri, resource string) (Printer, error) {
 	ctx, cancel := withTimeout(ctx, queryTimeout)
 	defer cancel()
 	req := c.newRequest(OpGetPrinterAttributes)
 	op := &req.Groups[0]
-	op.Attrs = append(op.Attrs, Attr("printer-uri", URI(c.PrinterURI(name))),
+	op.Attrs = append(op.Attrs, Attr("printer-uri", URI(uri)),
 		Attr("requesting-user-name", Name(c.user)), requested(printerAttrs))
-	resp, err := c.Do(ctx, "/printers/"+url.PathEscape(name), req, nil)
+	resp, err := c.Do(ctx, resource, req, nil)
 	if err != nil {
 		return Printer{}, err
 	}
-	p := printerFrom(resp.Group(TagPrinterGroup))
-	if p.Name == "" {
-		p.Name = name
-	}
-	return p, nil
+	return printerFrom(resp.Group(TagPrinterGroup)), nil
 }
 
 // JobOptions are the job template attributes of PrintPDF. Zero values
@@ -461,6 +483,12 @@ type JobOptions struct {
 	// Format overrides document-format (default application/pdf, falling
 	// back to application/octet-stream when the queue does not list PDF).
 	Format string
+	// Optional capabilities (Printer.Collate, NumberUp, Qualities,
+	// Sources); zero values leave the printer's defaults.
+	Uncollated bool   // separate-documents-uncollated-copies (with Copies > 1)
+	NumberUp   int    // number-up (> 1)
+	Quality    string // "draft", "normal" or "high" (print-quality)
+	Source     string // media-source keyword (sent in media-col with the size of Media)
 }
 
 // Sides keywords.
@@ -479,8 +507,29 @@ func (o JobOptions) jobAttrs() []Attribute {
 		}
 		attrs = append(attrs, Attr("copies", Integer(int32(n))))
 	}
-	if o.Media != "" {
+	if o.Uncollated && o.Copies > 1 {
+		attrs = append(attrs, Attr("multiple-document-handling", Keyword("separate-documents-uncollated-copies")))
+	}
+	if o.Source != "" && validKeyword(o.Source) {
+		// media and media-col are mutually exclusive: the size goes into
+		// media-col with the source
+		var members []Attribute
+		if w, h, ok := MediaSize(o.Media); ok {
+			members = append(members, Attr("media-size", Value{Tag: TagBeginCollection, Members: []Attribute{
+				Attr("x-dimension", Integer(int32(math.Round(w*100)))),
+				Attr("y-dimension", Integer(int32(math.Round(h*100)))),
+			}}))
+		}
+		members = append(members, Attr("media-source", Keyword(o.Source)))
+		attrs = append(attrs, Attr("media-col", Value{Tag: TagBeginCollection, Members: members}))
+	} else if o.Media != "" {
 		attrs = append(attrs, Attr("media", Keyword(o.Media)))
+	}
+	if o.NumberUp > 1 && o.NumberUp <= 100 {
+		attrs = append(attrs, Attr("number-up", Integer(int32(o.NumberUp))))
+	}
+	if q, ok := qualityEnums[o.Quality]; ok {
+		attrs = append(attrs, Attr("print-quality", Enum(q)))
 	}
 	if o.Sides != "" {
 		attrs = append(attrs, Attr("sides", Keyword(o.Sides)))
@@ -533,15 +582,18 @@ func (c *Client) PrintPDF(ctx context.Context, printer string, pdf []byte, o Job
 			format = "application/octet-stream"
 		}
 	}
-	id, err := c.printJob(ctx, printer, pdf, o, format)
+	uri, res := c.PrinterURI(printer), "/printers/"+url.PathEscape(printer)
+	id, err := c.printJob(ctx, uri, res, bytes.NewReader(pdf), o, format)
 	var se *StatusError
 	if errors.As(err, &se) && se.Code == StatusClientFormatNotSupported && format == "application/pdf" && o.Format == "" {
-		id, err = c.printJob(ctx, printer, pdf, o, "application/octet-stream")
+		id, err = c.printJob(ctx, uri, res, bytes.NewReader(pdf), o, "application/octet-stream")
 	}
 	return id, err
 }
 
-func (c *Client) printJob(ctx context.Context, printer string, doc []byte, o JobOptions, format string) (int, error) {
+// printJob sends Print-Job for printer uri to resource with the document
+// read from doc (at most maxDocumentLen bytes).
+func (c *Client) printJob(ctx context.Context, uri, resource string, doc io.Reader, o JobOptions, format string) (int, error) {
 	req := c.newRequest(OpPrintJob)
 	// job names end up in CUPS logs and its web interface: no control
 	// characters (C0, DEL, C1), invalid UTF-8 replaced
@@ -559,7 +611,7 @@ func (c *Client) printJob(ctx context.Context, printer string, doc []byte, o Job
 	}
 	op := &req.Groups[0]
 	op.Attrs = append(op.Attrs,
-		Attr("printer-uri", URI(c.PrinterURI(printer))),
+		Attr("printer-uri", URI(uri)),
 		Attr("requesting-user-name", Name(c.user)),
 		Attr("job-name", Name(name)),
 		Attr("document-format", MimeType(format)),
@@ -567,7 +619,7 @@ func (c *Client) printJob(ctx context.Context, printer string, doc []byte, o Job
 	if ja := o.jobAttrs(); len(ja) > 0 {
 		req.Groups = append(req.Groups, Group{Tag: TagJobGroup, Attrs: ja})
 	}
-	resp, err := c.Do(ctx, "/printers/"+url.PathEscape(printer), req, bytes.NewReader(doc))
+	resp, err := c.Do(ctx, resource, req, &limitedDoc{r: doc, n: maxDocumentLen})
 	if err != nil {
 		return 0, err
 	}
@@ -576,6 +628,32 @@ func (c *Client) printJob(ctx context.Context, printer string, doc []byte, o Job
 		return 0, malformed("Print-Job response without job-id")
 	}
 	return int(id), nil
+}
+
+// errDocumentTooLarge ends a streamed document above maxDocumentLen.
+var errDocumentTooLarge = errors.New("ipp: document too large")
+
+// limitedDoc fails reads past n bytes (a streamed document must not grow
+// without bound).
+type limitedDoc struct {
+	r io.Reader
+	n int64
+}
+
+func (l *limitedDoc) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		var one [1]byte
+		if k, _ := l.r.Read(one[:]); k > 0 {
+			return 0, errDocumentTooLarge
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.n {
+		p = p[:l.n]
+	}
+	k, err := l.r.Read(p)
+	l.n -= int64(k)
+	return k, err
 }
 
 func truncUTF8(s string, n int) string {

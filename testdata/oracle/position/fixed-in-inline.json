@@ -1,0 +1,18 @@
+{
+  "title": "on non-atomic inlines, transform/translate/rotate/scale/perspective/will-change:transform and contain do not establish a fixed containing block; filter, will-change:filter and backdrop-filter do",
+  "probes": [
+    {"layout": "#f1"},
+    {"layout": "#f2"},
+    {"layout": "#f3"},
+    {"layout": "#f4"},
+    {"layout": "#f5"},
+    {"layout": "#f6"},
+    {"layout": "#f7"},
+    {"layout": "#f8"},
+    {"layout": "#f9"},
+    {"layout": "#f10"},
+    {"layout": "#f11"},
+    {"layout": "#f12"},
+    {"js": "[document.scrollingElement.scrollWidth, document.scrollingElement.scrollHeight]"}
+  ]
+}

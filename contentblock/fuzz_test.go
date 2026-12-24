@@ -4,6 +4,8 @@ import (
 	"hash/crc32"
 	"strings"
 	"testing"
+
+	"browser/html"
 )
 
 var fuzzSeeds = []string{
@@ -21,12 +23,16 @@ var fuzzSeeds = []string{
 	"||a.com^$script,redirect=noop.js:5\n@@||a.com^$redirect-rule\n*$image,redirect-rule=1x1.gif,domain=x.*\n",
 	"$removeparam=utm_source\n$removeparam=/^utm_/i\n@@||a.com^$removeparam\n||b.com^$removeparam,badfilter\n",
 	"google.*,~google.fr##.ad\n||x.com^$domain=google.*|~mail.google.*,important\n||y.com^$empty\n",
+	"a.com##div:has-text(/ad/i):upward(2)\na.com#?#p:-abp-contains(x)\na.com##.b:style(color:red)\na.com#@#div:has-text(/ad/i):upward(2)\na.com##.ov:remove()\n",
+	"a.com,~b.a.com##.x\n~c.com##.y\na.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s##.deep\n*$ping\n||t.com^$ping,beacon\n",
 }
 
 var fuzzURLs = []string{
 	"https://ads.example/x.js", "https://www.x.com/a/b?c=d#e", "http://a.com:8080/", "https://[::1]/x",
 	"https://user:pw@b.a.com/ads123", "wss://y.com/sock", "https://ADS.EXAMPLE/X.JS",
 }
+
+var fuzzProcDoc = html.ParseString(`<!doctype html><body><div class="ad b"><p>ad text</p><span class=x>y</span></div></body>`, html.ParseOptions{})
 
 func FuzzParse(f *testing.F) {
 	for _, s := range fuzzSeeds {
@@ -72,6 +78,14 @@ func FuzzParse(f *testing.F) {
 			_ = s
 		}
 		c.AttrMatters("class", "a", "b", true, true)
+		c.Relational()
+		for _, h := range []string{"a.com", "a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s"} {
+			ca := e.Cosmetic(h, PageFlags{})
+			for _, p := range ca.Procedurals() {
+				p.Select(&fuzzProcDoc.Node, &ProcEnv{Budget: &ProcBudget{Visits: 5000, Text: 1 << 14}})
+			}
+			ca.Sheets()
+		}
 		data := e.Encode("m")
 		d, _, err := Decode(data)
 		if err != nil {

@@ -2,17 +2,772 @@
  "comment": "WPT expectations for content-security-policy/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
+  "/content-security-policy/connect-src/connect-src-json-import-allowed.sub.html": {
+   "fail": [
+    "import should be allowed"
+   ]
+  },
+  "/content-security-policy/connect-src/connect-src-json-import-blocked.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/connect-src/connect-src-json-import-in-worker-and-worklet-blocked.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/connect-src/connect-src-text-import-allowed.sub.html": {
+   "fail": [
+    "import should be allowed"
+   ]
+  },
+  "/content-security-policy/connect-src/connect-src-text-import-blocked.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/connect-src/connect-src-websocket-allowed.sub.html": {
+   "fail": [
+    "Expecting logs: [\"allowed\"]"
+   ]
+  },
+  "/content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html": {
+   "fail": [
+    "CSP connect-src url vs WebTransport. Expecting connect-src",
+    "CSP connect-src url vs WebTransport. Expecting undefined",
+    "CSP connect-src url vs serverCertificateHashes. Expecting connect-src"
+   ]
+  },
+  "/content-security-policy/connect-src/connect-src-webtransport-blocked.sub.https.html": {
+   "fail": [
+    "CSP connect-src self vs WebTransport. Expecting connect-src",
+    "CSP connect-src self vs serverCertificateHashes. Expecting connect-src"
+   ]
+  },
+  "/content-security-policy/connect-src/connect-src-webtransport-hashes.sub.https.html": {
+   "fail": [
+    "CSP connect-src url webtransport-hashes vs WebTransport. Expecting connect-src",
+    "CSP connect-src url webtransport-hashes vs WebTransport. Expecting undefined",
+    "CSP connect-src url webtransport-hashes vs serverCertificateHashes. Expecting undefined"
+   ]
+  },
+  "/content-security-policy/connect-src/shared-worker-connect-src-allowed.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "Expecting logs: [\"xhr allowed\",\"TEST COMPLETE\"]"
+   ]
+  },
+  "/content-security-policy/connect-src/shared-worker-connect-src-blocked.sub.html": {
+   "fail": [
+    "Expecting logs: [\"xhr blocked\",\"TEST COMPLETE\"]"
+   ]
+  },
   "/content-security-policy/embedded-enforcement/idlharness.window.html": {
    "fail": [
     "HTMLIFrameElement interface: attribute csp",
     "HTMLIFrameElement interface: document.createElement(\"iframe\") must inherit property \"csp\" with the proper type"
    ]
   },
-  "/content-security-policy/securitypolicyviolation/idlharness.window.html": {
-   "fail_others": true,
-   "pass": [
-    "idl_test setup",
-    "idl_test validation"
+  "/content-security-policy/font-src/font-stylesheet-font-blocked.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/form-action/form-action-self-allowed-target-blank.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/form-action/form-action-src-allowed-target-blank.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/form-action/form-action-src-redirect-allowed-target-blank.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/img-src/css-filter-blocked.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/img-src/icon-blocked.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/about-blank-from-javascript-url-inherits-csp-from-initiator.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/auxiliary-blank-document.html": {
+   "status": "ERROR",
+   "fail": [
+    "window.open() inherits CSPs on initial about:blank."
+   ]
+  },
+  "/content-security-policy/inheritance/blob-url-inherits-from-initiator.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "Initiator is same-origin with target frame."
+   ]
+  },
+  "/content-security-policy/inheritance/document-write-iframe.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/frame-src-javascript-url.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/history-iframe.sub.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "History navigation in iframe: \"about:blank\" document is navigated back from history cross-origin.",
+    "History navigation in iframe: \"about:blank\" document is navigated back from history same-origin.",
+    "History navigation in iframe: blob URL document is navigated back from history same-origin."
+   ]
+  },
+  "/content-security-policy/inheritance/history.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "History navigation: \"about:blank\" document is navigated back from history cross-origin.",
+    "History navigation: \"about:blank\" document is navigated back from history same-origin.",
+    "History navigation: blob URL document is navigated back from history (without bfcache on Firefox) cross-origin.",
+    "History navigation: blob URL document is navigated back from history (without bfcache on Firefox) same-origin.",
+    "History navigation: blob URL document is navigated back from history cross-origin.",
+    "History navigation: blob URL document is navigated back from history same-origin."
+   ]
+  },
+  "/content-security-policy/inheritance/iframe-all-local-schemes-inherit-self.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/iframe-all-local-schemes.sub.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "window about:blank inherits policy."
+   ]
+  },
+  "/content-security-policy/inheritance/iframe-srcdoc-history-inheritance.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/javascript-url-open-in-main-window.html": {
+   "fail": [
+    "Executing Javascript URL keeps enforcing previous CSPs of the document."
+   ]
+  },
+  "/content-security-policy/inheritance/javascript-url-srcdoc-cross-origin-iframe-inheritance.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/location-reload.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/window-open-local-after-network-scheme.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/inheritance/window.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "`document.write` into `window.open()` inherits policy.",
+    "window.open() inherits policy."
+   ]
+  },
+  "/content-security-policy/nonce-hiding/dangling-html-or-body.html": {
+   "fail": [
+    "Nonces don't leak via CSS side-channels when a dangling body is injected.",
+    "Nonces don't leak via CSS side-channels when a dangling html is injected."
+   ]
+  },
+  "/content-security-policy/nonce-hiding/nonces-css-selector.html": {
+   "fail": [
+    "Nonce on math tag don't leak via CSS side-channels.",
+    "Nonce on mrow tag don't leak via CSS side-channels.",
+    "Nonce on mtext tag don't leak via CSS side-channels."
+   ]
+  },
+  "/content-security-policy/nonce-hiding/nonces.html": {
+   "fail": [
+    "Basic nonce tests for math in MathML namespace",
+    "Basic nonce tests for mrow in MathML namespace",
+    "Basic nonce tests for mtext in MathML namespace"
+   ]
+  },
+  "/content-security-policy/nonce-hiding/script-nonces-hidden.html": {
+   "fail": [
+    "Cloned node retains nonce when inserted.",
+    "Cloned node retains nonce."
+   ]
+  },
+  "/content-security-policy/nonce-hiding/svgscript-nonces-hidden-meta.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/nonce-hiding/svgscript-nonces-hidden.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Cloned node retains nonce when inserted.",
+    "Cloned node retains nonce."
+   ]
+  },
+  "/content-security-policy/sandbox/autoplay-disabled-by-csp.html": {
+   "status": "ERROR",
+   "fail": [
+    "csp-derived sandboxing flags prevent autoplay."
+   ]
+  },
+  "/content-security-policy/sandbox/shared-worker-sandbox.html": {
+   "fail": [
+    "sandbox directive for SharedWorker"
+   ]
+  },
+  "/content-security-policy/sandbox/window-reuse-sandboxed.html": {
+   "status": "ERROR",
+   "fail": [
+    "Window object should not be reused"
+   ]
+  },
+  "/content-security-policy/sandbox/window-reuse-unsandboxed.html": {
+   "status": "ERROR",
+   "fail": [
+    "Window object should be reused"
+   ]
+  },
+  "/content-security-policy/script-src/audioworklet-eval-blocked.https.html": {
+   "fail": [
+    "eval() in an AudioWorklet should be blocked by CSP"
+   ]
+  },
+  "/content-security-policy/script-src/audioworklet-trusted-types-eval-blocked.https.html": {
+   "fail": [
+    "eval() in an AudioWorklet should be blocked by CSP"
+   ]
+  },
+  "/content-security-policy/script-src/non-nonceable-elements-attr-name.html": {
+   "fail": [
+    "Non-nonceable script element 5",
+    "Non-nonceable script element 6",
+    "Non-nonceable script element 9"
+   ]
+  },
+  "/content-security-policy/script-src/non-nonceable-elements.html": {
+   "fail": [
+    "Non-nonceable script element 5",
+    "Non-nonceable script element 6",
+    "Non-nonceable script element 9"
+   ]
+  },
+  "/content-security-policy/script-src/nonce-enforce-blocked.html": {
+   "fail": [
+    "Unnonced scripts generate reports."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-strict_dynamic_worker.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Shared worker is allowed via 'strict-dynamic'"
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_DedicatedWorker.html": {
+   "fail": [
+    "Script injected via `setInterval` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'` (Dedicated Worker).",
+    "Script injected via `setTimeout` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'` (Dedicated Worker).",
+    "Script injected via direct `eval` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'` (Dedicated Worker).",
+    "Scripts injected via direct `eval` are not allowed with `trusted-types-eval` when `require-trusted-types-for 'script'` is report only (Dedicated Worker)."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_multiple_policies_allowed.window.html": {
+   "fail": [
+    "Direct `eval` is allowed when every policy allows it.",
+    "Indirect `eval` is allowed when every policy allows it.",
+    "`new Function` is allowed when every policy allows it.",
+    "`setTimeout` is allowed when every policy allows it."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_multiple_policies_blocked.window.html": {
+   "fail": [
+    "Direct `eval` is blocked by a second policy without `trusted-types-eval`.",
+    "Indirect `eval` is blocked by a second policy without `trusted-types-eval`.",
+    "`new Function` is blocked by a second policy without `trusted-types-eval`.",
+    "`setTimeout` is blocked by a second policy without `trusted-types-eval`."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_multiple_policies_report_only.window.html": {
+   "fail": [
+    "`eval` is allowed but reported by a report-only policy without `trusted-types-eval`.",
+    "`new Function` is allowed but reported by a report-only policy without `trusted-types-eval`."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_report_only_policies.window.html": {
+   "fail": [
+    "Direct `eval` is allowed but reported.",
+    "`new Function` is allowed but reported."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_with_report_only_require_trusted_types_eval.html": {
+   "fail": [
+    "Scripts injected via `new Function` are not allowed with `trusted-types-eval` when `require-trusted-types-for 'script'` is report only.",
+    "Scripts injected via `setInterval` are not allowed with `trusted-types-eval` when `require-trusted-types-for 'script'` is report only.",
+    "Scripts injected via `setTimeout` are not allowed with `trusted-types-eval` when `require-trusted-types-for 'script'` is report only.",
+    "Scripts injected via direct `eval` are not allowed with `trusted-types-eval` when `require-trusted-types-for 'script'` is report only."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_with_require_trusted_types_eval.html": {
+   "fail": [
+    "Script injected via `new Function` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'`.",
+    "Script injected via `setInterval` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'`.",
+    "Script injected via `setTimeout` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'`.",
+    "Script injected via direct `eval` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'`.",
+    "Script injected via indirect `eval` is allowed with `trusted-types-eval` and `require-trusted-types-for 'script'`."
+   ]
+  },
+  "/content-security-policy/script-src/script-src-trusted_types_eval_without_default_policy.window.html": {
+   "fail": [
+    "`eval` of a TrustedScript is allowed with `trusted-types-eval`.",
+    "`setTimeout` with a TrustedScript is allowed with `trusted-types-eval`."
+   ]
+  },
+  "/content-security-policy/script-src/scriptnonce-basic-blocked.sub.html": {
+   "fail": [
+    "Expecting alerts: [\"PASS (closely-quoted nonce)\",\"PASS (nonce w/whitespace)\", \"violated-directive=script-src-elem\", \"violated-directive=script-src-elem\", \"violated-directive=script-src-elem\"]"
+   ]
+  },
+  "/content-security-policy/script-src/tentative/script-url-allowed-by-hash.https.html": {
+   "fail_others": true
+  },
+  "/content-security-policy/script-src/tentative/script-url-blocked-report-contains-hash-dedicated-worker.https.html": {
+   "fail": [
+    "script-specific violation report contains correct urlHash in dedicated worker"
+   ]
+  },
+  "/content-security-policy/script-src/tentative/script-url-blocked-report-contains-hash-service-worker.https.html": {
+   "fail": [
+    "script-specific violation report contains correct urlHash in service worker"
+   ]
+  },
+  "/content-security-policy/script-src/tentative/script-url-blocked-report-contains-hash-shared-worker.https.html": {
+   "fail": [
+    "script-specific violation report contains correct urlHash in shared worker"
+   ]
+  },
+  "/content-security-policy/script-src/tentative/script-url-blocked-report-contains-hash.https.html": {
+   "fail": [
+    "script-specific violation report contains correct urlHash"
+   ]
+  },
+  "/content-security-policy/script-src/tentative/url-hash-in-header-and-meta.https.html": {
+   "fail": [
+    "meta tag can restrict policy set by header",
+    "more lax meta tag should still allow script",
+    "multiple meta tags should apply most strict policy - both lax",
+    "multiple meta tags should apply most strict policy - lax first",
+    "multiple meta tags should apply most strict policy - strict first",
+    "url-hash in meta tag should not relax policy set by header"
+   ]
+  },
+  "/content-security-policy/script-src/worker-data-set-timeout.sub.html": {
+   "fail": [
+    "Shared worker with data: url inherits CSP"
+   ]
+  },
+  "/content-security-policy/script-src/worker-importscripts.sub.html": {
+   "fail": [
+    "Shared worker delivers its own CSP"
+   ]
+  },
+  "/content-security-policy/script-src/worker-set-timeout.sub.html": {
+   "fail": [
+    "Shared worker delivers its own CSP"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/blockeduri-eval.html": {
+   "fail": [
+    "Eval violations have a blockedURI of 'eval'"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/blockeduri-inline.html": {
+   "fail": [
+    "Inline violations have a blockedURI of 'inline'"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html": {
+   "fail": [
+    "cross-origin",
+    "redirect",
+    "ws",
+    "wss"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/embed-src-multihop-redirect.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/embed-src-redirect.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/img-src-redirect-upgrade-reporting.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/img-src-redirect.sub.html": {
+   "fail": [
+    "The blocked URI in the security policy violation event should be the original URI before redirects."
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/inside-nested-dedicated-worker.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/inside-shared-worker.html": {
+   "status": "ERROR"
+  },
+  "/content-security-policy/securitypolicyviolation/linenumber.tentative.html": {
+   "fail": [
+    "linenumber"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/object-src-multihop-redirect.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/object-src-redirect.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/script-sample-no-opt-in.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/script-sample.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image-from-script.sub.html": {
+   "fail": [
+    "Non-redirected cross-origin URLs are not stripped."
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image.sub.html": {
+   "fail": [
+    "Non-redirected cross-origin URLs are not stripped."
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/securitypolicyviolation-block-image-from-script.sub.html": {
+   "fail": [
+    "Non-redirected cross-origin URLs are not stripped."
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/securitypolicyviolation-block-image.sub.html": {
+   "fail": [
+    "Non-redirected same-origin URLs are not stripped."
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/source-file-blob-scheme.html": {
+   "fail": [
+    "Violations from data:-URL scripts have a sourceFile of 'blob'"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/source-file-data-scheme.html": {
+   "fail": [
+    "Violations from data:-URL scripts have a sourceFile of 'data'"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/source-file.html": {
+   "fail_others": true
+  },
+  "/content-security-policy/securitypolicyviolation/style-sample-no-opt-in.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/style-sample.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-connected-after-set.html": {
+   "fail": [
+    "targeting-for-inline-handler-connected-after-set"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-in-markup-disconnected-after-set.html": {
+   "fail": [
+    "targeting-for-inline-handler-in-markup-disconnected-after-set"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-in-markup-then-disconnected.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "targeting-for-inline-handler-in-markup-then-disconnected"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-in-markup.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-in-shadow-dom.html": {
+   "fail": [
+    "targeting-for-inline-handler-in-shadow-dom"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-on-disconnected-element.html": {
+   "fail": [
+    "targeting-for-inline-handler-on-disconnected-element"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-on-element-in-disconnected-document-fragment.html": {
+   "fail": [
+    "targeting-for-inline-handler-on-element-in-disconnected-document-fragment"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-on-main-frame-element-moved-to-subframe.html": {
+   "fail": [
+    "targeting-for-inline-handler-on-main-frame-element-moved-to-subframe"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-handler-on-subframe-element.html": {
+   "fail": [
+    "targeting-for-inline-handler-on-subframe-element"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-script-without-nonce.html": {
+   "fail": [
+    "assert_equals(e.lineNumber, 20)",
+    "assert_in_array(e.columnNumber, [1, 21])"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-style-in-shadow-dom.html": {
+   "fail": [
+    "assert_equals(e.lineNumber, 12)",
+    "assert_equals(e.lineNumber, 12) 1",
+    "assert_equals(e.target, style)",
+    "assert_in_array(e.columnNumber, [12, 23])",
+    "assert_in_array(e.columnNumber, [12, 23]) 1"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/targeting-for-inline-style.html": {
+   "fail": [
+    "assert_equals(e.lineNumber, 20)",
+    "assert_in_array(e.columnNumber, [1, 20])"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/worklet-import-nested-cross-origin-blocked.https.sub.html": {
+   "fail": [
+    "CSP violation on a nested import within a PaintWorklet module graph fetch dispatches a securitypolicyviolation event on the Document"
+   ]
+  },
+  "/content-security-policy/securitypolicyviolation/worklet-import-report-only.https.sub.html": {
+   "fail": [
+    "A CSP violation under report-only policy for a worklet's top-level module script dispatches one securitypolicyviolation event"
+   ]
+  },
+  "/content-security-policy/style-src-attr-elem/style-src-attr-blocked-src-allowed.html": {
+   "fail": [
+    "The attribute style should not be applied"
+   ]
+  },
+  "/content-security-policy/style-src-attr-elem/style-src-elem-allowed-attr-blocked.html": {
+   "fail": [
+    "The attribute style should not be applied and the inline style should be applied"
+   ]
+  },
+  "/content-security-policy/style-src-attr-elem/style-src-elem-blocked-attr-allowed.html": {
+   "fail": [
+    "The inline style should not be applied and the attribute style should be applied"
+   ]
+  },
+  "/content-security-policy/style-src-attr-elem/style-src-elem-blocked-src-allowed.html": {
+   "fail": [
+    "The inline style should not be applied"
+   ]
+  },
+  "/content-security-policy/style-src/import-style-allowed.sub.html": {
+   "fail": [
+    "import should be allowed"
+   ]
+  },
+  "/content-security-policy/style-src/import-style-blocked.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/style-src/injected-inline-style-blocked.sub.html": {
+   "fail": [
+    "Expecting logs: [\"violated-directive=style-src-elem\",\"violated-directive=style-src-elem\",\"PASS\"]"
+   ]
+  },
+  "/content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html": {
+   "fail": [
+    "inline-style-allowed-while-cloning-objects 12",
+    "inline-style-allowed-while-cloning-objects 14",
+    "non-HTML namespace"
+   ]
+  },
+  "/content-security-policy/style-src/inline-style-attribute-blocked.sub.html": {
+   "fail": [
+    "Expecting logs: [\"violated-directive=style-src-attr\",\"PASS\"]"
+   ]
+  },
+  "/content-security-policy/style-src/inline-style-blocked.sub.html": {
+   "fail": [
+    "Inline style element is blocked by CSP."
+   ]
+  },
+  "/content-security-policy/style-src/style-allowed.sub.html": {
+   "fail": [
+    "Expecting logs: [\"PASS\"]"
+   ]
+  },
+  "/content-security-policy/style-src/style-blocked.html": {
+   "fail": [
+    "document.styleSheets should contain an item for the blocked CSS."
+   ]
+  },
+  "/content-security-policy/style-src/style-src-attr-blocked-createhtmldocument-adopt.html": {
+   "fail": [
+    "The style attribute is not applied once the element is adopted into the document"
+   ]
+  },
+  "/content-security-policy/style-src/style-src-attr-blocked-domparser-adopt.html": {
+   "fail": [
+    "The style attribute is not applied once the element is adopted into the document"
+   ]
+  },
+  "/content-security-policy/style-src/style-src-attr-blocked-template-move.html": {
+   "fail": [
+    "The style attribute is not applied once the element is moved out of the template"
+   ]
+  },
+  "/content-security-policy/style-src/style-src-error-event-fires.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/style-src/style-src-inline-style-nonce-blocked-error-event.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/unsafe-eval/tentative/eval-allowed-by-hash-long-script.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "Expecting alerts: [\"PASS, long text that exceeds the 40 character limit used for report snippets\"]"
+   ]
+  },
+  "/content-security-policy/unsafe-eval/tentative/eval-allowed-by-hash.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "Expecting alerts: [\"PASS (1 of 2)\",\"PASS (2 of 2)\"]"
+   ]
+  },
+  "/content-security-policy/unsafe-eval/tentative/eval-hashes-override-unsafe-eval.sub.html": {
+   "fail": [
+    "Expecting logs: [\"PASS EvalError\",\"PASS EvalError\", \"violated-directive=script-src\"]",
+    "eval-blocked",
+    "eval-blocked 1"
+   ]
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_allowed-href_blank-script-src-attr.html": {
+   "status": "ERROR",
+   "fail": [
+    "javascript: navigation using \u003ca href target=_blank\u003e should be allowed (script-src-attr should not be used)"
+   ]
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_allowed-href_blank-script-src-elem.html": {
+   "status": "ERROR",
+   "fail": [
+    "javascript: navigation using \u003ca href target=_blank\u003e should be allowed"
+   ]
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_allowed-href_blank.html": {
+   "status": "ERROR",
+   "fail": [
+    "javascript: navigation using \u003ca href target=_blank\u003e should be allowed"
+   ]
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_allowed-window_location.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_allowed-window_open.html": {
+   "status": "ERROR",
+   "fail": [
+    "Test that the javascript: src is allowed to run"
+   ]
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href_blank-script-src-attr.html": {
+   "status": "ERROR",
+   "fail": [
+    "javascript: navigation using \u003ca href target=_blank\u003e should be allowed (script-src-attr should not be used)"
+   ]
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-window_location.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_denied_wrong_hash-href_blank-script-src-attr.html": {
+   "status": "ERROR",
+   "fail": [
+    "javascript: navigation using \u003ca href target=_blank\u003e should be allowed (script-src-attr should not be used)"
+   ]
+  },
+  "/content-security-policy/unsafe-hashes/javascript_src_denied_wrong_hash-window_location.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-child.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-fallback.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-list.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-none.https.sub.html": {
+   "fail": [
+    "Same-origin service worker blocked by 'none'."
+   ]
+  },
+  "/content-security-policy/worker-src/service-self.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-worker-src-child-fallback-blocked.https.sub.html": {
+   "fail": [
+    "Same-origin service worker allowed by child-src 'self'."
+   ]
+  },
+  "/content-security-policy/worker-src/service-worker-src-child-fallback.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-worker-src-default-fallback.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-worker-src-script-fallback.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-worker-src-self-fallback.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/content-security-policy/worker-src/service-worker-static-import-blocked.https.sub.html": {
+   "fail": [
+    "Cross-origin service worker static import blocked by worker-src 'self' triggers CSP violation."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-child.sub.html": {
+   "fail": [
+    "Same-origin dedicated worker allowed by 'self'.",
+    "blob: dedicated worker allowed by 'blob:'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-fallback.sub.html": {
+   "fail": [
+    "Same-origin dedicated worker allowed by 'self'.",
+    "blob: dedicated worker allowed by 'blob:'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-list.sub.html": {
+   "fail": [
+    "Same-origin dedicated worker allowed by 'self'.",
+    "blob: dedicated worker allowed by 'blob:'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-none.sub.html": {
+   "fail": [
+    "Same-origin shared worker blocked by 'none'.",
+    "blob: shared worker blocked by 'none'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-self.sub.html": {
+   "fail": [
+    "Same-origin dedicated worker allowed by 'self'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-worker-src-child-fallback-blocked.sub.html": {
+   "fail": [
+    "Same-origin shared worker allowed by child-src 'self'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-worker-src-child-fallback.sub.html": {
+   "fail": [
+    "Same-origin shared worker allowed by child-src 'self'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-worker-src-default-fallback.sub.html": {
+   "fail": [
+    "Same-origin shared worker allowed by default-src 'self'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-worker-src-script-fallback.sub.html": {
+   "fail": [
+    "Same-origin shared worker allowed by script-src 'self'."
+   ]
+  },
+  "/content-security-policy/worker-src/shared-worker-src-self-fallback.sub.html": {
+   "fail": [
+    "Same-origin shared worker allowed by worker-src 'self'."
    ]
   }
  }

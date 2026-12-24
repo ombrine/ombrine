@@ -19,3 +19,39 @@
 - Not live-tested against Anthropic, OpenAI, Gemini, Mistral, xAI or
   OpenRouter (no keys in the lab): fakes follow their documented wire
   formats. Live-tested: OpenCode Go (Chat Completions and Responses).
+- Usage cost: only Chat Completions responses with `usage.cost`
+  (OpenRouter, some gateways) report a price; other APIs show tokens
+  only. The browser never estimates prices.
+- Network retries: connection failures are retried twice by
+  Endpoint.do (1 s, 2 s); a stream that breaks after output started is
+  not retried (Retry in the panel resumes instead).
+- Data-flow gate (flow.go): origins come from the untrusted blocks'
+  origin attribute; tools that wrap text without an origin (tab list,
+  history search, element names in errors) count as "several sites",
+  which makes every later cross-site navigation with data ask. If the
+  agent package tagged the tab list's per-tab origins, the gate could be
+  narrower.
+- The model filter on Refresh models only understands OpenAI-style
+  /models lists (type, capabilities, architecture.output_modalities);
+  Anthropic and Gemini lists are taken as they are.
+- "Error pages show as Loaded": fixed in the agent package (MCP-fix
+  agent); summarize() shows the tool's error as soon as it reports one.
+
+## Security review follow-ups (2026-12-23)
+
+- The always-ask check for clicks finds the content of a submit button
+  and labels of submit controls with DOM queries (at most 200 results
+  each; past that a click on a non-button is not assumed to submit). An
+  engine/agent helper naming the element a click would activate would
+  be exact.
+- Data-flow heuristics: subdomain data (a label part over 20 characters
+  or 5+ digits), typed codes (5+ letters/digits with a digit) and
+  three-word phrases sent to MCP servers are approximations; a model can
+  still paraphrase page text. Script-opened windows and redirects are
+  agent items (agent/TODO.md).
+- In-page translation (translate.go): a reply whose placeholders come
+  back in another order (languages that reorder phrases) falls back to
+  the whole block in one text node, losing inline formatting (links stay
+  but are emptied). A mapping that allows reordering (by moving the
+  existing nodes) needs engine support. "Never translate <language>" is
+  not offered (only "Never translate this site").

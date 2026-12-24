@@ -108,6 +108,7 @@ func TestStripURLForReport(t *testing.T) {
 		"data:text/javascript,alert(1)":          "data",
 		"blob:https://a.test/uuid":               "blob",
 		"HTTPS://a.test/x#y":                     "https://a.test/x",
+		"wss://u@a.test/s#f":                     "wss://a.test/s",
 	} {
 		u, err := url.Parse(in)
 		if err != nil {

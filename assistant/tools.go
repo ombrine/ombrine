@@ -45,6 +45,40 @@ type Action struct {
 	Detail string // extra line (typed text length, URL, ...)
 	Reason string // why it always asks: "form submission", "purchase", ...
 	Risk   Risk
+	// Lead and URL: an action that goes to an address, shown in full
+	// in the prompt ("Open" + the whole URL, wrapped); Title is the
+	// shortened one-line form for the log.
+	Lead string
+	URL  string
+	// Composed: URL is an address the model chose (browser_navigate, a
+	// new tab), checked by the data-flow gate (flow.go). A link the
+	// page offers is not.
+	Composed bool
+	// Typed is the text the call types into a page (data-flow gate).
+	Typed string
+	// Dest is the origin of the page Typed goes into ("" = unknown).
+	Dest string
+	// Lines are shown one per line in the prompt (form fields and their
+	// values, passwords masked).
+	Lines []string
+	// Warning explains a data-flow confirmation (shown highlighted).
+	Warning string
+	// Bind is state the confirmation is bound to beyond what it shows
+	// (the tab's document generation, the dialog's identity): an approval
+	// is re-checked against a fresh description before the call runs
+	// (loop.go runCall), and a change asks again.
+	Bind string
+	// TitleText, LeadText, LineTexts (index-aligned with Lines; may be
+	// shorter), WarningText and DetailText are the structured forms of
+	// the strings above, for a UI that shows them in its own language
+	// (actiontext.go). A zero Text: show the English string.
+	TitleText, LeadText, WarningText, DetailText Text
+	LineTexts                                    []Text
+}
+
+// bindKey is everything an approval of a covers.
+func (a Action) bindKey() string {
+	return strings.Join(append([]string{a.Tool, a.Source, a.Title, a.Detail, a.Reason, a.Risk.String(), a.Lead, a.URL, a.Typed, a.Dest, a.Bind}, a.Lines...), "\x00")
 }
 
 // ToolOutput is what a tool returns.
@@ -55,6 +89,9 @@ type ToolOutput struct {
 	Summary string
 	// Target is the tab URL the call acted on (shown inline).
 	Target string
+	// Prov is where the output's content came from (nil: unknown; an
+	// image then counts as opaque content of unknown origin).
+	Prov *Provenance
 }
 
 // Tool is a tool the model may call.

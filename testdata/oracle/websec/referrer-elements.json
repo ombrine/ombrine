@@ -1,0 +1,10 @@
+{
+  "title": "Referrer policy: default strict-origin-when-cross-origin and element/fetch policies for scripts, images, fetch, XHR and module imports",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "K()"
+    }
+  ]
+}

@@ -12,7 +12,7 @@ import (
 )
 
 // file: documents have opaque, per-document origins (Chrome's model,
-// SECURITY_STATUS.md top 1): fetch()/XHR of other files fail, embedded
+// docs/security-status.md top 1): fetch()/XHR of other files fail, embedded
 // files load but are cross-origin (tainted canvas, no cssRules, no
 // access into file: frames), and the profile directory is never
 // reachable, even through symlinks or "..".

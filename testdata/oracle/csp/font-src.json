@@ -1,0 +1,16 @@
+{
+  "title": "CSP font-src 'none': @font-face and FontFace URL loads fail, an ArrayBuffer FontFace still loads",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "[R.load,R.ff,R.buf]"
+    },
+    {
+      "js": "R.faces"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

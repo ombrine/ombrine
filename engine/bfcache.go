@@ -26,9 +26,12 @@ package engine
 // Eviction (the document is destroyed without unload events, and the
 // reason is recorded on its history entries for notRestoredReasons):
 // more than bfMaxEntries entries per page, more than bfProcBudget bytes in
-// the process (JS heap, decoded images and fonts, DOM; the JS heaps are
-// measured before an entry is evicted for that: bfMeasure), bfTimeout
-// after it was frozen, process memory pressure,
+// the process (bfBytes: JS heap and code, decoded images and fonts, DOM,
+// style and layout; the JS heaps are measured before an entry is evicted
+// for that: bfMeasure), bfTimeout after it was frozen (phones: three
+// entries and three minutes, mobilemem.go), process memory pressure
+// (the live heap near the soft limit, or the system's report:
+// TrimMemory),
 // too many queued tasks, an attempt to run script in it, a
 // BroadcastChannel message or an IndexedDB versionchange event for it
 // (webapi/bfcache.go), cookies or site data cleared (about:settings), its
@@ -37,15 +40,14 @@ package engine
 // first (makeImageRoom); they are decoded again when painted.
 
 import (
-	"math"
 	"net/url"
-	"runtime/debug"
-	"runtime/metrics"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
+	"weak"
 
+	"browser/internal/gctune"
 	"browser/js"
 	"browser/layout"
 	"browser/netload"
@@ -63,7 +65,8 @@ var (
 	bfMaxEntries  = 6
 	bfTimeout     = 10 * time.Minute
 	bfMaxDeferred = 4096 // tasks queued for a frozen document before it is evicted
-	bfProcBudget  = pick64(1<<30, 192<<20)
+	// bfProcBudget is scaled to physical memory at init (bfbudget.go)
+	bfProcBudget = pick64(1<<30, 192<<20)
 	// an entry over the byte budget is measured (JS heap reachability walk,
 	// off the event loop) bfMeasureWait after that is found, before it is
 	// evicted
@@ -124,7 +127,8 @@ type docBF struct {
 	status    int
 	noStore   bool // Cache-Control: no-store on the main resource
 	errorPage bool
-	frozen    bool // in the back/forward cache (no microtask checkpoints)
+	sec       PageSecurity // the address bar's security state (neterror.go)
+	frozen    bool         // in the back/forward cache (no microtask checkpoints)
 	// cookies is the document URL's cookies when a no-store document
 	// committed (cookieURL): Chromium does not restore a no-store document
 	// once they changed
@@ -175,6 +179,7 @@ type bfWindow interface {
 // setResponse records the main resource facts of a committed document.
 func (b *docBF) setResponse(resp *netload.Response, err error) {
 	b.errorPage = err != nil
+	b.sec = pageSecurityFor(err)
 	if resp == nil {
 		return
 	}
@@ -214,6 +219,9 @@ func (p *Page) bfBlockers(top *docState, e *histEntry) []string {
 	}
 	if e.method == "POST" {
 		add("http-method-not-get")
+	}
+	if p.relRelated() { // an opener or popups (popup.go)
+		add("related-active-contents")
 	}
 	if st := top.bf.status; st != 0 && (st < 200 || st > 299) {
 		add("http-status-not-ok")
@@ -320,6 +328,8 @@ func (p *Page) bfFreeze(top *docState) {
 			continue
 		}
 		d.bf.frozen = true
+		d.releaseAnimCanvases()   // animdec.go: a paused animation holds one frame
+		p.notificationsDocGone(d) // notifications.go: a frozen page gets no clicks
 		if w, ok := d.win.(bfWindow); ok {
 			p.safely("freeze", func() { w.SetFrozen(true) })
 		}
@@ -334,18 +344,37 @@ func (p *Page) bfFreeze(top *docState) {
 	p.bfEnforce()
 }
 
-// bfBytes estimates the memory a frozen document keeps alive: its JS heap,
-// decoded images and fonts, and DOM. The JS heap figure is the runtime's
-// last measurement plus everything charged since, garbage included (a
-// large overestimate on script-heavy pages: amazon.fr results, 330 MB
-// charged for 90 MB reachable); bfMeasure walks the heap instead.
+// bfBytes estimates the memory a frozen document keeps alive: its JS heap
+// and compiled code, decoded images and fonts, and its DOM with the
+// computed styles, layout and display lists made for it. The JS heap
+// figure is the runtime's last measurement plus everything charged since,
+// garbage included (a large overestimate on script-heavy pages: amazon.fr
+// results, 330 MB charged for 90 MB reachable); bfMeasure walks the heap
+// instead.
 func (d *docState) bfBytes() int64 {
 	var n int64
 	if rt := d.bfRuntime(); rt != nil {
-		n += rt.MemoryUsage()
+		n += bfJSBytes(rt.MemoryUsage())
 	}
 	return n + d.bfHostBytes()
 }
+
+// What a cached document costs beyond what is measured, from the heap
+// profile of ten recorded sites kept in one tab (13 documents, 14 with
+// frames): 51 MB of DOM, and for it 224 MB of computed styles, 186 MB of
+// layout and 100 MB of display lists, where 400 bytes per node were
+// charged; and 150 MB of compiled script for 537 MB of reachable JS heap.
+// Charging the JS heap, the images and 400 bytes per node counted about
+// 60% of what the cache really held, so a budget of 1.5 GB kept 2.5 GB.
+const (
+	// bfNodeBytes: DOM node, computed style, boxes and display items
+	bfNodeBytes = 4 << 10
+	// bfJSCodePct: compiled code, in percent of the JS heap
+	bfJSCodePct = 25
+)
+
+// bfJSBytes is what a JS heap of heap bytes costs with its code.
+func bfJSBytes(heap int64) int64 { return heap + heap/100*bfJSCodePct }
 
 // bfRuntime returns the document's script runtime, or nil.
 func (d *docState) bfRuntime() *js.Runtime {
@@ -362,7 +391,7 @@ func (d *docState) bfHostBytes() int64 {
 	for c := &d.doc.Node; c != nil && nodes < 1<<22; c = c.NextInTree(&d.doc.Node) {
 		nodes++
 	}
-	return n + int64(nodes)*400 + 64<<10
+	return n + int64(nodes)*bfNodeBytes + 64<<10
 }
 
 // held returns the bytes charged now.
@@ -454,7 +483,7 @@ func (p *Page) bfWalked(be *bfEntry, done chan struct{}) {
 			n += d.bfHostBytes()
 		}
 	}
-	n += be.walkJS
+	n += bfJSBytes(be.walkJS)
 	bfProcBytes.Add(n - be.bytes)
 	be.bytes, be.measured = n, true
 	p.bfEnforce()
@@ -491,16 +520,7 @@ func bfMemPressure() bool {
 	if procImageBytes.Load() > procImageBudget.Load()/4*3 {
 		return true
 	}
-	limit := debug.SetMemoryLimit(-1)
-	if limit <= 0 || limit == math.MaxInt64 {
-		return false
-	}
-	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-	metrics.Read(s)
-	if s[0].Value.Kind() != metrics.KindUint64 {
-		return false
-	}
-	return int64(s[0].Value.Uint64()) > limit/4*3
+	return gctune.HeapOver(0.75) // (the policy's soft limit, not the runtime's)
 }
 
 // bfArm schedules bfExpire for the oldest entry's timeout.
@@ -515,7 +535,15 @@ func (p *Page) bfArm() {
 	d := time.Until(p.bf.entries[0].at.Add(bfTimeout))
 	// also re-check memory pressure and cleared site data while cached
 	d = max(min(d, 30*time.Second), 10*time.Millisecond)
-	p.bf.timer = time.AfterFunc(d, func() { p.post("bfcache", p.bfExpire) })
+	// (a weak reference: a stopped timer stays in the runtime's timer
+	// heap until its deadline, and must not keep a closed page and its
+	// cached documents alive that long)
+	wp := weak.Make(p)
+	p.bf.timer = time.AfterFunc(d, func() {
+		if p := wp.Value(); p != nil {
+			p.post("bfcache", p.bfExpire)
+		}
+	})
 }
 
 // bfExpire evicts timed-out entries (and everything on memory pressure or
@@ -635,9 +663,9 @@ func (p *Page) bfRestore(idx int, pageInit bool) bool {
 		p.bfEvict(be, "response-cache-control-no-store")
 		return false
 	}
-	if be.ds.siteJS != p.siteSettings(be.ds.url, nil).JavaScript {
-		// the user's JavaScript setting for the site changed (a tab's
-		// temporary allow, a remembered choice): load the page again
+	if be.ds.jsTier != p.siteSettings(be.ds.url, nil).JSTier {
+		// the user's JavaScript tier for the site changed (a tab's
+		// temporary choice, a remembered one): load the page again
 		// rather than show it as it ran before (sitesettings.go)
 		p.bfEvict(be, "masked")
 		return false

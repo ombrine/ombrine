@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trusted Types without CSP: createPolicy, TrustedHTML round trip (toString, toJSON, isHTML, innerHTML), policy callbacks with extra arguments, getAttributeType/getPropertyType</title>
+<script>window.R={};window.V=[];window.done=false;
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":String(v)}catch(e){R[n]="threw:"+(e&&e.name)+": "+(e&&e.message)}}
+document.addEventListener("securitypolicyviolation",function(e){V.push([e.effectiveDirective,e.violatedDirective,e.blockedURI,e.disposition,e.sample].join(" | "))});
+addEventListener("load",function(){setTimeout(function(){window.done=true},100)});</script>
+</head>
+<body>
+<div id="d"></div>
+<script>
+var p = trustedTypes.createPolicy("p", {
+  createHTML: function(s, a, b) { return s + "|" + a + "|" + b; },
+  createScript: function(s) { return null; },
+  createScriptURL: function(s) { return {toString: function() { return "obj:" + s; }}; }
+});
+var h = p.createHTML("<i>x</i>", 1, "two");
+T("str", function() { return String(h) + " " + JSON.stringify({h: h}) + " " + Object.prototype.toString.call(h); });
+T("is", function() { return [trustedTypes.isHTML(h), trustedTypes.isHTML(String(h)), trustedTypes.isScript(h), trustedTypes.isScriptURL(p.createScriptURL("u"))].join(); });
+T("script", function() { return "[" + p.createScript("y") + "] " + p.createScriptURL("z"); });
+T("inner", function() { document.getElementById("d").innerHTML = h; return document.getElementById("d").innerHTML; });
+T("empty", function() { return "[" + trustedTypes.emptyHTML + "][" + trustedTypes.emptyScript + "] " + (trustedTypes.emptyHTML === trustedTypes.emptyHTML); });
+T("ctor", function() { return new TrustedHTML(); });
+T("brand", function() { return TrustedHTML.prototype.toString.call(p.createScriptURL("u")); });
+T("missing", function() { return trustedTypes.createPolicy("q", {}).createHTML("x"); });
+T("badopt", function() { return trustedTypes.createPolicy("r", {createHTML: 1}); });
+T("dupname", function() { return trustedTypes.createPolicy("p", {}) !== p; });
+T("default", function() { var d = trustedTypes.createPolicy("default", {}); return (trustedTypes.defaultPolicy === d) + " " + d.name; });
+T("default2", function() { return trustedTypes.createPolicy("default", {}); });
+T("types", function() { return [trustedTypes.getAttributeType("SCRIPT", "SRC"), trustedTypes.getAttributeType("img", "onerror"),
+  trustedTypes.getAttributeType("img", "onfoo"), trustedTypes.getAttributeType("iframe", "srcdoc"),
+  trustedTypes.getAttributeType("script", "href", "http://www.w3.org/2000/svg"),
+  trustedTypes.getAttributeType("script", "href", "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink"),
+  trustedTypes.getAttributeType("a", "onclick", "x"), trustedTypes.getAttributeType("embed", "src"),
+  trustedTypes.getPropertyType("div", "innerHTML"), trustedTypes.getPropertyType("script", "textContent"),
+  trustedTypes.getPropertyType("script", "TEXT"), trustedTypes.getPropertyType("div", "onclick")].join(); });
+T("protos", function() { return [typeof TrustedTypePolicyFactory, typeof TrustedTypePolicy, typeof TrustedScript, typeof TrustedScriptURL, trustedTypes instanceof TrustedTypePolicyFactory, p instanceof TrustedTypePolicy].join(); });
+</script>
+</body></html>

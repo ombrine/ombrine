@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>An img whose image is not available yet (deferred lazy load) takes no room and shows no alt text; a broken img shows its alt text</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}p{margin:0}img{vertical-align:top}#far{margin-top:12000px}</style>
+</head>
+<body>
+<p id="t1">before</p>
+<div id="far">
+<div><img id="lazy" loading="lazy" alt="Group chat that's all fun &amp; games" src="/oracle/slow/lazy.webp"></div>
+<div><img id="lazyw" loading="lazy" alt="Pending with width" src="/oracle/slow/lazy2.webp" style="width:200px"></div>
+<div><img id="lazysized" loading="lazy" alt="Pending sized" width="120" height="40" src="/oracle/slow/lazy3.webp"></div>
+<div><img id="lazynoalt" loading="lazy" src="/oracle/slow/lazy4.webp"></div>
+<p id="t3">after</p>
+</div>
+<div><img id="broken" alt="Broken alt text" src="/oracle/missing-image.png"></div>
+</body></html>

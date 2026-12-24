@@ -149,7 +149,7 @@ func (w *Window) deserializeStored(b []byte) (js.Value, error) {
 func (c *Call) cloneForStore(t *idbTxn, v js.Value) *sval {
 	prev := t.state
 	t.state = txInactive
-	s, err := c.W.serialize(v)
+	s, err := c.W.serializeForStorage(v)
 	if t.state == txInactive {
 		t.state = prev
 	}

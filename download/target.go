@@ -376,10 +376,19 @@ func (m *Manager) finishFile(tmp, dir, name string, overwrite bool, j *job) (str
 		return target, nil
 	}
 	for try := 0; try < 8; try++ {
-		err := os.Link(tmp, target)
+		err := linkFile(tmp, target)
 		if err == nil {
 			os.Remove(tmp)
 			return target, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			// no hard links on this file system (FAT, some network
+			// shares): an atomic no-replace rename, or an exclusive
+			// create plus copy (moveNoReplace). Never check-then-rename:
+			// a file created in between would be replaced.
+			if err = moveNoReplace(tmp, target); err == nil {
+				return target, nil
+			}
 		}
 		if errors.Is(err, os.ErrExist) {
 			// the name was taken meanwhile: another unique name
@@ -401,17 +410,13 @@ func (m *Manager) finishFile(tmp, dir, name string, overwrite bool, j *job) (str
 			m.mu.Unlock()
 			continue
 		}
-		// no hard links on this file system (FAT, some network shares)
-		if lexists(target) {
-			return "", errors.New("the file exists")
-		}
-		if err := os.Rename(tmp, target); err != nil {
-			return "", err
-		}
-		return target, nil
+		return "", err
 	}
 	return "", errors.New("could not name the file")
 }
+
+// linkFile is os.Link (tests simulate file systems without hard links).
+var linkFile = os.Link
 
 // unreserveLocked releases the paths reserved by j.
 func (m *Manager) unreserveLocked(j *job) {

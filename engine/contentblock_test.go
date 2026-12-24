@@ -184,7 +184,9 @@ func TestContentBlockSettings(t *testing.T) {
 	tp := newTestPage(t, false, withProfile(prof), func(c *Config) { c.Loader = l })
 	tp.load("about:settings")
 	txt := docText(tp)
-	for _, want := range []string{"Block ads and trackers", "EasyList", "EasyPrivacy", "Peter Lowe", "Built-in starter list", "Waiting for download", "requests blocked since"} {
+	for _, want := range []string{"Block ads and trackers", "EasyList", "EasyPrivacy", "Peter Lowe", "Built-in starter list", "requests blocked since",
+		// the default lists, not downloaded yet: queued; the others off
+		"Queued", "Download starts", "Off"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("content blocking section lacks %q", want)
 		}

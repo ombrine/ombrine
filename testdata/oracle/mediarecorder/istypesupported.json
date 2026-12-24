@@ -1,0 +1,11 @@
+{
+  "title": "MediaRecorder.isTypeSupported for WebM/Matroska types with VP8, Opus and PCM, malformed types, other containers and codecs Chromium cannot record",
+  "probes": [
+    {
+      "js": "R.slice(0, 25)"
+    },
+    {
+      "js": "R.slice(25)"
+    }
+  ]
+}

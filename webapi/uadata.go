@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"strings"
 
+	"browser/internal/brand"
 	"browser/js"
 	"browser/netload"
 )
@@ -68,14 +69,7 @@ func (w *Window) installUAData() {
 	major := netload.ChromeMajorOf(ua)
 	platform := netload.UAPlatformOf(ua)
 	mobile := netload.UAMobile(ua)
-	arch := "x86"
-	if runtime.GOARCH == "arm64" || runtime.GOARCH == "arm" {
-		arch = "arm"
-	}
-	bitness := "64"
-	if strings.HasSuffix(runtime.GOARCH, "386") || runtime.GOARCH == "arm" {
-		bitness = "32"
-	}
+	arch, bitness := netload.UAArchBitness(ua, runtime.GOARCH) // "" for Android/iOS, as Chrome
 	freeze := func(v js.Value) js.Value {
 		w.rt.Call(w.helper("freeze"), js.Undefined, v)
 		return v
@@ -87,10 +81,10 @@ func (w *Window) installUAData() {
 			if b.Brand == "Chromium" {
 				v = major
 			}
-			if full {
-				if b.Brand == "browser-go" {
-					v = netload.BrowserGoMajor + ".1"
-				}
+			switch {
+			case full && b.Brand == brand.Name:
+				v = netload.ProductVersion + ".0.0" // major.minor only (coarse)
+			case full:
 				v += ".0.0.0"
 			}
 			vals = append(vals, freeze(w.PlainObject("brand", b.Brand, "version", v).Value()))

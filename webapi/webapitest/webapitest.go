@@ -131,6 +131,9 @@ type Options struct {
 	// the test host (to add optional host interfaces such as
 	// webapi.FrameHost).
 	WrapHost func(h *Host) webapi.Host
+	// DOMBudget, if set, is the document's aggregate DOM budget (as the
+	// engine gives every page one; dom/budget.go).
+	DOMBudget *dom.Budget
 }
 
 // New parses src as an HTML document and creates a window for it. Inline
@@ -170,6 +173,9 @@ func New(t testing.TB, src string, opts ...Options) *Env {
 	doc.URL = u.String()
 	doc.ContentType = "text/html"
 	doc.ScriptingEnabled = true
+	if o.DOMBudget != nil {
+		doc.SetBudget(o.DOMBudget)
+	}
 	h.Doc = doc
 	h.Res = style.NewResolver(doc)
 	env := &Env{Host: h, T: t}

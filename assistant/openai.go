@@ -282,6 +282,7 @@ type oaiChunk struct {
 		Details          *struct {
 			CachedTokens int64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
+		Cost *float64 `json:"cost"` // OpenRouter and some gateways: US dollars
 	} `json:"usage"`
 	Error json.RawMessage `json:"error"`
 }
@@ -308,7 +309,7 @@ func (o *OpenAIChat) parse(resp *http.Response, emit func(Event)) (*Response, er
 		}
 		if len(c.Error) > 0 && string(c.Error) != "null" {
 			typ, msg := parseErrorBody(append(append([]byte(`{"error":`), c.Error...), '}'))
-			return false, &APIError{Type: o.clean(oneLineCut(typ, 60)), Message: o.clean(msg)}
+			return false, &APIError{Type: oneLineCut(o.clean(typ), 60), Message: o.clean(msg)}
 		}
 		if c.Model != "" && out.Model == "" {
 			out.Model = oneLineCut(c.Model, 100)
@@ -318,6 +319,9 @@ func (o *OpenAIChat) parse(resp *http.Response, emit func(Event)) (*Response, er
 			out.Usage.OutputTokens = c.Usage.CompletionTokens
 			if c.Usage.Details != nil {
 				out.Usage.CachedInputTokens = c.Usage.Details.CachedTokens
+			}
+			if c.Usage.Cost != nil && *c.Usage.Cost > 0 && *c.Usage.Cost < 1e6 {
+				out.Usage.Cost = *c.Usage.Cost
 			}
 		}
 		for _, ch := range c.Choices {
@@ -388,7 +392,9 @@ func (o *OpenAIChat) parse(resp *http.Response, emit func(Event)) (*Response, er
 	}
 	if reasoning.Len() > 0 {
 		raw, _ := json.Marshal(map[string]string{"reasoning_content": reasoning.String()})
-		as.addOpaque(APIOpenAI, raw)
+		if err := as.addOpaque(APIOpenAI, raw); err != nil {
+			return nil, err
+		}
 	}
 	idxs := make([]int, 0, len(calls))
 	for i := range calls {
@@ -432,6 +438,13 @@ func listOpenAIModels(ctx context.Context, e *Endpoint, auth func(http.Header)) 
 			ID            string `json:"id"`
 			Name          string `json:"name"`
 			ContextLength int    `json:"context_length"`
+			Type          string `json:"type"` // OpenCode, LM Studio: "chat", "embedding", "llm", "vlm"
+			Capabilities  struct {
+				Tools *bool `json:"tools"`
+			} `json:"capabilities"`
+			Architecture struct {
+				Output []string `json:"output_modalities"` // OpenRouter
+			} `json:"architecture"`
 		} `json:"data"`
 	}
 	if err := e.get(ctx, joinURL(e.BaseURL, "models"), auth, &r); err != nil {
@@ -439,9 +452,35 @@ func listOpenAIModels(ctx context.Context, e *Endpoint, auth func(http.Header)) 
 	}
 	var out []ModelInfo
 	for _, m := range r.Data {
+		if !chatModel(m.ID, m.Type, m.Architecture.Output) {
+			continue
+		}
 		if id := cleanModelID(m.ID); id != "" {
 			out = append(out, ModelInfo{ID: id, Name: oneLineCut(m.Name, 80), Context: max(0, m.ContextLength)})
 		}
 	}
 	return capModels(out), nil
+}
+
+var nonChatModelRe = regexp.MustCompile(`(?i)(^|[-_/.])(embed|embedding|embeddings|rerank|reranker|moderation|whisper|tts|transcribe|dall-e|image-gen|text-to-speech|speech)([-_/.0-9]|$)`)
+
+// chatModel reports whether a listed model can chat: the API's type when
+// it gives one, else not an embedding, speech, image or moderation model
+// by its name.
+func chatModel(id, typ string, output []string) bool {
+	switch strings.ToLower(typ) {
+	case "chat", "llm", "vlm", "language", "text", "completion", "":
+	default:
+		return false // "embedding", "embeddings", "image", "audio", "rerank", ...
+	}
+	if len(output) > 0 {
+		text := false
+		for _, o := range output {
+			text = text || o == "text"
+		}
+		if !text {
+			return false
+		}
+	}
+	return !nonChatModelRe.MatchString(id)
 }

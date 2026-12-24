@@ -41,24 +41,6 @@
     "response.headers.get('heya') expects , \u000b\f, 1, , , 2"
    ]
   },
-  "/fetch/api/basic/integrity.sub.any.html": {
-   "fail": [
-    "CORS invalid integrity",
-    "Invalid integrity",
-    "Multiple integrities: both are invalid",
-    "Multiple integrities: invalid stronger than valid",
-    "SHA-* integrity for opaque response"
-   ]
-  },
-  "/fetch/api/basic/integrity.sub.any.worker.html": {
-   "fail": [
-    "CORS invalid integrity",
-    "Invalid integrity",
-    "Multiple integrities: both are invalid",
-    "Multiple integrities: invalid stronger than valid",
-    "SHA-* integrity for opaque response"
-   ]
-  },
   "/fetch/api/basic/keepalive.any.html": {
    "fail": [
     "[keepalive] simple GET request on 'unload' [no payload]",

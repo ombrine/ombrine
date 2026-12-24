@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("301\nLoCAtion:http:A\x00--\x00301\nLoCAtion://000A")
+string("0")
+byte('\x05')
+byte('²')

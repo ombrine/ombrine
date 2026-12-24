@@ -97,6 +97,9 @@ func formsUserEdited(n *dom.Node) bool {
 func (w *Window) formsInputValue(n *dom.Node) string {
 	t := n.InputType()
 	if formsValueMode(t) != "value" {
+		if t == "file" {
+			return inputFileValue(n)
+		}
 		return n.Value()
 	}
 	return formsSanitize(n, t, formsRawValue(n))
@@ -115,7 +118,7 @@ func (w *Window) formsSetControlValue(c *Call, n *dom.Node, v string) {
 	if n.IsHTMLElement("input") && formsValueMode(n.InputType()) != "value" {
 		c.Check(n.SetValue(v))
 		if n.InputType() == "file" {
-			n.SetUserData(fkFiles, nil)
+			clearInputFiles(n)
 		}
 		return
 	}
@@ -749,7 +752,7 @@ func (w *Window) formsInputValidity(n *dom.Node, v *formsValidity) {
 		v.valueMissing = anyReq && !anyChecked
 		return
 	case "file":
-		v.valueMissing = required
+		v.valueMissing = required && len(InputFiles(n)) == 0
 		return
 	case "hidden", "submit", "image", "reset", "button", "color", "range":
 	default:
@@ -1263,6 +1266,12 @@ func (w *Window) formsShowPicker(c *Call) js.Value {
 	if n.IsDisabled() || n.HasAttribute("readonly") {
 		c.DOMError("InvalidStateError", "showPicker() cannot be used on immutable controls.")
 	}
+	if n.IsHTMLElement("input") && n.InputType() == "file" && w.hasTransientActivation() {
+		if h, ok := w.host.(FileChooserHost); ok {
+			h.ShowFileChooser(n) // consumes the activation
+			return js.Undefined
+		}
+	}
 	c.DOMError("NotAllowedError", "showPicker() requires a user gesture.")
 	return js.Undefined
 }
@@ -1374,15 +1383,15 @@ func (w *Window) installFormsInput() {
 		if n.InputType() != "file" {
 			return js.Null
 		}
-		return w.cachedObject(n, fkFiles, func() js.Value { return w.formsNewFileList(nil) })
+		return w.inputFileList(n)
 	}, func(c *Call, v js.Value) {
 		n := c.Node()
 		if n.InputType() != "file" || v.IsNullish() {
 			return
 		}
 		if o := v.Object(); o != nil {
-			if _, ok := o.Host().(*formsFileList); ok {
-				n.SetUserData(fkFiles, &nodeWrapper{w: w, obj: o})
+			if fl, ok := o.Host().(*formsFileList); ok {
+				w.setInputFileList(n, o, fl)
 			}
 		}
 	})

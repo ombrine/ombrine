@@ -20,8 +20,8 @@
 //	d, err := spell.Load(aff, dic)         // or LoadLimits(aff, dic, lim)
 //	d.Check("word")                        // goroutine-safe, a few µs
 //	d.Suggest("wrod", 8)                   // ranked corrections, < 50 ms
-//	spell.Words(text, opts)                // UAX #29 words to check
-//	c := spell.NewChecker(dicts, personal) // several languages + user words
+//	spell.Words(text)                      // UAX #29 words to check
+//	c := spell.NewChecker(dicts, personal, ignored) // several languages + user words
 //	m := spell.NewManager(cfg)             // download, verify, load, prefs
 //
 // .aff and .dic files are untrusted input: parsing is bounded (Limits),

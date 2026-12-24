@@ -1,0 +1,16 @@
+{
+  "title": "CSP form-action 'none': submitting a form into an iframe is blocked; the frame stays on about:blank",
+  "source": "original",
+  "wait": "window.done===true&&window.fin===true",
+  "probes": [
+    {
+      "js": "R.child||null"
+    },
+    {
+      "js": "R.frameURL"
+    },
+    {
+      "js": "V.slice().sort()"
+    }
+  ]
+}

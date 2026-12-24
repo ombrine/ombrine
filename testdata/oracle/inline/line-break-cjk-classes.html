@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>line-break × lang: break opportunities around CJ, iteration marks, CJK hyphens, centred punctuation, PO/PR, IN</title>
+<style>div { width: 1px; font-size: 16px; }</style>
+<body>
+<script>
+// In a 1px-wide box every break opportunity is taken. For each lang and
+// line-break value record whether a line may break ("B") or not ("-")
+// between あ and each character of BEFORE, between each character of
+// AFTER and あ, and between two inseparables (‥‥, ……).
+var BEFORE = "ぁっゃゅょゎゕァッャュョヮヵヶㇰㇿー々〻ゝゞヽヾ‐–〜゠・：；･‼⁇⁈⁉！？‥…‧︙°‰′″℃％￠゛゜。、）」";
+var AFTER = "£¥€№＄￡￥";
+function brk(lang, lb, text, at) {
+  var d = document.createElement("div");
+  if (lang) d.lang = lang;
+  d.style.lineBreak = lb;
+  d.textContent = text;
+  document.body.appendChild(d);
+  var r1 = document.createRange(), r2 = document.createRange();
+  r1.setStart(d.firstChild, 0); r1.setEnd(d.firstChild, at);
+  r2.setStart(d.firstChild, at); r2.setEnd(d.firstChild, text.length);
+  var v = r2.getBoundingClientRect().top > r1.getBoundingClientRect().top + 2 ? "B" : "-";
+  d.remove();
+  return v;
+}
+var rows = [];
+["ja", "zh", "zh-Hant", "ko", "yue", "en", ""].forEach(function (L) {
+  ["auto", "normal", "strict", "loose"].forEach(function (lb) {
+    var s = "";
+    for (var c of BEFORE) s += brk(L, lb, "あ" + c, 1);
+    s += " ";
+    for (var c of AFTER) s += brk(L, lb, c + "あ", 1);
+    s += " " + brk(L, lb, "‥‥", 1) + brk(L, lb, "……", 1);
+    rows.push((L || "none") + " " + lb + " " + s);
+  });
+});
+var R = rows.join("\n");
+</script>

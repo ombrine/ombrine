@@ -74,7 +74,7 @@ func TestDecodeKeys(t *testing.T) {
 		{"\x1b[I\x1b[O", []Event{{Kind: EvFocus, Focused: true}, {Kind: EvFocus, Focused: false}}},
 		// unknown / malformed sequences are dropped without eating input
 		{"\x1b[99~x", []Event{r('x', 0)}},
-		{"\x1b[?1;2cx", []Event{r('x', 0)}},
+		{"\x1b[?1;2cx", []Event{{Kind: EvReply, Rune: 'c', Text: "?1;2"}, r('x', 0)}},
 		{"\x1b[1;2\x1b[A", []Event{k(KeyUp, 0)}},
 		{"\x1b[12\x03", []Event{r('c', ModCtrl)}},
 		{"\x1bO\x01", []Event{r('O', ModAlt), r('a', ModCtrl)}},
