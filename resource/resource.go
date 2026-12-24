@@ -1,5 +1,12 @@
 // Package resource defines how rendering code (layout, svg) obtains
 // externally loaded resources from the engine without importing it.
+//
+// Provider is the contract: decoded images by element and URL, parsed SVG
+// documents used as images, canvas bitmaps and the font database. The
+// engine implements it; ImageDensityProvider (srcset density) and
+// FrameProvider (painting nested browsing contexts) are optional
+// extensions it may also implement. Null is a Provider with no resources,
+// for tests and tools.
 package resource
 
 import (
@@ -46,6 +53,34 @@ type FrameProvider interface {
 	// It returns false if n has no nested document; layout then paints
 	// its placeholder. The content size becomes the frame's viewport.
 	PaintFrame(c *gfx.Canvas, n *dom.Node, content geom.Rect) bool
+}
+
+// ImageOrientationProvider is optionally implemented by a Provider whose
+// raster images carry an EXIF orientation. Image (and the element image
+// of an <img>) returns the pixels already oriented: CSS
+// image-orientation: from-image, the initial value. For
+// image-orientation: none, layout and svg ask UnorientedImage for the
+// same image (resolved as Image(n, url) resolves it) as stored, without
+// its orientation. It returns nil when that image has no orientation, is
+// not decoded, or is not CORS-same-origin with the document (the
+// orientation of a cross-origin image is always applied).
+type ImageOrientationProvider interface {
+	UnorientedImage(n *dom.Node, url string) image.Image
+}
+
+// ImageForOrientation returns img, the image res returned for (n, url),
+// as CSS image-orientation shows it: with none set, the provider's
+// unoriented image when it has one.
+func ImageForOrientation(res Provider, n *dom.Node, url string, img image.Image, none bool) image.Image {
+	if !none || img == nil {
+		return img
+	}
+	if p, ok := res.(ImageOrientationProvider); ok {
+		if u := p.UnorientedImage(n, url); u != nil {
+			return u
+		}
+	}
+	return img
 }
 
 // Null is a Provider with no resources (fonts: a default FontDB).

@@ -2,6 +2,7 @@ package otcolor
 
 import (
 	"fmt"
+	"io"
 )
 
 // Bitmap is an embedded bitmap glyph (PNG data) with its metrics in
@@ -19,6 +20,7 @@ type Bitmap struct {
 // CBDT holds parsed CBLC/CBDT tables.
 type CBDT struct {
 	cblc, cbdt []byte
+	lazy       *lazySource // CBDT in a file (ParseCBDTAt); cbdt is nil then
 	strikes    []cbStrike
 }
 
@@ -34,6 +36,19 @@ const maxStrikes = 256
 
 // ParseCBDT parses the CBLC index and keeps the CBDT data for lookups.
 func ParseCBDT(cblc, cbdt []byte) (t *CBDT, err error) {
+	return parseCBDT(cblc, cbdt, nil)
+}
+
+// ParseCBDTAt is ParseCBDT for a CBDT table of size bytes read through r
+// (table-relative): bitmap records are read from r when looked up.
+func ParseCBDTAt(cblc []byte, r io.ReaderAt, size int64) (*CBDT, error) {
+	if r == nil {
+		return nil, ErrMalformed
+	}
+	return parseCBDT(cblc, nil, &lazySource{r: r, size: size})
+}
+
+func parseCBDT(cblc, cbdt []byte, lazy *lazySource) (t *CBDT, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			t, err = nil, fmt.Errorf("otcolor: CBLC panic: %v", r)
@@ -43,13 +58,17 @@ func ParseCBDT(cblc, cbdt []byte) (t *CBDT, err error) {
 	major := c.u16()
 	c.u16()
 	n := int(c.u32())
-	if c.bad || (major != 2 && major != 3) || len(cbdt) < 4 {
+	dataLen := int64(len(cbdt))
+	if lazy != nil {
+		dataLen = lazy.size
+	}
+	if c.bad || (major != 2 && major != 3) || dataLen < 4 {
 		return nil, ErrMalformed
 	}
 	if n > maxStrikes {
 		n = maxStrikes
 	}
-	t = &CBDT{cblc: cblc, cbdt: cbdt}
+	t = &CBDT{cblc: cblc, cbdt: cbdt, lazy: lazy}
 	for i := 0; i < n; i++ {
 		o := 8 + 48*i
 		rec := subLen(cblc, int64(o), 48)
@@ -285,7 +304,12 @@ func (t *CBDT) glyphInStrike(si int, gid uint16) (Bitmap, bool) {
 	default:
 		return Bitmap{}, false
 	}
-	data := subLen(t.cbdt, off, length)
+	var data []byte
+	if t.lazy != nil {
+		data = t.lazy.read(off, length)
+	} else {
+		data = subLen(t.cbdt, off, length)
+	}
 	if data == nil {
 		return Bitmap{}, false
 	}

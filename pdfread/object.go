@@ -58,6 +58,14 @@ func NewInlineStream(dict Dict, data []byte) *Stream {
 	return &Stream{Dict: dict, raw: data, plain: true}
 }
 
+// NewStream returns a stream object holding data as is: unencoded
+// unless dict names filters, never encrypted (generated content such
+// as form field appearances; WriteUpdate encrypts it when it writes it
+// into an encrypted file).
+func NewStream(dict Dict, data []byte) *Stream {
+	return &Stream{Dict: dict, raw: data, plain: true}
+}
+
 // keyword is an unrecognised bare token returned by the lexer (operators
 // in content streams, "obj", "R", ...).
 type keyword string

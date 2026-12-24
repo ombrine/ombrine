@@ -777,6 +777,7 @@ func (d *decoder) popCoefs() int {
 		d.fail(errFormat("internal error: coefficient records"))
 	}
 	t.planeTxType = int(h>>11) & 15
+	t.nzRows, t.nzCols = 32, 32
 	q := t.Quant[:]
 	for _, v := range c[d.rpos : d.rpos+n] {
 		q[v&1023] = v >> 10

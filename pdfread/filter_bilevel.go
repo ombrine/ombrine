@@ -29,6 +29,11 @@ func (d *Document) intParm(parms Dict, key Name, def int) int {
 }
 
 func (d *Document) ccittDecode(data []byte, parms Dict, maxOut, imgH int) ([]byte, error) {
+	// ccitt.Decode treats maxOut <= 0 as its default cap: an exhausted
+	// budget must not mean "default".
+	if maxOut <= 0 {
+		return nil, fmt.Errorf("%w: CCITTFaxDecode output", ErrBudget)
+	}
 	p := ccitt.Params{
 		K:                      d.intParm(parms, "K", 0),
 		Columns:                d.intParm(parms, "Columns", 1728),
@@ -95,9 +100,13 @@ func (d *Document) jbig2Globals(parms Dict, b *Budget, o jbig2.Options) (*jbig2.
 }
 
 func (d *Document) jbig2Decode(data []byte, parms Dict, maxOut int, b *Budget, imgW, imgH int) ([]byte, error) {
-	// the page bitmap is at most maxOut bytes: 8 pixels a byte
+	// the page bitmap is at most maxOut bytes: 8 pixels a byte (an
+	// exhausted budget must not fall back to the default cap)
+	if maxOut <= 0 {
+		return nil, fmt.Errorf("%w: JBIG2Decode output", ErrBudget)
+	}
 	maxPix := int64(maxOut) * 8
-	if maxPix <= 0 || maxPix > jbig2.DefaultMaxPixels {
+	if maxPix > jbig2.DefaultMaxPixels {
 		maxPix = jbig2.DefaultMaxPixels
 	}
 	if b != nil && b.MaxPixels > 0 && b.MaxPixels < maxPix {

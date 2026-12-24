@@ -34,6 +34,7 @@ type tables struct {
 	markGlyphSets   data
 	gdefVarStore    data
 	gsub, gpos      *layoutTable
+	morx            *morxTable // used when there is no GSUB (morx.go)
 	planMu          sync.Mutex
 	plans           map[planKey]*plan
 	hasGlyphClasses bool

@@ -288,100 +288,120 @@ func (lf *loopFilter) planePass(plane, pass, rowLo, rowHi int) {
 func (lf *loopFilter) filter4(b []uint16, pos, st int, lim *lfLimits) {
 	p1, p0 := int(b[pos-2*st]), int(b[pos-st])
 	q0, q1 := int(b[pos]), int(b[pos+st])
-	if abs(p1-p0) > lim.limit || abs(q1-q0) > lim.limit || abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit {
+	d1 := max(abs(p1-p0), abs(q1-q0))
+	if d1 > lim.limit || abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit {
 		return
 	}
-	hev := abs(p1-p0) > lim.thresh || abs(q1-q0) > lim.thresh
-	lf.narrow(b, pos, st, hev, p1, p0, q0, q1)
+	lf.narrow(b, pos, st, d1 > lim.thresh, p1, p0, q0, q1)
 }
 
 // filter6: chroma with filterSize 8 (filterLen 6).
 func (lf *loopFilter) filter6(b []uint16, pos, st int, lim *lfLimits) {
 	p2, p1, p0 := int(b[pos-3*st]), int(b[pos-2*st]), int(b[pos-st])
 	q0, q1, q2 := int(b[pos]), int(b[pos+st]), int(b[pos+2*st])
-	l := lim.limit
-	if abs(p1-p0) > l || abs(q1-q0) > l || abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit ||
-		abs(p2-p1) > l || abs(q2-q1) > l {
+	// The mask and flatness tests as maxima (fewer unpredictable
+	// branches than the spec's chains of comparisons).
+	d1 := max(abs(p1-p0), abs(q1-q0))
+	if max(d1, abs(p2-p1), abs(q2-q1)) > lim.limit || abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit {
 		return
 	}
-	t := lf.flatThr
-	if abs(p1-p0) <= t && abs(q1-q0) <= t && abs(p2-p0) <= t && abs(q2-q0) <= t {
+	if max(d1, abs(p2-p0), abs(q2-q0)) <= lf.flatThr {
 		// Wide filter, log2Size 3, n 2, n2 1.
-		b[pos-2*st] = uint16((p2*3 + p1*2 + p0*2 + q0 + 4) >> 3)
-		b[pos-st] = uint16((p2 + p1*2 + p0*2 + q0*2 + q1 + 4) >> 3)
-		b[pos] = uint16((p1 + p0*2 + q0*2 + q1*2 + q2 + 4) >> 3)
-		b[pos+st] = uint16((p0 + q0*2 + q1*2 + q2*3 + 4) >> 3)
+		sum := p2*3 + p1*2 + p0*2 + q0 + 4
+		b[pos-2*st] = uint16(sum >> 3)
+		sum += -2*p2 + q0 + q1
+		b[pos-st] = uint16(sum >> 3)
+		sum += -p2 - p1 + q1 + q2
+		b[pos] = uint16(sum >> 3)
+		sum += -p1 - p0 + 2*q2
+		b[pos+st] = uint16(sum >> 3)
 		return
 	}
-	hev := abs(p1-p0) > lim.thresh || abs(q1-q0) > lim.thresh
-	lf.narrow(b, pos, st, hev, p1, p0, q0, q1)
+	lf.narrow(b, pos, st, d1 > lim.thresh, p1, p0, q0, q1)
 }
 
 // filter8: luma with filterSize 8 (filterLen 8).
 func (lf *loopFilter) filter8(b []uint16, pos, st int, lim *lfLimits) {
 	p3, p2, p1, p0 := int(b[pos-4*st]), int(b[pos-3*st]), int(b[pos-2*st]), int(b[pos-st])
 	q0, q1, q2, q3 := int(b[pos]), int(b[pos+st]), int(b[pos+2*st]), int(b[pos+3*st])
-	l := lim.limit
-	if abs(p1-p0) > l || abs(q1-q0) > l || abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit ||
-		abs(p2-p1) > l || abs(q2-q1) > l || abs(p3-p2) > l || abs(q3-q2) > l {
+	d1 := max(abs(p1-p0), abs(q1-q0))
+	if max(d1, abs(p2-p1), abs(q2-q1), abs(p3-p2), abs(q3-q2)) > lim.limit ||
+		abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit {
 		return
 	}
 	t := lf.flatThr
-	if abs(p1-p0) <= t && abs(q1-q0) <= t && abs(p2-p0) <= t && abs(q2-q0) <= t &&
-		abs(p3-p0) <= t && abs(q3-q0) <= t {
+	if max(d1, abs(p2-p0), abs(q2-q0), abs(p3-p0), abs(q3-q0)) <= t {
 		lf.wide8(b, pos, st, p3, p2, p1, p0, q0, q1, q2, q3)
 		return
 	}
-	hev := abs(p1-p0) > lim.thresh || abs(q1-q0) > lim.thresh
-	lf.narrow(b, pos, st, hev, p1, p0, q0, q1)
+	lf.narrow(b, pos, st, d1 > lim.thresh, p1, p0, q0, q1)
 }
 
 // filter16: luma with filterSize 16 (filterLen 16).
 func (lf *loopFilter) filter16(b []uint16, pos, st int, lim *lfLimits) {
 	p3, p2, p1, p0 := int(b[pos-4*st]), int(b[pos-3*st]), int(b[pos-2*st]), int(b[pos-st])
 	q0, q1, q2, q3 := int(b[pos]), int(b[pos+st]), int(b[pos+2*st]), int(b[pos+3*st])
-	l := lim.limit
-	if abs(p1-p0) > l || abs(q1-q0) > l || abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit ||
-		abs(p2-p1) > l || abs(q2-q1) > l || abs(p3-p2) > l || abs(q3-q2) > l {
+	d1 := max(abs(p1-p0), abs(q1-q0))
+	if max(d1, abs(p2-p1), abs(q2-q1), abs(p3-p2), abs(q3-q2)) > lim.limit ||
+		abs(p0-q0)*2+abs(p1-q1)/2 > lim.blimit {
 		return
 	}
 	t := lf.flatThr
-	if abs(p1-p0) <= t && abs(q1-q0) <= t && abs(p2-p0) <= t && abs(q2-q0) <= t &&
-		abs(p3-p0) <= t && abs(q3-q0) <= t {
+	if max(d1, abs(p2-p0), abs(q2-q0), abs(p3-p0), abs(q3-q0)) <= t {
 		p6, p5, p4 := int(b[pos-7*st]), int(b[pos-6*st]), int(b[pos-5*st])
 		q4, q5, q6 := int(b[pos+4*st]), int(b[pos+5*st]), int(b[pos+6*st])
-		if abs(p6-p0) <= t && abs(q6-q0) <= t && abs(p5-p0) <= t && abs(q5-q0) <= t &&
-			abs(p4-p0) <= t && abs(q4-q0) <= t {
+		if max(abs(p6-p0), abs(q6-q0), abs(p5-p0), abs(q5-q0), abs(p4-p0), abs(q4-q0)) <= t {
 			// Wide filter, log2Size 4, n 6, n2 1.
-			b[pos-6*st] = uint16((p6*7 + p5*2 + p4*2 + p3 + p2 + p1 + p0 + q0 + 8) >> 4)
-			b[pos-5*st] = uint16((p6*5 + p5*2 + p4*2 + p3*2 + p2 + p1 + p0 + q0 + q1 + 8) >> 4)
-			b[pos-4*st] = uint16((p6*4 + p5 + p4*2 + p3*2 + p2*2 + p1 + p0 + q0 + q1 + q2 + 8) >> 4)
-			b[pos-3*st] = uint16((p6*3 + p5 + p4 + p3*2 + p2*2 + p1*2 + p0 + q0 + q1 + q2 + q3 + 8) >> 4)
-			b[pos-2*st] = uint16((p6*2 + p5 + p4 + p3 + p2*2 + p1*2 + p0*2 + q0 + q1 + q2 + q3 + q4 + 8) >> 4)
-			b[pos-st] = uint16((p6 + p5 + p4 + p3 + p2 + p1*2 + p0*2 + q0*2 + q1 + q2 + q3 + q4 + q5 + 8) >> 4)
-			b[pos] = uint16((p5 + p4 + p3 + p2 + p1 + p0*2 + q0*2 + q1*2 + q2 + q3 + q4 + q5 + q6 + 8) >> 4)
-			b[pos+st] = uint16((p4 + p3 + p2 + p1 + p0 + q0*2 + q1*2 + q2*2 + q3 + q4 + q5 + q6*2 + 8) >> 4)
-			b[pos+2*st] = uint16((p3 + p2 + p1 + p0 + q0 + q1*2 + q2*2 + q3*2 + q4 + q5 + q6*3 + 8) >> 4)
-			b[pos+3*st] = uint16((p2 + p1 + p0 + q0 + q1 + q2*2 + q3*2 + q4*2 + q5 + q6*4 + 8) >> 4)
-			b[pos+4*st] = uint16((p1 + p0 + q0 + q1 + q2 + q3*2 + q4*2 + q5*2 + q6*5 + 8) >> 4)
-			b[pos+5*st] = uint16((p0 + q0 + q1 + q2 + q3 + q4*2 + q5*2 + q6*7 + 8) >> 4)
+			// Wide filter, log2Size 4, n 6, n2 1, as a running sum (each
+			// output's taps differ from the previous one's in four).
+			sum := p6*7 + p5*2 + p4*2 + p3 + p2 + p1 + p0 + q0 + 8
+			b[pos-6*st] = uint16(sum >> 4)
+			sum += -2*p6 + p3 + q1
+			b[pos-5*st] = uint16(sum >> 4)
+			sum += -p6 - p5 + p2 + q2
+			b[pos-4*st] = uint16(sum >> 4)
+			sum += -p6 - p4 + p1 + q3
+			b[pos-3*st] = uint16(sum >> 4)
+			sum += -p6 - p3 + p0 + q4
+			b[pos-2*st] = uint16(sum >> 4)
+			sum += -p6 - p2 + q0 + q5
+			b[pos-st] = uint16(sum >> 4)
+			sum += -p6 - p1 + q1 + q6
+			b[pos] = uint16(sum >> 4)
+			sum += -p5 - p0 + q2 + q6
+			b[pos+st] = uint16(sum >> 4)
+			sum += -p4 - q0 + q3 + q6
+			b[pos+2*st] = uint16(sum >> 4)
+			sum += -p3 - q1 + q4 + q6
+			b[pos+3*st] = uint16(sum >> 4)
+			sum += -p2 - q2 + q5 + q6
+			b[pos+4*st] = uint16(sum >> 4)
+			sum += -p1 - q3 + 2*q6
+			b[pos+5*st] = uint16(sum >> 4)
 			return
 		}
 		lf.wide8(b, pos, st, p3, p2, p1, p0, q0, q1, q2, q3)
 		return
 	}
-	hev := abs(p1-p0) > lim.thresh || abs(q1-q0) > lim.thresh
-	lf.narrow(b, pos, st, hev, p1, p0, q0, q1)
+	lf.narrow(b, pos, st, d1 > lim.thresh, p1, p0, q0, q1)
 }
 
 // wide8 is the wide filter process with log2Size 3 for luma (n 3, n2 0).
 func (lf *loopFilter) wide8(b []uint16, pos, st, p3, p2, p1, p0, q0, q1, q2, q3 int) {
-	b[pos-3*st] = uint16((p3*3 + p2*2 + p1 + p0 + q0 + 4) >> 3)
-	b[pos-2*st] = uint16((p3*2 + p2 + p1*2 + p0 + q0 + q1 + 4) >> 3)
-	b[pos-st] = uint16((p3 + p2 + p1 + p0*2 + q0 + q1 + q2 + 4) >> 3)
-	b[pos] = uint16((p2 + p1 + p0 + q0*2 + q1 + q2 + q3 + 4) >> 3)
-	b[pos+st] = uint16((p1 + p0 + q0 + q1*2 + q2 + q3*2 + 4) >> 3)
-	b[pos+2*st] = uint16((p0 + q0 + q1 + q2*2 + q3*3 + 4) >> 3)
+	// As a running sum: each output's taps differ from the previous
+	// one's in four.
+	sum := p3*3 + p2*2 + p1 + p0 + q0 + 4
+	b[pos-3*st] = uint16(sum >> 3)
+	sum += -p3 - p2 + p1 + q1
+	b[pos-2*st] = uint16(sum >> 3)
+	sum += -p3 - p1 + p0 + q2
+	b[pos-st] = uint16(sum >> 3)
+	sum += -p3 - p0 + q0 + q3
+	b[pos] = uint16(sum >> 3)
+	sum += -p2 - q0 + q1 + q3
+	b[pos+st] = uint16(sum >> 3)
+	sum += -p1 - q1 + q2 + q3
+	b[pos+2*st] = uint16(sum >> 3)
 }
 
 // narrow is the narrow filter process (7.14.6.3).

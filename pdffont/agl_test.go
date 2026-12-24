@@ -20,10 +20,25 @@ func TestGlyphToUnicode(t *testing.T) {
 		{"ff", "\uFB00", true},       // AGL ligature
 		{"fi", "\uFB01", true},       //
 		{"dotlessi", "ı", true},      //
-		{"dotlessj", "\u0237", true}, // TeX list
+		{"dotlessj", "\u0237", true}, // TeX table, replaces the private-use AGL value
 		{"nbspace", "\u00A0", true},
-		{"angbracketleft", "\u27E8", true}, // TeX list
-		{"parenleftbig", "(", true},        // TeX math extension
+		{"angbracketleft", "\u27E8", true}, // TeX table
+		{"parenleftbig", "(", true},        // TeX math extension size variants
+		{"parenleftBigg", "(", true},
+		{"angbracketrightBig", "\u27E9", true},
+		{"summationdisplay", "\u2211", true},
+		{"uniondisplay", "\u22C3", true}, // n-ary form
+		{"unionsqtext", "\u2A06", true},  // not a "uni" hex name
+		{"radicalbt", "\u221A", true},
+		{"hatwider", "\u0302", true},
+		{"tildewide", "\u02DC", true},
+		{"FFIsmall", "ffi", true}, // TeX small capitals
+		{"Germandblssmall", "ss", true},
+		{"lessorsimilar", "\u2272", true},
+		{"notsubsetordbleql", "\u2AC5\u0338", true},
+		{"parenleftbt", "\uF8ED", true}, // AGL wins over the variant rules
+		{"foosmall", "", false},
+		{"nonamebig", "", false},
 		{"uni20AC", "€", true},
 		{"uni20ac", "€", true},
 		{"uni0041030A", "A\u030A", true},

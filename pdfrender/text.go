@@ -17,6 +17,22 @@ import (
 // maxShowBytes bounds one string operand of a text-showing operator.
 const maxShowBytes = 1 << 16
 
+// maxTextGeometry bounds the glyph-outline geometry (points plus verbs)
+// held at once by a text object: the outlines of one text-showing
+// operator plus the clip accumulated by modes 4-7 until ET (about 20 MiB).
+// Every glyph is also charged to the task's Budget.ChargeGeometry.
+const maxTextGeometry = 1 << 20
+
+var errTextGeometry = fmt.Errorf("%w: text outlines too large", pdfread.ErrBudget)
+
+// pathSize is the geometry of p in ChargeGeometry units.
+func pathSize(p *gfx.Path) int {
+	if p == nil {
+		return 0
+	}
+	return len(p.Points()) + len(p.Verbs())
+}
+
 func (in *interp) showTextArray(a pdfread.Array) {
 	for _, e := range a {
 		switch v := e.(type) {
@@ -63,6 +79,13 @@ func (in *interp) showText(s []byte) {
 	}
 	size := gs.fontSize
 	th := gs.hscale
+	// geometry held: the pending text clip, plus acc (twice in clip
+	// modes: it is copied into the clip at the end)
+	held := pathSize(in.textClip)
+	perGlyph := 1
+	if clip {
+		perGlyph = 2
+	}
 	for k := 0; len(s) > 0; k++ {
 		// per-glyph lookups (codespace, CID, ToUnicode, widths) can be
 		// slow on hostile fonts: poll the deadline/interrupt
@@ -88,6 +111,16 @@ func (in *interp) showText(s []byte) {
 				in.drawType3(f, code, trm)
 			}
 		} else if acc != nil && g.path != nil {
+			n := pathSize(g.path)
+			held += n * perGlyph
+			if held > maxTextGeometry {
+				in.fail(errTextGeometry)
+				return
+			}
+			if err := in.b.ChargeGeometry(int64(n)); err != nil {
+				in.fail(err)
+				return
+			}
 			acc.Append(g.path, trm)
 		}
 		if in.tc != nil {
@@ -137,6 +170,10 @@ func (in *interp) showText(s []byte) {
 		in.resetPaintState()
 	}
 	if clip {
+		if err := in.b.Err(); err != nil { // before a copy of up to maxTextGeometry
+			in.fail(err)
+			return
+		}
 		if in.textClip == nil {
 			in.textClip = gfx.NewPath()
 		}

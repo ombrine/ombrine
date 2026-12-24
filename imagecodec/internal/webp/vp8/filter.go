@@ -1,3 +1,5 @@
+// Derived from libwebp, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // In-loop deblocking filter (RFC 6386 section 15), bit-exact with libwebp.

@@ -125,6 +125,9 @@ func (d *Document) decodeChain(s *Stream, fl []filterSpec, b *Budget) ([]byte, e
 	}
 	data := s.raw
 	if m := d.streamMethod(s); m != cmNone {
+		if d.crypt.locked {
+			return nil, ErrPassword
+		}
 		data = d.crypt.decryptBytes(data, s.ref, m)
 	}
 	var firstErr error
@@ -152,6 +155,11 @@ func (d *Document) decodeChain(s *Stream, fl []filterSpec, b *Budget) ([]byte, e
 			if firstErr == nil {
 				firstErr = err
 			}
+		}
+		// Every stage obeys maxOut (MaxStreamBytes without a budget), also
+		// a filter that passes data through.
+		if len(out) > maxOut {
+			return nil, fmt.Errorf("%w: %s output larger than %d bytes", ErrBudget, f.name, maxOut)
 		}
 		if err := b.ChargeDecoded(int64(len(out))); err != nil {
 			return nil, err
@@ -185,7 +193,7 @@ func (d *Document) applyFilter(f filterSpec, data []byte, maxOut int, b *Budget)
 		}
 		return pout, err
 	case "ASCIIHexDecode":
-		return asciiHexDecode(data), nil
+		return asciiHexDecodeMax(data, maxOut)
 	case "ASCII85Decode":
 		return ascii85DecodeMax(data, maxOut)
 	case "RunLengthDecode":
@@ -507,7 +515,29 @@ func lzwDecode(data []byte, early bool, maxOut int) ([]byte, error) {
 }
 
 func asciiHexDecode(data []byte) []byte {
-	out := make([]byte, 0, len(data)/2+1)
+	out, _ := asciiHexDecodeMax(data, math.MaxInt)
+	return out
+}
+
+// asciiHexDecodeMax decodes ASCIIHexDecode data, failing with ErrBudget
+// before allocating when the output would pass maxOut. The output is
+// sized from the hex digits before the '>' end marker, not from the raw
+// length (whitespace, junk and data after '>' allocate nothing).
+func asciiHexDecodeMax(data []byte, maxOut int) ([]byte, error) {
+	if i := bytes.IndexByte(data, '>'); i >= 0 {
+		data = data[:i]
+	}
+	digits := 0
+	for _, c := range data {
+		if unhex(c) >= 0 {
+			digits++
+		}
+	}
+	n := (digits + 1) / 2
+	if n > maxOut {
+		return nil, fmt.Errorf("%w: ASCIIHexDecode output", ErrBudget)
+	}
+	out := make([]byte, 0, n)
 	hi := -1
 	for _, c := range data {
 		if c == '>' {
@@ -527,7 +557,7 @@ func asciiHexDecode(data []byte) []byte {
 	if hi >= 0 {
 		out = append(out, byte(hi<<4))
 	}
-	return out
+	return out, nil
 }
 
 func ascii85Decode(data []byte) ([]byte, error) { return ascii85DecodeMax(data, math.MaxInt) }
@@ -550,10 +580,10 @@ func ascii85DecodeMax(data []byte, maxOut int) ([]byte, error) {
 		if c == '~' {
 			break
 		}
-		if len(out) > maxOut {
-			return nil, fmt.Errorf("%w: ASCII85Decode output", ErrBudget)
-		}
 		if c == 'z' && n == 0 {
+			if len(out)+4 > maxOut {
+				return nil, fmt.Errorf("%w: ASCII85Decode output", ErrBudget)
+			}
 			out = append(out, 0, 0, 0, 0)
 			continue
 		}
@@ -567,6 +597,9 @@ func ascii85DecodeMax(data []byte, maxOut int) ([]byte, error) {
 			for _, g := range group {
 				v = v*85 + uint32(g)
 			}
+			if len(out)+4 > maxOut {
+				return nil, fmt.Errorf("%w: ASCII85Decode output", ErrBudget)
+			}
 			out = append(out, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
 			n = 0
 		}
@@ -578,6 +611,9 @@ func ascii85DecodeMax(data []byte, maxOut int) ([]byte, error) {
 		var v uint32
 		for _, g := range group {
 			v = v*85 + uint32(g)
+		}
+		if len(out)+n-1 > maxOut {
+			return nil, fmt.Errorf("%w: ASCII85Decode output", ErrBudget)
 		}
 		b := []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}
 		out = append(out, b[:n-1]...)

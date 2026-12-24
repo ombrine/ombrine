@@ -16,7 +16,9 @@ func TestRC4OverlongKeyLength(t *testing.T) {
 	u := strings.Repeat("B", 32)
 	for _, enc := range []string{
 		"<< /Filter /Standard /V 2 /R 3 /Length 256 /P -4 /O (" + o + ") /U (" + u + ") >>",
-		"<< /Filter /Standard /V 5 /R 4 /Length 256 /P -4 /O (" + o + ") /U (" + u + ") >>",
+		// (crypt filters for streams and strings: with both /Identity
+		// the document opens without a password)
+		"<< /Filter /Standard /V 5 /R 4 /Length 256 /P -4 /CF << /StdCF << /CFM /V2 >> >> /StmF /StdCF /StrF /StdCF /O (" + o + ") /U (" + u + ") >>",
 	} {
 		data := buildPDF([]string{
 			"<< /Type /Catalog /Pages 2 0 R >>",

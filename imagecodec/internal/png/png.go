@@ -279,7 +279,9 @@ func scan(data []byte, o *common.Options, stopAtIDAT bool) *file {
 			f.sawIEND = true
 			return f
 		case "eXIf":
-			if f.exif == nil {
+			// only before the image data (PNG 3; browsers ignore a late
+			// one: WPT image-orientation-exif-png)
+			if f.exif == nil && !f.sawIDAT {
 				f.exif = body
 			}
 		case "acTL":
@@ -478,10 +480,11 @@ func DecodeConfig(data []byte, o common.Options) (image.Config, error) {
 	return image.Config{ColorModel: f.colorModel(), Width: f.hdr.w, Height: f.hdr.h}, nil
 }
 
-// Orientation returns the eXIf orientation (1..8), 1 if absent.
+// Orientation returns the eXIf orientation (1..8), 1 if absent. Only an
+// eXIf chunk before the image data counts, so the scan stops there.
 func Orientation(data []byte) int {
 	o := common.Options{}.Norm()
-	f := scan(data, &o, false)
+	f := scan(data, &o, true)
 	if f.exif == nil {
 		return 1
 	}

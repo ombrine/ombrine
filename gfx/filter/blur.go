@@ -221,6 +221,14 @@ func GaussianBlur(src *image.RGBA, r image.Rectangle, stdDevX, stdDevY float64, 
 	if px.none() && py.none() {
 		return Copy(src, r)
 	}
+	if out := blurDown(src, r, stdDevX, stdDevY, px, py, edge); out != nil {
+		return out // (large deviations: at a reduced resolution, blurdown.go)
+	}
+	return gaussianBlur(src, r, px, py, edge)
+}
+
+// gaussianBlur is GaussianBlur at full resolution.
+func gaussianBlur(src *image.RGBA, r image.Rectangle, px, py blurPlan, edge EdgeMode) *image.RGBA {
 	dst := newRGBA(r)
 	if dst.Rect.Empty() || src == nil {
 		return dst

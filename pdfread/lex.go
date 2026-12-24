@@ -59,7 +59,14 @@ type lexer struct {
 	pos  int
 	// scratch for unescaping (reused when the caller copies)
 	buf []byte
+	// budget, when set, is polled while long runs of white space,
+	// comments and stray delimiters are skipped; a stopped budget ends
+	// the data (tokEOF).
+	budget *Budget
 }
+
+// skipPoll is how many skipped bytes pass between budget polls.
+const skipPoll = 1 << 16
 
 func (l *lexer) skipWhite() {
 	d := l.data
@@ -83,10 +90,28 @@ func (l *lexer) skipWhite() {
 // reported (PDF readers are lenient); the token's byte slices are only
 // valid until the next call when copyOut is false.
 func (l *lexer) next() token {
-	l.skipWhite()
 	d := l.data
-	if l.pos >= len(d) {
-		return token{kind: tokEOF}
+	// Skip white space, comments, stray ')' and lone '>' in a loop: this
+	// used to recurse once per stray byte, so a few MB of ")" overflowed
+	// the goroutine stack (fatal, not recoverable).
+	mark := l.pos
+	for {
+		l.skipWhite()
+		if l.pos >= len(d) {
+			return token{kind: tokEOF}
+		}
+		c := d[l.pos]
+		if c != ')' && (c != '>' || (l.pos+1 < len(d) && d[l.pos+1] == '>')) {
+			break
+		}
+		l.pos++
+		if l.budget != nil && l.pos-mark >= skipPoll {
+			mark = l.pos
+			if l.budget.Err() != nil {
+				l.pos = len(d)
+				return token{kind: tokEOF}
+			}
+		}
 	}
 	c := d[l.pos]
 	switch c {
@@ -109,17 +134,11 @@ func (l *lexer) next() token {
 		}
 		return l.hexString()
 	case '>':
-		if l.pos+1 < len(d) && d[l.pos+1] == '>' {
-			l.pos += 2
-			return token{kind: tokDictClose}
-		}
-		l.pos++
-		return l.next() // stray '>'
+		// only ">>" gets here: a lone '>' was skipped above
+		l.pos += 2
+		return token{kind: tokDictClose}
 	case '(':
 		return l.litString()
-	case ')':
-		l.pos++
-		return l.next()
 	case '/':
 		return l.name()
 	}
@@ -247,6 +266,10 @@ func unhex(c byte) int {
 	return -1
 }
 
+// maxNameBytes caps the bytes of a name object kept by the lexer (the
+// rest of a longer name is skipped).
+const maxNameBytes = 4096
+
 func (l *lexer) name() token {
 	d := l.data
 	l.pos++ // '/'
@@ -259,6 +282,9 @@ func (l *lexer) name() token {
 		l.pos++
 	}
 	raw := d[start:l.pos]
+	if len(raw) > maxNameBytes {
+		raw = raw[:maxNameBytes] // (PDF's own limit is 127 bytes)
+	}
 	if !esc {
 		return token{kind: tokName, b: raw}
 	}

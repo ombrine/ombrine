@@ -33,14 +33,18 @@ type Budget struct {
 	// shadings (bounding boxes clipped to the canvas; blended paints count
 	// several times); default DefaultMaxPaint.
 	MaxPaint int64
+	// MaxGeometry bounds path geometry built from glyph outlines (points
+	// plus verbs appended for text in fill, stroke and clip modes);
+	// default DefaultMaxGeometry. Path operators are bounded by MaxOps.
+	MaxGeometry int64
 	// Interrupt, when set, is polled regularly; returning true stops the
 	// task with ErrInterrupted (page scrolled away, tab closed).
 	Interrupt func() bool
 	// Deadline, when non-zero, stops the task with ErrInterrupted.
 	Deadline time.Time
 
-	ops, decoded, pixels, fonts, paint atomic.Int64
-	stopped                            atomic.Bool
+	ops, decoded, pixels, fonts, paint, geometry atomic.Int64
+	stopped                                      atomic.Bool
 }
 
 // Defaults for a zero Budget field.
@@ -53,6 +57,9 @@ const (
 	// the viewer renders (16 M pixels): far beyond real pages, which
 	// paint each pixel a few times.
 	DefaultMaxPaint = 256 * (16 << 20)
+	// DefaultMaxGeometry is far beyond a dense page of complex glyphs
+	// (20000 glyphs of 100 points are 2 M).
+	DefaultMaxGeometry = 32 << 20
 	// MaxStreamBytes caps one decoded stream whatever the budget.
 	MaxStreamBytes = 256 << 20
 )
@@ -143,6 +150,19 @@ func (b *Budget) ChargePixels(n int64) error {
 		return errors.Join(ErrBudget, errors.New("too many image pixels"))
 	}
 	return b.Err()
+}
+
+// ChargeGeometry charges n units (points plus verbs) of glyph-outline
+// path geometry. It does not poll the interrupt (callers do, per batch
+// of glyphs).
+func (b *Budget) ChargeGeometry(n int64) error {
+	if b == nil {
+		return nil
+	}
+	if n < 0 || b.geometry.Add(n) > lim(b.MaxGeometry, DefaultMaxGeometry) {
+		return errors.Join(ErrBudget, errors.New("too much glyph geometry"))
+	}
+	return nil
 }
 
 // ChargeFont charges one font program load.

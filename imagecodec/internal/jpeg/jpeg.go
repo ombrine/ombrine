@@ -293,7 +293,9 @@ func (d *decoder) colorSpace() colorSpace {
 		}
 		return csYCbCr
 	default:
-		if d.adobe && d.adobeTransform == 2 {
+		// As libjpeg-turbo (jdapimin.c): Adobe transform 0 is CMYK, 2 is
+		// YCCK and any other value is assumed to be YCCK.
+		if d.adobe && d.adobeTransform != 0 {
 			return csYCCK
 		}
 		return csCMYK

@@ -27,12 +27,26 @@ func NewContentParser(data []byte) *ContentParser {
 	return &ContentParser{p: parser{lex: lexer{data: data}}}
 }
 
+// SetBudget makes the parser poll b (interrupt, deadline) while it skips
+// long malformed runs (stray delimiters, white space, junk tokens) that
+// produce no operator; a stopped budget ends the stream.
+func (c *ContentParser) SetBudget(b *Budget) { c.p.lex.budget = b }
+
+// maxSkippedTokens is how many tokens Next skips (stray delimiters,
+// keywords inside objects) between budget polls.
+const maxSkippedTokens = 4096
+
 // Next returns the next operator and its operands. The operator bytes
 // and the operand slice are valid until the next call. ok is false at
 // the end of the data.
 func (c *ContentParser) Next() (op []byte, args []Operand, ok bool) {
 	c.args = c.args[:0]
-	for {
+	for skipped := 1; ; skipped++ {
+		if skipped%maxSkippedTokens == 0 && c.p.lex.budget.Err() != nil {
+			c.p.lex.pos = len(c.p.lex.data)
+			c.p.peek = c.p.peek[:0]
+			return nil, nil, false
+		}
 		t := c.p.nextTok()
 		switch t.kind {
 		case tokEOF:

@@ -125,6 +125,9 @@ type sfntFace struct {
 	index int
 	dirMu sync.Mutex
 	dir   *sfntDir
+	// lazy are big bitmap tables (sbix, CBDT) of a system font left in
+	// its file and read per glyph (lazyfont.go); nil for most faces.
+	lazy *lazyTables
 
 	// color font tables (COLR/CPAL, CBDT, sbix), parsed lazily; see colorglyph.go
 	colorOnce sync.Once

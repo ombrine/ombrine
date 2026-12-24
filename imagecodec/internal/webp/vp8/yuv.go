@@ -1,3 +1,5 @@
+// Derived from libwebp, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 import "image"

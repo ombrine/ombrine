@@ -1,8 +1,9 @@
 // Package bmp decodes Windows BMP and ICO/CUR images from untrusted input.
 //
 // BMP: BITMAPCOREHEADER (OS/2 v1), BITMAPINFOHEADER and its V2/V3/V4/V5
-// extensions, OS/2 v2 headers (64 bytes, uncompressed/RLE only); 1, 4, 8,
-// 16, 24 and 32 bits per pixel; BI_RGB, BI_RLE8, BI_RLE4, BI_BITFIELDS and
+// extensions, OS/2 v2 headers (64 bytes, uncompressed/RLE only); 1, 2, 4,
+// 8, 16, 24 and 32 bits per pixel (2 as Windows CE, not with OS/2 v1
+// headers, as Chromium); BI_RGB, BI_RLE8, BI_RLE4, BI_BITFIELDS and
 // BI_ALPHABITFIELDS; bottom-up and top-down row order. Embedded JPEG/PNG
 // (BI_JPEG/BI_PNG) is reported as unsupported.
 //
@@ -38,6 +39,7 @@ type dib struct {
 	clrUsed     int
 	masks       [4]uint32 // r, g, b, a
 	hasMasks    bool
+	ico         bool // a BMP inside an ICO/CUR file
 	palette     []color.NRGBA
 	pixStart    int // offset of pixel data within data
 }
@@ -53,7 +55,7 @@ func parseDIB(data []byte, start int, fileOff int, ico bool, l common.Limits) (*
 	if len(data)-start < 4 {
 		return nil, common.Errorf(common.ErrTruncated, "bmp: short header")
 	}
-	d := &dib{hdrSize: int(le32(data[start:]))}
+	d := &dib{hdrSize: int(le32(data[start:])), ico: ico}
 	if d.hdrSize != 12 && d.hdrSize != 16 && d.hdrSize != 40 && d.hdrSize != 52 && d.hdrSize != 56 &&
 		d.hdrSize != 64 && d.hdrSize != 108 && d.hdrSize != 124 {
 		return nil, common.Errorf(common.ErrUnsupported, "bmp: unknown header size %d", d.hdrSize)
@@ -125,7 +127,7 @@ func parseDIB(data []byte, start int, fileOff int, ico bool, l common.Limits) (*
 	}
 	switch d.compression {
 	case biRGB:
-		if d.bpp != 1 && d.bpp != 4 && d.bpp != 8 && d.bpp != 16 && d.bpp != 24 && d.bpp != 32 {
+		if d.bpp != 1 && (d.bpp != 2 || d.hdrSize == 12) && d.bpp != 4 && d.bpp != 8 && d.bpp != 16 && d.bpp != 24 && d.bpp != 32 {
 			return nil, common.Errorf(common.ErrFormat, "bmp: invalid bit depth %d", d.bpp)
 		}
 	case biRLE8:
@@ -220,7 +222,24 @@ func (d *dib) rowBytes() int {
 }
 
 func (d *dib) hasAlphaOutput() bool {
-	return d.masks[3] != 0 || (d.bpp == 32 && !d.hasMasks)
+	if d.hasMasks {
+		return d.masks[3] != 0
+	}
+	return d.bpp == 32 && d.rgbAlphaMask() != 0
+}
+
+// rgbAlphaMask returns the alpha mask of a 32-bit BI_RGB image, as
+// Chromium: the 4th byte for BMPs in icons, the header's alpha mask for
+// V4/V5 headers, and none for shorter headers, whose unused 4th byte is
+// often garbage ("fake alpha").
+func (d *dib) rgbAlphaMask() uint32 {
+	switch {
+	case d.ico:
+		return 0xff000000
+	case d.hdrSize >= 108:
+		return d.masks[3]
+	}
+	return 0
 }
 
 // decode decodes the pixel data. It returns the image, whether it was
@@ -252,7 +271,7 @@ func (d *dib) decode(data []byte) (image.Image, error) {
 		return d.h - 1 - r
 	}
 	switch d.bpp {
-	case 1, 4, 8:
+	case 1, 2, 4, 8:
 		pal := make(color.Palette, len(d.palette))
 		for i, c := range d.palette {
 			pal[i] = c
@@ -302,7 +321,7 @@ func (d *dib) decode(data []byte) (image.Image, error) {
 			if d.bpp == 16 {
 				masks = [4]uint32{0x7c00, 0x03e0, 0x001f, 0}
 			} else {
-				masks = [4]uint32{0xff0000, 0x00ff00, 0x0000ff, 0xff000000}
+				masks = [4]uint32{0xff0000, 0x00ff00, 0x0000ff, d.rgbAlphaMask()}
 			}
 		}
 		var ch [4]channel

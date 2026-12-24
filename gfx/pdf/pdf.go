@@ -102,6 +102,7 @@ type Document struct {
 	gstates   map[string]ref
 	dests     map[string]dest
 	destOrder []string
+	outline   []OutlineItem // SetOutline (outline.go)
 
 	closed bool
 }
@@ -326,6 +327,9 @@ func (d *Document) Close() error {
 	if l := d.opts.Lang; l != "" {
 		cat.WriteString("/Lang" + pdfString(l))
 	}
+	if r := d.writeOutline(); r != 0 { // outline.go
+		cat.WriteString("/Outlines " + r.String())
+	}
 	if d.opts.Title != "" {
 		cat.WriteString("/ViewerPreferences<</DisplayDocTitle true>>")
 	}
@@ -343,6 +347,7 @@ func (d *Document) Close() error {
 	if !d.opts.CreationDate.IsZero() {
 		t := d.opts.CreationDate.UTC()
 		info.WriteString("/CreationDate" + pdfString("D:"+t.Format("20060102150405")+"Z"))
+		info.WriteString("/ModDate" + pdfString("D:"+t.Format("20060102150405")+"Z"))
 	}
 	info.WriteString(">>")
 	infoRef := d.newObj(info.String())

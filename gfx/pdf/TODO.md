@@ -17,8 +17,8 @@
   ToUnicode entry; ActualText marked content would fix extraction.
 - Vertical writing (Identity-V, vmtx) is not used: vertical text is drawn
   with horizontal glyph runs as layout paints it.
-- Tagged PDF (structure tree, accessibility), document outline
-  (bookmarks from headings) and PDF/A metadata are not written.
+- Tagged PDF (structure tree, accessibility) and PDF/A (XMP) metadata are
+  not written. The document outline is (SetOutline, outline.go).
 - Cross-reference streams and object streams would make files smaller.
 - Validation was done with poppler (pdfinfo/pdffonts/pdftotext/pdftoppm);
   qpdf is not installed on the lab hosts.

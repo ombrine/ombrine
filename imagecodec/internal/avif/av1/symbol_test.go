@@ -198,3 +198,45 @@ func TestBitReader(t *testing.T) {
 		t.Errorf("f(16) past end = %#x overrun %v", v, b.overrun)
 	}
 }
+
+// TestSymbol4MatchesSymbol checks the unrolled 4-symbol decoder against the
+// generic one on random data and random (valid) CDFs, with and without
+// adaptation.
+func TestSymbol4MatchesSymbol(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	for iter := 0; iter < 300; iter++ {
+		data := make([]byte, 1+rng.Intn(64))
+		rng.Read(data)
+		disable := iter%5 == 0
+		var a, b symbolDecoder
+		a.init(data, disable)
+		b.init(data, disable)
+		var cdfA, cdfB [3][5]uint16
+		for k := range cdfA {
+			var v [3]int
+			for i := range v {
+				v[i] = 1 + rng.Intn(32766)
+			}
+			if v[0] > v[1] {
+				v[0], v[1] = v[1], v[0]
+			}
+			if v[1] > v[2] {
+				v[1], v[2] = v[2], v[1]
+			}
+			if v[0] > v[1] {
+				v[0], v[1] = v[1], v[0]
+			}
+			cdfA[k] = [5]uint16{uint16(v[0]), uint16(v[1]), uint16(v[2]), 32768, uint16(rng.Intn(33))}
+		}
+		cdfB = cdfA
+		for n := 0; n < 200; n++ {
+			k := rng.Intn(3)
+			x := a.symbol(cdfA[k][:])
+			y := b.symbol4(&cdfB[k])
+			if x != y || a.pos != b.pos || a.dif != b.dif || a.rng != b.rng || a.cnt != b.cnt ||
+				a.consumed != b.consumed || cdfA != cdfB {
+				t.Fatalf("iter %d step %d: symbol %d symbol4 %d (states %+v / %+v, cdfs %v / %v)", iter, n, x, y, a, b, cdfA, cdfB)
+			}
+		}
+	}
+}

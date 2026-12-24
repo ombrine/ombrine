@@ -24,7 +24,33 @@ type aglRevEntry struct {
 
 func loadAGL() {
 	aglOnce.Do(func() {
-		aglLines = strings.Split(aglData, "\n")
+		lines := strings.Split(aglData, "\n")
+		// Merge the TeX names (texnames.go); they replace only
+		// private-use Adobe values.
+		idx := make(map[string]int, len(lines))
+		for i, l := range lines {
+			idx[aglName(l)] = i
+		}
+		for name, s := range texGlyphNames {
+			var b strings.Builder
+			b.WriteString(name)
+			b.WriteByte(' ')
+			for j, r := range s {
+				if j > 0 {
+					b.WriteByte('+')
+				}
+				b.WriteString(strconv.FormatInt(int64(r), 16))
+			}
+			if i, ok := idx[name]; ok {
+				if r, err := strconv.ParseUint(lines[i][len(name)+1:], 16, 32); err == nil && r >= 0xE000 && r <= 0xF8FF {
+					lines[i] = b.String()
+				}
+				continue
+			}
+			lines = append(lines, b.String())
+		}
+		sort.Slice(lines, func(i, j int) bool { return aglName(lines[i]) < aglName(lines[j]) })
+		aglLines = lines
 	})
 }
 
@@ -58,9 +84,10 @@ func decodeAGLValue(v string, out []byte) []byte {
 // Glyph List Specification: the name is cut at the first period, split
 // into components at underscores (ligatures such as "f_f_i"), and each
 // component is looked up in the Adobe Glyph List (with the ZapfDingbats
-// names a1..a206 and common TeX names such as "ff", "dotlessj" or
-// "angbracketleft"), or decoded as "uniXXXX[XXXX...]" (groups of four hex
-// digits) or "uXXXX[X[X]]". Hex digits of either case are accepted.
+// names a1..a206 and the TeX names of texnames.go such as "dotlessj" or
+// "angbracketleft", and their size variants such as "parenleftbig"), or
+// decoded as "uniXXXX[XXXX...]" (groups of four hex digits) or
+// "uXXXX[X[X]]". Hex digits of either case are accepted.
 // ok is false when no component maps (".notdef", "g123", ...); components
 // that do not map contribute nothing.
 func GlyphToUnicode(name string) (s string, ok bool) {
@@ -94,6 +121,9 @@ func appendComponent(buf []byte, c string) []byte {
 	}
 	if v := aglLookup(c); v != "" {
 		return decodeAGLValue(v, buf)
+	}
+	if s := texVariant(c); s != "" {
+		return append(buf, s...)
 	}
 	if strings.HasPrefix(c, "uni") && len(c) > 3 && (len(c)-3)%4 == 0 {
 		hex := c[3:]
@@ -192,7 +222,7 @@ func preferName(a, b string) bool {
 
 // UnicodeToGlyphName returns the preferred glyph name of r: the name the
 // standard encodings use when there is one, otherwise the shortest
-// Adobe Glyph List (or TeX) name. ok is false when no list names r;
+// Adobe Glyph List (or TeX table) name. ok is false when no list names r;
 // callers may then try "uniXXXX" or "uXXXXX".
 func UnicodeToGlyphName(r rune) (string, bool) {
 	names := unicodeNames(r, 1)

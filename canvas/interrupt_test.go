@@ -10,7 +10,7 @@ import (
 )
 
 // Huge drawing calls must stop soon after the interrupt hook reports true
-// (Stop, the script time limit, page close: SECURITY_STATUS top 9). Without
+// (Stop, the script time limit, page close: docs/security-status.md top 9). Without
 // the hook these cases ran for 3-70 s each.
 
 // flipAfter installs a hook on c that turns true d after the call and

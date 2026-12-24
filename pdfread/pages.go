@@ -13,6 +13,15 @@ const MaxPages = 100_000
 
 const maxTreeDepth = 64
 
+// maxTreeVisits bounds the page tree nodes walked: repeated references
+// (a DAG) must not make the walk exponential.
+const maxTreeVisits = 4 * MaxPages
+
+// maxDupEntries bounds the dictionary entries copied for nodes reached
+// again through repeated references, so a tree listing a large page
+// many times cannot multiply memory.
+const maxDupEntries = 1 << 20
+
 // Catalog returns the document catalog.
 func (d *Document) Catalog() Dict { return d.Dict(d.trailer["Root"]) }
 
@@ -31,22 +40,40 @@ func (d *Document) loadPages() {
 	d.pagesOnce.Do(func() {
 		cat := d.Catalog()
 		root := cat["Pages"]
-		seen := map[Ref]bool{}
-		var walk func(o Object, inh Dict, depth int)
-		walk = func(o Object, inh Dict, depth int) {
-			if depth > maxTreeDepth || len(d.pages) >= MaxPages {
+		// A node listed more than once in /Kids is walked again, so its
+		// pages repeat (as in Poppler and PDFium); only a node among its
+		// own ancestors (a cycle) is skipped.
+		onPath := map[Ref]bool{}
+		visited := map[Ref]bool{}
+		visits, dupEntries := 0, 0
+		full := func() bool { return len(d.pages) >= MaxPages || visits >= maxTreeVisits }
+		var walk func(o Object, inh Dict, depth int, dup bool)
+		walk = func(o Object, inh Dict, depth int, dup bool) {
+			if depth > maxTreeDepth || full() {
 				return
 			}
+			visits++
 			r, isRef := o.(Ref)
 			if isRef {
-				if seen[r] {
+				if onPath[r] {
 					return
 				}
-				seen[r] = true
+				dup = dup || visited[r]
+				visited[r] = true
+				onPath[r] = true
+				defer delete(onPath, r)
 			}
 			node := d.Dict(o)
 			if node == nil {
 				return
+			}
+			if dup {
+				if dupEntries += len(node) + len(inh); dupEntries > maxDupEntries {
+					if dupEntries-len(node)-len(inh) <= maxDupEntries {
+						d.warn("page tree: too many repeated pages")
+					}
+					return
+				}
 			}
 			// inherited attributes
 			ni := inh
@@ -79,10 +106,13 @@ func (d *Document) loadPages() {
 				return
 			}
 			for _, k := range kids {
-				walk(k, ni, depth+1)
+				if full() {
+					break
+				}
+				walk(k, ni, depth+1, dup)
 			}
 		}
-		walk(root, nil, 0)
+		walk(root, nil, 0, false)
 		d.pageIdx = make(map[Ref]int, len(d.pages))
 		for i, r := range d.pages {
 			if _, dup := d.pageIdx[r]; !dup {
@@ -562,6 +592,7 @@ type Annotation struct {
 	Flags   int
 	Dict    Dict
 	Action  *Action // links: resolved action or destination
+	Ref     Ref     // the annotation object (zero for a direct dictionary)
 }
 
 // Annotation flags.
@@ -569,6 +600,8 @@ const (
 	AnnotInvisible = 1 << 0
 	AnnotHidden    = 1 << 1
 	AnnotPrint     = 1 << 2
+	AnnotNoZoom    = 1 << 3
+	AnnotNoRotate  = 1 << 4
 	AnnotNoView    = 1 << 5
 )
 
@@ -592,6 +625,7 @@ func (d *Document) Annotations(p *Page) []Annotation {
 			continue
 		}
 		an := Annotation{Subtype: d.Name(a["Subtype"]), Rect: r, Dict: a}
+		an.Ref, _ = o.(Ref)
 		an.Flags, _ = d.Int(a["F"])
 		if an.Subtype == "Link" {
 			if a["Dest"] != nil {

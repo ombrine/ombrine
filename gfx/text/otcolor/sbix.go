@@ -1,10 +1,14 @@
 package otcolor
 
-import "fmt"
+import (
+	"fmt"
+	"io"
+)
 
 // Sbix holds a parsed sbix table.
 type Sbix struct {
-	data      []byte
+	data      []byte      // the whole table (nil when lazy)
+	lazy      *lazySource // the table in a file (ParseSbixAt)
 	numGlyphs int
 	strikes   []sbixStrike
 }
@@ -12,6 +16,7 @@ type Sbix struct {
 type sbixStrike struct {
 	off  int64 // strike offset within the table
 	ppem int
+	offs []byte // lazy tables: the strike header and glyph offset array
 }
 
 // maxDupe bounds 'dupe' indirections.
@@ -73,7 +78,7 @@ func (t *Sbix) Has(gid uint16) bool {
 		return false
 	}
 	for i := range t.strikes {
-		if _, ok := t.glyphInStrike(i, gid); ok {
+		if _, ok := t.glyphInStrike(i, gid, false); ok {
 			return true
 		}
 	}
@@ -93,25 +98,56 @@ func (t *Sbix) Glyph(gid uint16, ppem float64) (bm Bitmap, ok bool) {
 		}
 	}()
 	for _, si := range pickOrder(t.Strikes(), ppem) {
-		if bm, ok := t.glyphInStrike(si, gid); ok {
+		if bm, ok := t.glyphInStrike(si, gid, true); ok {
 			return bm, true
 		}
 	}
 	return Bitmap{}, false
 }
 
-func (t *Sbix) glyphInStrike(si int, gid uint16) (Bitmap, bool) {
-	s := t.strikes[si]
+// glyphOffsets returns the [a, b) range of gid's glyph record in strike
+// s, relative to the strike.
+func (t *Sbix) glyphOffsets(s *sbixStrike, gid uint16) (a, b uint32, ok bool) {
+	if s.offs != nil {
+		a, ok1 := u32(s.offs, 4+4*int(gid))
+		b, ok2 := u32(s.offs, 4+4*(int(gid)+1))
+		return a, b, ok1 && ok2
+	}
+	a, ok1 := u32(t.data, int(s.off)+4+4*int(gid))
+	b, ok2 := u32(t.data, int(s.off)+4+4*(int(gid)+1))
+	return a, b, ok1 && ok2
+}
+
+// record returns n bytes of the table at off (nil when out of range).
+func (t *Sbix) record(off, n int64) []byte {
+	if t.lazy != nil {
+		return t.lazy.read(off, n)
+	}
+	return subLen(t.data, off, n)
+}
+
+// sbixHead is the part of a glyph record Has needs: originOffsetX/Y,
+// graphicType, then the dupe glyph id or the PNG signature and IHDR size.
+const sbixHead = 8 + 24
+
+// glyphInStrike resolves gid in strike si. With full false only the
+// record's head is read (enough to validate it and size the PNG, which is
+// all Has needs): the returned Bitmap then has a truncated PNG.
+func (t *Sbix) glyphInStrike(si int, gid uint16, full bool) (Bitmap, bool) {
+	s := &t.strikes[si]
 	for hop := 0; hop <= maxDupe; hop++ {
 		if int(gid) >= t.numGlyphs {
 			return Bitmap{}, false
 		}
-		a, ok1 := u32(t.data, int(s.off)+4+4*int(gid))
-		b, ok2 := u32(t.data, int(s.off)+4+4*(int(gid)+1))
-		if !ok1 || !ok2 || b <= a || b-a < 8 {
+		a, b, ok := t.glyphOffsets(s, gid)
+		if !ok || b <= a || b-a < 8 {
 			return Bitmap{}, false
 		}
-		g := subLen(t.data, s.off+int64(a), int64(b-a))
+		n := int64(b - a)
+		if !full && t.lazy != nil && n > sbixHead {
+			n = sbixHead
+		}
+		g := t.record(s.off+int64(a), n)
 		if g == nil {
 			return Bitmap{}, false
 		}
@@ -136,4 +172,59 @@ func (t *Sbix) glyphInStrike(si int, gid uint16) (Bitmap, bool) {
 		}
 	}
 	return Bitmap{}, false
+}
+
+// ParseSbixAt parses an sbix table of size bytes read through r (a
+// table-relative reader, e.g. an io.SectionReader over the font file),
+// keeping only the strike offset arrays in memory; glyph records are read
+// from r when looked up. numGlyphs comes from maxp.
+func ParseSbixAt(r io.ReaderAt, size int64, numGlyphs int) (t *Sbix, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			t, err = nil, fmt.Errorf("otcolor: sbix panic: %v", rec)
+		}
+	}()
+	if r == nil || numGlyphs <= 0 || numGlyphs > 65536 {
+		return nil, ErrMalformed
+	}
+	src := &lazySource{r: r, size: size}
+	h := src.read(0, 8)
+	if h == nil {
+		return nil, ErrMalformed
+	}
+	c := &cursor{b: h}
+	version := c.u16()
+	c.u16() // flags
+	n := int(c.u32())
+	if c.bad || version != 1 {
+		return nil, ErrMalformed
+	}
+	if n > maxStrikes {
+		n = maxStrikes
+	}
+	offs := src.read(8, 4*int64(n))
+	if offs == nil {
+		return nil, ErrMalformed
+	}
+	t = &Sbix{lazy: src, numGlyphs: numGlyphs}
+	arr := 4 + 4*int64(numGlyphs+1)
+	for i := 0; i < n && len(t.strikes) < maxLazyStrikes; i++ {
+		o, _ := u32(offs, 4*i)
+		if o == 0 {
+			continue
+		}
+		sb := src.read(int64(o), arr)
+		if sb == nil {
+			continue
+		}
+		ppem, _ := u16(sb, 0)
+		if ppem == 0 {
+			continue
+		}
+		t.strikes = append(t.strikes, sbixStrike{off: int64(o), ppem: int(ppem), offs: sb})
+	}
+	if len(t.strikes) == 0 {
+		return nil, ErrMalformed
+	}
+	return t, nil
 }

@@ -359,6 +359,6 @@ func (d *decoder) reconstruct(plane, x, y, txSz, eob int) {
 			qm = Quantizer_Matrix[lvl][b2i(plane > 0)][Qm_Offset[txSz]:]
 		}
 	}
-	t.itx.Reconstruct(pl.pix[y*pl.stride+x:], pl.stride, t.Quant[:], txSz, t.planeTxType,
-		dcQ, acQ, qm, t.Lossless, s.BitDepth, eob)
+	t.itx.ReconstructNZ(pl.pix[y*pl.stride+x:], pl.stride, t.Quant[:], txSz, t.planeTxType,
+		dcQ, acQ, qm, t.Lossless, s.BitDepth, eob, t.nzRows, t.nzCols)
 }

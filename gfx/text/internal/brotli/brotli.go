@@ -4,6 +4,7 @@
 package brotli
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -45,6 +46,14 @@ type transform struct {
 // the output would exceed maxSize bytes or the stream is malformed or
 // truncated.
 func Decode(src []byte, maxSize int) (out []byte, err error) {
+	return DecodeContext(context.Background(), src, maxSize)
+}
+
+// DecodeContext is Decode that stops with ctx's error once ctx is done.
+// It polls ctx at every meta-block and every few thousand commands or
+// literals, so a cancelled caller (a closed document) does not keep a
+// worker busy decoding up to maxSize bytes.
+func DecodeContext(ctx context.Context, src []byte, maxSize int) (out []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = nil, fmt.Errorf("%w (internal: %v)", ErrFormat, r)
@@ -53,7 +62,7 @@ func Decode(src []byte, maxSize int) (out []byte, err error) {
 	if maxSize < 0 {
 		maxSize = 0
 	}
-	d := &decoder{br: bitReader{src: src}, maxSize: maxSize}
+	d := &decoder{br: bitReader{src: src}, maxSize: maxSize, ctx: ctx}
 	if err := d.run(); err != nil {
 		return nil, err
 	}
@@ -433,6 +442,15 @@ type decoder struct {
 	window  int
 	dist    [4]int // dist[0] = last distance
 	lenBuf  [704]uint8
+	ctx     context.Context // nil: never cancelled
+}
+
+// cancelled returns ctx's error, if any.
+func (d *decoder) cancelled() error {
+	if d.ctx == nil {
+		return nil
+	}
+	return d.ctx.Err()
 }
 
 func (d *decoder) readVarLen256() int {
@@ -591,6 +609,9 @@ func (d *decoder) run() error {
 		if br.overrun() {
 			return ErrTruncated
 		}
+		if err := d.cancelled(); err != nil {
+			return err
+		}
 		isLast := br.read(1) == 1
 		if isLast && br.read(1) == 1 {
 			// ISLASTEMPTY
@@ -734,9 +755,14 @@ func (d *decoder) compressedBlock(mlen int) error {
 	}
 
 	remaining := mlen
-	for remaining > 0 {
+	for ncmd := 1; remaining > 0; ncmd++ {
 		if br.overrun() {
 			return ErrTruncated
+		}
+		if ncmd&4095 == 0 {
+			if err := d.cancelled(); err != nil {
+				return err
+			}
 		}
 		if bi.remaining == 0 {
 			if err := d.switchBlock(&bi); err != nil {
@@ -781,6 +807,11 @@ func (d *decoder) compressedBlock(mlen int) error {
 			d.out = append(d.out, byte(lit))
 			if k&1023 == 1023 && br.overrun() {
 				return ErrTruncated
+			}
+			if k&65535 == 65535 {
+				if err := d.cancelled(); err != nil {
+					return err
+				}
 			}
 		}
 		remaining -= insLen

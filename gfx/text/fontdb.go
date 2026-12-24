@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gobolditalic"
@@ -66,7 +68,8 @@ type FontDB struct {
 	system   bool
 	coverIdx bool // coverage of all system fonts loaded
 	fallback map[fallbackKey]*faceEntry
-	plat     *platformFonts // generic/alias/fallback family tables of the OS
+	plat     *platformFonts        // generic/alias/fallback family tables of the OS
+	byFile   map[string]*faceEntry // "base name#index" -> first face (plat.fileRefs only)
 	seq      int
 	gen      uint64 // bumped whenever faces are added (see Generation)
 	// parent is set for document databases (NewDocumentDB): system and
@@ -166,14 +169,14 @@ func DefaultFontDirs() []string {
 	if err != nil {
 		home = ""
 	}
-	return fontDirsFor(runtime.GOOS, os.Getenv, home)
+	return fontDirsFor(hostFontOS(), os.Getenv, home)
 }
 
 // NewFontDB returns a database containing the embedded Go fonts. System
 // fonts from DefaultFontDirs are indexed lazily on the first lookup that
 // needs them.
 func NewFontDB() *FontDB {
-	return newFontDB(runtime.GOOS, DefaultFontDirs())
+	return newFontDB(hostFontOS(), DefaultFontDirs())
 }
 
 // newFontDB builds a database that uses the family tables of goos and
@@ -274,8 +277,8 @@ func (db *FontDB) indexFile(path string) {
 		if err != nil {
 			continue
 		}
-		if loc.extract && extractedSize(d) > maxFontBytes {
-			continue // e.g. a huge shared sbix table: can't be loaded
+		if loc.extract && extractedSize(d) > maxFontBytes && residentSize(d) > maxFontBytes {
+			continue // too large even without its sbix/CBDT bitmaps (read lazily, lazyfont.go)
 		}
 		// only outline fonts sfnt can render, or color fonts (bitmap-only
 		// emoji fonts such as Noto Color Emoji have CBDT but no outlines)
@@ -297,7 +300,32 @@ func (db *FontDB) indexFile(path string) {
 			e.applyVarAxes(fv) // variable font: weight/stretch ranges from axes
 		}
 		db.addEntry(e)
+		if db.plat.fileRefs {
+			if db.byFile == nil {
+				db.byFile = map[string]*faceEntry{}
+			}
+			k := strings.ToLower(filepath.Base(path)) + "#" + strconv.Itoa(loc.index)
+			if _, ok := db.byFile[k]; !ok {
+				db.byFile[k] = e
+			}
+		}
 	}
+}
+
+// famKey returns the byKey key of a family table entry: normKey of a
+// family name, or for a font file reference (fileRefPrefix, Android's
+// fonts.xml) the family of the face indexed from that file ("" when
+// there is none). Caller holds db.mu.
+func (db *FontDB) famKey(name string) string {
+	k := normKey(name)
+	if !strings.HasPrefix(k, fileRefPrefix) {
+		return k
+	}
+	db.ensureScanned()
+	if e := db.byFile[k[len(fileRefPrefix):]]; e != nil {
+		return e.key
+	}
+	return ""
 }
 
 // load returns the parsed face of e. Caller holds db.mu.
@@ -306,13 +334,14 @@ func (db *FontDB) load(e *faceEntry) *sfntFace {
 		return e.face
 	}
 	data, idx := e.data, e.index
+	var lazy *lazyTables
 	if data == nil {
-		b, i, err := readFaceData(e)
+		b, i, lt, err := readFaceData(e)
 		if err != nil {
 			e.loadErr = err
 			return nil
 		}
-		data, idx = b, i
+		data, idx, lazy = b, i, lt
 	}
 	var meta *fontMeta
 	if e.origin == 1 {
@@ -323,6 +352,7 @@ func (db *FontDB) load(e *faceEntry) *sfntFace {
 		e.loadErr = err
 		return nil
 	}
+	f.lazy = lazy
 	// The DB's view of the face wins (web font descriptors, embedded names).
 	f.family = e.family
 	f.weight = e.weight
@@ -490,7 +520,7 @@ func (db *FontDB) lookupFamily(name string) []*faceEntry {
 	}
 	if prefs, ok := db.plat.generic[key]; ok {
 		for _, p := range prefs {
-			if fs := db.familyFaces(normKey(p)); len(fs) > 0 {
+			if fs := db.familyFaces(db.famKey(p)); len(fs) > 0 {
 				return fs
 			}
 		}
@@ -500,7 +530,7 @@ func (db *FontDB) lookupFamily(name string) []*faceEntry {
 		return fs
 	}
 	for _, a := range db.plat.aliases[key] {
-		if fs := db.familyFaces(normKey(a)); len(fs) > 0 {
+		if fs := db.familyFaces(db.famKey(a)); len(fs) > 0 {
 			return fs
 		}
 	}
@@ -629,7 +659,7 @@ func (db *FontDB) fallbackFor(r rune, weight int, style Style, stretch int) Face
 	}
 	var found *faceEntry
 	for _, fam := range db.plat.fallback {
-		if found = try(db.byKey[normKey(fam)]); found != nil {
+		if found = try(db.byKey[db.famKey(fam)]); found != nil {
 			break
 		}
 	}
@@ -705,6 +735,10 @@ type WebFontDescriptor struct {
 	// text waiting for it is invisible until WebFace.EndBlock
 	// (AddPendingWebFont only).
 	Block bool
+	// BlockUntil, when set, is a time after which a load starting has no
+	// block period (Chromium ends font-display: auto's block period 2 s
+	// after the navigation started).
+	BlockUntil time.Time
 }
 
 // MaxWebFontBytes caps @font-face payload sizes (compressed or not).

@@ -187,7 +187,8 @@ func (r *Renderer) parseFont(dict pdfread.Dict, b *pdfread.Budget) *pdfFont {
 	r.parseDescriptor(f, desc)
 	// widths
 	f.firstChar, _ = d.Int(dict["FirstChar"])
-	if ws := d.Array(dict["Widths"]); ws != nil {
+	ws := d.Array(dict["Widths"])
+	if ws != nil {
 		for i, w := range ws {
 			c := f.firstChar + i
 			if c < 0 || c > 255 {
@@ -207,6 +208,9 @@ func (r *Renderer) parseFont(dict pdfread.Dict, b *pdfread.Budget) *pdfFont {
 		}
 	}
 	r.buildEncoding(f, dict)
+	if len(ws) == 0 && f.subst != nil {
+		f.applyStandardWidths() // the standard 14 may omit /Widths (stdwidths.go)
+	}
 	return f
 }
 
@@ -624,7 +628,7 @@ func (f *pdfFont) unicode(code uint32, n int) string {
 	if code < 256 {
 		if name := f.enc[code]; name != "" {
 			if s, ok := glyphNameUnicode(name); ok {
-				return s
+				return expertText(name, s)
 			}
 		}
 		if f.kind == fontTrueType && f.symbol {
@@ -745,10 +749,11 @@ func (f *pdfFont) loadGlyph(r *Renderer, code uint32, n int) (g *glyph) {
 		name := f.enc[code&0xff]
 		if gg, ok := f.cff.GlyphByName(name); ok {
 			gid = gg
-		} else if u, ok := glyphNameUnicode(name); ok {
-			if alt, ok2 := pdffont.UnicodeToGlyphName([]rune(u)[0]); ok2 {
+		} else if alts := altGlyphNames(name); len(alts) > 0 {
+			for _, alt := range alts {
 				if gg, ok := f.cff.GlyphByName(alt); ok {
 					gid = gg
+					break
 				}
 			}
 		} else if f.cff.IsCID() {
@@ -776,8 +781,8 @@ func (f *pdfFont) loadGlyph(r *Renderer, code uint32, n int) (g *glyph) {
 func (f *pdfFont) t1Name(code uint32) string {
 	name := f.enc[code&0xff]
 	if name == "" || !f.t1.HasGlyph(name) {
-		if u, ok := glyphNameUnicode(name); ok {
-			if alt, ok2 := pdffont.UnicodeToGlyphName([]rune(u)[0]); ok2 && f.t1.HasGlyph(alt) {
+		for _, alt := range altGlyphNames(name) {
+			if f.t1.HasGlyph(alt) {
 				return alt
 			}
 		}
@@ -795,14 +800,22 @@ func (f *pdfFont) ttGID(code uint32) int {
 	name := f.enc[code&0xff]
 	if !f.symbol || f.diffs {
 		if name != "" {
-			if u, ok := glyphNameUnicode(name); ok {
-				r := []rune(u)[0]
+			// one code point (a ligature name by its ligature: f_f_i
+			// is U+FB03, not "f"), then the name, then hyphen/space for
+			// a missing soft hyphen/no-break space
+			r, single := glyphRune(name)
+			if single {
 				if g, ok := tt.CmapLookup(3, 1, uint32(r)); ok && g != 0 {
 					return g
 				}
 			}
 			if g, ok := tt.GlyphByName(name); ok && g != 0 {
 				return g
+			}
+			if a := glyphAlias(r); single && a != 0 {
+				if g, ok := tt.CmapLookup(3, 1, uint32(a)); ok && g != 0 {
+					return g
+				}
 			}
 		}
 	}
@@ -839,8 +852,34 @@ func (f *pdfFont) substGlyph(g *glyph, code uint32, n int) *glyph {
 		}
 		u = string(rune(code))
 	}
-	r := []rune(u)[0]
+	runes := []rune(u)
+	if len(runes) > 1 {
+		// several characters for one code (a ligature's ToUnicode "ffi"):
+		// the face's ligature, else all of them side by side
+		if lig, ok := ligatures[u]; ok {
+			if _, ok := face.GlyphIndex(lig); ok {
+				runes = []rune{lig}
+			}
+		}
+		if len(runes) > 1 {
+			return f.substRunes(g, code, runes)
+		}
+	}
+	r := runes[0]
 	gid, ok := face.GlyphIndex(r)
+	if !ok && glyphAlias(r) != 0 {
+		gid, ok = face.GlyphIndex(glyphAlias(r))
+	}
+	if !ok && code < 256 && isSymbolFont(f.name) != 0 {
+		// symbol substitutes (URW D050000L, Standard Symbols PS) may map
+		// the font's own codes rather than Unicode: ZapfDingbats check
+		// marks of form check boxes
+		for _, c := range []rune{rune(code), 0xf000 + rune(code)} {
+			if gid, ok = face.GlyphIndex(c); ok {
+				break
+			}
+		}
+	}
 	if !ok {
 		return g
 	}
@@ -850,18 +889,55 @@ func (f *pdfFont) substGlyph(g *glyph, code uint32, n int) *glyph {
 		g.width = adv
 		return g
 	}
-	sx := 1.0
-	if w := f.width(code, nil); w > 0 && adv > 0 {
-		ratio := w / 1000 / adv
-		if ratio < 0.95 || ratio > 1.05 {
-			sx = clamp(ratio, 0.5, 1.5)
-		}
-	}
-	// face paths are y-down em units
-	g.path = p.Transformed(geom.Matrix{A: sx, D: -1})
+	g.path = p.Transformed(geom.Matrix{A: f.substStretch(code, adv), D: -1}) // face paths are y-down em units
 	g.width = adv
 	return g
 }
+
+// substStretch is the horizontal scale that fits a substitute glyph of
+// advance adv (em) to the code's width, when they differ by over 5%.
+func (f *pdfFont) substStretch(code uint32, adv float64) float64 {
+	if w := f.width(code, nil); w > 0 && adv > 0 {
+		ratio := w / 1000 / adv
+		if ratio < 0.95 || ratio > 1.05 {
+			return clamp(ratio, 0.5, 1.5)
+		}
+	}
+	return 1
+}
+
+// maxSubstRunes bounds the characters drawn for one code.
+const maxSubstRunes = 8
+
+// substRunes draws several characters for one code, side by side and
+// stretched together to the code's width.
+func (f *pdfFont) substRunes(g *glyph, code uint32, runes []rune) *glyph {
+	face := f.subst
+	if len(runes) > maxSubstRunes {
+		runes = runes[:maxSubstRunes]
+	}
+	p := gfx.NewPath()
+	x := 0.0
+	for _, r := range runes {
+		gid, ok := face.GlyphIndex(r)
+		if !ok {
+			continue
+		}
+		if gp := face.GlyphPath(gid); gp != nil {
+			p.Append(gp, geom.Translate(x, 0))
+		}
+		x += face.Advance(gid)
+	}
+	g.width = x
+	if !p.Empty() {
+		g.path = p.Transformed(geom.Matrix{A: f.substStretch(code, x), D: -1})
+	}
+	return g
+}
+
+// ligatures are the presentation forms a substitute face may have for
+// the text of a ligature glyph.
+var ligatures = map[string]rune{"ff": 0xFB00, "fi": 0xFB01, "fl": 0xFB02, "ffi": 0xFB03, "ffl": 0xFB04, "st": 0xFB06}
 
 // substituteFace picks a system face for a non-embedded font.
 func (r *Renderer) substituteFace(name string, flags int) text.Face {
@@ -885,11 +961,14 @@ func (r *Renderer) substituteFace(name string, flags int) text.Face {
 		fams = []string{"Standard Symbols PS", "Symbol", "DejaVu Sans", "sans-serif"}
 	case isSymbolFont(name) == 2:
 		fams = []string{"D050000L", "Dingbats", "DejaVu Sans", "sans-serif"}
-	case strings.Contains(n, "courier") || strings.Contains(n, "mono") || strings.Contains(n, "consol") || flags&1 != 0:
+	case strings.Contains(n, "courier") || strings.Contains(n, "mono") && !strings.Contains(n, "monotype") ||
+		strings.Contains(n, "consol") || strings.Contains(n, "typewriter") || flags&1 != 0:
 		fams = []string{"Courier New", "Liberation Mono", "Nimbus Mono PS", "DejaVu Sans Mono", "monospace"}
 	case strings.Contains(n, "times") || strings.Contains(n, "roman") || strings.Contains(n, "serif") && !strings.Contains(n, "sans") ||
 		strings.Contains(n, "georgia") || strings.Contains(n, "garamond") || strings.Contains(n, "minion") ||
-		strings.Contains(n, "palatino") || strings.Contains(n, "book") || strings.Contains(n, "cambria") ||
+		strings.Contains(n, "palatino") || strings.Contains(n, "bookman") || strings.Contains(n, "schoolbook") ||
+		strings.Contains(n, "cambria") || strings.Contains(n, "antiqua") || strings.Contains(n, "charter") ||
+		strings.Contains(n, "utopia") || strings.Contains(n, "baskerville") || strings.Contains(n, "caslon") ||
 		(flags&2 != 0 && !strings.Contains(n, "sans") && !strings.Contains(n, "arial") && !strings.Contains(n, "helv")):
 		fams = []string{"Times New Roman", "Liberation Serif", "Nimbus Roman", "DejaVu Serif", "serif"}
 	default:

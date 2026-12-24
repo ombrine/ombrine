@@ -1,3 +1,5 @@
+// Derived from HarfBuzz, MIT; see THIRD_PARTY_NOTICES.md.
+
 package ot
 
 func (c *applyCtx) applyGSUB(typ int, st data) bool {

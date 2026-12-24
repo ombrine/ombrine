@@ -1,11 +1,13 @@
 package text
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/image/font/gofont/goregular"
 
@@ -39,11 +41,16 @@ import (
 // webState is the load state of a lazily loaded web face.
 type webState struct {
 	status  WebFaceStatus
-	block   bool   // font-display has a block period
-	hidden  bool   // in the block period: fallback text is invisible
-	need    func() // called (once) when rendering first needs the face
+	block   bool      // font-display has a block period
+	until   time.Time // no block period for a load starting after this (zero: none)
+	hidden  bool      // in the block period: fallback text is invisible
+	need    func()    // called (once) when rendering first needs the face
 	removed bool
 	adj     *faceAdjust
+	// pre is the face parsed from data the owner already holds (Preload):
+	// the first use installs it at once instead of requesting a load
+	pre     *sfntFace
+	preData []byte
 }
 
 // WebFaceStatus is the rendering state of a web face.
@@ -249,7 +256,7 @@ func (db *FontDB) AddPendingWebFont(family string, desc WebFontDescriptor, need 
 	}
 	e := &faceEntry{family: fam, origin: 2}
 	desc.applyTo(e)
-	e.web = &webState{block: desc.Block, need: need, adj: newFaceAdjust(desc)}
+	e.web = &webState{block: desc.Block, until: desc.BlockUntil, need: need, adj: newFaceAdjust(desc)}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if len(db.entries) >= MaxDocumentWebFaces {
@@ -314,9 +321,14 @@ func (w *WebFace) MarkLoading() bool {
 		return false
 	}
 	ws.status = WebFaceLoading
-	ws.hidden = ws.block
+	ws.hidden = ws.blocks()
 	db.gen++
 	return true
+}
+
+// blocks reports whether a load starting now has a block period.
+func (ws *webState) blocks() bool {
+	return ws.block && (ws.until.IsZero() || time.Now().Before(ws.until))
 }
 
 // requestLoad is called (db.mu held) when rendering needs an unloaded face.
@@ -325,8 +337,14 @@ func (db *FontDB) requestLoad(e *faceEntry) {
 	if ws.status != WebFaceUnloaded || ws.removed {
 		return
 	}
-	ws.status = WebFaceLoading
-	ws.hidden = ws.block
+	if ws.pre != nil {
+		// the data is at hand (a font already fetched for another face):
+		// loaded synchronously, as Chromium does for a memory cache hit
+		db.installLocked(e, ws.pre, ws.preData, 0)
+	} else {
+		ws.status = WebFaceLoading
+		ws.hidden = ws.blocks()
+	}
 	if ws.need != nil {
 		func() {
 			defer func() { recover() }()
@@ -339,10 +357,17 @@ func (db *FontDB) requestLoad(e *faceEntry) {
 // sfnt bytes, enforcing the size limits. The result may be shared between
 // faces (SetData does not modify it).
 func DecodeWebFont(data []byte) ([]byte, error) {
+	return DecodeWebFontContext(context.Background(), data)
+}
+
+// DecodeWebFontContext is DecodeWebFont that stops with ctx's error once
+// ctx is done (the requesting document closed). The WOFF/WOFF2
+// conversion polls ctx and is bounded by woff.MaxWork.
+func DecodeWebFontContext(ctx context.Context, data []byte) ([]byte, error) {
 	if len(data) > MaxWebFontBytes {
 		return nil, fmt.Errorf("text: web font too large (%d bytes)", len(data))
 	}
-	raw, err := woff.Decode(data)
+	raw, err := woff.DecodeContext(ctx, data)
 	if err != nil {
 		return nil, err
 	}
@@ -385,6 +410,34 @@ func (w *WebFace) SetLocal(name string) error {
 	return w.install(face, data, idx)
 }
 
+// Preload gives an unloaded face the font data (any format DecodeWebFont
+// accepts) its first source would load, when the owner already holds it
+// (the URL was fetched for another face): the first use then makes the
+// face loaded synchronously instead of requesting a load and rendering
+// the fallback (invisibly during a block period) until it arrives. The
+// need callback is still called. A face that is no longer unloaded is
+// left alone.
+func (w *WebFace) Preload(data []byte) error {
+	if w.Status() != WebFaceUnloaded {
+		return nil
+	}
+	raw, err := DecodeWebFont(data)
+	if err != nil {
+		return err
+	}
+	face, err := newSFNTFace(raw, 0, nil)
+	if err != nil {
+		return err
+	}
+	db := w.db
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if ws := w.e.web; !ws.removed && ws.status == WebFaceUnloaded {
+		ws.pre, ws.preData = face, raw
+	}
+	return nil
+}
+
 func (w *WebFace) install(face *sfntFace, data []byte, idx int) error {
 	db := w.db
 	db.mu.Lock()
@@ -397,6 +450,13 @@ func (w *WebFace) install(face *sfntFace, data []byte, idx int) error {
 	if ws.status == WebFaceLoaded {
 		return nil
 	}
+	db.installLocked(e, face, data, idx)
+	return nil
+}
+
+// installLocked makes e loaded with face (db.mu held).
+func (db *FontDB) installLocked(e *faceEntry, face *sfntFace, data []byte, idx int) {
+	ws := e.web
 	face.setAdjust(ws.adj)
 	face.family, face.weight, face.style, face.stretch = e.family, e.weight, e.style, e.stretch
 	if e.unicode != nil {
@@ -407,8 +467,8 @@ func (w *WebFace) install(face *sfntFace, data []byte, idx int) error {
 	e.vax = face.entryAxes()
 	ws.status = WebFaceLoaded
 	ws.hidden = false
+	ws.pre, ws.preData = nil, nil
 	db.gen++
-	return nil
 }
 
 // SetFailed marks the face failed (all sources failed, or its
@@ -457,6 +517,7 @@ func (w *WebFace) Remove() {
 		delete(db.byKey, e.key)
 	}
 	e.face, e.data = nil, nil
+	e.web.pre, e.web.preData = nil, nil
 	db.gen++
 }
 
@@ -638,7 +699,13 @@ func (sf *segFace) resolve(cl []rune) (f Face, blocked bool) {
 				db.requestLoad(e)
 			}
 			if ws.status == WebFaceLoading {
-				return nil, ws.hidden
+				if ws.hidden {
+					return nil, true
+				}
+				// swap period: the older faces of the family, then
+				// the next family (Chromium's FontFallbackIterator
+				// skips a loading face)
+				continue
 			}
 		}
 		if mf := sf.memberFace(e); mf != nil && faceCovers(mf, cl) {

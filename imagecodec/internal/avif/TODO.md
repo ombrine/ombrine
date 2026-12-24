@@ -322,3 +322,16 @@
   hQb6 13.9%, vQI6 9.4%, Average 5.5%, warp (warpH + filter) 6.3%, hIb6/hQ6/vQP6 ~2.5% each, hQcopy
   1.8%. With 8 threads the core is CPU-bound (~85% busy), so these kernels are now the main lever for
   more multi-thread headroom too.
+
+## Header-only AV1 parser for hardware decoders (vaapivp9, 2026-12-24)
+
+- av1/syntax.go (added by vaapivp9, additive; the AVIF and software video
+  paths do not use it) exports `HeaderParser`: the VideoDecoder's own OBU
+  walk, sequence header and uncompressed_header() parsers without tile
+  decoding, with the reference update process on placeholder slots, plus
+  `ApplyFilmGrain` (the grain package's synthesis on external planes).
+  Re-exported as aliases by imagecodec/av1video/syntax.go for
+  media/codec/video/hw and platform/vaapi. Its Parse mirrors
+  VideoDecoder.Decode's OBU loop and finishFrame's reference update: av1
+  owners, keep the two in step when they change (TestHeaderParserMatchesDecoder
+  runs both on the media clips and, with $AV1_VECTORS, the libaom vectors).

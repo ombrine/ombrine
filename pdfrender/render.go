@@ -66,6 +66,8 @@ type Renderer struct {
 	ocOff  map[pdfread.Ref]bool // optional content groups off by default (optcontent.go)
 	fdb    *text.FontDB
 	imgs   *imageCache
+
+	formFonts map[string]*formFont // fonts prepared for form appearances (formfont.go)
 }
 
 // New returns a renderer for doc.
@@ -110,6 +112,10 @@ type RenderOptions struct {
 	Background color.Color
 	// Transparent leaves the background transparent.
 	Transparent bool
+	// Appearance, when set, may replace the normal appearance of a
+	// widget annotation (by its reference): filled-in form fields
+	// (pdfform). nil keeps the document's appearance.
+	Appearance func(annot pdfread.Ref) *pdfread.Stream
 }
 
 // PageGeometry describes a page as displayed: its size in points after
@@ -234,7 +240,7 @@ func (r *Renderer) renderPage(c *gfx.Canvas, p *pdfread.Page, m geom.Matrix, o R
 		}
 	}
 	if err == nil && !o.NoAnnotations && tc == nil {
-		err = r.drawAnnotations(in, p, o.Print)
+		err = r.drawAnnotations(in, p, o.Print, o.Appearance)
 	}
 	if err == nil && cerr != nil {
 		// damaged content: the render is still useful

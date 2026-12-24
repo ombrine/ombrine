@@ -37,6 +37,9 @@ func (f *sfntFace) otState() *otState {
 			}
 		}()
 		st.font = ot.New(root.rawTable("GDEF", maxLayoutTable), root.rawTable("GSUB", maxLayoutTable), root.rawTable("GPOS", maxLayoutTable))
+		if !st.font.HasGSUB() {
+			st.font.SetMorx(root.rawTable("morx", maxLayoutTable)) // Apple fonts: emoji sequences
+		}
 		st.cmap = parseCmap14(root.rawTable("cmap", maxCmapTable))
 		st.color = hasTable(root, "COLR") || hasTable(root, "CBDT") || hasTable(root, "sbix")
 	})
@@ -44,6 +47,9 @@ func (f *sfntFace) otState() *otState {
 }
 
 func hasTable(f *sfntFace, tag string) bool {
+	if f.lazy.has(tag) { // left in the file (lazyfont.go)
+		return true
+	}
 	f.rawTable("head", 0) // ensure dir parsed
 	f.dirMu.Lock()
 	defer f.dirMu.Unlock()

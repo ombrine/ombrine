@@ -1,3 +1,5 @@
+// Derived from libwebp, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 // Package vp8 implements a decoder for VP8 key frames as used by lossy WebP
 // (RFC 6386). The arithmetic follows libwebp's reference decoder so that
 // output is bit-exact with it for valid streams. All reads past the end of

@@ -12,8 +12,14 @@
 - Type 3 glyphs are re-interpreted at every use (no glyph cache);
   Type 1/CFF/TrueType glyph outlines are cached per font.
 - Text render mode 7 (clip) works; modes 4–6 fill/stroke then clip.
-- Annotations: appearance streams only (/N, /AS); no generated
-  appearances for fields without one (NeedAppearances), no popups.
+- Annotations: appearance streams only (/N, /AS); form field
+  appearances for changed values and for fields without one come from
+  pdfform through RenderOptions.Appearance (the viewer); other
+  annotation types without an appearance (and popups) are not drawn.
+- Symbol substitutes: ZapfDingbats/Symbol codes go through Unicode, then
+  the raw code and U+F000+code (URW D050000L maps the font's codes),
+  so check-box marks show; no built-in dingbat outlines when no such
+  face is installed.
 - Optional content: the default configuration (/D BaseState, ON, OFF) hides
   marked content, XObjects and annotations; OCMD /VE expressions and
   /Usage (print/view states), /AS auto-states are not evaluated.
@@ -30,3 +36,14 @@
   /Decode is not applied to JPX images (only /ImageMask ones would need
   it); Lab and ICC JPX colour spaces fall back to the PDF /ColorSpace or
   the component count.
+- Text of CID-keyed CFF fonts without /ToUnicode is empty: mapping CIDs
+  through the CIDSystemInfo ordering (Adobe-Japan1, -GB1, -CNS1, -Korea1
+  CID-to-Unicode tables) would make such files searchable; the tables
+  are large (tens of thousands of entries each).
+- Non-embedded simple fonts without /Widths use the standard core font
+  metrics (stdwidths.go: Helvetica, Times, Courier families and their
+  Arial/Times New Roman/Courier New aliases; ASCII, accented letters and
+  common punctuation); Symbol and ZapfDingbats keep the substitute's
+  advances.
+- Annotations: NoRotate is honoured (turned back about the top-left
+  corner); NoZoom (fixed screen size) is not.

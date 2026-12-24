@@ -1,6 +1,7 @@
 package woff
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -118,7 +119,7 @@ type w2entry struct {
 	off         int // offset within the decompressed stream
 }
 
-func decodeWOFF2(data []byte) ([]byte, error) {
+func decodeWOFF2(j *job, data []byte) ([]byte, error) {
 	r := &reader{b: data}
 	if r.u32() != tagWOFF2 {
 		return nil, ErrFormat
@@ -193,6 +194,7 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 		}
 	}
 	var fonts []fontDef
+	tags := make([]uint32, numTables)
 	collection := flavor == tagTTCF
 	if collection {
 		r.u32() // ttc version
@@ -213,20 +215,45 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 					return nil, fmt.Errorf("%w: bad table index", ErrFormat)
 				}
 				f.tables[k] = idx
+				tags[k] = ents[idx].tag
 			}
 			if r.err {
 				return nil, fmt.Errorf("%w: bad collection font", ErrFormat)
 			}
+			// A repeated index or tag would make buildFonts list (and
+			// formerly checksum) one table many times.
+			if err := checkUniqueTags(tags[:nt]); err != nil {
+				return nil, err
+			}
+			if err := j.charge(int64(nt)); err != nil {
+				return nil, err
+			}
 			fonts = append(fonts, f)
 		}
 	} else {
+		for i := range ents {
+			tags[i] = ents[i].tag
+		}
+		if err := checkUniqueTags(tags); err != nil {
+			return nil, err
+		}
 		fonts = []fontDef{{flavor: flavor, tables: seq(numTables)}}
 	}
 	if int64(r.p)+int64(totalComp) > int64(len(data)) {
 		return nil, fmt.Errorf("%w: compressed data out of range", ErrFormat)
 	}
-	stream, err := brotli.Decode(data[r.p:r.p+int(totalComp)], int(streamTotal))
+	if err := j.charge(streamTotal); err != nil {
+		return nil, err
+	}
+	var ctx context.Context
+	if j != nil {
+		ctx = j.ctx
+	}
+	stream, err := brotli.DecodeContext(ctx, data[r.p:r.p+int(totalComp)], int(streamTotal))
 	if err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("woff2: %w", err)
 	}
 	if int64(len(stream)) != streamTotal {
@@ -272,7 +299,7 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 		var xMins []int16
 		if gi >= 0 && ents[gi].transformed && !done[gi] {
 			e := ents[gi]
-			glyf, loca, longLoca, mins, err := reconstructGlyf(stream[e.off:e.off+int(e.streamLen)], int(budget))
+			glyf, loca, longLoca, mins, err := reconstructGlyfJob(j, stream[e.off:e.off+int(e.streamLen)], int(budget))
 			if err != nil {
 				return nil, err
 			}
@@ -299,6 +326,9 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 					key := [3]int{gi, li, hd}
 					var ok bool
 					if xMins, ok = plainXMins[key]; !ok {
+						if err := j.charge(int64(len(out[li].data))); err != nil {
+							return nil, err
+						}
 						xMins = xMinsFromGlyf(out[gi].data, out[li].data, out[hd].data, int(budget))
 						budget -= 2 * int64(len(xMins))
 						plainXMins[key] = xMins
@@ -310,6 +340,9 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 				return nil, fmt.Errorf("%w: hmtx transform without glyf", ErrFormat)
 			}
 			e := ents[hi]
+			if err := j.charge(4 * int64(len(xMins))); err != nil {
+				return nil, err
+			}
 			hm, err := reconstructHmtx(stream[e.off:e.off+int(e.streamLen)], out[hh].data, out[mx].data, xMins, int(budget))
 			if err != nil {
 				return nil, err
@@ -324,7 +357,7 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 			return nil, fmt.Errorf("%w: unresolved transformed table", ErrFormat)
 		}
 	}
-	return buildFonts(fonts, out, collection)
+	return buildFonts(j, fonts, out, collection)
 }
 
 // sfntDirSize returns the size of the sfnt header(s) and table
@@ -428,6 +461,12 @@ func reconstructHmtx(src, hhea, maxp []byte, xMins []int16, limit int) ([]byte, 
 // glyf table. It returns per-glyph xMin values for hmtx reconstruction.
 // glyf, loca and xMins together may not exceed limit bytes.
 func reconstructGlyf(src []byte, limit int) (glyf, loca []byte, longLoca bool, xMins []int16, err error) {
+	return reconstructGlyfJob(nil, src, limit)
+}
+
+// reconstructGlyfJob is reconstructGlyf charging j for each glyph rebuilt
+// (its output bytes and points).
+func reconstructGlyfJob(j *job, src []byte, limit int) (glyf, loca []byte, longLoca bool, xMins []int16, err error) {
 	h := &reader{b: src}
 	h.u16() // reserved
 	options := h.u16()
@@ -486,7 +525,8 @@ func reconstructGlyf(src []byte, limit int) (glyf, loca []byte, longLoca bool, x
 	var onCurve []bool
 
 	for g := 0; g < numGlyphs; g++ {
-		offsets[g] = uint32(len(glyf))
+		before, pts := len(glyf), 0
+		offsets[g] = uint32(before)
 		nc := int16(nContourS.u16())
 		hasBBox := bboxBitmap[g>>3]&(0x80>>uint(g&7)) != 0
 		switch {
@@ -507,6 +547,7 @@ func reconstructGlyf(src []byte, limit int) (glyf, loca []byte, longLoca bool, x
 			if nPointsS.err {
 				return nil, nil, false, nil, fmt.Errorf("%w: short nPoints stream", ErrFormat)
 			}
+			pts = total
 			flags := flagS.bytes(total)
 			if flagS.err {
 				return nil, nil, false, nil, fmt.Errorf("%w: short flag stream", ErrFormat)
@@ -641,6 +682,9 @@ func reconstructGlyf(src []byte, limit int) (glyf, loca []byte, longLoca bool, x
 		}
 		if len(glyf) > limit {
 			return nil, nil, false, nil, ErrTooLarge
+		}
+		if err := j.charge(int64(len(glyf)-before) + 8*int64(pts) + 16); err != nil {
+			return nil, nil, false, nil, err
 		}
 	}
 	offsets[numGlyphs] = uint32(len(glyf))

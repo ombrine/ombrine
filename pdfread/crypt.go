@@ -28,6 +28,8 @@ const (
 type security struct {
 	key        []byte
 	stm, str   cryptMethod
+	eff        cryptMethod // embedded file streams (/EFF)
+	locked     bool        // no key: only /EFF or /Crypt-filtered streams are encrypted
 	filters    map[Name]cryptMethod
 	encRef     Ref // the Encrypt dictionary itself is never decrypted
 	encryptMD  bool
@@ -111,6 +113,10 @@ func (d *Document) setupSecurity(password string) error {
 		}
 		sec.stm = sec.filterMethod(d.Name(enc["StmF"]))
 		sec.str = sec.filterMethod(d.Name(enc["StrF"]))
+		sec.eff = sec.stm
+		if n := d.Name(enc["EFF"]); n != "" {
+			sec.eff = sec.filterMethod(n)
+		}
 	default:
 		return fmt.Errorf("%w: V=%d", ErrEncrypt, v)
 	}
@@ -122,6 +128,19 @@ func (d *Document) setupSecurity(password string) error {
 		// RC4/AESV2 keys come from a 16-byte MD5 digest (Algorithm 2);
 		// a larger /Length (V=2 Length=256) would slice past it.
 		sec.keyLenByte = 16
+	}
+	// Streams and strings in the clear (/StmF and /StrF /Identity: only
+	// embedded files are encrypted, /AuthEvent /EFOpen): the document
+	// opens without its password, as in Poppler and PDFium; streams that
+	// need the key then fail to decode with ErrPassword.
+	openLocked := func(why error) error {
+		if sec.stm != cmNone || sec.str != cmNone {
+			return why
+		}
+		d.warn("encrypted attachments are not readable: %v", why)
+		sec.locked = true
+		d.crypt = sec
+		return nil
 	}
 	var key []byte
 	var ok bool
@@ -135,7 +154,7 @@ func (d *Document) setupSecurity(password string) error {
 		}
 	} else {
 		if r < 2 || len(o) < 32 || len(u) < 16 {
-			return fmt.Errorf("%w: bad R/O/U", ErrEncrypt)
+			return openLocked(fmt.Errorf("%w: bad R/O/U", ErrEncrypt))
 		}
 		for _, pw := range uniqPasswords(password) {
 			if key, ok = rc4UserKey(r, sec.keyLenByte, []byte(pw), []byte(o), []byte(u), p, id0, encMD); ok {
@@ -147,7 +166,7 @@ func (d *Document) setupSecurity(password string) error {
 		}
 	}
 	if !ok {
-		return ErrPassword
+		return openLocked(ErrPassword)
 	}
 	sec.key = key
 	d.crypt = sec
@@ -453,6 +472,10 @@ func (d *Document) streamMethod(s *Stream) cryptMethod {
 			return cmNone
 		}
 	}
+	m := c.stm
+	if d.Name(s.Dict["Type"]) == "EmbeddedFile" {
+		m = c.eff
+	}
 	// an explicit /Crypt filter selects the crypt filter
 	filters := filterList(d, s.Dict)
 	for _, f := range filters {
@@ -464,5 +487,5 @@ func (d *Document) streamMethod(s *Stream) cryptMethod {
 			return c.filterMethod(n)
 		}
 	}
-	return c.stm
+	return m
 }

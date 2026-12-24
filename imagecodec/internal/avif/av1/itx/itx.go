@@ -82,6 +82,15 @@ type Scratch struct {
 //     quant[0] is examined (every scan starts at position 0).
 func (s *Scratch) Reconstruct(dst []uint16, stride int, quant []int32, txSz, txType, dcQ, acQ int, qm []uint8,
 	lossless bool, bitDepth int, eob int) {
+	s.ReconstructNZ(dst, stride, quant, txSz, txType, dcQ, acQ, qm, lossless, bitDepth, eob, 32, 32)
+}
+
+// ReconstructNZ is Reconstruct for a block whose non-zero coefficients all
+// lie in the first nzRows rows and nzCols columns of quant (row i < nzRows,
+// column j < nzCols of Quant[i*tw+j]); the rest of quant is not examined
+// and must be zero.
+func (s *Scratch) ReconstructNZ(dst []uint16, stride int, quant []int32, txSz, txType, dcQ, acQ int, qm []uint8,
+	lossless bool, bitDepth int, eob, nzRows, nzCols int) {
 	if uint(txSz) >= TX_SIZES_ALL {
 		return
 	}
@@ -161,11 +170,12 @@ func (s *Scratch) Reconstruct(dst []uint16, stride int, quant []int32, txSz, txT
 	t := &s.t
 	res := s.res[:w*h]
 	lastNZ := -1 // last row with a non-zero row transform input
-	for i := 0; i < th; i++ {
+	rowsNZ, colsNZ := min(th, max(nzRows, 0)), min(tw, max(nzCols, 0))
+	for i := 0; i < rowsNZ; i++ {
 		if i*tw >= len(quant) {
 			break
 		}
-		row := quant[i*tw : min(i*tw+tw, len(quant))]
+		row := quant[i*tw : min(i*tw+colsNZ, len(quant))]
 		last := -1
 		for j, v := range row {
 			if v == 0 {
@@ -206,17 +216,31 @@ func (s *Scratch) Reconstruct(dst []uint16, stride int, quant []int32, txSz, txT
 		return // all-zero residual: CurrFrame is unchanged
 	}
 
+	// Column transforms, each added to its frame column directly (step 3
+	// of 7.12.3 with the final Round2(T[i], colShift = 4) of 7.13.3).
 	kc := lastNZ + 1
+	maxv := int32(1)<<bitDepth - 1
+	flipUD, flipLR := flipUDType[txType], flipLRType[txType]
+	dst = dst[:(h-1)*stride+w]
 	for j := 0; j < w; j++ {
 		for i := 0; i < kc; i++ {
 			t[i&63] = res[i*w+j]
 		}
 		tx1d(ck, log2H, t, kc, colLo, colHi)
+		o, step := j, stride
+		if flipLR {
+			o = w - 1 - j
+		}
+		if flipUD {
+			o += (h - 1) * stride
+			step = -stride
+		}
 		for i := 0; i < h; i++ {
-			res[i*w+j] = t[i&63]
+			p := &dst[o]
+			*p = uint16(min(max(int32(*p)+(t[i&63]+8)>>4, 0), maxv))
+			o += step
 		}
 	}
-	addResidual(dst, stride, res, w, h, 4, flipUDType[txType], flipLRType[txType], bitDepth)
 }
 
 // validKind replaces 1D transforms the specification does not define for a

@@ -1,6 +1,7 @@
 package avif
 
 import (
+	"encoding/binary"
 	"image"
 )
 
@@ -248,6 +249,14 @@ func toImage(c *planar, a *planar, o convOptions) image.Image {
 	}
 
 	cw, chh := c.chromaW(), c.chromaH()
+	// yTabR is yTab with clip8's rounding constant folded in.
+	var yTabR *levelTab
+	if mode == modeMatrix && a == nil && (c.subX == 1 && !o.nearest && cw >= 2 || c.subX == 0 && c.subY == 0) {
+		yTabR = new(levelTab)
+		for i, v := range yTab {
+			yTabR[i] = v + 1<<(fracBits-1)
+		}
+	}
 	tU := make([]int32, cw)
 	tV := make([]int32, cw)
 	rowU := make([]int32, w)
@@ -266,6 +275,13 @@ func toImage(c *planar, a *planar, o convOptions) image.Image {
 	}
 
 	for y := 0; y < h; y++ {
+		if yTabR != nil && c.subX == 0 && c.subY == 0 {
+			// 4:4:4 Y'CbCr, opaque: no chroma filtering at all.
+			convRowMatrix444(pix[y*stride:y*stride+4*w], c.planes[0][y*c.stride[0]:y*c.stride[0]+w],
+				c.planes[1][y*c.stride[1]:y*c.stride[1]+w], c.planes[2][y*c.stride[2]:y*c.stride[2]+w],
+				yTabR, maxV, uvBias, crR, cbG, crG, cbB)
+			continue
+		}
 		// Vertical step: tU/tV carry weight 4.
 		uvJ := y >> c.subY
 		if uvJ >= chh {
@@ -300,6 +316,13 @@ func toImage(c *planar, a *planar, o convOptions) image.Image {
 				tU[k] = 3*int32(min(int(u0[k]), maxV)) + int32(min(int(u1[k]), maxV))
 				tV[k] = 3*int32(min(int(v0[k]), maxV)) + int32(min(int(v1[k]), maxV))
 			}
+		}
+		if yTabR != nil && c.subX == 1 {
+			// The common case (4:2:0 / 4:2:2 Y'CbCr, opaque) with the
+			// horizontal step fused into the pixel loop.
+			convRowMatrix420(pix[y*stride:y*stride+4*w], c.planes[0][y*c.stride[0]:y*c.stride[0]+w],
+				tU, tV, rowU[:cw], yTabR, uvBias, crR, cbG, crG, cbB)
+			continue
 		}
 		// Horizontal step: rowU/rowV carry weight 16.
 		if c.subX == 0 {
@@ -389,6 +412,93 @@ func toImage(c *planar, a *planar, o convOptions) image.Image {
 	}
 	return nrgba
 }
+
+// convRowMatrix420 converts one row of horizontally subsampled Y'CbCr to
+// opaque RGBA: tU/tV are the row's vertically filtered chroma (weight 4,
+// len(tU) == (len(ys)+1)/2 >= 2); each luma sample x = 2k takes chroma
+// 3*t[k] + t[k-1], x = 2k+1 takes 3*t[k] + t[k+1], with the edges
+// replicated (the same arithmetic as toImage's general path). yt is the
+// luma level table with the rounding constant of clip8 included.
+//
+// The chroma terms are linear, so they are multiplied out once per chroma
+// sample (crR*tV, cbG*tU+crG*tV, cbB*tU; tU and tV are overwritten, gk is
+// scratch of the same length) and only added per pixel: crR*(3a+b-bias) =
+// 3*crR*a + crR*b - crR*bias exactly (no term overflows int32).
+func convRowMatrix420(dst []byte, ys []uint16, tU, tV, gk []int32, yt *levelTab, uvBias, crR, cbG, crG, cbB int32) {
+	cw := len(tU)
+	if len(tV) < cw || len(gk) < cw || cw < 2 || len(ys) > 2*cw || len(ys) < 2*cw-1 || len(dst) < 4*len(ys) {
+		return
+	}
+	bk, rk := tU[:cw], tV[:cw]
+	gk = gk[:cw]
+	for k := range bk {
+		u, v := bk[k], rk[k]
+		gk[k] = cbG*u + crG*v
+		bk[k] = cbB * u
+		rk[k] = crR * v
+	}
+	rC, gC, bC := -crR*uvBias, (cbG+crG)*uvBias, -cbB*uvBias
+	px := func(d []byte, ysv uint16, r, g, b int32) {
+		yy := yt[ysv&tabMask]
+		binary.LittleEndian.PutUint32(d, uint32(clipR(yy+r))|uint32(clipR(yy-g))<<8|uint32(clipR(yy+b))<<16|0xff000000)
+	}
+	// k = 0: the left neighbour is k itself.
+	px(dst, ys[0], 4*rk[0]+rC, 4*gk[0]-gC, 4*bk[0]+bC)
+	px(dst[4:], ys[1], 3*rk[0]+rk[1]+rC, 3*gk[0]+gk[1]-gC, 3*bk[0]+bk[1]+bC)
+	for k := 1; k < cw-1; k++ {
+		r3, g3, b3 := 3*rk[k]+rC, 3*gk[k]-gC, 3*bk[k]+bC
+		y2 := ys[2*k : 2*k+2 : 2*k+2]
+		d := dst[8*k : 8*k+8 : 8*k+8]
+		px(d, y2[0], r3+rk[k-1], g3+gk[k-1], b3+bk[k-1])
+		px(d[4:], y2[1], r3+rk[k+1], g3+gk[k+1], b3+bk[k+1])
+	}
+	// k = cw-1: the right neighbour is k itself; x = 2k+1 may be past
+	// the end (odd width).
+	k := cw - 1
+	r3, g3, b3 := 3*rk[k]+rC, 3*gk[k]-gC, 3*bk[k]+bC
+	px(dst[8*k:], ys[2*k], r3+rk[k-1], g3+gk[k-1], b3+bk[k-1])
+	if 2*k+1 < len(ys) {
+		px(dst[8*k+4:], ys[2*k+1], r3+rk[k], g3+gk[k], b3+bk[k])
+	}
+}
+
+// convRowMatrix444 converts one row of 4:4:4 Y'CbCr to opaque RGBA with
+// the arithmetic of toImage's general path (chroma weight 16, samples
+// clamped to maxV); yt includes clip8's rounding constant.
+func convRowMatrix444(dst []byte, ys, us, vs []uint16, yt *levelTab, maxV int, uvBias, crR, cbG, crG, cbB int32) {
+	n := len(ys)
+	if len(us) < n || len(vs) < n || len(dst) < 4*n {
+		return
+	}
+	us, vs, dst = us[:n], vs[:n], dst[:4*n]
+	mv := uint16(maxV)
+	for x, ysv := range ys {
+		yy := yt[ysv&tabMask]
+		u := 16*int32(min(us[x], mv)) - uvBias
+		v := 16*int32(min(vs[x], mv)) - uvBias
+		binary.LittleEndian.PutUint32(dst[4*x:],
+			uint32(clipR(yy+crR*v))|uint32(clipR(yy-cbG*u-crG*v))<<8|uint32(clipR(yy+cbB*u))<<16|0xff000000)
+	}
+}
+
+// clipR is clip8 for a value that already includes the rounding constant.
+// It looks the clamped level up in clampTab: the matrix conversions keep
+// v >> fracBits within [-294, 554] (luma levels -18.6 .. 278.4 plus at most
+// 1.881 * 145.8 for a chroma term, the largest Kb/Kr of matrixFor), well
+// inside the table's -clampOff .. 1023-clampOff.
+func clipR(v int32) uint8 {
+	return clampTab[((v>>fracBits)+clampOff)&1023]
+}
+
+const clampOff = 400
+
+// clampTab[i] is Clip3(0, 255, i - clampOff).
+var clampTab = func() (t [1024]uint8) {
+	for i := range t {
+		t[i] = uint8(min(max(i-clampOff, 0), 255))
+	}
+	return t
+}()
 
 // unpremul divides a premultiplied 8-bit component by alpha.
 func unpremul(c, a uint8) uint8 {

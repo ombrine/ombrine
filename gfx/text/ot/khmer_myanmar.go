@@ -1,3 +1,5 @@
+// Derived from HarfBuzz, MIT; see THIRD_PARTY_NOTICES.md.
+
 package ot
 
 // ---- Khmer (HarfBuzz hb-ot-shaper-khmer) ----

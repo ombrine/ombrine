@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("\n\x06\x18Y\xbfx+00\x13x\a17A\x01\x00\x06R\x11B#!v0")

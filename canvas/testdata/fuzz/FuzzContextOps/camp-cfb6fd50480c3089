@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("BXC22x\xc222x\xc222x\xc227z\xc22Y\xc2\xc22Y\xc2\xc22Y\xc2\xc2")

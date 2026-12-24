@@ -1,3 +1,5 @@
+// Derived from HarfBuzz, MIT; see THIRD_PARTY_NOTICES.md.
+
 package ot
 
 // applyCtx carries the state of applying one lookup to a buffer.

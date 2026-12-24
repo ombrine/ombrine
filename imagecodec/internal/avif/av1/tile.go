@@ -89,8 +89,18 @@ type tileState struct {
 	// per worker).
 	scratch *interScratch
 
-	Quant       [1024]int32
-	planeTxType int
+	Quant [1024]int32
+	// levels is coeffs()'s context copy of the levels of the current
+	// transform block: levels[row*(width+4)+col] (adjusted size, so at most
+	// 32x32), with four zero rows and columns of margin so that the
+	// neighbour lookups of the coefficient contexts need no range checks.
+	// coeffs clears what it wrote; initTile clears it all (a failed block
+	// may leave it dirty).
+	levels [levelsSize]uint8
+	// nzRows and nzCols bound the non-zero coefficients coeffs() left in
+	// Quant: rows (columns) at or past them are zero.
+	nzRows, nzCols int
+	planeTxType    int
 	predictor   ipred.Predictor
 	itx         itx.Scratch
 	iprm        ipred.Params
@@ -106,6 +116,7 @@ func (d *decoder) initTile(tileRow, tileCol int, data []byte) {
 	t.MiColEnd = f.MiColStarts[tileCol+1]
 	t.CurrentQIndex = f.base_q_idx
 	t.sd.init(data, f.disable_cdf_update)
+	clear(t.levels[:])
 	if d.frameCdf != nil {
 		t.cdf = *d.frameCdf
 		t.cdf.IntraFrameYMode = Default_Intra_Frame_Y_Mode_Cdf

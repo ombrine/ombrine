@@ -151,3 +151,59 @@ x/image/webp, x/image/bmp). Stdlib encoders/decoders appear only in
   shops: IKEA results ~3.2-3.4 s of 13.5 s CPU (23-25%), Decathlon 9.0 s
   of 34 s (26%). It competes with the main thread on small machines and
   delays images. Worth profiling avif/av1 (decodePixels) for hot loops.
+- Done (styleperf3, 2026-12-23), all bit-exact (pixel hashes of the 185
+  AVIFs of the ikea/decathlon perfbench archives unchanged; IKEA's are
+  10-bit 4:4:4, Decathlon's 8-bit 4:2:0):
+  - Still-decode buffer pool (av1 stillBufs via sync.Pool): planes, mode
+    info arrays and post-filter caches (CDEF LUTs etc.) are reused across
+    Decode calls; avif returns them (Frame.Release) after the RGBA
+    conversion / grid tile copy. Planes are cleared on reuse (no data from
+    an earlier image can leak); entries over 24M samples are not pooled.
+  - CDEF: filterInner for blocks off the frame border views each tap row
+    as *[8]int16 (no per-tap bounds checks; band buffer keeps 8 samples of
+    slack).
+  - Coefficients: padded level buffer (tileState.levels) for the base/br
+    contexts (no range tests), unrolled symbol4 for the 4-symbol CDFs,
+    bool() for signs/golomb bits; coeffs records the non-zero row/column
+    bound and itx.ReconstructNZ scans only that region. The column
+    transform adds straight into the frame (no residual pass).
+  - Loop filter: masks/flatness as maxima (fewer unpredictable branches),
+    wide filters as running sums.
+  - YUV->RGBA: fused rows for opaque 4:2:0/4:2:2 (chroma terms multiplied
+    once per chroma sample) and 4:4:4, table clamp, 32-bit stores.
+  - Numbers (one Zen3 core, whole corpus, decode + RGBA as engine does):
+    5.19 s -> 4.66 s (-10%), allocations 1410 -> 600 MB per pass (-57%;
+    IKEA 748 -> 256 MB). Perfbench ikea (instrumented run, all steps):
+    image_decode 1241 -> 1058 ms (-15%).
+- Remaining profile (per corpus pass): CDEF filter ~14% (12 LUT taps +
+  min/max per sample; SWAR does not pay off without SIMD), coefficient +
+  symbol decoding ~17%, itx ~11%, loop filter ~10%, YUV->RGBA ~10% (big
+  flat images: up to 35%), self-guided LR ~7%, CDEF direction ~5%. Ideas
+  left: CDEF chroma 4x4 blocks pay 12 view setups per 4-sample row; a
+  vertical-linearity trick for 4:2:0 conversion (multiply chroma rows once,
+  not per output row); per-4-sample loop filter kernels with array views.
+  Intra-image threading (the VideoDecoder pipeline) is not used for stills:
+  engine already decodes up to GOMAXPROCS images at once, so it would add
+  CPU without cutting total work.
+- Alpha AVIFs come out as *image.NRGBA and engine converts them to RGBA
+  (gfx.ToRGBA): one extra full-size copy. A premultiplied output option
+  would save it (engine/gfx decision).
+- BMP alpha: an image with an explicit alpha mask (V4/V5 header,
+  BI_ALPHABITFIELDS, 56-byte BI_BITFIELDS) whose alpha is all zero is
+  shown opaque (as Firefox). Chromium 156 shows it fully transparent
+  (checked with canvas getImageData); kept opaque on purpose, revisit if
+  strict Chromium parity is wanted.
+
+## EXIF orientation (imgorient, 2026-12-24)
+
+- Added orient.go: Orient (model-preserving 8-way transform),
+  OrientRGBA, OrientedSize, InverseOrientation and DecodeOriented. The
+  engine decodes still images upright with them (image-orientation:
+  from-image); engine/imagegl.go's private copy was removed.
+- PNG: an eXIf chunk after IDAT is now ignored (PNG 3; WPT
+  image-orientation-exif-png), and Orientation stops scanning at IDAT.
+- Not read: EXIF stored in a PNG zTXt/iTXt "Raw profile type exif" text
+  chunk (ImageMagick style; WPT support/F-exif-early.png, which Chromium
+  shows rotated).
+- DecodeAll does not orient animation frames (APNG/animated WebP with
+  EXIF); the engine shows them unrotated.

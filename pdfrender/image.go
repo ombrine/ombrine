@@ -692,5 +692,6 @@ func (r *Renderer) Flush() {
 	r.imgs.mu.Unlock()
 	r.mu.Lock()
 	r.flushFontsLocked()
+	r.formFonts = nil
 	r.mu.Unlock()
 }

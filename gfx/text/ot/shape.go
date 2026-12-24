@@ -143,8 +143,12 @@ func (f *Font) shape(ff FontFuncs, buf *Buffer, p Params) {
 	// glyph properties
 	f.setGlyphProps(buf)
 
-	// GSUB
-	sc.applyStages(0)
+	// GSUB, or AAT morx for fonts that have only that (Apple Color Emoji)
+	if f.gsub == nil && f.morx != nil {
+		sc.applyMorx()
+	} else {
+		sc.applyStages(0)
+	}
 	if pl.shaper.postprocessGlyphs != nil {
 		pl.shaper.postprocessGlyphs(sc)
 	}

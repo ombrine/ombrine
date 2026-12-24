@@ -1,3 +1,5 @@
+// Derived from HarfBuzz, MIT; see THIRD_PARTY_NOTICES.md.
+
 package ot
 
 // Arabic/Syriac joining shaper (HarfBuzz hb-ot-shaper-arabic).

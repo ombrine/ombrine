@@ -108,6 +108,7 @@ func (in *interp) run(content []byte, res pdfread.Dict) error {
 	}
 	in.res = res
 	p := pdfread.NewContentParser(content)
+	p.SetBudget(in.b) // polled while long malformed runs are skipped
 	baseDepth := len(in.stack)
 	defer func() {
 		// unbalanced q: restore what this stream saved (pops its layers)

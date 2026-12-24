@@ -1,3 +1,5 @@
+// The CMYK to RGB coefficients come from pdf.js, Apache-2.0; see THIRD_PARTY_NOTICES.md.
+
 package pdfrender
 
 import (

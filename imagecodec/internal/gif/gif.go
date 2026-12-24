@@ -95,6 +95,11 @@ type frame struct {
 	litWidth    int
 	data        []byte // concatenated LZW sub-block payloads
 	truncated   bool   // input ended inside this frame's data
+
+	// lazy parse (Stepper): the color table and the data stay in the
+	// input; dataPos is the offset of the first data sub-block
+	rawPal  []byte
+	dataPos int
 }
 
 // stream is the result of parsing the block structure.
@@ -147,7 +152,11 @@ func min(a, b int) int {
 
 // parse walks the block structure. If maxFrames > 0 it stops after that
 // many image descriptors. Frame data is gathered but not decoded.
-func parse(data []byte, maxFrames int) *stream {
+func parse(data []byte, maxFrames int) *stream { return parseMode(data, maxFrames, false) }
+
+// parseMode is parse; with lazy set, the frames keep their place in data
+// (rawPal, dataPos) instead of a palette and a copy of their LZW data.
+func parseMode(data []byte, maxFrames int, lazy bool) *stream {
 	s := &stream{loopCount: -1}
 	r := &reader{b: data}
 	if err := parseHeader(r, s); err != nil {
@@ -232,7 +241,11 @@ func parse(data []byte, maxFrames int) *stream {
 				s.err = common.Errorf(common.ErrFormat, "gif: frame without color table")
 				return s
 			}
-			f.palette = buildPalette(raw, f.transparent)
+			if lazy {
+				f.rawPal = raw
+			} else {
+				f.palette = buildPalette(raw, f.transparent)
+			}
 			lw, ok := r.u8()
 			if !ok {
 				s.truncated = true
@@ -246,7 +259,11 @@ func parse(data []byte, maxFrames int) *stream {
 				return s
 			}
 			f.litWidth = int(lw)
-			if !r.subBlocks(&f.data) {
+			collect := &f.data
+			if lazy {
+				collect, f.dataPos = nil, r.pos
+			}
+			if !r.subBlocks(collect) {
 				f.truncated = true
 				s.truncated = true
 				s.frames = append(s.frames, f)

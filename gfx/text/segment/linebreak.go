@@ -77,11 +77,88 @@ type LineBreakOptions struct {
 	WordBreak WordBreak
 	// Strict selects CSS line-break: strict (no breaks before small kana,
 	// class CJ treated as NS — the UAX #14 default). Otherwise CJ is treated
-	// as ID, which matches CSS line-break: normal/loose for CJK text.
+	// as ID: CSS Text 3 §5.3 allows breaks before small kana and the
+	// prolonged sound mark for line-break: normal and loose (and Chromium
+	// does so for auto too).
 	Strict bool
 	// Anywhere selects CSS line-break: anywhere: a break is allowed between
 	// every pair of grapheme clusters.
 	Anywhere bool
+	// Normal is an explicit line-break: normal (as opposed to auto); the
+	// two differ only for Japanese and Korean content (see Lang).
+	Normal bool
+	// Loose selects CSS line-break: loose: breaks before iteration marks
+	// and between inseparable characters, plus (for Chinese, Japanese and
+	// Korean content) before CJK hyphens, centred punctuation and
+	// suffixes and after prefixes (CSS Text 3 §5.3).
+	Loose bool
+	// Lang is the content language (BCP 47). Its primary subtag ja, zh or
+	// ko selects the CJK tailorings of CSS Text 3 §5.3 the way Chromium
+	// (ICU's _cj line rules) applies them: line-break: normal (and auto for
+	// Chinese) also allows breaks before 〜 U+301C and ゠ U+30A0.
+	Lang string
+}
+
+// cjkLang classifies a BCP 47 tag by its primary subtag: 'j' (ja), 'z'
+// (zh), 'k' (ko) or 0.
+func cjkLang(tag string) byte {
+	if len(tag) < 2 || (len(tag) > 2 && tag[2] != '-' && tag[2] != '_') {
+		return 0
+	}
+	switch tag[0] | 0x20 {
+	case 'j':
+		if tag[1]|0x20 == 'a' {
+			return 'j'
+		}
+	case 'z':
+		if tag[1]|0x20 == 'h' {
+			return 'z'
+		}
+	case 'k':
+		if tag[1]|0x20 == 'o' {
+			return 'k'
+		}
+	}
+	return 0
+}
+
+// lbTailor applies the CSS line-break strictness and content-language
+// tailorings to the class c of r (measured against Chromium 156, which
+// follows ICU's line_normal/line_loose and their _cj variants).
+func lbTailor(r rune, c lbClass, opts *LineBreakOptions, cjk byte) lbClass {
+	switch c {
+	case lbCJ:
+		// Chromium keeps CJ breakable for Korean even under strict
+		// (ICU has no Korean strict rule set).
+		if opts.Strict && cjk != 'k' {
+			return lbNS
+		}
+		return lbID
+	case lbNS, lbEX, lbBA, lbPO, lbPR:
+	default:
+		return c
+	}
+	if opts.Strict {
+		return c
+	}
+	switch r {
+	case 0x3005, 0x303B, 0x309D, 0x309E, 0x30FD, 0x30FE: // iteration marks
+		if opts.Loose {
+			return lbID
+		}
+	case 0x301C, 0x30A0: // 〜 ゠
+		if cjk != 0 && (opts.Loose || opts.Normal || cjk == 'z') {
+			return lbID
+		}
+	case 0x2010, 0x2013, // ‐ –
+		0x30FB, 0xFF1A, 0xFF1B, 0xFF65, 0x203C, 0x2047, 0x2048, 0x2049, 0xFF01, 0xFF1F, // centred punctuation
+		0x00B0, 0x2030, 0x2032, 0x2033, 0x2103, 0xFF05, 0xFFE0, // suffixes (PO)
+		0x20AC, 0x2116, 0xFF04, 0xFFE1, 0xFFE5: // prefixes (PR); Chromium keeps £ ¥ unbreakable
+		if cjk != 0 && opts.Loose {
+			return lbID
+		}
+	}
+	return c
 }
 
 // Break is a line-break opportunity.
@@ -113,17 +190,10 @@ func LineBreaks(s string, opts LineBreakOptions) []Break {
 	n := len(rs)
 	raw := make([]lbClass, n)
 	flg := make([]uint16, n)
+	cjk := cjkLang(opts.Lang)
 	for i, r := range rs {
 		p := lbProp(r)
-		c := lbClass(p & 0xFF)
-		switch c {
-		case lbCJ:
-			if opts.Strict {
-				c = lbNS
-			} else {
-				c = lbID
-			}
-		}
+		c := lbTailor(r, lbClass(p&0xFF), &opts, cjk)
 		switch opts.WordBreak {
 		case WordBreakBreakAll:
 			switch c {
@@ -213,6 +283,9 @@ func LineBreaks(s string, opts LineBreakOptions) []Break {
 		k := int(unitOf[i])
 		a, b := ucls(k-1), ucls(k)
 		brk, mand := lbDecide(k, a, b, raw[i-1], ucls, uflg, lnsp, num, ri, akLike, nu)
+		if !brk && opts.Loose && !opts.Strict && a == lbIN && b == lbIN {
+			brk = true // CSS line-break: loose: breaks between inseparables
+		}
 		if brk {
 			out = append(out, Break{Pos: offs[i], Mandatory: mand, Hyphen: rs[i-1] == 0xAD})
 		}

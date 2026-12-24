@@ -1,3 +1,5 @@
+// Derived from libwebp, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 package vp8
 
 // Reconstruction: intra prediction into a small work buffer laid out like

@@ -354,3 +354,40 @@ func FuzzReconstruct(f *testing.F) {
 		}
 	})
 }
+
+// TestReconstructNZMatchesFull checks that bounding the coefficient scan by
+// the non-zero region (ReconstructNZ) changes nothing.
+func TestReconstructNZMatchesFull(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	for iter := 0; iter < 3000; iter++ {
+		txSz := rng.Intn(TX_SIZES_ALL)
+		txType := rng.Intn(TX_TYPES)
+		w, h := 1<<Tx_Width_Log2[txSz], 1<<Tx_Height_Log2[txSz]
+		tw, th := min(32, w), min(32, h)
+		rows, cols := 1+rng.Intn(th), 1+rng.Intn(tw)
+		q := make([]int32, tw*th)
+		for n := rng.Intn(rows*cols + 1); n > 0; n-- {
+			q[rng.Intn(rows)*tw+rng.Intn(cols)] = int32(rng.Intn(2001) - 1000)
+		}
+		bd := []int{8, 10, 12}[rng.Intn(3)]
+		dst := make([]uint16, 64*64)
+		for i := range dst {
+			dst[i] = uint16(rng.Intn(1 << bd))
+		}
+		dst2 := append([]uint16(nil), dst...)
+		q2 := append([]int32(nil), q...)
+		var s1, s2 Scratch
+		s1.Reconstruct(dst, 64, q, txSz, txType, 40, 52, nil, false, bd, tw*th)
+		s2.ReconstructNZ(dst2, 64, q2, txSz, txType, 40, 52, nil, false, bd, tw*th, rows, cols)
+		for i := range dst {
+			if dst[i] != dst2[i] {
+				t.Fatalf("iter %d (txSz %d type %d, %dx%d nz): sample %d: %d vs %d", iter, txSz, txType, rows, cols, i, dst[i], dst2[i])
+			}
+		}
+		for i := range q2 {
+			if q2[i] != 0 {
+				t.Fatalf("iter %d: quant[%d] not cleared", iter, i)
+			}
+		}
+	}
+}

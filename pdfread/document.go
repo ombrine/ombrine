@@ -42,10 +42,13 @@ type Document struct {
 	objStmLRU   *list.List      // decoded object streams, most recently used first (values: stream numbers)
 	objStmBytes int             // decoded bytes held by objStms
 	structBytes int64           // object and xref stream bytes decoded over the document's life
-	loading     map[int]bool // objects being parsed (cycle detection)
-	recovered   bool         // xref rebuilt by scanning
-	pendingStms []int        // object streams found by recovery, not yet registered
-	endstream   []int        // sorted offsets of "endstream" (lazy)
+	loading     map[int]bool    // objects being parsed (cycle detection)
+	recovered   bool            // xref rebuilt by scanning
+	startXref   int             // offset of the last cross-reference section (write.go)
+	xrefShift   int             // hdrOff when the file's offsets ignore junk before the header
+	xrefStream  bool            // the last section is a cross-reference stream
+	pendingStms []int           // object streams found by recovery, not yet registered
+	endstream   []int           // sorted offsets of "endstream" (lazy)
 	esDone      bool
 
 	crypt   *security
@@ -98,6 +101,10 @@ const (
 	defaultMaxObjects = 4 << 20
 	maxXrefSections   = 1024
 	maxRefChain       = 32
+	// maxObjNum is the largest object number a cross-reference
+	// subsection may describe; beyond it the section is broken and the
+	// file is recovered by scanning (as Poppler does).
+	maxObjNum = 1<<31 - 1
 )
 
 // Open parses the file structure of a PDF (header, cross-reference
@@ -181,7 +188,16 @@ func (d *Document) Encrypted() bool { return d.crypt != nil }
 
 func (d *Document) rootOK() bool {
 	cat, ok := d.Resolve(d.trailer["Root"]).(Dict)
-	return ok && cat["Pages"] != nil
+	if !ok || cat["Pages"] == nil {
+		return false
+	}
+	if d.trailer["Encrypt"] != nil {
+		// the page tree root may sit in an object stream that cannot be
+		// decrypted yet
+		return true
+	}
+	_, ok = d.Resolve(cat["Pages"]).(Dict)
+	return ok
 }
 
 // ---- cross-reference reading ----
@@ -210,8 +226,10 @@ func (d *Document) readXref() error {
 		}
 		seen[off] = true
 		trailer, err := d.readXrefSection(off)
+		shift := 0
 		if err != nil && d.hdrOff > 0 {
 			trailer, err = d.readXrefSection(off + d.hdrOff)
+			shift = d.hdrOff
 		}
 		if err != nil {
 			if first {
@@ -223,6 +241,10 @@ func (d *Document) readXref() error {
 		if first {
 			d.trailer = Dict{}
 			first = false
+			d.startXref, d.xrefShift = off, shift
+			lx := lexer{data: data, pos: off + shift}
+			lx.skipWhite()
+			d.xrefStream = !bytes.HasPrefix(data[lx.pos:], []byte("xref"))
 		}
 		for k, v := range trailer {
 			if _, ok := d.trailer[k]; !ok && k != "Prev" && k != "XRefStm" {
@@ -284,6 +306,9 @@ func (d *Document) readXrefTable(pos int) (Dict, error) {
 		count := t2.i
 		if count > (len(d.data)-p.lex.pos)/5+1 {
 			return nil, errors.New("xref subsection too long")
+		}
+		if start > maxObjNum-count {
+			return nil, errors.New("xref subsection out of range")
 		}
 		for k := 0; k < count; k++ {
 			a, b, c := p.nextTok(), p.nextTok(), p.nextTok()
@@ -376,6 +401,9 @@ func (d *Document) readXrefStream(pos int) (Dict, error) {
 		count, ok2 := Int(index[i+1])
 		if !ok1 || !ok2 || start < 0 || count < 0 {
 			break
+		}
+		if start > maxObjNum-count {
+			return nil, errors.New("xref stream /Index out of range")
 		}
 		for k := 0; k < count; k++ {
 			if pos+row > len(data) {
@@ -533,7 +561,7 @@ func (d *Document) finishRecoveryLocked() error {
 			continue
 		}
 		for n := range os.offs {
-			if _, exists := d.xref[n]; !exists && len(d.xref) < d.maxObjs {
+			if _, exists := d.xref[n]; !exists && n > 0 && len(d.xref) < d.maxObjs {
 				d.xref[n] = xrefEntry{kind: 2, off: num}
 			}
 		}

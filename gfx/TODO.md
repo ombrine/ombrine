@@ -104,7 +104,7 @@
   rule; bounded to 512 entries / 32 MB), so re-applying a clip chain is a few lookups.
   Rounded-rect clips still rasterize a dense mask (once per Canvas thanks to the cache);
   their straight middle rows could use row bands too.
-- Interruption (SECURITY_STATUS top 9): `Canvas.SetInterrupt(func() bool)` is polled every
+- Interruption (docs/security-status.md top 9): `Canvas.SetInterrupt(func() bool)` is polled every
   ~64K work units (edge rows, pixels) by path flattening/rasterization, rect/mask coverage,
   compositing, unbounded ops, shadows (also before/after the blur) and DrawImage mipmaps;
   `StrokeToPathStop` polls every ~4K points. An interrupted operation leaves a partially
@@ -127,7 +127,10 @@
   nesting 16, context 64, digest build ≤ 4M entries. recover() falls back
   to cmap+advance shaping.
 - Gaps against HarfBuzz:
-  - no AAT (morx/kerx) and no Graphite;
+  - AAT: only 'morx' contextual, ligature and noncontextual subtables with
+    each chain's default flags, applied when a font has no GSUB
+    (ot/morx.go; Apple Color Emoji sequences); no rearrangement/insertion
+    subtables, no feature-to-flag mapping, no kerx/trak; no Graphite;
   - the USE category table is derived from Indic_Syllabic_Category, not
     HarfBuzz's generated USE table, so rare scripts can cluster differently;
   - no Arabic MCM reordering (modifier combining marks);
@@ -208,13 +211,31 @@
   collection larger than 64 MiB still works when one member fits.
   .dfont (Mac resource fork) 'sfnt' resources are supported.
 - Bounds: 20000 font files, 200000 directory entries, depth 8, containers
-  ≤ 1 GiB (only headers are read at scan time), faces ≤ 64 MiB. Roots are
+  ≤ 1 GiB (only headers are read at scan time), faces ≤ 64 MiB in memory
+  (big sbix/CBDT tables of system fonts are read lazily, below). Roots are
   symlink-resolved and deduplicated. WalkDir does not follow directory
   symlinks, so loops are impossible. Symlinked files are indexed once.
-- Gap: Apple Color Emoji.ttc (~180 MB, sbix shared by its members) does not
-  fit the 64 MiB per-face cap, so it is skipped and macOS emoji fall back to
-  Apple Symbols or tofu. Fixing this needs sbix strikes read lazily from the
-  file instead of `rawTable("sbix")` on in-memory font data (colorglyph.go).
+- Large system color fonts (2026-12-23, text/lazyfont.go): a system face
+  that does not fit the 64 MiB in-memory cap (Apple Color Emoji.ttc is
+  192 MB on macOS 26, nearly all one shared sbix table) is loaded as a
+  standalone sfnt without its sbix/CBDT tables, which stay in the file and
+  are read per glyph with ReadAt (otcolor.ParseSbixAt/ParseCBDTAt; only the
+  sbix strike offset arrays, at most 32 strikes, or the CBLC index are
+  resident; one glyph record ≤ 4 MiB). The rest of the face must still fit
+  64 MiB; the file ≤ 1 GiB. ReadAt, not mmap: same code on every OS, no
+  SIGBUS if the file is truncated (short reads = missing glyphs), and the
+  open descriptor keeps reading a replaced file's old inode. The file stays
+  open while the face lives (FontDB keeps system faces for the process
+  lifetime). Resolved bitmap metrics are memoized per (glyph, ceil ppem) so
+  cached decoded glyphs are drawn without file reads. Web/@font-face and
+  embedded fonts never take this path and keep the 64 MiB cap. Fonts that
+  fit (Noto Color Emoji, Segoe UI Emoji COLR) load in memory as before.
+  Checked on macOS 26 (2026-12-23): Apple Color Emoji's strikes are PNG,
+  and its ZWJ sequences, skin tones, flags and keycaps form through
+  'morx' (ot/morx.go), one glyph each. Its sbix bitmaps are drawn
+  appleEmojiShift (0.125 em) lower than the font data places them, as
+  CoreText/Safari do (measured; advances already matched Safari). A strike
+  in Apple's 'emjc' (LZFSE) graphic type would still be skipped.
 - Gap: only the English (or first) name-table family is indexed, so
   localized family names in CSS ("微软雅黑", "ＭＳ ゴシック", "ヒラギノ角ゴ
   ProN") do not match. Fallback still finds the font by coverage.
@@ -405,3 +426,16 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
 - Left: translucent drawImage at 1:1 (srcOverSpan, per-pixel alpha) is still
   ~11 ms per 1280×800 on the same host; a 32-bit two-lane SWAR per pixel (no
   spread4/gather4) would roughly halve it.
+
+## Note from engine compositor3 (2026-12-23)
+- Added `(*Canvas).MipCache()` getter (gfx/mipcache.go, one line) so layout's isolated filter
+  layers (layout/isolate.go) paint with the parent canvas's mip cache. Please keep it.
+
+## From ytperf (video playback, 2026-12-24)
+- The clip cache lives in each Canvas, and the tile cache paints every
+  damaged band region on a new Canvas, so rounded clips touching a
+  playing video's damage (the rows by the player's corners on YouTube)
+  are re-rasterized on every frame: lazyMask.render ~11% of a 1080p60
+  playback profile. A cache shared across canvases (a SetClipCache like
+  SetMipCache, keyed as now; the engine would keep one per document and
+  lock it if bands paint in parallel) would make them hits.

@@ -7,6 +7,7 @@ package woff
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -17,6 +18,13 @@ import (
 
 // MaxDecodedSize caps the size of the decoded sfnt in bytes.
 var MaxDecodedSize = 64 << 20
+
+// MaxWork caps the work of one conversion, in units of about one byte
+// touched (decompressed, rebuilt, copied or checksummed): roughly eight
+// passes over a font of MaxDecodedSize. Each table is checksummed once
+// however many collection fonts reference it, so a legitimate font of
+// any size within MaxDecodedSize stays well under it.
+var MaxWork = int64(8) * (64 << 20)
 
 // maxTables bounds the number of tables accepted in a font directory.
 const maxTables = 4096
@@ -30,7 +38,73 @@ var (
 	ErrFormat = errors.New("woff: malformed font data")
 	// ErrTooLarge reports input whose decoded size exceeds MaxDecodedSize.
 	ErrTooLarge = errors.New("woff: decoded font exceeds size limit")
+	// ErrWorkLimit reports input whose conversion exceeds MaxWork.
+	ErrWorkLimit = errors.New("woff: conversion exceeds work limit")
 )
+
+// job carries the cancellation context and the remaining work allowance
+// of one conversion. A nil *job never cancels and has no allowance (the
+// helpers called directly by tests and fuzzers).
+type job struct {
+	ctx       context.Context
+	left      int64 // remaining work units
+	used      int64 // work charged so far
+	sumBytes  int64 // bytes checksummed (tests)
+	sincePoll int64 // work since ctx was last polled
+}
+
+func newJob(ctx context.Context) *job {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &job{ctx: ctx, left: MaxWork}
+}
+
+// jobPollEvery is how much work may pass between two polls of ctx.
+const jobPollEvery = 1 << 16
+
+// charge accounts n units of work about to be (or just) done and returns
+// ErrWorkLimit once the allowance is spent, or ctx's error once ctx is
+// done (polled every jobPollEvery units).
+func (j *job) charge(n int64) error {
+	if j == nil {
+		return nil
+	}
+	j.used += n
+	j.left -= n
+	if j.left < 0 {
+		return ErrWorkLimit
+	}
+	j.sincePoll += n
+	if j.sincePoll >= jobPollEvery {
+		return j.poll()
+	}
+	return nil
+}
+
+// poll returns ctx's error, if any.
+func (j *job) poll() error {
+	if j == nil {
+		return nil
+	}
+	j.sincePoll = 0
+	return j.ctx.Err()
+}
+
+// checkUniqueTags rejects a font directory naming a table tag twice
+// (which also covers a collection font listing one table index twice):
+// sfnt forbids it, and each repeat would cost a directory entry and,
+// before checksums were computed once per table, a full checksum pass.
+func checkUniqueTags(tags []uint32) error {
+	s := slices.Clone(tags)
+	slices.Sort(s)
+	for i := 1; i < len(s); i++ {
+		if s[i] == s[i-1] {
+			return fmt.Errorf("%w: duplicate table", ErrFormat)
+		}
+	}
+	return nil
+}
 
 const (
 	tagWOFF  = 0x774F4646 // 'wOFF'
@@ -66,17 +140,31 @@ func isSFNT(data []byte) bool {
 
 // Decode converts WOFF 1.0 or WOFF 2.0 data into sfnt bytes suitable for
 // browser/gfx/text/sfnt. Plain sfnt input is returned unchanged.
-func Decode(data []byte) (out []byte, err error) {
+func Decode(data []byte) ([]byte, error) {
+	return DecodeContext(context.Background(), data)
+}
+
+// DecodeContext is Decode bounded by MaxWork that stops with ctx's error
+// once ctx is done, so the owner of a closed document does not keep a
+// decode worker (and its slot) busy.
+func DecodeContext(ctx context.Context, data []byte) ([]byte, error) {
+	return decode(newJob(ctx), data)
+}
+
+func decode(j *job, data []byte) (out []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = nil, fmt.Errorf("%w (internal: %v)", ErrFormat, r)
 		}
 	}()
+	if err := j.poll(); err != nil {
+		return nil, err
+	}
 	switch {
 	case IsWOFF(data):
-		return decodeWOFF1(data)
+		return decodeWOFF1(j, data)
 	case IsWOFF2(data):
-		return decodeWOFF2(data)
+		return decodeWOFF2(j, data)
 	case isSFNT(data):
 		return data, nil
 	}
@@ -86,7 +174,7 @@ func Decode(data []byte) (out []byte, err error) {
 // ---------------------------------------------------------------------------
 // WOFF 1.0
 
-func decodeWOFF1(data []byte) ([]byte, error) {
+func decodeWOFF1(j *job, data []byte) ([]byte, error) {
 	if len(data) < 44 {
 		return nil, ErrFormat
 	}
@@ -111,10 +199,12 @@ func decodeWOFF1(data []byte) ([]byte, error) {
 		tag, off, comp, orig uint32
 	}
 	ents := make([]entry, numTables)
+	tags := make([]uint32, numTables)
 	for i := range ents {
 		e := data[44+20*i:]
 		ents[i] = entry{be32(e), be32(e[4:]), be32(e[8:]), be32(e[12:])}
 		en := ents[i]
+		tags[i] = en.tag
 		if int64(en.off)+int64(en.comp) > int64(len(data)) || en.comp > en.orig {
 			return nil, fmt.Errorf("%w: bad table entry", ErrFormat)
 		}
@@ -122,6 +212,9 @@ func decodeWOFF1(data []byte) ([]byte, error) {
 		if total > int64(MaxDecodedSize) {
 			return nil, ErrTooLarge
 		}
+	}
+	if err := checkUniqueTags(tags); err != nil {
+		return nil, err
 	}
 	tables := make([]table, 0, numTables)
 	for _, en := range ents {
@@ -131,14 +224,18 @@ func decodeWOFF1(data []byte) ([]byte, error) {
 			tb = src
 		} else {
 			var err error
-			if tb, err = inflateTable(src, int(en.orig)); err != nil {
+			if tb, err = inflateTableJob(j, src, int(en.orig)); err != nil {
 				return nil, err
 			}
 		}
 		tables = append(tables, table{tag: en.tag, data: tb})
 	}
-	return buildFonts([]fontDef{{flavor: flavor, tables: seq(len(tables))}}, tables, false)
+	return buildFonts(j, []fontDef{{flavor: flavor, tables: seq(len(tables))}}, tables, false)
 }
+
+// inflateChunk is the most inflateTableJob decompresses between two
+// charges (and polls) of its job.
+const inflateChunk = 1 << 20
 
 // maxDeflateRatio is the largest expansion deflate can encode (a 258-byte
 // match in 2 bits).
@@ -150,6 +247,11 @@ const maxDeflateRatio = 1032
 // so a tiny corrupt stream cannot force a large allocation, and the
 // Adler-32 trailer is verified.
 func inflateTable(src []byte, orig int) ([]byte, error) {
+	return inflateTableJob(nil, src, orig)
+}
+
+// inflateTableJob is inflateTable charging j for every chunk inflated.
+func inflateTableJob(j *job, src []byte, orig int) ([]byte, error) {
 	if int64(orig) > maxDeflateRatio*int64(len(src)) {
 		return nil, fmt.Errorf("%w: table larger than its compressed data allows", ErrFormat)
 	}
@@ -162,10 +264,13 @@ func inflateTable(src []byte, orig int) ([]byte, error) {
 		if len(buf) == cap(buf) {
 			buf = slices.Grow(buf, min(cap(buf), orig-len(buf)))
 		}
-		n, err := io.ReadFull(zr, buf[len(buf):min(cap(buf), orig)])
+		n, err := io.ReadFull(zr, buf[len(buf):min(cap(buf), orig, len(buf)+inflateChunk)])
 		buf = buf[:len(buf)+n]
 		if err != nil {
 			return nil, fmt.Errorf("%w: zlib: %v", ErrFormat, err)
+		}
+		if err := j.charge(int64(n)); err != nil {
+			return nil, err
 		}
 	}
 	// The stream must end exactly at orig; reading to EOF also makes the
@@ -215,14 +320,30 @@ func calcChecksum(b []byte) uint32 {
 }
 
 // buildFonts writes a single sfnt (collection=false, exactly one font) or a
-// TrueType Collection.
-func buildFonts(fonts []fontDef, tables []table, collection bool) ([]byte, error) {
+// TrueType Collection. Every table is copied and checksummed once, however
+// many fonts reference it; the fonts' directories reuse the checksums.
+func buildFonts(j *job, fonts []fontDef, tables []table, collection bool) ([]byte, error) {
+	if err := j.poll(); err != nil {
+		return nil, err
+	}
 	// Zero head.checkSumAdjustment so table checksums are canonical.
 	for i := range tables {
 		if tables[i].tag == tagHead && len(tables[i].data) >= 12 {
 			d := append([]byte(nil), tables[i].data...)
 			binary.BigEndian.PutUint32(d[8:], 0)
 			tables[i].data = d
+		}
+	}
+	// Each font names each tag at most once (decodeWOFF1/2 check it
+	// before any decompression); re-check here so no caller can make
+	// the directory loop below repeat a table.
+	for _, f := range fonts {
+		tags := make([]uint32, len(f.tables))
+		for k, ti := range f.tables {
+			tags[k] = tables[ti].tag
+		}
+		if err := checkUniqueTags(tags); err != nil {
+			return nil, err
 		}
 	}
 	hdr := 0
@@ -254,10 +375,21 @@ func buildFonts(fonts []fontDef, tables []table, collection bool) ([]byte, error
 			binary.BigEndian.PutUint32(out[12+4*i:], uint32(dirOff[i]))
 		}
 	}
+	sums := make([]uint32, len(tables))
 	for i, t := range tables {
+		if err := j.charge(2 * int64(len(t.data))); err != nil {
+			return nil, err
+		}
 		copy(out[offs[i]:], t.data)
+		sums[i] = calcChecksum(t.data)
+		if j != nil {
+			j.sumBytes += int64(len(t.data))
+		}
 	}
 	for fi, f := range fonts {
+		if err := j.charge(16 * int64(len(f.tables)+1)); err != nil {
+			return nil, err
+		}
 		idx := append([]int(nil), f.tables...)
 		sort.SliceStable(idx, func(a, b int) bool { return tables[idx[a]].tag < tables[idx[b]].tag })
 		d := out[dirOff[fi]:]
@@ -276,7 +408,7 @@ func buildFonts(fonts []fontDef, tables []table, collection bool) ([]byte, error
 			r := d[12+16*k:]
 			t := tables[ti]
 			binary.BigEndian.PutUint32(r[0:], t.tag)
-			binary.BigEndian.PutUint32(r[4:], calcChecksum(t.data))
+			binary.BigEndian.PutUint32(r[4:], sums[ti])
 			binary.BigEndian.PutUint32(r[8:], uint32(offs[ti]))
 			binary.BigEndian.PutUint32(r[12:], uint32(len(t.data)))
 		}
@@ -284,6 +416,12 @@ func buildFonts(fonts []fontDef, tables []table, collection bool) ([]byte, error
 	if !collection {
 		for i, t := range tables {
 			if t.tag == tagHead && len(t.data) >= 12 {
+				if err := j.charge(int64(len(out))); err != nil {
+					return nil, err
+				}
+				if j != nil {
+					j.sumBytes += int64(len(out))
+				}
 				adj := 0xB1B0AFBA - calcChecksum(out)
 				binary.BigEndian.PutUint32(out[offs[i]+8:], adj)
 			}

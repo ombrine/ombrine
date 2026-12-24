@@ -343,7 +343,7 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 			}
 			for i := 1; i < max(0, eobPt-2); i++ {
 				eobShift = max(0, eobPt-2) - 1 - i
-				if t.sd.literal(1) != 0 {
+				if t.sd.bool() != 0 {
 					eob += 1 << uint(eobShift)
 				}
 			}
@@ -359,10 +359,28 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 		q := t.Quant[:]
 		baseCdf := &t.cdf.CoeffBase[txSzCtx][ptype]
 		brCdf := &t.cdf.CoeffBr[min(txSzCtx, TX_32X32)][ptype]
+		// The contexts read the levels from t.levels (see tileState), where
+		// neighbours outside the block are zero margin samples: the spec's
+		// refRow < height && refCol < width tests (all offsets are
+		// non-negative) become plain loads. Levels are at most
+		// NUM_BASE_LEVELS+COEFF_BASE_RANGE+1 = 15 in this loop, so the br
+		// context's Min(.., 15) is the level itself.
+		lv := &t.levels
+		lw := width + 4
+		var sigOff [SIG_REF_DIFF_OFFSET_NUM]int
+		for i, o := range &Sig_Ref_Diff_Offset[txClass] {
+			sigOff[i] = o[0]*lw + o[1]
+		}
+		var magOff [3]int
+		for i, o := range &Mag_Ref_Offset_With_Tx_Class[txClass] {
+			magOff[i] = o[0]*lw + o[1]
+		}
+		maxRow, maxCol := 0, 0
 		for c := eob - 1; c >= 0; c-- {
 			pos := int(scan[c])
 			row := pos >> bwl
 			col := pos - (row << bwl)
+			li := row*lw + col
 			var level int
 			if c == eob-1 {
 				// coeff_base_eob context.
@@ -380,15 +398,11 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 				level = t.sd.symbol(t.cdf.CoeffBaseEob[txSzCtx][ptype][ectx][:]) + 1
 			} else {
 				// get_coeff_base_ctx
-				mag := 0
-				offs := &Sig_Ref_Diff_Offset[txClass]
-				for idx := 0; idx < SIG_REF_DIFF_OFFSET_NUM; idx++ {
-					refRow := row + offs[idx][0]
-					refCol := col + offs[idx][1]
-					if refRow >= 0 && refCol >= 0 && refRow < height && refCol < width {
-						mag += min(int(abs32(q[(refRow<<bwl)+refCol])), 3)
-					}
-				}
+				mag := min(int(lv[(li+sigOff[0])&levelsMask]), 3) +
+					min(int(lv[(li+sigOff[1])&levelsMask]), 3) +
+					min(int(lv[(li+sigOff[2])&levelsMask]), 3) +
+					min(int(lv[(li+sigOff[3])&levelsMask]), 3) +
+					min(int(lv[(li+sigOff[4])&levelsMask]), 3)
 				bctx := min((mag+1)>>1, 4)
 				if txClass == TX_CLASS_2D {
 					if row == 0 && col == 0 {
@@ -403,19 +417,12 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 					}
 					bctx += Coeff_Base_Pos_Ctx_Offset[min(idx, 2)]
 				}
-				level = t.sd.symbol(baseCdf[bctx][:])
+				level = t.sd.symbol4(&baseCdf[bctx])
 			}
 			if level > NUM_BASE_LEVELS {
 				// coeff_br context.
-				mag := 0
-				offs := &Mag_Ref_Offset_With_Tx_Class[txClass]
-				for idx := 0; idx < 3; idx++ {
-					refRow := row + offs[idx][0]
-					refCol := col + offs[idx][1]
-					if refRow >= 0 && refCol >= 0 && refRow < height && refCol < width {
-						mag += min(int(q[refRow*width+refCol]), COEFF_BASE_RANGE+NUM_BASE_LEVELS+1)
-					}
-				}
+				mag := int(lv[(li+magOff[0])&levelsMask]) + int(lv[(li+magOff[1])&levelsMask]) +
+					int(lv[(li+magOff[2])&levelsMask])
 				mag = min((mag+1)>>1, 6)
 				var brCtx int
 				switch {
@@ -441,7 +448,7 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 					}
 				}
 				for idx := 0; idx < COEFF_BASE_RANGE/(BR_CDF_SIZE-1); idx++ {
-					coeffBr := t.sd.symbol(brCdf[brCtx][:])
+					coeffBr := t.sd.symbol4(&brCdf[brCtx])
 					level += coeffBr
 					if coeffBr < BR_CDF_SIZE-1 {
 						break
@@ -449,7 +456,13 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 				}
 			}
 			q[pos] = int32(level)
+			lv[li&levelsMask] = uint8(level)
+			if level != 0 {
+				maxRow, maxCol = max(maxRow, row), max(maxCol, col)
+			}
 		}
+		clear(lv[:height*lw])
+		t.nzRows, t.nzCols = maxRow+1, maxCol+1
 
 		for c := 0; c < eob; c++ {
 			pos := int(scan[c])
@@ -488,14 +501,14 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 				}
 				sign = t.sd.symbol(t.cdf.DcSign[ptype][dctx][:])
 			} else {
-				sign = t.sd.literal(1)
+				sign = t.sd.bool()
 			}
 			v := int(q[pos])
 			if v > NUM_BASE_LEVELS+COEFF_BASE_RANGE {
 				length := 0
 				for {
 					length++
-					if t.sd.literal(1) != 0 {
+					if t.sd.bool() != 0 {
 						break
 					}
 					if length >= 32 {
@@ -504,7 +517,7 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 				}
 				x := 1
 				for i := length - 2; i >= 0; i-- {
-					x = (x << 1) | t.sd.literal(1)
+					x = (x << 1) | t.sd.bool()
 				}
 				v = x + COEFF_BASE_RANGE + NUM_BASE_LEVELS
 			}
@@ -534,9 +547,9 @@ func (d *decoder) coeffs(plane, startX, startY, txSz int) int {
 	return eob
 }
 
-func abs32(x int32) int32 {
-	if x < 0 {
-		return -x
-	}
-	return x
-}
+// levelsSize bounds tileState.levels: (32+4) x (32+4) entries, rounded up
+// to a power of two so that masked indices need no bounds checks.
+const (
+	levelsSize = 2048
+	levelsMask = levelsSize - 1
+)

@@ -61,9 +61,24 @@ type colorTables struct {
 	cbdt *otcolor.CBDT
 	sbix *otcolor.Sbix
 
+	// lazy: the bitmap records are read from the font file per lookup
+	// (lazyfont.go), so resolved bitmap metrics are memoized in bmMeta
+	// to find decoded glyphs in the cache without reading the file.
+	lazy bool
+
+	// sbixShift moves sbix bitmaps down (em): appleEmojiShift for Apple
+	// Color Emoji, else 0.
+	sbixShift float64
+
 	mu     sync.Mutex
 	paints map[GlyphID]paintMemo
 	hasMap map[GlyphID]bool
+	bmMeta map[bmMetaKey]otcolor.Bitmap // lazy only; PNG is nil
+}
+
+type bmMetaKey struct {
+	gid  GlyphID
+	ppem int // ceil of the device ppem: strike choice only compares integer strike sizes
 }
 
 type paintMemo struct {
@@ -87,11 +102,22 @@ func (f *sfntFace) colorTables() *colorTables {
 		}
 		if lc, dt := f.rawTable("CBLC", maxCBLCBytes), f.rawTable("CBDT", maxFontBytes); lc != nil && dt != nil {
 			ct.cbdt, _ = otcolor.ParseCBDT(lc, dt)
+		} else if r, n, ok := f.lazy.section("CBDT"); ok && lc != nil {
+			ct.cbdt, _ = otcolor.ParseCBDTAt(lc, r, n)
+			ct.lazy = ct.cbdt != nil
 		}
 		if b := f.rawTable("sbix", maxFontBytes); b != nil {
 			if n := f.numGlyphs(); n > 0 {
 				ct.sbix, _ = otcolor.ParseSbix(b, n)
 			}
+		} else if r, size, ok := f.lazy.section("sbix"); ok {
+			if n := f.numGlyphs(); n > 0 {
+				ct.sbix, _ = otcolor.ParseSbixAt(r, size, n)
+				ct.lazy = ct.lazy || ct.sbix != nil
+			}
+		}
+		if ct.sbix != nil && f.Family() == "Apple Color Emoji" {
+			ct.sbixShift = appleEmojiShift
 		}
 		if ct.colr != nil || ct.cbdt != nil || ct.sbix != nil {
 			ct.paints = map[GlyphID]paintMemo{}
@@ -101,6 +127,14 @@ func (f *sfntFace) colorTables() *colorTables {
 	})
 	return f.color
 }
+
+// appleEmojiShift is how much lower than its sbix data says CoreText
+// draws Apple Color Emoji (em). The font's origin offsets and glyf boxes
+// put each 1 em bitmap on the baseline; Safari and every CoreText app
+// draw it 0.125 em lower (20 px at 160 px, single emoji and flags alike,
+// measured on macOS 26), so emoji line up with text as elsewhere on the
+// system. Advances need no change (1 em, as in Safari).
+const appleEmojiShift = 0.125
 
 func (f *sfntFace) numGlyphs() (n int) {
 	defer func() {
@@ -153,6 +187,47 @@ func (ct *colorTables) bitmap(g GlyphID, ppem float64) (otcolor.Bitmap, bool) {
 		return bm, true
 	}
 	return ct.sbix.Glyph(uint16(g), ppem)
+}
+
+// bitmapImage returns the bitmap glyph of g for a device ppem and its
+// decoded image (nil if it does not decode). For lazy tables a memo of
+// the resolved metrics lets cached images be found without file reads.
+func (ct *colorTables) bitmapImage(face uint64, g GlyphID, ppem float64) (otcolor.Bitmap, *image.RGBA, bool) {
+	var mk bmMetaKey
+	if ct.lazy {
+		mk = bmMetaKey{g, int(math.Ceil(math.Min(math.Max(ppem, 0), 1<<16)))}
+		ct.mu.Lock()
+		bm, ok := ct.bmMeta[mk]
+		ct.mu.Unlock()
+		if ok {
+			if img, hit := cachedBitmap(face, g, bm.PPEM); hit {
+				return bm, img, bm.PPEM > 0
+			}
+		}
+	}
+	bm, ok := ct.bitmap(g, ppem)
+	if !ok || bm.PPEM <= 0 {
+		if ct.lazy {
+			ct.memoMeta(mk, otcolor.Bitmap{})
+		}
+		return otcolor.Bitmap{}, nil, false
+	}
+	img := decodedBitmap(face, g, bm)
+	if ct.lazy {
+		meta := bm
+		meta.PNG = nil
+		ct.memoMeta(mk, meta)
+	}
+	return bm, img, true
+}
+
+func (ct *colorTables) memoMeta(k bmMetaKey, bm otcolor.Bitmap) {
+	ct.mu.Lock()
+	if ct.bmMeta == nil || len(ct.bmMeta) >= maxBitmapCacheEntries {
+		ct.bmMeta = map[bmMetaKey]otcolor.Bitmap{}
+	}
+	ct.bmMeta[k] = bm
+	ct.mu.Unlock()
 }
 
 // colorFace returns the sfntFace and color tables behind f, if any.
@@ -827,12 +902,8 @@ func drawBitmapGlyph(c *gfx.Canvas, g Glyph, sf *sfntFace, ct *colorTables, gm g
 	if !finite(devPPEM) {
 		return false
 	}
-	bm, ok := ct.bitmap(g.ID, devPPEM)
-	if !ok || bm.PPEM <= 0 {
-		return false
-	}
-	img := decodedBitmap(sf.id, g.ID, bm)
-	if img == nil {
+	bm, img, ok := ct.bitmapImage(sf.id, g.ID, devPPEM)
+	if !ok || img == nil {
 		return false
 	}
 	w, h := float64(bm.Width), float64(bm.Height)
@@ -842,6 +913,9 @@ func drawBitmapGlyph(c *gfx.Canvas, g Glyph, sf *sfntFace, ct *colorTables, gm g
 	}
 	s := 1 / float64(bm.PPEM)
 	dst := geom.Rect{Min: geom.Point{X: float64(bm.BearingX) * s, Y: -float64(bm.BearingY) * s}}
+	if ct.cbdt == nil {
+		dst.Min.Y += ct.sbixShift // sbix only (bitmap prefers CBDT)
+	}
 	dst.Max = geom.Point{X: dst.Min.X + w*s, Y: dst.Min.Y + h*s}
 	src := geom.Rect{Min: geom.Point{X: float64(ib.Min.X), Y: float64(ib.Min.Y)}, Max: geom.Point{X: float64(ib.Max.X), Y: float64(ib.Max.Y)}}
 	c.Save()
@@ -874,6 +948,23 @@ var bitmapCache = struct {
 	m     map[bitmapKey]*list.Element
 	bytes int
 }{lru: list.New(), m: map[bitmapKey]*list.Element{}}
+
+// cachedBitmap looks a decoded bitmap glyph up without decoding (hit
+// false when it is not cached; a cached failure is a hit with nil). A
+// failed lookup (ppem 0) is a hit with nil too.
+func cachedBitmap(face uint64, gid GlyphID, ppem int) (*image.RGBA, bool) {
+	if ppem <= 0 {
+		return nil, true
+	}
+	bc := &bitmapCache
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	if e, ok := bc.m[bitmapKey{face, gid, ppem}]; ok {
+		bc.lru.MoveToFront(e)
+		return e.Value.(*bitmapEntry).img, true
+	}
+	return nil, false
+}
 
 func decodedBitmap(face uint64, gid GlyphID, bm otcolor.Bitmap) *image.RGBA {
 	key := bitmapKey{face, gid, bm.PPEM}

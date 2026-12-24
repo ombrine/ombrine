@@ -63,6 +63,8 @@ func fontDirsFor(goos string, getenv func(string) string, home string) []string 
 		// Fonts downloaded on demand by the OS (PingFang and other CJK
 		// faces live here on recent macOS versions).
 		dirs = append(dirs, "/System/Library/AssetsV2/com_apple_MobileAsset_Font*")
+	case "android": // also the GOOS=linux build under the Android shell (hostFontOS)
+		dirs = append(dirs, "/system/fonts", "/product/fonts", "/system_ext/fonts", "/vendor/fonts")
 	default: // Linux, BSDs, ...
 		dirs = append(dirs, "/usr/share/fonts", "/usr/local/share/fonts")
 		if home != "" {
@@ -82,6 +84,8 @@ type platformFonts struct {
 	// generic families. Chromium on Linux supports none of them (an
 	// unknown family is skipped).
 	genericAliases map[string]string
+	// fileRefs: entries may name font files (fileRefPrefix, Android)
+	fileRefs bool
 }
 
 var platformCache = map[string]*platformFonts{}
@@ -99,6 +103,10 @@ func init() {
 func platformFontsFor(goos string) *platformFonts {
 	if goos == "ios" {
 		goos = "darwin"
+	}
+	if goos == "android" { // read from the system's fonts.xml on first use (androidfonts.go)
+		androidPlatformOnce.Do(func() { androidPlatform = buildPlatformFonts("android") })
+		return androidPlatform
 	}
 	if p, ok := platformCache[goos]; ok {
 		return p
@@ -214,8 +222,17 @@ func buildPlatformFonts(goos string) *platformFonts {
 			"Songti SC", "Apple Symbols", "Geeza Pro", "Thonburi", "Kohinoor Devanagari",
 			"Arial Unicode MS", "STIX Two Math", "Times",
 		}
+	case "android":
+		gen, ali, fb = androidTables(loadAndroidFontConfig())
 	}
-	p := &platformFonts{generic: map[string][]string{}, aliases: map[string][]string{}, genericAliases: map[string]string{}}
+	return assemblePlatformFonts(goos, gen, ali, fb)
+}
+
+// assemblePlatformFonts merges the native tables of goos with the base
+// (Linux) tables.
+func assemblePlatformFonts(goos string, gen, ali map[string][]string, fb []string) *platformFonts {
+	p := &platformFonts{generic: map[string][]string{}, aliases: map[string][]string{}, genericAliases: map[string]string{},
+		fileRefs: goos == "android"}
 	if goos == "windows" || goos == "darwin" {
 		for k, v := range map[string]string{"ui-sans-serif": "sans-serif", "ui-serif": "serif", "ui-monospace": "monospace",
 			"ui-rounded": "sans-serif", "-apple-system": "system-ui", "blinkmacsystemfont": "system-ui"} {
@@ -397,7 +414,9 @@ func fontLocations(r io.ReaderAt, size int64) ([]fontLoc, error) {
 	switch binary.BigEndian.Uint32(h[:4]) {
 	case 0x00010000, 0x4F54544F, 0x74727565:
 		if size > maxFontBytes {
-			return nil, errBadFont
+			// too large for memory: loaded as a standalone sfnt without
+			// its big bitmap tables, if the rest fits (lazyfont.go)
+			return []fontLoc{{size: size, extract: true}}, nil
 		}
 		return []fontLoc{{size: size}}, nil
 	}
@@ -586,43 +605,49 @@ func tableChecksum(b []byte) uint32 {
 }
 
 // readFaceData returns the sfnt bytes of a system face and the index to
-// parse it with.
-func readFaceData(e *faceEntry) ([]byte, int, error) {
+// parse it with. A face too large for memory (a collection member or
+// plain sfnt over maxFontBytes) is loaded without its big bitmap tables,
+// returned as lazy tables read from the file per glyph (lazyfont.go).
+func readFaceData(e *faceEntry) ([]byte, int, *lazyTables, error) {
 	f, err := os.Open(e.path)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer f.Close()
 	switch {
 	case e.extract:
 		st, err := f.Stat()
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		b, err := extractSFNT(f, st.Size(), e.index, maxFontBytes)
-		return b, 0, err
+		if err == errFontTooLarge && e.origin == 1 && st.Size() <= maxContainerBytes {
+			b, lt, err := extractLazySFNT(e.path, f, st.Size(), e.index, maxFontBytes)
+			return b, 0, lt, err
+		}
+		return b, 0, nil, err
 	case e.off > 0:
 		if e.size > maxFontBytes {
-			return nil, 0, errFontTooLarge
+			return nil, 0, nil, errFontTooLarge
 		}
 		b := make([]byte, e.size)
 		if _, err := f.ReadAt(b, e.off); err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
-		return b, 0, nil
+		return b, 0, nil, nil
 	}
 	st, err := f.Stat()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	if st.Size() > maxFontBytes {
-		return nil, 0, errFontTooLarge
+		return nil, 0, nil, errFontTooLarge
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxFontBytes+1))
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
-	return b, e.index, nil
+	return b, e.index, nil, nil
 }
 
 // entryReader opens the sfnt data of a system face for table reads.

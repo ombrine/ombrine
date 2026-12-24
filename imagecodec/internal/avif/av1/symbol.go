@@ -143,3 +143,50 @@ func (s *symbolDecoder) literal(n int) int {
 	}
 	return x
 }
+
+// symbol4 is symbol for a 4-symbol CDF (the coefficient base and range
+// CDFs), unrolled and with few data-dependent branches: the decoded
+// symbol is the length of the run of thresholds v0 > v1 > v2 that c lies
+// below, exactly as symbol's loop determines it.
+func (s *symbolDecoder) symbol4(cdf *[5]uint16) int {
+	c := uint32(s.dif >> (ecWindow - 16))
+	r := s.rng
+	r8 := r >> 8
+	var vs [8]uint32
+	vs[0] = r
+	vs[1] = (r8*((32768-uint32(cdf[0]))>>EC_PROB_SHIFT))>>(7-EC_PROB_SHIFT) + EC_MIN_PROB*3
+	vs[2] = (r8*((32768-uint32(cdf[1]))>>EC_PROB_SHIFT))>>(7-EC_PROB_SHIFT) + EC_MIN_PROB*2
+	vs[3] = (r8*((32768-uint32(cdf[2]))>>EC_PROB_SHIFT))>>(7-EC_PROB_SHIFT) + EC_MIN_PROB*1
+	vs[4] = (r8 * ((32768 - uint32(cdf[3])) >> EC_PROB_SHIFT)) >> (7 - EC_PROB_SHIFT)
+	a0 := b2w(c < vs[1])
+	a1 := a0 & b2w(c < vs[2])
+	a2 := a1 & b2w(c < vs[3])
+	ret := a0 + a1 + a2
+	u, v := vs[ret&7], vs[(ret+1)&7]
+	s.dif -= uint64(v) << (ecWindow - 16)
+	s.normalize(u - v)
+	if !s.disableUpdate {
+		cnt := cdf[4]
+		rate := 5 + uint(b2w(cnt > 15)) + uint(b2w(cnt > 31))
+		for i := uint(0); i < 3; i++ {
+			x := cdf[i]
+			if i < ret {
+				x -= x >> rate
+			} else {
+				x += (32768 - x) >> rate
+			}
+			cdf[i] = x
+		}
+		if cnt < 32 {
+			cdf[4] = cnt + 1
+		}
+	}
+	return int(ret)
+}
+
+func b2w(b bool) uint {
+	if b {
+		return 1
+	}
+	return 0
+}

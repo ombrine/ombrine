@@ -1,3 +1,5 @@
+// Derived from IJG libjpeg (IJG licence); see THIRD_PARTY_NOTICES.md.
+
 package jpeg
 
 import "image"

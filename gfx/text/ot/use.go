@@ -1,3 +1,5 @@
+// Derived from HarfBuzz, MIT; see THIRD_PARTY_NOTICES.md.
+
 package ot
 
 // Universal Shaping Engine subset (HarfBuzz hb-ot-shaper-use): clusters of
