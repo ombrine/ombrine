@@ -1,0 +1,11 @@
+{
+  "touchsel.share": {"en": "Share", "fr": "Partager"},
+  "touchsel.web_search": {"en": "Web search", "fr": "Recherche Web"},
+  "touchsheet.clear": {"en": "Clear", "fr": "Effacer"},
+  "touchsheet.day": {"en": "Day", "fr": "Jour"},
+  "touchsheet.hour": {"en": "Hour", "fr": "Heure"},
+  "touchsheet.minute": {"en": "Minute", "fr": "Minute"},
+  "touchsheet.month": {"en": "Month", "fr": "Mois"},
+  "touchsheet.week": {"en": "Week", "fr": "Semaine"},
+  "touchsheet.year": {"en": "Year", "fr": "Année"}
+}

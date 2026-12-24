@@ -1,0 +1,6 @@
+{
+  "profilelock.in_use": {"en": "Your profile is in use by another Ombrine window. This is a temporary private session: nothing will be saved.", "zh-CN": "您的配置文件正被另一个 Ombrine 窗口使用。这是临时隐私会话：不会保存任何内容。"},
+  "profilelock.still_in_use": {"en": "Your profile is still in use. Close the other Ombrine window, then try again.", "zh-CN": "您的配置文件仍在使用中。请关闭另一个 Ombrine 窗口，然后重试。"},
+  "profilelock.opening": {"en": "Opening your profile…", "zh-CN": "正在打开您的配置文件…"},
+  "profilelock.continue_temporary": {"en": "Continue in a temporary session", "zh-CN": "继续使用临时会话"}
+}

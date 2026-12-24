@@ -1,0 +1,5 @@
+{
+  "phone_hang.notice": {"en": "This page isn't responding", "ru": "Страница не отвечает"},
+  "phone_hang.wait": {"en": "Wait", "ru": "Подождать"},
+  "tabswitcher.close_all": {"en": "Close all tabs", "ru": "Закрыть все вкладки"}
+}

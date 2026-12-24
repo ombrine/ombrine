@@ -1,0 +1,11 @@
+{
+  "touchsel.share": {"en": "Share", "zh-CN": "分享"},
+  "touchsel.web_search": {"en": "Web search", "zh-CN": "网页搜索"},
+  "touchsheet.clear": {"en": "Clear", "zh-CN": "清除"},
+  "touchsheet.day": {"en": "Day", "zh-CN": "日"},
+  "touchsheet.hour": {"en": "Hour", "zh-CN": "时"},
+  "touchsheet.minute": {"en": "Minute", "zh-CN": "分"},
+  "touchsheet.month": {"en": "Month", "zh-CN": "月"},
+  "touchsheet.week": {"en": "Week", "zh-CN": "周"},
+  "touchsheet.year": {"en": "Year", "zh-CN": "年"}
+}

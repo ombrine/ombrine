@@ -1,0 +1,5 @@
+{
+  "phone_hang.notice": {"en": "This page isn't responding", "zh-CN": "此网页无响应"},
+  "phone_hang.wait": {"en": "Wait", "zh-CN": "等待"},
+  "tabswitcher.close_all": {"en": "Close all tabs", "zh-CN": "关闭所有标签页"}
+}

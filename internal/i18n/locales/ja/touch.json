@@ -1,0 +1,11 @@
+{
+  "touchsel.share": {"en": "Share", "ja": "共有"},
+  "touchsel.web_search": {"en": "Web search", "ja": "ウェブ検索"},
+  "touchsheet.clear": {"en": "Clear", "ja": "クリア"},
+  "touchsheet.day": {"en": "Day", "ja": "日"},
+  "touchsheet.hour": {"en": "Hour", "ja": "時"},
+  "touchsheet.minute": {"en": "Minute", "ja": "分"},
+  "touchsheet.month": {"en": "Month", "ja": "月"},
+  "touchsheet.week": {"en": "Week", "ja": "週"},
+  "touchsheet.year": {"en": "Year", "ja": "年"}
+}

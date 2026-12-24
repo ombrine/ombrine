@@ -1,0 +1,6 @@
+{
+  "profilelock.in_use": {"en": "Your profile is in use by another Ombrine window. This is a temporary private session: nothing will be saved.", "fr": "Votre profil est utilisé par une autre fenêtre d’Ombrine. Ceci est une session privée temporaire : rien ne sera enregistré."},
+  "profilelock.still_in_use": {"en": "Your profile is still in use. Close the other Ombrine window, then try again.", "fr": "Votre profil est toujours utilisé. Fermez l’autre fenêtre d’Ombrine, puis réessayez."},
+  "profilelock.opening": {"en": "Opening your profile…", "fr": "Ouverture de votre profil…"},
+  "profilelock.continue_temporary": {"en": "Continue in a temporary session", "fr": "Continuer en session temporaire"}
+}

@@ -1,0 +1,11 @@
+{
+  "touchsel.share": {"en": "Share", "ru": "Поделиться"},
+  "touchsel.web_search": {"en": "Web search", "ru": "Поиск в интернете"},
+  "touchsheet.clear": {"en": "Clear", "ru": "Очистить"},
+  "touchsheet.day": {"en": "Day", "ru": "День"},
+  "touchsheet.hour": {"en": "Hour", "ru": "Час"},
+  "touchsheet.minute": {"en": "Minute", "ru": "Минута"},
+  "touchsheet.month": {"en": "Month", "ru": "Месяц"},
+  "touchsheet.week": {"en": "Week", "ru": "Неделя"},
+  "touchsheet.year": {"en": "Year", "ru": "Год"}
+}

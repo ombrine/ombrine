@@ -1,0 +1,11 @@
+{
+  "touchsel.share": {"en": "Share", "ko": "공유"},
+  "touchsel.web_search": {"en": "Web search", "ko": "웹 검색"},
+  "touchsheet.clear": {"en": "Clear", "ko": "지우기"},
+  "touchsheet.day": {"en": "Day", "ko": "일"},
+  "touchsheet.hour": {"en": "Hour", "ko": "시"},
+  "touchsheet.minute": {"en": "Minute", "ko": "분"},
+  "touchsheet.month": {"en": "Month", "ko": "월"},
+  "touchsheet.week": {"en": "Week", "ko": "주"},
+  "touchsheet.year": {"en": "Year", "ko": "연도"}
+}

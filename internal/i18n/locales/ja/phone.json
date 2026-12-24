@@ -1,0 +1,5 @@
+{
+  "phone_hang.notice": {"en": "This page isn't responding", "ja": "このページは応答していません"},
+  "phone_hang.wait": {"en": "Wait", "ja": "待機"},
+  "tabswitcher.close_all": {"en": "Close all tabs", "ja": "すべてのタブを閉じる"}
+}

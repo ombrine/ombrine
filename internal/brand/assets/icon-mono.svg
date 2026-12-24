@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<g transform="scale(10.24)">
+  <path fill-rule="evenodd" fill="#102B40" d="M2 50A48 48 0 1 0 98 50A48 48 0 1 0 2 50ZM28 64Q14 61 11 43Q26 44 31 57C36 30 61 16 88 26Q86 42 70 54Q68.5 55 66 55.1Q51 55.5 40 64Q38.5 65.2 34 65Q39 78 24 86Q19 74 28 64ZM65 60Q60 78 39 81Q44 63 65 60Z"/>
+  <circle fill="#102B40" cx="74" cy="35" r="4"/>
+</g>
+</svg>
