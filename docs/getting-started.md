@@ -7,17 +7,26 @@ on the first start, and find your way around the toolbar.
 
 Ombrine is a single program with no installer. Download the archive for your
 system from [GitHub Releases](https://github.com/ombrine/ombrine/releases),
-unpack it and run the program. Each archive also holds `LICENSE` and
-`THIRD_PARTY_NOTICES.md`.
+unpack it and run the program. Each archive also holds `LICENSE`,
+`README.md` and `THIRD_PARTY_NOTICES.md` (plus a `share/` folder with the
+desktop entry and icons on Linux).
 
-The release builds aren't code-signed yet, so Windows and macOS warn you the
-first time you open them. The steps below show how to get past the warning.
+The desktop builds aren't code-signed, so Windows and macOS warn you the
+first time you open them: Windows SmartScreen says the publisher is
+unknown, and macOS Gatekeeper blocks the app as coming from an
+unidentified developer. The steps below show how to get past the warning.
+Before you do, you can check that the file you downloaded is the one the
+release published, with the `SHA256SUMS` file next to it: see
+[Verify the download](updates.md#verify-the-download). The Android APK is
+signed with the project's release key, and the release notes give that
+key's certificate fingerprint.
 
 To build Ombrine from source instead, see [Building](building.md).
 
 ### Linux
 
-1. Download `ombrine-VERSION-linux-amd64.tar.gz`.
+1. Download `ombrine-VERSION-linux-amd64.tar.gz` (or
+   `ombrine-VERSION-linux-arm64.tar.gz`).
 2. Unpack it and run the program:
 
    ```sh
@@ -32,18 +41,30 @@ Ombrine works on X11 and on Wayland. It picks Wayland when
 
 This build uses the system's VA-API library (libva), when there is one, to
 decode video in hardware, so it needs a glibc-based distribution. The
-`linux-amd64-static` archive runs anywhere, including on musl-based systems
-such as Alpine, but it plays no H.264 video.
+`linux-amd64-static` and `linux-arm64-static` archives run anywhere,
+including on musl-based systems such as Alpine, but they use no hardware
+video (so no H.264 video) and no GPU for WebGL (WebGL is drawn in
+software).
 
-To get an icon in your applications menu, see the desktop entry steps in
-[Releasing](releasing.md#icons) (`cmd/mkicons -xdg`).
+To add Ombrine to your applications menu, copy `ombrine` to a folder on
+your `PATH` (such as `~/.local/bin`) and copy the archive's `share/` folder
+into `~/.local/share/`:
+
+```sh
+cp -r share/* ~/.local/share/
+```
+
+If you built Ombrine from source, see [Releasing](releasing.md#icons)
+(`cmd/mkicons -xdg`).
 
 ### Windows
 
-1. Download `ombrine-VERSION-windows-amd64.zip`.
+1. Download `ombrine-VERSION-windows-amd64.zip` (or
+   `ombrine-VERSION-windows-arm64.zip`).
 2. Right-click the file, choose **Extract All**, and open the folder.
 3. Double-click `ombrine.exe`. If Windows SmartScreen says it protected your
-   PC, click **More info**, then **Run anyway**.
+   PC (the publisher is unknown because the program isn't code-signed),
+   click **More info**, then **Run anyway**.
 
 You need Windows 10 or later.
 
@@ -53,15 +74,19 @@ You need Windows 10 or later.
    Intel Macs).
 2. Double-click it to unzip it, and drag **Ombrine** to your
    Applications folder.
-3. Open Ombrine from Applications. Releases aren't notarised by Apple yet, so
-   the first launch is blocked as an app from an unidentified developer.
-   Allow it once in either of these ways:
-   - right-click (or Control-click) **Ombrine** in Applications, choose
-     **Open**, then click **Open** in the dialog (macOS 14 and earlier);
-   - or open **System Settings › Privacy & Security** (on macOS 12: System
-     Preferences › Security & Privacy › General), find the message about
-     Ombrine, click **Open Anyway** and confirm. This works on every
+3. Open Ombrine from Applications. The app isn't signed or notarized with
+   Apple, so Gatekeeper blocks the first launch: macOS 15 and later say
+   Apple could not verify that Ombrine is free of malware, earlier versions
+   that it comes from an unidentified developer.
+   - In that dialog, click **Done** (**Cancel** on older versions), not
+     **Move to Trash**.
+   - Then open **System Settings › Privacy & Security** (on macOS 12:
+     System Preferences › Security & Privacy › General), find the message
+     about Ombrine, click **Open Anyway** and confirm. This works on every
      version, and is the only way on macOS 15 and later.
+   - On macOS 14 and earlier you can instead right-click (or
+     Control-click) **Ombrine** in Applications, choose **Open**, then
+     click **Open** in the dialog.
 
    After that, Ombrine opens like any other app.
 
@@ -93,7 +118,9 @@ Chromebook, or an x86_64 emulator.
    ```
 
    To update, use `adb install -r` with the new APK. Your bookmarks,
-   history and settings are kept.
+   history and settings are kept. Android accepts the update only if the
+   new APK is signed with the same key as the installed one (see
+   [Updating Ombrine](updates.md#replace-the-program)).
 
 **Install without a computer:** open the APK on the phone (for example
 from your downloads), and allow your file manager or browser to
@@ -119,18 +146,23 @@ What works in this preview:
 - mobile pages: sites get the mobile version, and pages without one are
   shown fitted to the screen; zoom with two fingers or a double tap.
   **Desktop site** in the menu shows the desktop version.
+- video on the phone's hardware decoders; on sites allowed to use them
+  (YouTube is), a playing video is shown on its own hardware layer behind
+  the page, for smooth playback at low battery use. Videos inside frames,
+  and videos a page draws into a canvas, are shown the ordinary way.
 
 Still missing:
 
 - private tabs;
-- video and audio.
+- the microphone and camera (video calls).
 
 See [android/README.md](../android/README.md) for the status.
 
 ## Choose your privacy settings on the first start
 
 The first time you start Ombrine with a new profile, it opens the welcome
-page.
+page. Until you act on it, Ombrine connects nowhere: it downloads no list and
+no dictionary and looks up no address.
 
 ![The welcome page, with the three starting points](images/welcome.png)
 
@@ -142,6 +174,12 @@ settings:
 | **Strict** (Recommended, the default) | Blocks ads and trackers and third-party cookies, sends Global Privacy Control, and turns on HTTPS-Only mode and secure DNS. A few sites may need an exception, such as cross-site sign-ins or plain HTTP pages. |
 | **Balanced** | Blocks ads and trackers, keeps third-party cookies separate per site, and sends Global Privacy Control. Nearly every site works. |
 | **Chrome-like** | Like a default Chrome: ads, trackers and third-party cookies are allowed and no Global Privacy Control signal is sent. The least private. |
+
+Each card also says what that starting point downloads, and from where:
+Strict and Balanced download the ad, tracker, phishing and malware lists
+from `easylist.to`, GitHub (uBlock Origin) and GitLab, and refresh them
+when the lists ask; Chrome-like downloads only the phishing and malware
+lists; Strict also uses secure DNS through Cloudflare.
 
 All three warn about phishing and malware sites, using lists kept on your
 computer; you can turn that off in Settings. A new profile starts in Strict
@@ -157,7 +195,11 @@ The welcome page makes no network request, and Ombrine sends no telemetry.
 For the details of each setting, see
 [Privacy and security](privacy-security.md).
 
-When you're ready, click **Start browsing**.
+When you're ready, click **Start browsing**: that keeps the settings shown
+and starts the downloads. Choosing a starting point, or opening a site
+yourself (typing an address, a bookmark, a link), also starts them. If you
+close Ombrine without doing any of these, nothing was downloaded and the
+welcome page opens again next time. See [Privacy statement](privacy.md).
 
 ## Bring your bookmarks and passwords
 
@@ -220,9 +262,8 @@ Ombrine's menus, settings, messages and error pages are available in
 English, French (Français), Spanish (Español), German (Deutsch), Italian
 (Italiano), Brazilian Portuguese (Português), Russian (Русский),
 Japanese (日本語), Korean (한국어) and Simplified Chinese (简体中文). The
-languages after Spanish are machine translated and marked so in the
-settings: some wording may be odd, and newer text may still show in
-English. By default the interface follows your system's language: the display language in Windows, the preferred
+languages after Spanish are machine translated: some wording may be odd,
+and newer text may still show in English. By default the interface follows your system's language: the display language in Windows, the preferred
 languages in macOS, the system language on Android, and `LANGUAGE`,
 `LC_ALL`, `LC_MESSAGES` or `LANG` on Linux. If your system uses another
 language, Ombrine uses English.

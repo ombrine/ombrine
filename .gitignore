@@ -20,3 +20,9 @@ zz*
 /perfbench
 /test262
 /perfbench-*
+
+# website output (go run ./cmd/mksite)
+/_site/
+*.p12
+*.jks
+*.keystore

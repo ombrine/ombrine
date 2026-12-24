@@ -16,8 +16,8 @@ keyboard. A web page can't take them over.
 | Reopen the last closed tab | Ctrl+Shift+T | ⇧⌘T |
 | Next tab | Ctrl+Tab or Ctrl+Page Down | ⌃Tab or ⌃Page Down |
 | Previous tab | Ctrl+Shift+Tab or Ctrl+Page Up | ⌃⇧Tab or ⌃Page Up |
-| Go to tab 1 to 8 | Ctrl+1 to Ctrl+8 | ⌘1 to ⌘8 |
-| Go to the last tab | Ctrl+9 | ⌘9 |
+| Go to tab 1 to 8 | Ctrl+1 to Ctrl+8 (on Linux also Alt+1 to Alt+8) | ⌘1 to ⌘8 |
+| Go to the last tab | Ctrl+9 (on Linux also Alt+9) | ⌘9 |
 | Move the tab left or right | Ctrl+Shift+Page Up, Ctrl+Shift+Page Down | ⌃⇧Page Up, ⌃⇧Page Down |
 | Search your open tabs | Ctrl+Shift+A | ⇧⌘A |
 | New window | Ctrl+N | ⌘N |

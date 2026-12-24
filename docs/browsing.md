@@ -1,8 +1,8 @@
 # Browsing
 
 This chapter covers everyday browsing: the address bar, tabs and windows,
-private windows, bookmarks, history, finding text, zoom, dark mode and reader
-view.
+private windows, bookmarks, history, finding text, scrolling, zoom, dark
+mode and reader view.
 
 ![Ombrine with four tabs and the bookmarks bar](images/browsing.png)
 
@@ -31,7 +31,8 @@ address bar**. The choices are:
 
 - **Built-in (about:search)**, the default: a results page built from
   DuckDuckGo's results, which runs no script;
-- **DuckDuckGo**, **Google**, **Bing** or **Startpage**;
+- **DuckDuckGo**, **Startpage**, **Google**, **Bing**, **Brave Search**,
+  **Qwant**, **Ecosia** or **Mojeek**;
 - a custom search URL that contains `%s` where the search words go.
 
 The new tab page has a search box for the same engine, and tiles of the
@@ -87,10 +88,18 @@ keep their title and icon, and reload when you go back to them. Tabs playing
 sound or holding text you typed into a form are kept. It's on by default,
 after one hour. Change it in Settings › Advanced › Performance.
 
+The pages you leave also stay in memory for a while, so that Back and
+Forward show them at once. How much is kept follows your device's memory,
+and less is kept for about ten minutes after memory ran short. To keep
+less, set **Back/forward cache** in the same place to Smaller (at most two
+pages per tab, in a quarter of that memory) or Off (Back and Forward then
+load the page again).
+
 ### Background tabs save power
 
-A tab you can't see (another tab is in front, or it has just opened in the
-background) slows down its page's timers, the way Chrome does:
+A tab you can't see (another tab is in front, it has just opened in the
+background, or its window is minimised) slows down its page's timers, the
+way Chrome does:
 
 - At once, the page's `setTimeout` and `setInterval` callbacks run at most
   once a second, all together on the whole second.
@@ -109,8 +118,13 @@ Some tabs keep running normally:
   Teams or Discord keep working in the background.
 - Ombrine's own pages aren't slowed down.
 
-Web workers and service workers aren't slowed down either. A minimised
-window doesn't count as hidden yet.
+Web workers and service workers aren't slowed down either.
+
+A minimised window counts as hidden too: its current tab is treated like a
+background tab until you bring the window back. This works on Windows,
+macOS and Linux with X11. On Wayland it works when your desktop tells
+apps that a window is hidden (its "suspended" state); not all desktops
+do.
 
 A hidden tab also stops drawing. Its animations (`requestAnimationFrame`)
 pause until you go back to it, and it updates its layout at most once a
@@ -224,8 +238,9 @@ closed**.
 Press Ctrl+H (⌘Y on macOS) or choose ☰ › **History** to open about:history.
 Search it with the box at the top, and delete single pages or a selection.
 
-To delete history together with cookies, cache and other data, press
-Ctrl+Shift+Delete. See
+To delete history together with cookies, cache and other data, click
+**Clear browsing data…** next to the search box, or press
+Ctrl+Shift+Delete (⇧⌘Delete on macOS). See
 [Clear browsing data](privacy-security.md#clear-browsing-data).
 
 ## Find text on a page
@@ -239,6 +254,19 @@ shows the match count.
 Press Enter or F3 for the next match, and Shift+Enter or Shift+F3 for the
 previous one. Press Esc to close the find bar. Find also searches PDF files
 open in the viewer.
+
+## Scroll pages
+
+By default, each notch of the mouse wheel scrolls the page right away,
+without animation, so pages feel faster to move through. The keyboard
+(arrows, Page Up, Page Down, Space) scrolls without animation too.
+Touchpads and high-resolution wheels always track directly without
+animation.
+
+To animate mouse-wheel scrolling instead, turn on Settings › Appearance ›
+**Smooth scrolling**. The change takes effect right away in open tabs. It
+stays off while your system's reduced-motion accessibility setting is on,
+and never turns off smooth scrolling requested by a page itself.
 
 ## Zoom in and out
 

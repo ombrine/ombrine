@@ -66,6 +66,25 @@ exceptions today:
   They are our code now: wazero is not a `go.mod` dependency, and only
   `wasm/...` may import that directory.
 
+## No JIT compiler
+
+JavaScript and WebAssembly run in interpreters, and that is deliberate.
+A JIT compiler turns code from the web into machine code at run time.
+JIT bugs are one of the most common ways attackers break out of a
+browser, and a JIT needs memory that is both writable and executable,
+which defeats protections the rest of the browser relies on.
+
+Ombrine will not take a JIT unless it comes with a complete, verified
+proof of its security: machine-checked, covering the compiler's output
+and not only its design. As far as we know, no web browser's JIT has
+that today. Until one does, please don't open a pull request that adds a
+JIT, a baseline compiler or any other generation of native code at run
+time: it won't be merged.
+
+Speed work on the interpreters is very welcome: faster dispatch, inline
+caches, better object layouts, less allocation, profile-guided
+optimization. Measure it, and keep the rules in this file.
+
 ## Untrusted input must never panic or hang
 
 A web page, an image or a network peer must never be able to crash the

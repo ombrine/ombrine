@@ -8,7 +8,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.1.0] - Unreleased
 
 The first release: a desktop web browser written entirely in Go, with its
-own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
+own engine. It runs on Linux (X11 and Wayland), Windows and macOS, and
+as an early preview on Android.
 
 ### Added
 
@@ -20,6 +21,10 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   an XML parser for SVG and XHTML documents.
 - DOM with events, ranges, selection, mutation observers, Shadow DOM,
   custom elements and contenteditable editing.
+- XPath 1.0 (`document.evaluate`, `XPathEvaluator`, `XPathExpression`
+  and `XPathResult`), with Chromium's result orders and errors (99.5% of
+  the WPT domxpath subtests). Expressions run under work, size and
+  nesting limits, so a hostile one fails instead of freezing the page.
 - CSS: Selectors Level 4 (including `:has()`), cascade layers, nesting,
   `@scope`, custom properties and `@property`, container queries, colour
   spaces, math functions, CSS animations and transitions, the Web
@@ -33,10 +38,16 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   interpreter with inline caches, lazy compilation, a code cache, modules,
   import maps, `Intl`, and its own regular expression engine. It passes
   99.39% of test262. Every script runs under time and memory limits.
-- WebAssembly 2.0 (without SIMD), run by a bounds-checked interpreter with
-  no executable memory, with the JavaScript API and streaming compilation.
+- WebAssembly 2.0 and the proposals Chrome turns on by default (SIMD and
+  relaxed SIMD, threads, exception handling, tail calls, typed function
+  references, GC, multi-memory and memory64), run by a bounds-checked
+  interpreter with no executable memory, with the JavaScript API and
+  streaming compilation.
+- `SharedArrayBuffer` and Atomics on cross-origin isolated pages, as in
+  Chrome.
 - Software WebGL 1 and WebGL 2, with a GLSL ES compiler and a multi-threaded
-  rasteriser.
+  rasteriser. On Linux, sites you allow can use the GPU instead, through a
+  sandboxed helper process (see Browser below).
 - Canvas 2D, SVG (including SMIL animation and `foreignObject`), web fonts
   (WOFF, WOFF2, variable and colour fonts) and OpenType shaping for complex
   scripts (Arabic, Hebrew, Indic, Thai, Khmer, Myanmar, Hangul and others).
@@ -44,30 +55,78 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   and ICO.
 - Web platform APIs: fetch, XMLHttpRequest, WebSocket, EventSource, Streams,
   compression streams, Web Crypto (including SHA-3, ML-KEM and ML-DSA),
-  workers, MessageChannel and BroadcastChannel, IndexedDB, the Cache API,
-  localStorage, `navigator.storage` with quotas, the Storage Access API,
-  Web Locks, the Clipboard API, notifications, Intersection, Resize and
-  Performance observers, the Fullscreen API, and Web Authentication
-  (passkeys).
+  workers and service workers, MessageChannel and BroadcastChannel,
+  IndexedDB, the Cache API, localStorage, `navigator.storage` with
+  quotas, the Storage Access API, Web Locks, the Clipboard API,
+  notifications, Intersection, Resize and Performance observers, the
+  Fullscreen API, and Web Authentication (passkeys).
 - Media: audio decoders (Opus, AAC and HE-AAC, Vorbis, MP3, FLAC, PCM);
-  video decoders (VP8, VP9 and AV1, plus H.264 through the system's
-  hardware or OS codecs); MP4, WebM, Ogg and other containers; Media Source
-  Extensions; text tracks; media controls; Web Audio with AudioWorklet;
-  and MediaRecorder.
+  video decoders (VP8, VP9 and AV1, plus H.264 and HEVC through the
+  system's hardware or OS codecs); MP4, WebM, Ogg and other containers;
+  Media Source Extensions; text tracks; media controls; Web Audio with
+  AudioWorklet; MediaRecorder; and WebCodecs.
 - WebRTC for video calls: SDP negotiation, ICE, STUN, TURN and mDNS,
   DTLS-SRTP, data channels, congestion control, jitter buffers, echo
   cancellation and noise suppression, a ported Opus encoder, a real-time
   VP8 encoder, camera, microphone and screen capture on every platform,
   and hardware H.264 (VA-API and V4L2 on Linux, Media Foundation on
-  Windows, VideoToolbox on macOS). It is off by default; turn it on in
-  about:settings, or for one run with `-webrtc`.
-- Back/forward cache with Chromium's eligibility rules.
+  Windows, VideoToolbox on macOS), and encoded transforms for end-to-end
+  encrypted calls. It is on by default; turn it off in Settings › Site
+  settings › Camera, microphone and WebRTC, or for one run with
+  `-no-webrtc` (see [docs/calls.md](docs/calls.md)).
+- Back/forward cache with Chromium's eligibility rules, sized to the
+  device's memory, with Smaller and Off choices in Settings › Advanced ›
+  Performance.
+- Closing a tab or window, or quitting, unloads pages as Chrome does
+  (`visibilitychange`, `pagehide`, then `unload`), so they can save their
+  state or send a last beacon.
 - Content Security Policy.
 
 #### Browser
 
-- Tabs with pinning, muting, search, a memory saver, and vertical tabs;
-  several windows; session restore after a restart or a crash.
+- Tabs with pinning, muting, groups, search, a memory saver, and vertical
+  tabs; several windows; session restore after a restart or a crash.
+- The interface in ten languages: English, French, Spanish, German,
+  Italian, Brazilian Portuguese, Russian, Japanese, Korean and Simplified
+  Chinese. It follows the system's language; choose another in Settings ›
+  Appearance › Language of Ombrine, or for one run with `-ui-lang`. The
+  languages after Spanish are machine translated (see
+  [docs/getting-started.md](docs/getting-started.md#change-the-language)).
+- Memory savings: elements share their computed styles, compiled
+  JavaScript and layout boxes are compact, animated images decode their
+  frames as they play, pictures far from view are dropped and decoded
+  again when needed, and closed pages are freed completely.
+- When memory runs short, Ombrine frees its caches, the pages kept for the
+  Back button and what background tabs can work out again before it stops
+  a tab.
+- Background tabs, and tabs in a minimised window, stop drawing and slow
+  down their timers as Chrome does. Tabs playing sound or in a call keep
+  running (see
+  [docs/browsing.md](docs/browsing.md#background-tabs-save-power)).
+- One Ombrine per profile: starting it again opens your link in the
+  running window, as Chrome does. If that window doesn't answer, a bar
+  offers to try again or to continue in a temporary session. Headless,
+  `-dump` and `-mcp` runs with `-profile` take the same lock. Ctrl+C or a
+  stop signal saves the session and profile before exiting, and a profile
+  file that can't be loaded is copied aside before anything is saved
+  over it (see [docs/command-line.md](docs/command-line.md)).
+- Autoplay setting, as in Firefox: Allow audio and video, Limit sound (Chrome's
+  policy), Block audio, or Block audio and video (the default), globally and
+  per site (Settings › Site settings › Autoplay, or the site information
+  popup). A blocked video shows its play button; video calls keep playing on
+  sites with camera or microphone permission; headless runs keep Chrome's
+  policy (see [docs/privacy-security.md](docs/privacy-security.md#autoplay)).
+- Hardware video per site: hardware and system codecs are used on a
+  built-in list of big video and call sites and on the sites you allow
+  (Settings › Site settings › Hardware video, or the site information
+  popup); other sites use Ombrine's own VP8, VP9 and AV1 decoders, and a
+  bar asks once when a video needs H.264 (see
+  [docs/privacy-security.md](docs/privacy-security.md#hardware-video)).
+- GPU 3D graphics per site, on Linux: WebGL can use the GPU, in a
+  sandboxed helper process, for the sites you allow (Settings › Site
+  settings › 3D graphics (GPU), or the site information popup). A bar
+  offers it when a page's 3D graphics are too slow in software (see
+  [docs/privacy-security.md](docs/privacy-security.md#3d-graphics-and-the-gpu)).
 - Address bar suggestions from history, bookmarks and open tabs; a
   choice of search engine.
 - Bookmarks with folders, a bookmarks bar, an editor, and HTML import and
@@ -77,6 +136,10 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   toolbar.
 - Light and dark themes for the browser and its internal pages, and a
   forced dark mode for pages.
+- Smooth scrolling for the mouse wheel in Settings › Appearance (off by
+  default so wheel notches jump immediately, applying live to open tabs
+  and honouring the system's reduced-motion setting; see
+  [docs/browsing.md](docs/browsing.md#scroll-pages)).
 - Private windows (Ctrl+Shift+N), and an option to always open private
   windows (off by default).
 - Containers: separate identities (such as Work or Banking), each with its
@@ -87,22 +150,43 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
 - Content blocker compatible with Adblock Plus and uBlock Origin filter
   lists, with an element picker and zapper, your own filters, a request
   log (about:blocked), and per-site styles.
+- Scriptlet rules of uBlock Origin lists (`##+js(...)`, such as
+  `set-constant` and `json-prune`) run natively in Go on pages where
+  JavaScript is on: they remove in-player ads and anti-adblock walls.
+  Filter lists cannot hand pages free-form code: scriptlets that put
+  list-supplied values into page JavaScript or the DOM may only choose
+  from Ombrine's fixed vocabulary (plus bounded JSON whose string leaves
+  are in that vocabulary for trusted rules), free-form text and regex
+  backreferences are refused, and executable targets stay blocked;
+  skipped rules are counted in `about:blocked`. Known gap, to be closed
+  in 0.1.1: storage keys and JSON keys from a list are not yet limited,
+  and a page that evaluates or decodes such data could still be steered
+  into running list-chosen code.
+- The Strict and Balanced starting points also turn on uBlock filters and
+  the new uBlock filters – Quick fixes list (from `ublockorigin.github.io`),
+  which carry most of the rules against YouTube ads. A profile that already
+  used uBlock filters gets Quick fixes once.
 - Password manager and autofill, with an encrypted vault protected by the
   OS keyring or a primary password, Chrome-format CSV import and export,
   and passkeys.
 - Profile backup and restore to one passphrase-encrypted file.
 - Reader view; text mode in the terminal (`-text`) and text dumps
   (`-dump`).
-- Built-in PDF viewer with form filling; printing with print preview, Save
-  as PDF, and printing to CUPS, network (IPP Everywhere) and Windows
-  printers; save page as a single file (MHTML) or as a complete web page.
+- Built-in PDF viewer with a resizable thumbnails and outline sidebar
+  (persisted per profile, with keyboard and touch support) and form
+  filling; browser zoom (Ctrl+plus/minus/0, Ctrl+wheel, the menu, pinch)
+  zooms the PDF pages while the viewer's toolbar and sidebar stay at
+  100%, as in Chromium; printing with print preview, Save as PDF, and
+  printing to CUPS, network (IPP Everywhere) and Windows printers; save
+  page as a single file (MHTML) or as a complete web page.
 - Spell checking with Hunspell-compatible dictionaries.
 - Accessibility: an accessibility tree exposed through AT-SPI2 on Linux,
   UI Automation on Windows and NSAccessibility on macOS; caret browsing
   and forced colours.
 - AI assistant side panel (off until you configure a provider), working
   with Anthropic, OpenAI, Gemini, Mistral, xAI, OpenRouter and local
-  servers, with confirmation before sensitive actions.
+  servers, with confirmation before sensitive actions, and translation of
+  pages in place.
 - Built-in MCP server (`-mcp`) so that AI agents can drive the browser.
 - about:inspect, a page console, and "Copy as cURL" / "Copy as fetch" for
   requests.
@@ -112,6 +196,7 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   browser never contacts a release server, and new versions come from
   [GitHub Releases](https://github.com/ombrine/ombrine/releases) (see
   [docs/updates.md](docs/updates.md)).
+- about:ombrine, a small easter egg.
 - Headless mode for screenshots (`-headless -o out.png URL`).
 
 #### Platforms
@@ -123,8 +208,30 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   WASAPI audio, toast notifications, DPAPI).
 - macOS: a Cocoa backend through purego (IME, AudioQueue, the Keychain,
   notifications), and `cmd/mkapp` to build a universal app bundle.
-- The browser also builds for WebAssembly and runs inside another browser
-  (`cmd/wasmdemo`); this is a demonstration.
+- Android (preview): an APK for Android 10 and later (64-bit phones and
+  tablets, Chromebooks, x86_64 emulators) that you install yourself. It
+  has a phone layout with a tab switcher, a find bar and the menu as a
+  bottom sheet; the system keyboard; touch gestures, text selection and
+  pickers for menus and dates; mobile pages with a Desktop site choice;
+  and downloads saved to the Downloads folder; video and audio (H.264,
+  VP9, AV1 and other formats through the phone's hardware decoders, in a
+  separate process), with sound that keeps playing in the background and
+  pauses for calls. Hardware video layers: a playing video is decoded
+  straight to its own surface behind the page, so YouTube plays at a
+  steady 30 frames per second on a Pixel 10a with almost no browser CPU
+  per frame; a video that a page reads back (canvas, WebGL, WebCodecs),
+  styles with effects a plain rectangle cannot show (rotation, opacity,
+  filters, rounded corners), or that sits in a frame, stays on the
+  software path. Private tabs and the microphone are not there yet
+  (see
+  [docs/getting-started.md](docs/getting-started.md#android)).
+- WebAssembly (preview): the browser builds to WebAssembly and runs
+  inside another browser (`cmd/wasmdemo`, `cmd/wsproxy`), with touch
+  support (tap, drag scrolling with momentum, long-press context menu,
+  pinch zoom and an on-screen keyboard for editable fields), Safari
+  "Add to Home Screen" support, for developers (`cmd/wasmdemo/README.md`).
+  Web archives and an iPhone/iPad guide will follow once the setup has
+  pairing and HTTPS.
 - Product name, logo and icons for every platform (`cmd/mkicons`).
 
 #### Privacy
@@ -135,12 +242,32 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   welcome page (Chrome-like: no content blocker, third-party cookies
   allowed, no Global Privacy Control). Every setup turns on the phishing
   and malware lists.
+- No network until you act: in the browser window, a new profile
+  connects nowhere (no list or dictionary download, no DNS lookup) until
+  you choose a starting point, press Start browsing or open a site
+  yourself. Each starting point says on the welcome page what it
+  downloads and from where. A spelling dictionary is downloaded only the
+  first time a text field gets the focus, with a note naming the server.
 - Third-party cookies are partitioned by top-level site in every setup,
   and so are the HTTP cache, connection pools and storage.
 - Global Privacy Control is sent by default.
 - Lookalike domain warnings, and an option to clear browsing data on exit.
 - The user agent string is Chrome-compatible, with an ` Ombrine/x.y`
   token added.
+- Browser identity, for sites that break: Ombrine can present itself as
+  Chrome, Edge, Firefox or Safari on Windows, macOS, Linux, Android or
+  iOS, or as curl or wget, for all sites (Settings › Site compatibility)
+  or one site (site information button), or for one run (`-ua
+  firefox-linux`). The user agent, navigator values, client hints and
+  Accept headers change together; the engine does not.
+- With the default identity, Chrome or Edge, HTTP/2 connections are set
+  up the way Chrome sets them up: the same connection settings and
+  window sizes, header order and request priorities. The Firefox,
+  Safari, curl and wget identities keep the previous behaviour.
+- On sites without hardware video, what a page can learn from codec
+  support (`canPlayType`, Media Capabilities, WebCodecs, WebRTC) is the
+  same on every computer, whatever its graphics hardware. Sites without
+  the GPU permission see only the software WebGL renderer.
 
 #### Developer tools and tests
 
@@ -152,39 +279,243 @@ own engine. It runs on Linux (X11 and Wayland), Windows and macOS.
   with Chromium (`cmd/printoracle`); speed comparisons with Chromium on
   recorded sites and scenarios (`cmd/perfbench`); and WebRTC
   interoperability tests (`cmd/rtcinterop`).
+- Memory benchmarks against Chromium (`cmd/membench`) and long scripted
+  browsing sessions that track memory and responsiveness over hours
+  (`cmd/soak`); see [docs/testing.md](docs/testing.md).
 - Fuzz targets for every parser of untrusted input, with time and memory
   budgets checked on each input (`internal/fuzzcheck`).
-- Reproducible builds, and `cmd/release-sign` to sign release checksum
-  files (see [docs/releasing.md](docs/releasing.md)).
+- Reproducible builds (see [docs/releasing.md](docs/releasing.md)).
+- `scripts/release.sh`, one release build script with selectable targets
+  (Linux, Windows and macOS on amd64 and arm64, a universal macOS app,
+  Android): it writes the archives, `BUILDINFO.txt` and `SHA256SUMS`, and
+  signs the APK on the owner's machine in a separate `sign-apk` step.
+
+### Changed
+
+- Automatic downloads are off by default: a download a site starts
+  without your click asks first (**Allow** or **Block**), with no free
+  first download, and the answer is kept per site in **Settings › Site
+  settings › Automatic downloads**. An option there restores Chrome's
+  one download per tab without asking (see
+  [docs/files-and-printing.md](docs/files-and-printing.md#downloads-that-need-a-decision)).
+- Releases publish the archives with a plain `SHA256SUMS` checksum file,
+  without a signature or a release signing key. `cmd/release-sign` is
+  kept but releases don't use it (see
+  [docs/updates.md](docs/updates.md#verify-the-download)).
+- Smoother scrolling of pages with side margins or a sticky sidebar, such
+  as Settings, on desktop and Android: the compositor no longer redraws
+  frames it has already shown and scrolls a lone sticky sidebar itself.
+
+- The per-site data list and the hardware video site lists moved out of
+  Settings to pages of their own: **Cookies and site data** shows a
+  summary with **See all site data** (search, sort by size, per-site
+  delete, Delete all; long lists show 100 sites at a time), and
+  **Hardware video** shows a summary with **Manage sites** (see
+  [docs/privacy-security.md](docs/privacy-security.md#delete-one-sites-data)).
+- Faster JavaScript on scripts that call through bound functions and
+  `Function.prototype.call` (common in obfuscated and bundled code):
+  these calls no longer allocate, and `call` on common built-ins such as
+  `charCodeAt`, `push`, `pop` and `hasOwnProperty` goes straight to their
+  fast paths (15% to 40% faster on such workloads).
+- Release builds use profile-guided optimization: `go build` applies the
+  committed CPU profile `cmd/browser/default.pgo` (JavaScript about 3%
+  faster; see [docs/building.md](docs/building.md#profile-guided-optimization)).
+- Memory budgets force at most one garbage collection every 5 seconds
+  across the whole browser, so many tabs at their limits no longer stall
+  it with back-to-back collections; an allocation that still doesn't fit
+  is refused.
+
+### Fixed
+
+- Short sounds now end on real audio outputs (PulseAudio and PipeWire):
+  a clip used to stop just before its end and never fire `ended`.
+- Lines of text that fall back to a taller font (for example Chinese or
+  Japanese characters) now get a line box tall enough for that font, as
+  in Chromium, so centred labels sit where Chromium puts them.
+- Cookie banners that wrap DOM methods and call a clean iframe's copy
+  from the wrapper (Osano, on Flickr) no longer freeze the page in
+  endless recursion: a method called across same-origin frames runs the
+  other frame's original implementation, not the page's replacement.
+- Pages with a very large JavaScript heap no longer spend a large share
+  of the CPU measuring their memory use: the measurement takes at most
+  about 5% of a core and backs off while its answer can't change, and a
+  script that allocates without bound is still stopped.
+- Discord: its whole theme applies (a limit on custom properties dropped
+  part of it), content inside SVG `foreignObject` is placed and measured
+  correctly, and its app loader starts.
+- Site compatibility: `select` text clipping and arrow position, fixed
+  table layouts growing past their percentage columns, the minimum size
+  of `fit-content` flex items, `::-webkit-scrollbar` styles, and very
+  long unbroken lines, which are now laid out in linear time.
+- Calls: Jitsi no longer freezes the H.264 video Ombrine sends, setting
+  up the video encoder or decoder is retried when it fails at first, and
+  call statistics keep following a stream when the sender changes it.
+- Fixes from daily use in text mode, image display, the PDF viewer and
+  reader view.
+- Quitting, closing a window and stopping Ombrine with a signal no
+  longer wait for pages that hang: every tab closes in parallel under
+  one shared 3-second deadline, slow `visibilitychange`, `pagehide` and
+  `unload` handlers and busy frames are cut off, and a window asks its
+  tabs whether they may close within 2 seconds in all instead of one
+  after another. The session, cookies and site data are still saved
+  before the profile is released.
+- Headless mode: screenshots leave out the scrollbar, as Chrome's do;
+  `-full` screenshots load the lazy images of the captured area first;
+  `BROWSER_COLOR_SCHEME` (and an explicit theme in `-profile`) also
+  applies to headless, `-dump` and `-mcp` runs; and `-dump` keeps link
+  numbers inside bordered buttons.
+- The browser's own pages share one header: Help, History, Bookmarks,
+  Downloads and Settings, with the current page marked instead of its
+  title repeated beside it, and text mode no longer starts on the
+  current page's own link. about:history has a Clear browsing data
+  button next to its search box.
+- Pages that script a same-origin frame no longer stop settling their
+  promises for good after a proxy trap reached back into the frame while
+  a property was being defined on it (the page then waited forever, for
+  example on a timer set through the frame's `setTimeout`).
+- Keyboard navigation and accessibility: permission prompts and the
+  downloads bubble are reachable with `F6` and operable by keyboard;
+  tab-modal dialogs (`beforeunload`, caret browsing, JavaScript dialogs),
+  the find bar and the bookmark editor support full `Tab` cycling with
+  clear focus rings (and `F6` no longer traps inside the find bar);
+  `about:bookmarks` reflows without horizontal scrolling at 200% zoom;
+  and overlay infobars stay hidden over Print Preview and dialogs.
+- Menus, popups and overlays: overflowing desktop menus clamp to the
+  window height and scroll (including at 2× display scale); the site
+  information popup widens to fit translated labels; `Ctrl+A`/`C`/`V`/`X`
+  no longer closes the bookmark editor or password bubble; the bookmark
+  editor's Remove button and root folder names work in every language;
+  toolbar tooltips hide when an overlay opens; and `Ctrl+J` closes the
+  downloads bubble.
+- First run and settings: before first-run consent, `about:settings`
+  shows filter and threat lists as not downloaded instead of queued (and
+  **Update now** starts downloading); **Start browsing** focuses the
+  address bar on `about:newtab`; primary and danger buttons in Settings
+  dialogs keep their accent and red styles, toasts no longer block
+  clicks beneath them, and the welcome tour's AI assistant icon and
+  shortcut label match the toolbar.
+- Text mode (`-text`): arrow keys move spatially between links and fields
+  (`Left`/`Right` on the same row, `Up`/`Down` across rows with column
+  memory; `Backspace` and `Alt+Left`/`Alt+Right` navigate history),
+  `Space` paging no longer toggles scroll-focused checkboxes, search
+  highlights stay cleared after `Esc` or navigation, same-document
+  fragment jumps clear the loading indicator and move focus on screen,
+  and checkbox and multi-select rendering is cleaner.
 
 ### Security
 
+- No DRM, by design: Ombrine ships no closed content-decryption module
+  (such as Widevine), so all the code that handles web content is open and
+  memory-safe. DRM-protected streams (Netflix, Disney+, Prime Video,
+  Spotify) don't play; see [docs/faq.md](docs/faq.md).
 - Every input from the web is parsed by memory-safe Go code. There is no
-  cgo; system libraries are called only for macOS frameworks and Linux
-  VA-API (hardware video), through purego.
+  cgo. System libraries are called through purego only for macOS
+  frameworks, Linux VA-API (hardware video) and, in the GPU helper, the
+  system's OpenGL ES driver.
+- Hardware and system video codecs (VA-API and V4L2 on Linux,
+  VideoToolbox on macOS, Media Foundation on Windows) run in a separate,
+  sandboxed media helper process, not in the browser: namespaces,
+  Landlock and seccomp on Linux, a deny-by-default sandbox profile on
+  macOS, an AppContainer in a job on Windows. On Windows, GPU video
+  decoding is on by default in the helper. GPU drivers for WebGL run only
+  in the sandboxed GPU helper, for the sites you allow (see
+  [docs/security-model.md](docs/security-model.md#native-drivers-and-codecs)).
 - Origin isolation for frames and storage, CORS, mixed-content blocking,
   HSTS with a preload list, sandboxed iframes, `frame-ancestors` and
-  `X-Frame-Options`, Permissions-Policy, private network access checks at
-  connection time, and blocked access to cloud metadata addresses.
+  `X-Frame-Options`, Permissions-Policy, Subresource Integrity, Trusted
+  Types, private network access checks at connection time, and blocked
+  access to cloud metadata addresses.
+- Every TLS connection (pages, WebSocket, the HTTPS proxy, DNS over HTTPS
+  and over TLS, TURN over TLS) sends the same ClientHello, closer to
+  Chrome's: its cipher suites and key-exchange groups, with an X25519 key
+  share next to the post-quantum one. Private windows now look the same
+  on the wire as normal ones, and still never resume a session. The four
+  static-RSA cipher suites Chrome still offers are left out, so TLS 1.2
+  connections always have forward secrecy.
+- The built-in HSTS preload list is now Chromium's full list (about
+  98,000 sites) plus Ombrine's own additions, compiled in and refreshed
+  with each release.
+- Certificate revocation from stapled OCSP responses: a connection whose
+  server staples a valid "revoked" status fails with a certificate error,
+  and certificates that require stapling (OCSP Must-Staple) fail without a
+  valid response. The browser never contacts certificate authorities to
+  check revocation.
+- The address bar no longer shows the previous page's padlock while a
+  navigation is pending, and error pages no longer rename history entries
+  or fetch the blocked site's icon.
 - `file:` pages get opaque per-file origins, and the profile and system
   folders are protected from them.
 - Network, script, layout, image and media work is bounded per page, so a
   hostile page can't exhaust memory or freeze the browser.
+- Canvas memory covers `ImageData` buffers and the temporary layers of
+  canvas filters and shadows: over the page's canvas budget, creating an
+  `ImageData` throws a `RangeError` and the filtered or shadowed drawing
+  is skipped.
 - Fixes for the findings of several external security reviews, each with
   a regression test (see [docs/security-status.md](docs/security-status.md)).
+- WebAssembly: fixed constant-expression reference decoding, validator
+  stack and fan-out bounds, interruptible reference and cast branches,
+  cross-store GC isolation, AudioWorklet CSP and `SharedArrayBuffer`
+  checks, and per-realm Wasm memory limits.
+- Networking and DNS: fixed IPv6 literal host checks, multi-dot HSTS
+  bypass, local loopback pinning for `*.localhost`, nested decompression
+  ratio and buffer limits, HTTPS proxy `407` handling, redirect-chain
+  credentials and Fetch Metadata, HTTP cache `304` revalidation, and
+  per-identity connection pool separation.
+- Content blocker: bounded filter-list regex expansion, per-request
+  regex work, procedural cosmetic rules and per-document selectors;
+  tightened `trusted-*` scriptlet gating and blocked private-network and
+  cloud-metadata redirects during list downloads.
+- Android: fixed `:media` session leaks on failed decoder opens,
+  authenticated notification click intents with a per-process token,
+  strictly validated incoming web URLs, refused package and executable
+  file opens, sealed frame buffers against shrinking, and fixed
+  touch-gesture and reply-descriptor races.
+- Sandboxed helpers and platform backends: tightened Linux seccomp
+  (`PR_SET_PDEATHSIG`, `prlimit64`, `sched_setaffinity`) and `-tags
+  nogpu` codec and purego confinement, isolated GPU hang attribution and
+  zeroed readback memory, fixed D-Bus portal file-descriptor parsing,
+  XKB parser recursion, X11 and Wayland bounds, and desktop file-open
+  safety rules.
 
 ### Known limitations
 
-- Ombrine runs as a single process. Pages are isolated by the engine, not
-  by an operating-system sandbox.
+- Web pages run in a single process: they are isolated from each other by
+  the engine, not by an operating-system sandbox. Only video codecs and
+  GPU drivers run in sandboxed helper processes.
 - There are no extensions and no sync.
-- WebGL renders in software; there is no GPU acceleration yet.
-- WebAssembly has no SIMD, threads or exception handling.
+- JavaScript is interpreted (bytecode, no JIT): pages that run a lot of
+  script, such as large web apps and games, can be slower than in Chrome.
+- Sites behind Cloudflare and similar bot checks can take much longer
+  than in Chrome to get through the check, and on some sites Cloudflare's
+  "Verify you are human" check doesn't complete. This is being worked on.
+- WebGL renders in software by default; GPU rendering runs in a
+  sandboxed helper only for sites you allow (Settings › Site settings ›
+  3D graphics).
+- WebAssembly is interpreted (no JIT): SIMD and exception handling
+  work, but heavy Wasm apps are much slower than in Chrome.
 - On Linux without VA-API (or a V4L2 codec) there is no H.264, so some
   video calls (Teams, Webex) have no video. See
   [docs/calls.md](docs/calls.md) and `rtc/LIMITATIONS.md`.
-- The `novaapi` Linux build is static but has no hardware video.
-- Release binaries are not code-signed or notarized yet.
-- Android is not supported.
+- The static Linux build (`-tags "novaapi nogpu"`) has no hardware video
+  and no GPU WebGL.
+- Calls are new. Only Jitsi Meet and BigBlueButton were tested in real
+  calls; Whereby, Google Meet, Teams, Webex, Zoom and Discord are not
+  verified yet. End-to-end encrypted calls (Discord, and Jitsi with
+  encryption on) use much more processor time than in Chrome.
+- On Linux, hardware video and GPU 3D graphics need unprivileged user
+  namespaces. Where the system disables them, both stay off unless you
+  allow a reduced sandbox in Settings.
+- On Windows, GPU video decoding in the media helper has not been tested
+  on real graphics cards yet. If a hardware decoder fails to open, the
+  system's software decoder takes over.
+- Desktop release binaries are not code-signed or notarized: Windows
+  SmartScreen and macOS Gatekeeper warn the first time you open them (see
+  [docs/getting-started.md](docs/getting-started.md#install-ombrine)).
+- The release's `SHA256SUMS` file is not signed: it catches a damaged or
+  altered download, not a compromised release page. Ombrine doesn't tell
+  you about new versions; watch the GitHub releases.
+- Android is a preview: a sideloaded APK, no app store and no automatic
+  updates.
 
 [0.1.0]: https://github.com/ombrine/ombrine/releases

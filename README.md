@@ -11,7 +11,8 @@ Ombrine is a desktop web browser with its own engines: HTML, CSS,
 JavaScript, SVG, fonts, image decoders, PDF, media, WebRTC and WebAssembly,
 all written in Go. Everything that comes from the web is parsed by
 memory-safe Go code, never by C libraries, and the network stack uses Go's
-own TLS. Ombrine blocks ads and trackers from the start, uses secure DNS and
+own TLS. It is not built on Blink (Chromium), WebKit (Safari), Gecko
+(Firefox) or Ladybird. Ombrine blocks ads and trackers from the start, uses secure DNS and
 HTTPS-Only mode in new profiles, and sends no telemetry.
 
 ![Ombrine showing an article, with tabs and the bookmarks bar](docs/images/browsing.png)
@@ -32,8 +33,8 @@ HTTPS-Only mode in new profiles, and sends no telemetry.
 - **PDF:** a built-in viewer that fills in forms, printing to your printers,
   and PDF export with real text and links.
 - **Save pages** as a complete web page, a single MHTML file, HTML or text.
-- **Calls:** WebRTC with camera, microphone and screen sharing (off by
-  default).
+- **Calls:** WebRTC with camera, microphone and screen sharing (on by
+  default; turn it off in Settings or with `-no-webrtc`).
 - **Media:** VP8, VP9 and AV1 video and the common audio formats decoded in
   Go; H.264 and HEVC through the system's hardware decoders.
 - **Text mode:** a full browser in your terminal, plus `-dump` to print
@@ -55,20 +56,23 @@ HTTPS-Only mode in new profiles, and sends no telemetry.
 
 | System | Versions | Notes |
 |---|---|---|
-| Linux | X11 or Wayland, amd64 | The standard build uses VA-API (libva) for hardware video and needs glibc. A static build runs anywhere but has no H.264. |
-| Windows | 10 and later, amd64 | |
+| Linux | X11 or Wayland, amd64 and arm64 | The standard build uses VA-API (libva) for hardware video and needs glibc. A static build runs anywhere but has no H.264 or GPU WebGL. |
+| Windows | 10 and later, amd64 and arm64 | |
 | macOS | 12 and later, Apple silicon and Intel | One universal `Ombrine.app`, not notarized (allow it once with Open Anyway). |
 
-From source, Ombrine also builds for other architectures, such as arm64.
-Android is a research project only.
+From source, Ombrine also builds for other architectures.
+Android is an early preview: an APK you install yourself (see
+[Getting started](docs/getting-started.md#android)).
 
 ## Install
 
 Download the archive for your system from
 [GitHub Releases](https://github.com/ombrine/ombrine/releases), unpack it and
 run `ombrine` (`ombrine.exe` on Windows, `Ombrine.app` on macOS). There's no
-installer. The builds aren't code-signed yet, so Windows and macOS ask you to
-confirm the first time: [Getting started](docs/getting-started.md) shows how.
+installer. The desktop builds aren't code-signed, so Windows and macOS ask
+you to confirm the first time: [Getting started](docs/getting-started.md)
+shows how, and [Updating Ombrine](docs/updates.md#verify-the-download) how
+to check a download against `SHA256SUMS`.
 
 ### Build from source
 
@@ -103,24 +107,27 @@ keys in [Keyboard shortcuts](docs/shortcuts.md).
 
 ## Status and limitations
 
-Ombrine is young: it's nearing its first public release, and many everyday
-sites work well. Please know its limits before you rely on it:
+Ombrine is young: this is its first public release (0.1.0), and many
+everyday sites work well. Please know its limits before you rely on it:
 
-- **No operating-system sandbox.** Ombrine runs as a single process. Its
-  safety comes from memory-safe parsing and strict limits, not from
-  isolating pages in separate processes. See the
+- **Web pages share one process, without an operating-system sandbox.**
+  Their safety comes from memory-safe parsing and strict limits, not from
+  isolating pages in separate processes. Only video codecs and GPU
+  drivers run in sandboxed helper processes. See the
   [security model](docs/security-model.md).
 - **Slower on heavy web apps.** JavaScript and WebAssembly run in
   interpreters, without a JIT compiler.
-- **WebGL runs in software.** GPU acceleration isn't done yet, so 3D-heavy
-  pages are slow.
-- **No extensions, by design**, and no sync or DRM (so no Netflix,
-  Disney+, Prime Video or Spotify in the browser; see the
-  [FAQ](docs/faq.md)). You have the source: to add a feature or customize
-  the browser, change it and [build your own](docs/building.md).
+- **WebGL runs in software by default**, so 3D-heavy pages are slow. On
+  Linux, sites you allow can use the GPU, in a sandboxed helper process
+  (Settings › Site settings › 3D graphics (GPU)).
+- **No extensions and no DRM, by design**: no closed decryption module
+  runs in the browser, so Netflix, Disney+, Prime Video and Spotify don't
+  play (see the [FAQ](docs/faq.md)). There's no sync either. You have the
+  source: to add a feature or customize the browser, change it and
+  [build your own](docs/building.md).
 - **Some sites break.** The engines are new; if a page doesn't work, see
   [Troubleshooting](docs/troubleshooting.md) and please report it.
-- **Unsigned builds** for now, and **no automatic updates, by design**:
+- **Unsigned desktop builds**, and **no automatic updates, by design**:
   Ombrine never checks for new versions. You're responsible for keeping
   track of releases: download them from GitHub Releases and check them
   yourself ([Updating Ombrine](docs/updates.md)).

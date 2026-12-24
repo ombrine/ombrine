@@ -1,0 +1,216 @@
+{{define "main"}}
+<div class="wrap prose">
+<h1>Features</h1>
+<p class="lead">Ombrine is a complete desktop browser: tabs, bookmarks,
+passwords, PDF, printing and calls, with privacy settings that start
+strict. Here is what it does, and what it doesn't do yet.</p>
+
+<h2 id="privacy">Privacy by default</h2>
+<ul>
+<li>A built-in content blocker, third-party cookies blocked or kept per
+site, DNS over HTTPS, HTTPS-Only mode, Global Privacy Control, and
+phishing and malware lists checked on your computer.</li>
+<li>No telemetry: no usage statistics, no crash reports, no analytics, no
+account.</li>
+<li>Choose a starting point on the welcome page: <strong>Strict</strong> (the
+default for new profiles), <strong>Balanced</strong> or
+<strong>Chrome-like</strong>.</li>
+<li>Third-party cookies, the HTTP cache, connection pools and storage are
+partitioned by top-level site in every setup.</li>
+<li>Lookalike domain warnings, and an option to clear browsing data on
+exit.</li>
+<li>Chromium's full HSTS preload list (about 98,000 sites, compiled in and
+refreshed with each release) and certificate revocation checks from stapled
+OCSP responses (including OCSP Must-Staple), without ever contacting
+certificate authorities.</li>
+<li>Trusted certificate authorities for your own servers (in Settings or
+with <code>-extra-ca</code>); connections verified only by an authority you
+added show a blue padlock with a dot in the address bar.</li>
+<li>Chrome-like TLS and HTTP/2 on the wire: a ClientHello matching Chrome's
+cipher suites and key-exchange groups (minus static RSA, keeping forward
+secrecy in TLS 1.2, and identical in private windows) and Chrome-like
+HTTP/2 settings, header order and request priorities.</li>
+</ul>
+<p class="shot">{{img .Root "docs/images/welcome.png" "The welcome page: choose Strict, Balanced or Chrome-like" true}}</p>
+<p>More: <a href="docs/privacy-security.html">Privacy and security</a>,
+<a href="docs/privacy.html">Privacy statement</a> (every connection Ombrine
+makes on its own).</p>
+
+<h2 id="javascript">JavaScript under your control</h2>
+<p>JavaScript is on by default. One button in the toolbar sets each site to
+Blocked, First-party only or Allowed, and a pin remembers the choice.
+Settings can block scripts everywhere and allow them per site. More:
+<a href="docs/javascript.html">JavaScript</a>.</p>
+
+<h2 id="blocker">Content blocker</h2>
+<p>Compatible with Adblock Plus and uBlock Origin filter lists, with an
+element picker and zapper, your own filters, a request log
+(<code>about:blocked</code>) and per-site styles. uBlock Origin scriptlet rules
+(<code>##+js(...)</code>) run natively in Go on pages where JavaScript is on,
+removing YouTube in-player ads and anti-adblock walls; filter lists never
+become executable page code, even from trusted lists. Strict and Balanced
+turn on uBlock filters and uBlock filters – Quick fixes automatically. More:
+<a href="docs/content-blocker.html">Content blocker</a>.</p>
+
+<h2 id="tabs">Tabs, windows and containers</h2>
+<ul>
+<li>Pinned tabs, tab groups, vertical tabs, tab search, session restore
+after a restart or a crash, and Memory Saver.</li>
+<li>Address bar suggestions from history, bookmarks and open tabs, and a
+choice of search engine.</li>
+<li>Fast shutdown: quitting or closing a window closes tabs in parallel
+under one shared 3-second deadline, cutting off hanging unload handlers
+while still saving your session, cookies and site data.</li>
+<li>Private windows, and an option to always open private windows.</li>
+<li>Containers: separate identities (such as Work or Banking), each with
+its own cookies, cache and site data.</li>
+</ul>
+<p class="shot">{{img .Root "docs/images/vtabs.png" "Tabs on the side, with a pinned tab and a group" true}}</p>
+<p>More: <a href="docs/browsing.html">Browsing</a>,
+<a href="docs/profiles-containers.html">Profiles, containers and private
+windows</a>.</p>
+
+<h2 id="passwords">Passwords and passkeys</h2>
+<p>A password manager with an encrypted vault, protected by the system's
+keyring or a primary password, with Chrome-format CSV import and export,
+passkeys and address autofill. You can back up your whole profile to one
+passphrase-encrypted file. More: <a href="docs/passwords.html">Passwords and
+passkeys</a>.</p>
+
+<h2 id="reading">Reading</h2>
+<p>Reader view, find in page, zoom, light and dark themes, and a forced
+dark mode for pages. Spell checking uses Hunspell-compatible
+dictionaries.</p>
+<p class="shot">{{img .Root "docs/images/reader.png" "Reader view, with its settings bar" true}}</p>
+
+<h2 id="pdf">PDF, printing and saving</h2>
+<p>A built-in PDF viewer that fills in forms; printing with a print
+preview to CUPS, network (IPP Everywhere) and Windows printers; PDF export
+with real text and links. Save pages as a complete web page, a single
+MHTML file, HTML or text. Automatic downloads are off by default: a
+download a site starts without your click asks first (Allow or Block),
+remembered per site in Settings. More: <a href="docs/files-and-printing.html">Files,
+printing and PDF</a>.</p>
+
+<h2 id="calls">Calls and media</h2>
+<ul>
+<li>WebRTC video calls with camera, microphone and screen sharing. It is
+on by default; turn it off in Settings or with <code>-no-webrtc</code>. More:
+<a href="docs/calls.html">Video calls</a>.</li>
+<li>Per-site autoplay control: blocks audio and video by default (a blocked
+video shows a play button), with Allow, Limit sound and Block audio choices
+globally and per site. Video calls keep playing on sites with camera or
+microphone permission.</li>
+<li>VP8, VP9 and AV1 video and the common audio formats are decoded in Go;
+H.264 and HEVC go through the system's hardware decoders.</li>
+</ul>
+
+<h2 id="text">Text mode and headless use</h2>
+<p>A full browser in your terminal (<code>ombrine -text</code>), where arrow
+keys move spatially between links and fields, plus
+<code>-dump</code> to print pages as text, JSON or Markdown. Without a window,
+Ombrine takes screenshots, prints to PDF and saves pages. More:
+<a href="docs/text-mode.html">Text mode</a>,
+<a href="docs/command-line.html">Command line</a>.</p>
+
+<h2 id="ai">AI, on your terms</h2>
+<p>An optional assistant panel that does nothing until you add a model
+provider (Anthropic, OpenAI, Gemini, Mistral, xAI, OpenRouter or a local
+server), and asks before sensitive actions. A built-in MCP server lets AI
+agents drive the browser with the permissions you grant. More:
+<a href="docs/assistant.html">The AI assistant</a>,
+<a href="docs/mcp.html">MCP server</a>.</p>
+
+<h2 id="devtools">Developer tools</h2>
+<p>A console (<code>about:inspect</code>) with logs, network requests and element
+inspection, and "Copy as cURL" or "Copy as fetch" for requests.</p>
+
+<h2 id="a11y">Accessibility and languages</h2>
+<ul>
+<li>Screen reader support on Linux (AT-SPI2), Windows (UI Automation) and
+macOS (NSAccessibility); keyboard access to the toolbar, tabs and menus;
+caret browsing and forced colours.</li>
+<li>Ombrine's own menus and settings are in English, French, Spanish,
+German, Italian, Brazilian Portuguese, Russian, Japanese, Korean and
+Simplified Chinese. The languages after Spanish are machine
+translated.</li>
+</ul>
+
+<h2 id="engine">Under the hood</h2>
+<p>Every engine in Ombrine was written for it, in Go. It does not run on
+Blink (Chromium, Edge, Brave, Opera), WebKit (Safari), Gecko (Firefox) or
+Ladybird:</p>
+<ul>
+<li>An HTML parser following the WHATWG specification, and an XML parser
+for SVG and XHTML.</li>
+<li>CSS with Selectors Level 4 (including <code>:has()</code>), cascade layers,
+nesting, container queries, custom properties, animations and
+transitions.</li>
+<li>Layout: block, inline, floats, flexbox, grid with subgrid, tables,
+multi-column, vertical writing modes, bidirectional text and paged layout
+for printing.</li>
+<li>A JavaScript engine for modern ECMAScript: a bytecode compiler and
+interpreter with its own regular expression engine. It passes 99.39% of
+test262.</li>
+<li>WebAssembly 2.0 and the proposals Chrome turns on by default (SIMD,
+threads, exception handling, garbage collection and more), run by a
+bounds-checked interpreter with no executable memory.</li>
+<li>WebGL 1 and WebGL 2 in software, or on the GPU in a sandboxed helper
+process for the sites you allow (on Linux).</li>
+<li>Canvas 2D, SVG, web fonts and OpenType
+shaping for complex scripts.</li>
+<li>Image decoders for PNG/APNG, JPEG, GIF, WebP, AVIF, BMP and ICO.</li>
+<li>Its own window backends for X11, Wayland, Windows and macOS.</li>
+<li>Release builds use profile-guided optimisation (a committed CPU profile
+in <code>cmd/browser/default.pgo</code>, making JavaScript about 3%
+faster).</li>
+</ul>
+<p>The <a href="changelog.html">changelog</a> lists everything in detail. And
+if you ever wonder what the browser is named after, type
+<code>about:ombrine</code> in the address bar.</p>
+
+<h2 id="limitations">Limitations</h2>
+<ul>
+<li>Web pages run in a single process: they are isolated from each other
+by the engine, not by an operating-system sandbox. Only video codecs and
+GPU drivers run in sandboxed helper processes.</li>
+<li>JavaScript and WebAssembly are interpreted, without a JIT, so large web
+apps and games can be slower than in Chrome.</li>
+<li>Typical Cloudflare-protected sites work; only the strictest challenge
+may show the "Verify you are human" checkbox, which can take longer than in
+Chrome or fail to complete.</li>
+<li>WebGL renders in software by default; GPU rendering runs in a sandboxed
+helper only for sites you allow, on Linux.</li>
+<li>No extensions, by design, and no sync.</li>
+<li>On Linux without VA-API there is no H.264, so some video calls have no
+video.</li>
+<li>The desktop builds are not code-signed or notarized, and there are no
+automatic updates, both by design.</li>
+<li>Android is an early preview: a signed APK you install yourself, with no
+app store and no automatic updates.</li>
+</ul>
+
+<h2 id="drm">No DRM, by design</h2>
+<p>Ombrine ships no closed content-decryption module (such as Widevine), so
+all the code that handles web content is open and memory-safe. The other
+side of that choice: DRM-protected streams such as Netflix, Disney+, Prime
+Video and Spotify don't play. See the <a href="docs/faq.html#why-cant-i-watch-netflix-disney-prime-video-or-spotify">FAQ</a>.</p>
+
+<h2 id="platforms">Supported systems</h2>
+<div class="table" tabindex="0">
+<table>
+<thead>
+<tr><th scope="col">System</th><th scope="col">Versions</th><th scope="col">Notes</th></tr>
+</thead>
+<tbody>
+<tr><td>Linux</td><td>X11 or Wayland, amd64 and arm64</td><td>The standard build uses VA-API (libva) for hardware video and needs glibc. A static build runs anywhere but has no H.264 or GPU WebGL.</td></tr>
+<tr><td>Windows</td><td>10 and later, amd64 and arm64</td><td></td></tr>
+<tr><td>macOS</td><td>12 and later, Apple silicon and Intel</td><td>One universal app, not notarized: allow it once with Open Anyway.</td></tr>
+<tr><td>Android</td><td>10 and later, 64-bit (arm64 and x86_64)</td><td>An early preview, installed from the APK file. Not on any app store.</td></tr>
+</tbody>
+</table>
+</div>
+<p>From source, Ombrine also builds for other architectures. See
+<a href="download.html">Download</a>.</p>
+</div>
+{{end}}

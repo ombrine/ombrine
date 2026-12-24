@@ -40,44 +40,31 @@ the newest release and download, into one folder:
 
 - the archive for your system (the same one you installed from, see
   [Getting started](getting-started.md#install-ombrine)):
-  - `ombrine-VERSION-linux-amd64.tar.gz`, or
-    `ombrine-VERSION-linux-amd64-static.tar.gz` for the static build;
-  - `ombrine-VERSION-windows-amd64.zip`;
-  - `ombrine-VERSION-macos.zip`;
-- `SHA256SUMS` (the SHA-256 checksum of every file of the release);
-- `SHA256SUMS.sig` (the release key's signature of `SHA256SUMS`);
-- `release-key.pub.pem` (the release public key).
+  - Linux: `ombrine-VERSION-linux-amd64.tar.gz` or
+    `ombrine-VERSION-linux-arm64.tar.gz`, or the static build
+    `ombrine-VERSION-linux-amd64-static.tar.gz` or
+    `ombrine-VERSION-linux-arm64-static.tar.gz`;
+  - Windows: `ombrine-VERSION-windows-amd64.zip` or
+    `ombrine-VERSION-windows-arm64.zip`;
+  - macOS: `ombrine-VERSION-macos.zip` (one app for Apple silicon and
+    Intel Macs);
+  - Android: `ombrine-VERSION-android.apk`;
+- `SHA256SUMS` (the SHA-256 checksum of every file of the release).
 
 Read the release notes too: they say when a release fixes a security
 problem.
 
 ## Verify the download
 
-Checking takes two steps: the signature proves that `SHA256SUMS` comes from
-the project's release key, and the checksum proves that your archive is the
-one listed there. Run the commands in the folder you downloaded to.
+`SHA256SUMS` lists the SHA-256 checksum of every file of the release.
+Checking your download against it shows that the file wasn't corrupted or
+changed on the way, for example by a broken mirror, a proxy or a cache.
+It doesn't protect against a compromised GitHub account or release page,
+because whoever can replace the archive there can replace `SHA256SUMS`
+too. `SHA256SUMS` itself is not signed: there is no release key to
+check.
 
-**1. Check the signature.** You need OpenSSL 3 (on Linux, the `openssl`
-package; on Windows, the one that comes with Git for Windows; on macOS,
-OpenSSL 3 from a package manager such as Homebrew, because the system's
-`openssl` can't check Ed25519 signatures):
-
-```sh
-openssl pkeyutl -verify -pubin -inkey release-key.pub.pem -rawin \
-    -in SHA256SUMS -sigfile SHA256SUMS.sig
-```
-
-It must print `Signature Verified Successfully`. Anything else means the
-file was changed or doesn't come from the release key: don't use the
-download.
-
-A key file downloaded next to the release only proves that both came from
-the same place. Compare `release-key.pub.pem` once with the copy published
-on the project's website (https://ombrine.org), and keep your checked copy
-for the next updates: if a later release comes with a different key, stop
-and look for an announcement of a key change.
-
-**2. Check the archive.**
+Run the commands in the folder you downloaded to.
 
 On Linux:
 
@@ -98,17 +85,15 @@ Both must print `OK` for your archive. On Windows, in PowerShell:
 Select-String 'ombrine-VERSION-windows-amd64.zip' .\SHA256SUMS
 ```
 
-The two hashes must be the same.
+The two hashes must be the same. Anything else means the file is not the
+one that was published: don't use it, and download it again.
 
 Replace `VERSION` with the release's version number, for example `0.2.0`.
 
-If you have the source and a Go toolchain, the project's own tool checks
-the signature without OpenSSL. It takes the public key in its
-`ed25519:<base64>` form, which the release notes give:
-
-```sh
-go run ./cmd/release-sign verify -pub ed25519:... -in SHA256SUMS -sig SHA256SUMS.sig
-```
+As an optional extra check: if the release notes on GitHub also show the
+checksum of your file, compare it with the one you computed. It's the
+same release page, so this mostly catches a mix-up of files, not a
+compromised account.
 
 ## Replace the program
 
@@ -129,6 +114,15 @@ Close Ombrine first (all its windows). Then:
   Applications folder; choose **Replace**. As with the first install, macOS
   may ask you to allow the app once in **System Settings › Privacy &
   Security**.
+- **Android.** Install the new APK over the old one, with
+  `adb install -r ombrine-VERSION-android.apk` or by opening it on the
+  phone (see [Getting started](getting-started.md#android)). Android
+  installs an update only if it is signed with the same key as the app
+  you have. If it refuses (adb says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`),
+  the new APK was signed with another key, for example a development
+  build: find out where it comes from before you do anything else.
+  Uninstalling the old app would let it install, but it also deletes
+  Ombrine's data on the phone (bookmarks, history, settings).
 
 Start Ombrine and open `about:version` to see the new version.
 

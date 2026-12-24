@@ -1,0 +1,26 @@
+{{define "main"}}
+<div class="wrap prose">
+<h1>{{.H1}}</h1>
+<aside class="note" aria-labelledby="how">
+<h2 id="how">In short</h2>
+<p>Report security problems privately through GitHub's private
+vulnerability reporting:
+<a href="https://github.com/ombrine/ombrine/security/advisories/new">report a
+vulnerability</a> (it needs a GitHub account). There is no security email
+address yet. Please don't open a public issue for a security problem.</p>
+</aside>
+{{.Body}}
+<h2 id="more">More about Ombrine's security</h2>
+<ul>
+<li><a href="{{.Blob}}docs/security-model.md">Security model</a>:
+what Ombrine defends against, and its limits.</li>
+<li><a href="{{.Blob}}docs/security-status.md">Security status</a>:
+where Ombrine stands against the browser security guidelines.</li>
+<li><a href="docs/privacy-security.html">Privacy and security</a> in the user
+manual: the settings that protect you.</li>
+<li><a href="download.html#verify">Check your download</a> against its
+checksums.</li>
+</ul>
+<p class="source"><a href="{{.SourceURL}}">View the source of this page on GitHub</a></p>
+</div>
+{{end}}

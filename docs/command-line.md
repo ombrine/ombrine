@@ -67,8 +67,8 @@ by you); it accepts only a short list of URLs, never commands.
 When Ombrine is stopped with Ctrl+C, `kill` (SIGTERM) or a closed
 terminal (SIGHUP), it closes its windows as Ctrl+Q does (the session is
 saved for restore), then saves the profile and exits (status 128 plus
-the signal number). If that takes more than 10 seconds, or on a second
-signal, it saves the profile and exits at once. `kill -9` and crashes
+the signal number). If the windows take more than 6 seconds to close, or
+on a second signal, it saves the profile and exits. `kill -9` and crashes
 can lose the last second of changes, but never leave a half-written
 file: every file is replaced in one step.
 
@@ -181,6 +181,7 @@ sound. Don't use them for normal browsing.
 | `-use-file-for-fake-video-capture FILE` | The synthetic camera plays this `.y4m` file (4:2:0). Implies the option above. |
 | `-use-file-for-fake-audio-capture FILE` | The synthetic microphone plays this `.wav` file. Implies the option above. |
 | `-autoplay-policy no-user-gesture-required` | Let media and Web Audio start without a click. |
+| `-autoplay-policy user-gesture-required` | Use Chrome's autoplay rules instead of the Autoplay setting (muted video plays, sound after a click on the page). Headless runs and `-mcp` always do. |
 
 ## Environment variables
 
@@ -189,6 +190,6 @@ sound. Don't use them for normal browsing.
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Send web requests through a proxy, as most programs do. |
 | `BROWSER_PLATFORM` | Linux: `x11` or `wayland` forces the window system. By default Ombrine uses Wayland when `WAYLAND_DISPLAY` is set, else X11. |
 | `BROWSER_SCALE` | X11 and Windows: the display scale, for example `1.5`, instead of the one the system reports. |
-| `BROWSER_COLOR_SCHEME` | `light` or `dark` overrides the system's light or dark preference. |
+| `BROWSER_COLOR_SCHEME` | `light` or `dark` overrides the system's light or dark preference (`prefers-color-scheme`), in the window as well as in headless captures (`-o`, `-print-to-pdf`, `-dump-dom`, `-save-page`), `-dump` and `-mcp` (which otherwise default to `light`, unless a `-profile` sets an explicit theme). |
 | `BROWSER_HWCODEC` | Hardware and system video codecs: `off` never uses them (Ombrine's own VP8, VP9 and AV1 decoders only, so no H.264), `hardware` allows only hardware codecs, and `software` only the operating system's software codecs. When it is set, it applies to every site and **Settings › Site settings › Hardware video** is ignored. Unset: the setting applies. |
 | `BROWSER_GPU` | A developer and test switch for GPU 3D graphics (WebGL), for example the conformance tests: `0` never uses the GPU and `1` uses it for every site, whatever **Settings › Site settings › 3D graphics (GPU)** says. Unset: the setting applies. |

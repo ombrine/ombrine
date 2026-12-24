@@ -25,6 +25,19 @@ in order, and reload the page after each one:
    [Delete one site's data](privacy-security.md#delete-one-sites-data).
 5. **Just want to read it?** Try [reader view](browsing.md#read-in-reader-view)
    (F9). It shows the article without the rest of the page.
+6. **If a site says your browser isn't supported**, or works only in one
+   browser, try another browser identity. Click the site information
+   button (left of the address), choose **Browser identity for this
+   site**, and pick a browser (Chrome, Edge, Firefox, Safari) and a system.
+   The page reloads with the new identity; **Use the default** undoes it.
+   The default for all sites is in **Settings › Site settings › Site
+   compatibility**. This only changes how Ombrine identifies itself to
+   the site: pages are still shown by Ombrine's own engine, so a feature
+   it lacks stays missing. A rare identity can make you easier to
+   recognize. The **curl** and **wget** identities ask the site for the
+   page a command-line tool gets: some sites then send plain text (for
+   example a weather forecast), others refuse or send something very
+   different.
 
 Ombrine has its own engines, so a few sites that work in other browsers
 still break. If none of the steps helps, please
@@ -46,6 +59,9 @@ tabs, or close the tab.
 - Keep **Memory Saver** on, in Settings › Advanced › Performance. It frees
   tabs you haven't used for a while (one hour by default) and reloads them
   when you go back. Choose a shorter time if you keep many tabs open.
+- In the same place, set **Back/forward cache** to Smaller or Off. Fewer
+  of the pages you left are then kept in memory for the Back button, or
+  none: going back loads the page again.
 - Close tabs you don't need, especially pages that play video or keep
   updating.
 - Restart Ombrine. With Settings › You and your data › On startup ›
@@ -135,9 +151,11 @@ On Linux, `$XDG_DATA_HOME` and `$XDG_CACHE_HOME` replace `~/.local/share`
 and `~/.cache` when they're set. `ombrine -help` prints the folders on your
 computer, under `-profile`.
 
-Only one running Ombrine can use a profile. If you start a second one, it
-says the profile is in use and runs with a temporary profile that saves
-nothing. To run two at once, give the second one its own folder with
+Only one running Ombrine can use a profile. Starting it again opens your
+link in the window that's already running. If that window doesn't answer
+(it's closing, or hung), a bar says your profile is in use and offers
+**Try again** or a temporary private session that saves nothing. To run
+two at once, give the second one its own folder with
 `-profile DIR`. See [Profiles, containers and private
 windows](profiles-containers.md).
 

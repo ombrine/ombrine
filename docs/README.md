@@ -1,7 +1,7 @@
 # Ombrine user manual
 
-Ombrine is a web browser written from scratch in Go. This manual shows you
-how to install it, browse with it, keep your data private, and fix things
+Ombrine is a web browser written from scratch in Go, not built on Blink,
+WebKit, Gecko or Ladybird. This manual shows you how to install it, browse with it, keep your data private, and fix things
 when a page doesn't work.
 
 New to Ombrine? Start with [Getting started](getting-started.md).
@@ -51,7 +51,7 @@ New to Ombrine? Start with [Getting started](getting-started.md).
 | [Architecture](../ARCHITECTURE.md) | The packages, who owns what, and the contracts between them. |
 | [Building](building.md) | Building from source, cross-compiling and packaging. |
 | [Testing](testing.md) | Running the tests, conformance suites and fuzzing. |
-| [Releasing](releasing.md) | Reproducible builds, release archives with signed checksums, and icons. |
+| [Releasing](releasing.md) | Reproducible builds, release archives with SHA-256 checksums, the Android APK, and icons. |
 | [Contributing](../CONTRIBUTING.md) | How to send changes. |
 | [Changelog](../CHANGELOG.md) | What changed in each version. |
 | [Third-party notices](../THIRD_PARTY_NOTICES.md) | Code from other projects and its licences. |

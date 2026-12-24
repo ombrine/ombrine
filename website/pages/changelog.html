@@ -1,0 +1,19 @@
+{{define "main"}}
+<div class="wrap prose">
+<h1>{{.H1}}</h1>
+{{- if .TOC}}
+<nav class="toc" aria-label="Versions">
+<p class="toc-title">Versions</p>
+<ul>
+{{- range .TOC}}
+<li><a href="#{{.ID}}">{{.Text}}</a></li>
+{{- end}}
+</ul>
+</nav>
+{{- end}}
+{{.Body}}
+<p>Downloads for every release are on the
+<a href="https://github.com/ombrine/ombrine/releases">releases page</a>.</p>
+<p class="source"><a href="{{.SourceURL}}">View the source of this page on GitHub</a></p>
+</div>
+{{end}}

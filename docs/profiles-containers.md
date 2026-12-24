@@ -27,9 +27,15 @@ addresses and passkeys), `localstorage/` and `storage/` (site data),
 `containers/`. Files are readable only by you. [Privacy statement](privacy.md)
 has the full list.
 
-Only one Ombrine can use a profile at a time. If you start a second one with
-the same profile, it says "the profile is in use by another browser
-instance" and opens with a temporary profile in memory, which saves nothing.
+Only one Ombrine can use a profile at a time. If you start it again with
+the same profile while it's running, the second launch hands its links to
+the running window (or opens a new window there) and quits, as Chrome
+does. Only if the running Ombrine doesn't answer (it's closing, or has
+crashed) does the new one open a temporary private session, which saves
+nothing. A bar then says "Your profile is in use by another Ombrine
+window", with **Try again** (which switches to your profile once it's
+free) and **Continue in a temporary session**. See
+[Command line](command-line.md) for the details.
 
 ## Use another profile folder
 

@@ -10,11 +10,16 @@ everything that comes from the web with memory-safe Go code, not with C
 libraries. It blocks ads and trackers from the start and sends no
 telemetry.
 
-### Is it based on Chromium, Firefox or WebKit?
+### Is it based on Chromium, Firefox, Safari or Ladybird?
 
-No. None of their code is inside. Ombrine follows the same web standards and
-often copies Chromium's behaviour where the standards leave a choice, so that
-sites work as they expect.
+No. Ombrine does not run on Blink (the engine of Chromium, Chrome, Edge,
+Brave and Opera), WebKit (Safari), Gecko (Firefox) or Ladybird: its engines
+were written for it, in Go. A few small pieces were adapted from those
+projects, such as Chromium's HSTS preload list, some Web Audio tables and
+V8's date parsing rules; each is credited in
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Ombrine follows the same web
+standards and often copies Chromium's behaviour where the standards leave a
+choice, so that sites work as they expect.
 
 ### Is it free?
 
@@ -24,8 +29,11 @@ Yes. Ombrine is open source under the Apache License 2.0. See
 
 ### Which systems does it run on?
 
-Linux (X11 and Wayland), Windows 10 and later, and macOS 12 and later. An
-Android version is only being explored. There's no iOS version.
+Linux (X11 and Wayland), Windows 10 and later, and macOS 12 and later.
+Android 10 and later has an early preview, an APK you install yourself
+(see [Getting started](getting-started.md#android)). There's no iOS
+version. A way to run Ombrine in Safari on an iPhone or iPad, served
+from your own computer, is planned.
 
 ## Privacy
 
@@ -120,6 +128,10 @@ decoders (on Linux, VA-API; the static Linux build has no H.264). On
 Linux, VP9 and AV1 also use the graphics card when it decodes them, which
 saves CPU and battery.
 
+Videos don't start by themselves: Ombrine blocks autoplay by default, so
+click a video to play it. To let a site autoplay, click the icon left of
+the address and change **Autoplay** (see [Autoplay](privacy-security.md#autoplay)).
+
 ### Why can't I watch Netflix, Disney+, Prime Video or Spotify?
 
 These services protect their streams with DRM, and in desktop browsers that
@@ -134,9 +146,14 @@ service's own app, or another browser, for DRM-protected streams.
 
 ### Does it support WebGL and WebAssembly?
 
-Yes, both. WebGL 2 runs in software for now: it works, but heavy 3D pages
-are slow. GPU acceleration isn't done yet. WebAssembly runs in Ombrine's
-own interpreter.
+Yes, both. WebGL 1 and 2 run on Ombrine's own software renderer by
+default: it works everywhere, but heavy 3D pages are slow. On Linux, you
+can let a site use your graphics card instead (**Settings › Site
+settings › 3D graphics (GPU)**, or the site information popup); the GPU
+then runs in a separate, sandboxed helper process. On Windows, macOS and
+Android, 3D graphics stay in software. See
+[3D graphics and the GPU](privacy-security.md#3d-graphics-and-the-gpu).
+WebAssembly runs in Ombrine's own interpreter.
 
 ### Why doesn't a video use my graphics card?
 
@@ -145,8 +162,9 @@ websites, Ombrine uses hardware video decoding only on a built-in list of
 big video and call sites (YouTube, Instagram, Facebook, TikTok, Twitch,
 Zoom, Teams and others). Other sites use Ombrine's own VP8, VP9 and AV1
 decoders. If a site's video needs H.264, Ombrine asks once whether to allow
-hardware decoding for that site. You can change the list, or allow every
-site, in **Settings › Site settings › Hardware video**. See [Hardware
+hardware decoding for that site. You can allow every site in **Settings ›
+Site settings › Hardware video**, or change the list with **Manage sites**
+there. See [Hardware
 video](privacy-security.md#hardware-video).
 
 ### Why are some web apps slower than in other browsers?
@@ -154,6 +172,12 @@ video](privacy-security.md#hardware-video).
 Ombrine's JavaScript and WebAssembly engines are interpreters, without the
 just-in-time compilers of the big browsers. Most pages feel fine, but
 pages that run a lot of script (large web apps, games) can be slower.
+
+This is a security choice. A JIT compiler turns code from the web into
+machine code while the page runs, and JIT bugs are a common way attackers
+break out of browsers. Ombrine won't add one unless it comes with a
+complete, verified security proof, which no browser's JIT has today. The
+interpreters keep getting faster instead.
 
 ### Can I make calls (video conferencing)?
 
@@ -178,7 +202,7 @@ you set up a model provider.
 
 By hand: Ombrine doesn't update itself or check for updates. Download the
 new release from [GitHub Releases](https://github.com/ombrine/ombrine/releases),
-check it against `SHA256SUMS` and its signature, and replace the program.
+check it against `SHA256SUMS`, and replace the program.
 Your profile carries over. To hear about new versions, use GitHub's
 **Watch › Custom › Releases** on the repository. See
 [Updating Ombrine](updates.md).

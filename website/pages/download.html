@@ -1,0 +1,152 @@
+{{define "main"}}
+<div class="wrap prose">
+<h1>Download Ombrine</h1>
+<p class="lead">Ombrine is a single program with no installer. Every release
+is published on GitHub, with checksums so you can check what you
+downloaded.</p>
+<p class="actions"><a class="button primary" href="https://github.com/ombrine/ombrine/releases">Open the releases page</a></p>
+<p>Open the newest release and download the file for your system. Each
+archive also holds <code>LICENSE</code> and <code>THIRD_PARTY_NOTICES.md</code>.
+In the file names below, <code>VERSION</code> stands for the release's version
+number.</p>
+
+<aside class="note" aria-labelledby="note-updates">
+<h2 id="note-updates">Before you start</h2>
+<ul>
+<li><strong>No automatic updates, by design.</strong> Ombrine never checks for
+new versions. To hear about them, watch the repository's releases on
+GitHub (<strong>Watch › Custom › Releases</strong>) or follow the feed
+<code>https://github.com/ombrine/ombrine/releases.atom</code>. Read the release
+notes: they say when a release fixes a security problem.</li>
+<li><strong>The desktop builds aren't code-signed,</strong> by design, so Windows
+and macOS ask you to confirm the first time. The steps below show how.</li>
+</ul>
+</aside>
+
+<div class="os-grid">
+<section class="os" aria-labelledby="linux">
+<h2 id="linux">Linux</h2>
+<p>For X11 or Wayland, on amd64 and arm64.</p>
+<ul>
+<li><code>ombrine-VERSION-linux-amd64.tar.gz</code> and
+<code>ombrine-VERSION-linux-arm64.tar.gz</code>: the standard builds. They
+use the system's VA-API library (libva), when there is one, to decode video
+in hardware, so they need a glibc-based distribution.</li>
+<li><code>ombrine-VERSION-linux-amd64-static.tar.gz</code> and
+<code>ombrine-VERSION-linux-arm64-static.tar.gz</code>: static builds that
+run anywhere, including musl-based systems such as Alpine, without hardware
+video (no H.264) or GPU WebGL.</li>
+</ul>
+<pre><code>tar xf ombrine-*-linux-amd64.tar.gz
+./ombrine</code></pre>
+<p>Optional: move <code>ombrine</code> to a folder on your <code>PATH</code>, such
+as <code>~/bin</code>.</p>
+</section>
+
+<section class="os" aria-labelledby="windows">
+<h2 id="windows">Windows</h2>
+<p>Windows 10 or later, amd64 and arm64.</p>
+<ol>
+<li>Download <code>ombrine-VERSION-windows-amd64.zip</code> (or
+<code>ombrine-VERSION-windows-arm64.zip</code> on ARM PCs).</li>
+<li>Right-click the file, choose <strong>Extract All</strong>, and open the
+folder.</li>
+<li>Double-click <code>ombrine.exe</code>. If Windows SmartScreen says it
+protected your PC, click <strong>More info</strong>, then <strong>Run
+anyway</strong>.</li>
+</ol>
+</section>
+
+<section class="os" aria-labelledby="macos">
+<h2 id="macos">macOS</h2>
+<p>macOS 12 or later. One app for Apple silicon and Intel Macs.</p>
+<ol>
+<li>Download <code>ombrine-VERSION-macos.zip</code>.</li>
+<li>Double-click it to unzip it, and drag <strong>Ombrine</strong> to your
+Applications folder.</li>
+<li>The app isn't notarized by Apple, so the first launch is
+blocked. Click <strong>Done</strong> in the warning (not <strong>Move to
+Trash</strong>), then open <strong>System Settings › Privacy &amp;
+Security</strong>, find the message about Ombrine, click <strong>Open
+Anyway</strong> and confirm.
+On macOS 14 and earlier you can also right-click (or Control-click)
+<strong>Ombrine</strong> in Applications and choose <strong>Open</strong>.</li>
+</ol>
+</section>
+
+<section class="os" aria-labelledby="android">
+<h2 id="android">Android</h2>
+<p>An early preview, for Android 10 or later on a 64-bit (arm64) phone or
+tablet, a Chromebook, or an x86_64 emulator. It is not on the Play Store or
+any other app store: you install the signed APK file yourself, and it never
+updates itself.</p>
+<ul>
+<li>With a computer: turn on USB debugging on the phone, then run
+<code>adb install ombrine-VERSION-android.apk</code>.</li>
+<li>Without one: open the APK on the phone and allow your file manager or
+browser to <strong>install unknown apps</strong>.</li>
+<li>To update, install the newer APK from the releases page over the old
+one (<code>adb install -r</code>). Your bookmarks, history and settings are
+kept.</li>
+</ul>
+<p>Video and audio play through the phone's hardware decoders. Private tabs, the
+microphone and the camera are still missing in this preview.
+<a href="docs/getting-started.html#android">Step-by-step instructions</a>.</p>
+</section>
+</div>
+
+<h2 id="verify">Check your download</h2>
+<p>Each release also has a file named <code>SHA256SUMS</code>, with the
+SHA-256 checksum of every file of the release. Download it into the same
+folder as the archive, and run the commands there.</p>
+<p>Checking your download against <code>SHA256SUMS</code> shows that the file
+wasn't corrupted or changed on the way, for example by a broken mirror, a
+proxy or a cache. It doesn't protect against a compromised GitHub account
+or release page, because whoever can replace the archive there can
+replace <code>SHA256SUMS</code> too. <code>SHA256SUMS</code> itself is not
+signed.</p>
+<p>On Linux:</p>
+<pre><code>sha256sum -c --ignore-missing SHA256SUMS</code></pre>
+<p>On macOS:</p>
+<pre><code>grep ' ombrine-VERSION-macos.zip$' SHA256SUMS | shasum -a 256 -c</code></pre>
+<p>Both must print <code>OK</code> for your archive. On Windows, in
+PowerShell:</p>
+<pre><code>(Get-FileHash .\ombrine-VERSION-windows-amd64.zip -Algorithm SHA256).Hash.ToLower()
+Select-String 'ombrine-VERSION-windows-amd64.zip' .\SHA256SUMS</code></pre>
+<p>The two hashes must be the same (substitute <code>arm64</code> on ARM
+PCs). Anything else means the file is not the one that was published: don't
+use it, and download it again.</p>
+<p>If the release notes on GitHub also show the checksum of your file, you
+can compare it with the one you computed too. It's the same release page,
+so this mostly catches a mix-up of files, not a compromised account.</p>
+
+<h3 id="android-certificate">The Android signing certificate</h3>
+<p>Android only accepts an update signed with the same key as the
+installed app.</p>
+{{- if .Release.AndroidCert}}
+<p>The SHA-256 fingerprint of the certificate that signs the APK:</p>
+<pre><code>{{.Release.AndroidCert}}</code></pre>
+{{- else}}
+<p class="pending">The fingerprint of the APK's signing certificate isn't
+published yet. It will appear here with the first APK release.</p>
+{{- end}}
+
+<h2 id="source">Build it yourself</h2>
+<p>You need Go 1.27.5 or later and nothing else: no C compiler, no system
+libraries.</p>
+<pre><code>git clone https://github.com/ombrine/ombrine
+cd ombrine
+go build -o ombrine ./cmd/browser
+./ombrine</code></pre>
+<p>See <a href="{{.Blob}}docs/building.md">Building</a>
+for cross-compiling, the static Linux build, the macOS app bundle and the
+Android APK. Release builds are reproducible: each release's
+<code>BUILDINFO.txt</code> has the exact build commands.</p>
+
+<h2 id="next">After installing</h2>
+<p>The first start opens the welcome page, where you choose your privacy
+settings. Then read <a href="docs/getting-started.html">Getting started</a>,
+and <a href="docs/updates.html">Updating Ombrine</a> for when a new release
+comes out.</p>
+</div>
+{{end}}

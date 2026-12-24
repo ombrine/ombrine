@@ -1,0 +1,91 @@
+{{define "main"}}
+<section class="hero">
+<div class="wrap">
+<h1>A web browser written from scratch in Go</h1>
+<p class="lead">Ombrine is a desktop web browser with its own engines: HTML, CSS,
+JavaScript, SVG, fonts, image decoders, PDF, media, WebRTC and WebAssembly,
+all written in Go. Everything that comes from the web is parsed by
+memory-safe Go code, never by C libraries, and the network stack uses Go's
+own TLS.</p>
+<p class="actions"><a class="button primary" href="download.html">Download Ombrine</a>
+<a class="button" href="docs/getting-started.html">Get started</a></p>
+<p class="small">Free and open source (Apache License 2.0). For Linux, Windows
+and macOS, with an early preview for Android.</p>
+<p class="shot">{{img .Root "docs/images/browsing.png" "Ombrine showing an article, with tabs and the bookmarks bar" false}}</p>
+</div>
+</section>
+
+<section class="wrap" aria-labelledby="why">
+<h2 id="why">What makes it different</h2>
+<ul class="cards">
+<li>
+<h3>Its own engine, in Go</h3>
+<p>HTML, CSS, layout, JavaScript, images, fonts, PDF and media are all
+implemented in Go. Ombrine is not built on Blink (Chromium), WebKit
+(Safari), Gecko (Firefox) or Ladybird. There is no cgo: every input from the web is parsed by
+memory-safe code, and each page's work is bounded, so a hostile page can't
+exhaust memory or freeze the browser.</p>
+</li>
+<li>
+<h3>Private from the start</h3>
+<p>Ombrine blocks ads and trackers, uses secure DNS and HTTPS-Only mode in
+new profiles, and sends no telemetry. Choose Strict, Balanced or
+Chrome-like on the welcome page.</p>
+</li>
+<li>
+<h3>JavaScript under your control</h3>
+<p>One button sets each site to Blocked, First-party only or Allowed, and a
+pin remembers your choice.</p>
+</li>
+<li>
+<h3>You decide when to update</h3>
+<p>Ombrine never checks for new versions and never contacts a release
+server. You download releases from GitHub and check their checksums
+yourself.</p>
+</li>
+<li>
+<h3>A browser in your terminal too</h3>
+<p>Text mode is a full browser in the terminal. <code>-dump</code> prints pages
+as text, JSON or Markdown, and headless mode takes screenshots and
+PDFs.</p>
+</li>
+<li>
+<h3>AI on your terms</h3>
+<p>An optional assistant panel stays off until you add a model provider,
+and an MCP server lets AI agents drive the browser with the permissions
+you grant.</p>
+</li>
+</ul>
+<p><a href="features.html">See all the features</a></p>
+</section>
+
+<section class="wrap limits" aria-labelledby="limits">
+<h2 id="limits">Know its limits</h2>
+<p>Ombrine is young: this is its first public release (0.1.0), and many
+everyday sites work well. Please know its limits before you rely on it.</p>
+<ul>
+<li><strong>Web pages share one process.</strong> They are isolated from each
+other by the engine, not by an operating-system sandbox. Only video codecs
+and GPU drivers run in sandboxed helper processes.</li>
+<li><strong>Slower on heavy web apps.</strong> JavaScript and WebAssembly run
+in interpreters, without a JIT compiler.</li>
+<li><strong>WebGL runs in software by default,</strong> so 3D-heavy pages are
+slow. On Linux, sites you allow can use the GPU, in a sandboxed helper
+process.</li>
+<li><strong>No extensions, by design,</strong> and no sync.</li>
+<li><strong>Some sites break.</strong> The engines are new; if a page doesn't
+work, see <a href="docs/troubleshooting.html">Troubleshooting</a> and
+please report it.</li>
+<li><strong>Bot checks on some sites.</strong> Typical Cloudflare-protected
+sites work; only the strictest challenge may show the "Verify you are
+human" checkbox, which can take longer than in Chrome or fail to
+complete.</li>
+<li><strong>Unsigned desktop builds</strong> and <strong>no automatic updates</strong>,
+both by design.</li>
+</ul>
+<p><strong>No DRM, by design.</strong> Ombrine ships no closed
+content-decryption module, so all the code that handles web content is
+open and memory-safe. DRM-protected streams such as Netflix, Disney+,
+Prime Video and Spotify don't play.</p>
+</section>
+{{end}}

@@ -6,7 +6,7 @@ can build for every supported system from any one of them.
 
 For the rules a change must follow, see
 [CONTRIBUTING.md](../CONTRIBUTING.md). To run the tests, see
-[testing.md](testing.md). For release builds and signed checksums, see
+[testing.md](testing.md). For release builds and the checksum file, see
 [releasing.md](releasing.md).
 
 ## What you need
@@ -84,17 +84,25 @@ ombrine: ELF 64-bit LSB executable, x86-64, ..., dynamically linked, interpreter
   software decoders. Those cover VP8, VP9 and AV1, but not H.264.
 - You don't need libva or its headers to build.
 
+The GPU helper (GPU WebGL) also loads system libraries (libEGL and
+libGLESv2) with purego, so it keeps the binary dynamically linked too.
 For a **fully static** binary, which also runs on musl systems such as
-Alpine, add the `novaapi` build tag:
+Alpine, add both the `novaapi` and `nogpu` build tags:
 
 ```console
-$ go build -tags novaapi -o ombrine ./cmd/browser && file ombrine
+$ go build -tags "novaapi nogpu" -o ombrine ./cmd/browser && file ombrine
 ombrine: ELF 64-bit LSB executable, x86-64, ..., statically linked, ...
 ```
 
-That build has no hardware video, so it can't play or send H.264 (some
-video calls need it). Its about:version page reports the variant
-`novaapi`, which names the matching release archive.
+`-tags novaapi` alone is not enough: the result is still dynamically
+linked. The static build has no VA-API and, because `nogpu` also leaves
+out the sandboxed helpers, no media helper and no GPU helper. So it uses
+no hardware or OS video codec at all (on PCs it can't play or send
+H.264, which some video calls need; V4L2 codecs on ARM boards are not
+used either), and WebGL always uses the software renderer. Linux
+architectures other than amd64 and arm64 have no media helper either.
+Its about:version page shows the build tags `nogpu novaapi` and reports
+the variant `novaapi`, which names the matching release archive.
 
 Other Linux architectures (386, arm, riscv64, ...) have no VA-API backend
 and are always static.
@@ -185,8 +193,8 @@ The bundle is not signed. On a Mac, give it an ad-hoc signature:
 codesign --force --deep -s - Ombrine.app
 ```
 
-Developer ID signing and notarization are not covered yet (see
-[releasing.md](releasing.md#what-is-not-covered-yet)).
+Release builds aren't signed with an Apple Developer ID or notarized, by
+project decision (see [releasing.md](releasing.md#what-is-not-covered-yet)).
 
 ## Icons and the Linux desktop entry
 
@@ -287,7 +295,11 @@ never change once releases are published.
   development key in `~/.config/ombrine/android-dev.p12` (EC P-256,
   password `ombrine-dev`) and signs with it. Never publish an APK signed
   with it.
-- **Releases.** The owner keeps the release key offline. Sign with:
+- **Releases.** Sign with the project's release keystore, the same one
+  for every published APK. The script never creates it: the owner makes
+  it once ([releasing.md](releasing.md#creating-the-release-keystore-once)
+  shows how, and how releases sign on the owner's machine only). To sign
+  directly with this script:
 
   ```sh
   ANDROID_SDK=... KEYSTORE=/secure/ombrine-release.p12 KS_ALIAS=ombrine \
@@ -298,7 +310,8 @@ never change once releases are published.
   `KS_PASS` takes any `apksigner` password spec (`env:VAR`,
   `file:PATH`, `stdin`). Publish the SHA-256 fingerprint of the signing
   certificate (`apksigner verify --print-certs`) next to the download, so
-  users can check it.
+  users can check it. This key is separate from the release's
+  `SHA256SUMS`, which is not signed (see [releasing.md](releasing.md)).
 
 ### Reproducibility
 
@@ -360,7 +373,8 @@ rules and the page's query parameters.
 
 | Tag | Effect |
 |---|---|
-| `novaapi` | Leaves out the VA-API backend (`platform/vaapi`): a static Linux binary without hardware video. No effect on other systems. |
+| `novaapi` | Leaves out the VA-API backend (`platform/vaapi`). On Linux, the binary stays dynamically linked unless `nogpu` is set too (V4L2 memory-to-memory codecs still run in the media helper without `nogpu`). No effect on other systems. |
+| `nogpu` | Leaves out the sandboxed helpers: the GPU helper (`platform/gpu`, purego EGL; WebGL uses the software renderer) and the media helper (no hardware or OS video codecs). With `novaapi`, gives a static Linux binary; `android/build.sh` uses both for its x86_64 build. |
 | `interop` | Test-only: enables the WebRTC interoperability tests against OpenSSL and Chromium (see [testing.md](testing.md#webrtc-interoperability)). |
 
 Everything else is selected by `GOOS`/`GOARCH` constraints. The race
@@ -413,7 +427,7 @@ toolchain, and the build tags. Release builds set these variables in
 | `Version` | Release version, semantic versioning (`0.1.0`). It also sets the `Ombrine/x.y` User-Agent token. |
 | `Commit` | Source revision. |
 | `BuildDate` | Build time, RFC 3339. Use the commit time, not the current time, or the build is not reproducible. about:version notes a build more than 180 days old from this date. |
-| `Variant` | Release archive variant. Default empty, or `novaapi` for a `-tags novaapi` build. |
+| `Variant` | Release archive variant. Default empty, or `novaapi` for the static `-tags "novaapi nogpu"` build. |
 
 For example:
 
@@ -446,6 +460,9 @@ go build -trimpath -ldflags "-s -w -buildid=" -o ombrine ./cmd/browser
 ```
 
 - `-trimpath` removes your local directory names from the binary.
+- `cmd/browser/default.pgo` is part of the source: keep it, and keep
+  `GOFLAGS` free of `-pgo=off`, to get the release binaries (see
+  [Profile-guided optimization](#profile-guided-optimization)).
 - `-buildid=` removes the linker's build ID, which can differ between
   machines.
 - `-s -w` removes the symbol table and DWARF debug data. Panics still
@@ -460,6 +477,81 @@ go build -trimpath -ldflags "-s -w -buildid=" -o ombrine ./cmd/browser
 the module versions, the build tags and settings, and the VCS stamps.
 It does not record `-ldflags`, so release builds publish those
 separately (see [releasing.md](releasing.md)).
+
+## Profile-guided optimization
+
+`cmd/browser/default.pgo` is a CPU profile of the browser at work. `go
+build` applies it to `./cmd/browser` by itself: the default `-pgo=auto`
+uses the `default.pgo` file in the main package's directory. So every
+build of `cmd/browser` gets it: plain `go build`, the release archives
+for every system, the Android APK (`android/build.sh`) and the
+WebAssembly demo. The compiler then inlines more along the hot call paths
+of the profile, turns hot interface calls into direct calls and aligns
+hot loops. `go version -m ombrine` shows `build -pgo=default.pgo`.
+
+What it changes (0.1.0 profile, Go 1.27.5, linux/amd64):
+
+- Speed: on a quiet machine, the `js` package's benchmarks ran 2.7%
+  faster (geometric mean; 30 of 33 faster, two about 5% slower), and the
+  `amazon-search` perfbench scenario used 1.5 to 3% less main-thread CPU
+  (paired runs).
+- A cold build of `cmd/browser` takes 7 to 17% longer, depending on the
+  target. Binaries are about 2% larger (1.2 to 2.4 MB).
+- `go build ./...` builds the packages that `cmd/browser` uses twice, with
+  and without the profile, since the other commands don't use it: a cold
+  `go build ./...` took 74 s instead of 58 s.
+
+For a faster edit-compile cycle, build without it:
+
+```sh
+go build -pgo=off -o ombrine ./cmd/browser
+```
+
+To leave it out everywhere, set `GOFLAGS=-pgo=off` in your environment
+(`go env -w GOFLAGS=-pgo=off` makes it stick). For release archives
+without it, run `PGO=off scripts/release.sh ...`: BUILDINFO.txt then
+says `PGO profile none (PGO=off)`.
+
+The other commands (perfbench, the oracle, the tests) are built without
+the profile. To measure the release code with one of them, pass the
+profile: `go build -pgo=$PWD/cmd/browser/default.pgo ./cmd/perfbench`.
+
+The profile is a source file like any other, so builds stay
+reproducible: the same commit gives the same binary. It holds function
+names, line numbers and sample counts, the base names of the profiled
+programs and the system libraries they loaded, their build IDs, and the
+names of event-loop tasks (such as `render` or `timers`). It holds no
+page content, URLs or local paths.
+
+### Refreshing the profile
+
+Regenerate it before each release, after the code has changed, on
+Linux:
+
+```sh
+scripts/pgo-profile.sh -root ~/.cache/perfbench [JS-HEAVY.pprof...]
+```
+
+The script builds `cmd/perfbench` without PGO and runs it once on
+recorded pages (by default the `amazon-search` scenario, `wikipedia-fr`,
+`lemonde`, `bbc-news`, `guardian`, `stripe`, `apple` and `bsky`; record
+them first with `go run ./cmd/perfbench record`). It takes the CPU
+profile of every step and merges them, with `go tool pprof -proto`, with
+the JavaScript-heavy profiles given as arguments, or else with a profile
+of the `js` package's benchmarks. It replaces the profiled programs'
+paths by their base names, refuses an output that still contains the
+home directory or the repository path, and writes
+`cmd/browser/default.pgo`. It leaves its work directory behind.
+
+The 0.1.0 profile merges those eight recorded pages (210 s of samples)
+with 30 s of a JavaScript-heavy page: a recorded bot-check challenge,
+replayed offline, profiled with the `cpu_profile` action of the MCP
+`browser_performance` tool ([mcp.md](mcp.md)) and passed to the script
+as an argument. It is 800 KB.
+
+Before committing a new profile, compare a build with it against one
+with `-pgo=off` (paired perfbench runs on one quiet machine, and the
+`js` benchmarks), and keep it only if nothing got slower.
 
 ## Binary size
 
@@ -496,8 +588,10 @@ go build -p 4 -trimpath -ldflags="-s -w -buildid=" -o ombrine ./cmd/browser
 ```
 
 - The cold build of `cmd/browser` took **50 seconds** with `-p 4` on a
-  2 GHz Xeon. The `novaapi` variant then took 24 seconds more, reusing
-  the standard library.
+  2 GHz Xeon (before the PGO profile, which adds 7 to 17%, see
+  [Profile-guided optimization](#profile-guided-optimization)). The
+  `novaapi` variant then took 24 seconds more, reusing the standard
+  library.
 - The result was **61,747,427 bytes** (59 MiB), and **byte-identical**
   to the same build made in a different directory with a different
   environment and a warm cache.

@@ -157,8 +157,9 @@ meet.google.com, teams.microsoft.com, teams.live.com, webex.com, zoom.us
 Webex need H.264, and Zoom's web client uses its faster mode only when the
 browser offers H.264. On other sites, calls send and receive VP8 (and receive
 VP9 and AV1) with Ombrine's own codecs, and H.264 isn't offered. To use
-hardware video for another call service, allow it in that settings section or
-with the **Hardware video** switch in the site information popup. See
+hardware video for another call service, allow it under **Manage sites** in
+that settings section or with the **Hardware video** switch in the site
+information popup. See
 [Hardware video](privacy-security.md#hardware-video).
 
 ## Your network address

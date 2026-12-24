@@ -1,145 +1,247 @@
 # Releasing Ombrine
 
-This guide is for the project owner. It covers the release key, building
-the release archives reproducibly, the signed checksum file and the icons.
-The owner's tool is `cmd/release-sign` (its signing formats are in
-`internal/release`).
+This guide is for the project owner. It covers building the release
+archives reproducibly, the checksum file, the Android APK and the icons.
 
 Ombrine has **no updater** (owner decision, 2026-12-24). The browser never
 contacts a release server, so there is no update manifest to publish and
 nothing to keep fresh between releases. A release is:
 
 - the archives, published as a GitHub Release of the repository
-  (https://github.com/ombrine/ombrine/releases);
+  (https://github.com/ombrine/ombrine/releases), and the Android APK
+  (`ombrine-VERSION-android.apk`) when the release has one;
 - `BUILDINFO.txt`, the exact build commands, so anyone can rebuild and
   compare;
-- `SHA256SUMS`, the SHA-256 of every file above, and `SHA256SUMS.sig`, a
-  raw Ed25519 signature of it made with the release key;
-- `release-key.pub.pem`, the release public key.
+- `SHA256SUMS`, the SHA-256 of every file above, in `sha256sum` format.
 
-Users download the archive for their system, check it by hand with
-OpenSSL 3 and `sha256sum` (or the project's tool), and replace the program
-([updates.md](updates.md) is their guide). about:version links to the
-releases page and, offline, notes a build more than 180 days old. Nothing
-tells users about a new version, so say clearly in the release notes when
-a release fixes a security problem.
+There is no release signing key and no signature of `SHA256SUMS` (owner
+decision, 2026-12-24: the checksum file is enough). Users download the
+file for their system, check it against `SHA256SUMS` with `sha256sum`,
+`shasum` or PowerShell, and replace the program ([updates.md](updates.md)
+is their guide). about:version links to the releases page and, offline,
+notes a build more than 180 days old. Nothing tells users about a new
+version, so say clearly in the release notes when a release fixes a
+security problem.
 
-## The signature
+## What the checksum file protects
 
-`release-sign sums` writes `SHA256SUMS` in `sha256sum` format (sorted by
-file name) and `SHA256SUMS.sig`, a raw 64-byte Ed25519 signature of the
-file's bytes. Stock OpenSSL 3 checks it:
+`SHA256SUMS` lets users detect a download that was corrupted or changed
+by a mirror, a proxy or a cache. It doesn't protect against a compromised
+GitHub account or release page, since an attacker there can replace both
+the archives and `SHA256SUMS`. Guard the GitHub account accordingly
+(two-factor authentication, few people with release rights). You may also
+paste the checksums into the release notes, so users can compare them;
+this is optional, and the docs don't promise it.
+
+`cmd/release-sign` and its signing formats (`internal/release`: raw
+Ed25519 signatures of `SHA256SUMS`, DSSE release manifests and HSTS
+preload lists) are kept in the repository on owner request, but releases
+don't use them. Nothing below needs them.
+
+## Building a release
+
+`scripts/release.sh` builds every release file: pick the targets, and it
+writes the archives, `BUILDINFO.txt` and `SHA256SUMS` into one output
+directory. Run it from a clean git checkout of the release tag: it
+refuses a tree with uncommitted or untracked files (`-allow-dirty` is for
+test builds), because the go command would mark those builds
+`modified`. A tarball of the source doesn't work: the script needs the
+commit and its date.
 
 ```sh
-openssl pkeyutl -verify -pubin -inkey release-key.pub.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-sha256sum -c --ignore-missing SHA256SUMS
+git tag -a v0.2.0 -m "Ombrine 0.2.0"      # or check out the existing tag
+scripts/release.sh -o ~/ombrine-release/0.2.0 all
 ```
 
-The same check without OpenSSL: `release-sign verify -pub ed25519:... -in
-SHA256SUMS -sig SHA256SUMS.sig`.
+The version comes from `git describe` (`v0.2.0` gives `0.2.0`; `-v`
+overrides it, and without a tag the script stops). `-h` lists the
+options. It needs the Go version of `go.mod` (it sets `GOTOOLCHAIN` to
+it and checks), git, GNU tar, gzip and sha256sum, and for the
+Android targets zip and the SDK and JDK of
+[building.md](building.md#android). It checks them all before building.
 
-`release-sign` can also build and sign DSSE envelopes (the in-toto/Sigstore
-"Dead Simple Signing Envelope"): release manifests (`manifest`) and HSTS
-preload lists (`hsts`), with `verify`, `pae` and `attach` for them. The
-browser reads neither, and releases don't publish them; the formats are
-documented in `internal/release` in case a future distribution channel
-needs a machine-readable signed index.
+| target | file in OUTDIR |
+|---|---|
+| `linux-amd64`, `linux-arm64` | `ombrine-V-linux-ARCH.tar.gz` (VA-API, needs glibc) and `ombrine-V-linux-ARCH-static.tar.gz` (`-tags "novaapi nogpu"`: static, no H.264, no GPU WebGL) |
+| `windows-amd64`, `windows-arm64` | `ombrine-V-windows-ARCH.zip` |
+| `macos-universal` | `ombrine-V-macos.zip` (one universal `Ombrine.app`) |
+| `macos-arm64`, `macos-amd64` | `ombrine-V-macos-ARCH.zip` (single-architecture app; not part of `all`) |
+| `web` | `ombrine-V-web-linux-amd64.tar.gz`, `ombrine-V-web-linux-arm64.tar.gz`, `ombrine-V-web-macos.zip` (universal tools) and `ombrine-V-web-windows-amd64.zip` (`browser.wasm.gz`, `wasmdemo`, `wsproxy`, `README.txt`) |
+| `android-unsigned` | `unsigned/ombrine-V-android-unsigned.apk` (to sign with `sign-apk`) |
+| `android` | `ombrine-V-android.apk`, signed with `-keystore FILE` on this machine; with `-debug-key`, `debug/ombrine-V-android-debug.apk` |
+| `desktop` | the five desktop targets: Linux and Windows on both architectures, universal macOS |
+| `all` | `desktop` and `android-unsigned` (`web` is not published yet: the iPhone/iPad setup waits for pairing and HTTPS) |
 
-## One-time setup
+- **Upload the top level of OUTDIR**, and nothing else: the archives,
+  the signed APK, `BUILDINFO.txt` and `SHA256SUMS`. `SHA256SUMS` lists
+  exactly those files (sorted, `sha256sum` format). `unsigned/` and
+  `debug/` are never uploaded. A debug APK is signed with the
+  development key: users who installed it can't update to the
+  release-signed APK without uninstalling, which deletes their data.
+- **Archives.** The Linux tar.gz and the Windows zip unpack to the
+  program (`ombrine`, `ombrine.exe`), `LICENSE`, `README.md` and
+  `THIRD_PARTY_NOTICES.md`. The Linux archive adds the desktop entry
+  and hicolor icons in `share/` (from `cmd/mkicons -xdg`, `Exec=ombrine`).
+  The Windows exe gets its icon from the `.syso` resources, and the
+  script checks it with `cmd/mkicons -check`. The macOS zip holds
+  `Ombrine.app`, built by `cmd/mkapp`, with the licence files and README
+  in `Contents/Resources`.
+- **Safe to re-run.** The script never deletes anything. If OUTDIR
+  exists and isn't empty, it stops, unless you pass `-f`. Then it
+  overwrites files of the same name in place, adds the run to
+  `BUILDINFO.txt` (only for a build of the same commit) and rewrites
+  `SHA256SUMS` over the whole top level. Intermediate files go to a new
+  directory under WORKDIR (`-w`, default `work/` next to OUTDIR). The
+  script leaves it there for you to inspect, and you remove it by hand.
+- **Two machines.** Build the same tag on a second machine (into another
+  OUTDIR) and compare: `cmp` of the two `SHA256SUMS` files must succeed,
+  and so must `cmp` of the two `BUILDINFO.txt` files. Compare before
+  `sign-apk`, since APK signatures differ on every signing. The unsigned
+  APK's hash is in `BUILDINFO.txt`.
 
-1. **Generate two release keys** on an offline machine (a live USB with
-   networking off). Use **A** for signing and keep **B** as a cold backup,
-   so a new key can be announced with the old one's authority if A is
-   lost.
+### The APK: build unsigned, sign on your own machine
 
-   ```sh
-   release-sign keygen -encrypt -pass-file <(pass show ombrine/A) -out A.key
-   release-sign keygen -encrypt -pass-file <(pass show ombrine/B) -out B.key
-   ```
+The release keystore ([created once](#creating-the-release-keystore-once))
+never goes to a build machine. The build machine makes the unsigned APK
+(`all` or `android-unsigned`). Copy OUTDIR to your own machine, which
+needs `apksigner` (Android SDK build-tools, in `PATH` or `ANDROID_SDK`),
+and sign it there:
 
-   Build the tool once with `go build -o release-sign ./cmd/release-sign`.
-   Each command prints the key ID and the public key (`ed25519:...`).
+```sh
+scripts/release.sh sign-apk -keystore ombrine-release.p12 -alias ombrine \
+    ~/ombrine-release/0.2.0/unsigned/ombrine-0.2.0-android-unsigned.apk
+```
 
-   - `-encrypt` writes a passphrase-encrypted PKCS#8 file (PBES2:
-     PBKDF2-HMAC-SHA256 with 600,000 iterations, then AES-256-CBC).
-     `-pass-file` takes a file whose first line is the passphrase. A pipe
-     works too (`<(...)`, `/dev/fd/3`), so the passphrase never touches the
-     disk.
-   - Every command that takes `-key` also accepts `-pass-file`.
-   - OpenSSL keys work as well: release-sign reads files from
-     `openssl genpkey -algorithm ed25519`, and encrypted ones from
-     `openssl pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA256 -iter 600000`.
-   - You can also decrypt elsewhere and pipe the plain key in:
-     `-key <(openssl pkey -in A.enc.key)` or `-key /dev/stdin`.
-   - Store copies of the encrypted files on two USB sticks in two places.
-   - Keep a paper copy of each 32-byte seed in a safe:
-     `openssl pkey -in plain.key -outform DER | tail -c 32 | xxd -p -c64`.
-     The seed is enough to rebuild the key.
-   - Never commit a key, and never copy one to lab machines or CI. Anyone
-     who holds it can sign archives that pass the users' checks.
+`sign-apk` checks that the APK is the one `BUILDINFO.txt` recorded. It
+signs the APK with APK Signature Scheme v2 and v3 into
+`ombrine-0.2.0-android.apk` at the top of OUTDIR, prints the
+certificate's SHA-256 fingerprint for the release notes, notes it in
+`BUILDINFO.txt` and rewrites `SHA256SUMS`. It asks for the keystore
+password, or reads it from the first line of `-pass-file FILE`. It
+prints no secret. The same key must sign every release (see
+[Rules](#rules)). On a machine that has both the SDK and the
+keystore, `scripts/release.sh -keystore FILE android` does both steps.
 
-2. **Publish the public key in two places**: `release-key.pub.pem` (from
-   `release-sign pubkey -pem`) and its `ed25519:...` form on the website
-   (https://ombrine.org), and with every release. Users compare the copy
-   that comes with a release against the website once, then keep theirs.
+### What the script runs
 
-3. **Build releases reproducibly.** Run this from a clean git checkout of
-   the release tag. Untracked files mark the build `modified`. Building
-   from a tarball loses the VCS stamps.
+`BUILDINFO.txt` records the exact commands, the Go version, the commit,
+`SOURCE_DATE_EPOCH` and the full `LDFLAGS`, so anyone can rebuild and
+compare. In short:
 
-   ```sh
-   V=0.2.0
-   COMMIT=$(git rev-parse HEAD)
-   DATE=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)   # commit time, not "now"
-   LDFLAGS="-s -w -buildid= \
-     -X browser/internal/buildinfo.Version=$V \
-     -X browser/internal/buildinfo.Commit=$COMMIT \
-     -X browser/internal/buildinfo.BuildDate=$DATE"
-   export CGO_ENABLED=0 GOTOOLCHAIN=go1.27.5 GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT= GOFLAGS=
-   GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/linux-amd64/ombrine ./cmd/browser
-   GOOS=linux   GOARCH=amd64 go build -trimpath -tags novaapi -ldflags "$LDFLAGS" -o dist/linux-amd64-static/ombrine ./cmd/browser
-   GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/windows-amd64/ombrine.exe ./cmd/browser
-   GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/darwin-arm64/ombrine ./cmd/browser
-   GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/darwin-amd64/ombrine ./cmd/browser
-   go run ./cmd/mkapp -zip dist/ombrine-$V-macos.zip -version $V -mtime $DATE \
-     -resource LICENSE -resource THIRD_PARTY_NOTICES.md dist/darwin-arm64/ombrine dist/darwin-amd64/ombrine
-   ```
+```sh
+V=0.2.0
+COMMIT=$(git rev-parse HEAD)
+DATE=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)   # commit time, not "now"
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+LDFLAGS="-s -w -buildid= \
+  -X browser/internal/buildinfo.Version=$V \
+  -X browser/internal/buildinfo.Commit=$COMMIT \
+  -X browser/internal/buildinfo.BuildDate=$DATE"
+export CGO_ENABLED=0 GOTOOLCHAIN=go1.27.5 GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT= GOFLAGS=
+GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o linux-amd64/ombrine ./cmd/browser
+GOOS=linux   GOARCH=amd64 go build -trimpath -tags "novaapi nogpu" \
+  -ldflags "$LDFLAGS -X browser/internal/buildinfo.Variant=novaapi" -o linux-amd64-static/ombrine ./cmd/browser
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o windows-amd64/ombrine.exe ./cmd/browser
+GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o darwin-arm64/ombrine ./cmd/browser
+GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o darwin-amd64/ombrine ./cmd/browser
+go run ./cmd/mkapp -zip ombrine-$V-macos.zip -version $V -mtime $DATE \
+  -resource LICENSE -resource THIRD_PARTY_NOTICES.md -resource README.md \
+  darwin-arm64/ombrine darwin-amd64/ombrine
+# Linux: tar --sort=name --format=ustar --mtime=@$SOURCE_DATE_EPOCH --owner=0 --group=0 \
+#   --numeric-owner | gzip -9n; Windows: cmd/mkapp -pack-zip -mtime $DATE;
+#   modes fixed to 755/644 in both.
+# Android: android/build.sh with VERSION_NAME=$V, VERSION_CODE=MAJOR*10000+MINOR*100+PATCH
+#   (-c overrides it) and the same LDFLAGS.
+```
 
-   - **macOS** ships as `Ombrine.app` in a zip, never as a bare binary: one
-     universal app (arm64 + amd64) with the Info.plist (camera, microphone
-     and screen-recording usage strings, macOS 12 or later) and the icon.
-     The zip is reproducible (`-mtime`). A DMG would need an HFS+/APFS
-     writer, so there is none. The app is not signed with an Apple
-     Developer ID and not notarized, by project decision: users allow it
-     once with Open Anyway in System Settings → Privacy & Security (see
-     docs/getting-started.md).
+- **macOS** ships as `Ombrine.app` in a zip, never as a bare binary: one
+  universal app (arm64 + amd64) with the Info.plist (camera, microphone
+  and screen-recording usage strings, macOS 12 or later) and the icon.
+  `cmd/mkapp` merges the two binaries itself, with no `lipo`. The zip is
+  reproducible (`-mtime`). A DMG would need an HFS+/APFS writer, so
+  there is none. The app is not signed with an Apple Developer ID and
+  not notarized, by project decision: users allow it once with Open
+  Anyway in System Settings → Privacy & Security (see
+  docs/getting-started.md).
+- **Windows.** The exe is not Authenticode-signed either, so SmartScreen
+  warns on first start (More info, then Run anyway).
+- **Licences.** Every release archive and installer must include
+  `THIRD_PARTY_NOTICES.md` and `LICENSE` next to the binary: the BSD,
+  MIT and Apache licences of the code we include require their notices
+  in binary distributions (the browser also shows them on
+  about:credits).
+- **Reproducibility.** With these flags, builds of the same commit are
+  byte-identical across machines and checkout paths, archives included.
+- `-trimpath` removes local paths.
+- `-s -w` drops the symbol table and DWARF, which shrinks the binary
+  by about a quarter, to about 72 MiB (linux/amd64). Panics still print stack traces.
+- `-buildid=` removes the build ID, which can differ between machines.
+- `BuildDate` must be the commit time. `$(date)` breaks
+  reproducibility.
+- With `-trimpath`, the binary's embedded build info (`go version -m
+  ombrine`) records the tags, the VCS stamps and the toolchain, but
+  **not `-ldflags`**: that is why `BUILDINFO.txt` is published.
+- **PGO.** Every `go build ./cmd/browser` above, and the one in
+  `android/build.sh`, also applies the committed CPU profile
+  `cmd/browser/default.pgo` (Go's default `-pgo=auto`; `GOFLAGS=` keeps
+  a `-pgo=off` from the environment out). The binaries record
+  `build -pgo=default.pgo`, and `BUILDINFO.txt` the profile's SHA-256.
+  The profile is part of the commit, so builds stay byte-identical. See
+  [building.md](building.md#profile-guided-optimization).
+- The static Linux build needs both tags: `novaapi` leaves out VA-API
+  and `nogpu` the GPU helper. Each loads system libraries with purego,
+  which links the binary dynamically against glibc's loader. Check it
+  with `file ombrine` ("statically linked").
+- `Variant` is empty, or `novaapi` for the static Linux build; it names
+  the matching archive in about:version.
+- Check the result in about:version. It should show the version, the
+  commit, the build date and the build tags, and link to the releases
+  page.
 
-   - **Licences.** Every release archive and installer must include
-     `THIRD_PARTY_NOTICES.md` and `LICENSE` next to the binary: the BSD,
-     MIT and Apache licences of the code we include require their notices
-     in binary distributions (the browser also shows them on
-     about:credits).
-   - **Reproducibility.** With these flags, builds of the same commit are
-     byte-identical across machines and checkout paths. This was verified
-     on two machines: 15 binaries, plus the archives and signatures.
-   - `-trimpath` removes local paths.
-   - `-s -w` drops the symbol table and DWARF, which shrinks the binary
-     from 86 to 62 MB (linux/amd64). Panics still print stack traces.
-   - `-buildid=` removes the build ID, which can differ between machines.
-   - `BuildDate` must be the commit time. `$(date)` breaks
-     reproducibility. Leaving it out also works, because the toolchain
-     already records `vcs.time`.
-   - **Publish the flags.** With `-trimpath`, the binary's embedded build
-     info (`go version -m browser`) records the tags, the VCS stamps and
-     the toolchain, but **not `-ldflags`**. Publish a `BUILDINFO.txt` next
-     to each release so anyone can rebuild and compare. It should hold the
-     exact `go build` lines, the Go version, the env variables above, the
-     commit and the full `LDFLAGS`.
-   - The optional setting is `Variant` (default empty, or `novaapi` for a
-     `-tags novaapi` build).
-   - Check the result in about:version. It should show the version, the
-     commit, the build date and the build tags, and link to the releases
-     page.
+## The Android APK
+
+Android installs only signed APKs, and it installs an update only over an
+app signed with the same key. APKs are signed with `apksigner` (APK
+Signature Scheme v2 and v3). `android/build.sh` signs with the keystore
+given in `KEYSTORE`, `KS_ALIAS` and `KS_PASS`; without `KEYSTORE` it signs
+with a development key that it creates in
+`~/.config/ombrine/android-dev.p12` (password `ombrine-dev`), which must
+never be published. For a release, the build machines make only the
+unsigned APK, and the owner signs it on their own machine with the
+release keystore (see [Building a release](#building-a-release)); the
+keystore never goes to a build machine. Development and reproducibility
+notes are in [building.md](building.md#signing).
+
+### Creating the release keystore (once)
+
+Create it once, before the first APK release, on the owner's machine:
+
+```sh
+keytool -genkeypair -storetype PKCS12 -keystore ombrine-release.p12 \
+    -alias ombrine -keyalg RSA -keysize 4096 -validity 36500 \
+    -dname "CN=Ombrine"
+```
+
+`keytool` (from the JDK) asks for the keystore password. Keep two offline
+backups of the keystore file and its password, in different places.
+
+### Rules
+
+- Sign every published APK with this same keystore, from the first
+  release on. If the key changes, or a release goes out signed with the
+  development key, users cannot update: they must uninstall, which
+  deletes their Ombrine data on the phone, and install again.
+- Losing the keystore, or its password, has the same effect on every
+  later release.
+- Never upload an APK from a debug or development build.
+- Publish the SHA-256 fingerprint of the signing certificate
+  (`apksigner verify --print-certs ombrine-VERSION-android.apk`) in the
+  release notes and on the website's download page, and list the APK in
+  `SHA256SUMS` like the other files.
+
+This APK signing key has nothing to do with `SHA256SUMS`: it is what
+Android itself checks, and it is required whatever the checksum file
+says.
 
 ## Every release
 
@@ -162,74 +264,44 @@ The HSTS preload list is compiled in (`netload/hsts_preload.txt`): refresh
 that file in the source before the release if needed. Nothing refreshes
 it at run time.
 
-The signing machine needs no release files, only `SHA256SUMS`. Build on
-an online machine (twice, on different machines, and compare), write the
-checksum file there, carry it to the offline machine, and bring the
-signature back.
+Refresh the PGO profile `cmd/browser/default.pgo` with
+`scripts/pgo-profile.sh`, check with paired benchmarks that the new one
+makes nothing slower, and commit it before tagging (see
+[building.md](building.md#refreshing-the-profile)).
+
+Then build (twice, on different machines, and compare the results, see
+[Building a release](#building-a-release)), sign the APK and check the
+checksum file:
 
 ```sh
-K="-key A.key -pass-file <(pass show ombrine/A)"
-KEYS=ed25519:AAAA...                  # the published release public key
-# 1. package the builds; every archive must include THIRD_PARTY_NOTICES.md
-#    and LICENSE, and write dist/BUILDINFO.txt
-# 2. checksums and their signature
-release-sign sums $K -out dist/SHA256SUMS dist/*.tar.gz dist/*.zip dist/BUILDINFO.txt
-release-sign pubkey -pem -key A.key -pass-file <(pass show ombrine/A) > dist/release-key.pub.pem
-# 3. verify exactly as users will
-release-sign verify -pub "$KEYS" -in dist/SHA256SUMS -sig dist/SHA256SUMS.sig
-(cd dist && openssl pkeyutl -verify -pubin -inkey release-key.pub.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig \
-    && sha256sum -c SHA256SUMS)
+V=0.2.0
+# 1. on the build machine: every archive, BUILDINFO.txt, SHA256SUMS and the
+#    unsigned APK
+scripts/release.sh -o ~/ombrine-release/$V all
+# 2. on your own machine, with the release keystore: the signed APK, then
+#    SHA256SUMS again
+scripts/release.sh sign-apk -keystore ombrine-release.p12 -alias ombrine \
+    ~/ombrine-release/$V/unsigned/ombrine-$V-android-unsigned.apk
+# 3. check it exactly as users will
+(cd ~/ombrine-release/$V && sha256sum -c SHA256SUMS)
 ```
 
-(`$K` holds a process substitution, so use bash and write the flags out
-in full if your shell does not expand them.)
-
-`sums` signs exactly the bytes of `SHA256SUMS`. On the offline machine,
-`release-sign sums` needs the files; with only the checksum file there,
-sign it directly: `openssl pkeyutl -sign -rawin -inkey A.key -in
-SHA256SUMS -out SHA256SUMS.sig` (decrypt the key first, as above), then
-check it with `release-sign verify -sig` as in step 3.
-
-### Hardware tokens
-
-If the release key lives in a hardware token that does Ed25519 (for
-example a YubiKey 5.7+ through PIV), the key never leaves the token: write
-`SHA256SUMS` with `sha256sum` (sorted by name, as `sums` does) and sign it
-with the token as raw Ed25519, for example through OpenSSL's PKCS#11
-provider:
-
-```sh
-(cd dist && sha256sum $(ls *.tar.gz *.zip BUILDINFO.txt | sort) > SHA256SUMS)
-openssl pkeyutl -sign -rawin -inkey "pkcs11:..." -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
-release-sign verify -pub "$KEYS" -in dist/SHA256SUMS -sig dist/SHA256SUMS.sig
-```
+For a release without an APK, build `desktop` instead of `all` and skip
+step 2. Upload only the files at the top of the directory, never
+`unsigned/` or `debug/`.
 
 ### Publishing
 
-Upload to the GitHub Release: the archives and `BUILDINFO.txt`, then
-`SHA256SUMS`, `SHA256SUMS.sig` and `release-key.pub.pem`. In the release
-notes, give the public key in its `ed25519:...` form, the key ID, and say
-plainly whether the release fixes security problems (users have no other
-way of hearing about it). Users who want to hear about releases use
+Upload to the GitHub Release: the archives, the APK and `BUILDINFO.txt`,
+then `SHA256SUMS`. In the release notes, say plainly whether the release
+fixes security problems (users have no other way of hearing about it),
+give the APK's certificate fingerprint, and, if you like, paste the
+contents of `SHA256SUMS`. Users who want to hear about releases use
 GitHub's **Watch › Custom › Releases** or the releases feed
 (`https://github.com/ombrine/ombrine/releases.atom`).
 
-Test before you publish: `go test ./cmd/release-sign` runs the whole
-signing sequence, and step 3 above checks the real files.
-
-## Key rotation and compromise
-
-- Users trust the public key they checked against the website. To rotate,
-  publish the new key on the website and in the release notes of a release
-  still signed with the old key (also sign a short statement naming the
-  new key with the old one, as a raw signature next to it), then sign
-  later releases with the new key.
-- If a key leaks, stop using it, announce it on the website and in the
-  repository at once, and publish the new key (signed with the cold backup
-  key B, whose public key was published from the start). A leaked key
-  cannot make the browser do anything: there is no updater. It can make a
-  tampered archive pass the users' manual check, so tell users which
-  releases to check again.
+After uploading, download the files from the release page and run
+`sha256sum -c SHA256SUMS` on them once more.
 
 ## Icons
 
@@ -273,9 +345,15 @@ from it; nothing needs other tools.
 
 ## What is not covered yet
 
-- Platform code signing (Authenticode, Apple notarization) and installer
-  packages: separate from the checksum signature (OPS-03 in
-  [security-guidelines.md](security-guidelines.md)).
+- Signatures of the desktop releases. `SHA256SUMS` is not signed (owner
+  decision, 2026-12-24), so the GitHub account is the root of trust for
+  the files a release publishes.
+- Platform code signing and installer packages (OPS-03 in
+  [security-guidelines.md](security-guidelines.md)). The desktop builds
+  aren't code-signed: no Authenticode on Windows, and no Apple Developer
+  ID or notarization on macOS (project decision, see above). Users see
+  the SmartScreen and Gatekeeper warnings described in
+  [getting-started.md](getting-started.md#install-ombrine).
 - Signed provenance (SLSA/in-toto attestations). Builds are reproducible
   with the recipe above, and BUILDINFO.txt plus SHA256SUMS let anyone
   check them, but nothing machine-readable attests to how a binary was

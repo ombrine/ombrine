@@ -86,10 +86,11 @@ Then:
    the home row (`a`, `s`, `d`, ...), drawn over its first letters. The
    status line says `Hints: type a label to follow (digits: by number),
    Esc cancels`.
-2. Press `Esc` to cancel, then `Down` a few times. The selected link is
-   highlighted and the status line shows where it goes, for example
-   `-> https://example.org/faq`.
-3. Press `Enter` to follow it, and `Left` to come back.
+2. Press `Esc` to cancel, then use the arrow keys to move to a link. The
+   selected link is highlighted and the status line shows where it goes,
+   for example `-> https://example.org/faq`.
+3. Press `Enter` to follow it, and `Backspace` or `Alt+Left` to come
+   back.
 4. Press `?` to see the key list, and any key to close it.
 5. Press `q`, then `y`, to quit.
 
@@ -97,13 +98,14 @@ Then:
 
 | Keys | Action |
 |---|---|
-| Up, Down | previous or next link or field, in the order you see them |
+| Left, Right | previous or next link or field on the same row |
+| Up, Down | nearest link or field on the closest row above or below (scrolls one line when none is on screen) |
 | Tab, Shift+Tab | next or previous link or field, in document order |
-| Enter, Right | follow a link, press a button, toggle a checkbox, edit a field |
+| Enter | follow a link, press a button, toggle a checkbox, edit a field |
 | Space | toggle the selected checkbox or radio button, otherwise page down |
 | i | edit the selected text field |
-| Left, Backspace, h, H | back |
-| l, L | forward |
+| Backspace, Alt+Left, h, H | back |
+| Alt+Right, l, L | forward |
 | Space, PgDn, Ctrl+F | page down |
 | -, PgUp, Ctrl+B | page up |
 | j, k (or Ctrl+N, Ctrl+P) | one line down or up |
@@ -154,7 +156,7 @@ In a one-line field:
 - `Enter` presses Enter in the field, as in the graphical browser: the
   page sees the key, and the form is submitted unless the page handles
   the key itself (search boxes of many sites do).
-- `Tab` and the arrow keys leave the field.
+- `Tab`, `Up` and `Down` leave the field (`Left` and `Right` move the cursor).
 - `Esc`, `Ctrl+C` or `Ctrl+G` cancel and put the old value back.
 - `Ctrl+Q` leaves the field and asks whether to quit.
 

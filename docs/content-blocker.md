@@ -54,10 +54,19 @@ lists you want:
 | EasyList | On |
 | EasyPrivacy | On |
 | Peter Lowe's ad and tracking server list | Off |
-| uBlock filters | Off |
+| uBlock filters | On in Strict and Balanced |
+| uBlock filters – Quick fixes | On in Strict and Balanced |
 | uBlock filters – Privacy | Off |
 | EasyList Cookie (hides cookie banners) | Off |
 | uBlock filters – Annoyances: cookie notices | Off |
+
+"On in Strict and Balanced" means that choosing the Strict or Balanced
+starting point on the welcome page turns the list on; a new profile starts
+in Strict. These two lists carry most of the rules for sites that fight
+content blockers, such as YouTube's in-player ads, and Quick fixes holds the
+urgent ones (it is refreshed every few hours). A profile that already had
+uBlock filters on gets Quick fixes added once; no other existing choice is
+changed.
 
 Each row has a **website** link to the list's publisher and a status, such
 as "Up to date", "Downloading…", "Queued" or "Update failed".
@@ -212,6 +221,66 @@ rules:
 
 Blocked images and frames collapse, so they leave no gap.
 
+## Scriptlets
+
+When JavaScript is on for a page and content blocking is active for the
+site, Ombrine also applies the scriptlet rules of uBlock Origin lists
+(`example.com##+js(...)`) and their exceptions (`#@#+js(...)`, and
+`#@#+js()`, which turns off all scriptlets on a site). Scriptlets are what
+remove YouTube's in-player ads and many anti-adblock walls. Ombrine runs
+them natively, before any script of the page: no script text is injected
+into the page. They include `set-constant`, `json-prune` and its fetch and
+XHR variants, the `abort-*` family, timer, event, fetch, XHR, window-open
+and eval guards, attribute, class and text helpers, and cookie and storage
+setters.
+
+`trusted-*` scriptlets are accepted only from the uBlock filters lists
+(including Quick fixes) and from My filters; in other lists they are
+dropped.
+
+- When JavaScript is turned off for a document (or in a sandboxed frame
+  without scripts), no scriptlets run.
+- Each frame gets the scriptlets matching its own host.
+- Turning blocking off for a site, pausing blocking, or matching a
+  `$document` exception disables scriptlets on that page.
+- Unsupported scriptlet names are skipped silently and counted in the
+  page's request log (`about:blocked`).
+- **Lists choose values, they don't write code**, for trusted lists as
+  well as untrusted ones. Any scriptlet that puts a list-supplied value into page JavaScript
+  or the DOM may only choose from Ombrine's fixed vocabulary (booleans,
+  `null`, `undefined`, fixed no-op functions, integers in `[-1, 32767]`,
+  and uBlock Origin's short cookie/attribute words; trusted variants also
+  accept bounded JSON up to 4 KiB and depth 8 whose every string leaf is in
+  that vocabulary). Free-form list text and regex backreferences (`$1`,
+  `$&`) are refused.
+  Known gaps in 0.1.0, to be closed in 0.1.1: the names a list gives to
+  storage items and the keys of JSON objects are not yet limited, and the
+  allowed values (numbers in a JSON array, for example) can still encode
+  text. A page that evaluates such data (with `eval`, or after decoding it)
+  could therefore be steered into running list-chosen code. This needs an
+  enabled list with such a rule and a page that runs its own data as code.
+  A list can also still delete page text or data. As defence in depth,
+  Ombrine also refuses executable targets directly:
+  - `replace-node-text` / `trusted-replace-node-text` never edits the text
+    of executable scripts (classic scripts, modules, SVG scripts,
+    importmaps, or speculationrules) and never injects executable CSS into
+    `<style>`. Edits on non-executable data blocks (such as
+    `type="application/json"`, `application/ld+json`, or `text/plain`) and
+    ordinary text nodes stay allowed for deletions and vocabulary words.
+  - `set-attr` / `trusted-set-attr` rejects `on*` event handler
+    attributes, `srcdoc`, executable URL schemes (`javascript:`,
+    `vbscript:`, `data:text/html`, `data:image/svg+xml`, etc.) on URL
+    attributes, executable CSS (`expression()`, `url(javascript:)`), and
+    attributes that load or activate scripts (`<script src>`, `<script type>`,
+    `<link rel="import|modulepreload">`, `<base href>`).
+  - `trusted-replace-fetch-response`, `trusted-replace-xhr-response`, and
+    `trusted-prevent-fetch` do not rewrite or synthesize executable
+    resources (JavaScript, HTML, SVG, or WebAssembly), and
+    `trusted-replace-argument` refuses code-execution, HTML-parsing, and
+    executable-attribute sinks.
+  - Rules skipped because their target is executable or their value is
+    disallowed are counted in the page's request log (`about:blocked`).
+
 ## Tracking parameters removed from links
 
 Rules with `$removeparam` strip tracking parameters, such as `utm_source`,
@@ -234,8 +303,9 @@ The request log shows these requests as "parameters removed".
 
 ## What isn't supported
 
-- **Scriptlets** (`##+js(...)`) and injected styles or scripts (`#$#`,
-  `#%#`): these rules are skipped on purpose.
+- **Injected styles or scripts** (`#$#`, `#%#`): these rules are skipped on
+  purpose. Unsupported scriptlet names in `##+js(...)` rules are skipped
+  silently.
 - **HTML filtering** (`##^`, `$$`) and uBlock Origin's dynamic filtering.
 - **Some options**: `$csp`, `$header`, `$permissions`, `$replace`,
   `$urlskip`, `$method`, `$to`, `$denyallow`. A rule with one of them is

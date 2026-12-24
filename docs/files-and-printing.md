@@ -41,8 +41,23 @@ warning badge, and the bubble offers **Keep** or **Discard**:
   types that can run code.
 - An insecure (`http:`) download started from a secure page.
 
-When a site tries to download several files at once, Ombrine asks whether to
-**Allow** or **Block** it.
+Automatic downloads are off by default. A download you start yourself works
+at once: a link or button you click (one download per click), an address
+you type or a bookmark that turns out to be a file, and anything you save
+from the browser (**Save page as…**, **Save image as…**, the context menu).
+When a site starts a download on its own (a script, or a redirect or
+refresh to a file, without a click), the downloads bubble asks whether
+*site* may download files automatically: **Allow** or **Block**. A tab in
+the background waits until you show it before it asks.
+
+Ombrine remembers your answer for that site. Change it in **Settings › Site
+settings › Automatic downloads** (**Ask**, **Allow** or **Block**, and
+**Reset**): **Allow** lets the site download files without asking, and
+**Block** refuses its downloads, even after a click. Private windows forget
+their answers when they close. To restore the behaviour of Chrome, which
+lets each tab start one download without asking, turn on **Allow a site to
+start one download on its own** in the same section; a site's own setting
+still wins.
 
 Ombrine never opens a downloaded file by itself. When you open one, it goes
 to the program your system uses for that type. Programs (executables) are
@@ -126,7 +141,10 @@ on your computer.
 The toolbar at the top has:
 
 - **☰** to show the sidebar, with page thumbnails and the document's
-  outline when it has one;
+  outline when it has one. Drag the edge of the sidebar to resize it
+  (double-click the edge to reset to the default width, or focus the
+  divider and use the Left/Right arrow keys, Home/End, or Enter); Ombrine
+  remembers the chosen width for your profile;
 - the page number box: type a number to go to that page;
 - zoom out, the zoom level and zoom in;
 - fit to the window, and rotate;
@@ -135,6 +153,11 @@ The toolbar at the top has:
 You can select and copy the text, and Ctrl+F finds text in the whole
 document. Links to web pages and to other pages of the document work.
 If the PDF is protected with a password, the viewer asks for it.
+
+The browser zoom controls zoom the PDF pages: Ctrl+plus, Ctrl+minus and
+Ctrl+0, Ctrl with the mouse wheel, the zoom buttons in the menu, and
+pinching on a touch screen. The viewer's toolbar and sidebar keep their
+normal size, and the zoom is not remembered for the site.
 
 The viewer never runs scripts in a PDF. It ignores every PDF action except
 links and jumps to a page.

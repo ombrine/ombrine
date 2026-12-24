@@ -11,7 +11,7 @@ For the rules about tests in a change, see
 
 | What | Command | Needs |
 |---|---|---|
-| [Unit tests](#unit-tests) | `go test ./...` | Go |
+| [Unit tests](#unit-tests) | `go test -timeout 60m ./...` | Go |
 | [Chromium oracle](#the-chromium-oracle) | `go run ./cmd/oracle` | Linux, Chromium |
 | [web-platform-tests](#web-platform-tests) | `go run ./cmd/wpt -suite smoke` | Linux, a WPT checkout |
 | [test262](#test262) | `go run ./cmd/test262 -root DIR` | a test262 checkout |
@@ -32,8 +32,13 @@ other programs (Chromium, Firefox, poppler).
 Every package has unit tests. Run them all from the repository root:
 
 ```sh
-go test ./...
+go test -timeout 60m ./...
 ```
+
+The `engine` package alone takes 10 to 15 minutes on a busy machine,
+longer than `go test`'s default 10-minute timeout. Without `-timeout`,
+the timeout panic names whichever test happens to be running, which looks
+like a hang in that test.
 
 Or run the packages you changed, which is much faster:
 

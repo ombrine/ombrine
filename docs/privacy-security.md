@@ -9,11 +9,12 @@ browser makes on its own, see [Privacy statement](privacy.md).
 
 ## Know the limits first
 
-- **No sandbox.** Ombrine runs as a single process, without an operating
-  system sandbox around web content. A bug in the browser could give a
-  malicious page the same access to your files as the browser has. It is
-  written in memory-safe Go, which rules out many classic exploits, but
-  not all of them.
+- **Web pages aren't sandboxed.** All web pages run in one browser
+  process, without an operating system sandbox around them. Only video
+  codecs and GPU drivers run in separate, sandboxed helper processes. A
+  bug in the browser could give a malicious page the same access to your
+  files as the browser has. Ombrine is written in memory-safe Go, which
+  rules out many classic exploits, but not all of them.
 - **No extensions and no sync.** Blocking, passwords and passkeys are built
   in. To move your data, use
   [an encrypted backup](profiles-containers.md#back-up-and-restore-a-profile).
@@ -32,6 +33,13 @@ The first time you open Ombrine with a new profile, the welcome page
 (`about:welcome`) offers three starting points. A new profile starts in
 **Strict**: if you close the page without choosing, Strict stays on. Reopen
 the page at any time from the menu: **Welcome and tour**.
+
+Until you choose a starting point, press **Start browsing** or open a site
+yourself, a new profile makes no connection at all: no list or dictionary
+download, no secure DNS lookup. Each card says what its starting point
+downloads, and from where (see [Privacy statement](privacy.md#the-first-start)).
+Closing the browser before that leaves nothing downloaded, and the welcome
+page opens again at the next start.
 
 Strict is also where you start in text mode (`-text`) with a new profile,
 and in a `-private` run when no regular profile has been set up yet. A
@@ -52,6 +60,7 @@ Settings. Here is exactly what each one sets:
 | HTTPS-Only mode | On | Off | Off |
 | Secure DNS | On, secure DNS only (Cloudflare) | Off | Off |
 | Phishing and malware lists | The three recommended lists on | The three recommended lists on | The three recommended lists on |
+| uBlock filters and its Quick fixes | On | On | Unchanged |
 
 - Chrome-like behaves like a default Chrome. It differs from Balanced in
   three ways: the content blocker is off, third-party cookies are allowed
@@ -64,8 +73,11 @@ Settings. Here is exactly what each one sets:
   them as custom.
 - If you already set up secure DNS with another provider, Strict keeps your
   provider and only switches it to "secure DNS only".
-- No starting point changes JavaScript, the ad and tracker lists you chose,
-  or clear on exit. For JavaScript, see [JavaScript](javascript.md).
+- Strict and Balanced add uBlock filters and uBlock filters – Quick fixes
+  to your ad lists: they hold most of the rules against YouTube ads and
+  anti-adblock walls ([Content blocker](content-blocker.md)).
+- No starting point changes JavaScript or clear on exit, or turns off an ad
+  or tracker list you chose. For JavaScript, see [JavaScript](javascript.md).
 - A profile that was already in use when it first showed the welcome page
   (it has history, bookmarks or a JavaScript choice) keeps its settings.
 
@@ -181,7 +193,13 @@ Turn it on in **Settings › Privacy and security › HTTPS-Only mode** with
 
 Independently of this mode, Ombrine always upgrades sites that asked to be
 opened only over HTTPS (HSTS). It knows a built-in list of such sites (the
-HSTS preload list) and learns more as you browse.
+HSTS preload list) and learns more as you browse. The built-in list is
+Chromium's HSTS preload list (about 98,000 sites, the same list Chrome,
+Edge and Firefox start from) plus a few hundred sites Ombrine adds itself.
+It is compiled into the browser and changes with each release:
+**about:version** shows how many sites it holds. A site on the list is
+always opened over HTTPS, whatever it later sends, and Ombrine never asks
+anyone whether a site is on it.
 
 ## Warnings about phishing and malware
 
@@ -295,9 +313,11 @@ appears, so a click meant for the page can't answer it.
 | Screen sharing | Pick a source, or **Cancel** | Never: asked every time | Nothing to manage |
 | Notifications | **Block**, **Allow** | Per site | **Settings › Site settings › Notifications** |
 | Clipboard reading | **Block**, **Allow** | Per site | **Settings › Site settings › Clipboard** |
+| Automatic downloads (a download the site starts without your click; the question is in the downloads bubble) | **Block**, **Allow** | Per site | **Settings › Site settings › Automatic downloads** |
 | Cookies of an embedded site (Storage Access) | **Block**, **Allow** | 30 days | **Settings › Privacy and security › Cookies and site data** |
 | Use GPU for 3D graphics | Never asked by sites; see [3D graphics and the GPU](#3d-graphics-and-the-gpu) | Per site | **Settings › Site settings › 3D graphics (GPU)** |
 | Hardware video | Never asked by sites; see [Hardware video](#hardware-video) | Per site | **Settings › Site settings › Hardware video** |
+| Autoplay | Never asked by sites; see [Autoplay](#autoplay) | Per site | **Settings › Site settings › Autoplay** |
 
 Each settings list offers **Ask**, **Allow** or **Block** per site, and a
 **Reset** button.
@@ -330,8 +350,46 @@ click the red icon in the address bar and choose **Stop**.
 Click the icon left of the address to open the **site information popup**.
 It shows whether the connection is secure and has switches for the site:
 **JavaScript**, **Images**, **Content blocking** and **Cookies of embedded
-sites**. **Site settings** opens the full list in **Settings › Site
-settings**, where you can also add a site before you visit it.
+sites**, and the site's [Autoplay](#autoplay) setting. **Site settings**
+opens the full list in **Settings › Site settings**, where you can also add
+a site before you visit it.
+
+### Autoplay
+
+By default Ombrine blocks autoplay: a site can't start a video or sound by
+itself. A video that would have started shows its first image (or its
+poster) with a play button; click it to play. A site's own play button
+works as usual, because the click starts the video.
+
+The four settings, as in Firefox:
+
+| Setting | Muted video | Sound |
+|---|---|---|
+| **Allow audio and video** | Plays by itself | Plays by itself |
+| **Limit sound until you interact with the page** (what Chrome does) | Plays by itself | After you click or type anywhere on the page |
+| **Block audio** | Plays by itself | Only when you start it: a click on the video or its controls, or the site's play button |
+| **Block audio and video** (the default) | Only when you start it | Only when you start it |
+
+The same rules apply to sound made with Web Audio (games, music apps).
+
+To change it for one site, click the icon left of the address, choose
+**Autoplay**, and pick a setting or **Use the default**; the page reloads.
+To change the default, or to see and reset the sites with their own
+setting, open **Settings › Site settings › Autoplay**, where you can also
+add a site. A change applies when a page loads or reloads.
+
+Details:
+
+- Frames embedded in a page follow the setting of the site in the address
+  bar. A frame from another site also needs the page's permission
+  (`allow="autoplay"`) to play sound by itself, as in Chrome.
+- Video calls keep working: under both block settings, a call's video and
+  sound play by themselves on a site that may use your camera or
+  microphone (allowed always, or this time), or while it uses them.
+- Private windows start with your settings. A site setting changed in a
+  private window lasts until the private windows close.
+- Headless runs (`-headless`, `-dump`, `-o`) and `-mcp` behave as Chrome
+  does, whatever the setting (see [Command line](command-line.md)).
 
 ### 3D graphics and the GPU
 
@@ -394,9 +452,12 @@ youtube.com, youtube-nocookie.com, instagram.com, facebook.com, tiktok.com,
 twitch.tv, vimeo.com, dailymotion.com, x.com, twitter.com, reddit.com,
 meet.google.com, teams.microsoft.com, teams.live.com, webex.com, zoom.us,
 discord.com, meet.jit.si and whereby.com. Each entry also covers its
-subdomains (m.youtube.com, app.zoom.us). You can untick any of them, and
-**Restore the built-in list** puts them back. The same section lists the
-sites you allowed or blocked and has a field to allow another site. The
+subdomains (m.youtube.com, app.zoom.us). The section shows how many sites
+are on the list and how many you allowed or blocked. **Manage sites**
+opens a page of its own (`about:settings?page=hwvideo`) where you can
+untick any built-in site (**Restore the built-in list** puts them back),
+change or reset the sites you allowed or blocked, and allow another site.
+The
 **Hardware video** switch in the site information popup does the same for
 the site you're on.
 
@@ -435,6 +496,16 @@ valid for the site, has expired, or comes from an authority your computer
 doesn't trust, the page reads **Secure connection failed** and shows the
 error.
 
+The same error appears when a site's certificate has been **revoked** by
+the authority that issued it, as far as Ombrine can tell without asking
+anyone: many servers attach a recent, signed status from their authority
+(a stapled OCSP response), and Ombrine refuses the connection when that
+status says "revoked". A certificate that promises such a status
+(OCSP Must-Staple) is refused when the site doesn't attach a valid one.
+Ombrine never contacts the certificate authority itself to check a
+certificate: that would tell the authority which sites you visit, and slow
+every first visit down.
+
 Ombrine has no button to continue past a certificate error. This is on
 purpose: these errors are what you would see if someone intercepted the
 connection. HTTPS-Only mode's **Continue to HTTP site** never applies to
@@ -455,9 +526,13 @@ add it:
    failed.
 
 The certificate is added to your system's trusted authorities; it never
-replaces them. Sites verified this way show "Verified by a certificate you
-added" in the site information popup. Remove a certificate with **Remove**.
-You can add up to 16.
+replaces them. When a page's connection was verified only by an authority
+you added, the padlock at the left of the address bar turns blue and gets a
+small dot at its top right, and its tooltip says "Secure connection,
+verified by a certificate you added"; the site information popup shows
+"Verified by a certificate you added" with the same icon. Sites with a
+public certificate keep the usual green padlock, and error pages never
+show either. Remove a certificate with **Remove**. You can add up to 16.
 
 Only add an authority you run or fully trust: it can vouch for any website,
 including your bank's.
@@ -492,9 +567,14 @@ also clears every container's cookies.
 
 ### Delete one site's data
 
-**Settings › Privacy and security › Cookies and site data › Site data**
-lists each site that keeps cookies or storage, with its size and a
-**Delete** button. **Delete all** clears everything. Deleting a site's
+**Settings › Privacy and security › Cookies and site data** shows how
+many sites keep cookies or storage and how much space they use. **See all
+site data** opens a page of its own (`about:settings?page=sitedata`) that
+lists each site with its cookies, storage and size and a **Delete**
+button. Type part of a site's name in **Search sites** to find it, and
+sort by **Size (largest first)** to find the biggest. Long lists show 100
+sites at a time: **Show more** adds 100, up to 1,000; search to find the
+others. **Delete all** clears everything. Deleting a site's
 data also removes its service workers; `about:serviceworkers` lists
 them with an **Unregister** button. Private windows keep service
 workers in memory only.

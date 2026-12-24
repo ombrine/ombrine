@@ -98,7 +98,8 @@ Bugs in the code in this repository, for example:
   blocker's threat lists;
 - leaks between private windows, containers and the regular profile;
 - problems in the password vault, passkeys, HTTP authentication, the
-  release checksum signatures (`SHA256SUMS.sig`), the agent control (MCP)
+  release files (wrong or mismatched entries in `SHA256SUMS`, or an APK
+  not signed with the published certificate), the agent control (MCP)
   server or the AI assistant's confirmation gates;
 - problems in how Ombrine passes data to operating system components
   (video codecs, the keyring, the display server), even when the bug

@@ -159,6 +159,7 @@ for debugging and test setups, not for everyday use.
 | `BROWSER_VAAPI_DEVICE` | A path such as `/dev/dri/renderD129`: the VA-API render node to use |
 | `BROWSER_MF_DEBUG` | Any value: log Media Foundation format negotiation on Windows |
 | `BROWSER_MF_NO_DXVA` | Any value: Media Foundation decoders without GPU acceleration |
+| `BROWSER_MEDIA_HELPER_DXVA` | `0`: no GPU (DXVA) decoding in the Windows media helper; it then runs only the software decoders, without desktop access and with every mitigation (see docs/security-model.md) |
 
 **Go runtime.** `GOGC`, `GOMEMLIMIT` and `GOMAXPROCS` work as usual and
 replace the browser's own garbage collector policy (`internal/gctune`).

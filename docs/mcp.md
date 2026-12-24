@@ -86,7 +86,7 @@ video. The static Linux build has no shared library dependencies, so it
 runs in containers, CI jobs and servers without a desktop:
 
 ```sh
-CGO_ENABLED=0 go build -tags novaapi -o ombrine ./cmd/browser
+CGO_ENABLED=0 go build -tags "novaapi nogpu" -o ombrine ./cmd/browser
 ```
 
 `-mcp`, `-dump` and `-headless` work the same as in the full build. Windows
@@ -95,7 +95,7 @@ and macOS builds need no tag.
 ## Let an agent use your running browser (HTTP)
 
 1. Open `about:settings`, go to **AI agent control (MCP)** (in the
-   Advanced group) and tick **Allow AI agents to control this browser**.
+   Automation (MCP) group) and tick **Allow AI agents to control this browser**.
    Ombrine starts an MCP server on this computer only, at
    `http://127.0.0.1:9233/mcp` (you can change the **Port**).
 2. Copy the **Access token** shown there. Anyone with this token can ask

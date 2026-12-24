@@ -54,14 +54,15 @@ over bounds- and alignment-checked shared memory (`internal/sharedmem`).
 Ombrine still calls native code in a few places, which is where this
 guarantee stops:
 
-| Platform | Native code in the browser process | What reaches it |
+| Platform | Native code Ombrine calls | What reaches it |
 |---|---|---|
-| All | The operating system's video codecs and GPU drivers, for H.264 and HEVC video (and VP9/AV1 on Windows when the OS provides them) | Compressed video, after a Go pre-parser has checked its structure |
-| Linux | VA-API (`libva`, loaded through `purego`) and the GPU's VA-API driver; V4L2 kernel drivers | Same as above |
-| macOS | AppKit, Foundation, CoreGraphics and CoreFoundation through `purego`; VideoToolbox for video | Window events, text input, clipboard; decoded pixels to draw; video as above |
+| All | The operating system's video codecs and GPU drivers, for H.264 and HEVC video (and VP9/AV1 on Windows when the OS provides them). On Linux, macOS and Windows they run only in the sandboxed media helper, not in the browser process (see "Native drivers and codecs") | Compressed video, after a Go pre-parser has checked its structure |
+| Linux | VA-API (`libva`, loaded through `purego`) and the GPU's VA-API driver; V4L2 kernel drivers (media helper only). For sites you allow to use the GPU, `libEGL`/`libGLESv2` and the GPU driver (GPU helper only) | Same as above; shader code Ombrine writes itself |
+| macOS | AppKit, Foundation, CoreGraphics and CoreFoundation through `purego`; VideoToolbox for video (media helper only) | Window events, text input, clipboard; decoded pixels to draw; video as above |
 | macOS | Security framework (certificate checks) and the system resolver, called by Go's standard library | Servers' certificates; host names when secure DNS is off |
-| Windows | `user32`, `gdi32`, `imm32`, `ole32` and other system DLLs through `syscall`; Media Foundation and Direct3D 11 for video | Window events, text input, clipboard; decoded pixels to draw; video as above |
+| Windows | `user32`, `gdi32`, `imm32`, `ole32` and other system DLLs through `syscall`; Media Foundation and Direct3D 11 for video (media helper only) | Window events, text input, clipboard; decoded pixels to draw; video as above |
 | Windows | CryptoAPI (certificate checks) and `GetAddrInfoW`, called by Go's standard library | Servers' certificates; host names when secure DNS is off |
+| Android | None for video: MediaCodec runs in the app's separate `:media` process (Java), and the codecs themselves in Android's media codec processes | Compressed video, after the Go pre-parser, over a socket |
 | All | The OS keyring (Secret Service over D-Bus on Linux, DPAPI, Keychain) | Keys that Ombrine stores, never web content |
 
 Some things this table means in practice:
@@ -78,13 +79,20 @@ Some things this table means in practice:
 - The display server, compositor, kernel and drivers are outside
   Ombrine, but a bug in them can still be reached through what Ombrine
   sends them.
+- When Ombrine hands native code the address of its own memory, that
+  memory is pinned or kept alive for the call, so Go's garbage collector
+  and stack moves cannot leave the OS working on stale memory (fixed
+  across the Windows, macOS and Linux bindings on 2026-12-24).
 
 On Linux, `purego` also means the binary links against the system's C
 library. If you'd rather not run OS video codecs, set the environment
 variable `BROWSER_HWCODEC=off`: VP9 and AV1 then use Ombrine's Go
 decoders, and H.264/HEVC video doesn't play. On Linux, building with
-`go build -tags novaapi` leaves out VA-API completely and gives a static
-binary. Details: [engine/SECURITY.md](../engine/SECURITY.md), "Hardware
+`go build -tags novaapi` leaves out VA-API completely (V4L2 codecs still
+run in the media helper); a static binary needs `-tags "novaapi nogpu"`,
+and builds without the helpers (`-tags nogpu`, or other architectures)
+use no hardware codec.
+Details: [engine/SECURITY.md](../engine/SECURITY.md), "Hardware
 and OS video codecs".
 
 ### No crashes, no hangs: every page has a budget
@@ -99,16 +107,24 @@ multi-process browser: a crash takes down every tab.
 - Each page has budgets: a JavaScript heap limit (1 GiB per window or
   frame, 4 GiB for the process), a 30-second script time limit, network budgets
   (requests in flight, buffered bytes, WebSockets), decoded image and
-  web font budgets per page and for the whole process, and separate caps
-  for WebAssembly memory, WebGL, PDF rendering, audio and storage.
+  web font budgets per page and for the whole process, a DOM size
+  budget per page and for the whole process, and separate caps for
+  WebAssembly memory, WebGL, canvas, WebCodecs, Media Source buffers
+  (per page and for the process), PDF rendering, audio and storage.
 - Long work in style, layout, the DOM, canvas and WebAssembly checks for
   Stop, so the Stop button, closing a tab and the "page unresponsive"
   action work even while a page is busy.
 
 Limits: a few Go runtime errors (running out of memory, some
-concurrency bugs) cannot be caught and end the process. There is no
-hard memory ceiling for the whole browser, only per-page budgets and a
-garbage-collector limit, so many heavy tabs can still exhaust memory.
+concurrency bugs) cannot be caught and end the process. Some budgets
+(the DOM, network buffers, decoded images, fonts, Media Source buffers,
+the JavaScript heap) also have a ceiling for the whole browser, and under
+memory pressure Ombrine stops the heaviest background tab with a "This
+page used too much memory" page. But there is no single hard ceiling
+over all of Ombrine's memory, so many heavy tabs can still exhaust it.
+Some allocations are not charged to any budget yet (for example some
+WebCodecs buffers;
+[security-status.md](security-status.md) lists them).
 
 ### Origins and site isolation inside one process
 
@@ -198,9 +214,12 @@ and their users:
   doesn't get around it.
 - **Opener protection**: Cross-Origin-Opener-Policy is enforced by
   cutting the link between the pages.
+- **Subresource Integrity** for scripts, module scripts, style sheets,
+  preloads and `fetch()`, and **Trusted Types**.
+- **Cross-origin isolation**: Cross-Origin-Resource-Policy on responses
+  from other sites, and Cross-Origin-Embedder-Policy.
 
-Not supported yet: Subresource Integrity, Trusted Types,
-Cross-Origin-Resource-Policy and Opaque Response Blocking. See
+Not supported: Opaque Response Blocking. See
 [security-status.md](security-status.md) for the full list.
 
 ### Privacy defaults
@@ -215,6 +234,10 @@ Cross-Origin-Resource-Policy and Opaque Response Blocking. See
   send Global Privacy Control.
 - **JavaScript is on by default.** You can block it, or allow only the
   site's own scripts, globally or per site from the toolbar.
+- **Calls through a proxy.** With a proxy configured, WebRTC calls use
+  only relay servers reached through the proxy, so the other side and
+  the relay don't learn your address; if that fails, the call fails
+  rather than connecting directly. A setting allows direct calls.
 - **Private windows** keep nothing on disk. **Containers** give a tab
   its own cookies, storage, cache and permissions.
 - The User-Agent is Chrome's, plus an `Ombrine/x.y` token. That token
@@ -225,11 +248,13 @@ Cross-Origin-Resource-Policy and Opaque Response Blocking. See
 Ombrine has **no updater**: it never contacts a release server, never
 downloads or installs updates and never refreshes its HSTS preload list
 from the network (the list is built into each release). You download new
-versions from GitHub Releases yourself and check them by hand: each
-release has a `SHA256SUMS` file signed with the project's Ed25519 release
-key. The cost is that nothing tells you about a security fix: you have to
-watch the releases (GitHub's **Watch › Custom › Releases**, or the
-releases feed). `about:version` notes, offline, when a build is more than
+versions from GitHub Releases yourself and check them by hand against the
+release's `SHA256SUMS` file. That file is not signed: it catches
+downloads corrupted or altered by a mirror, proxy or cache, but not a
+compromised GitHub account or release page, which could replace the file
+too. The cost of having no updater is that nothing tells you about a
+security fix: you have to watch the releases (GitHub's **Watch › Custom ›
+Releases**, or the releases feed). `about:version` notes, offline, when a build is more than
 180 days old. See [Updating Ombrine](updates.md) and
 [releasing.md](releasing.md).
 
@@ -372,11 +397,32 @@ On macOS, VideoToolbox runs in the same kind of media helper, under a
 macOS sandbox profile that denies file access, network and process
 creation; it may only reach Apple's own video decoding services.
 
+On Android, video decoding uses the system's MediaCodec, never code
+loaded into the Go browser. MediaCodec runs in a separate process of
+the app (`:media`, Java), which receives checked, compressed frames over
+a socket and returns pictures; the codecs themselves run in Android's
+own media codec processes, which Android sandboxes. That process is a
+crash boundary, not a sandbox: it has the same app user and the same
+SELinux domain as the browser, because Android's isolated processes may
+not reach the codec services. A bug exploited in that process could
+read your profile, as one in the browser could. If it crashes or stops
+answering, Ombrine kills and restarts it, and after three failures in
+two minutes hardware video stays off for the session (VP9 and AV1
+continue in Ombrine's own decoders). Video encoding for WebRTC does not
+use MediaCodec yet.
+
 On Windows, Media Foundation runs in the media helper as well, inside a
-Windows AppContainer with no network and no access to your files,
-registry or desktop. Hardware (GPU) decoding there is off by default for
-now, because it needs more permissions and has not been verified on real
-graphics cards; `BROWSER_MEDIA_HELPER_DXVA=1` turns it on.
+Windows AppContainer with no network and no access to your files or
+registry. Hardware (GPU) decoding there is on by default. It needs more
+than the software decoders: the helper may use the desktop (Direct3D
+needs it), and when the graphics card can decode video, the card's
+driver runs in the helper with fewer of Windows' exploit mitigations
+(the same set Chromium leaves to its GPU process: no lock on Windows'
+graphics system calls, on code generated at run time or on non-Microsoft
+modules; low rather than untrusted integrity). When the card cannot
+decode video, the helper still applies the full set after start-up.
+`BROWSER_MEDIA_HELPER_DXVA=0` turns hardware decoding off: then only the
+software decoders run, with no desktop access and every mitigation.
 (GPU drivers used for WebGL run only in the sandboxed GPU helper, and
 only for sites you allowed; see "What the GPU helper does not remove".)
 Ombrine checks video streams before passing them on, but cannot fix
@@ -421,8 +467,17 @@ process; it exists for troubleshooting and is unsafe.
 
 - **Extensions.** Ombrine has no extension system, so there are no
   extension risks, but also no extension-based protections. Filter lists
-  for the content blocker are data only; script-injecting rules
-  ("scriptlets") are refused.
+  for the content blocker run natively in Go, including built-in
+  scriptlet rules. Scriptlets that place values into page JavaScript or
+  the DOM may only choose from Ombrine's fixed vocabulary (or, for
+  trusted variants, bounded JSON whose string leaves are in that
+  vocabulary); free-form list text and regex backreferences are refused,
+  and executable sinks stay blocked. Known gaps in 0.1.0: list-chosen
+  storage names and JSON keys are not limited yet, and allowed values can
+  still encode text, so a page that evaluates or decodes such data could
+  run list-chosen code; a list can also delete page text (see
+  [content-blocker.md](content-blocker.md)). Fixes are planned for
+  0.1.1.
 - **Certificate revocation and Certificate Transparency** are not
   checked (Go's standard library doesn't do them).
 - **Resource abuse within budgets.** A page can still use a lot of CPU
@@ -435,13 +490,13 @@ process; it exists for troubleshooting and is unsafe.
 | | Ombrine | Chromium, Firefox |
 |---|---|---|
 | Language of web-content parsers | Go (memory-safe) | Mostly C++, some Rust |
-| Processes | One process for web content; a sandboxed GPU helper for sites you allow to use the GPU (Linux) and a sandboxed media helper for hardware video (Linux, macOS, Windows) | Browser process, sandboxed content processes, GPU and network processes |
+| Processes | One process for web content; a sandboxed GPU helper for sites you allow to use the GPU (Linux) and a sandboxed media helper for hardware video (Linux, macOS, Windows; on Android a separate, unsandboxed app process for MediaCodec) | Browser process, sandboxed content processes, GPU and network processes |
 | OS sandbox for web content | None | Yes |
 | Site isolation | In Ombrine's code: separate JavaScript runtimes, origin checks | Separate processes per site (Firefox: per site on desktop since Fission) |
 | A single code-execution bug gives | Every tab and the user account | Usually one sandboxed process; a second bug is needed to escape |
 | Spectre defences | No JIT; timers coarsened to 100 µs with jitter; shared memory and 5 µs timers only on cross-origin isolated pages (a capability gate, not a process) | Process isolation, coarsened timers, cross-origin isolation gating |
 | JIT compiler | None (smaller attack surface, slower scripts) | Yes |
-| Native code on untrusted input | OS video codecs and drivers only (in a sandboxed helper) | Large C++ code base, plus the same OS codecs and drivers |
+| Native code on untrusted input | OS video codecs and drivers only, in a sandboxed helper (on Android, in a separate but unsandboxed app process); on macOS and Windows also the OS certificate verifier | Large C++ code base, plus the same OS codecs and drivers |
 
 Neither approach is safe from every bug. Ombrine removes most memory
 bugs by construction, while Chromium and Firefox assume memory bugs will
