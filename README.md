@@ -107,7 +107,7 @@ keys in [Keyboard shortcuts](docs/shortcuts.md).
 
 ## Status and limitations
 
-Ombrine is young: this is its first public release (0.1.0), and many
+Ombrine is young: it is an early public release (0.1.1), and many
 everyday sites work well. Please know its limits before you rely on it:
 
 - **Web pages share one process, without an operating-system sandbox.**

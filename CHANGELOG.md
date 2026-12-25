@@ -5,7 +5,29 @@ All notable changes to Ombrine are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased
+## [0.1.1] - 2026-12-25
+
+### Fixed
+
+- GNOME/Wayland windows without a server-side title bar can now be moved,
+  resized, maximized, minimized and closed, with client-side window
+  controls and edge resizing (GitHub #2).
+- Fixed a crash when selecting text on Wayland, seen on YouTube with
+  GNOME (GitHub #3).
+
+### Security
+
+- Filter lists can no longer hand pages code-shaped text, in values or in
+  names. Every value a list puts into page JavaScript, storage, cookies or
+  the DOM is a word from Ombrine's fixed vocabulary or a single integer;
+  names (storage items, cookies, attributes, property paths) must look
+  like identifiers; lists can no longer supply JSON objects or arrays
+  (only the fixed `emptyObj` and `emptyArr`). This closes the gap noted in
+  0.1.0. Out of scope: a page that decodes stored data (such as base64 or
+  character codes) and then evaluates it; lists can also still delete page
+  text.
+
+## [0.1.0] - 2026-12-24
 
 The first release: a desktop web browser written entirely in Go, with its
 own engine. It runs on Linux (X11 and Wayland), Windows and macOS, and
@@ -518,4 +540,5 @@ as an early preview on Android.
 - Android is a preview: a sideloaded APK, no app store and no automatic
   updates.
 
+[0.1.1]: https://github.com/ombrine/ombrine/releases
 [0.1.0]: https://github.com/ombrine/ombrine/releases
