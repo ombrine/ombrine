@@ -5,6 +5,42 @@ All notable changes to Ombrine are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Android: private tabs (kept in memory only, screenshots blocked while
+  one is open), and microphone and camera for video calls, asked for only
+  when a page uses them.
+
+### Fixed
+
+- Android: the screen no longer stays black after the app is updated.
+
+### Security
+
+- JavaScript engine: fixes for BigInt exponent overflow and size limits, a
+  RegExp data race, string concatenation corrupting surrogate pairs, a
+  panic on cyclic module loads, a prototype-cycle hang, memory accounting
+  of `Atomics.waitAsync` and `ArrayBuffer.transfer`, and quadratic or
+  memory-limit bypasses in JSON, arrays, typed arrays, strings, RegExp,
+  Intl, collections, the compiler and module linking.
+- HTML, CSS, URL and encoding parsers: closed an `attr()` URL taint bypass,
+  bounded allocations in `var()`, generated content, grid, style
+  invalidation, value lists, forms, IPv4 and `data:` URLs, CSS URLs now
+  resolved with the WHATWG URL parser, CSSOM identifiers escaped when
+  serialized, fixed a cubic-time case and marker leaks in the HTML
+  parser, `document.write` re-entrancy and fragment shadow roots, and
+  aligned multi-header `Content-Type`, BOM sniffing and `<meta>`
+  prescanning with the standards.
+- DOM and Web APIs: fixed type confusion in WebCodecs and WebAuthn, a
+  Range panic on interrupt, closed-shadow-root retargeting depth, Trusted
+  Types, namespace and event-handler compilation bypasses, Service Worker
+  and AudioWorklet CSP, Trusted Types, CORP, COEP and origin checks, a
+  Cache API no-cors header bypass, an IndexedDB key hang, partitioning of
+  BroadcastChannel and Web Locks, cross-origin WindowProxy, `file:`
+  pushState and timing leaks, and budgets for background jobs and memory.
+
 ## [0.1.1] - 2026-12-25
 
 ### Fixed
