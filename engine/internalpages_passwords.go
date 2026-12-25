@@ -67,11 +67,17 @@ func (p *Page) internalPage(u *url.URL, nav *pendingNav, trusted bool) (string, 
 	if form == nil {
 		form = url.Values{}
 	}
-	tokenOK := func(v url.Values) bool { return trusted && consumeActionToken(v.Get("token")) }
+	// Require user activation after interstitialInputDelay on the shown
+	// internal page (blocking history.back() double-click clickjacking).
+	// The programmatic ?grant= redirect from vaultprompt.go uses grantTokenOK
+	// after the user confirmed in the browser's own primary-password prompt.
+	actionReady := req.source != nil && req.source == p.cur && req.source.activationAfterShown()
+	tokenOK := func(v url.Values) bool { return trusted && actionReady && consumeActionToken(v.Get("token")) }
+	grantTokenOK := func(v url.Values) bool { return trusted && consumeActionToken(v.Get("token")) }
 	if aboutName(u) == "addresses" {
 		return p.addressesPage(q, form, tokenOK), true
 	}
-	return p.passwordsPage(q, form, tokenOK), true
+	return p.passwordsPage(q, form, tokenOK, grantTokenOK), true
 }
 
 const pwCSS = `
@@ -294,6 +300,12 @@ func readImportFile(path string) ([]byte, error) {
 	if path == "" || !filepath.IsAbs(path) {
 		return nil, errors.New(i18n.T("internalpages_passwords.err_csv_path", "enter the full path of the CSV file"))
 	}
+	// Stat before Open so a FIFO cannot block the page event loop.
+	if pre, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !pre.Mode().IsRegular() {
+		return nil, errors.New(i18n.T("internalpages_passwords.err_not_regular", "not a regular file"))
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -354,7 +366,7 @@ func pwLink(page string, kv ...string) htmltemplate.URL {
 	return htmltemplate.URL("about:" + page + "?" + q.Encode())
 }
 
-func (p *Page) passwordsPage(q, form url.Values, tokenOK func(url.Values) bool) string {
+func (p *Page) passwordsPage(q, form url.Values, tokenOK, grantTokenOK func(url.Values) bool) string {
 	d := pwData{Title: i18n.T("internalpages_passwords.title", "Passwords"), Linux: runtime.GOOS != "windows" && runtime.GOOS != "darwin"}
 	v := p.cfg.Vault
 	if v == nil {
@@ -401,7 +413,7 @@ func (p *Page) passwordsPage(q, form url.Values, tokenOK func(url.Values) bool) 
 			d.ConfirmDelete = &l
 		}
 	case q.Get("grant") != "":
-		p.vpGrant(q, tokenOK, &d) // vaultprompt.go: result of the primary-password prompt
+		p.vpGrant(q, grantTokenOK, &d) // vaultprompt.go: result of the primary-password prompt
 	case q.Get("unblock") != "":
 		if !tokenOK(q) {
 			d.Err = expired

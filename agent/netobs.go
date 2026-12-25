@@ -5,7 +5,6 @@ import (
 	"errors"
 	"mime"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +42,10 @@ func unregisterPage(p *engine.Page) {
 }
 
 // recorderFor finds the recorder a request belongs to (nil: none).
-func recorderFor(ctx context.Context, req *netload.Request) *Recorder {
+// Attribution relies strictly on engine.PageFromContext(ctx) so requests
+// from private windows, container profiles or unobserved user tabs are
+// never misattributed to an agent-recorded tab.
+func recorderFor(ctx context.Context, _ *netload.Request) *Recorder {
 	registry.RLock()
 	defer registry.RUnlock()
 	if len(registry.pages) == 0 {
@@ -51,28 +53,6 @@ func recorderFor(ctx context.Context, req *netload.Request) *Recorder {
 	}
 	if p := engine.PageFromContext(ctx); p != nil {
 		return registry.pages[p]
-	}
-	// fallback: the tab whose current URL is the request's top-level
-	// document (same origin and path), else the only registered tab
-	top := req.TopLevel
-	if top == nil {
-		top = req.Initiator
-	}
-	var only *Recorder
-	for _, r := range registry.pages {
-		only = r
-		if top == nil {
-			continue
-		}
-		r.mu.Lock()
-		u := r.lastURL
-		r.mu.Unlock()
-		if pu, err := url.Parse(u); err == nil && pu.Host == top.Host && pu.Scheme == top.Scheme && pu.Path == top.Path {
-			return r
-		}
-	}
-	if len(registry.pages) == 1 {
-		return only
 	}
 	return nil
 }

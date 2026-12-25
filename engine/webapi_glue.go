@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"image"
 	"strings"
 
@@ -44,7 +43,7 @@ func newWebWindow(h *host) scriptWindow {
 		// content-blocking page, so that the blocker judges (and counts)
 		// the window's requests for this very page (contentblock.go)
 		// (and the document's User-Agent: uaidentity.go)
-		NetContext: netload.WithUserAgent(contentblock.WithPage(p.authContext(context.Background()), ds.cb.page), ua),
+		NetContext: netload.WithUserAgent(contentblock.WithPage(p.authContext(agentContext(p)), ds.cb.page), ua),
 		// the first-party tier for webapi's own script fetches
 		// (module imports, importScripts, worklets: sitesettings.go)
 		ScriptURLAllowed: ds.scriptURLGate(),

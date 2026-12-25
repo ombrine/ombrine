@@ -62,7 +62,7 @@ func (c *Controller) registerDevTools() {
 		desc:     "List cookies for the current page (or `url`); set or delete one (needs the storage.write permission). Set takes name, value and optional domain, path, secure, http_only, same_site (lax, strict, none), expires (Unix seconds; omitted = session cookie).",
 		schema:   schema(`"action": {"type": "string", "enum": ["list", "set", "delete"]}, "url": {"type": "string"}, "name": {"type": "string"}, "value": {"type": "string"}, "domain": {"type": "string"}, "path": {"type": "string"}, "secure": {"type": "boolean"}, "http_only": {"type": "boolean"}, "same_site": {"type": "string", "enum": ["lax", "strict", "none"]}, "expires": {"type": "number"}`),
 		scopeFor: writeScope, alsoScope: ScopeStorageWrite,
-		handler:  c.cookiesTool,
+		handler: c.cookiesTool,
 		redact: func(args json.RawMessage) string {
 			var a struct{ Action, URL, Name, Value string }
 			_ = json.Unmarshal(args, &a)
@@ -74,7 +74,7 @@ func (c *Controller) registerDevTools() {
 		desc:     "Read or change the current page origin's Web Storage. action get (all keys, or `key`), set, remove, clear; area local (default) or session. Changes need the storage.write permission.",
 		schema:   schema(`"action": {"type": "string", "enum": ["get", "set", "remove", "clear"]}, "area": {"type": "string", "enum": ["local", "session"]}, "key": {"type": "string"}, "value": {"type": "string"}`),
 		scopeFor: writeScope, alsoScope: ScopeStorageWrite,
-		handler:  c.storageTool,
+		handler: c.storageTool,
 	})
 	c.add(&toolDef{
 		name: "browser_emulate", title: "Emulation", scope: ScopeInteract, page: true,
@@ -161,6 +161,9 @@ func (c *Controller) networkTool(ctx context.Context, t *call) (string, []mcp.Co
 	}
 	var sel []*NetEntry
 	for _, e := range all {
+		if c.blockedURL(e.URL) != "" {
+			continue
+		}
 		if a.Filter != "" && !strings.Contains(strings.ToLower(e.URL), strings.ToLower(a.Filter)) {
 			continue
 		}
@@ -222,6 +225,9 @@ func (c *Controller) networkDetail(t *call, id int64, body bool, maxChars int) (
 	e, data, ok := t.tab.Rec.NetEntry(id)
 	if !ok {
 		return "", nil, userErr("no request #%d (it may have been dropped: only the newest %d are kept)", id, maxNetEntries)
+	}
+	if blocked := c.blockedURL(e.URL); blocked != "" {
+		return "", nil, userErr("%s", blocked)
 	}
 	t.st.mu.Lock()
 	canSee := t.st.scopes[ScopeStorage]
@@ -681,10 +687,23 @@ func (c *Controller) emulateTool(ctx context.Context, t *call) (string, []mcp.Co
 		if w < 100 || h < 100 || w > 8192 || h > 8192 {
 			return "", nil, userErr("viewport must be between 100x100 and 8192x8192")
 		}
+		dpr := info.Zoom
 		if a.DPR != 0 {
 			if a.DPR < 0.25 || a.DPR > 5 {
 				return "", nil, userErr("dpr must be between 0.25 and 5")
 			}
+			dpr = a.DPR
+		}
+		if dpr <= 0 {
+			dpr = 1
+		}
+		// Cap total backing-store pixels (at most 32M pixels, ~128 MiB RGBA)
+		// so a large viewport combined with a high DPR cannot exhaust memory.
+		const maxEmulatePixels = 32_000_000
+		if devW, devH := int64(math.Ceil(float64(w)*dpr)), int64(math.Ceil(float64(h)*dpr)); devW*devH > maxEmulatePixels {
+			return "", nil, userErr("emulated backing buffer %dx%d (%dM pixels) exceeds limit", devW, devH, (devW*devH)/1_000_000)
+		}
+		if a.DPR != 0 {
 			p.SetZoom(a.DPR)
 			// the zoom is applied on the page's loop: wait for it so the
 			// viewport below is sized with the new ratio

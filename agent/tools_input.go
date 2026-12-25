@@ -630,7 +630,7 @@ func (c *Controller) readUploads(paths []string) ([]engine.AgentFile, error) {
 				return nil, userErr("%q is outside the upload folder (\"..\" is not allowed)", oneLine(rel, 100))
 			}
 		}
-		f, err := root.Open(filepath.Clean(rel))
+		f, err := root.OpenFile(filepath.Clean(rel), os.O_RDONLY|uploadNonblock, 0)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil, userErr("%q: no such file in the upload folder", oneLine(rel, 100))
@@ -768,14 +768,20 @@ func (c *Controller) afterAction(ctx context.Context, t *call, b before, msg str
 		return out, nil, nil // the trailer describes it
 	}
 	info, err := pageInfo(ctx, t.tab)
-	if err == nil && info.URL != b.url && b.url != "" {
-		if blocked := c.blockedURL(info.URL); blocked != "" {
+	if err == nil {
+		if blocked := c.blockedURL(info.URL); blocked != "" || info.Internal {
 			out += " The tab navigated to a page agents cannot read."
 			return out, nil, nil
 		}
+	}
+	if err == nil && info.URL != b.url && b.url != "" {
 		out += "\nThe page navigated:\n" + wrapUntrusted(originOf(info.URL), "URL: "+showURL(info.URL)+"\nTitle: "+showTitle(info.Title))
 	}
 	if err == nil && info.PendingURL != "" {
+		if blocked := c.blockedURL(info.PendingURL); blocked != "" {
+			out += " The tab is navigating to a page agents cannot read."
+			return out, nil, nil
+		}
 		out += "\nA navigation is in progress (loading: true) to:\n" + wrapUntrusted(originOf(info.PendingURL), "URL: "+showURL(info.PendingURL)) +
 			"\nbrowser_wait_for can wait for it."
 	} else if err == nil && info.Loading {

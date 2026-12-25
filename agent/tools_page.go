@@ -179,6 +179,11 @@ func (c *Controller) screenshotTool(ctx context.Context, t *call) (string, []mcp
 	if err != nil {
 		return "", nil, err
 	}
+	// Re-check the committed URL after rendering so a concurrent navigation
+	// onto an internal or file: page cannot be captured.
+	if blocked := c.committedBlocked(ctx, t.tab); blocked != "" {
+		return "", nil, userErr("%s", blocked)
+	}
 	if a.Ref != "" {
 		crop = crop.Intersect(img.Bounds())
 		if crop.Empty() {

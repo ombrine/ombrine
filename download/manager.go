@@ -471,7 +471,7 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 			key = m.lim.tabKey(req.Tab)
 		}
 		free := m.cfg.OneFreeDownload != nil && m.cfg.OneFreeDownload()
-		decision = m.lim.check(req.Tab, req.Activation, key, AutoDownloadDecision(store, key), free)
+		decision = m.lim.check(req.Tab, req.Activation, m.cfg.Now(), key, AutoDownloadDecision(store, key), free)
 	}
 	if decision == limitBlock {
 		m.mu.Unlock()

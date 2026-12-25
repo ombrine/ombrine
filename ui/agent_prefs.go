@@ -102,23 +102,68 @@ func ensureAgentToken(ps *profile.PrefStore, p agentPrefs) agentPrefs {
 	return p
 }
 
+// hasUnsafeDirPrefix reports Windows extended-length, device, or UNC path
+// prefixes (including mixed-slash variants such as \/ and /\) that can bypass
+// path checks or trigger remote SMB traffic.
+func hasUnsafeDirPrefix(s string) bool {
+	norm := strings.ReplaceAll(s, `\`, "/")
+	return strings.HasPrefix(norm, "//") || strings.HasPrefix(norm, "/??/") || norm == "/??"
+}
+
+func pathWithinDir(path, root string) bool {
+	p, r := filepath.Clean(path), filepath.Clean(root)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		p, r = strings.ToLower(p), strings.ToLower(r)
+	}
+	rel, err := filepath.Rel(r, p)
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
+}
+
 // checkUploadDir validates an upload directory: empty (uploads off) or
 // an absolute path of an existing directory. It returns the cleaned path.
-func checkUploadDir(s string) (string, string) {
+func checkUploadDir(s string, extraProtected ...string) (string, string) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return "", ""
 	}
-	if len(s) > 4096 || strings.ContainsAny(s, "\x00\r\n") {
+	if len(s) > 4096 || strings.ContainsAny(s, "\x00\r\n") || hasUnsafeDirPrefix(s) {
 		return "", i18n.T("settings.agent_control.bad_path", "Not a valid folder path.")
 	}
 	if !filepath.IsAbs(s) {
 		return "", i18n.T("settings.agent_control.not_absolute", "The upload folder must be an absolute path.")
 	}
 	s = filepath.Clean(s)
+	if filepath.Dir(s) == s {
+		return "", i18n.T("settings.agent_control.bad_path", "Not a valid folder path.")
+	}
 	fi, err := os.Stat(s)
 	if err != nil || !fi.IsDir() {
 		return "", i18n.T("settings.agent_control.no_folder", "The upload folder does not exist or is not a folder.")
+	}
+	resolved := s
+	if r, err := filepath.EvalSymlinks(s); err == nil {
+		resolved = r
+	}
+	var protected []string
+	for _, p := range extraProtected {
+		if p != "" {
+			protected = append(protected, p)
+		}
+	}
+	if d, err := profile.DefaultDir(); err == nil {
+		protected = append(protected, d)
+	}
+	if d, err := profile.DefaultCacheDir(); err == nil {
+		protected = append(protected, d)
+	}
+	for _, p := range protected {
+		rp := p
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			rp = r
+		}
+		if pathWithinDir(resolved, rp) || pathWithinDir(s, p) {
+			return "", i18n.T("settings.agent_control.bad_path", "Not a valid folder path.")
+		}
 	}
 	return s, ""
 }
@@ -289,7 +334,11 @@ func agentSettingsAction(c *engine.SettingsContext, f url.Values) string {
 		p.Token = newAgentToken()
 		return save(i18n.T("settings.agent_control.token_regen", "A new token was generated. Connected agents were disconnected."))
 	case "uploads":
-		d, msg := checkUploadDir(f.Get("uploaddir"))
+		var extra []string
+		if c.Profile != nil && c.Profile.Dir() != "" {
+			extra = append(extra, c.Profile.Dir())
+		}
+		d, msg := checkUploadDir(f.Get("uploaddir"), extra...)
 		if msg != "" {
 			return msg
 		}

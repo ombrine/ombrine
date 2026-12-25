@@ -46,6 +46,10 @@ type SaveOptions struct {
 	Folder string
 	// MaxBytes caps the bytes of all saved resources (default 256 MiB).
 	MaxBytes int64
+	// MaskPasswords forces SaveHTMLOnly to serialize the sanitized DOM
+	// (which strips <input type="password"> values) instead of returning
+	// the raw original HTML response.
+	MaskPasswords bool
 }
 
 // SavedFile is a resource file of a SaveComplete result.
@@ -129,9 +133,11 @@ func (p *Page) SavePage(ctx context.Context, opts SaveOptions) (*SavedPage, erro
 		}
 	}()
 	if opts.Format == SaveHTMLOnly {
-		if data, ok := p.fetchOriginalHTML(fctx, reqT, snap.url); ok {
-			out.Data = data
-			return out, nil
+		if !opts.MaskPasswords {
+			if data, ok := p.fetchOriginalHTML(fctx, reqT, snap.url); ok {
+				out.Data = data
+				return out, nil
+			}
 		}
 		out.Data = []byte(snap.render(0, renderHTMLOnly, ""))
 		return out, nil

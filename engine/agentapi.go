@@ -404,6 +404,9 @@ func (d *Doc) AgentInfo() (info AgentInfo) {
 	p.mu.Lock()
 	if nav := p.nav; nav != nil && nav.u != nil {
 		info.PendingURL = nav.u.String()
+		if nav.req.viewSource {
+			info.PendingURL = "view-source:" + info.PendingURL
+		}
 	}
 	p.mu.Unlock()
 	info.Status, info.ErrorPage = ds.bf.status, ds.bf.errorPage
@@ -723,11 +726,20 @@ func agentSelectorTestsValue(sel string) bool {
 			} else if c == quote {
 				quote = 0
 			}
+		case c == '\\':
+			i++ // escaped char in identifier/selector must not toggle quote state
 		case c == '"' || c == '\'':
 			quote = c
 		case c == '[':
-			r := s[i+1:]
-			if len(r) >= 5 && strings.EqualFold(r[:5], "value") && (len(r) == 5 || strings.IndexByte("=~|^$*] ", r[5]) >= 0) {
+			r := strings.TrimLeft(s[i+1:], " \t\r\n\f")
+			// Strip optional CSS attribute namespace prefix (|attr, *|attr, ns|attr),
+			// without confusing it with the |= dash-match operator.
+			if bar := strings.IndexByte(r, '|'); bar >= 0 && (bar+1 >= len(r) || r[bar+1] != '=') {
+				if !strings.ContainsAny(r[:bar], "]=~^$ \t\r\n\f") {
+					r = r[bar+1:]
+				}
+			}
+			if len(r) >= 5 && strings.EqualFold(r[:5], "value") && (len(r) == 5 || strings.IndexByte("=~|^$*] \t\r\n\f", r[5]) >= 0) {
 				return true
 			}
 		}

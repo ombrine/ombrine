@@ -200,11 +200,13 @@ func (b *Browser) siteInfoItems() []popItem {
 	raw := b.pop.url
 	kind := secSiteKind(b.pop.tab, raw) // an https error page: no "Connection is secure"
 	u, _ := url.Parse(raw)
-	head := raw
+	head := clipRunes(raw, 200)
 	if u != nil && u.Host != "" {
+		// Do not right-clip hostnames before left-elision: a 201-253 char
+		// host would lose its registrable domain suffix.
 		head = u.Hostname()
 	}
-	items := []popItem{{kind: itemHeader, id: "host", label: clipRunes(head, 200)}} // id: left-elided (addr_elide.go)
+	items := []popItem{{kind: itemHeader, id: "host", label: head}} // id: left-elided (addr_elide.go)
 	sec := popItem{kind: itemSecurity, icon: kind}
 	switch kind {
 	case siteSecure:

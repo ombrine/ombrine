@@ -110,6 +110,17 @@ var fsNoticeDuration = 3500 * time.Millisecond
 func (b *Browser) startFullscreenNotice() {
 	b.fsNoticeText = i18n.T("features.fs_notice", "Press Esc to exit full screen")
 	if h := b.fsNoticeHost; h != "" {
+		// Left-elide long hostnames so both the registrable domain and the
+		// "Press Esc to exit full screen" instruction remain visible.
+		if p := b.painter(nil); p != nil {
+			maxW := b.uiW() - 56
+			suffix := i18n.T("features.fs_notice_site", "{site} is now full screen. Press Esc to exit full screen", "site", "")
+			avail := maxW - p.measure(suffix)
+			if avail < 60 {
+				avail = 60
+			}
+			h = elideHostLeft(p, h, avail)
+		}
 		b.fsNoticeText = i18n.T("features.fs_notice_site", "{site} is now full screen. Press Esc to exit full screen", "site", h)
 	}
 	b.fsNoticeHost = ""

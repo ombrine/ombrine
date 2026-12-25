@@ -147,6 +147,9 @@ func (b *Browser) showDialog(t *tab, d *dialogState) {
 	t.dialog = d
 	b.showUnloadTab(t, d) // beforeunload.go: a background tab comes to the front
 	if b.cur() == t {
+		if (d.pk != nil || d.auth != nil) && b.fullscreen {
+			b.escapeFullscreen()
+		}
 		b.acc.kfocus = ""
 		b.dirtyCh = true
 		b.dirtyPg = true
@@ -443,7 +446,18 @@ func (b *Browser) paintDialog(t *tab) {
 	x := l.box.Min.X + dialogPad
 	inner := l.box.W() - 2*dialogPad
 	y := l.box.Min.Y + dialogPad
-	p.text(d.title, x, p.baseline(y, dialogLineH), inner, colText)
+	title := d.title
+	if d.req.Kind != "beforeunload" {
+		if o := noticeHost(d.req.Origin); o != "" {
+			suffix := i18n.T("dialog.site_says", "{site} says", "site", "")
+			avail := inner - p.measure(suffix)
+			if avail < 60 {
+				avail = 60
+			}
+			title = i18n.T("dialog.site_says", "{site} says", "site", elideHostLeft(p, o, avail))
+		}
+	}
+	p.text(title, x, p.baseline(y, dialogLineH), inner, colText)
 	y += dialogLineH + 8
 	for _, s := range l.lines {
 		p.text(s, x, p.baseline(y, dialogLineH), inner, colTextDim)

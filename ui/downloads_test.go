@@ -137,7 +137,7 @@ func TestDownloadsBubble(t *testing.T) {
 		t.Fatal("dangerous file saved under its name before Keep")
 	}
 	onUI(t, b, func() { b.openDownloadsBubble(false); b.dirtyCh = true })
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(permInputDelay + 50*time.Millisecond)
 	saveShot(t, win, "downloads-bubble.png")
 
 	// Keep (mouse) finishes the dangerous file; Open asks for confirmation

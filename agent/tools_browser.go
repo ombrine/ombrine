@@ -155,6 +155,9 @@ func (c *Controller) pdfTool(ctx context.Context, t *call) (string, []mcp.Conten
 	if err != nil {
 		return "", nil, userErr("printing failed: %v", err)
 	}
+	if blocked := c.blockedURL(info.URL); blocked != "" {
+		return "", nil, userErr("%s", blocked)
+	}
 	name := "page.pdf"
 	if h := hostOf(info.URL); h != "" {
 		name = safeFileName(h) + ".pdf"

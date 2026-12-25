@@ -226,6 +226,9 @@ func (b *Browser) permSync() {
 		return
 	}
 	pp := s.pending[0]
+	if b.fullscreen {
+		b.escapeFullscreen()
+	}
 	if pp.req.Display {
 		b.openPicker(t, pp) // screenpicker.go
 		return

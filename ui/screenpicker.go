@@ -71,6 +71,9 @@ func (b *Browser) openPicker(t *tab, pp *permPending) {
 	if pp.req.SystemPicker {
 		pk.choices = append(pk.choices, pickChoice{token: engine.SystemPickerToken, kind: "system", title: i18n.T("screenpicker.system_picker", "Use the system picker…")})
 	}
+	if b.fullscreen {
+		b.escapeFullscreen()
+	}
 	b.closeMenus()
 	b.closePopup()
 	b.perm.picker = pk

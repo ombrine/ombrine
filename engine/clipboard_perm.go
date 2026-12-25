@@ -214,7 +214,7 @@ func (h webHost) RequestClipboardRead(done func(granted bool)) {
 		done(false)
 		return
 	}
-	if !ds.hasTransientActivation() || p.cfg.OnPermissionRequest == nil {
+	if p.hidden || !ds.hasTransientActivation() || p.cfg.OnPermissionRequest == nil {
 		done(false)
 		return
 	}

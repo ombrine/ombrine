@@ -20,7 +20,18 @@ import (
 // without a host (search terms, about: and data: URLs).
 func splitAddrHost(s string) (pre, site, post string, ok bool) {
 	i := strings.Index(s, "://")
-	if i <= 0 || strings.ContainsAny(s[:i], " /?#") {
+	if i <= 0 {
+		return "", "", "", false
+	}
+	// Only hierarchical web schemes (and view-source: wrapping them) have
+	// an authority/host to highlight; non-hierarchical schemes (data:,
+	// javascript:, blob:) can contain "://" in their payload and must not
+	// be parsed as hosts.
+	scheme := s[:i]
+	if strings.HasPrefix(strings.ToLower(scheme), "view-source:") {
+		scheme = scheme[len("view-source:"):]
+	}
+	if !strings.EqualFold(scheme, "http") && !strings.EqualFold(scheme, "https") {
 		return "", "", "", false
 	}
 	hs := i + 3
@@ -112,11 +123,11 @@ func elideHostLeft(p *painter, host string, maxW float64) string {
 	if strings.ContainsAny(host, "/,?#@ ") || p.measure(host) <= maxW {
 		return host
 	}
-	pre, site, _, ok := splitAddrHost("x://" + host)
+	pre, site, _, ok := splitAddrHost("https://" + host)
 	if !ok {
 		return leftElide(p, host, maxW)
 	}
-	pre = strings.TrimPrefix(pre, "x://")
+	pre = strings.TrimPrefix(pre, "https://")
 	siteW := p.measure(site)
 	if siteW+p.measure("…") > maxW {
 		return leftElide(p, host, maxW) // the domain alone does not fit: its end shows

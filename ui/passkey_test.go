@@ -271,6 +271,7 @@ func TestVaultUnlockPromptAnchored(t *testing.T) {
 		})
 		return ok
 	})
+	time.Sleep(permInputDelay + 50*time.Millisecond)
 	h.clickAt(x, y)
 	waitUntil(t, "primary password prompt", func() bool { d := h.pkDialog(); return d != nil && d.req.Kind == engine.PasskeyPrimary })
 	var panel geom.Rect

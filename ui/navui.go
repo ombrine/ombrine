@@ -64,6 +64,7 @@ func addrInput(t *tab, typed string) string {
 func (b *Browser) applyURL(t *tab, s string) {
 	prev := t.url
 	t.url = s
+	b.dlTabNavigated(t, s) // downloads.go: drop prompts after cross-origin navigation
 	if t.print != nil {
 		// re-render the preview: it closes if the page navigated to
 		// another document (engine.ErrPrintDocumentChanged; print.go)
@@ -140,8 +141,22 @@ func (b *Browser) openTabFromPage(r engine.NewTabRequest) {
 	if b.cur() == t {
 		b.addrFocus = false
 	}
-	b.setAddrOptimistic(t, displayURL(r.URL))
+	if r.Popup == nil {
+		// Strip userinfo before showing a link-opened URL optimistically;
+		// window.open popups wait for the engine's committed URL so an
+		// opener cannot flash an unverified origin while loading.
+		b.setAddrOptimistic(t, displayURL(stripURLUserinfo(r.URL)))
+	}
 	t.page.NavigateNewTab(r) // NavigateFrom, plus window.open's opener link (popup.go)
+}
+
+func stripURLUserinfo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
 }
 
 // noticeHost is the host shown in the fullscreen notice and dialog

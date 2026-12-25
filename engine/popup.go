@@ -65,12 +65,17 @@ func (l *PopupLink) Discard() {
 	l.s.mu.Unlock()
 }
 
+type namedPopup struct {
+	ref bcRef
+	org origin.Origin // origin of the document that opened the named popup
+}
+
 // relState is a page's part in window.open relationships. Fields other
 // than snap are used on the page's loop goroutine only.
 type relState struct {
 	snap    atomic.Pointer[bcSnap] // this page's top-level context (nil until needed)
 	pending *bcSnap                // the context window.open is creating (openTab takes it)
-	named   map[string]bcRef       // popups opened by name
+	named   map[string]namedPopup  // popups opened by name
 	kids    []bcRef                // popups opened with an opener
 	frames  map[uint64]*bcSnap     // contexts of frame documents (by docState.gen)
 	coop    coi.OpenerPolicyValue  // Cross-Origin-Opener-Policy of the active top-level document (coi.go)
@@ -216,12 +221,35 @@ func (r bcRef) openedBy(src *docState) bool {
 	return op == src.p.relSelf(src)
 }
 
+// familiarWith reports whether src may act on r (navigate or close):
+// src opened r, src is same-origin with r's current document or opener,
+// or r is the opener of src's top-level browsing context.
+func (r bcRef) familiarWith(src *docState) bool {
+	if r.openedBy(src) {
+		return true
+	}
+	if _, org, ok := r.Location(); ok && src.org.SameOrigin(org) {
+		return true
+	}
+	if op, ok := r.Opener().(bcRef); ok && !op.Closed() {
+		if _, opOrg, ok := op.Location(); ok && src.org.SameOrigin(opOrg) {
+			return true
+		}
+	}
+	if top := src.top(); top != nil {
+		if op, ok := src.p.relSelf(top).Opener().(bcRef); ok && !op.Closed() && op == r {
+			return true
+		}
+	}
+	return false
+}
+
 // Navigate implements webapi.RemoteWindow: a page-initiated top-level
 // navigation of the context's page with src as initiator. Runs on src's
 // loop.
 func (r bcRef) Navigate(from webapi.Host, raw string, replace bool) {
 	src := hostDoc(from)
-	if src == nil || src.url == nil {
+	if src == nil || !src.current() || src.url == nil {
 		return
 	}
 	u, err := netload.ParseURL(raw)
@@ -234,6 +262,10 @@ func (r bcRef) Navigate(from webapi.Host, raw string, replace bool) {
 	}
 	if src.sandbox.on && !r.openedBy(src) {
 		src.p.console("error", "Unsafe attempt to navigate a window of another page from a sandboxed frame: "+redactURL(u))
+		return
+	}
+	if !r.familiarWith(src) {
+		src.p.console("error", "Unsafe attempt to navigate an unrelated window: "+redactURL(u))
 		return
 	}
 	if r.s.frame {
@@ -269,10 +301,13 @@ func (r bcRef) early(req navRequest) bool {
 // Close implements webapi.RemoteWindow (otherWindow.close()).
 func (r bcRef) Close(from webapi.Host) {
 	src := hostDoc(from)
-	if src == nil || r.s.frame {
+	if src == nil || !src.current() || r.s.frame {
 		return
 	}
 	if src.sandbox.on && !r.openedBy(src) {
+		return
+	}
+	if !r.familiarWith(src) {
 		return
 	}
 	r.s.mu.Lock()
@@ -289,7 +324,10 @@ func (r bcRef) Close(from webapi.Host) {
 // only while the caller has transient user activation (no pop-unders).
 func (r bcRef) Focus(from webapi.Host) {
 	src := hostDoc(from)
-	if src == nil || !src.hasTransientActivation() {
+	if src == nil || !src.current() || (src.sandbox.on && !r.openedBy(src)) || !r.familiarWith(src) {
+		return
+	}
+	if !src.consumeActivation() {
 		return
 	}
 	if p := r.livePage(); p != nil && p.cfg.OnScriptFocus != nil {
@@ -386,21 +424,26 @@ func (p *Page) takePopupLink() *PopupLink {
 	return &PopupLink{s: s}
 }
 
-// relNamed returns the open popup this page opened with name.
-func (p *Page) relNamed(name string) (bcRef, bool) {
-	r, ok := p.rel.named[name]
+// relNamed returns the open popup this page opened with name if ds is
+// allowed to reuse it (same origin as the opener, or ds itself opened
+// it; sandboxed frames cannot hijack another document's named popup).
+func (p *Page) relNamed(ds *docState, name string) (bcRef, bool) {
+	np, ok := p.rel.named[name]
 	if !ok {
 		return bcRef{}, false
 	}
-	if r.Closed() {
+	if np.ref.Closed() {
 		delete(p.rel.named, name)
 		return bcRef{}, false
 	}
-	return r, true
+	if ds == nil || (!np.ref.openedBy(ds) && (ds.sandbox.on || !ds.org.SameOrigin(np.org))) {
+		return bcRef{}, false
+	}
+	return np.ref, true
 }
 
 // relOpened records a popup opened with an opener (named: also by name).
-func (p *Page) relOpened(name string, r bcRef) {
+func (p *Page) relOpened(ds *docState, name string, r bcRef) {
 	live := p.rel.kids[:0]
 	for _, k := range p.rel.kids {
 		if !k.Closed() {
@@ -415,17 +458,17 @@ func (p *Page) relOpened(name string, r bcRef) {
 		return
 	}
 	if p.rel.named == nil {
-		p.rel.named = map[string]bcRef{}
+		p.rel.named = map[string]namedPopup{}
 	}
 	if len(p.rel.named) >= maxNamedPopups {
 		for n, k := range p.rel.named {
-			if k.Closed() {
+			if k.ref.Closed() {
 				delete(p.rel.named, n)
 			}
 		}
 	}
 	if len(p.rel.named) < maxNamedPopups {
-		p.rel.named[name] = r
+		p.rel.named[name] = namedPopup{ref: r, org: ds.org}
 	}
 }
 
@@ -571,6 +614,11 @@ func (p *Page) relCommit(ds *docState, resp *netload.Response, err error) {
 		s.mu.Unlock()
 	}
 	p.rel.coop, p.rel.coopOrg = v, ds.org
+	// A cross-origin top-level navigation must not inherit the previous
+	// origin's named popups.
+	if !initial && !ds.org.SameOrigin(curOrg) {
+		p.rel.named = nil
+	}
 	if s != nil && coi.RequiresBCGSwitch(initial, cur, curOrg, v, ds.org) {
 		p.relSever(s)
 	}

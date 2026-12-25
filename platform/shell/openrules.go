@@ -34,7 +34,9 @@ var windowsDangerousExts = extSet(`
 	.py .pyw .pyz .pyzw .pl .rb .vb .vbscript .ins .isp .its .theme
 	.themepack .deskthemepack .rdp .vsto .diagcfg .diagpkg .appcontent-ms
 	.wsb .wll .ahk .au3 .dqy .oqy .rqy .odc .pyd .mof .slk .iqy
-	.iso .img .vhd .vhdx .wim`)
+	.iso .img .vhd .vhdx .wim .jnlp .cab .cer .crt .der .p7b .pfx .p12 .spc .one
+	.docm .dotm .xlsm .xltm .xlam .xlsb .xla .pptm .potm .ppam .ppsm .ppa
+	.sldm .vsdm .vstm .vssm .cdxml`)
 
 // darwinDangerousExts are refused by OpenFile on macOS: bundles and
 // files that LaunchServices hands to a launcher that runs code
@@ -42,10 +44,12 @@ var windowsDangerousExts = extSet(`
 // may point at executables), installers, scripts, and disk images.
 var darwinDangerousExts = extSet(`
 	.app .command .tool .terminal .workflow .action .definition .fileloc
-	.inetloc .prefpane .qlgenerator .saver .kext .osax .scptd .sh .zsh
-	.bash .csh .ksh .jar .pkg .mpkg .scpt .applescript .webloc .url
+	.inetloc .webloc .afploc .ftploc .vncloc .nfsloc .atloc .mailloc
+	.prefpane .qlgenerator .saver .kext .osax .scpt .scptd .applescript
+	.sh .zsh .bash .csh .ksh .jar .jnlp .pkg .mpkg .url
 	.sparseimage .sparsebundle .iso .img .appex .service .plugin .bundle
-	.mobileconfig`)
+	.mobileconfig .mobileprovision .provisionprofile .shortcut .xip .wdgt
+	.mdimporter .safariextz .dylib`)
 
 // unixDangerousExts are refused by OpenFile on Linux/Unix: desktop
 // launchers, scripts, AppImages, installers and archives executed by

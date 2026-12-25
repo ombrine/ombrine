@@ -69,11 +69,28 @@ type savePageBackend interface {
 
 var savePageBackendFor = func(t *tab) savePageBackend { return t.page }
 
+// shellMarkFromWeb applies OS Mark-of-the-Web metadata (tests replace it).
+var shellMarkFromWeb = shell.MarkFromWeb
+
 // markSavedFromWeb gives a saved file the mark of the web (tests replace it).
 var markSavedFromWeb = func(path, src string) {
-	if strings.HasPrefix(src, "http:") || strings.HasPrefix(src, "https:") {
-		_ = shell.MarkFromWeb(path, src, "")
+	switch {
+	case strings.HasPrefix(src, "http:"), strings.HasPrefix(src, "https:"):
+		_ = shellMarkFromWeb(path, src, "")
+	case src == "", strings.HasPrefix(src, "blob:"), strings.HasPrefix(src, "data:"):
+		// Private windows pass src == "" (never write private URLs to disk),
+		// and blob:/data: saves still come from untrusted web content.
+		_ = shellMarkFromWeb(path, "", "")
 	}
+}
+
+// savedMOTWSrc returns the URL to record in Mark-of-the-Web metadata for tab t
+// ("" for private windows or private tabs so browsing history is not leaked to xattrs/ADS).
+func (b *Browser) savedMOTWSrc(t *tab, src string) string {
+	if b.isTabPrivate(t) || (b.prof != nil && b.prof.Private()) {
+		return ""
+	}
+	return src
 }
 
 // savePageName is the suggested file name stem for t: its title, else
@@ -102,7 +119,7 @@ func (b *Browser) savePageAs(t *tab) {
 	choice := &pageSaveChoice{sel: savePageLast, hover: -1}
 	f := savePageFormats[choice.sel]
 	stem := savePageName(t.title, t.url)
-	src := t.url
+	src := b.savedMOTWSrc(t, t.url)
 	page := savePageBackendFor(t)
 	r := download.SaveRequest{Dir: b.downloadDir(), Name: stem + f.ext, Reply: func(path string, ok bool) {
 		if !ok {
@@ -130,11 +147,12 @@ func (b *Browser) writeSavedPage(page savePageBackend, format engine.SaveFormat,
 			b.showPrintToast(i18n.T("savepage.failed", "Could not save the page: {error}", "error", clipRunes(cleanDialogText(err.Error(), true), 160)))
 			return
 		}
-		markSavedFromWeb(path, src)
+		motwSrc := b.savedMOTWSrc(nil, src)
+		markSavedFromWeb(path, motwSrc)
 		if format == engine.SaveComplete && n > 0 {
 			dir := filepath.Join(filepath.Dir(path), folder)
 			for _, f := range sp.Files {
-				markSavedFromWeb(filepath.Join(dir, f.Name), src)
+				markSavedFromWeb(filepath.Join(dir, f.Name), motwSrc)
 			}
 		}
 		if printSaved != nil {
@@ -334,7 +352,7 @@ func (b *Browser) saveAsPDF(t *tab) {
 	}
 	page := savePageBackendFor(t)
 	s := quickPDFSettings(b.loadPrintOptions())
-	src := t.url
+	motwSrc := b.savedMOTWSrc(t, t.url)
 	name := pdfFileName(cleanDialogText(t.title, true), t.url) // printfile.go
 	dir := b.downloadDir()
 	b.showPrintToast(i18n.T("savepage.saving_pdf", "Saving as PDF…"))
@@ -362,7 +380,7 @@ func (b *Browser) saveAsPDF(t *tab) {
 							b.showPrintToast(i18n.T("printsave.failed", "Could not save: {error}", "error", clipRunes(cleanDialogText(err.Error(), true), 160)))
 							return
 						}
-						markSavedFromWeb(path, src)
+						markSavedFromWeb(path, motwSrc)
 						if printSaved != nil {
 							printSaved(b, path, int64(len(data)))
 						}

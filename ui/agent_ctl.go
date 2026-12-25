@@ -185,8 +185,8 @@ func (b *Browser) initAgent() {
 	}
 	aa := agentAppFor(b.app)
 	b.ag.aa = aa
-	if b.cfg.app == nil { // first window: the loader is the run's
-		agentWrapLoader(b.loader)
+	if b.cfg.app == nil { // first window: wrap the regular run loader, never a private window's
+		agentWrapLoader(b.app.loader)
 		aa.start(b.cfg.AgentStdio)
 	}
 	b.agentSync()

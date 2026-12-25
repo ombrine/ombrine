@@ -41,6 +41,7 @@ const (
 	maxHandoffURL    = 8 << 10
 	handoffDeadline  = 3 * time.Second
 	maxSocketPathLen = 100 // under sun_path (104 on macOS, 108 on Linux)
+	maxHandoffConns  = 8   // bound concurrent hand-off goroutines
 )
 
 type handoffMsg struct {
@@ -128,6 +129,7 @@ func listenInstance(dir string, open func([]string) bool) *instanceServer {
 	}
 	os.Chmod(path, 0o600)
 	s := &instanceServer{ln: ln, path: path}
+	sem := make(chan struct{}, maxHandoffConns)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -136,9 +138,18 @@ func listenInstance(dir string, open func([]string) bool) *instanceServer {
 			if err != nil {
 				return
 			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				c.Close()
+				continue
+			}
 			s.wg.Add(1)
 			go func() {
-				defer s.wg.Done()
+				defer func() {
+					<-sem
+					s.wg.Done()
+				}()
 				serveHandoff(c, open)
 			}()
 		}
@@ -163,6 +174,9 @@ func (s *instanceServer) close() {
 
 func serveHandoff(c net.Conn, open func([]string) bool) {
 	defer c.Close()
+	if !peerUIDOK(c) {
+		return
+	}
 	c.SetDeadline(time.Now().Add(handoffDeadline))
 	b, err := bufio.NewReaderSize(io.LimitReader(c, maxHandoffBytes+1), 4096).ReadBytes('\n')
 	if err != nil {

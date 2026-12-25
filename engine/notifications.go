@@ -370,8 +370,8 @@ func (h webHost) RequestNotificationPermission(done func(state string)) {
 		done("default")
 		return
 	}
-	if !ds.hasTransientActivation() {
-		done("default") // Chromium's quiet answer: no prompt without a gesture
+	if p.hidden || !ds.hasTransientActivation() {
+		done("default") // Chromium's quiet answer: no prompt without a gesture or while hidden
 		return
 	}
 	if p.cfg.OnPermissionRequest == nil {

@@ -47,18 +47,54 @@ func (b *Browser) nativeFileDialogs() bool {
 type openMode struct {
 	multiple, directory bool
 	accept              []string
+	origin              string               // requesting document's serialized origin
 	reply               func(paths []string) // once, on the UI goroutine
 	picked              []string             // selected files (multiple)
 }
 
-func (o *openMode) title() string {
+func (o *openMode) baseTitle() string {
 	switch {
 	case o.directory:
 		return i18n.T("filedialogs.choose_folder", "Choose a folder to upload")
 	case o.multiple:
 		return i18n.T("filedialogs.choose_files", "Choose files to upload")
+	default:
+		return i18n.T("filedialogs.choose_file", "Choose a file to upload")
 	}
-	return i18n.T("filedialogs.choose_file", "Choose a file to upload")
+}
+
+func (o *openMode) title() string {
+	base := o.baseTitle()
+	if host := noticeHost(o.origin); host != "" {
+		// Left-elide long hostnames so the registrable domain and action label
+		// stay visible in native dialog title bars.
+		const maxHostRunes = 64
+		if r := []rune(host); len(r) > maxHostRunes {
+			host = "…" + string(r[len(r)-(maxHostRunes-1):])
+		}
+		return host + " — " + base
+	}
+	return base
+}
+
+// titleFit returns the open dialog title with long hostnames left-elided to
+// fit within maxW pixels using painter p.
+func (o *openMode) titleFit(p *painter, maxW float64) string {
+	base := o.baseTitle()
+	host := noticeHost(o.origin)
+	if host == "" {
+		return base
+	}
+	if p != nil && maxW > 0 {
+		suffix := " — " + base
+		avail := maxW - p.measure(suffix)
+		if avail < 60 {
+			avail = 60
+		}
+		host = elideHostLeft(p, host, avail)
+		return host + suffix
+	}
+	return o.title()
 }
 
 // accepts reports whether the browser's open dialog lists file name for
@@ -354,11 +390,14 @@ func (b *Browser) fileChooserConfigure(t *tab, cfg *engine.Config) {
 // chooseFiles shows a file dialog for r, then reads the chosen files and
 // completes r.
 func (b *Browser) chooseFiles(t *tab, r engine.FileChooserRequest) {
-	if !b.hasTab(t) {
+	if !b.hasTab(t) || t != b.cur() {
 		r.Reply(nil)
 		return
 	}
-	o := &openMode{multiple: r.Multiple, directory: r.Directory, accept: r.Accept}
+	if b.fullscreen {
+		b.escapeFullscreen()
+	}
+	o := &openMode{multiple: r.Multiple, directory: r.Directory, accept: r.Accept, origin: r.Origin}
 	o.reply = func(paths []string) {
 		if len(paths) == 0 {
 			r.Reply(nil)
@@ -406,6 +445,9 @@ func (b *Browser) openDialogPick(e saveEntry) {
 		d.lastPick, d.pickedAt = e.name, time.Now()
 		if o.multiple {
 			if double {
+				if d.early() {
+					return
+				}
 				if !o.isPicked(path) {
 					o.picked = append(o.picked, path)
 				}
@@ -426,7 +468,7 @@ func (b *Browser) openDialogPick(e saveEntry) {
 			return
 		}
 		d.setField(path)
-		if double {
+		if double && !d.early() {
 			b.openDialogAccept()
 			return
 		}
@@ -439,6 +481,9 @@ func (b *Browser) openDialogPick(e saveEntry) {
 // files or the path in its field.
 func (b *Browser) openDialogAccept() {
 	d := b.dl.save
+	if d == nil {
+		return
+	}
 	o := d.open
 	b.dl.dirty = true
 	if o.multiple && !o.directory && len(o.picked) > 0 {

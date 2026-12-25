@@ -96,10 +96,19 @@ func protectedPath(dir string, protected []string) bool {
 	return false
 }
 
+// unsafeDirPrefix reports Windows extended-length, device or UNC path
+// prefixes (\\?\, \\.\, \??\, \\, //, and mixed-slash variants such as
+// \/ and /\) that can bypass filepath.Rel protected-directory checks or
+// trigger remote SMB traffic.
+func unsafeDirPrefix(dir string) bool {
+	norm := strings.ReplaceAll(dir, `\`, "/")
+	return strings.HasPrefix(norm, "//") || strings.HasPrefix(norm, "/??/") || norm == "/??"
+}
+
 // prepareDir validates (and creates) a download directory and returns
 // its canonical path.
 func (m *Manager) prepareDir(dir string) (string, error) {
-	if dir == "" || !filepath.IsAbs(dir) || len(dir) > 4096 || strings.ContainsRune(dir, 0) {
+	if dir == "" || unsafeDirPrefix(dir) || !filepath.IsAbs(dir) || len(dir) > 4096 || strings.ContainsRune(dir, 0) {
 		return "", errNoFolder
 	}
 	dir = filepath.Clean(dir)
@@ -136,7 +145,7 @@ func (m *Manager) DirAllowed(dir string) error { return CheckDir(dir, m.cfg.Prot
 // directory: an absolute path that is not (inside) one of the protected
 // directories and, if it exists, a directory.
 func CheckDir(dir string, protected ...string) error {
-	if dir == "" || !filepath.IsAbs(dir) || strings.ContainsRune(dir, 0) || len(dir) > 4096 {
+	if dir == "" || unsafeDirPrefix(dir) || !filepath.IsAbs(dir) || strings.ContainsRune(dir, 0) || len(dir) > 4096 {
 		return errors.New("not an absolute path")
 	}
 	c := canonical(filepath.Clean(dir))
@@ -202,7 +211,7 @@ func (j *job) prepareTarget(ctx context.Context, gen int, resp *netload.Response
 		DangerOfContent(name, resp.Header.Get("Content-Type"), nil) != DangerNone {
 		warn, execContent = WarnDangerous, true
 	}
-	if insecureDownload(j.req.Initiator, resp) {
+	if warn == WarnNone && insecureDownload(j.req.Initiator, resp) {
 		warn = WarnInsecure
 	}
 	dir := m.downloadDir()

@@ -661,6 +661,11 @@ func runHandler(ctx context.Context, t *Tool, c *Call) (r *Result, err error) {
 }
 
 func (s *Server) readResource(ctx context.Context, c *conn, e *env, m *message) (json.RawMessage, *RPCError) {
+	if c.sess != nil {
+		if ok, wait := c.sess.gate(&s.opts).allowCall(time.Now()); !ok {
+			return nil, newError(CodeInternalError, "rate limited, retry in %.1fs", math.Max(wait.Seconds(), 0.1))
+		}
+	}
 	var uri string
 	if raw, ok := m.p["uri"]; !ok || raw[0] != '"' || json.Unmarshal(raw, &uri) != nil || uri == "" {
 		return nil, newError(CodeInvalidParams, "invalid params: resources/read needs a uri string")
@@ -696,9 +701,15 @@ func (s *Server) readResource(ctx context.Context, c *conn, e *env, m *message) 
 		}
 		return nil, newError(CodeInternalError, "internal error reading resource: %s", sanitize(err.Error(), 1024))
 	}
+	var est int64
 	for i := range contents {
 		if contents[i].URI == "" {
 			contents[i].URI = uri
+		}
+		// Reject oversized blobs before base64/JSON encoding allocates them.
+		est += int64(len(contents[i].Text)) + int64(len(contents[i].Blob))*4/3 + int64(len(contents[i].URI))
+		if est > int64(s.opts.MaxResultBytes) {
+			return nil, newError(CodeInternalError, "resource too large (%d bytes, limit %d)", est, s.opts.MaxResultBytes)
 		}
 	}
 	if contents == nil {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -155,6 +156,9 @@ func (b *Browser) initDownloads() {
 			protected = append(protected, d)
 		}
 		if d, err := profile.DefaultDir(); err == nil {
+			protected = append(protected, d)
+		}
+		if d, err := profile.DefaultCacheDir(); err == nil {
 			protected = append(protected, d)
 		}
 		s.m = newDownloadManager(download.Config{
@@ -555,7 +559,68 @@ func (b *Browser) addTabDownloadPrompt(t *tab, origin string, decide func(allow,
 		return
 	}
 	b.dl.prompts = append(b.dl.prompts, pr)
+	if b.fullscreen {
+		b.escapeFullscreen()
+	}
 	b.openDownloadsBubble(false)
+}
+
+// dlTabNavigated dismisses automatic-download prompts belonging to t when
+// t navigates to a different origin.
+func (b *Browser) dlTabNavigated(t *tab, newURL string) {
+	if len(b.dl.prompts) == 0 && len(b.dl.waiting) == 0 {
+		return
+	}
+	newOrigin := urlOriginKey(newURL)
+	filter := func(in []dlPrompt) ([]dlPrompt, bool) {
+		var out []dlPrompt
+		changed := false
+		for _, pr := range in {
+			prOrigin := urlOriginKey(pr.origin)
+			if pr.tab == t && (prOrigin == "" || newOrigin == "" || prOrigin != newOrigin) {
+				pr.decide(false, false)
+				changed = true
+				continue
+			}
+			out = append(out, pr)
+		}
+		return out, changed
+	}
+	var c1, c2 bool
+	b.dl.prompts, c1 = filter(b.dl.prompts)
+	b.dl.waiting, c2 = filter(b.dl.waiting)
+	if c1 || c2 {
+		if len(b.dl.prompts) == 0 && len(b.dl.items) == 0 {
+			b.closeDownloadsBubble()
+		}
+		b.dl.dirty, b.dirtyCh = true, true
+	}
+}
+
+func urlOriginKey(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return ""
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host
 }
 
 // syncDownloadPrompts shows the prompts of the shown tab and puts those
@@ -884,11 +949,15 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 		box := l.prompts[i]
 		p.rect(geom.RectXYWH(box.Min.X, box.Min.Y, box.W(), 1), colPopupLine)
 		who := noticeHost(pr.origin)
-		msg := i18n.T("downloads.auto_site", "{site} wants to download files automatically", "site", who)
-		if who == "" {
-			// data:/about:blank top levels have no host to name (the
-			// permission is then kept for this tab only).
-			msg = i18n.T("downloads.auto_page", "This page wants to download files automatically")
+		msg := i18n.T("downloads.auto_page", "This page wants to download files automatically")
+		if who != "" {
+			suffix := i18n.T("downloads.auto_site", "{site} wants to download files automatically", "site", "")
+			avail := inner - p.measure(suffix)
+			if avail < 60 {
+				avail = 60
+			}
+			who = elideHostLeft(p, who, avail)
+			msg = i18n.T("downloads.auto_site", "{site} wants to download files automatically", "site", who)
 		}
 		p.text(msg, x0, p.baseline(box.Min.Y+6, 20), inner, colText)
 		button(l.pacts[2*i], i18n.T("common.allow", "Allow"), true)
@@ -1040,12 +1109,18 @@ func (b *Browser) downloadsMouse(e platform.MouseEvent) bool {
 			b.dl.eatUp = true
 			return true
 		}
+		if b.dlActionEarly(hit) {
+			b.dl.press = ""
+			return inside
+		}
 		b.dl.press = hit
 	case platform.MouseUp:
 		pressed := b.dl.press
 		b.dl.press = ""
 		if inside && pressed != "" && pressed == hit && e.Button == platform.ButtonLeft {
-			b.downloadsAction(hit)
+			if !b.dlActionEarly(hit) {
+				b.downloadsAction(hit)
+			}
 		}
 	case platform.MouseLeave:
 		b.dl.over = false
@@ -1054,8 +1129,27 @@ func (b *Browser) downloadsMouse(e platform.MouseEvent) bool {
 	return inside
 }
 
+// dlActionEarly reports whether hit is a security-sensitive download
+// confirmation (Allow auto-downloads, Keep dangerous file, Open) arriving
+// before permInputDelay has elapsed since the bubble opened.
+func (b *Browser) dlActionEarly(hit string) bool {
+	if b.dl.opened.IsZero() || time.Since(b.dl.opened) >= permInputDelay {
+		return false
+	}
+	if strings.HasPrefix(hit, "prompt:") && strings.HasSuffix(hit, ":allow") {
+		return true
+	}
+	if strings.HasPrefix(hit, "dl:") && (strings.HasSuffix(hit, ":keep") || strings.HasSuffix(hit, ":open")) {
+		return true
+	}
+	return false
+}
+
 // downloadsAction runs a bubble action.
 func (b *Browser) downloadsAction(hit string) {
+	if b.dlActionEarly(hit) {
+		return
+	}
 	m := b.dl.m
 	b.dl.dirty, b.dirtyCh = true, true
 	switch {
@@ -1229,7 +1323,7 @@ func (b *Browser) downloadsKey(e platform.KeyEvent) bool {
 				b.dl.focus = hits[(i+d+len(hits))%len(hits)]
 				b.dl.dirty = true
 			}
-		case e.Key == "Enter", e.Key == " ", e.Code == "Space":
+		case !e.Repeat && (e.Key == "Enter" || e.Key == " " || e.Code == "Space"):
 			b.downloadsAction(b.dl.focus)
 			if b.dl.open {
 				next := dlFocusHits(b.dlLayout(b.painter(nil)))
@@ -1282,8 +1376,13 @@ type saveDialog struct {
 	press    string
 	lastPick string
 	pickedAt time.Time
+	shown    time.Time
 	page     *pageSaveChoice // "Save page as": the format row (savepage.go)
 	open     *openMode       // an open-file dialog (filedialogs.go)
+}
+
+func (d *saveDialog) early() bool {
+	return d != nil && d.open != nil && !d.shown.IsZero() && time.Since(d.shown) < permInputDelay
 }
 
 // queueSaveDialog asks where to save a file: the system's save dialog
@@ -1313,7 +1412,7 @@ func (b *Browser) openSaveDialog(r download.SaveRequest) {
 			dir = home
 		}
 	}
-	d := &saveDialog{req: r}
+	d := &saveDialog{req: r, shown: time.Now()}
 	d.setField(filepath.Join(dir, r.Name))
 	b.dl.save = d
 	d.refreshList()
@@ -1444,11 +1543,11 @@ func (b *Browser) paintSaveDialog() {
 	if d.page != nil {
 		title = i18n.T("downloads.save_page_as", "Save page as") // savepage.go; the menu's "Save page as…"
 	}
-	if d.open != nil {
-		title = d.open.title() // filedialogs.go
-	}
 	tp := *p
 	tp.size = 16 // a dialog title, as the print dialog's
+	if d.open != nil {
+		title = d.open.titleFit(&tp, inner) // filedialogs.go
+	}
 	tp.text(title, x, tp.baseline(l.box.Min.Y+dialogPad, dialogLineH), inner, colText)
 	ring := func(r geom.Rect, radius float64) { // the keyboard focus ring
 		p.strokeRound(r.Inset(-2.5, -2.5, -2.5, -2.5), radius+2, 2, colFocus)
@@ -1605,6 +1704,10 @@ func (b *Browser) saveDialogMouse(e platform.MouseEvent) {
 	switch e.Kind {
 	case platform.MouseDown:
 		if e.Button == platform.ButtonLeft {
+			if hit == "save" && d.early() {
+				d.press = ""
+				return
+			}
 			d.press = hit
 			d.kf = "" // the pointer gives the keyboard back to the field
 			b.dl.dirty = true
@@ -1623,7 +1726,9 @@ func (b *Browser) saveDialogMouse(e platform.MouseEvent) {
 		}
 		switch {
 		case hit == "save":
-			b.saveDialogAccept()
+			if !d.early() {
+				b.saveDialogAccept()
+			}
 		case hit == "cancel":
 			b.saveDialogDone("", false)
 		case strings.HasPrefix(hit, "fmt:"):
@@ -1792,14 +1897,16 @@ func (b *Browser) saveDialogKey(e platform.KeyEvent) {
 		case "ArrowRight", "ArrowDown":
 			b.pickSaveFormat(d.page.sel + 1)
 		case "Enter":
-			b.saveDialogAccept()
+			if !e.Repeat && !d.early() {
+				b.saveDialogAccept()
+			}
 		}
 		return
 	case "cancel", "save":
 		if e.Key == "Enter" || e.Key == " " || e.Key == "Space" {
 			if d.kf == "cancel" {
 				b.saveDialogDone("", false)
-			} else {
+			} else if !e.Repeat && !d.early() {
 				b.saveDialogAccept()
 			}
 		}
@@ -1827,7 +1934,9 @@ func (b *Browser) saveDialogKey(e platform.KeyEvent) {
 	key := strings.ToLower(e.Key)
 	switch {
 	case e.Key == "Enter":
-		b.saveDialogAccept()
+		if !e.Repeat && !d.early() {
+			b.saveDialogAccept()
+		}
 	case e.Key == "Backspace":
 		if s0 == s1 && s0 > 0 {
 			s0--
@@ -1885,7 +1994,7 @@ func (b *Browser) saveListKey(e platform.KeyEvent) {
 	d := b.dl.save
 	n := len(d.entries)
 	if n == 0 {
-		if e.Key == "Enter" {
+		if e.Key == "Enter" && !e.Repeat && !d.early() {
 			b.saveDialogAccept()
 		}
 		return
@@ -1906,6 +2015,9 @@ func (b *Browser) saveListKey(e platform.KeyEvent) {
 	case "PageDown":
 		i += max(1, rows-1)
 	case "Enter", " ", "Space":
+		if e.Repeat {
+			return
+		}
 		b.saveDialogPick(d.entries[i])
 		if b.dl.save == d {
 			d.listSel = 0

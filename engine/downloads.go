@@ -95,6 +95,16 @@ func (ds *docState) downloadsBlocked() bool {
 
 const sandboxDownloadMsg = "Download is disallowed. The frame initiating or instantiating the download is sandboxed, but the flag 'allow-downloads' is not set."
 
+// downloadActivation returns ds's activation timestamp only while ds
+// currently holds transient user activation (so stale clicks or another
+// frame's activation never authorize automatic downloads).
+func (ds *docState) downloadActivation() time.Time {
+	if ds == nil || !ds.hasTransientActivation() {
+		return time.Time{}
+	}
+	return ds.lastActivation
+}
+
 // downloadRequest describes a download started for navigation req.
 func (p *Page) downloadRequest(u *url.URL, req navRequest) download.Request {
 	r := download.Request{URL: u, Method: req.method, Body: req.body, ContentType: req.contentType,
@@ -105,14 +115,14 @@ func (p *Page) downloadRequest(u *url.URL, req navRequest) download.Request {
 		top := src.top()
 		r.TopLevel = top.url
 		r.InitiatorAddressSpace = src.initiatorSpace()
-		r.Activation = top.lastActivation
+		r.Activation = src.downloadActivation()
 		r.InitiatorOrigin = src.org.Serialize()
 	} else if !r.UserInitiated && p.cur != nil {
 		// page-initiated without a source document (location.reload(),
 		// history.go()): the tab's top-level document keys the
 		// automatic-download permission (Chromium's DownloadRequestLimiter)
 		r.TopLevel = p.cur.url
-		r.Activation = p.cur.lastActivation
+		r.Activation = p.cur.downloadActivation()
 	}
 	return r
 }
@@ -205,7 +215,7 @@ func (ds *docState) frameDownload(sb sandboxFlags, req navRequest, resp *netload
 	if req.source == nil {
 		// the frame's own navigation (its src): initiated by the parent
 		r.Initiator, r.UserInitiated = ds.url, false
-		r.TopLevel, r.Activation = ds.top().url, ds.top().lastActivation
+		r.TopLevel, r.Activation = ds.top().url, ds.downloadActivation()
 		r.InitiatorAddressSpace = ds.initiatorSpace()
 		r.InitiatorOrigin = ds.org.Serialize()
 	}
@@ -266,7 +276,7 @@ func (ds *docState) linkDownload(n *dom.Node, href, name string, force bool) boo
 	// dropped if a redirect leaves it: download.suggestedNameAllowed)
 	req := download.Request{URL: u, Initiator: ds.url, InitiatorOrigin: ds.org.Serialize(), TopLevel: top.url, InitiatorAddressSpace: ds.initiatorSpace(),
 		ReferrerPolicy: ds.reqRefPolicy(elemRefPolicy(n)), NoReferrer: strings.Contains(" "+rel+" ", " noreferrer "), // referrer.go
-		Suggested: name, Tab: ds.p, Activation: top.lastActivation, UserInitiated: force, Frame: ds.parent != nil,
+		Suggested: name, Tab: ds.p, Activation: ds.downloadActivation(), UserInitiated: force, Frame: ds.parent != nil,
 		Loader: ds.p.loader, Permissions: ds.p.prefStore(), CrossSiteAncestor: ds.crossSiteAncestor()} // the page's profile, not the manager's
 	if scheme == "data" || scheme == "blob" {
 		// read the body now: the page may revoke the blob URL right after

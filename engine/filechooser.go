@@ -236,7 +236,7 @@ func fileInputMutable(n *dom.Node) bool {
 // consume for showPicker). It reports whether a chooser was requested.
 func (ds *docState) openFileChooser(n *dom.Node, consume bool) bool {
 	p := ds.p
-	if !fileInputMutable(n) || !n.IsConnected() || !ds.current() || p.cfg.OnChooseFiles == nil {
+	if p.hidden || !fileInputMutable(n) || !n.IsConnected() || !ds.current() || p.cfg.OnChooseFiles == nil {
 		return false
 	}
 	if fc := p.fc; fc != nil && fc.ds.current() && fc.n.IsConnected() {

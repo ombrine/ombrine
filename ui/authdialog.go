@@ -179,7 +179,7 @@ func (b *Browser) authDialogKey(t *tab, e platform.KeyEvent) bool {
 	f := a.focus
 	switch {
 	case e.Key == "Enter":
-		if a.early() {
+		if e.Repeat || a.early() {
 			return true
 		}
 		if f == 0 && len(a.fields[1]) == 0 {
@@ -258,6 +258,10 @@ func (b *Browser) authDialogMouse(t *tab, e platform.MouseEvent) {
 	switch e.Kind {
 	case platform.MouseDown:
 		if e.Button != platform.ButtonLeft {
+			return
+		}
+		if hit == "ok" && a.early() {
+			a.pressed = ""
 			return
 		}
 		a.pressed = hit

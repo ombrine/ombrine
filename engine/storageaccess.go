@@ -30,9 +30,15 @@ import (
 
 // storageAccessState is a page's pending Storage Access prompt.
 type storageAccessState struct {
-	pending *saPrompt
-	nextID  uint64
+	pending    *saPrompt
+	nextID     uint64
+	dismissals map[string]int // (topSite + "\x00" + site) -> consecutive dismissals
 }
+
+const (
+	maxStorageAccessDismissals = 3
+	maxStorageAccessTracked    = 64
+)
 
 type saPrompt struct {
 	ds        *docState
@@ -156,6 +162,10 @@ func (h webHost) RequestStorageAccess(done func(errName string)) {
 		}
 		return
 	}
+	if p.hidden || p.sa.dismissals[topSite+"\x00"+site] >= maxStorageAccessDismissals {
+		deny()
+		return
+	}
 	if !ds.consumeActivation() || p.sa.pending != nil || p.cfg.OnPermissionRequest == nil {
 		deny()
 		return
@@ -185,6 +195,17 @@ func (p *Page) storageAccessDecided(sp *saPrompt, d PermissionDecision) {
 	}
 	if p.sa.pending == sp {
 		p.sa.pending = nil
+	}
+	key := sp.top + "\x00" + sp.site
+	if d.Dismissed {
+		if p.sa.dismissals == nil {
+			p.sa.dismissals = map[string]int{}
+		}
+		if _, ok := p.sa.dismissals[key]; ok || len(p.sa.dismissals) < maxStorageAccessTracked {
+			p.sa.dismissals[key]++
+		}
+	} else {
+		delete(p.sa.dismissals, key)
 	}
 	if prof := p.cfg.Profile; prof != nil && !d.Dismissed {
 		prof.SetStorageAccess(sp.top, sp.site, d.Allow)

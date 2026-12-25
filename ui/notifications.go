@@ -337,7 +337,7 @@ func (b *Browser) paintNotifs(p *painter) {
 		p.cross(cr.Min.X+cr.W()/2, cr.Min.Y+cr.H()/2, 4.5, 1.5, colTextDim)
 		tx := r.Min.X + 16
 		w := r.W() - 32 - 26
-		p.text(x.source, tx, r.Min.Y+24, w, colTextDim)
+		p.text(elideHostLeft(p, x.source, w), tx, r.Min.Y+24, w, colTextDim)
 		p.boldText(x.title, tx, r.Min.Y+46, r.W()-32, colText)
 		if x.body == nil && x.bodyS != "" {
 			x.body = wrapNotifBody(p, x.bodyS, r.W()-32)

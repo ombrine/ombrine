@@ -1,6 +1,9 @@
 package ui
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // An automatic-download prompt of a background tab waits until the tab
 // is shown; closing the tab refuses it without the user's answer.
@@ -27,6 +30,7 @@ func TestDownloadPromptWaitsForTab(t *testing.T) {
 	if len(b.dl.prompts) != 1 || b.dl.prompts[0].origin != "https://bg.example" || len(b.dl.waiting) != 1 || !b.dl.open {
 		t.Fatalf("after switching: shown %+v, waiting %d", b.dl.prompts, len(b.dl.waiting))
 	}
+	b.dl.opened = time.Now().Add(-permInputDelay - time.Millisecond)
 	b.downloadsAction("prompt:0:allow")
 	if a := got["bg"]; len(a) != 1 || !a[0].allow || !a[0].user {
 		t.Fatalf("bg answer %+v", a)

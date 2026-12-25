@@ -732,6 +732,9 @@ func (b *Browser) switchTab(i int) {
 	// background tabs stop painting and free their frame and tile
 	// buffers, pause animations and report visibilityState "hidden"
 	if old != nil && old != t {
+		if b.fullscreen {
+			b.escapeFullscreen()
+		}
 		b.snapTab(old) // framemem.go: before the engine frees its frame
 		old.page.SetVisible(false)
 		t.shownAt = time.Now()

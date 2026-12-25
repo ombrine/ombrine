@@ -40,9 +40,12 @@ func (c *Controller) saveTool(ctx context.Context, t *call) (string, []mcp.Conte
 	}
 	sctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	sp, err := t.tab.Page.SavePage(sctx, engine.SaveOptions{Format: f})
+	sp, err := t.tab.Page.SavePage(sctx, engine.SaveOptions{Format: f, MaskPasswords: f == engine.SaveHTMLOnly})
 	if err != nil {
 		return "", nil, userErr("saving failed: %v", err)
+	}
+	if blocked := c.blockedURL(sp.URL); blocked != "" {
+		return "", nil, userErr("%s", blocked)
 	}
 	name := "page" + ext
 	if h := hostOf(sp.URL); h != "" {

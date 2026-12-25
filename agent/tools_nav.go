@@ -85,6 +85,12 @@ func (c *Controller) registerNavTools() {
 			case "forward":
 				t.tab.Page.Forward()
 			case "reload":
+				if blocked := c.blockedURL(t.tab.URL); blocked != "" {
+					return "", nil, userErr("%s", blocked)
+				}
+				if blocked := c.committedBlocked(ctx, t.tab); blocked != "" {
+					return "", nil, userErr("%s", blocked)
+				}
 				t.tab.Page.Reload()
 			default:
 				return "", nil, userErr("action must be back, forward or reload")
@@ -145,11 +151,20 @@ func (c *Controller) afterNav(ctx context.Context, t *call, wait time.Duration, 
 		return "", nil, err
 	}
 	if info.PendingURL != "" {
+		if blocked := c.blockedURL(info.PendingURL); blocked != "" {
+			return "", nil, userErr("The tab is loading a page agents cannot read: %s", blocked)
+		}
 		// the response has not arrived: the document is still the old one
 		out := fmt.Sprintf("Still loading after %s (loading: true): no response yet from\n", wait.Round(100*time.Millisecond)) +
 			wrapUntrusted(originOf(info.PendingURL), "URL: "+showURL(info.PendingURL)) +
 			"\nUse browser_wait_for (e.g. network_idle) and then browser_snapshot, or navigate elsewhere."
 		return out, nil, nil
+	}
+	if blocked := c.blockedURL(info.URL); blocked != "" || info.Internal {
+		if blocked == "" {
+			blocked = internalRefusal
+		}
+		return "", nil, userErr("The tab now shows a page agents cannot read: %s", blocked)
 	}
 	doc := mainDocEntry(t.tab.Rec, start)
 	if doc != nil && doc.Err != "" && (info.ErrorPage || info.Status == 0) {
@@ -161,12 +176,6 @@ func (c *Controller) afterNav(ctx context.Context, t *call, wait time.Duration, 
 	status := "Loaded."
 	if info.Loading {
 		status = fmt.Sprintf("Still loading after %s (loading: true; use browser_wait_for).", wait.Round(100*time.Millisecond))
-	}
-	if blocked := c.blockedURL(info.URL); blocked != "" || info.Internal {
-		if blocked == "" {
-			blocked = internalRefusal
-		}
-		return "", nil, userErr("The tab now shows a page agents cannot read: %s", blocked)
 	}
 	head := "URL: " + showURL(info.URL)
 	if info.Status > 0 {
@@ -424,6 +433,9 @@ func (c *Controller) waitTool(ctx context.Context, t *call) (string, []mcp.Conte
 
 // waitCheck evaluates the wait conditions once.
 func (c *Controller) waitCheck(ctx context.Context, t *call, text, gone, sel, state string, netIdle bool) (bool, string, error) {
+	if blocked := c.committedBlocked(ctx, t.tab); blocked != "" {
+		return false, "", userErr("%s", blocked)
+	}
 	var reasons []string
 	all := true
 	if text != "" || gone != "" || sel != "" {

@@ -240,7 +240,7 @@ func (b *Browser) pkDialogKey(t *tab, e platform.KeyEvent) bool {
 	n := len(a.req.Accounts)
 	switch {
 	case e.Key == "Enter":
-		if !a.early() && (!a.req.Password || len(a.pw) > 0) {
+		if !e.Repeat && !a.early() && (!a.req.Password || len(a.pw) > 0) {
 			b.acceptDialog(t)
 		}
 		return true
@@ -318,6 +318,10 @@ func (b *Browser) pkDialogMouse(t *tab, e platform.MouseEvent) {
 	switch e.Kind {
 	case platform.MouseDown:
 		if e.Button != platform.ButtonLeft {
+			return
+		}
+		if hit == "ok" && a.early() {
+			a.pressed = ""
 			return
 		}
 		a.pressed = hit

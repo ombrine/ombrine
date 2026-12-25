@@ -546,7 +546,7 @@ func (j *job) complete(gen int) {
 	// the content decides too (DangerOfContent): a streamed download had
 	// no body yet when it was named
 	m.mu.Lock()
-	tmp, name, sniff := j.tmp, j.it.Name, j.it.Warning == WarnNone && !j.kept && !j.execContent
+	tmp, name, sniff := j.tmp, j.it.Name, (j.it.Warning == WarnNone || j.it.Warning == WarnInsecure) && !j.kept && !j.execContent
 	m.mu.Unlock()
 	var head []byte
 	if sniff && tmp != "" {
@@ -557,7 +557,7 @@ func (j *job) complete(gen int) {
 		m.mu.Unlock()
 		return
 	}
-	if sniff && j.it.Warning == WarnNone && !j.kept && DangerOfContent(name, "", head) != DangerNone {
+	if sniff && (j.it.Warning == WarnNone || j.it.Warning == WarnInsecure) && !j.kept && DangerOfContent(name, "", head) != DangerNone {
 		j.execContent = true
 		j.it.Warning = WarnDangerous
 	}
@@ -672,9 +672,20 @@ func (j *job) finishClaimed() {
 	defer m.finals.Done()
 	m.mu.Lock()
 	tmp, dir, name, overwrite := j.tmp, j.dir, j.it.Name, j.overwrite
-	src, ref := j.it.URL, j.it.Referrer
+	src, ref, private := j.it.URL, j.it.Referrer, m.cfg.Private
 	m.mu.Unlock()
+	if private || !webURL(src) {
+		src, ref = "", ""
+	}
+	if !webURL(ref) {
+		ref = ""
+	}
 	final, err := m.finishFile(tmp, dir, name, overwrite, j)
+	if err == nil {
+		// Mark the completed file before exposing StateComplete so callers
+		// cannot open it ahead of Mark-of-the-Web metadata.
+		_ = m.cfg.MarkFromWeb(final, src, ref)
+	}
 	m.mu.Lock()
 	j.final = false
 	if err != nil {
@@ -691,15 +702,7 @@ func (j *job) finishClaimed() {
 	j.it.Err = ""
 	j.it.End = m.cfg.Now()
 	m.unreserveLocked(j)
-	private := m.cfg.Private
 	m.mu.Unlock()
-	if private || !webURL(src) {
-		src, ref = "", ""
-	}
-	if !webURL(ref) {
-		ref = ""
-	}
-	_ = m.cfg.MarkFromWeb(final, src, ref)
 }
 
 func webURL(s string) bool {

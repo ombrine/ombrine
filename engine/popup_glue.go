@@ -39,7 +39,7 @@ func (h webHost) OpenWindow(rawURL, target string, noopener bool) webapi.OpenedW
 	}
 	name := strings.TrimSpace(target)
 	if !noopener && !strings.EqualFold(name, "_blank") {
-		if r, ok := ds.p.relNamed(name); ok {
+		if r, ok := ds.p.relNamed(ds, name); ok {
 			if !emptyURL {
 				if u, err := netload.Resolve(ds.baseURL(), rawURL); err == nil && u != nil {
 					r.Navigate(h, u.String(), false)
@@ -67,7 +67,7 @@ func (h webHost) OpenWindow(rawURL, target string, noopener bool) webapi.OpenedW
 		return webapi.OpenedWindow{}
 	}
 	r := bcRef{s: s}
-	p.relOpened(name, r)
+	p.relOpened(ds, name, r)
 	return webapi.OpenedWindow{Remote: r}
 }
 

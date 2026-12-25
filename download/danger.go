@@ -104,7 +104,8 @@ kdelnk flatpakrepo vv remmina ovpn nmconnection service
 // the OS handler would run their macros, import the certificate or
 // unpack the cabinet.
 var openRefusedExts = toSet(`iso img so ko elf out prg crdownload partial
-download cab cer crt der one docm dotm xlsm xltm xlam pptm potm ppam ppsm sldm`)
+download cab cer crt der p7b pfx p12 spc one docm dotm xlsm xltm xlam xlsb xla
+pptm potm ppam ppsm ppa sldm vsdm vstm vssm cdxml`)
 
 func toSet(list string) map[string]bool {
 	m := make(map[string]bool)
@@ -184,7 +185,7 @@ func executableMagic(name string, head []byte) bool {
 	switch {
 	case has("MZ"), has("\x7fELF"),
 		has("\xfe\xed\xfa\xce"), has("\xfe\xed\xfa\xcf"), has("\xce\xfa\xed\xfe"), has("\xcf\xfa\xed\xfe"),
-		has("\xca\xfe\xba\xbe"),
+		has("\xca\xfe\xba\xbe"), has("\xca\xfe\xba\xbf"), has("\xbe\xba\xfe\xca"), has("\xbf\xba\xfe\xca"),
 		has("!<arch>\ndebian"), has("\xed\xab\xee\xdb"):
 		return true
 	}
@@ -198,7 +199,29 @@ func executableMagic(name string, head []byte) bool {
 	for len(t) > 0 && (t[0] == ' ' || t[0] == '\t' || t[0] == '\r' || t[0] == '\n') {
 		t = t[1:]
 	}
-	for _, p := range []string{"#!", "[Desktop Entry]", "[Flatpak Ref]", "[Flatpak Repo]", "[KDE Desktop Entry]"} {
+	if len(t) >= 2 && t[0] == '#' && t[1] == '!' {
+		return true
+	}
+	// Freedesktop .desktop / Flatpak ini files allow leading blank and '#'
+	// comment lines before the section header.
+	for len(t) > 0 {
+		for len(t) > 0 && (t[0] == ' ' || t[0] == '\t' || t[0] == '\r' || t[0] == '\n') {
+			t = t[1:]
+		}
+		if len(t) > 0 && t[0] == '#' {
+			nl := 0
+			for nl < len(t) && t[nl] != '\n' {
+				nl++
+			}
+			if nl >= len(t) {
+				break
+			}
+			t = t[nl+1:]
+			continue
+		}
+		break
+	}
+	for _, p := range []string{"[Desktop Entry]", "[Flatpak Ref]", "[Flatpak Repo]", "[KDE Desktop Entry]"} {
 		if len(t) >= len(p) && string(t[:len(p)]) == p {
 			return true
 		}
@@ -232,7 +255,7 @@ func DangerOfContent(name, mime string, head []byte) Danger {
 }
 
 // sniffLen is how much of a file executableMagic looks at.
-const sniffLen = 64
+const sniffLen = 512
 
 // fileHead reads the first sniffLen bytes of path (nil on error).
 func fileHead(path string) []byte {
@@ -241,6 +264,9 @@ func fileHead(path string) []byte {
 		return nil
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
 	b := make([]byte, sniffLen)
 	n, _ := io.ReadFull(f, b)
 	return b[:n]

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/url"
+	"strings"
 	"sync"
 	"weak"
 )
@@ -74,13 +75,36 @@ func OpenExternal(urls []string) bool {
 	return true
 }
 
+// safeHandedOffFile reports whether p is a local file: URL (no remote
+// authority and no UNC/backslash network share path that could trigger
+// SMB/NTLM traffic on Windows).
+func safeHandedOffFile(raw string, p *url.URL) bool {
+	if p == nil || p.Path == "" {
+		return false
+	}
+	if p.Host != "" && !strings.EqualFold(p.Host, "localhost") {
+		return false
+	}
+	if strings.HasPrefix(p.Path, "//") || strings.Contains(p.Path, `\`) {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(low, "file:////") || strings.Contains(low, `\`) {
+		return false
+	}
+	return true
+}
+
 // openHandedOff opens one handed-over URL or text in a new tab (UI
 // goroutine).
 func (b *Browser) openHandedOff(text string) {
 	u := ""
 	if p, err := url.Parse(text); err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != "" {
 		u = p.String()
-	} else if err == nil && p.Scheme == "file" && p.Path != "" {
+	} else if err == nil && strings.EqualFold(p.Scheme, "file") {
+		if !safeHandedOffFile(text, p) {
+			return
+		}
 		u = p.String()
 	} else {
 		c := ClassifyInput(text)

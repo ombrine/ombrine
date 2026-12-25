@@ -28,8 +28,9 @@ const (
 )
 
 const (
-	maxLimiterTabs  = 512
-	maxLimiterSites = 512
+	maxLimiterTabs   = 512
+	maxLimiterSites  = 512
+	maxActivationAge = 5 * time.Second
 )
 
 type tabLimit struct {
@@ -83,7 +84,7 @@ func tabKeyString(id int64) string {
 // activation was at act) started by origin. stored is the site's
 // persistent decision (sitepref.go); free: a tab may start one download
 // without a gesture.
-func (l *limiter) check(tab any, act time.Time, origin string, stored profile.Toggle, free bool) limitDecision {
+func (l *limiter) check(tab any, act, now time.Time, origin string, stored profile.Toggle, free bool) limitDecision {
 	switch stored {
 	case profile.ToggleAllow:
 		return limitAllow
@@ -114,7 +115,7 @@ func (l *limiter) check(tab any, act time.Time, origin string, stored profile.To
 		l.tabs[tab] = t
 	}
 	switch {
-	case !act.IsZero() && act.After(t.lastAct):
+	case !act.IsZero() && (now.IsZero() || now.Sub(act) <= maxActivationAge) && act.After(t.lastAct):
 		t.lastAct = act // one download per gesture
 		t.freeUsed = true
 		return limitAllow

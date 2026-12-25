@@ -624,6 +624,8 @@ func postFromPage(tp *testPage, u string, vals map[string]string) {
 	}
 	body := []byte(strings.Join(q, "&"))
 	tp.do(func(d *Doc) {
+		d.ds.shownAt = time.Now().Add(-time.Second)
+		d.ds.notifyActivation()
 		d.ds.navigate(navRequest{url: u, initiator: d.ds.url, source: d.ds, method: "POST", body: body,
 			contentType: "application/x-www-form-urlencoded"})
 	})
