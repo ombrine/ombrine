@@ -9,9 +9,8 @@ devices can read the relay token as it passes. The
 also hides `navigator.clipboard` from pages served over plain HTTP, so text
 copied in Ombrine can't leave it.
 
-We propose two parts. Part 1 comes first because it works with today's
-flags and shows whether anyone needs part 2. Neither part adds a dependency
-or a self-made certificate.
+We will build two parts. Part 1 comes first because it works with today's
+flags. Neither part adds a dependency or a self-made certificate.
 
 ## Part 1: the user's own HTTPS server
 
@@ -69,8 +68,9 @@ the job of pairing, which is a separate design.
   replaced while running.
 - Before the guide is published, we follow it on a real iPhone or iPad.
 
-## Questions for the maintainer
+## Order of work
 
-1. Can the Tailscale guide be published before pairing exists? We suggest
-   yes, with home network setups waiting for pairing.
-2. Do you want part 2 as well?
+1. Part 1, with the Tailscale guide. It doesn't wait for pairing, because
+   Tailscale already limits who can connect.
+2. Part 2, for people who don't want to run a separate HTTPS server. Its
+   guide for home networks waits for pairing.
