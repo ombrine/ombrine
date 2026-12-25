@@ -460,12 +460,15 @@ func (c *Class) InstanceOf(o *Object) bool {
 	if c == nil || o == nil {
 		return false
 	}
-	for p := o.proto; p != nil; p = p.proto {
+	for p, depth := o.proto, 0; p != nil && depth < 10000; p, depth = p.proto, depth+1 {
 		if p == c.proto {
 			return true
 		}
 		if p.ex != nil {
 			if _, ok := p.ex.(*proxyHandler); ok {
+				return false
+			}
+			if h, ok := p.ex.(*hostExotic); ok && h.meta != nil {
 				return false
 			}
 		}
@@ -842,9 +845,17 @@ func (h *hostExotic) del(rt *Runtime, o *Object, k PropertyKey) (handled bool, e
 	if h.meta != nil {
 		return h.metaDelete(rt, k)
 	}
+	if err := rt.enterCall(); err != nil {
+		return false, err
+	}
 	func() {
 		defer func() {
+			rt.callDepth--
 			if r := recover(); r != nil {
+				if ie, ok := r.(*InterruptedError); ok {
+					err = ie
+					return
+				}
 				err = rt.internalError(r)
 			}
 		}()
@@ -863,9 +874,17 @@ func (h *hostExotic) keys(rt *Runtime, o *Object) (keys []PropertyKey, err error
 	if h.meta != nil {
 		return h.metaKeys(rt)
 	}
+	if err := rt.enterCall(); err != nil {
+		return nil, err
+	}
 	func() {
 		defer func() {
+			rt.callDepth--
 			if r := recover(); r != nil {
+				if ie, ok := r.(*InterruptedError); ok {
+					err = ie
+					return
+				}
 				err = rt.internalError(r)
 			}
 		}()

@@ -1018,7 +1018,7 @@ func (rt *Runtime) initIntlDateTimeFormat(intl *Object) {
 		if err != nil {
 			return Undefined, err
 		}
-		return rt.partsArray(f.formatParts(x), nil), nil
+		return rt.partsArray(f.formatParts(x), nil)
 	})
 	rangeArgs := func(rt *Runtime, this Value, args []Value, m string) (*dateTimeFormat, float64, float64, error) {
 		f, err := rt.thisDTF(this, m)
@@ -1052,7 +1052,7 @@ func (rt *Runtime) initIntlDateTimeFormat(intl *Object) {
 		}
 		return rt.partsArray(f.rangeParts(x, y), func(o *Object, p nfPart) {
 			o.setOwn(wkey("source"), String(p.src), pDefault)
-		}), nil
+		})
 	})
 	rt.defineMethod(proto, "resolvedOptions", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		f, err := rt.thisDTF(this, "resolvedOptions")
@@ -1295,7 +1295,7 @@ func (rt *Runtime) initIntlRelativeTimeFormat(intl *Object) {
 			if p.typ != "literal" {
 				o.setOwn(wkey("unit"), String(p.src), pDefault)
 			}
-		}), nil
+		})
 	})
 	rt.defineMethod(proto, "resolvedOptions", 0, func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		r, err := this(tv, "resolvedOptions")

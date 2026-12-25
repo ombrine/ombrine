@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"browser/js/internal/segment"
+	"browser/js/internal/wtf8"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -251,15 +252,19 @@ func (rt *Runtime) stringListFromIterable(v Value) ([]string, error) {
 		return nil, nil
 	}
 	var out []string
+	strBytes := 0
 	err := rt.iterate(v, func(x Value) error {
 		if x.kind != KindString {
 			return rt.typeError("Iterable yielded %s which is not a string", rt.v8Str(x))
 		}
-		out = append(out, x.str().GoString())
-		if len(out)&1023 == 0 {
-			if err := rt.chargeMem(1024 * 24); err != nil {
+		gs := x.str().GoString()
+		out = append(out, gs)
+		strBytes += len(gs) + 24
+		if strBytes >= 1<<16 {
+			if err := rt.chargeMem(strBytes); err != nil {
 				return err
 			}
+			strBytes = 0
 		}
 		return nil
 	})
@@ -318,6 +323,23 @@ func (rt *Runtime) initIntlListFormat(intl *Object) {
 		n := 0
 		for _, p := range parts {
 			n += len(p.val)
+			if n > MaxStringLength*3 {
+				return Undefined, rt.rangeError("Invalid string length")
+			}
+		}
+		if n > MaxStringLength {
+			u16 := 0
+			for i, p := range parts {
+				if i&1023 == 1023 {
+					if err := rt.checkInterrupt(); err != nil {
+						return Undefined, err
+					}
+				}
+				u16 += wtf8.Len16(p.val)
+				if u16 > MaxStringLength {
+					return Undefined, rt.rangeError("Invalid string length")
+				}
+			}
 		}
 		if err := rt.chargeMem(n); err != nil {
 			return Undefined, err
@@ -333,7 +355,7 @@ func (rt *Runtime) initIntlListFormat(intl *Object) {
 		if err != nil {
 			return Undefined, err
 		}
-		return rt.partsArray(l.parts(items), nil), nil
+		return rt.partsArray(l.parts(items), nil)
 	})
 	rt.defineMethod(proto, "resolvedOptions", 0, func(rt *Runtime, tv Value, args []Value, _ *Object) (Value, error) {
 		l, err := this(tv, "resolvedOptions")

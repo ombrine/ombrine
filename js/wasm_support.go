@@ -95,6 +95,9 @@ func (o *Object) ForceDetachArrayBuffer() {
 // grows its memory, updates the buffer with SetHostArrayBufferData and
 // returns nil, or returns the error to throw.
 func (rt *Runtime) NewHostResizableArrayBuffer(data []byte, maxLen int, resize func(n int) error) *Object {
+	if resize == nil {
+		return nil
+	}
 	o := rt.NewHostArrayBuffer(data)
 	ab := abOf(o)
 	if maxLen > abMaxBytes {

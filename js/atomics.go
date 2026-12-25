@@ -634,14 +634,18 @@ func (rt *Runtime) atomicsWait(args []Value, async bool) (Value, error) {
 		}
 		return Undefined, rt.rangeError("Invalid atomic access index")
 	}
-	return rt.waitAsync(sm, off, size, v, timeout)
+	return rt.waitAsync(ta.ab, sm, off, size, v, timeout)
 }
+
+const maxRuntimeAsyncWaits = 1 << 16
 
 // asyncWait is a pending Atomics.waitAsync promise. Only the Runtime holds
 // it strongly; the buffer's waiter holds it weakly, so a discarded Runtime
 // is collected and its waiter cancelled.
 type asyncWait struct {
 	rt      *Runtime
+	p       *Object      // pending promise (walked by memWalker)
+	ab      *arrayBuffer // backing SharedArrayBuffer record (walked by memWalker)
 	resolve func(Value)
 	poster  func(fn func()) bool
 	aw      *sharedmem.AsyncWaiter
@@ -681,9 +685,12 @@ func (s asyncSettle) process(*Runtime) {
 	}
 }
 
-func (rt *Runtime) waitAsync(sm *sharedmem.Buffer, off, size int, v uint64, timeout time.Duration) (Value, error) {
+func (rt *Runtime) waitAsync(ab *arrayBuffer, sm *sharedmem.Buffer, off, size int, v uint64, timeout time.Duration) (Value, error) {
 	st := rt.atom
-	w := &asyncWait{rt: rt, poster: st.poster}
+	if len(st.waits) >= maxRuntimeAsyncWaits {
+		return Undefined, rt.rangeError("Too many pending Atomics.waitAsync calls")
+	}
+	w := &asyncWait{rt: rt, ab: ab, poster: st.poster}
 	wp := weak.Make(w)
 	q := rt.weakQ
 	done := func(r sharedmem.WaitResult) {
@@ -706,7 +713,7 @@ func (rt *Runtime) waitAsync(sm *sharedmem.Buffer, off, size int, v uint64, time
 	switch res {
 	case sharedmem.WaitPending:
 		p, resolve, _ := rt.NewPromise()
-		w.resolve, w.aw = resolve, aw
+		w.p, w.resolve, w.aw = p, resolve, aw
 		w.cleanup = runtime.AddCleanup(w, func(aw *sharedmem.AsyncWaiter) { aw.Cancel() }, aw)
 		if st.waits == nil {
 			st.waits = make(map[*asyncWait]struct{})

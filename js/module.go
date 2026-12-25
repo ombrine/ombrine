@@ -45,8 +45,12 @@ const (
 	modEvaluated
 )
 
-// maxModuleDepth bounds the (Go-recursive) depth of module graphs.
-const maxModuleDepth = 2000
+// maxModuleDepth bounds the (Go-recursive) depth of module graphs and
+// maxResolveExportVisits bounds total (module, name) visits per ResolveExport.
+const (
+	maxModuleDepth         = 2000
+	maxResolveExportVisits = 100000
+)
 
 type moduleRecord struct {
 	url       string
@@ -64,6 +68,17 @@ type moduleRecord struct {
 	ns        *Object // namespace object
 	meta      *Object // import.meta
 	indirect  []syntax.ExportEntry
+	// export indexes for O(1) lookup in resolveExport
+	localExportMap map[string]syntax.ExportEntry
+	indirectMap    map[string]syntax.ExportEntry
+	nsImportOf     map[string]string
+	exportCache    map[string]cachedExport
+}
+
+type cachedExport struct {
+	cell      importCell
+	ok        bool
+	ambiguous bool
 }
 
 // importCell is a resolved import binding: a slot of another module's
@@ -94,7 +109,7 @@ func (c *importCell) get() Value {
 func (rt *Runtime) RunModule(url, src string) (*Object, error) {
 	var p *Object
 	_, err := rt.guard(func() (Value, error) {
-		m, err := rt.moduleFromSource(url, src, 0)
+		m, err := rt.moduleFromSourceTx(url, src, 0, nil)
 		if err != nil {
 			return Undefined, err
 		}
@@ -110,7 +125,7 @@ func (rt *Runtime) RunModule(url, src string) (*Object, error) {
 func (rt *Runtime) ImportModule(specifier, referrer string) (*Object, error) {
 	var p *Object
 	_, err := rt.guard(func() (Value, error) {
-		m, err := rt.hostLoad(specifier, referrer, 0)
+		m, err := rt.hostLoadTx(specifier, referrer, 0, nil)
 		if err != nil {
 			return Undefined, err
 		}
@@ -166,6 +181,10 @@ func (rt *Runtime) markHandled(p *Object) {
 
 // hostLoad resolves and loads (or finds) a module.
 func (rt *Runtime) hostLoad(specifier, referrer string, depth int) (*moduleRecord, error) {
+	return rt.hostLoadTx(specifier, referrer, depth, nil)
+}
+
+func (rt *Runtime) hostLoadTx(specifier, referrer string, depth int, added *[]string) (*moduleRecord, error) {
 	if rt.moduleHost == nil {
 		return nil, rt.newError(TypeError, "Cannot import module '%s': module loading is not supported", specifier)
 	}
@@ -180,7 +199,7 @@ func (rt *Runtime) hostLoad(specifier, referrer string, depth int) (*moduleRecor
 	if err != nil {
 		return nil, rt.hostError(err, "Failed to load module '%s'", url)
 	}
-	return rt.moduleFromSource(url, src, depth)
+	return rt.moduleFromSourceTx(url, src, depth, added)
 }
 
 func (rt *Runtime) hostError(err error, format string, arg string) error {
@@ -194,6 +213,10 @@ func (rt *Runtime) hostError(err error, format string, arg string) error {
 // moduleFromSource parses and compiles a module and loads its
 // dependencies.
 func (rt *Runtime) moduleFromSource(url, src string, depth int) (*moduleRecord, error) {
+	return rt.moduleFromSourceTx(url, src, depth, nil)
+}
+
+func (rt *Runtime) moduleFromSourceTx(url, src string, depth int, added *[]string) (*moduleRecord, error) {
 	if m := rt.modules[url]; m != nil {
 		return m, nil
 	}
@@ -202,6 +225,11 @@ func (rt *Runtime) moduleFromSource(url, src string, depth int) (*moduleRecord, 
 	}
 	if err := rt.checkInterrupt(); err != nil {
 		return nil, err
+	}
+	rootTx := added == nil
+	if rootTx {
+		var tx []string
+		added = &tx
 	}
 	endCompile := rt.beginCompile()
 	source := rt.newSource(url, src)
@@ -224,25 +252,46 @@ func (rt *Runtime) moduleFromSource(url, src string, depth int) (*moduleRecord, 
 		m.slotOf[n] = i
 	}
 	// local exports of imported bindings are re-exports
-	importOf := map[string]*syntax.ImportEntry{}
+	importOf := make(map[string]*syntax.ImportEntry, len(m.info.Imports))
 	for i := range m.info.Imports {
 		ie := &m.info.Imports[i]
 		importOf[ie.LocalName] = ie
+		if ie.ImportName == "*" {
+			if m.nsImportOf == nil {
+				m.nsImportOf = map[string]string{}
+			}
+			m.nsImportOf[ie.LocalName] = ie.Module
+		}
 	}
+	m.localExportMap = make(map[string]syntax.ExportEntry, len(m.info.LocalExports))
 	for _, e := range m.info.LocalExports {
+		m.localExportMap[e.ExportName] = e
 		if ie := importOf[e.LocalName]; ie != nil && ie.ImportName != "*" {
 			m.indirect = append(m.indirect, syntax.ExportEntry{ExportName: e.ExportName, Module: ie.Module, ImportName: ie.ImportName, Pos: e.Pos})
 		}
 	}
 	m.indirect = append(m.indirect, m.info.IndirectExports...)
+	m.indirectMap = make(map[string]syntax.ExportEntry, len(m.indirect))
+	for _, e := range m.indirect {
+		if _, exists := m.indirectMap[e.ExportName]; !exists {
+			m.indirectMap[e.ExportName] = e
+		}
+	}
 	if rt.modules == nil {
 		rt.modules = map[string]*moduleRecord{}
 	}
 	rt.modules[url] = m
+	*added = append(*added, url)
 	for _, req := range m.info.Requests {
-		dep, err := rt.hostLoad(req.Specifier, url, depth+1)
+		dep, err := rt.hostLoadTx(req.Specifier, url, depth+1, added)
 		if err != nil {
-			delete(rt.modules, url)
+			if rootTx {
+				// Roll back every module inserted during this failed load graph so
+				// cyclic siblings never remain cached pointing to an incomplete module.
+				for _, u := range *added {
+					delete(rt.modules, u)
+				}
+			}
 			return nil, err
 		}
 		m.requested[req.Specifier] = dep
@@ -294,12 +343,18 @@ func setModule(fc *FuncCode, m *moduleRecord) {
 // ---- linking ----
 
 func (rt *Runtime) linkModule(m *moduleRecord, depth int) error {
+	if m == nil {
+		return rt.newError(TypeError, "Module dependency missing")
+	}
 	switch m.status {
 	case modLinking, modLinked, modEvaluating, modEvaluated:
 		return m.linkErr
 	}
 	if depth > maxModuleDepth {
 		return rt.newError(RangeError, "Module graph too deep")
+	}
+	if err := rt.checkInterrupt(); err != nil {
+		return err
 	}
 	m.status = modLinking
 	for _, req := range m.info.Requests {
@@ -310,12 +365,22 @@ func (rt *Runtime) linkModule(m *moduleRecord, depth int) error {
 	}
 	m.imports = make([]importCell, len(m.info.Imports))
 	for i, ie := range m.info.Imports {
+		if i&255 == 255 {
+			if err := rt.checkInterrupt(); err != nil {
+				m.linkErr = err
+				return err
+			}
+		}
 		dep := m.requested[ie.Module]
 		if ie.ImportName == "*" {
 			m.imports[i] = importCell{ns: rt.moduleNamespace(dep)}
 			continue
 		}
 		cell, ok, ambiguous := rt.resolveExport(dep, ie.ImportName, nil)
+		if err := rt.checkInterrupt(); err != nil {
+			m.linkErr = err
+			return err
+		}
 		if !ok {
 			m.linkErr = rt.linkError(m, ie.Pos, ie.Module, ie.ImportName, ambiguous)
 			return m.linkErr
@@ -323,11 +388,21 @@ func (rt *Runtime) linkModule(m *moduleRecord, depth int) error {
 		m.imports[i] = cell
 	}
 	// validate indirect exports
-	for _, e := range m.indirect {
+	for i, e := range m.indirect {
+		if i&255 == 255 {
+			if err := rt.checkInterrupt(); err != nil {
+				m.linkErr = err
+				return err
+			}
+		}
 		if e.ImportName == "*" {
 			continue
 		}
 		if _, ok, ambiguous := rt.resolveExport(m.requested[e.Module], e.ImportName, nil); !ok {
+			if err := rt.checkInterrupt(); err != nil {
+				m.linkErr = err
+				return err
+			}
 			m.linkErr = rt.linkError(m, e.Pos, e.Module, e.ImportName, ambiguous)
 			return m.linkErr
 		}
@@ -357,48 +432,88 @@ type resolveKey struct {
 // resolveExport implements ResolveExport. ok=false with ambiguous=false
 // means not found.
 func (rt *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKey]bool) (cell importCell, ok, ambiguous bool) {
-	if set == nil {
+	c, ok, amb, _, _ := rt.resolveExportRec(m, name, set, 0)
+	return c, ok, amb
+}
+
+func (rt *Runtime) resolveExportRec(m *moduleRecord, name string, set map[resolveKey]bool, depth int) (cell importCell, ok, ambiguous, hitCycle, aborted bool) {
+	if m == nil {
+		return importCell{}, false, false, false, false
+	}
+	if m.exportCache != nil {
+		if ce, hit := m.exportCache[name]; hit {
+			return ce.cell, ce.ok, ce.ambiguous, false, false
+		}
+	}
+	if depth > maxModuleDepth {
+		return importCell{}, false, false, false, true
+	}
+	topLevel := set == nil
+	if topLevel {
 		set = map[resolveKey]bool{}
 	}
 	k := resolveKey{m, name}
-	if set[k] || len(set) > 100000 {
-		return importCell{}, false, false // circular import request
+	if set[k] {
+		return importCell{}, false, false, true, false
+	}
+	if len(set) >= maxResolveExportVisits {
+		return importCell{}, false, false, false, true
+	}
+	if len(set)&255 == 255 && rt.interruptFlag.Load() != 0 {
+		return importCell{}, false, false, false, true
 	}
 	set[k] = true
-	for _, e := range m.info.LocalExports {
-		if e.ExportName != name {
-			continue
+	cache := func(c importCell, ok, amb, cyc bool) (importCell, bool, bool, bool, bool) {
+		// Only cache when the result is complete and unaffected by an ancestor's
+		// cycle set (top-level calls always start with an empty set).
+		if (ok || amb) && (topLevel || !cyc) {
+			if m.exportCache == nil {
+				m.exportCache = map[string]cachedExport{}
+			}
+			m.exportCache[name] = cachedExport{cell: c, ok: ok, ambiguous: amb}
 		}
+		return c, ok, amb, cyc, false
+	}
+	if e, exists := m.localExportMap[name]; exists {
 		if slot, ok := m.slotOf[e.LocalName]; ok {
-			return importCell{env: m.env, slot: slot}, true, false
+			return cache(importCell{env: m.env, slot: slot}, true, false, false)
 		}
 		// a namespace import re-exported as a local binding
-		for _, ie := range m.info.Imports {
-			if ie.LocalName == e.LocalName && ie.ImportName == "*" {
-				return importCell{ns: rt.moduleNamespace(m.requested[ie.Module])}, true, false
-			}
+		if modSpec, ok := m.nsImportOf[e.LocalName]; ok {
+			return cache(importCell{ns: rt.moduleNamespace(m.requested[modSpec])}, true, false, false)
 		}
-		// local export of an imported binding: handled via m.indirect
+		// local export of an imported binding: handled via m.indirectMap
 	}
-	for _, e := range m.indirect {
-		if e.ExportName != name {
-			continue
-		}
+	if e, exists := m.indirectMap[name]; exists {
 		dep := m.requested[e.Module]
 		if e.ImportName == "*" {
-			return importCell{ns: rt.moduleNamespace(dep)}, true, false
+			return cache(importCell{ns: rt.moduleNamespace(dep)}, true, false, false)
 		}
-		return rt.resolveExport(dep, e.ImportName, set)
+		c, ok, amb, cyc, ab := rt.resolveExportRec(dep, e.ImportName, set, depth+1)
+		if ab {
+			return importCell{}, false, false, cyc, true
+		}
+		return cache(c, ok, amb, cyc)
 	}
 	if name == "default" {
-		return importCell{}, false, false
+		return importCell{}, false, false, false, false
 	}
 	var star importCell
 	found := false
-	for _, e := range m.info.StarExports {
-		c, ok, amb := rt.resolveExport(m.requested[e.Module], name, set)
+	anyCycle := false
+	for i, e := range m.info.StarExports {
+		if i&255 == 255 && rt.interruptFlag.Load() != 0 {
+			return importCell{}, false, false, anyCycle, true
+		}
+		c, ok, amb, cyc, ab := rt.resolveExportRec(m.requested[e.Module], name, set, depth+1)
+		if ab {
+			return importCell{}, false, false, anyCycle || cyc, true
+		}
+		if cyc {
+			anyCycle = true
+		}
 		if amb {
-			return importCell{}, false, true
+			return cache(importCell{}, false, true, anyCycle)
 		}
 		if !ok {
 			continue
@@ -406,15 +521,15 @@ func (rt *Runtime) resolveExport(m *moduleRecord, name string, set map[resolveKe
 		if !found {
 			star, found = c, true
 		} else if star != c {
-			return importCell{}, false, true
+			return cache(importCell{}, false, true, anyCycle)
 		}
 	}
-	return star, found, false
+	return cache(star, found, false, anyCycle)
 }
 
 // exportedNames implements GetExportedNames.
 func (rt *Runtime) exportedNames(m *moduleRecord, seen map[*moduleRecord]bool) []string {
-	if seen[m] {
+	if m == nil || seen[m] {
 		return nil
 	}
 	seen[m] = true
@@ -713,7 +828,7 @@ func (rt *Runtime) dynamicImport(code *FuncCode, spec, options Value) Value {
 	}
 	specifier := s.GoString()
 	load := func() error {
-		m, err := rt.hostLoad(specifier, referrer, 0)
+		m, err := rt.hostLoadTx(specifier, referrer, 0, nil)
 		if err == nil {
 			err = rt.linkModule(m, 0)
 		}

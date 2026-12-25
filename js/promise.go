@@ -670,7 +670,9 @@ func (rt *Runtime) promiseCombinator(c Value, iterable Value, kind int) (Value, 
 		}
 		np, err := rt.callValue(resolveFn, c, []Value{v})
 		if err != nil {
-			rt.iteratorCloseQuiet(it)
+			if isCatchable(err) {
+				rt.iteratorCloseQuiet(it)
+			}
 			return fail(err)
 		}
 		i := index
@@ -722,7 +724,9 @@ func (rt *Runtime) promiseCombinator(c Value, iterable Value, kind int) (Value, 
 		}
 		remaining++
 		if _, err := rt.invoke(np, wkey("then"), []Value{onFul, onRej}...); err != nil {
-			rt.iteratorCloseQuiet(it)
+			if isCatchable(err) {
+				rt.iteratorCloseQuiet(it)
+			}
 			return fail(err)
 		}
 		index++

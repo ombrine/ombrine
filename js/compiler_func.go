@@ -133,22 +133,41 @@ func (c *compiler) params(f *syntax.Function) {
 		return
 	}
 	defer func() { c.paramTDZ = nil }()
-	for i, p := range f.Params {
-		c.paramTDZ = map[*binding]bool{}
-		mark := func(id *syntax.Identifier) {
-			if b := top.lookup(id.Name); b != nil && b.kind == bParam {
-				c.paramTDZ[b] = true
+	tdzCount := make(map[*binding]int, len(f.Params)+1)
+	c.paramTDZ = make(map[*binding]bool, len(f.Params)+1)
+	addTDZ := func(id *syntax.Identifier) {
+		if b := top.lookup(id.Name); b != nil && b.kind == bParam {
+			tdzCount[b]++
+			c.paramTDZ[b] = true
+		}
+	}
+	dropTDZ := func(id *syntax.Identifier) {
+		if b := top.lookup(id.Name); b != nil && b.kind == bParam {
+			if tdzCount[b] > 1 {
+				tdzCount[b]--
+			} else {
+				delete(tdzCount, b)
+				delete(c.paramTDZ, b)
 			}
 		}
-		for _, q := range f.Params[i:] {
-			syntax.BoundNames(q, mark)
+	}
+	for i, q := range f.Params {
+		if i&255 == 255 {
+			c.an.src.Poll()
 		}
-		if f.Rest != nil {
-			syntax.BoundNames(f.Rest, mark)
+		syntax.BoundNames(q, addTDZ)
+	}
+	if f.Rest != nil {
+		syntax.BoundNames(f.Rest, addTDZ)
+	}
+	for i, p := range f.Params {
+		if i&255 == 255 {
+			c.an.src.Poll()
 		}
 		switch t := p.(type) {
 		case *syntax.Identifier:
 			b := top.lookup(t.Name)
+			dropTDZ(t)
 			if b.loc == locArg && b.index == i {
 				continue
 			}
@@ -166,11 +185,11 @@ func (c *compiler) params(f *syntax.Function) {
 			c.bind(l)
 			// names bound by this parameter's pattern are initialized
 			// progressively while it is destructured
-			syntax.BoundNames(t.Target, func(id *syntax.Identifier) { delete(c.paramTDZ, top.lookup(id.Name)) })
+			syntax.BoundNames(t.Target, dropTDZ)
 			c.patSite = patSite{set: true, kind: siteDestruct, text: intermediateValue + intermediateValue + intermediateValue}
 			c.destructure(t.Target, "param")
 		default:
-			syntax.BoundNames(p, func(id *syntax.Identifier) { delete(c.paramTDZ, top.lookup(id.Name)) })
+			syntax.BoundNames(p, dropTDZ)
 			c.emit(opGetArg, int32(i))
 			c.patSite = patSite{set: true, kind: siteDestruct}
 			c.destructure(p, "param")

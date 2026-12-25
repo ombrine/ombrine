@@ -66,8 +66,9 @@ func (q *weakQueue) push(it weakItem) {
 	q.mu.Lock()
 	q.items = append(q.items, it)
 	q.n.Add(1)
+	nb := q.notify.Value()
 	q.mu.Unlock()
-	if nb := q.notify.Value(); nb != nil && nb.f != nil {
+	if nb != nil && nb.f != nil {
 		nb.f()
 	}
 }
@@ -79,7 +80,9 @@ func (q *weakQueue) push(it weakItem) {
 // block or call into the Runtime.
 func (rt *Runtime) SetWeakNotify(f func()) {
 	rt.weakNotify = &weakNotify{f: f}
+	rt.weakQ.mu.Lock()
 	rt.weakQ.notify = weak.Make(rt.weakNotify)
+	rt.weakQ.mu.Unlock()
 }
 
 // drainWeak processes the work queued by GC cleanups (on the Runtime's
@@ -99,12 +102,35 @@ func (rt *Runtime) drainWeak() {
 	}
 }
 
+// addToKeptObjects implements AddToKeptObjects with deduplication and memory
+// accounting so repeated WeakRef.deref() in one job cannot grow rt.kept unboundedly.
+func (rt *Runtime) addToKeptObjects(v Value) {
+	if v.ref == nil {
+		return
+	}
+	if rt.keptSet == nil {
+		rt.keptSet = make(map[any]struct{}, 8)
+	}
+	if _, ok := rt.keptSet[v.ref]; ok {
+		return
+	}
+	rt.keptSet[v.ref] = struct{}{}
+	rt.kept = append(rt.kept, v)
+	rt.alloc(int(sizeValue) + 16)
+}
+
 // clearKeptObjects implements ClearKeptObjects (end of a job).
 func (rt *Runtime) clearKeptObjects() {
 	for i := range rt.kept {
 		rt.kept[i] = Undefined
 	}
-	rt.kept = rt.kept[:0]
+	if cap(rt.kept) > 1024 {
+		rt.kept = nil
+		rt.keptSet = nil
+	} else {
+		rt.kept = rt.kept[:0]
+		clear(rt.keptSet)
+	}
 }
 
 // ---- FinalizationRegistry ----
@@ -167,24 +193,30 @@ func (rt *Runtime) finRegister(reg *finRegistry, self *Object, target, held, tok
 	rt.alloc(160)
 }
 
-func (rt *Runtime) finUnregister(reg *finRegistry, token Value) bool {
+func (rt *Runtime) finUnregister(reg *finRegistry, token Value) (bool, error) {
 	removed := false
+	i := int64(0)
 	for id, e := range reg.cells {
+		if err := rt.tick(i); err != nil {
+			return false, err
+		}
+		i++
 		if e.token != nil && sameValue(e.token.value(), token) {
 			e.handle.Stop()
 			delete(reg.cells, id)
 			removed = true
 		}
 	}
-	return removed
+	return removed, nil
 }
 
 // ---- WeakMap / WeakSet ----
 
 type weakMap struct {
-	self weak.Pointer[weakMap]
-	keys *wmKeys
-	syms map[weak.Pointer[Symbol]]Value
+	self       weak.Pointer[weakMap]
+	keys       *wmKeys
+	syms       map[weak.Pointer[Symbol]]Value
+	symSweepAt int
 }
 
 // wmKeys records the object keys of a table, so that its entries can be
@@ -237,16 +269,18 @@ func (rt *Runtime) wmSet(w *weakMap, k, v Value) {
 	if k.kind == KindSymbol {
 		if w.syms == nil {
 			w.syms = map[weak.Pointer[Symbol]]Value{}
+			w.symSweepAt = 1024
 		}
 		sp := weak.Make(k.sym())
 		if _, ok := w.syms[sp]; !ok {
 			rt.alloc(96)
-			if len(w.syms) >= 1024 && len(w.syms)&(len(w.syms)-1) == 0 {
+			if len(w.syms) >= w.symSweepAt {
 				for p := range w.syms {
 					if p.Value() == nil {
 						delete(w.syms, p)
 					}
 				}
+				w.symSweepAt = 2*len(w.syms) + 1024
 			}
 		}
 		w.syms[sp] = v

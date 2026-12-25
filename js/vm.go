@@ -52,6 +52,9 @@ func (vm *vm) resetIfIdle() {
 		vm.reentry = 0
 		vm.rt.callDepth = 0
 		vm.rt.truncateNatives(0)
+		if len(vm.stack) > 16384 {
+			vm.stack = make([]Value, 4096)
+		}
 	}
 }
 
@@ -100,6 +103,11 @@ func (vm *vm) ensure(top int) error {
 	}
 	if n > maxStackSlots {
 		n = maxStackSlots
+	}
+	if n > 8192 {
+		if err := vm.rt.chargeMem((n - len(vm.stack)) * int(sizeValue)); err != nil {
+			return err
+		}
 	}
 	ns := make([]Value, n)
 	copy(ns, vm.stack[:vm.sp])

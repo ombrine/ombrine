@@ -38,6 +38,7 @@ type Regexp struct {
 	stackLim  int
 	interrupt func() bool
 	prefix    []uint16
+	prefixLPS []int32
 	firstSet  *classMatcher
 	anchored  bool
 	// leadStar is the program's first instruction when it is a forward
@@ -150,7 +151,9 @@ func Compile(pattern []uint16, flags Flags) (*Regexp, error) {
 	re.anchored = anchoredStart(res.root)
 	re.leadStar = leadingStar(re.prog)
 	re.prefix = c.literalPrefix(res.root)
-	if len(re.prefix) == 0 {
+	if len(re.prefix) > 0 {
+		re.prefixLPS = buildLPS(re.prefix)
+	} else {
 		if set, nullable, ok := c.first(res.root, 0); ok && !nullable && len(set) > 0 {
 			re.firstSet = newClassMatcher(set, false)
 		}
@@ -363,13 +366,23 @@ func (re *Regexp) search(m *machine, ctx context.Context, input []uint16, start 
 					break
 				}
 			} else if len(re.prefix) > 0 {
-				pos = indexFrom(input, re.prefix, pos)
+				pos = m.indexFrom(input, re.prefix, re.prefixLPS, pos)
+				if m.err != nil {
+					return false, m.err
+				}
 				if pos < 0 {
 					break
 				}
 			} else if re.firstSet != nil {
+				startPos := pos
 				for pos < n && !re.firstSet.match(rune(input[pos])) {
 					pos++
+					if (pos-startPos)&4095 == 0 {
+						m.steps += 4096
+						if m.steps >= m.nextCheck && !m.poll() {
+							return false, m.err
+						}
+					}
 				}
 				if pos >= n {
 					break
@@ -422,7 +435,81 @@ func (re *Regexp) search(m *machine, ctx context.Context, input []uint16, start 
 	return false, nil
 }
 
-// indexFrom finds the first occurrence of lit in s at or after from.
+// MemSize returns the approximate heap footprint of the compiled program.
+func (re *Regexp) MemSize() int {
+	return 256 + len(re.prog)*192 + len(re.prefix)*2 + len(re.prefixLPS)*4
+}
+
+// buildLPS computes the KMP failure table for literal prefix searches.
+func buildLPS(lit []uint16) []int32 {
+	if len(lit) <= 16 {
+		return nil
+	}
+	lps := make([]int32, len(lit))
+	j := 0
+	for i := 1; i < len(lit); i++ {
+		for j > 0 && lit[i] != lit[j] {
+			j = int(lps[j-1])
+		}
+		if lit[i] == lit[j] {
+			j++
+			lps[i] = int32(j)
+		}
+	}
+	return lps
+}
+
+// indexFrom finds the first occurrence of lit in s at or after from (linear
+// KMP when lps is provided) while accounting work to m.steps / m.poll().
+func (m *machine) indexFrom(s, lit []uint16, lps []int32, from int) int {
+	if len(lps) > 0 {
+		i, j, iter := from, 0, 0
+		for i < len(s) {
+			iter++
+			if iter&4095 == 0 {
+				m.steps += 4096
+				if m.steps >= m.nextCheck && !m.poll() {
+					return -1
+				}
+			}
+			if s[i] == lit[j] {
+				i++
+				j++
+				if j == len(lit) {
+					return i - j
+				}
+			} else if j > 0 {
+				j = int(lps[j-1])
+			} else {
+				i++
+			}
+		}
+		return -1
+	}
+	first := lit[0]
+	last := len(s) - len(lit)
+outer:
+	for i := from; i <= last; i++ {
+		if (i-from)&4095 == 4095 {
+			m.steps += 4096
+			if m.steps >= m.nextCheck && !m.poll() {
+				return -1
+			}
+		}
+		if s[i] != first {
+			continue
+		}
+		for k := 1; k < len(lit); k++ {
+			if s[i+k] != lit[k] {
+				continue outer
+			}
+		}
+		return i
+	}
+	return -1
+}
+
+// indexFrom finds the first occurrence of lit in s at or after from (short/anchored).
 func indexFrom(s, lit []uint16, from int) int {
 	first := lit[0]
 	last := len(s) - len(lit)

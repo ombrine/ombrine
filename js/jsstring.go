@@ -242,7 +242,7 @@ func (s *jsString) flat() string {
 			buf = wtf8.AppendString(buf, x.s)
 		}
 	}
-	s.s = string(buf)
+	s.s = unsafe.String(unsafe.SliceData(buf), len(buf))
 	s.nb = len(s.s)
 	s.left, s.right = nil, nil
 	return s.s
@@ -432,6 +432,35 @@ func (s *jsString) IndexOf(sub *jsString, from int) int {
 
 func indexUnits(a, b []uint16, from int) int {
 	n := len(b)
+	if n > 32 && len(a)-from > 64 {
+		// KMP keeps worst-case O(N+M) on hostile inputs.
+		lps := make([]int32, n)
+		j := 0
+		for i := 1; i < n; i++ {
+			for j > 0 && b[i] != b[j] {
+				j = int(lps[j-1])
+			}
+			if b[i] == b[j] {
+				j++
+				lps[i] = int32(j)
+			}
+		}
+		i, j := from, 0
+		for i < len(a) {
+			if a[i] == b[j] {
+				i++
+				j++
+				if j == n {
+					return i - j
+				}
+			} else if j > 0 {
+				j = int(lps[j-1])
+			} else {
+				i++
+			}
+		}
+		return -1
+	}
 	first := b[0]
 outer:
 	for i := from; i+n <= len(a); i++ {
@@ -459,10 +488,43 @@ func (s *jsString) LastIndexOf(sub *jsString, from int) int {
 	if sub.n == 0 {
 		return from
 	}
+	if s.ascii && sub.ascii {
+		return strings.LastIndex(s.flat()[:from+sub.n], sub.flat())
+	}
 	a, b := s.units(), sub.units()
+	n := len(b)
+	if n > 32 && from > 64 {
+		// Reverse KMP for O(N+M) worst-case on non-ASCII strings.
+		lps := make([]int32, n)
+		j := 0
+		for i := 1; i < n; i++ {
+			for j > 0 && b[n-1-i] != b[n-1-j] {
+				j = int(lps[j-1])
+			}
+			if b[n-1-i] == b[n-1-j] {
+				j++
+				lps[i] = int32(j)
+			}
+		}
+		i, j := from+n-1, 0
+		for i >= 0 {
+			if a[i] == b[n-1-j] {
+				i--
+				j++
+				if j == n {
+					return i + 1
+				}
+			} else if j > 0 {
+				j = int(lps[j-1])
+			} else {
+				i--
+			}
+		}
+		return -1
+	}
 	for i := from; i >= 0; i-- {
 		match := true
-		for j := 0; j < len(b); j++ {
+		for j := 0; j < n; j++ {
 			if a[i+j] != b[j] {
 				match = false
 				break
@@ -493,9 +555,11 @@ func concatStrings(a, b *jsString) *jsString {
 	}
 	// A rope's nb is only an upper bound: flattening joins a lone high and
 	// a lone low surrogate at an inner seam into one 4-byte sequence. The
-	// append-buffer paths below write exactly a.nb+b.nb bytes, so b (small
+	// append-buffer paths below write len(b.flat()) bytes, so b (small
 	// there) is flattened first to make its byte length exact.
-	if b.left != nil && b.nb <= strBufStart && (a.ascii || b.ascii) && (a.left == nil || a.right.buf != nil) {
+	if b.left != nil && b.nb <= strBufStart &&
+		((a.left == nil && (a.ascii || b.ascii)) ||
+			(a.left != nil && a.right.buf != nil && (a.right.ascii || b.ascii))) {
 		b.flat()
 	}
 	nb := a.nb + b.nb
@@ -545,12 +609,13 @@ func concatStrings(a, b *jsString) *jsString {
 // extend returns a+b appended in place in a's buffer (or moved to a
 // larger buffer when it is full), or nil if a no longer ends its buffer's
 // claimed bytes. a is flat and buffered, and a or b is ASCII.
-func (a *jsString) extend(b *jsString, n, nb int, ascii bool) *jsString {
+func (a *jsString) extend(b *jsString, n, _ int, ascii bool) *jsString {
 	buf := a.buf
 	if buf.used.Load() != int64(a.nb) {
 		return nil
 	}
 	bs := b.flat()
+	nb := a.nb + len(bs)
 	if nb > cap(buf.b) {
 		return newBufString(a.s, bs, n, nb, ascii)
 	}
@@ -561,9 +626,10 @@ func (a *jsString) extend(b *jsString, n, nb int, ascii bool) *jsString {
 	return &jsString{s: unsafe.String(unsafe.SliceData(buf.b), nb), buf: buf, n: n, nb: nb, ascii: ascii}
 }
 
-// newBufString returns the flat string as+bs (nb bytes, n units) at the
+// newBufString returns the flat string as+bs (n units) at the
 // start of a new append buffer.
-func newBufString(as, bs string, n, nb int, ascii bool) *jsString {
+func newBufString(as, bs string, n, _ int, ascii bool) *jsString {
+	nb := len(as) + len(bs)
 	c := 2 * nb
 	if nb > 1<<24 {
 		c = nb + nb/4

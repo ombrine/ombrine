@@ -403,7 +403,8 @@ func (c *compiler) first(n *node, depth int) (set charSet, nullable bool, ok boo
 		if n.ic {
 			set = caseClosure(set, c.unicode)
 		}
-		units := unitsOf(set)
+		units := append([]rng(nil), unitsOf(set)...)
+		nextNorm := max(len(units)*2, 4096)
 		nullable := false
 		for _, s := range n.strs {
 			if len(s) == 0 {
@@ -416,37 +417,51 @@ func (c *compiler) first(n *node, depth int) (set charSet, nullable bool, ok boo
 			}
 			for _, v := range vs {
 				u := appendUTF16(nil, v)
-				units = union(units, singleSet(rune(u[0])))
+				units = append(units, rng{rune(u[0]), rune(u[0])})
+			}
+			if len(units) > nextNorm {
+				units = normalize(units)
+				nextNorm = max(len(units)*2, 4096)
 			}
 		}
-		return units, nullable, true
+		return normalize(units), nullable, true
 	case nDot:
 		return nil, false, false
 	case nSeq:
-		var acc charSet
+		var acc []rng
+		nextNorm := 4096
 		for _, k := range n.kids {
 			s, null, ok := c.first(k, depth+1)
 			if !ok {
 				return nil, false, false
 			}
-			acc = union(acc, s)
+			acc = append(acc, s...)
+			if len(acc) > nextNorm {
+				acc = normalize(acc)
+				nextNorm = max(len(acc)*2, 4096)
+			}
 			if !null {
-				return acc, false, true
+				return normalize(acc), false, true
 			}
 		}
-		return acc, true, true
+		return normalize(acc), true, true
 	case nAlt:
-		var acc charSet
+		var acc []rng
+		nextNorm := 4096
 		nullable := false
 		for _, k := range n.kids {
 			s, null, ok := c.first(k, depth+1)
 			if !ok {
 				return nil, false, false
 			}
-			acc = union(acc, s)
+			acc = append(acc, s...)
+			if len(acc) > nextNorm {
+				acc = normalize(acc)
+				nextNorm = max(len(acc)*2, 4096)
+			}
 			nullable = nullable || null
 		}
-		return acc, nullable, true
+		return normalize(acc), nullable, true
 	case nGroup:
 		return c.first(n.kids[0], depth+1)
 	case nRepeat:

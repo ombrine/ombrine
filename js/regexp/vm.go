@@ -186,34 +186,52 @@ func (m *machine) backref(in *inst, pos int) (int, bool) {
 	if in.ic && uni {
 		// Compare code point by code point under simple case folding.
 		if !in.back {
-			i, j := s, pos
+			i, j, n := s, pos, 0
 			for i < e {
+				if n++; n&255 == 0 {
+					m.steps += 256
+					if m.steps >= m.nextCheck && !m.poll() {
+						return pos, false
+					}
+				}
 				a, na := decodeAt(inp, i, e)
 				if j >= len(inp) {
+					m.steps += int64(n & 255)
 					return pos, false
 				}
 				b, nb := decodeAt(inp, j, len(inp))
 				if canonicalize(a, true) != canonicalize(b, true) {
+					m.steps += int64(n & 255)
 					return pos, false
 				}
 				i += na
 				j += nb
 			}
+			m.steps += int64(n & 255)
 			return j, true
 		}
-		i, j := e, pos
+		i, j, n := e, pos, 0
 		for i > s {
+			if n++; n&255 == 0 {
+				m.steps += 256
+				if m.steps >= m.nextCheck && !m.poll() {
+					return pos, false
+				}
+			}
 			a, na := decodeBefore(inp, i, s)
 			if j <= 0 {
+				m.steps += int64(n & 255)
 				return pos, false
 			}
 			b, nb := decodeBefore(inp, j, 0)
 			if canonicalize(a, true) != canonicalize(b, true) {
+				m.steps += int64(n & 255)
 				return pos, false
 			}
 			i -= na
 			j -= nb
 		}
+		m.steps += int64(n & 255)
 		return j, true
 	}
 	var start int
@@ -229,13 +247,22 @@ func (m *machine) backref(in *inst, pos int) (int, bool) {
 		}
 	}
 	for k := 0; k < l; k++ {
+		n := k + 1
+		if n&255 == 0 {
+			m.steps += 256
+			if m.steps >= m.nextCheck && !m.poll() {
+				return pos, false
+			}
+		}
 		a, b := inp[s+k], inp[start+k]
 		if a != b {
 			if !in.ic || canonicalize(rune(a), false) != canonicalize(rune(b), false) {
+				m.steps += int64(n & 255)
 				return pos, false
 			}
 		}
 	}
+	m.steps += int64(l & 255)
 	if uni {
 		// Must not split a surrogate pair.
 		if !in.back {
@@ -333,12 +360,21 @@ func (m *machine) run(start int) int {
 				break
 			}
 			for k, u := range in.str {
+				cnt := k + 1
+				if cnt&255 == 0 {
+					m.steps += 256
+					if m.steps >= m.nextCheck && !m.poll() {
+						return -1
+					}
+				}
 				if inp[st+k] != u {
+					m.steps += int64(cnt & 255)
 					ok = false
 					break
 				}
 			}
 			if ok {
+				m.steps += int64(l & 255)
 				if in.back {
 					pos = st
 				} else {
@@ -365,6 +401,9 @@ func (m *machine) run(start int) int {
 					m.setSlot(i, -1)
 				}
 			}
+			if d := in.hi - in.lo; d > 16 {
+				m.steps += int64(d / 4)
+			}
 			pc++
 		case opAssert:
 			switch in.akind {
@@ -389,6 +428,8 @@ func (m *machine) run(start int) int {
 			if np, ok = m.backref(in, pos); ok {
 				pos = np
 				pc++
+			} else if m.err != nil {
+				return -1
 			}
 		case opRepInit:
 			m.setSlot(in.r, 0)
@@ -413,6 +454,9 @@ func (m *machine) run(start int) int {
 				if m.slots[i] != -1 {
 					m.setSlot(i, -1)
 				}
+			}
+			if d := in.hi - in.lo; d > 16 {
+				m.steps += int64(d / 4)
 			}
 			pc++
 		case opRepEnd:

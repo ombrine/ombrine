@@ -205,7 +205,13 @@ func (rt *Runtime) compileEval(src string, arg Value, ctx *evalContext) (*FuncCo
 func (rt *Runtime) indirectEval(x Value) (Value, error) {
 	var src string
 	if x.kind == KindString {
-		src = x.str().flat()
+		s := x.str()
+		if s.nb >= 1<<16 {
+			if err := rt.chargeMem(s.nb); err != nil {
+				return Undefined, err
+			}
+		}
+		src = s.flat()
 	} else if s, ok := rt.codeForEval(x); ok {
 		src = s // HostGetCodeForEval: a code-like object (TrustedScript)
 	} else {
@@ -221,21 +227,42 @@ func (rt *Runtime) indirectEval(x Value) (Value, error) {
 // createDynamicFunction implements the Function / GeneratorFunction /
 // AsyncFunction constructors.
 func (rt *Runtime) createDynamicFunction(args []Value, nt *Object, async, gen bool) (Value, error) {
-	var params []string
-	body := ""
-	for i, a := range args {
+	var jss []*jsString
+	totalBytes := 0
+	for _, a := range args {
 		s, err := rt.toString(a)
 		if err != nil {
 			return Undefined, err
 		}
-		if i == len(args)-1 {
+		if s.nb > MaxStringLength*3 || totalBytes > MaxStringLength*3-s.nb {
+			return Undefined, rt.rangeError("Invalid string length")
+		}
+		totalBytes += s.nb
+		if totalBytes >= 1<<16 {
+			if err := rt.chargeMem(s.nb * 3); err != nil {
+				return Undefined, err
+			}
+		}
+		jss = append(jss, s)
+	}
+	if totalBytes > 0 {
+		if err := rt.chargeMem(totalBytes + 512); err != nil {
+			return Undefined, err
+		}
+	}
+	var params []string
+	body := ""
+	for i, s := range jss {
+		if i == len(jss)-1 {
 			body = s.GoString()
 		} else {
 			params = append(params, s.GoString())
 		}
 	}
-	if err := rt.ensureCanCompileStrings(functionRequest(args, params, body, async, gen)); err != nil {
-		return Undefined, err
+	if rt.compileStringsHook != nil || rt.compileStringsCheck != nil {
+		if err := rt.ensureCanCompileStrings(functionRequest(args, params, body, async, gen, rt.compileStringsHook != nil)); err != nil {
+			return Undefined, err
+		}
 	}
 	endCompile := rt.beginCompile()
 	fn, err := syntax.ParseFunctionPartsInterruptible("anonymous", strings.Join(params, ","), body, async, gen, rt.compilePoll)

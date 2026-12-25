@@ -140,11 +140,13 @@ func (p *Parser) parseModuleProgram() *Program {
 }
 
 func (p *Parser) addRequest(spec string, pos int) {
-	for _, r := range p.mod.Requests {
-		if r.Specifier == spec {
-			return
-		}
+	if p.reqSet == nil {
+		p.reqSet = make(map[string]struct{}, 8)
 	}
+	if _, ok := p.reqSet[spec]; ok {
+		return
+	}
+	p.reqSet[spec] = struct{}{}
 	p.mod.Requests = append(p.mod.Requests, ModuleRequest{Specifier: spec, Pos: pos})
 }
 

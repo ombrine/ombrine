@@ -240,6 +240,9 @@ func (rt *Runtime) arrayJoin(o *Object, n int64, sep *jsString, locale bool, loc
 	b := newStringBuilder()
 	for i := int64(0); i < n; i++ {
 		if i > 0 {
+			if b.len()+sep.n > MaxStringLength {
+				return Undefined, rt.rangeError("Invalid string length")
+			}
 			b.appendStr(sep)
 		}
 		v, err := rt.getIdx(o, i)
@@ -265,18 +268,16 @@ func (rt *Runtime) arrayJoin(o *Object, n int64, sep *jsString, locale bool, loc
 					return Undefined, err
 				}
 			}
+			if b.len()+s.n > MaxStringLength {
+				return Undefined, rt.rangeError("Invalid string length")
+			}
 			b.appendStr(s)
 		}
-		if b.len() > MaxStringLength {
-			return Undefined, rt.rangeError("Invalid string length")
+		if err := rt.chargeBuilder(b); err != nil {
+			return Undefined, err
 		}
 		if err := rt.tick(i); err != nil {
 			return Undefined, err
-		}
-		if i&0xfff == 0xfff && b.len() > 1<<20 {
-			if err := rt.chargeMem(1 << 13); err != nil {
-				return Undefined, err
-			}
 		}
 	}
 	return strVal(b.String()), nil
@@ -285,6 +286,16 @@ func (rt *Runtime) arrayJoin(o *Object, n int64, sep *jsString, locale bool, loc
 // sortValues sorts vals stably with the given comparator (nil = default
 // string order). Undefined values must already be removed.
 func (rt *Runtime) sortValues(vals []Value, cmp Value) error {
+	if len(vals) >= 1<<12 {
+		// Scratch buffers: idx (8B) + buf (8B) + out (sizeValue) + optional keys (8B).
+		per := int64(sizeValue) + 24
+		if int64(len(vals)) > math.MaxInt/per {
+			return rt.rangeError("Invalid array length")
+		}
+		if err := rt.chargeMem(int(int64(len(vals)) * per)); err != nil {
+			return err
+		}
+	}
 	var less func(a, b Value) (bool, error)
 	if cmp.kind != KindUndefined {
 		cf := cmp.obj()
@@ -1599,12 +1610,18 @@ func (rt *Runtime) initArray() {
 		}
 		k := int64(0)
 		for _, v := range vals {
+			if err := rt.tick(k); err != nil {
+				return Undefined, err
+			}
 			if err := rt.setIdx(o, k, v); err != nil {
 				return Undefined, err
 			}
 			k++
 		}
 		for ; undefs > 0; undefs-- {
+			if err := rt.tick(k); err != nil {
+				return Undefined, err
+			}
 			if err := rt.setIdx(o, k, Undefined); err != nil {
 				return Undefined, err
 			}
@@ -1636,8 +1653,23 @@ func (rt *Runtime) initArray() {
 		if err := rt.sortValues(vals, cmp); err != nil {
 			return Undefined, err
 		}
-		for ; undefs > 0; undefs-- {
-			vals = append(vals, Undefined)
+		if undefs > 0 {
+			total := int64(len(vals)) + undefs
+			if total > maxDenseElems || total > math.MaxInt/sizeValue {
+				return Undefined, rt.rangeError("Invalid array length")
+			}
+			if err := rt.chargeMem(int(undefs * sizeValue)); err != nil {
+				return Undefined, err
+			}
+			out := make([]Value, int(total))
+			copy(out, vals)
+			for i := len(vals); i < len(out); i++ {
+				if err := rt.tick(int64(i)); err != nil {
+					return Undefined, err
+				}
+				out[i] = Undefined
+			}
+			vals = out
 		}
 		return rt.newArrayFromSlice(vals).Value(), nil
 	})

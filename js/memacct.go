@@ -206,6 +206,7 @@ func (rt *Runtime) chargeMem(n int) error {
 		if m.inNative {
 			m.inflight -= int64(n)
 		}
+		rt.interruptCurrent(oomReason)
 		return &InterruptedError{Reason: oomReason}
 	}
 	if m.alloc <= m.trigger {
@@ -218,6 +219,7 @@ func (rt *Runtime) chargeMem(n int) error {
 		extra = int64(n)
 	}
 	if !rt.memCheck(extra) {
+		rt.interruptCurrent(oomReason)
 		return &InterruptedError{Reason: oomReason}
 	}
 	return nil
@@ -283,6 +285,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 		if m.overLimit {
 			// Still above the limit since the last walk (and process heap
 			// is still above the limit): stop immediately without walking.
+			m.live = min(m.live+m.alloc, h)
 			m.folded += m.alloc
 			m.alloc = 0
 			m.walkHeap.Store(h)
@@ -316,6 +319,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 		// backoff's lenient thresholds (and the CPU cap).
 		chargeBreak := m.walked+m.folded+m.alloc+m.inflight+extra > limit+limit/4
 		if !breakout && !chargeBreak {
+			m.live = min(m.live+m.alloc, h)
 			m.folded += m.alloc
 			m.alloc = 0
 			m.walkHeap.Store(h)
@@ -323,7 +327,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 			rt.setTrigger(m.live + m.inflight)
 			return true
 		}
-		if breakout {
+		if breakout || (chargeBreak && m.walked < walkSmall) {
 			m.backoff = 0
 		}
 		m.nextWalk = time.Time{}
@@ -385,6 +389,8 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	urgent := (extra >= limit/16 && bound+extra > limit) ||
 		(grew && m.lastDur < walkShort) ||
 		(m.backoff == 0 && bound > 2*limit) ||
+		(m.backoff == 0 && m.walked < walkSmall && bound > limit+limit/4) ||
+		(m.pw != nil && m.alloc-m.pwBase >= limit && h-m.pwHeap >= limit) ||
 		(liveGrowth > limit/2 && charged >= watchMinCharge) ||
 		(heapGrowth > heapUrgent && charged > limit)
 	hurry := grew ||
@@ -413,6 +419,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 
 	if m.pw == nil {
 		m.pw = newMemWalker(rt)
+		m.pw.stopAbove = limit
 		m.pwBase = m.alloc
 		m.pwHeap = h
 		m.pwLive = liveNow
@@ -672,6 +679,8 @@ func (rt *Runtime) setTrigger(u int64) {
 // resetMemAccounting is called when the limit changes.
 func (rt *Runtime) resetMemAccounting() {
 	rt.dropWalk()
+	h := heapObjectBytes()
+	rt.mem.live = min(rt.mem.live+rt.mem.alloc, h)
 	rt.mem.folded += rt.mem.alloc
 	rt.mem.alloc = 0
 	rt.mem.clearBackoff()
@@ -680,7 +689,6 @@ func (rt *Runtime) resetMemAccounting() {
 	rt.mem.pwNextAt.Store(0)
 	rt.mem.walkWinStart = time.Time{}
 	rt.mem.walkWinCPU = 0
-	h := heapObjectBytes()
 	rt.mem.walkHeap.Store(h)
 	rt.mem.lastWalkHeap = h
 	rt.mem.lastWalkLive = liveHeapBytes()
@@ -743,19 +751,20 @@ const watchMinCharge = 256 << 10
 type memInterval struct{ lo, hi uintptr }
 
 type memWalker struct {
-	rt      *Runtime
-	seen    map[uintptr]struct{}
-	objs    []*Object
-	strs    []*jsString
-	envs    []*Env
-	shapes  []*Shape
-	rvs     []reflect.Value
-	valss   [][]Value // long Value slices, walked in chunks
-	large   []memInterval
-	total   int64
-	steps   int
-	abort   bool
-	started bool
+	rt        *Runtime
+	seen      map[uintptr]struct{}
+	objs      []*Object
+	strs      []*jsString
+	envs      []*Env
+	shapes    []*Shape
+	rvs       []reflect.Value
+	valss     [][]Value // long Value slices, walked in chunks
+	large     []memInterval
+	total     int64
+	stopAbove int64 // >0: stop early once total exceeds this lower bound
+	steps     int
+	abort     bool
+	started   bool
 }
 
 func newMemWalker(rt *Runtime) *memWalker {
@@ -974,9 +983,11 @@ func (w *memWalker) orderedMap(m *orderedMap) {
 		w.total += int64(unsafe.Sizeof(mapEntry{}))
 		w.val(e.key)
 		w.val(e.val)
-		// string keys are flattened copies held by the index
+		// string and BigInt keys hold byte copies inside m.index
 		if e.key.kind == KindString {
 			w.total += int64(e.key.str().nb)
+		} else if e.key.kind == KindBigInt {
+			w.total += int64(e.key.big().BitLen()/8 + 1)
 		}
 		if w.tick() {
 			return
@@ -1334,10 +1345,27 @@ func (w *memWalker) run(deadline time.Time) (n int64, done, ok bool) {
 		w.rv(reflect.ValueOf(rt))
 		// queued jobs are closures; count a typical size for each
 		w.total += int64(len(rt.jobs)-rt.jobsHead) * 128
+		// rt.atom is skipped by reflection because agent/paused are shared
+		// across goroutines, but rt.atom.waits is Runtime-goroutine-only and
+		// strongly retains pending waitAsync promises and shared buffers.
+		if st := rt.atom; st != nil {
+			for aw := range st.waits {
+				w.total += 128
+				w.obj(aw.p)
+				if aw.ab != nil {
+					w.any(aw.ab)
+				}
+			}
+		}
 	}
 	for i := 1; !w.abort; i++ {
-		if i&1023 == 0 && !deadline.IsZero() && time.Now().After(deadline) {
-			return 0, false, true
+		if i&1023 == 0 {
+			if w.stopAbove > 0 && w.total > w.stopAbove {
+				return w.total, true, true
+			}
+			if !deadline.IsZero() && time.Now().After(deadline) {
+				return 0, false, true
+			}
 		}
 		switch {
 		case len(w.objs) > 0:

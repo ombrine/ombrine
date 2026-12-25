@@ -401,14 +401,46 @@ func (rt *Runtime) call(fn *Object, this Value, args []Value) (Value, error) {
 		}
 		return rt.vm.callClosure(fn, this, args, nil, false)
 	case fkBound:
-		if err := rt.enterCall(); err != nil {
-			return Undefined, err
+		// Unwrap bound function chains iteratively into one argument slice to
+		// avoid quadratic O(D*K) transient allocations and Go stack growth,
+		// while still charging the chain length to rt.callDepth.
+		var chain []*boundFunc
+		total := len(args)
+		cur := fn
+		for cur.fn != nil && cur.fn.kind == fkBound {
+			b := cur.fn.bound
+			if rt.callDepth+len(chain) >= rt.maxCallDepth {
+				return Undefined, rt.rangeError("Maximum call stack size exceeded")
+			}
+			if b.target == nil {
+				return Undefined, rt.typeError("not a function")
+			}
+			if len(b.args) > (1<<24)-total {
+				return Undefined, rt.rangeError("Maximum call stack size exceeded")
+			}
+			total += len(b.args)
+			chain = append(chain, b)
+			cur = b.target
 		}
-		defer func() { rt.callDepth-- }()
-		all := make([]Value, 0, len(fd.bound.args)+len(args))
-		all = append(all, fd.bound.args...)
-		all = append(all, args...)
-		return rt.call(fd.bound.target, fd.bound.this, all)
+		if rt.interruptFlag.Load() != 0 {
+			if err := rt.checkInterrupt(); err != nil {
+				return Undefined, err
+			}
+		}
+		if total >= 1<<12 {
+			if err := rt.chargeMem(total * int(sizeValue)); err != nil {
+				return Undefined, err
+			}
+		}
+		all := make([]Value, total)
+		off := 0
+		for i := len(chain) - 1; i >= 0; i-- {
+			off += copy(all[off:], chain[i].args)
+		}
+		copy(all[off:], args)
+		rt.callDepth += len(chain)
+		defer func() { rt.callDepth -= len(chain) }()
+		return rt.call(cur, chain[len(chain)-1].this, all)
 	case fkProxy:
 		return rt.proxyCall(fn, this, args)
 	}
@@ -471,17 +503,46 @@ func (rt *Runtime) construct(fn *Object, args []Value, newTarget *Object) (Value
 		}
 		return rt.vm.callClosure(fn, this.Value(), args, newTarget, true)
 	case fkBound:
-		if err := rt.enterCall(); err != nil {
-			return Undefined, err
+		var chain []*boundFunc
+		total := len(args)
+		cur := fn
+		for cur.fn != nil && cur.fn.kind == fkBound {
+			b := cur.fn.bound
+			if rt.callDepth+len(chain) >= rt.maxCallDepth {
+				return Undefined, rt.rangeError("Maximum call stack size exceeded")
+			}
+			if b.target == nil {
+				return Undefined, rt.typeError("not a constructor")
+			}
+			if len(b.args) > (1<<24)-total {
+				return Undefined, rt.rangeError("Maximum call stack size exceeded")
+			}
+			if newTarget == cur {
+				newTarget = b.target
+			}
+			total += len(b.args)
+			chain = append(chain, b)
+			cur = b.target
 		}
-		defer func() { rt.callDepth-- }()
-		all := make([]Value, 0, len(fd.bound.args)+len(args))
-		all = append(all, fd.bound.args...)
-		all = append(all, args...)
-		if newTarget == fn {
-			newTarget = fd.bound.target
+		if rt.interruptFlag.Load() != 0 {
+			if err := rt.checkInterrupt(); err != nil {
+				return Undefined, err
+			}
 		}
-		return rt.construct(fd.bound.target, all, newTarget)
+		if total >= 1<<12 {
+			if err := rt.chargeMem(total * int(sizeValue)); err != nil {
+				return Undefined, err
+			}
+		}
+		all := make([]Value, total)
+		off := 0
+		for i := len(chain) - 1; i >= 0; i-- {
+			off += copy(all[off:], chain[i].args)
+		}
+		copy(all[off:], args)
+		rt.callDepth += len(chain)
+		defer func() { rt.callDepth -= len(chain) }()
+		return rt.construct(cur, all, newTarget)
 	case fkProxy:
 		return rt.proxyConstruct(fn, args, newTarget)
 	}
@@ -495,6 +556,11 @@ func (rt *Runtime) boundFunction(target *Object, this Value, args []Value) (*Obj
 		return nil, err
 	}
 	rt.alloc(allocObject)
+	if len(args) > 0 {
+		if err := rt.chargeMem(len(args) * int(sizeValue)); err != nil {
+			return nil, err
+		}
+	}
 	o := &Object{shape: rt.emptyShape, proto: proto, class: classFunction, flags: ofCallable}
 	if target.isConstructor() {
 		o.flags |= ofConstructor

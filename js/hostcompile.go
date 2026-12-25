@@ -93,7 +93,7 @@ func evalRequest(direct bool, src string, arg Value) *CompileRequest {
 
 // functionRequest is the CompileRequest of a dynamic function
 // constructor called with args (ToString'ed into params and body).
-func functionRequest(args []Value, params []string, body string, async, gen bool) *CompileRequest {
+func functionRequest(args []Value, params []string, body string, async, gen, wantCode bool) *CompileRequest {
 	prefix := "function"
 	switch {
 	case async && gen:
@@ -108,8 +108,10 @@ func functionRequest(args []Value, params []string, body string, async, gen bool
 		req.BodyArg = args[n-1]
 		req.ParamArgs = append([]Value(nil), args[:n-1]...) // args may be VM stack slots
 	}
-	// CreateDynamicFunction's sourceString, in parentheses as V8 passes it
-	// to Chromium (CSP samples, the Trusted Types default policy input)
-	req.Code = "(" + prefix + " anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
+	if wantCode {
+		// CreateDynamicFunction's sourceString, in parentheses as V8 passes it
+		// to Chromium (CSP samples, the Trusted Types default policy input)
+		req.Code = "(" + prefix + " anonymous(" + strings.Join(params, ",") + "\n) {\n" + body + "\n})"
+	}
 	return req
 }

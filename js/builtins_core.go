@@ -268,7 +268,15 @@ func (rt *Runtime) initErrors() {
 			if kind == AggregateError {
 				var errs []Value
 				if err := rt.iterate(arg(args, 0), func(v Value) error {
+					if len(errs) >= maxDenseElems {
+						return rt.rangeError("Invalid array length")
+					}
 					errs = append(errs, v)
+					if len(errs)&0xfff == 0 {
+						if err := rt.chargeMem(0x1000 * int(sizeValue)); err != nil {
+							return err
+						}
+					}
 					return nil
 				}); err != nil {
 					return Undefined, err
@@ -354,6 +362,9 @@ func (rt *Runtime) initSymbol() {
 		reg := rt.ag().symbols
 		if sym, ok := reg[key]; ok {
 			return symVal(sym), nil
+		}
+		if err := rt.chargeMem(len(key) + 128); err != nil {
+			return Undefined, err
 		}
 		sym := &Symbol{desc: s, registered: true, id: nextSymbolID()}
 		reg[key] = sym
@@ -913,7 +924,9 @@ func (rt *Runtime) initIteratorHelpers() {
 			if h.inner != nil {
 				if err := rt.iteratorClose(h.inner.it); err != nil {
 					h.run = false
-					rt.iteratorCloseQuiet(h.src.it)
+					if isCatchable(err) {
+						rt.iteratorCloseQuiet(h.src.it)
+					}
 					return Undefined, err
 				}
 			}
@@ -1007,7 +1020,9 @@ func (rt *Runtime) initIteratorHelpers() {
 			}
 			n, err := rt.ToNumber(arg(args, 0))
 			if err != nil {
-				rt.iteratorCloseQuiet(this)
+				if isCatchable(err) {
+					rt.iteratorCloseQuiet(this)
+				}
 				return Undefined, err
 			}
 			if n != n {
@@ -1130,6 +1145,7 @@ func (rt *Runtime) initIteratorHelpers() {
 	}
 	consume("toArray", 0, func(rt *Runtime, src *iterRecord, fn *Object, args []Value) (Value, error) {
 		var out []Value
+		charged := 0
 		for {
 			v, done, err := srcNext(rt, src)
 			if err != nil {
@@ -1142,6 +1158,12 @@ func (rt *Runtime) initIteratorHelpers() {
 				return Undefined, rt.rangeError("Invalid array length")
 			}
 			out = append(out, v)
+			if c := cap(out); c-charged >= 1<<12 {
+				if err := rt.chargeMem((c - charged) * int(sizeValue)); err != nil {
+					return Undefined, err
+				}
+				charged = c
+			}
 			if len(out)&0xffff == 0 {
 				if err := rt.checkInterrupt(); err != nil {
 					return Undefined, err

@@ -76,6 +76,9 @@ func (rt *Runtime) repeatString(s *jsString, n int) (*jsString, error) {
 	if wtf8.NeedsJoin(f, f) {
 		b := newStringBuilder()
 		for i := 0; i < n; i++ {
+			if err := rt.tick(int64(i)); err != nil {
+				return nil, err
+			}
 			b.appendStr(s)
 		}
 		return b.String(), nil
@@ -96,7 +99,22 @@ func (rt *Runtime) getSubstitution(matched, str *jsString, pos int, captures []V
 	m := len(captures)
 	n := repl.n
 	tailPos := pos + matched.n
+	// Precompute the last '>' so unclosed "$<" does not trigger O(N^2) scans.
+	lastGT := -1
+	if named.kind != KindUndefined {
+		for j := n - 1; j >= 0; j-- {
+			if repl.At(j) == '>' {
+				lastGT = j
+				break
+			}
+		}
+	}
 	for i := 0; i < n; i++ {
+		if i&0xfff == 0xfff {
+			if err := rt.checkInterrupt(); err != nil {
+				return nil, err
+			}
+		}
 		c := repl.At(i)
 		if c != '$' || i+1 >= n {
 			b.appendUnit(c)
@@ -108,13 +126,23 @@ func (rt *Runtime) getSubstitution(matched, str *jsString, pos int, captures []V
 			b.appendUnit('$')
 			i++
 		case d == '&':
+			if b.len()+matched.n > MaxStringLength {
+				return nil, rt.rangeError("Invalid string length")
+			}
 			b.appendStr(matched)
 			i++
 		case d == '`':
-			b.appendStr(str.Substring(0, min(pos, str.n)))
+			segLen := min(pos, str.n)
+			if b.len()+segLen > MaxStringLength {
+				return nil, rt.rangeError("Invalid string length")
+			}
+			b.appendStr(str.Substring(0, segLen))
 			i++
 		case d == '\'':
 			if tailPos < str.n {
+				if b.len()+(str.n-tailPos) > MaxStringLength {
+					return nil, rt.rangeError("Invalid string length")
+				}
 				b.appendStr(str.Substring(tailPos, str.n))
 			}
 			i++
@@ -138,6 +166,9 @@ func (rt *Runtime) getSubstitution(matched, str *jsString, pos int, captures []V
 					if err != nil {
 						return nil, err
 					}
+					if b.len()+s.n > MaxStringLength {
+						return nil, rt.rangeError("Invalid string length")
+					}
 					b.appendStr(s)
 				}
 				i += consumed
@@ -145,12 +176,12 @@ func (rt *Runtime) getSubstitution(matched, str *jsString, pos int, captures []V
 				b.appendUnit('$')
 			}
 		case d == '<':
-			if named.kind == KindUndefined {
+			if named.kind == KindUndefined || i+2 > lastGT {
 				b.appendUnit('$')
 				continue
 			}
 			end := -1
-			for j := i + 2; j < n; j++ {
+			for j := i + 2; j <= lastGT; j++ {
 				if repl.At(j) == '>' {
 					end = j
 					break
@@ -174,6 +205,9 @@ func (rt *Runtime) getSubstitution(matched, str *jsString, pos int, captures []V
 				if err != nil {
 					return nil, err
 				}
+				if b.len()+s.n > MaxStringLength {
+					return nil, rt.rangeError("Invalid string length")
+				}
 				b.appendStr(s)
 			}
 			i = end
@@ -182,6 +216,9 @@ func (rt *Runtime) getSubstitution(matched, str *jsString, pos int, captures []V
 		}
 		if b.len() > MaxStringLength {
 			return nil, rt.rangeError("Invalid string length")
+		}
+		if err := rt.chargeBuilder(b); err != nil {
+			return nil, err
 		}
 	}
 	return b.String(), nil
@@ -248,13 +285,23 @@ const transformChunk = 32 << 10
 // UTF-8. Long inputs are streamed in chunks so the work can be interrupted.
 func (rt *Runtime) transformText(t transform.Transformer, s string, whole func(string) string) (string, error) {
 	if len(s) <= 2*transformChunk {
-		return whole(s), nil
+		r := whole(s)
+		if len(r) >= 1<<16 {
+			if err := rt.chargeMem(len(r)); err != nil {
+				return "", err
+			}
+		}
+		if wtf8.Len16(r) > MaxStringLength {
+			return "", rt.rangeError("Invalid string length")
+		}
+		return r, nil
 	}
 	if err := rt.chargeMem(len(s)); err != nil {
 		return "", err
 	}
 	t.Reset()
 	out := make([]byte, 0, len(s)+len(s)/16)
+	charged := len(s)
 	dst := make([]byte, 2*transformChunk)
 	src := make([]byte, 0, 2*transformChunk)
 	pos := 0
@@ -267,11 +314,21 @@ func (rt *Runtime) transformText(t transform.Transformer, s string, whole func(s
 		nDst, nSrc, err := t.Transform(dst, src, atEOF)
 		out = append(out, dst[:nDst]...)
 		src = src[:copy(src, src[nSrc:])]
+		if c := cap(out); c-charged >= 1<<16 {
+			if cerr := rt.chargeMem(c - charged); cerr != nil {
+				return "", cerr
+			}
+			charged = c
+		}
 		if len(out) > 4*MaxStringLength {
 			return "", rt.rangeError("Invalid string length")
 		}
 		if err == nil && atEOF {
-			return string(out), nil
+			res := string(out)
+			if wtf8.Len16(res) > MaxStringLength {
+				return "", rt.rangeError("Invalid string length")
+			}
+			return res, nil
 		}
 		if err != nil && err != transform.ErrShortDst && err != transform.ErrShortSrc {
 			return whole(s), nil
@@ -309,7 +366,6 @@ func (rt *Runtime) mapCase(s *jsString, upper bool) (*jsString, error) {
 	// process valid runs separately
 	b := newStringBuilder()
 	start := 0
-	surrogates := int64(0)
 	for i := 0; i < len(f); {
 		r, size := wtf8.DecodeRune(f[i:])
 		if r >= 0xD800 && r <= 0xDFFF {
@@ -320,8 +376,13 @@ func (rt *Runtime) mapCase(s *jsString, upper bool) (*jsString, error) {
 			b.appendWTF8(t)
 			b.appendWTF8(f[i : i+size])
 			start = i + size
-			surrogates++
-			if err := rt.tick(surrogates); err != nil {
+			if b.len() > MaxStringLength {
+				return nil, rt.rangeError("Invalid string length")
+			}
+			if err := rt.chargeBuilder(b); err != nil {
+				return nil, err
+			}
+			if err := rt.checkInterrupt(); err != nil {
 				return nil, err
 			}
 		}
@@ -332,6 +393,12 @@ func (rt *Runtime) mapCase(s *jsString, upper bool) (*jsString, error) {
 		return nil, err
 	}
 	b.appendWTF8(t)
+	if b.len() > MaxStringLength {
+		return nil, rt.rangeError("Invalid string length")
+	}
+	if err := rt.chargeBuilder(b); err != nil {
+		return nil, err
+	}
 	return b.String(), nil
 }
 
@@ -899,7 +966,6 @@ func (rt *Runtime) initString() {
 		}
 		b := newStringBuilder()
 		start := 0
-		surrogates := int64(0)
 		for i := 0; i < len(f); {
 			r, size := wtf8.DecodeRune(f[i:])
 			if r >= 0xD800 && r <= 0xDFFF {
@@ -910,8 +976,13 @@ func (rt *Runtime) initString() {
 				b.appendWTF8(t)
 				b.appendWTF8(f[i : i+size])
 				start = i + size
-				surrogates++
-				if err := rt.tick(surrogates); err != nil {
+				if b.len() > MaxStringLength {
+					return Undefined, rt.rangeError("Invalid string length")
+				}
+				if err := rt.chargeBuilder(b); err != nil {
+					return Undefined, err
+				}
+				if err := rt.checkInterrupt(); err != nil {
 					return Undefined, err
 				}
 			}
@@ -922,6 +993,12 @@ func (rt *Runtime) initString() {
 			return Undefined, err
 		}
 		b.appendWTF8(t)
+		if b.len() > MaxStringLength {
+			return Undefined, rt.rangeError("Invalid string length")
+		}
+		if err := rt.chargeBuilder(b); err != nil {
+			return Undefined, err
+		}
 		return strVal(b.String()), nil
 	})
 	m("padStart", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
@@ -1017,10 +1094,17 @@ func (rt *Runtime) initString() {
 				}
 			}
 			var positions []int
+			posCharged := 0
 			adv := max(1, search.n)
 			p := s.IndexOf(search, 0)
 			for p >= 0 {
 				positions = append(positions, p)
+				if c := cap(positions); c-posCharged >= 1<<13 {
+					if err := rt.chargeMem((c - posCharged) * 8); err != nil {
+						return Undefined, err
+					}
+					posCharged = c
+				}
 				if !all {
 					break
 				}
@@ -1036,7 +1120,15 @@ func (rt *Runtime) initString() {
 			}
 			b := newStringBuilder()
 			end := 0
-			for _, p := range positions {
+			for idx, p := range positions {
+				if idx&0xfff == 0xfff {
+					if err := rt.checkInterrupt(); err != nil {
+						return Undefined, err
+					}
+				}
+				if b.len()+(p-end) > MaxStringLength {
+					return Undefined, rt.rangeError("Invalid string length")
+				}
 				b.appendStr(s.Substring(end, p))
 				var r *jsString
 				if fnRepl {
@@ -1054,13 +1146,22 @@ func (rt *Runtime) initString() {
 						return Undefined, err
 					}
 				}
-				b.appendStr(r)
-				end = p + search.n
-				if b.len() > MaxStringLength {
+				if b.len()+r.n > MaxStringLength {
 					return Undefined, rt.rangeError("Invalid string length")
 				}
+				b.appendStr(r)
+				end = p + search.n
+				if err := rt.chargeBuilder(b); err != nil {
+					return Undefined, err
+				}
+			}
+			if b.len()+(s.n-end) > MaxStringLength {
+				return Undefined, rt.rangeError("Invalid string length")
 			}
 			b.appendStr(s.Substring(end, s.n))
+			if err := rt.chargeBuilder(b); err != nil {
+				return Undefined, err
+			}
 			return strVal(b.String()), nil
 		})
 	}

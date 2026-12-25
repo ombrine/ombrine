@@ -456,7 +456,9 @@ func TestMemWalkOverLimitRewalkStopsPilingOn(t *testing.T) {
 	rt.mem.live = live
 	rt.mem.backoff = time.Second
 	rt.mem.nextWalk = now
-	rt.mem.lastDur = oneWalk
+	// Ensure the re-check walk uses incremental walkSlice steps even on a
+	// faster CPU where oneWalk is between 15*walkSlice and walkShort.
+	rt.mem.lastDur = max(oneWalk, walkShort)
 
 	// Start the post-backoff incremental re-check walk.
 	if !rt.memCheck(0) {
@@ -629,5 +631,43 @@ func TestMemWalkSmallRuntimeBackoffForeignHeapBomb(t *testing.T) {
 	}
 	if u := rt.MeasureMemory(); u > 2*limit {
 		t.Errorf("bomb stopped at %d MiB during backoff, limit %d MiB", u>>20, limit>>20)
+	}
+}
+
+// Deterministic version of TestMemWalkSmallRuntimeBackoffForeignHeapBomb:
+// explicitly sets lastDur >= walkShort so the test always exercises the
+// slow/loaded-machine path (even on an idle fast CPU) where fastSmall is
+// inactive and a big foreign heap delays Go GC.
+func TestMemWalkSmallRuntimeSlowWalkBackoffForeignHeapBomb(t *testing.T) {
+	if testing.Short() {
+		t.Skip("allocates ~200 MB of foreign heap")
+	}
+	ballast := make([][]byte, 0, 48)
+	for i := 0; i < 48; i++ {
+		ballast = append(ballast, make([]byte, 4<<20))
+	}
+	defer runtime.KeepAlive(ballast)
+	rt := New()
+	limit := int64(64 << 20)
+	rt.SetMemoryLimit(limit)
+	rt.SetTimeLimit(30 * time.Second)
+	if _, err := rt.RunScript("keep.js", `var keep = []; for (var i = 0; i < 100000; i++) keep.push({i: i})`); err != nil {
+		t.Fatal(err)
+	}
+	rt.MeasureMemory()
+	now := time.Now()
+	rt.mem.overLimit = false
+	rt.mem.backoff = 30 * time.Second
+	rt.mem.nextWalk = now.Add(30 * time.Second)
+	rt.mem.lastDur = 2 * walkShort
+	rt.mem.lastWalkHeap = heapObjectBytes()
+	rt.mem.lastWalkLive = liveHeapBytes()
+
+	_, err := rt.RunScript("bomb.js", `var a = []; for (;;) a.push({x: a.length, s: "y" + a.length, arr: [1, 2, 3]})`)
+	if !isInterrupted(err) || !strings.Contains(err.Error(), "memory") {
+		t.Fatalf("bomb: want termination for memory, got %v", err)
+	}
+	if u := rt.MeasureMemory(); u > 2*limit {
+		t.Errorf("bomb stopped at %d MiB during slow-walk backoff, limit %d MiB", u>>20, limit>>20)
 	}
 }

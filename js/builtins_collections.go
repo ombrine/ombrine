@@ -23,7 +23,13 @@ func keyOf(v Value) mapKey {
 		}
 		return mapKey{kind: KindNumber, f: f}
 	case KindBigInt:
-		return mapKey{kind: KindBigInt, s: v.big().String()}
+		// Compact binary representation avoids O(N^2) base-10 formatting per lookup.
+		bi := v.big()
+		b := bi.Bytes()
+		if bi.Sign() < 0 {
+			return mapKey{kind: KindBigInt, f: -1, s: string(b)}
+		}
+		return mapKey{kind: KindBigInt, s: string(b)}
 	case KindBool:
 		return mapKey{kind: KindBool, f: v.num}
 	case KindUndefined, KindNull:
@@ -234,15 +240,30 @@ func (rt *Runtime) initCollections() {
 		res := &Object{shape: rt.emptyShape, proto: rt.mapProto, class: classMap}
 		m := newOrderedMap()
 		res.internal = m
+		count := 0
 		err := rt.groupBy(arg(args, 0), arg(args, 1), false, func(k, v Value) error {
 			e, ok := m.get(k)
 			if !ok {
 				m.set(k, rt.newArray(0).Value())
 				e, _ = m.get(k)
+				if m.size&0xfff == 0 {
+					if err := rt.chargeMem(0x1000 * 128); err != nil {
+						return err
+					}
+				}
 			}
 			g := e.val.obj()
+			if len(g.elems) >= maxDenseElems {
+				return rt.rangeError("Invalid array length")
+			}
 			g.elems = append(g.elems, v)
 			g.alen++
+			count++
+			if count&0xfff == 0 {
+				if err := rt.chargeMem(0x1000 * int(sizeValue)); err != nil {
+					return err
+				}
+			}
 			return nil
 		})
 		if err != nil {
@@ -619,7 +640,7 @@ func (rt *Runtime) initCollections() {
 			return Undefined, err
 		}
 		o.internal = makeWeakRef(t)
-		rt.kept = append(rt.kept, t) // AddToKeptObjects
+		rt.addToKeptObjects(t) // AddToKeptObjects
 		return o.Value(), nil
 	}, wrp)
 	rt.setGlobal("WeakRef", wrc.Value())
@@ -633,7 +654,7 @@ func (rt *Runtime) initCollections() {
 		}
 		v := wr.value()
 		if v.kind != KindUndefined {
-			rt.kept = append(rt.kept, v) // AddToKeptObjects
+			rt.addToKeptObjects(v) // AddToKeptObjects
 		}
 		return v, nil
 	})
@@ -686,7 +707,11 @@ func (rt *Runtime) initCollections() {
 		if reg == nil {
 			return valFalse, nil
 		}
-		return Bool(rt.finUnregister(reg, arg(args, 0))), nil
+		removed, err := rt.finUnregister(reg, arg(args, 0))
+		if err != nil {
+			return Undefined, err
+		}
+		return Bool(removed), nil
 	})
 	frp.setOwn(SymKey(SymToStringTag), strVal(newFlatString("FinalizationRegistry")), pConfigurable)
 }
@@ -768,12 +793,22 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		rt.alloc(allocObject)
 		return (&Object{shape: rt.emptyShape, proto: rt.setProto, class: classSet, internal: m}).Value()
 	}
-	copyMap := func(m *orderedMap) *orderedMap {
-		n := newOrderedMap()
-		for e := m.head.next; e != nil; e = e.next {
-			n.set(e.key, Undefined)
+	copyMap := func(rt *Runtime, m *orderedMap) (*orderedMap, error) {
+		if m.size >= 1<<12 {
+			if err := rt.chargeMem(m.size * 128); err != nil {
+				return nil, err
+			}
 		}
-		return n
+		n := newOrderedMap()
+		i := int64(0)
+		for e := m.head.next; e != nil; e = e.next {
+			if err := rt.tick(i); err != nil {
+				return nil, err
+			}
+			n.set(e.key, Undefined)
+			i++
+		}
+		return n, nil
 	}
 	op := func(name string, f func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error)) {
 		rt.defineMethod(sp, name, 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
@@ -792,9 +827,25 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		res, err := rt.call(r.has, r.obj.Value(), []Value{v})
 		return toBoolean(res), err
 	}
+	setAddCharged := func(rt *Runtime, n *orderedMap, v Value) error {
+		prev := n.size
+		n.set(v, Undefined)
+		if n.size > prev && n.size&0xfff == 0 {
+			return rt.chargeMem(0x1000 * 128)
+		}
+		return nil
+	}
 	op("union", func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error) {
-		n := copyMap(m)
-		err := rt.setRecordKeys(r, func(v Value) (bool, error) { n.set(v, Undefined); return true, nil })
+		n, err := copyMap(rt, m)
+		if err != nil {
+			return Undefined, err
+		}
+		err = rt.setRecordKeys(r, func(v Value) (bool, error) {
+			if err := setAddCharged(rt, n, v); err != nil {
+				return false, err
+			}
+			return true, nil
+		})
 		return newSet(n), err
 	})
 	op("intersection", func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error) {
@@ -807,13 +858,17 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 					return Undefined, err
 				}
 				if ok {
-					n.set(e.key, Undefined)
+					if err := setAddCharged(rt, n, e.key); err != nil {
+						return Undefined, err
+					}
 				}
 			}
 		} else {
 			err := rt.setRecordKeys(r, func(v Value) (bool, error) {
 				if _, ok := m.get(v); ok {
-					n.set(v, Undefined)
+					if err := setAddCharged(rt, n, v); err != nil {
+						return false, err
+					}
 				}
 				return true, nil
 			})
@@ -824,7 +879,10 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		return newSet(n), nil
 	})
 	op("difference", func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error) {
-		n := copyMap(m)
+		n, err := copyMap(rt, m)
+		if err != nil {
+			return Undefined, err
+		}
 		if float64(m.size) <= r.size {
 			// over the copy (resultSetData): changes to this set made by
 			// other.has do not matter
@@ -847,12 +905,15 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		return newSet(n), nil
 	})
 	op("symmetricDifference", func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error) {
-		n := copyMap(m)
-		err := rt.setRecordKeys(r, func(v Value) (bool, error) {
+		n, err := copyMap(rt, m)
+		if err != nil {
+			return Undefined, err
+		}
+		err = rt.setRecordKeys(r, func(v Value) (bool, error) {
 			if _, ok := m.get(v); ok {
 				n.delete(v)
-			} else {
-				n.set(v, Undefined)
+			} else if err := setAddCharged(rt, n, v); err != nil {
+				return false, err
 			}
 			return true, nil
 		})

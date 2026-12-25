@@ -372,9 +372,15 @@ func (p *proxyHandler) keys(rt *Runtime, o *Object) ([]PropertyKey, error) {
 	if n > 1<<24 {
 		return nil, rt.rangeError("Too many properties")
 	}
+	if err := rt.chargeKeys(int(n)); err != nil {
+		return nil, err
+	}
 	var keys []PropertyKey
 	seen := map[PropertyKey]bool{}
 	for i := int64(0); i < n; i++ {
+		if err := rt.tick(i); err != nil {
+			return nil, err
+		}
 		v, err := res.obj().getV(rt, idxKey(uint32(i)))
 		if err != nil {
 			return nil, err

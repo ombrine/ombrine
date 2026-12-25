@@ -74,8 +74,48 @@ func stringToIntlNum(s string) intlNum {
 	}
 	if len(s) > 2 && s[0] == '0' && strings.ContainsRune("xXoObB", rune(s[1])) {
 		base := map[byte]int{'x': 16, 'X': 16, 'o': 8, 'O': 8, 'b': 2, 'B': 2}[s[1]]
-		b, ok := new(big.Int).SetString(s[2:], base)
-		if !ok || strings.ContainsAny(s[2:], "_+-") {
+		body := s[2:]
+		if len(body) == 0 {
+			return intlNum{nan: true}
+		}
+		// Validate every digit in O(len) and trim leading zeros before big.Int
+		// so huge hex/oct/bin strings cannot trigger unbounded O(N^2) decimal conversion.
+		firstNonZero := -1
+		for i := 0; i < len(body); i++ {
+			c := body[i]
+			var d int
+			switch {
+			case c >= '0' && c <= '9':
+				d = int(c - '0')
+			case c >= 'a' && c <= 'f':
+				d = int(c-'a') + 10
+			case c >= 'A' && c <= 'F':
+				d = int(c-'A') + 10
+			default:
+				return intlNum{nan: true}
+			}
+			if d >= base {
+				return intlNum{nan: true}
+			}
+			if d != 0 && firstNonZero < 0 {
+				firstNonZero = i
+			}
+		}
+		if firstNonZero < 0 {
+			return intlNum{}
+		}
+		sig := body[firstNonZero:]
+		maxDigs := maxIntlExp * 3322 / 1000
+		if base == 8 {
+			maxDigs = maxIntlExp * 1108 / 1000
+		} else if base == 16 {
+			maxDigs = maxIntlExp * 831 / 1000
+		}
+		if len(sig) > maxDigs {
+			return intlNum{inf: true}
+		}
+		b, ok := new(big.Int).SetString(sig, base)
+		if !ok {
 			return intlNum{nan: true}
 		}
 		return bigToIntlNum(b)
@@ -276,6 +316,107 @@ func (x intlNum) round(p, incr int, mode string) intlNum {
 		}
 		r.d = []byte(strings.TrimRight(string(kept), "0"))
 		return r
+	}
+	// rounding increment: N = integer part of x×10^p, r = N mod incr.
+	// Every valid ECMAScript roundingIncrement divides 10000, so for large k
+	// both r = N mod incr and parity of floor(N/incr) depend only on the
+	// trailing 5 decimal digits of N — avoiding O(k^2) big.Int conversion.
+	if k > 8 && 10000%incr == 0 {
+		var rest []byte
+		if k < len(x.d) {
+			rest = x.d[k:]
+		}
+		// Read the last 5 decimal digits of N (digit positions k-5 .. k-1).
+		tail5 := 0
+		for pos := k - 5; pos < k; pos++ {
+			d := 0
+			if pos >= 0 && pos < len(x.d) {
+				d = int(x.d[pos] - '0')
+			}
+			tail5 = tail5*10 + d
+		}
+		r := tail5 % incr
+		if r == 0 && len(rest) == 0 {
+			return x
+		}
+		var cmpHalf int
+		h := incr - 2*r
+		switch {
+		case h < 0:
+			cmpHalf = 1
+		case h == 0:
+			if len(rest) > 0 {
+				cmpHalf = 1
+			}
+		case h == 1:
+			if len(rest) == 0 {
+				cmpHalf = -1
+			} else {
+				switch {
+				case rest[0] > '5' || rest[0] == '5' && len(rest) > 1:
+					cmpHalf = 1
+				case rest[0] == '5':
+					cmpHalf = 0
+				default:
+					cmpHalf = -1
+				}
+			}
+		default:
+			cmpHalf = -1
+		}
+		odd := ((tail5 / incr) & 1) == 1
+		up := roundUp(mode, x.neg, cmpHalf, odd)
+		// Compute delta to apply to the integer N: either -r (down) or +(incr-r) (up).
+		// Only digits up to k are kept; materialize kept digits cleanly.
+		keptLen := min(k, len(x.d))
+		// If we need to modify trailing zero digits past len(x.d), delta is 0 because
+		// k - len(x.d) >= 5 implies tail5 == 0 and r == 0 (already handled if rest empty).
+		if k-len(x.d) >= 5 {
+			// tail5 == 0, rest is empty (since k > len(x.d)), so r == 0 handled above!
+			return x
+		}
+		kept := make([]byte, k)
+		copy(kept, x.d[:keptLen])
+		for i := keptLen; i < k; i++ {
+			kept[i] = '0'
+		}
+		e := x.e
+		if up {
+			add := incr - r
+			for i := k - 1; i >= 0 && add > 0; i-- {
+				s := int(kept[i]-'0') + add
+				kept[i] = byte('0' + s%10)
+				add = s / 10
+			}
+			for add > 0 {
+				kept = append([]byte{byte('0' + add%10)}, kept...)
+				add /= 10
+				e++
+			}
+		} else {
+			sub := r
+			for i := k - 1; i >= 0 && sub > 0; i-- {
+				v := int(kept[i]-'0') - sub%10
+				sub /= 10
+				if v < 0 {
+					v += 10
+					sub++
+				}
+				kept[i] = byte('0' + v)
+			}
+			// Trim leading zeros if any.
+			lz := 0
+			for lz < len(kept) && kept[lz] == '0' {
+				lz++
+			}
+			kept = kept[lz:]
+			e -= lz
+		}
+		trimmed := strings.TrimRight(string(kept), "0")
+		if trimmed == "" {
+			return intlNum{neg: x.neg}
+		}
+		return intlNum{neg: x.neg, d: []byte(trimmed), e: e}
 	}
 	// rounding increment: N = integer part of x×10^p, r = N mod incr
 	var n big.Int
@@ -1359,16 +1500,24 @@ func (nf *numberFormat) format(x intlNum) string { return joinParts(nf.partition
 // formatFloat formats a Number with this format.
 func (nf *numberFormat) formatFloat(f float64) string { return nf.format(floatToIntlNum(f)) }
 
-func (rt *Runtime) partsArray(parts []nfPart, extra func(o *Object, p nfPart)) Value {
+func (rt *Runtime) partsArray(parts []nfPart, extra func(o *Object, p nfPart)) (Value, error) {
+	if len(parts) >= 256 {
+		if err := rt.chargeMem(len(parts) * 256); err != nil {
+			return Undefined, err
+		}
+	}
 	vals := make([]Value, len(parts))
 	for i, p := range parts {
+		if err := rt.tick(int64(i)); err != nil {
+			return Undefined, err
+		}
 		o := rt.createDataProps("type", p.typ, "value", p.val)
 		if extra != nil {
 			extra(o, p)
 		}
 		vals[i] = o.Value()
 	}
-	return rt.NewArray(vals...).Value()
+	return rt.NewArray(vals...).Value(), nil
 }
 
 // outerParts marks unit and currency-name affixes, which formatRange
@@ -1545,7 +1694,7 @@ func (rt *Runtime) initIntlNumberFormat(intl *Object) {
 		var unitName string
 		return rt.partsArray(parts, func(o *Object, p nfPart) {
 			_ = unitName
-		}), nil
+		})
 	})
 	rangeArgs := func(rt *Runtime, this Value, args []Value, m string) (*numberFormat, intlNum, intlNum, error) {
 		nf, err := rt.thisNumberFormat(this, m)
@@ -1582,7 +1731,7 @@ func (rt *Runtime) initIntlNumberFormat(intl *Object) {
 		}
 		return rt.partsArray(nf.rangeParts(x, y), func(o *Object, p nfPart) {
 			o.setOwn(wkey("source"), String(p.src), pDefault)
-		}), nil
+		})
 	})
 	rt.defineMethod(proto, "resolvedOptions", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		nf, err := rt.thisNumberFormat(this, "resolvedOptions")

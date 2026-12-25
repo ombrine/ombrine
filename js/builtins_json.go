@@ -120,27 +120,56 @@ func (p *jsonParser) unexpected() error {
 	case "NaN", "Infinity", "undefined", "[object Object]":
 		return p.rt.newError(SyntaxErrorKind, "\"%s\" is not valid JSON", p.s)
 	}
-	pos, _, _ := p.location()
-	src := wtf8.ToUTF16(p.s)
-	if pos >= len(src) {
+	// Decode only a bounded window around p.i instead of converting the entire
+	// input string to UTF-16 (which could allocate hundreds of MiB on large JSON).
+	if len(p.s) < jsonMinSourceForContext*4 {
+		pos, _, _ := p.location()
+		src := wtf8.ToUTF16(p.s)
+		if pos >= len(src) {
+			return p.rt.newError(SyntaxErrorKind, "Unexpected end of JSON input")
+		}
+		tok := wtf8.FromUTF16(src[pos : pos+1])
+		if len(src) < jsonMinSourceForContext {
+			return p.rt.newError(SyntaxErrorKind, "Unexpected token '%s', \"%s\" is not valid JSON", tok, p.s)
+		}
+		start, end := 0, len(src)
+		pre, post := "", ""
+		switch {
+		case pos < jsonContextChars:
+			end = pos + jsonContextChars
+			post = "..."
+		case pos < len(src)-jsonContextChars:
+			start, end = pos-jsonContextChars, pos+jsonContextChars
+			pre, post = "...", "..."
+		default:
+			start = pos - jsonContextChars
+			pre = "..."
+		}
+		return p.rt.newError(SyntaxErrorKind, "Unexpected token '%s', %s\"%s\"%s is not valid JSON", tok, pre, wtf8.FromUTF16(src[start:end]), post)
+	}
+	winLo := max(p.i-jsonContextChars*4, 0)
+	for winLo > 0 && winLo < len(p.s) && p.s[winLo]&0xC0 == 0x80 {
+		winLo--
+	}
+	winHi := min(p.i+jsonContextChars*4+4, len(p.s))
+	for winHi < len(p.s) && p.s[winHi]&0xC0 == 0x80 {
+		winHi++
+	}
+	sub := p.s[winLo:winHi]
+	localPos := wtf8.Len16(p.s[winLo:p.i])
+	src := wtf8.ToUTF16(sub)
+	if localPos >= len(src) {
 		return p.rt.newError(SyntaxErrorKind, "Unexpected end of JSON input")
 	}
-	tok := wtf8.FromUTF16(src[pos : pos+1])
-	if len(src) < jsonMinSourceForContext {
-		return p.rt.newError(SyntaxErrorKind, "Unexpected token '%s', \"%s\" is not valid JSON", tok, p.s)
-	}
-	start, end := 0, len(src)
+	tok := wtf8.FromUTF16(src[localPos : localPos+1])
+	start := max(localPos-jsonContextChars, 0)
+	end := min(localPos+jsonContextChars, len(src))
 	pre, post := "", ""
-	switch {
-	case pos < jsonContextChars:
-		end = pos + jsonContextChars
-		post = "..."
-	case pos < len(src)-jsonContextChars:
-		start, end = pos-jsonContextChars, pos+jsonContextChars
-		pre, post = "...", "..."
-	default:
-		start = pos - jsonContextChars
+	if winLo > 0 || start > 0 {
 		pre = "..."
+	}
+	if winHi < len(p.s) || end < len(src) {
+		post = "..."
 	}
 	return p.rt.newError(SyntaxErrorKind, "Unexpected token '%s', %s\"%s\"%s is not valid JSON", tok, pre, wtf8.FromUTF16(src[start:end]), post)
 }
@@ -914,9 +943,12 @@ func quoteJSONFlat(rt *Runtime, b *stringBuilder, f string, ascii bool) error {
 			}
 			start = i + 1
 		}
+		if b.len()+len(f)-start > MaxStringLength {
+			return rt.rangeError("Invalid string length")
+		}
 		b.appendASCII(f[start:])
 		b.appendUnit('"')
-		return nil
+		return rt.chargeBuilder(b)
 	}
 	for i := 0; i < len(f); {
 		if i&0xfff < 4 {
@@ -969,11 +1001,9 @@ func (js *jsonStringifier) serialize(holder *Object, k jsonKey, val Value) (bool
 		if js.b.len() > MaxStringLength {
 			return false, rt.rangeError("Invalid string length")
 		}
-		if js.b.len() > 1<<20 {
-			if err := rt.chargeMem(1 << 14); err != nil {
-				return false, err
-			}
-		}
+	}
+	if err := rt.chargeBuilder(js.b); err != nil {
+		return false, err
 	}
 	var err error
 	if val.kind == KindBigInt || val.kind == KindObject && !js.noToJSON(val.ref.(*Object)) {
@@ -1001,7 +1031,14 @@ func (js *jsonStringifier) serialize(holder *Object, k jsonKey, val Value) (bool
 		o := val.obj()
 		if _, ok := o.internal.(rawJSONSlot); ok {
 			if rv, ok := o.getOwnDataNoSide(wkey("rawJSON")); ok && rv.kind == KindString {
-				js.b.appendStr(rv.str())
+				rs := rv.str()
+				if js.b.len()+rs.n > MaxStringLength {
+					return false, rt.rangeError("Invalid string length")
+				}
+				js.b.appendStr(rs)
+				if err := rt.chargeBuilder(js.b); err != nil {
+					return false, err
+				}
 				return true, nil
 			}
 		}
@@ -1167,11 +1204,17 @@ func (js *jsonStringifier) object(o *Object) error {
 	if js.hasList {
 		keys = js.propList
 	} else {
+		if o.ex != nil {
+			js.plainProtos = false
+		}
 		all, err := o.ownKeys(rt)
 		if err != nil {
 			return err
 		}
-		for _, k := range all {
+		for i, k := range all {
+			if err := rt.tick(int64(i)); err != nil {
+				return err
+			}
 			if k.sym != nil {
 				continue
 			}
@@ -1193,6 +1236,7 @@ func (js *jsonStringifier) object(o *Object) error {
 	js.b.appendUnit('{')
 	any := false
 	for _, k := range keys {
+		js.plainProtos = false // getter or exotic [[Get]] may mutate prototypes
 		v, err := o.get(rt, k, o.Value())
 		if err != nil {
 			return err
@@ -1202,8 +1246,14 @@ func (js *jsonStringifier) object(o *Object) error {
 			js.b.appendUnit(',')
 		}
 		if js.gap != "" {
+			if js.b.len()+1+len(js.indent) > MaxStringLength {
+				return rt.rangeError("Invalid string length")
+			}
 			js.b.appendASCII("\n")
 			js.b.appendWTF8(js.indent)
+			if err := rt.chargeBuilder(js.b); err != nil {
+				return err
+			}
 		}
 		if err := quoteJSONFlat(rt, js.b, k.name, wtf8.IsASCII(k.name)); err != nil {
 			return err
@@ -1319,8 +1369,14 @@ func (js *jsonStringifier) array(o *Object) error {
 			js.b.appendUnit(',')
 		}
 		if js.gap != "" {
+			if js.b.len()+1+len(js.indent) > MaxStringLength {
+				return rt.rangeError("Invalid string length")
+			}
 			js.b.appendASCII("\n")
 			js.b.appendWTF8(js.indent)
+			if err := rt.chargeBuilder(js.b); err != nil {
+				return err
+			}
 		}
 		var v Value
 		if o.class == classArray && o.ex == nil && i < int64(len(o.elems)) && o.elems[i].kind != kindEmpty {

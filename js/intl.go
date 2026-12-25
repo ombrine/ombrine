@@ -624,23 +624,30 @@ func (rt *Runtime) getNumberOption(o *Object, name string, min, max, def int) (i
 }
 
 // isWellFormedTypeSequence checks the (3*8alphanum) ("-" (3*8alphanum))*
-// syntax of calendar / collation / numbering system identifiers.
+// syntax of calendar / collation / numbering system identifiers without allocating.
 func isWellFormedTypeSequence(s string) bool {
-	if s == "" {
+	if s == "" || len(s) > 255 {
 		return false
 	}
-	for _, p := range strings.Split(s, "-") {
-		if len(p) < 3 || len(p) > 8 {
-			return false
-		}
-		for i := 0; i < len(p); i++ {
-			c := p[i]
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+	seg := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '-' {
+			if seg < 3 || seg > 8 {
 				return false
 			}
+			seg = 0
+			continue
+		}
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+		seg++
+		if seg > 8 {
+			return false
 		}
 	}
-	return true
+	return seg >= 3 && seg <= 8
 }
 
 // newIntlObject creates an Intl service instance from a constructor call.
@@ -1084,6 +1091,9 @@ func (rt *Runtime) initIntlLocale(intl *Object) {
 		full := b
 		if len(kws) > 0 {
 			full = insertUnicodeExt(b, kws)
+		}
+		if len(full) > 255 {
+			return Undefined, rt.rangeError("Invalid language tag: %s", full[:64]+"...")
 		}
 		if cc := canonicalizeTag(full); cc != "" {
 			full = cc

@@ -1670,7 +1670,13 @@ func (vm *vm) directEval(f *frame, args []Value, inParams bool) (Value, error) {
 	arg0 := args[0]
 	var src string
 	if arg0.kind == KindString {
-		src = arg0.str().flat()
+		s := arg0.str()
+		if s.nb >= 1<<16 {
+			if err := rt.chargeMem(s.nb); err != nil {
+				return Undefined, err
+			}
+		}
+		src = s.flat()
 	} else if s, ok := rt.codeForEval(arg0); ok {
 		src = s // HostGetCodeForEval: a code-like object (TrustedScript)
 	} else {
@@ -1756,7 +1762,7 @@ func (rt *Runtime) addSlow(a, b Value) (Value, error) {
 		return Number(ln.num + rn.num), nil
 	}
 	if ln.kind == KindBigInt && rn.kind == KindBigInt {
-		return bigVal(new(big.Int).Add(ln.big(), rn.big())), nil
+		return rt.bigResult(new(big.Int).Add(ln.big(), rn.big()))
 	}
 	return Undefined, rt.typeError("Cannot mix BigInt and other types, use explicit conversions")
 }
@@ -1799,13 +1805,13 @@ func (rt *Runtime) unaryArith(op int32, a Value) (Value, error) {
 	b := n.big()
 	switch op {
 	case opNeg:
-		return bigVal(new(big.Int).Neg(b)), nil
+		return rt.bigResult(new(big.Int).Neg(b))
 	case opBitNot:
-		return bigVal(new(big.Int).Not(b)), nil
+		return rt.bigResult(new(big.Int).Not(b))
 	case opInc:
-		return bigVal(new(big.Int).Add(b, big.NewInt(1))), nil
+		return rt.bigResult(new(big.Int).Add(b, big.NewInt(1)))
 	case opDec:
-		return bigVal(new(big.Int).Sub(b, big.NewInt(1))), nil
+		return rt.bigResult(new(big.Int).Sub(b, big.NewInt(1)))
 	}
 	return Undefined, nil
 }
@@ -1827,6 +1833,23 @@ func bigDigitsFit(n int, base int) bool {
 		return n <= maxBigIntBits/4
 	}
 	return n <= maxBigIntBits*301/1000 // log10(2) = 0.30103
+}
+
+// bigResult enforces maxBigIntBits and accounts memory for a newly created BigInt.
+func (rt *Runtime) bigResult(r *big.Int) (Value, error) {
+	bits := r.BitLen()
+	if bits > maxBigIntBits {
+		return Undefined, rt.rangeError("Maximum BigInt size exceeded")
+	}
+	sz := 32 + bits/8
+	if sz >= 4096 {
+		if err := rt.chargeMem(sz); err != nil {
+			return Undefined, err
+		}
+	} else {
+		rt.alloc(sz)
+	}
+	return bigVal(r), nil
 }
 
 func (rt *Runtime) bigBinop(op int32, a, b *big.Int) (Value, error) {
@@ -1853,17 +1876,21 @@ func (rt *Runtime) bigBinop(op int32, a, b *big.Int) (Value, error) {
 		if b.Sign() < 0 {
 			return Undefined, rt.rangeError("Exponent must be non-negative")
 		}
-		if !b.IsInt64() || int64(a.BitLen())*b.Int64() > maxBigIntBits {
-			if a.BitLen() <= 1 {
-				// 0, 1, -1
-				if a.Sign() == 0 {
-					return bigVal(r), nil
+		if a.BitLen() <= 1 {
+			// 0, 1, -1
+			if a.Sign() == 0 {
+				if b.Sign() == 0 {
+					return rt.bigResult(big.NewInt(1))
 				}
-				if a.Sign() > 0 || b.Bit(0) == 0 {
-					return bigVal(big.NewInt(1)), nil
-				}
-				return bigVal(big.NewInt(-1)), nil
+				return rt.bigResult(r)
 			}
+			if a.Sign() > 0 || b.Bit(0) == 0 {
+				return rt.bigResult(big.NewInt(1))
+			}
+			return rt.bigResult(big.NewInt(-1))
+		}
+		// Avoid signed int64 overflow from BitLen * b.Int64().
+		if !b.IsInt64() || b.Int64() > maxBigIntBits/int64(a.BitLen()) {
 			return Undefined, rt.rangeError("Maximum BigInt size exceeded")
 		}
 		r.Exp(a, b, nil)
@@ -1905,7 +1932,7 @@ func (rt *Runtime) bigBinop(op int32, a, b *big.Int) (Value, error) {
 	case opShr:
 		return Undefined, rt.typeError("BigInts have no unsigned right shift, use >> instead")
 	}
-	return bigVal(r), nil
+	return rt.bigResult(r)
 }
 
 func (rt *Runtime) compare(op int32, a, b Value) (bool, error) {

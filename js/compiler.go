@@ -52,6 +52,7 @@ type control struct {
 
 type compiler struct {
 	paramTDZ   map[*binding]bool // parameters not yet initialized (while compiling parameter initializers)
+	annexBSets map[*scope]map[*syntax.Function]struct{}
 	an         *analysis
 	parent     *compiler
 	fc         *FuncCode
@@ -956,42 +957,62 @@ func (c *compiler) stmt(st syntax.Stmt) {
 
 func (c *compiler) annexBAssign(f *syntax.Function) {
 	s := c.scope
-	for _, af := range s.annexB {
-		if af == f {
-			name := f.Name.Name
-			c.loadBinding(s.lookup(name), false)
-			// B.3.3: the value goes straight to the var scope's binding,
-			// never through an intervening with object or eval-added name.
-			// Environment depths are counted from the block itself, whose
-			// environment (if any) is the current one at run time.
-			vs := s.parent
-			for vs != nil && vs.kind != scFunction && vs.kind != scScript && vs.kind != scEval {
-				vs = vs.parent
+	found := false
+	if len(s.annexB) > 16 {
+		if c.annexBSets == nil {
+			c.annexBSets = map[*scope]map[*syntax.Function]struct{}{}
+		}
+		m := c.annexBSets[s]
+		if m == nil {
+			m = make(map[*syntax.Function]struct{}, len(s.annexB))
+			for _, af := range s.annexB {
+				m[af] = struct{}{}
 			}
-			switch {
-			case vs == nil || vs.kind == scScript || c.fs.isScript:
-				c.emit(opPutGlobal, c.name(name), 0, c.gic())
-			case vs.kind == scEval:
-				if r, ok := c.fs.evalAnnexReg[name]; ok {
-					skip, end := c.newLabel(), c.newLabel()
-					c.emit(opGetLocal, r)
-					c.emitJumpOp(opJumpIfFalse, skip)
-					c.emit(opPutEvalAnnexB, c.name(name))
-					c.jump(end)
-					c.bind(skip)
-					c.emit(opPop)
-					c.bind(end)
-				} else {
-					c.emit(opPutEvalAnnexB, c.name(name))
-				}
-			default:
-				if b := vs.lookup(name); b != nil && b.loc != locNone {
-					c.storeBinding(b, false)
-				} else {
-					c.emit(opPutName, c.name(name), 0)
-				}
+			c.annexBSets[s] = m
+		}
+		_, found = m[f]
+	} else {
+		for _, af := range s.annexB {
+			if af == f {
+				found = true
+				break
 			}
-			return
+		}
+	}
+	if !found {
+		return
+	}
+	name := f.Name.Name
+	c.loadBinding(s.lookup(name), false)
+	// B.3.3: the value goes straight to the var scope's binding,
+	// never through an intervening with object or eval-added name.
+	// Environment depths are counted from the block itself, whose
+	// environment (if any) is the current one at run time.
+	vs := s.parent
+	for vs != nil && vs.kind != scFunction && vs.kind != scScript && vs.kind != scEval {
+		vs = vs.parent
+	}
+	switch {
+	case vs == nil || vs.kind == scScript || c.fs.isScript:
+		c.emit(opPutGlobal, c.name(name), 0, c.gic())
+	case vs.kind == scEval:
+		if r, ok := c.fs.evalAnnexReg[name]; ok {
+			skip, end := c.newLabel(), c.newLabel()
+			c.emit(opGetLocal, r)
+			c.emitJumpOp(opJumpIfFalse, skip)
+			c.emit(opPutEvalAnnexB, c.name(name))
+			c.jump(end)
+			c.bind(skip)
+			c.emit(opPop)
+			c.bind(end)
+		} else {
+			c.emit(opPutEvalAnnexB, c.name(name))
+		}
+	default:
+		if b := vs.lookup(name); b != nil && b.loc != locNone {
+			c.storeBinding(b, false)
+		} else {
+			c.emit(opPutName, c.name(name), 0)
 		}
 	}
 }
@@ -1442,8 +1463,17 @@ func (c *compiler) jumpOut(target *control, isBreak bool) {
 				c.iterCloseLoop(ctl)
 			}
 		case ctlFinally:
-			id := len(ctl.jumps) + 3
-			ctl.jumps = append(ctl.jumps, finJump{target: target, isBreak: isBreak})
+			id := -1
+			for idx, fj := range ctl.jumps {
+				if fj.target == target && fj.isBreak == isBreak {
+					id = idx + 3
+					break
+				}
+			}
+			if id < 0 {
+				id = len(ctl.jumps) + 3
+				ctl.jumps = append(ctl.jumps, finJump{target: target, isBreak: isBreak})
+			}
 			c.emit(opInt, int32(id))
 			c.emit(opPutLocal, int32(ctl.kindReg))
 			c.jump(ctl.finL)
@@ -1578,6 +1608,9 @@ func (c *compiler) tryStmt(s *syntax.TryStmt) {
 		}
 		jumpLabels := make([]*label, len(fin.jumps))
 		for i := range fin.jumps {
+			if i&255 == 255 {
+				c.an.src.Poll()
+			}
 			jumpLabels[i] = c.newLabel()
 			c.emitJumpOp(opJumpIfEqInt, jumpLabels[i], int32(fin.kindReg), int32(i+3))
 		}
@@ -1591,6 +1624,9 @@ func (c *compiler) tryStmt(s *syntax.TryStmt) {
 			c.emitReturn()
 		}
 		for i, j := range fin.jumps {
+			if i&255 == 255 {
+				c.an.src.Poll()
+			}
 			c.bind(jumpLabels[i])
 			c.jumpOut(j.target, j.isBreak)
 		}

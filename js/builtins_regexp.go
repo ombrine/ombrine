@@ -108,14 +108,23 @@ func (rt *Runtime) compileRegexpUncached(pattern *jsString, flags string) (*rege
 	}
 	// A compiled pattern is far larger than its source (several hundred
 	// bytes of syntax tree and program per atom); account for big ones.
+	preCharged := 0
 	if n := pattern.Len(); n > 1<<12 && n <= regexp.MaxPatternLength {
-		if err := rt.chargeMem(n * regexpBytesPerUnit); err != nil {
+		preCharged = n * regexpBytesPerUnit
+		if err := rt.chargeMem(preCharged); err != nil {
 			return nil, err
 		}
 	}
 	re, err := regexp.Compile(pattern.units(), fl)
 	if err != nil {
 		return nil, rt.newError(SyntaxErrorKind, "%s", err.Error())
+	}
+	// Small v-mode patterns (e.g. repeated \p{RGI_Emoji}) can compile to
+	// megabytes of instructions; always charge actual program size above preCharged.
+	if sz := re.MemSize(); sz > preCharged {
+		if err := rt.chargeMem(sz - preCharged); err != nil {
+			return nil, err
+		}
 	}
 	re.SetStepLimit(int64(rt.regexpStepLimit))
 	re.SetInterrupt(func() bool { return rt.interruptFlag.Load() == flagInterrupt })
@@ -560,7 +569,11 @@ func (rt *Runtime) initRegExp() {
 		if v.kind != KindString {
 			return Undefined, rt.typeError("RegExp.escape requires a string")
 		}
-		return strVal(regexpEscape(v.str())), nil
+		s, err := rt.regexpEscape(v.str())
+		if err != nil {
+			return Undefined, err
+		}
+		return strVal(s), nil
 	})
 	rt.defineGetterSym(ctor, SymSpecies, "[Symbol.species]", func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		return this, nil
@@ -615,6 +628,14 @@ func (rt *Runtime) initRegExp() {
 		fl, err := rt.toString(fv)
 		if err != nil {
 			return Undefined, err
+		}
+		if src.n+fl.n+2 > MaxStringLength {
+			return Undefined, rt.rangeError("Invalid string length")
+		}
+		if src.nb+fl.nb >= 1<<16 {
+			if err := rt.chargeMem(src.nb + fl.nb + 2); err != nil {
+				return Undefined, err
+			}
 		}
 		b := newStringBuilder()
 		b.appendUnit('/')
@@ -983,6 +1004,7 @@ func (rt *Runtime) regexpReplace(o *Object, sv, rv Value) (Value, error) {
 		groups   Value
 	}
 	var results []result
+	resBytes := 0
 	pr := rt.pristineRegexp(o)
 	if pr != nil && !fnRepl {
 		// No user code can run while matching or substituting: build
@@ -1067,6 +1089,9 @@ func (rt *Runtime) regexpReplace(o *Object, sv, rv Value) (Value, error) {
 			}
 			res.pos = int(max(min(pf, float64(s.n)), 0))
 			for i := int64(1); i < nc; i++ {
+				if err := rt.tick(i); err != nil {
+					return Undefined, err
+				}
 				c, err := ro.getV(rt, idxKey(uint32(i)))
 				if err != nil {
 					return Undefined, err
@@ -1085,10 +1110,12 @@ func (rt *Runtime) regexpReplace(o *Object, sv, rv Value) (Value, error) {
 				return Undefined, err
 			}
 			results = append(results, res)
-			if len(results)&0xfff == 0 {
-				if err := rt.chargeMem(0x1000 * (int(unsafe.Sizeof(res)) + 64 + 32*len(res.captures))); err != nil {
+			resBytes += int(unsafe.Sizeof(res)) + 64 + int(sizeValue)*len(res.captures)
+			if resBytes >= 1<<16 {
+				if err := rt.chargeMem(resBytes); err != nil {
 					return Undefined, err
 				}
+				resBytes = 0
 			}
 			if !global {
 				break
@@ -1237,7 +1264,13 @@ func (rt *Runtime) regexpReplaceFunc(o *Object, pr *regexpObj, s *jsString, fn *
 			return Undefined, err
 		}
 	}
+	if b.len()+(s.n-next) > MaxStringLength {
+		return Undefined, rt.rangeError("Invalid string length")
+	}
 	b.appendSub(s, next, s.n)
+	if err := rt.chargeBuilder(b); err != nil {
+		return Undefined, err
+	}
 	return strVal(b.String()), nil
 }
 
@@ -1311,7 +1344,13 @@ func (rt *Runtime) regexpReplaceString(o *Object, pr *regexpObj, s, repl *jsStri
 	if count == 0 {
 		return strVal(s), nil
 	}
+	if b.len()+(s.n-next) > MaxStringLength {
+		return Undefined, rt.rangeError("Invalid string length")
+	}
 	b.appendSub(s, next, s.n)
+	if err := rt.chargeBuilder(b); err != nil {
+		return Undefined, err
+	}
 	return strVal(b.String()), nil
 }
 
@@ -1390,7 +1429,10 @@ func (rt *Runtime) regexpSplit(o *Object, sv, limv Value) (Value, error) {
 		return rt.NewArray(strVal(s)).Value(), nil
 	}
 	p, q := 0, 0
-	for q < size {
+	for iter := int64(0); q < size; iter++ {
+		if err := rt.tick(iter); err != nil {
+			return Undefined, err
+		}
 		var e int
 		var caps []Value
 		if pr != nil {
@@ -1445,6 +1487,9 @@ func (rt *Runtime) regexpSplit(o *Object, sv, limv Value) (Value, error) {
 				return Undefined, err
 			}
 			for i := int64(1); i < nc && i < 1<<16; i++ {
+				if err := rt.tick(i); err != nil {
+					return Undefined, err
+				}
 				cv, err := z.obj().getV(rt, idxKey(uint32(i)))
 				if err != nil {
 					return Undefined, err
@@ -1452,11 +1497,26 @@ func (rt *Runtime) regexpSplit(o *Object, sv, limv Value) (Value, error) {
 				caps = append(caps, cv)
 			}
 		}
+		if len(out) >= maxDenseElems {
+			return Undefined, rt.rangeError("Invalid array length")
+		}
 		out = append(out, strVal(s.Substring(p, q)))
 		if uint32(len(out)) == lim {
 			return rt.newArrayFromSlice(out).Value(), nil
 		}
 		p = e
+		if len(caps) > 0 {
+			if len(out)+len(caps) > maxDenseElems {
+				return Undefined, rt.rangeError("Invalid array length")
+			}
+			if err := rt.chargeMem((len(caps) + 1) * int(sizeValue)); err != nil {
+				return Undefined, err
+			}
+		} else if len(out)&0xfff == 0 {
+			if err := rt.chargeMem(0x1000 * int(sizeValue)); err != nil {
+				return Undefined, err
+			}
+		}
 		for _, cv := range caps {
 			out = append(out, cv)
 			if uint32(len(out)) == lim {
@@ -1464,10 +1524,8 @@ func (rt *Runtime) regexpSplit(o *Object, sv, limv Value) (Value, error) {
 			}
 		}
 		q = p
-		if len(out)&0xfff == 0 {
-			if err := rt.checkInterrupt(); err != nil {
-				return Undefined, err
-			}
+		if err := rt.checkInterrupt(); err != nil {
+			return Undefined, err
 		}
 	}
 	out = append(out, strVal(s.Substring(p, size)))
@@ -1514,9 +1572,9 @@ func (rt *Runtime) searchFrom(r *regexpObj, s *jsString, q int, only bool) (*reg
 }
 
 // regexpEscape implements RegExp.escape (EncodeForRegExpEscape).
-func regexpEscape(s *jsString) *jsString {
+func (rt *Runtime) regexpEscape(s *jsString) (*jsString, error) {
 	u := s.units()
-	var sb stringBuilder
+	sb := newStringBuilder()
 	hex := "0123456789abcdef"
 	x2 := func(c uint16) {
 		sb.appendASCII("\\x")
@@ -1527,6 +1585,9 @@ func regexpEscape(s *jsString) *jsString {
 		sb.appendASCII(string([]byte{hex[c>>12], hex[c>>8&15], hex[c>>4&15], hex[c&15]}))
 	}
 	for i := 0; i < len(u); i++ {
+		if err := rt.tick(int64(i)); err != nil {
+			return nil, err
+		}
 		c := u[i]
 		if i == 0 && (c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
 			x2(c)
@@ -1563,8 +1624,14 @@ func regexpEscape(s *jsString) *jsString {
 		default:
 			sb.appendUnit(c)
 		}
+		if sb.len() > MaxStringLength {
+			return nil, rt.rangeError("Invalid string length")
+		}
+		if err := rt.chargeBuilder(sb); err != nil {
+			return nil, err
+		}
 	}
-	return sb.String()
+	return sb.String(), nil
 }
 
 func isRegexpEscWhite(c uint16) bool {

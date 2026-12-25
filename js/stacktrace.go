@@ -285,6 +285,42 @@ func (t *stackTrace) String() string {
 	return t.format(nil)
 }
 
+// maxStackText bounds the formatted byte length of a stack trace and
+// maxStackName bounds individual names in eval origins so huge function
+// names or sourceURLs multiplied by up to maxStackFrames cannot cause OOM.
+const (
+	maxStackText       = 256 << 10
+	maxStackName       = 256
+	maxEvalOriginDepth = 32
+	maxEvalOriginLen   = 1024
+)
+
+// truncWTF8Bytes truncates canonical WTF-8 b to at most limit bytes on a
+// code point boundary so wtf8.Len16 and wtf8.DecodeRune stay in sync.
+func truncWTF8Bytes(b []byte, limit int) []byte {
+	if len(b) <= limit {
+		return b
+	}
+	n := limit
+	for n > 0 && b[n]&0xC0 == 0x80 {
+		n--
+	}
+	return b[:n]
+}
+
+// truncWTF8 truncates canonical WTF-8 s to at most limit bytes on a
+// code point boundary.
+func truncWTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	n := limit
+	for n > 0 && s[n]&0xC0 == 0x80 {
+		n--
+	}
+	return s[:n]
+}
+
 // format builds the text and caches it (rt may be nil: receiver type and
 // method names then use what needs no runtime).
 func (t *stackTrace) format(rt *Runtime) string {
@@ -294,15 +330,25 @@ func (t *stackTrace) format(rt *Runtime) string {
 	if t.done {
 		return t.s
 	}
-	b := make([]byte, 0, 64*len(t.frames))
+	b := make([]byte, 0, min(64*len(t.frames), maxStackText))
 	for i := range t.frames {
+		if len(b) >= maxStackText {
+			break
+		}
 		if i > 0 {
 			b = append(b, '\n')
 		}
 		b = append(b, "    at "...)
 		b = t.frames[i].appendTo(b, rt)
+		if len(b) > maxStackText {
+			b = truncWTF8Bytes(b, maxStackText)
+			break
+		}
 	}
 	t.s, t.done, t.frames = string(b), true, nil
+	if rt != nil && len(t.s) > 0 {
+		rt.alloc(len(t.s))
+	}
 	return t.s
 }
 
@@ -523,25 +569,39 @@ type evalOrigin struct {
 	s         string    // formatted (cached)
 }
 
-// appendTo appends "eval at fn (file:line:col)", V8's FormatEvalOrigin.
+// appendTo appends "eval at fn (file:line:col)", V8's FormatEvalOrigin,
+// iteratively with bounded depth and length to prevent recursion/O(N^2) blowup.
 func (eo *evalOrigin) appendTo(b []byte, rt *Runtime) []byte {
 	if eo.s == "" {
 		var sb []byte
-		sb = append(sb, "eval at "...)
-		if eo.fnName != "" {
-			sb = append(sb, eo.fnName...)
-		} else {
-			sb = append(sb, "<anonymous>"...)
-		}
-		if c := eo.code; c != nil {
-			sb = append(sb, " ("...)
-			if outer := c.evalOrigin(); outer != nil && c.sourceURL() == "" {
-				// eval code calling eval: its own origin, without a position
-				sb = outer.appendTo(sb, rt)
+		closes := 0
+		cur := eo
+		for depth := 0; cur != nil && depth < maxEvalOriginDepth && len(sb) < maxEvalOriginLen; depth++ {
+			sb = append(sb, "eval at "...)
+			if cur.fnName != "" {
+				sb = append(sb, truncWTF8(cur.fnName, maxStackName)...)
 			} else {
-				sb = append(sb, c.scriptName()...)
-				sb = appendLineCol(sb, c, int(eo.pos))
+				sb = append(sb, "<anonymous>"...)
 			}
+			c := cur.code
+			if c == nil {
+				break
+			}
+			sb = append(sb, " ("...)
+			closes++
+			if outer := c.evalOrigin(); outer != nil && c.sourceURL() == "" {
+				if depth+1 >= maxEvalOriginDepth || len(sb) >= maxEvalOriginLen {
+					sb = append(sb, "..."...)
+					break
+				}
+				cur = outer
+				continue
+			}
+			sb = append(sb, truncWTF8(c.scriptName(), maxStackName)...)
+			sb = appendLineCol(sb, c, int(cur.pos))
+			break
+		}
+		for i := 0; i < closes; i++ {
 			sb = append(sb, ')')
 		}
 		eo.s = string(sb)

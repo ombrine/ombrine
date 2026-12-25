@@ -408,7 +408,12 @@ func (g *generator) agShift() agRequest {
 }
 
 func (rt *Runtime) agResumeNext(g *generator) error {
-	for {
+	for steps := 0; ; steps++ {
+		if steps&255 == 255 {
+			if err := rt.checkInterrupt(); err != nil {
+				return err
+			}
+		}
 		if g.state == genExecuting || g.awaitingReturn || g.inAwait || len(g.queue) == 0 {
 			return nil
 		}
@@ -498,21 +503,25 @@ func (rt *Runtime) createAsyncFromSyncIterator(it, next Value) *Object {
 func (rt *Runtime) initAsyncFromSync() {
 	p := rt.newObjectProto(rt.asyncIteratorProto)
 	rt.asyncFromSyncIteratorProto = p
-	cont := func(rt *Runtime, cap *promiseCap, res Value, closeIt Value) Value {
+	cont := func(rt *Runtime, cap *promiseCap, res Value, closeIt Value) (Value, error) {
 		if res.kind != KindObject {
 			rt.capReject(cap, rt.newErrorObject(TypeError, "iterator result is not an object").Value())
-			return cap.promise
+			return cap.promise, nil
 		}
 		dv, err := res.obj().getV(rt, wkey("done"))
 		if err != nil {
-			rt.capRejectErr(cap, err)
-			return cap.promise
+			if err := rt.capRejectErr(cap, err); err != nil {
+				return Undefined, err
+			}
+			return cap.promise, nil
 		}
 		done := toBoolean(dv)
 		val, err := res.obj().getV(rt, wkey("value"))
 		if err != nil {
-			rt.capRejectErr(cap, err)
-			return cap.promise
+			if err := rt.capRejectErr(cap, err); err != nil {
+				return Undefined, err
+			}
+			return cap.promise, nil
 		}
 		err = rt.await(val, nil, func(v Value, rejected bool) error {
 			if rejected {
@@ -525,9 +534,11 @@ func (rt *Runtime) initAsyncFromSync() {
 			return rt.capResolve(cap, rt.iterResult(v, done).Value())
 		})
 		if err != nil {
-			rt.capRejectErr(cap, err)
+			if err := rt.capRejectErr(cap, err); err != nil {
+				return Undefined, err
+			}
 		}
-		return cap.promise
+		return cap.promise, nil
 	}
 	get := func(this Value) *asyncFromSync {
 		if this.kind == KindObject {
@@ -556,7 +567,7 @@ func (rt *Runtime) initAsyncFromSync() {
 			rt.capRejectErr(cap, err)
 			return cap.promise, nil
 		}
-		return cont(rt, cap, res, a.it), nil
+		return cont(rt, cap, res, a.it)
 	})
 	for _, name := range []string{"return", "throw"} {
 		name := name
@@ -600,7 +611,7 @@ func (rt *Runtime) initAsyncFromSync() {
 			if name == "throw" {
 				closeIt = a.it
 			}
-			return cont(rt, cap, res, closeIt), nil
+			return cont(rt, cap, res, closeIt)
 		})
 	}
 }

@@ -143,7 +143,8 @@ type Runtime struct {
 	// weak references
 	weakQ      *weakQueue
 	weakNotify *weakNotify
-	kept       []Value // WeakRef targets kept alive until the end of the job
+	kept       []Value          // WeakRef targets kept alive until the end of the job
+	keptSet    map[any]struct{} // deduplicates kept targets within a job
 
 	compileStringsCheck func() error                 // HostEnsureCanCompileStrings (hostcompile.go)
 	compileStringsHook  func(*CompileRequest) error  // the same with its arguments (hostcompile.go)
@@ -619,6 +620,12 @@ func (rt *Runtime) runJobs(limit uint64, report bool) error {
 			j := rt.jobs[rt.jobsHead]
 			rt.jobs[rt.jobsHead] = job{}
 			rt.jobsHead++
+			if rt.jobsHead >= 1024 && rt.jobsHead*2 >= len(rt.jobs) {
+				n := copy(rt.jobs, rt.jobs[rt.jobsHead:])
+				clear(rt.jobs[n:])
+				rt.jobs = rt.jobs[:n]
+				rt.jobsHead = 0
+			}
 			_, err := rt.guard(func() (Value, error) { return Undefined, rt.runJob(j) })
 			if err != nil && !isCatchable(err) {
 				stop = err

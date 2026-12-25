@@ -552,8 +552,8 @@ func (rt *Runtime) abCreate(proto *Object, byteLen int64, maxLen int64, resizabl
 	if resizable && byteLen > maxLen {
 		return nil, rt.rangeError("Invalid array buffer length")
 	}
-	if resizable && maxLen > 1<<40 {
-		// an absurd maximum (over 1 TiB) is rejected up front, as browsers do
+	if resizable && (maxLen > 1<<40 || maxLen > math.MaxInt) {
+		// an absurd maximum (over 1 TiB, or > int on 32-bit) is rejected up front
 		return nil, rt.rangeError("Invalid array buffer max length")
 	}
 	if shared {
@@ -748,6 +748,9 @@ func (rt *Runtime) taConstruct(kind taKind, args []Value, nt *Object) (Value, er
 			copy(ta.ab.data, sta.ab.data[sta.offset:sta.offset+n*sta.size()])
 		} else {
 			for i := 0; i < n; i++ {
+				if err := taTick(rt, i); err != nil {
+					return Undefined, err
+				}
 				ta.putNumeric(i, sta.get(i))
 			}
 		}
@@ -1231,8 +1234,21 @@ func (rt *Runtime) initArrayBuffer() {
 				return Undefined, rt.rangeError("Array buffer allocation failed")
 			}
 			var data []byte
-			if int(n) <= len(ab.data) {
-				data = ab.data[:n:n]
+			if n == 0 {
+				// Release the old backing array so transfer(0) cannot pin megabytes while accounting 0 bytes.
+				data = nil
+			} else if int(n) <= len(ab.data) {
+				if cap(ab.data)-int(n) > 4096 && int(n) <= cap(ab.data)/2 {
+					data, err = rt.abAllocBytes(n)
+					if err != nil {
+						return Undefined, err
+					}
+					copy(data, ab.data[:n])
+				} else {
+					// Preserve full backing capacity so memWalker and subsequent
+					// chained shrinks still see the true retained array size.
+					data = ab.data[:n]
+				}
 			} else {
 				data, err = rt.abAllocBytes(n)
 				if err != nil {
@@ -1663,6 +1679,7 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 			return Undefined, err
 		}
 		var kept []Value
+		charged := 0
 		for i := 0; i < n; i++ {
 			v := ta.getOr(i)
 			r, err := rt.call(fn, thisArg, []Value{v, Int(i), o.Value()})
@@ -1671,6 +1688,12 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 			}
 			if toBoolean(r) {
 				kept = append(kept, v)
+				if c := cap(kept); c-charged >= 1<<12 {
+					if err := rt.chargeMem((c - charged) * int(sizeValue)); err != nil {
+						return Undefined, err
+					}
+					charged = c
+				}
 			}
 		}
 		a, ata, err := rt.taSpeciesCreate(o, ta, []Value{Int(len(kept))})
@@ -1793,6 +1816,9 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 				return Undefined, err
 			}
 			if i > 0 {
+				if b.len()+sep.n > MaxStringLength {
+					return Undefined, rt.rangeError("Invalid string length")
+				}
 				b.appendStr(sep)
 			}
 			v := ta.getOr(i)
@@ -1801,12 +1827,12 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 				if err != nil {
 					return Undefined, err
 				}
+				if b.len()+s.n > MaxStringLength {
+					return Undefined, rt.rangeError("Invalid string length")
+				}
 				b.appendStr(s)
 			}
-			if b.len() > MaxStringLength {
-				return Undefined, rt.rangeError("Invalid string length")
-			}
-			if err := taTick(rt, i); err != nil {
+			if err := rt.chargeBuilder(b); err != nil {
 				return Undefined, err
 			}
 		}
@@ -1987,11 +2013,14 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 					nb = lim
 				}
 				if nb > 0 {
-					if ata.ab == ta.ab {
+					if ata.ab == ta.ab || (ata.ab.sm != nil && ata.ab.sm == ta.ab.sm) {
 						// same buffer: the spec copies byte by byte, front
 						// to back, and the overlap is observable
 						d := ata.ab.data
 						for i := 0; i < nb; i++ {
+							if err := taTick(rt, i); err != nil {
+								return Undefined, err
+							}
 							d[dstB+i] = d[srcB+i]
 						}
 					} else {
@@ -2020,7 +2049,14 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 		if err != nil {
 			return Undefined, err
 		}
-		if err := rt.chargeMem(n * 32); err != nil {
+		perElem := int64(2 * sizeValue) // vals + taMergeSort tmp
+		if ta.isBig() {
+			perElem += 48
+		}
+		if int64(n) > math.MaxInt/perElem {
+			return Undefined, rt.rangeError("Array buffer allocation failed")
+		}
+		if err := rt.chargeMem(int(int64(n) * perElem)); err != nil {
 			return Undefined, err
 		}
 		vals := make([]Value, n)
@@ -2082,6 +2118,9 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 		}
 		b := newStringBuilder()
 		for i := 0; i < n; i++ {
+			if err := taTick(rt, i); err != nil {
+				return Undefined, err
+			}
 			if i > 0 {
 				b.appendASCII(",")
 			}
@@ -2095,10 +2134,16 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 				if err != nil {
 					return Undefined, err
 				}
+				if b.len()+s.n > MaxStringLength {
+					return Undefined, rt.rangeError("Invalid string length")
+				}
 				b.appendStr(s)
 			}
 			if b.len() > MaxStringLength {
 				return Undefined, rt.rangeError("Invalid string length")
+			}
+			if err := rt.chargeBuilder(b); err != nil {
+				return Undefined, err
 			}
 		}
 		return strVal(b.String()), nil
@@ -2133,7 +2178,14 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 		if err != nil {
 			return Undefined, err
 		}
-		if err := rt.chargeMem(n * 32); err != nil {
+		perElem := int64(2 * sizeValue) // vals + taMergeSort tmp
+		if ta.isBig() {
+			perElem += 48
+		}
+		if int64(n) > math.MaxInt/perElem {
+			return Undefined, rt.rangeError("Array buffer allocation failed")
+		}
+		if err := rt.chargeMem(int(int64(n) * perElem)); err != nil {
 			return Undefined, err
 		}
 		vals := make([]Value, n)
@@ -2229,7 +2281,10 @@ func (rt *Runtime) taSetFromTA(ta, sta *typedArray, off float64) error {
 		copy(ta.ab.data[ta.offset+o*tsz:], sbytes)
 		return nil
 	}
-	if ta.ab == sta.ab {
+	if ta.ab == sta.ab || (ta.ab.sm != nil && ta.ab.sm == sta.ab.sm) {
+		if err := rt.chargeMem(len(sbytes)); err != nil {
+			return err
+		}
 		sbytes = append([]byte(nil), sbytes...)
 	}
 	for i := 0; i < slen; i++ {

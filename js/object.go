@@ -1101,12 +1101,17 @@ func (o *Object) ordinarySetPrototypeOf(proto *Object) bool {
 	if !o.extensible() || o.flags&ofImmutableProto != 0 {
 		return false
 	}
-	for p := proto; p != nil; p = p.proto {
+	for p, depth := proto, 0; p != nil && depth < 10000; p, depth = p.proto, depth+1 {
 		if p == o {
 			return false
 		}
-		if _, ok := p.ex.(*proxyHandler); ok {
-			break
+		if p.ex != nil {
+			if _, ok := p.ex.(*proxyHandler); ok {
+				break
+			}
+			if h, ok := p.ex.(*hostExotic); ok && h.meta != nil {
+				break
+			}
 		}
 	}
 	o.proto = proto

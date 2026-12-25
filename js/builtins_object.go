@@ -638,6 +638,7 @@ func (rt *Runtime) initObject() {
 		res := rt.newObjectProto(nil)
 		var order []PropertyKey
 		groups := map[PropertyKey]*Object{}
+		count := 0
 		err := rt.groupBy(arg(args, 0), arg(args, 1), true, func(k Value, v Value) error {
 			pk, _ := rt.toPropertyKey(k)
 			g := groups[pk]
@@ -645,15 +646,32 @@ func (rt *Runtime) initObject() {
 				g = rt.newArray(0)
 				groups[pk] = g
 				order = append(order, pk)
+				if len(order)&0xfff == 0 {
+					if err := rt.chargeMem(0x1000 * 128); err != nil {
+						return err
+					}
+				}
+			}
+			if len(g.elems) >= maxDenseElems {
+				return rt.rangeError("Invalid array length")
 			}
 			g.elems = append(g.elems, v)
 			g.alen++
+			count++
+			if count&0xfff == 0 {
+				if err := rt.chargeMem(0x1000 * int(sizeValue)); err != nil {
+					return err
+				}
+			}
 			return nil
 		})
 		if err != nil {
 			return Undefined, err
 		}
-		for _, k := range order {
+		for i, k := range order {
+			if err := rt.tick(int64(i)); err != nil {
+				return Undefined, err
+			}
 			rt.createDataProperty(res, k, groups[k].Value())
 		}
 		return res.Value(), nil

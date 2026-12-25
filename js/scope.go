@@ -308,7 +308,9 @@ type analyzer struct {
 	// module analysis: the synthetic function wrapping the module body
 	moduleFunc *syntax.Function
 	moduleInfo *syntax.ModuleInfo
-	iife       *syntax.Function // function expression being called where it is defined
+	// funcDeclIdx indexes s.funcDecls by name for scopes with many functions.
+	funcDeclIdx map[*scope]map[string]int
+	iife        *syntax.Function // function expression being called where it is defined
 }
 
 func newAnalysis(src *syntax.Source) *analysis {
@@ -414,10 +416,25 @@ func analyzeProgram(prog *syntax.Program, ec *evalContext) (a *analysis, err err
 	if ec != nil && len(ec.paramNames) > 0 && !fs.strict {
 		// eval in parameter expressions may not redeclare the parameter
 		// scope's bindings (parameters and "arguments")
-		for _, v := range fs.evalVars {
+		if len(fs.evalVars)*len(ec.paramNames) > 64 {
+			paramSet := make(map[string]struct{}, len(ec.paramNames))
 			for _, p := range ec.paramNames {
-				if v == p {
+				paramSet[p] = struct{}{}
+			}
+			for i, v := range fs.evalVars {
+				if i&255 == 255 {
+					an.a.src.Poll()
+				}
+				if _, ok := paramSet[v]; ok {
 					an.errorf(0, "Identifier '"+v+"' has already been declared")
+				}
+			}
+		} else {
+			for _, v := range fs.evalVars {
+				for _, p := range ec.paramNames {
+					if v == p {
+						an.errorf(0, "Identifier '"+v+"' has already been declared")
+					}
 				}
 			}
 		}
@@ -653,7 +670,10 @@ func (an *analyzer) checkVarConflict(id *syntax.Identifier, forOf bool) {
 
 // hoistBlock declares lexical names in a block scope.
 func (an *analyzer) hoistBlock(body []syntax.Stmt, s *scope) {
-	for _, st := range body {
+	for i, st := range body {
+		if i&255 == 255 {
+			an.a.src.Poll()
+		}
 		an.hoistBlockStmt(st, s)
 	}
 }
@@ -664,6 +684,23 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 		name := d.Func.Name.Name
 		if existing := s.lookup(name); existing != nil && existing.kind == bFunc {
 			plain := !an.fs.strict && !d.Func.Async && !d.Func.Generator
+			var idxMap map[string]int
+			if an.funcDeclIdx != nil {
+				idxMap = an.funcDeclIdx[s]
+			}
+			if idxMap != nil {
+				if i, ok := idxMap[name]; ok {
+					if f := s.funcDecls[i]; f.Async || f.Generator {
+						plain = false
+					}
+					if !plain {
+						an.errorf(d.Func.Name.Start, "Identifier '"+name+"' has already been declared")
+					}
+					// sloppy duplicate block function: last wins
+					s.funcDecls[i] = d.Func
+					return
+				}
+			}
 			for _, f := range s.funcDecls {
 				if f.Name.Name == name && (f.Async || f.Generator) {
 					plain = false
@@ -681,7 +718,22 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 			return
 		}
 		an.declare(s, name, bFunc, d.Func.Name.Start)
+		idx := len(s.funcDecls)
 		s.funcDecls = append(s.funcDecls, d.Func)
+		if idx == scopeMapMin {
+			if an.funcDeclIdx == nil {
+				an.funcDeclIdx = map[*scope]map[string]int{}
+			}
+			m := make(map[string]int, len(s.funcDecls))
+			for i, f := range s.funcDecls {
+				m[f.Name.Name] = i
+			}
+			an.funcDeclIdx[s] = m
+		} else if an.funcDeclIdx != nil {
+			if m := an.funcDeclIdx[s]; m != nil {
+				m[name] = idx
+			}
+		}
 		if !an.fs.strict && !d.Func.Async && !d.Func.Generator {
 			// Annex B.3.3: also var-declare in function scope if no conflict
 			if an.annexBAllowed(name, s) {

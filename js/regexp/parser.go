@@ -960,9 +960,12 @@ func (p *parser) parsePropertyEscape(negated, inClass bool) (charSet, [][]rune) 
 		}
 		p.chargeStrs(w)
 		if p.ic {
+			// stringProperty returns a shared package-global slice; copy before folding.
+			folded := make([][]rune, len(strs))
 			for i, s := range strs {
-				strs[i] = foldString(s)
+				folded[i] = foldString(s)
 			}
+			strs = folded
 		}
 		return nil, strs
 	}
@@ -1010,6 +1013,7 @@ func (p *parser) parseClass() *node {
 		p.pos++
 	}
 	var r []rng
+	nextNorm := 4096
 	for {
 		if p.eof() {
 			p.fail("Unterminated character class")
@@ -1029,15 +1033,27 @@ func (p *parser) parseClass() *node {
 				r = appendAtom(r, a, aset, aIsSet)
 				r = append(r, rng{'-', '-'})
 				r = appendAtom(r, b, bset, bIsSet)
+				if len(r) > nextNorm {
+					r = normalize(r)
+					nextNorm = max(len(r)*2, 4096)
+				}
 				continue
 			}
 			if a > b {
 				p.fail("Range out of order in character class")
 			}
 			r = append(r, rng{a, b})
+			if len(r) > nextNorm {
+				r = normalize(r)
+				nextNorm = max(len(r)*2, 4096)
+			}
 			continue
 		}
 		r = appendAtom(r, a, aset, aIsSet)
+		if len(r) > nextNorm {
+			r = normalize(r)
+			nextNorm = max(len(r)*2, 4096)
+		}
 	}
 	return &node{kind: nClass, set: normalize(r), neg: neg, ic: p.ic}
 }
@@ -1196,14 +1212,23 @@ func (p *parser) parseClassSetExpression() (classVal, bool) {
 		}
 		return acc, mayStr
 	}
-	// ClassUnion
-	acc := first
+	// ClassUnion: accumulate raw ranges and normalize geometrically/at end to avoid O(N^2 log N).
+	raw := append([]rng(nil), first.set...)
+	nextNorm := max(len(raw)*2, 4096)
+	strs := first.strs
+	if strs != nil {
+		cp := make(map[string][]rune, len(strs))
+		for k, v := range strs {
+			cp[k] = v
+		}
+		strs = cp
+	}
 	for {
 		if p.eof() {
 			p.fail("Unterminated character class")
 		}
 		if p.cur() == ']' {
-			return acc, mayStr
+			return classVal{set: normalize(raw), strs: strs}, mayStr
 		}
 		if p.lookingAt("&&") || p.lookingAt("--") {
 			p.fail("Invalid set operation in character class")
@@ -1213,10 +1238,20 @@ func (p *parser) parseClassSetExpression() (classVal, bool) {
 			op = p.finishRange(ch)
 		}
 		mayStr = mayStr || m
-		if len(op.strs) > 0 {
-			p.chargeStrs(len(acc.strs) + len(op.strs))
+		raw = append(raw, op.set...)
+		if len(raw) > nextNorm {
+			raw = normalize(raw)
+			nextNorm = max(len(raw)*2, 4096)
 		}
-		acc = classVal{set: union(acc.set, op.set), strs: unionStrs(acc.strs, op.strs)}
+		if len(op.strs) > 0 {
+			p.chargeStrs(len(strs) + len(op.strs))
+			if strs == nil {
+				strs = make(map[string][]rune, len(op.strs))
+			}
+			for k, v := range op.strs {
+				strs[k] = v
+			}
+		}
 	}
 }
 
