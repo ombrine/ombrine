@@ -75,7 +75,8 @@ type imgEntry struct {
 	full     int64
 	evicted  bool
 	lastUse  uint64 // pageMem.tick of the last paint that used it
-	failed   bool   // the last re-decode found no room (at failRel, failTick)
+	failed   bool   // the last re-decode found no room (at failRel, failTick, failPrev)
+	failPrev bool
 	failRel  uint64
 	failTick uint64
 	// decode cost (decodesched.go): working memory admitted per decode,

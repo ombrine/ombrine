@@ -1114,6 +1114,9 @@ func (p *Page) captureCompAnimSprite(c compAnimCand) (*image.RGBA, int) {
 	if w <= 0 || h <= 0 || w > maxCompAnimSide || h > maxCompAnimSide {
 		return nil, 0
 	}
+	if c.doc.mem.evicted > 0 && !c.doc.prepareSubtreeImages(c.ta.Node) {
+		return nil, 0
+	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	cv := gfx.NewCanvas(img)
 	cv.SetMipCache(c.doc.mipCache())

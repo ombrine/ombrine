@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"browser/css"
 	"browser/dom"
 	"browser/gfx"
 	"browser/imagecodec"
@@ -94,9 +95,10 @@ type pageMem struct {
 	imgBytes  atomic.Int64 // decoded image bytes of all documents of the page
 	fontBytes atomic.Int64
 	// loop goroutine only
-	tick    uint64 // paint passes of the top-level document (prepareImages)
-	evicted int    // image entries holding a placeholder, all documents
-	relGen  uint64 // bumped when image bytes are released (retry gate)
+	tick       uint64 // paint passes of the top-level document (prepareImages)
+	markedTick uint64 // tick when prepareImages marked all visible <img>s of p.cur
+	evicted    int    // image entries holding a placeholder, all documents
+	relGen     uint64 // bumped when image bytes are released (retry gate)
 	// decodes of the page's documents running now (decodesched.go;
 	// guarded by decodes.mu)
 	decSlots int
@@ -516,12 +518,14 @@ func (e *imgEntry) cheapDecode() bool {
 // (redecodeAsync) unless now is set (canvas drawImage wants the pixels
 // at once). Bytes that failed to decode are never decoded again.
 func (ds *docState) redecode(e *imgEntry, precise, now bool) bool {
-	return ds.redecodeIn(e, precise, now, true)
+	return ds.redecodeIn(e, precise, now, true, false, true)
 }
 
 // redecodeIn is redecode; without room it only decodes if the bytes fit
-// the budget as it is (nothing is discarded for it).
-func (ds *docState) redecodeIn(e *imgEntry, precise, now, room bool) bool {
+// the budget as it is (nothing is discarded for it). allowPrev permits
+// evicting top-level <img> bitmaps that were not visible in this paint
+// pass (tick-1); pin records e.lastUse = tick when the decode finishes.
+func (ds *docState) redecodeIn(e *imgEntry, precise, now, room, allowPrev, pin bool) bool {
 	if e.rgba == nil || !e.evicted {
 		return e.rgba != nil
 	}
@@ -535,15 +539,15 @@ func (ds *docState) redecodeIn(e *imgEntry, precise, now, room bool) bool {
 	if e.decoding && !(sync && room) {
 		return false
 	}
-	if e.failed && e.failRel == ds.p.mem.relGen && e.failTick == ds.p.mem.tick {
+	if e.failed && e.failRel == ds.p.mem.relGen && e.failTick == ds.p.mem.tick && (e.failPrev || !allowPrev) {
 		return false // already failed in this paint pass, nothing released since
 	}
 	need := e.full
-	if !ds.reserveImageBytes(need) && !(room && ds.p.makeImageRoom(need, e) && ds.reserveImageBytes(need)) {
+	if !ds.reserveImageBytes(need) && !(room && ds.p.makeImageRoomIn(need, e, allowPrev) && ds.reserveImageBytes(need)) {
 		if !room {
 			return false
 		}
-		e.failed, e.failRel, e.failTick = true, ds.p.mem.relGen, ds.p.mem.tick
+		e.failed, e.failPrev, e.failRel, e.failTick = true, allowPrev, ds.p.mem.relGen, ds.p.mem.tick
 		return false
 	}
 	if sync {
@@ -554,15 +558,15 @@ func (ds *docState) redecodeIn(e *imgEntry, precise, now, room bool) bool {
 		e.decodeDur = max(time.Since(t0), 1)
 		ds.p.mem.syncSpent += e.decodeDur
 		t.release()
-		return ds.finishRedecode(e, m, need, precise)
+		return ds.finishRedecode(e, m, need, precise, pin)
 	}
-	ds.redecodeAsync(e, need)
+	ds.redecodeAsync(e, need, pin)
 	return false
 }
 
 // redecodeAsync decodes e on a worker goroutine (need bytes are reserved)
 // and installs the bitmap from a task of the document.
-func (ds *docState) redecodeAsync(e *imgEntry, need int64) {
+func (ds *docState) redecodeAsync(e *imgEntry, need int64, pin bool) {
 	e.decoding = true
 	enc, work := e.enc, e.work
 	pm := &ds.p.mem
@@ -585,7 +589,7 @@ func (ds *docState) redecodeAsync(e *imgEntry, need int64) {
 				return
 			}
 			e.decodeDur = dur
-			ds.finishRedecode(e, m, need, true)
+			ds.finishRedecode(e, m, need, true, pin)
 		}
 		// the task of a frozen (back/forward cached) document waits; one
 		// that cannot be queued (a flooded queue) is retried for a while
@@ -602,7 +606,7 @@ func (ds *docState) redecodeAsync(e *imgEntry, need int64) {
 // finishRedecode installs the result m of decoding e again (need bytes
 // reserved) and reports whether e now holds its pixels. A failed decode
 // marks the bytes broken: they are not decoded again.
-func (ds *docState) finishRedecode(e *imgEntry, m *image.RGBA, need int64, precise bool) bool {
+func (ds *docState) finishRedecode(e *imgEntry, m *image.RGBA, need int64, precise, pin bool) bool {
 	if !e.evicted || e.rgba == nil {
 		ds.releaseImageBytes(need)
 		return e.rgba != nil
@@ -615,39 +619,65 @@ func (ds *docState) finishRedecode(e *imgEntry, m *image.RGBA, need int64, preci
 	ds.releaseImageBytes(need - int64(len(m.Pix)))
 	e.rgba.Pix, e.rgba.Stride = m.Pix, m.Stride
 	e.cost = int64(len(m.Pix))
-	e.evicted, e.failed = false, false
+	e.evicted, e.failed, e.failPrev = false, false, false
 	ds.mem.evicted--
 	ds.p.mem.evicted--
-	e.lastUse = ds.p.mem.tick
+	if pin {
+		e.lastUse = ds.p.mem.tick
+	}
 	ds.syncUnoriented(e)
 	ds.imageRedecoded(e, precise)
 	return true
 }
 
-// imageRedecoded makes cached paint (tile bands) showing e's placeholder
-// stale.
+// imageRedecoded makes cached paint (tile bands, direct-paint damage
+// cache and viewport-layer cache) showing e's placeholder stale.
 func (ds *docState) imageRedecoded(e *imgEntry, precise bool) {
 	p := ds.p
 	p.dirty = true
+	p.direct.valid = false
+	ds.paintGen++
 	if !precise || ds != p.cur || e.bgUse || ds.tree == nil {
 		// may run while a band is painted: mark every band, never reset
 		p.tiles.invalidate(geom.Rect{Min: geom.Pt(-1e9, -1e9), Max: geom.Pt(1e9, 1e9)})
+		p.vpc.invalidate()
+		p.vlLast.valid = false
 		return
 	}
+	checkVP := p.vpc.valid || p.vlLast.valid
+	var vpR geom.Rect
 	for n := range ds.imgNodesOf(e.url) {
 		if !n.IsConnected() {
 			continue
 		}
 		if r, ok := ds.tree.BorderBox(n); ok && !r.Empty() {
 			p.tiles.invalidate(r)
+			if checkVP {
+				vpR = vpR.Union(r)
+			}
 		}
+	}
+	if !vpR.Empty() && ds.tree.ViewportImagesIn(vpR) {
+		p.vpc.invalidate()
+		p.vlLast.valid = false
 	}
 }
 
-// pinned reports whether e was painted in the current or the previous
-// paint pass (never discarded to make room).
-func (p *Page) pinned(e *imgEntry) bool {
-	return e.lastUse != 0 && e.lastUse+1 >= p.mem.tick
+// pinned reports whether e must not be discarded to make room. Entries
+// used in the current paint pass are always pinned; entries from the
+// previous pass are also pinned unless allowPrev is set and prepareImages
+// already marked every visible top-level <img> for this pass.
+func (p *Page) pinned(d *docState, e *imgEntry, allowPrev bool) bool {
+	if e.lastUse == 0 {
+		return false
+	}
+	if e.lastUse >= p.mem.tick {
+		return true
+	}
+	if allowPrev && d == p.cur && !e.bgUse && p.mem.markedTick == p.mem.tick {
+		return false
+	}
+	return e.lastUse+1 >= p.mem.tick
 }
 
 // makeImageRoom discards unpinned bitmaps of the page, least recently
@@ -656,6 +686,10 @@ func (p *Page) pinned(e *imgEntry) bool {
 // cached SVG rasters (rendered again when used). It reports whether
 // anything was discarded.
 func (p *Page) makeImageRoom(need int64, keep *imgEntry) bool {
+	return p.makeImageRoomIn(need, keep, false)
+}
+
+func (p *Page) makeImageRoomIn(need int64, keep *imgEntry, allowPrev bool) bool {
 	type cand struct {
 		ds     *docState
 		e      *imgEntry
@@ -676,7 +710,7 @@ func (p *Page) makeImageRoom(need int64, keep *imgEntry) bool {
 	var cs []cand
 	for _, d := range p.allDocs() {
 		for _, e := range d.images {
-			if e == keep || p.pinned(e) {
+			if e == keep || p.pinned(d, e, allowPrev) {
 				continue
 			}
 			if e.rgba != nil && !e.evicted && e.enc != nil && e.cost > 0 {
@@ -713,6 +747,56 @@ func (p *Page) makeImageRoom(need int64, keep *imgEntry) bool {
 	return freed
 }
 
+// imgPaintable reports whether <img> element n (with border box r) can
+// paint pixels: non-empty box, visibility: visible, and no opacity: 0
+// (without filters, matching layout/paint.go) on n or a non-contents
+// flat-tree ancestor (stopping at a top-layer modal dialog, which paints
+// outside its ancestors' stacking contexts).
+func (ds *docState) imgPaintable(n *dom.Node, r geom.Rect) bool {
+	if r.Empty() || n.Type != dom.ElementNode {
+		return false
+	}
+	cs := ds.res.Style(n)
+	if cs == nil || cs.Display.IsNone() || cs.Visibility != css.VisibilityVisible {
+		return false
+	}
+	for x, i := n, 0; x != nil && x.Type == dom.ElementNode && i < 512; x, i = x.FlatTreeParent(), i+1 {
+		if xs := ds.res.Style(x); xs != nil && !xs.Display.IsContents() && xs.Opacity <= 0 && len(xs.Filter) == 0 {
+			return false
+		}
+		if x.IsModal() {
+			break
+		}
+	}
+	return true
+}
+
+// markVisibleImages stamps already-decoded paintable images in the
+// viewport at tick (and those in [coreLo, coreHi] at tick-1) so eviction
+// during this pass cannot discard currently visible bitmaps.
+func (ds *docState) markVisibleImages(tick uint64, vpLo, vpHi, coreLo, coreHi float64) {
+	if ds == nil || ds.unloaded || ds.tree == nil || len(ds.imgNodes) == 0 {
+		return
+	}
+	for n, u := range ds.imgNodes {
+		e := ds.images[u]
+		if e == nil || e.evicted || e.rgba == nil || e.state != imgOK || !n.IsConnected() {
+			continue
+		}
+		r, ok := ds.tree.BorderBox(n)
+		if !ok || !ds.imgPaintable(n, r) {
+			continue
+		}
+		if r.Max.Y >= vpLo && r.Min.Y <= vpHi {
+			e.lastUse = tick
+		} else if r.Max.Y >= coreLo && r.Min.Y <= coreHi {
+			if tick > 1 && e.lastUse < tick-1 {
+				e.lastUse = tick - 1
+			}
+		}
+	}
+}
+
 // underImagePressure reports whether painting must track image use: some
 // bitmap is discarded or the page is near its budget.
 func (p *Page) underImagePressure() bool {
@@ -729,25 +813,16 @@ func (p *Page) underImagePressure() bool {
 // painted need not be recorded. Those are also decoded ahead, on worker
 // goroutines, when they come within imageAheadViewports of the viewport.
 //
-// Only the images within half a viewport of what is shown are pinned
-// and may discard others to get their pixels back. The rest of region
-// (bands prepainted for scrolling ahead, compositor.go) is speculative,
-// as in Chromium, where prepaint tiles yield to visible ones under memory
-// pressure: those images are decoded only if they fit the budget as it
-// is, and are not pinned, so they never keep a visible image blank.
+// Only paintable images (non-zero opacity, visibility: visible, non-empty
+// box) are pinned or decoded: galleries stacking hidden opacity:0 slides
+// behind an active slide must not starve visible images of budget.
+// Within the painted region, images intersecting the viewport are pinned
+// at tick and may discard off-screen bitmaps (including margin and
+// previous-pass ones) to get their pixels back; images in the half-
+// viewport margin around it yield to visible images, and bands prepainted
+// further ahead (compositor.go) decode only if they fit without eviction.
 func (ds *docState) prepareImages(region geom.Rect) {
 	p := ds.p
-	if ds.parent == nil {
-		p.mem.tick++
-		p.noteImageViewport(ds) // imagetrim.go
-	}
-	if ds.unloaded || ds.tree == nil || !p.underImagePressure() || len(ds.imgNodes) == 0 {
-		return
-	}
-	light := p.mem.imgBytes.Load() <= pageImageBudget.Load()/2
-	if light && ds.mem.evicted == 0 {
-		return // nothing to bring back, and use need not be recorded
-	}
 	// a margin of half a viewport above and below
 	vp := ds.viewport()
 	m := vp.H / 2
@@ -758,21 +833,56 @@ func (ds *docState) prepareImages(region geom.Rect) {
 	// document (a full-page snapshot): its bitmaps are decoded for it,
 	// whatever a decode takes
 	capture := region.Min.Y < ds.scrollY-imageFarViewports*vp.H || region.Max.Y > ds.scrollY+(1+imageFarViewports)*vp.H
-	light = light && !capture
+	vpLo, vpHi := ds.scrollY, ds.scrollY+vp.H
+	visLo, visHi := max(coreLo, vpLo), min(coreHi, vpHi)
+	if capture {
+		visLo, visHi = lo, hi
+	}
+	coversVP := vp.H > 0 && visLo <= vpLo && visHi >= vpHi
+	if ds.parent == nil {
+		// Start at tick >= 2 so tick-1 is never conflated with the unused
+		// sentinel 0 (margin images stay pinned against each other on the
+		// first pass). Only advance tick on passes that cover the full
+		// viewport so sub-viewport partial paints (damage, GIF, compositor
+		// animation backdrops) cannot age out visible images elsewhere.
+		if p.mem.tick == 0 {
+			p.mem.tick = 2
+		} else if coversVP {
+			p.mem.tick++
+		}
+		p.noteImageViewport(ds) // imagetrim.go
+	}
+	if ds.unloaded || ds.tree == nil || !p.underImagePressure() || len(ds.imgNodes) == 0 {
+		return
+	}
+	light := p.mem.imgBytes.Load() <= pageImageBudget.Load()/2 && !capture
+	if light && ds.mem.evicted == 0 {
+		return // nothing to bring back, and use need not be recorded
+	}
 	farLo, farHi := lo, hi
 	if light {
 		farLo = min(lo, ds.scrollY-imageAheadViewports*vp.H)
 		farHi = max(hi, ds.scrollY+(1+imageAheadViewports)*vp.H)
 	}
 	tick := p.mem.tick
-	var want, ahead, far []*imgEntry
-	var wantY []float64 // order key of want (wantOrder)
+	var want, marginWant, ahead, far []*imgEntry
+	var wantY, marginY []float64 // order keys (wantOrder)
+	var seenMargin map[*imgEntry]bool
+	var wantBytes, marginBytes int64
 	visit := func(n *dom.Node, e *imgEntry) {
 		if e == nil || e.rgba == nil || e.state != imgOK || !n.IsConnected() {
 			return
 		}
 		r, ok := ds.tree.BorderBox(n)
-		if !ok || r.Max.Y < farLo || r.Min.Y > farHi {
+		if !ok || !ds.imgPaintable(n, r) {
+			return
+		}
+		// On a sub-viewport partial paint, keep already-decoded visible
+		// images elsewhere in the viewport pinned at tick.
+		if !coversVP && !e.evicted && r.Max.Y >= vpLo && r.Min.Y <= vpHi {
+			e.lastUse = tick
+		}
+		if r.Max.Y < farLo || r.Min.Y > farHi {
 			return
 		}
 		if r.Max.Y < lo || r.Min.Y > hi {
@@ -792,14 +902,33 @@ func (ds *docState) prepareImages(region geom.Rect) {
 			}
 			return
 		}
+		if r.Max.Y < visLo || r.Min.Y > visHi {
+			// half-viewport margin around the viewport: kept ahead of
+			// older off-screen images, but yields to visible images
+			if tick > 1 && e.lastUse < tick-1 {
+				e.lastUse = tick - 1
+			}
+			if e.evicted && e.lastUse != tick && !seenMargin[e] {
+				if seenMargin == nil {
+					seenMargin = map[*imgEntry]bool{}
+				}
+				seenMargin[e] = true
+				marginWant = append(marginWant, e)
+				marginY = append(marginY, wantOrder(r.Min.Y, r.Max.Y, ds.scrollY, vp.H))
+				marginBytes += e.full
+			}
+			return
+		}
 		if e.lastUse != tick {
 			e.lastUse = tick
 			if e.evicted {
 				want = append(want, e)
 				wantY = append(wantY, wantOrder(r.Min.Y, r.Max.Y, ds.scrollY, vp.H))
+				wantBytes += e.full
 			}
 		}
 	}
+	markedVisible := !light
 	if light {
 		for u, e := range ds.images {
 			if !e.evicted {
@@ -809,9 +938,24 @@ func (ds *docState) prepareImages(region geom.Rect) {
 				visit(n, e)
 			}
 		}
+		// If decoding visible or margin images could cross the budget and
+		// trigger eviction, mark already-decoded visible images at tick so
+		// makeImageRoom cannot evict them.
+		totalWant := wantBytes + marginBytes
+		if totalWant > 0 && (p.mem.imgBytes.Load()+totalWant > pageImageBudget.Load() ||
+			procImageBytes.Load()+totalWant > procImageBudget.Load()) {
+			ds.markVisibleImages(tick, vpLo, vpHi, vpLo-m, vpHi+m)
+			markedVisible = true
+			if ds == p.cur && coversVP {
+				p.mem.markedTick = tick
+			}
+		}
 	} else {
 		for n, u := range ds.imgNodes {
 			visit(n, ds.images[u])
+		}
+		if ds == p.cur && coversVP {
+			p.mem.markedTick = tick
 		}
 	}
 	// what is on screen first, top to bottom: the decodes of one pass
@@ -820,7 +964,30 @@ func (ds *docState) prepareImages(region geom.Rect) {
 	// once and which a frame later
 	sort.Sort(&wantSort{want, wantY})
 	for _, e := range want {
-		ds.redecode(e, true, false)
+		if !markedVisible && !e.decoding {
+			if ds.redecodeIn(e, true, capture, false, false, true) || !e.evicted || e.decoding || e.decodeBroken {
+				continue
+			}
+			ds.markVisibleImages(tick, vpLo, vpHi, vpLo-m, vpHi+m)
+			markedVisible = true
+			if ds == p.cur && coversVP {
+				p.mem.markedTick = tick
+			}
+		} else if !markedVisible {
+			ds.markVisibleImages(tick, vpLo, vpHi, vpLo-m, vpHi+m)
+			markedVisible = true
+			if ds == p.cur && coversVP {
+				p.mem.markedTick = tick
+			}
+		}
+		ds.redecodeIn(e, true, capture, true, true, true)
+	}
+	sort.Sort(&wantSort{marginWant, marginY})
+	for _, e := range marginWant {
+		if e.lastUse == tick {
+			continue // also visible; handled in want
+		}
+		ds.redecodeIn(e, true, false, markedVisible, false, false)
 	}
 	for _, e := range ahead {
 		if capture {
@@ -828,7 +995,7 @@ func (ds *docState) prepareImages(region geom.Rect) {
 			ds.redecode(e, true, true)
 			continue
 		}
-		ds.redecodeIn(e, true, false, false)
+		ds.redecodeIn(e, true, false, false, false, false)
 	}
 	for _, e := range far {
 		ds.redecodeAhead(e)
@@ -836,13 +1003,16 @@ func (ds *docState) prepareImages(region geom.Rect) {
 }
 
 // redecodeAhead decodes a discarded bitmap that is not painted yet, on a
-// worker goroutine, if its bytes fit the budget as it is.
+// worker goroutine, if its bytes fit with headroom in the budget as it is.
 func (ds *docState) redecodeAhead(e *imgEntry) {
 	if e.rgba == nil || !e.evicted || e.decodeBroken || e.decoding {
 		return
 	}
+	if ds.p.mem.imgBytes.Load()+e.full > pageImageBudget.Load()*3/4 {
+		return
+	}
 	if ds.reserveImageBytes(e.full) {
-		ds.redecodeAsync(e, e.full)
+		ds.redecodeAsync(e, e.full, false)
 	}
 }
 
@@ -894,6 +1064,67 @@ func (ds *docState) useImage(e *imgEntry, now bool) bool {
 // discarding does not change (canvas keeps what it was given).
 func rgbaSnapshot(m *image.RGBA) *image.RGBA {
 	return &image.RGBA{Pix: m.Pix, Stride: m.Stride, Rect: m.Rect}
+}
+
+// prepareSubtreeImages ensures every paintable loaded <img> in root's
+// flat-tree subtree (including Shadow DOM) holds its decoded pixels before
+// capturing a compositor animation sprite (companim.go). Evicted bitmaps
+// are queued for re-decode; returns false if any paintable bitmap is still
+// evicted or if the subtree exceeds the walk limit, so a sprite is never
+// captured blank.
+func (ds *docState) prepareSubtreeImages(root *dom.Node) bool {
+	if root == nil || ds.mem.evicted == 0 {
+		return true
+	}
+	if ds.tree == nil {
+		return false
+	}
+	const maxSubtreeWalk = 4096
+	p := ds.p
+	tick := p.mem.tick
+	if tick == 0 {
+		tick = 2
+		p.mem.tick = tick
+	}
+	markedCur := p.mem.markedTick == tick
+	ready := true
+	stack := []*dom.Node{root}
+	for visited := 0; len(stack) > 0; visited++ {
+		if visited >= maxSubtreeWalk {
+			return false
+		}
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n.IsHTMLElement("img") {
+			if u, ok := ds.imgNodes[n]; ok {
+				if e := ds.images[u]; e != nil && e.state == imgOK && e.rgba != nil && e.evicted {
+					if r, ok := ds.tree.BorderBox(n); ok && ds.imgPaintable(n, r) {
+						e.lastUse = tick
+						if !markedCur && !e.decoding && !e.decodeBroken &&
+							(p.mem.imgBytes.Load()+e.full > pageImageBudget.Load() ||
+								procImageBytes.Load()+e.full > procImageBudget.Load()) {
+							if cur := p.cur; cur != nil {
+								vp := cur.viewport()
+								m := vp.H / 2
+								cur.markVisibleImages(tick, cur.scrollY, cur.scrollY+vp.H, cur.scrollY-m, cur.scrollY+vp.H+m)
+							}
+							markedCur = true
+						}
+						if !ds.redecodeIn(e, true, false, true, false, true) {
+							ready = false
+						}
+					}
+				}
+			}
+		}
+		for c := range dom.FlatTreeChildren(n) {
+			if visited+len(stack)+1 >= maxSubtreeWalk {
+				return false
+			}
+			stack = append(stack, c)
+		}
+	}
+	return ready
 }
 
 // imageBudgetStats reports the page's and the process's decoded image

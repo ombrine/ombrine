@@ -175,7 +175,7 @@ func (ds *docState) evictFarStills(margin float64) (n int, freed int64) {
 				continue // no box: not shown
 			}
 			shown = true
-			if !(r.Max.Y < top || r.Min.Y > bottom) {
+			if ds.imgPaintable(node, r) && !(r.Max.Y < top || r.Min.Y > bottom) {
 				far = false
 				break
 			}
