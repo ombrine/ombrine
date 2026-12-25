@@ -44,6 +44,8 @@ type app struct {
 	mu           sync.Mutex
 	wins         []*Browser
 	quitting     bool                               // Ctrl+Q / SIGTERM: every window closes
+	unclean      bool                               // a regular-profile window ended with a fatal backend error
+	uncleanErr   error                              // first fatal backend error from any window
 	quitDeadline time.Time                          // shared page-close deadline across all windows
 	endGC        func()                             // releases gctune.BeginShutdown when run ends
 	sessions     map[*Browser]profile.SessionWindow // each window's part of the session (tabsession.go)
@@ -366,28 +368,44 @@ func (b *Browser) openWindowTabs() bool {
 	return true
 }
 
+// uncleanError returns the first fatal backend error recorded by any window.
+func (a *app) uncleanError() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.uncleanErr
+}
+
 // windowDone ends Run for a window: it leaves the window list (and the
-// saved session, unless every window closes) and the first window waits
-// for the others to be closed.
-func (b *Browser) windowDone() {
+// saved session, unless every window closes or the window ended with a
+// backend error) and the first window waits for the others to be closed.
+func (b *Browser) windowDone(closeErr error) {
 	a := b.app
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
+	if closeErr != nil {
+		if a.uncleanErr == nil {
+			a.uncleanErr = closeErr
+		}
+		if b.prof == a.prof {
+			a.unclean = true
+		}
+	}
 	for i, w := range a.wins {
 		if w == b {
 			a.wins = slices.Delete(a.wins, i, i+1) // (clears the vacated slot, which kept the closed window alive)
 			break
 		}
 	}
-	if !a.quitting && len(a.wins) > 0 {
+	if !a.quitting && closeErr == nil && len(a.wins) > 0 {
 		a.dropWindowSession(b)
 	}
 	last := len(a.wins) == 0
+	uncleanExit := a.unclean
 	a.mu.Unlock()
 	if last {
-		a.saveCleanExit() // tabsession.go: the session, marked as ended cleanly
+		a.saveExit(uncleanExit) // tabsession.go: clean exit, or running=true on backend error
 	}
 	if b.prof != a.prof {
 		a.releasePrivate(b.prof) // the last private window drops the private profile

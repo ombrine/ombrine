@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "fr": "Nouvel onglet"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "fr": "Rouvrir l’onglet fermé"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "fr": "Réduire la liste d’onglets"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "fr": "Développer la liste d’onglets"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "fr": "Développer la liste d’onglets"},
+  "csd.minimize": {"en": "Minimize", "fr": "Réduire"},
+  "csd.maximize": {"en": "Maximize", "fr": "Agrandir"},
+  "csd.restore": {"en": "Restore", "fr": "Restaurer"}
 }

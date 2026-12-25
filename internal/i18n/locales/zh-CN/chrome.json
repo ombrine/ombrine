@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "zh-CN": "新标签页"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "zh-CN": "重新打开已关闭的标签页"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "zh-CN": "折叠标签页列表"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "zh-CN": "展开标签页列表"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "zh-CN": "展开标签页列表"},
+  "csd.minimize": {"en": "Minimize", "zh-CN": "最小化"},
+  "csd.maximize": {"en": "Maximize", "zh-CN": "最大化"},
+  "csd.restore": {"en": "Restore", "zh-CN": "还原"}
 }

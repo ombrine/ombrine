@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "es": "Nueva pestaña"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "es": "Volver a abrir pestaña cerrada"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "es": "Contraer lista de pestañas"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "es": "Expandir lista de pestañas"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "es": "Expandir lista de pestañas"},
+  "csd.minimize": {"en": "Minimize", "es": "Minimizar"},
+  "csd.maximize": {"en": "Maximize", "es": "Maximizar"},
+  "csd.restore": {"en": "Restore", "es": "Restaurar"}
 }

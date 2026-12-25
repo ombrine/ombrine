@@ -163,6 +163,7 @@ type Browser struct {
 	caretOK    bool
 	pageTI     pageTextInput // the focused page editable, for soft keyboards (textinput_page.go)
 	lastPrim   string        // last text written to PRIMARY
+	primW      uiPrimaryWriter
 	loader     *netload.Loader
 	fonts      *text.FontDB
 	face       text.Face
@@ -257,6 +258,8 @@ type Browser struct {
 	winHidden bool // the window is minimized or fully hidden (winstate.go)
 	vlStopped bool // mobile lifecycle stopped: hide hardware video layers (videolayer.go)
 
+	frame csdState // client-side window decorations and management (csd.go)
+
 	ph phoneUI // phone layout, tab switcher (phone_layout.go, tabswitcher.go)
 }
 
@@ -310,6 +313,7 @@ func run(cfg Config, started func(*Browser)) error {
 	if b.cfg.DPR <= 0 {
 		b.cfg.DPR = b.scale // default page zoom: the display scale (100%)
 	}
+	b.initCSD() // csd.go: client-side decorations when no server-side frame
 	b.updateChromeHeight()
 	b.refreshScreen() // screen.go
 	if c, ok := win.(platform.Clipboard); ok {
@@ -362,11 +366,14 @@ func run(cfg Config, started func(*Browser)) error {
 	}
 	b.closeAllPages(pages)
 	err := win.Close()
-	b.windowDone() // windows.go: the first window waits for the others
+	b.windowDone(err) // windows.go: the first window waits for the others
 	b.agentRunDone()
 	if b.cfg.app == nil { // the run ends (windows.go)
 		if b.app != nil {
 			b.app.releaseShutdownGC()
+			if err == nil {
+				err = b.app.uncleanError()
+			}
 		}
 		releaseProfileRegs(b.app, b.prof)
 		if b.app != nil && b.app.prof != b.prof {
@@ -808,7 +815,9 @@ func (b *Browser) focusAddress() {
 
 func (b *Browser) updateCursor() {
 	c := platform.CursorDefault
-	if b.inPage {
+	if b.frame.resizeEdge != platform.ResizeEdgeNone {
+		c = resizeEdgeCursor(b.frame.resizeEdge)
+	} else if b.inPage {
 		if t := b.cur(); t != nil {
 			c = t.cursor
 		}
@@ -904,6 +913,7 @@ func (b *Browser) handle(ev platform.Event) {
 			oldW, oldH := b.w, b.h
 			b.w, b.h = e.W, e.H
 			b.syncFullscreen()
+			b.syncWindowFrame()    // csd.go
 			b.updateChromeHeight() // phone_layout.go: a rotation may switch layouts
 			b.resizePage()
 			b.refreshScreen()                   // screen.go
@@ -916,9 +926,14 @@ func (b *Browser) handle(ev platform.Event) {
 		b.refreshScreen()
 	case platform.WindowStateEvent:
 		b.setWindowHidden(e.Hidden) // winstate.go
+	case platform.WindowFrameEvent:
+		b.handleWindowFrame(e.State) // csd.go
 	case platform.ExposeEvent:
 		b.dirtyCh, b.dirtyPg = true, true
 	case platform.FocusEvent:
+		if !e.Focused {
+			b.frame.drag = csdDragState{}
+		}
 		if e.Focused {
 			b.refreshScreen() // screen.go: a move the backend did not report
 		}
@@ -1092,6 +1107,12 @@ func (b *Browser) buttonAt(x, y float64) string {
 
 func (b *Browser) handleMouse(e platform.MouseEvent) {
 	b.mouseX, b.mouseY = e.X, e.Y
+	if b.csdResizeMouse(e) { // csd.go: edge/corner resize
+		return
+	}
+	if b.csdDragMouse(e) { // csd.go: deferred title-bar move drag
+		return
+	}
 	if b.tabSwitcherMouse(e) { // tabswitcher.go: full-screen, modal
 		return
 	}
@@ -1674,6 +1695,7 @@ func (b *Browser) render() {
 	dirty = b.paintTabSwitcher(dirty)            // tabswitcher.go: over everything
 	// agent_ui.go: fullscreen indicator, agent prompt
 	dirty = dirty.Union(b.paintAgentOverlay(dirty))
+	dirty = b.paintCSDBorder(dirty) // csd.go: subtle outer border when windowed
 	themeHeld = false
 	themeMu.Unlock()
 	b.dirtyCh, b.dirtyPg = false, false

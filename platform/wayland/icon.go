@@ -15,11 +15,26 @@ import (
 // .desktop file and the hicolor icons (docs/releasing.md).
 
 var (
-	ifToplevelIconMgr = &iface{name: "xdg_toplevel_icon_manager_v1", events: []evSig{
-		{name: "icon_size", sig: "i"},
-		{name: "done", sig: ""},
-	}}
-	ifToplevelIcon = &iface{name: "xdg_toplevel_icon_v1"}
+	ifToplevelIconMgr = &iface{
+		name: "xdg_toplevel_icon_manager_v1",
+		events: []msgSig{
+			{name: "icon_size", sig: "i"},
+			{name: "done", sig: ""},
+		},
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "create_icon", sig: "n"},
+			{name: "set_icon", sig: "o?o"},
+		},
+	}
+	ifToplevelIcon = &iface{
+		name: "xdg_toplevel_icon_v1",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "set_name", sig: "s"},
+			{name: "add_buffer", sig: "oi"},
+		},
+	}
 )
 
 const (
@@ -83,12 +98,9 @@ func (w *Window) setToplevelIcon(name string, imgs []image.Image) error {
 		return errNoIconProtocol
 	}
 	c := w.c
-	icon, err := c.newObject(ifToplevelIcon, 1, nil)
+	icon, err := c.create(mgr, opIconMgrCreateIcon, ifToplevelIcon, 1, nil,
+		func(m *msg, icon *object) { m.u32(icon.id) })
 	if err != nil {
-		return err
-	}
-	if err := c.request(mgr, opIconMgrCreateIcon, func(m *msg) { m.u32(icon.id) }); err != nil {
-		c.destroyed(icon)
 		return err
 	}
 	if name != "" {
@@ -107,11 +119,10 @@ func (w *Window) setToplevelIcon(name string, imgs []image.Image) error {
 		}
 		putPremultipliedBGRA(b, img)
 		bufs = append(bufs, b)
-		c.request(icon, opIconAddBuffer, func(m *msg) { m.u32(b.obj.id).i32(1) })
+		c.request(icon, opIconAddBuffer, func(m *msg) { m.u32(b.obj.id).i32(1) }, b.obj)
 	}
-	err = c.request(mgr, opIconMgrSetIcon, func(m *msg) { m.u32(w.toplevel.id).u32(icon.id) })
-	c.request(icon, opIconDestroy, nil)
-	c.destroyed(icon)
+	err = c.request(mgr, opIconMgrSetIcon, func(m *msg) { m.u32(w.toplevel.id).u32(icon.id) }, w.toplevel, icon)
+	c.destroy(icon, opIconDestroy)
 	for _, b := range bufs {
 		b.destroy(c)
 	}

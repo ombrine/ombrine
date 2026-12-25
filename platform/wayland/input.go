@@ -76,6 +76,7 @@ type input struct {
 	repeatTimer                       *time.Timer
 	pressed                           map[uint32]bool
 	lastSerial                        uint32 // latest input serial (for selections)
+	pressSerial                       uint32 // latest pointer button press serial (for move/resize/menu)
 }
 
 type axisFrame struct {
@@ -113,14 +114,15 @@ func (in *input) handleSeat(op uint16, args []arg) {
 	defer in.mu.Unlock()
 	in.caps = caps
 	if caps&seatCapPointer != 0 && in.pointer == nil {
-		p, err := c.newObject(ifPointer, in.seat.version, in.handlePointer)
+		p, err := c.create(in.seat, opSeatGetPointer, ifPointer, in.seat.version,
+			func(*object) handler { return in.handlePointer },
+			func(m *msg, p *object) { m.u32(p.id) })
 		if err == nil {
 			in.pointer = p
-			c.request(in.seat, opSeatGetPointer, func(m *msg) { m.u32(p.id) })
 			if mgr := in.w.cursorShapeMgr; mgr != nil {
-				if d, err := c.newObject(ifCursorShapeDevice, 1, nil); err == nil {
+				if d, err := c.create(mgr, opCursorShapeMgrGetPointer, ifCursorShapeDevice, 1, nil,
+					func(m *msg, d *object) { m.u32(d.id).u32(p.id) }, p); err == nil {
 					in.cursorShape = d
-					c.request(mgr, opCursorShapeMgrGetPointer, func(m *msg) { m.u32(d.id).u32(p.id) })
 				}
 			}
 		}
@@ -128,10 +130,11 @@ func (in *input) handleSeat(op uint16, args []arg) {
 		in.releasePointer()
 	}
 	if caps&seatCapKeyboard != 0 && in.keyboard == nil {
-		k, err := c.newObject(ifKeyboard, in.seat.version, in.handleKeyboard)
+		k, err := c.create(in.seat, opSeatGetKeyboard, ifKeyboard, in.seat.version,
+			func(*object) handler { return in.handleKeyboard },
+			func(m *msg, k *object) { m.u32(k.id) })
 		if err == nil {
 			in.keyboard = k
-			c.request(in.seat, opSeatGetKeyboard, func(m *msg) { m.u32(k.id) })
 		}
 	} else if caps&seatCapKeyboard == 0 && in.keyboard != nil {
 		in.releaseKeyboard()
@@ -142,15 +145,15 @@ func (in *input) handleSeat(op uint16, args []arg) {
 func (in *input) releasePointer() {
 	c := in.w.c
 	if in.cursorShape != nil {
-		c.request(in.cursorShape, opCursorShapeDestroy, nil)
-		c.destroyed(in.cursorShape)
+		c.destroy(in.cursorShape, opCursorShapeDestroy)
 		in.cursorShape = nil
 	}
 	if in.pointer != nil {
 		if in.pointer.version >= 3 {
-			c.request(in.pointer, opPointerRelease, nil)
+			c.destroy(in.pointer, opPointerRelease)
+		} else {
+			c.destroyed(in.pointer)
 		}
-		c.destroyed(in.pointer)
 		in.pointer = nil
 	}
 	in.inside = false
@@ -161,9 +164,10 @@ func (in *input) releaseKeyboard() {
 	c := in.w.c
 	in.stopRepeatLocked()
 	if in.keyboard.version >= 3 {
-		c.request(in.keyboard, opKeyboardRelease, nil)
+		c.destroy(in.keyboard, opKeyboardRelease)
+	} else {
+		c.destroyed(in.keyboard)
 	}
-	c.destroyed(in.keyboard)
 	in.keyboard = nil
 }
 
@@ -178,16 +182,19 @@ func (in *input) destroy() {
 		in.releaseKeyboard()
 	}
 	if in.cursorSurf != nil {
-		c.request(in.cursorSurf, opSurfaceDestroy, nil)
-		c.destroyed(in.cursorSurf)
+		c.destroy(in.cursorSurf, opSurfaceDestroy)
 		in.cursorSurf = nil
 	}
 	for k, b := range in.cursorBufs {
 		b.destroy(c)
 		delete(in.cursorBufs, k)
 	}
-	if in.seat != nil && in.seat.version >= 5 {
-		c.request(in.seat, opSeatRelease, nil)
+	if in.seat != nil {
+		if in.seat.version >= 5 {
+			c.destroy(in.seat, opSeatRelease)
+		} else {
+			c.destroyed(in.seat)
+		}
 	}
 }
 
@@ -212,8 +219,9 @@ func (in *input) handlePointer(op uint16, args []arg) {
 		if !in.isOurSurface(args[1]) {
 			break
 		}
+		// enterSerial is for set_cursor; do not clobber lastSerial
+		// (set_selection requires a keyboard/button input serial).
 		in.enterSerial = args[0].u
-		in.lastSerial = args[0].u
 		in.inside = true
 		in.px, in.py = args[2].fixed(), args[3].fixed()
 		in.applyCursorLocked()
@@ -248,11 +256,12 @@ func (in *input) handlePointer(op uint16, args []arg) {
 			kind = ptypes.MouseDown
 			in.buttons |= bit
 			in.lastSerial = serial
+			in.pressSerial = serial
 		} else {
 			in.buttons &^= bit
 		}
 		out = append(out, ptypes.MouseEvent{X: w.toDevice(in.px), Y: w.toDevice(in.py), Button: button,
-			Buttons: in.buttons, Mods: in.modsLocked(), Kind: kind})
+			Buttons: in.buttons, Mods: in.modsLocked(), Kind: kind, Serial: serial})
 	case 4: // axis
 		if !in.inside {
 			break
@@ -405,12 +414,12 @@ func (in *input) handleKeyboard(op uint16, args []arg) {
 		}
 		data, err := readKeymapFD(args[1].fd, args[2].u)
 		if err != nil {
-			w.c.logf("wayland: keymap: %v", err)
+			w.c.log("wayland: keymap: %v", err)
 			break
 		}
 		km, err := xkb.Parse(data)
 		if err != nil {
-			w.c.logf("wayland: keymap: %v", err)
+			w.c.log("wayland: keymap: %v", err)
 			break
 		}
 		in.km = km

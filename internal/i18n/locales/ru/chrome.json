@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "ru": "Новая вкладка"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "ru": "Открыть закрытую вкладку"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "ru": "Свернуть список вкладок"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "ru": "Развернуть список вкладок"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "ru": "Развернуть список вкладок"},
+  "csd.minimize": {"en": "Minimize", "ru": "Свернуть"},
+  "csd.maximize": {"en": "Maximize", "ru": "Развернуть"},
+  "csd.restore": {"en": "Restore", "ru": "Восстановить"}
 }

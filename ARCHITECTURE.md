@@ -941,7 +941,7 @@ type Window interface {
 func Open(title string, w, h int) (Window, error)   // per OS, see below; ErrNoDisplay without a GUI session
 func RunMain(fn func())                               // call from main(): runs the Cocoa loop on macOS, plain fn() elsewhere
 // optional Window interfaces: Clipboard, PrimarySelection, Scaler, Fullscreener, Iconer, Raiser, ColorSchemer,
-// TitleBarThemer, FileDialoger, PortalParenter, TextInput (IME), ScreenInfoer
+// TitleBarThemer, FileDialoger, PortalParenter, TextInput (IME), ScreenInfoer, WindowFramer
 ```
 `Open` picks the backend per OS. Linux/BSD (open_unix.go): `$BROWSER_PLATFORM`
 (`x11` or `wayland`) forces one; otherwise Wayland when `$WAYLAND_DISPLAY`

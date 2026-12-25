@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "ko": "새 탭"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "ko": "닫은 탭 다시 열기"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "ko": "탭 목록 접기"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "ko": "탭 목록 펼치기"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "ko": "탭 목록 펼치기"},
+  "csd.minimize": {"en": "Minimize", "ko": "최소화"},
+  "csd.maximize": {"en": "Maximize", "ko": "최대화"},
+  "csd.restore": {"en": "Restore", "ko": "복원"}
 }

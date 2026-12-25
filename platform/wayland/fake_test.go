@@ -115,17 +115,20 @@ type fakeServer struct {
 	onRequest        func(r fakeReq) bool // return true to suppress the default handling
 
 	// Observed state.
-	attached   map[uint32]uint32 // surface -> buffer
-	committed  map[uint32]uint32 // surface -> buffer at last commit
-	frames     map[uint32][]uint32
-	snapshots  chan *image.RGBA
-	reqs       chan fakeReq
-	nextSrvID  uint32
-	toplevel   uint32
-	xdgSurf    uint32
-	surface    uint32
-	configured bool
-	done       chan struct{}
+	attached    map[uint32]uint32 // surface -> buffer
+	committed   map[uint32]uint32 // surface -> buffer at last commit
+	frames      map[uint32][]uint32
+	snapshots   chan *image.RGBA
+	reqs        chan fakeReq
+	maxClientID uint32
+	nextSrvID   uint32
+	clipSrc     uint32
+	primSrc     uint32
+	toplevel    uint32
+	xdgSurf     uint32
+	surface     uint32
+	configured  bool
+	done        chan struct{}
 }
 
 func defaultGlobals() []fakeGlobal {
@@ -140,6 +143,16 @@ func newFakeServer(t testing.TB, globals []fakeGlobal) *fakeServer {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wayland-fake")
+	// Linux sun_path is capped at 108 bytes; long test names or TMPDIRs
+	// overflow it, so fall back to a short directory name when needed.
+	if len(path) >= 100 {
+		shortDir, err := os.MkdirTemp("", "wl-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(shortDir) })
+		path = filepath.Join(shortDir, "s")
+	}
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +164,7 @@ func newFakeServer(t testing.TB, globals []fakeGlobal) *fakeServer {
 		pools: map[uint32]*fakePool{}, buffers: map[uint32]*fakeBuffer{}, globals: globals,
 		configW: 0, configH: 0, attached: map[uint32]uint32{}, committed: map[uint32]uint32{},
 		frames: map[uint32][]uint32{}, snapshots: make(chan *image.RGBA, 64),
-		reqs: make(chan fakeReq, 4096), nextSrvID: serverIDBase, done: make(chan struct{})}
+		reqs: make(chan fakeReq, 4096), maxClientID: 1, nextSrvID: serverIDBase, done: make(chan struct{})}
 	t.Cleanup(s.close)
 	go s.serve()
 	return s
@@ -179,6 +192,7 @@ func (s *fakeServer) serve() {
 	if err != nil {
 		return
 	}
+	defer uc.Close()
 	s.mu.Lock()
 	s.uc = uc
 	s.mu.Unlock()
@@ -284,15 +298,23 @@ func (s *fakeServer) object(iface string) uint32 {
 	return best
 }
 
+func (s *fakeServer) postError(obj, code uint32, msg string) {
+	s.send(newMsg(1, 0).u32(obj).u32(code).str(msg))
+}
+
 func (s *fakeServer) handle(h header, body []byte, fds *fdQueue) error {
 	s.mu.Lock()
 	iface, ok := s.objs[h.obj]
 	s.mu.Unlock()
 	if !ok {
+		msg := fmt.Sprintf("invalid object %d", h.obj)
+		s.postError(1, 0, msg)
 		return fmt.Errorf("request on unknown object %d", h.obj)
 	}
 	sigs := requestSigs[iface]
 	if int(h.opcode) >= len(sigs) {
+		msg := fmt.Sprintf("invalid method %d on %s@%d", h.opcode, iface, h.obj)
+		s.postError(1, 1, msg)
 		return fmt.Errorf("unknown request %d on %s", h.opcode, iface)
 	}
 	rs := sigs[h.opcode]
@@ -301,22 +323,55 @@ func (s *fakeServer) handle(h header, body []byte, fds *fdQueue) error {
 		return fmt.Errorf("%s.%s: %w", iface, rs.name, err)
 	}
 	r := fakeReq{obj: h.obj, iface: iface, name: rs.name, args: args}
-	// Register new objects.
+	// Validate object arguments and register new objects, matching
+	// libwayland-server's wl_map_insert_at and closure lookup rules.
 	for i, ch := range stripNullable(rs.sig) {
-		if ch != 'n' {
-			continue
-		}
-		ni := rs.newIface
-		if ni == "" {
-			ni = args[1].s // bind
-		}
-		s.mu.Lock()
-		if _, dup := s.objs[args[i].u]; dup {
+		switch ch {
+		case 'o':
+			if args[i].null {
+				continue
+			}
+			s.mu.Lock()
+			_, exists := s.objs[args[i].u]
 			s.mu.Unlock()
-			return fmt.Errorf("client reused live id %d", args[i].u)
+			if !exists {
+				closeArgFDs(args)
+				msg := fmt.Sprintf("invalid object %d", args[i].u)
+				s.postError(1, 0, msg)
+				return fmt.Errorf("%s.%s: unknown object arg %d", iface, rs.name, args[i].u)
+			}
+		case 'n':
+			ni := rs.newIface
+			if ni == "" {
+				ni = args[1].s // bind
+			}
+			id := args[i].u
+			s.mu.Lock()
+			if id == 0 || id >= serverIDBase {
+				s.mu.Unlock()
+				closeArgFDs(args)
+				s.postError(1, 0, fmt.Sprintf("invalid new id %d", id))
+				return fmt.Errorf("client created invalid id %d", id)
+			}
+			if _, dup := s.objs[id]; dup {
+				s.mu.Unlock()
+				closeArgFDs(args)
+				s.postError(1, 0, fmt.Sprintf("invalid new id %d", id))
+				return fmt.Errorf("client reused live id %d", id)
+			}
+			if id > s.maxClientID+1 {
+				maxID := s.maxClientID
+				s.mu.Unlock()
+				closeArgFDs(args)
+				s.postError(1, 0, fmt.Sprintf("invalid new id %d (max %d)", id, maxID))
+				return fmt.Errorf("client skipped id %d (max %d)", id, maxID)
+			}
+			if id == s.maxClientID+1 {
+				s.maxClientID = id
+			}
+			s.objs[id] = ni
+			s.mu.Unlock()
 		}
-		s.objs[args[i].u] = ni
-		s.mu.Unlock()
 	}
 	select {
 	case s.reqs <- r:
@@ -415,10 +470,42 @@ func (s *fakeServer) defaultHandle(r fakeReq) {
 		s.mu.Unlock()
 	case "wl_surface.commit":
 		s.commit(r.obj)
+	case "wl_data_device.set_selection":
+		var next uint32
+		if !a[0].null {
+			next = a[0].u
+		}
+		s.mu.Lock()
+		prev := s.clipSrc
+		s.clipSrc = next
+		_, prevAlive := s.objs[prev]
+		s.mu.Unlock()
+		if prev != 0 && prev != next && prevAlive {
+			s.send(newMsg(prev, 2)) // wl_data_source.cancelled
+		}
+	case "zwp_primary_selection_device_v1.set_selection":
+		var next uint32
+		if !a[0].null {
+			next = a[0].u
+		}
+		s.mu.Lock()
+		prev := s.primSrc
+		s.primSrc = next
+		_, prevAlive := s.objs[prev]
+		s.mu.Unlock()
+		if prev != 0 && prev != next && prevAlive {
+			s.send(newMsg(prev, 1)) // zwp_primary_selection_source_v1.cancelled
+		}
 	}
 	if destructors[r.name] {
 		s.mu.Lock()
 		delete(s.buffers, r.obj)
+		if s.clipSrc == r.obj {
+			s.clipSrc = 0
+		}
+		if s.primSrc == r.obj {
+			s.primSrc = 0
+		}
 		if p := s.pools[r.obj]; p != nil {
 			// The mapping stays valid for buffers created from the pool.
 			_ = p

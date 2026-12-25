@@ -4,6 +4,7 @@ import (
 	"image"
 	"math"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -250,6 +251,52 @@ func (b *Browser) clampAddrSel() {
 // ---------------------------------------------------------------------------
 // PRIMARY selection
 
+// uiPrimaryWriter serializes chrome WritePrimary calls on one goroutine
+// and coalesces rapid selection changes to the latest text, matching
+// engine's primaryWriter.
+type uiPrimaryWriter struct {
+	mu      sync.Mutex
+	pending *string
+	running bool
+}
+
+func (b *Browser) writePrimary(s string) {
+	ps := b.primary
+	if ps == nil || s == "" {
+		return
+	}
+	w := &b.primW
+	w.mu.Lock()
+	w.pending = &s
+	if w.running {
+		w.mu.Unlock()
+		return
+	}
+	w.running = true
+	w.mu.Unlock()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				w.mu.Lock()
+				w.running = false
+				w.mu.Unlock()
+			}
+		}()
+		for {
+			w.mu.Lock()
+			if w.pending == nil {
+				w.running = false
+				w.mu.Unlock()
+				return
+			}
+			t := *w.pending
+			w.pending = nil
+			w.mu.Unlock()
+			_ = ps.WritePrimary(t)
+		}
+	}()
+}
+
 // addrSelectionChanged publishes a non-empty address-bar selection as
 // the PRIMARY selection (X11/Wayland "select to copy"). A collapsed
 // selection leaves PRIMARY alone.
@@ -266,8 +313,7 @@ func (b *Browser) addrSelectionChanged() {
 		return
 	}
 	b.lastPrim = sel
-	ps := b.primary
-	go func() { _ = ps.WritePrimary(sel) }()
+	b.writePrimary(sel)
 }
 
 // pastePrimaryIntoAddress implements middle-click paste into the address

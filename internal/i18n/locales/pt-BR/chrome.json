@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "pt-BR": "Nova guia"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "pt-BR": "Reabrir guia fechada"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "pt-BR": "Recolher lista de guias"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "pt-BR": "Expandir lista de guias"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "pt-BR": "Expandir lista de guias"},
+  "csd.minimize": {"en": "Minimize", "pt-BR": "Minimizar"},
+  "csd.maximize": {"en": "Maximize", "pt-BR": "Maximizar"},
+  "csd.restore": {"en": "Restore", "pt-BR": "Restaurar"}
 }

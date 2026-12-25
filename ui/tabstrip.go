@@ -58,8 +58,11 @@ func (b *Browser) layoutStrip() stripLayout {
 	n := len(b.tabs)
 	L.tabs = make([]geom.Rect, n)
 	w := b.uiW()
-	L.search = geom.RectXYWH(w-8-searchW, 4, searchW, tabH-8)
+	L.search = geom.RectXYWH(w-8-searchW-b.csdControlsW(), 4, searchW, tabH-8)
 	right := L.search.Min.X - 4
+	if b.csdOn() && w >= 420 {
+		right -= csdDragGap
+	}
 	p := b.painter(nil)
 	x := stripX0
 	np := 0
@@ -190,6 +193,9 @@ func (b *Browser) stripHit(pt geom.Point) string {
 	if pt.Y >= tabH || pt.Y < 0 {
 		return ""
 	}
+	if n := b.csdButtonHit(pt); n != "" {
+		return n // csd.go: minimize, maximize/restore, close
+	}
 	if b.vtabsOn() {
 		return b.vtTitleHit(pt) // vtabs_paint.go: the top row of vertical tabs
 	}
@@ -292,6 +298,12 @@ func (b *Browser) tabMouse(e platform.MouseEvent, inPage bool) bool {
 }
 
 func (b *Browser) stripDown(e platform.MouseEvent, name string, x, y float64) {
+	if name == "" && b.csdDragAreaDown(e, x, y) {
+		return // csd.go: move, double-click maximize, compositor window menu
+	}
+	if name != "" {
+		b.frame.lastClickAt = time.Time{}
+	}
 	i, isTab := hitIndex(name, "tab")
 	switch e.Button {
 	case platform.ButtonRight:
@@ -384,6 +396,16 @@ func (b *Browser) stripClick(name string) {
 		b.openTabSearch()
 	case name == "vtoggle":
 		b.vtToggleCollapsed() // vtabs.go
+	case name == "winmin":
+		if b.frame.wf != nil {
+			b.frame.wf.Minimize()
+		}
+	case name == "winmax":
+		if b.frame.wf != nil {
+			b.frame.wf.SetMaximized(!b.frame.state.Maximized)
+		}
+	case name == "winclose":
+		b.closeWindowAsk()
 	case strings.HasPrefix(name, "close"):
 		if i, ok := hitIndex(name, "close"); ok {
 			b.closeTabAsk(i)
@@ -516,6 +538,7 @@ func (b *Browser) endDrag(x, y float64) {
 func (b *Browser) paintTabStrip(p *painter) {
 	if b.vtabsOn() {
 		b.paintVTitleRow(p) // vtabs_paint.go
+		b.paintCSDControls(p)
 		return
 	}
 	L := b.layoutStrip()
@@ -573,6 +596,7 @@ func (b *Browser) paintTabStrip(p *painter) {
 			p.rect(geom.RectXYWH(L.area.Max.X-1.5, 6, 1.5, tabH-12), colBorder)
 		}
 	}
+	b.paintCSDControls(p)
 }
 
 // paintGroupDecor draws group chips and the coloured line under each

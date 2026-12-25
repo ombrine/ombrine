@@ -150,6 +150,9 @@ type MouseEvent struct {
 	Buttons int
 	Mods    Mods
 	Kind    MouseKind
+	// Serial is the window-system event serial for pointer button events
+	// (Wayland wl_pointer.button; zero elsewhere and for synthetic events).
+	Serial uint32
 }
 
 // Wheel delta modes (DOM WheelEvent.deltaMode).

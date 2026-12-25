@@ -9,121 +9,359 @@ package wayland
 // (xdg-decoration-unstable-v1, viewporter, fractional-scale-v1,
 // cursor-shape-v1, primary-selection-unstable-v1).
 
-type evSig struct {
+type msgSig struct {
 	name     string
 	sig      string
 	newIface *iface // interface of a server-created object ('n' argument)
 }
 
 type iface struct {
-	name   string
-	events []evSig
+	name     string
+	events   []msgSig
+	requests []msgSig
 }
 
 var (
-	ifDisplay = &iface{name: "wl_display", events: []evSig{
-		{name: "error", sig: "ous"},
-		{name: "delete_id", sig: "u"},
-	}}
-	ifRegistry = &iface{name: "wl_registry", events: []evSig{
-		{name: "global", sig: "usu"},
-		{name: "global_remove", sig: "u"},
-	}}
-	ifCallback   = &iface{name: "wl_callback", events: []evSig{{name: "done", sig: "u"}}}
-	ifCompositor = &iface{name: "wl_compositor"}
-	ifSurface    = &iface{name: "wl_surface", events: []evSig{
-		{name: "enter", sig: "o"},
-		{name: "leave", sig: "o"},
-		{name: "preferred_buffer_scale", sig: "i"},
-		{name: "preferred_buffer_transform", sig: "u"},
-	}}
-	ifRegion  = &iface{name: "wl_region"}
-	ifShm     = &iface{name: "wl_shm", events: []evSig{{name: "format", sig: "u"}}}
-	ifShmPool = &iface{name: "wl_shm_pool"}
-	ifBuffer  = &iface{name: "wl_buffer", events: []evSig{{name: "release", sig: ""}}}
-	ifSeat    = &iface{name: "wl_seat", events: []evSig{
-		{name: "capabilities", sig: "u"},
-		{name: "name", sig: "s"},
-	}}
-	ifPointer = &iface{name: "wl_pointer", events: []evSig{
-		{name: "enter", sig: "uoff"},
-		{name: "leave", sig: "uo"},
-		{name: "motion", sig: "uff"},
-		{name: "button", sig: "uuuu"},
-		{name: "axis", sig: "uuf"},
-		{name: "frame", sig: ""},
-		{name: "axis_source", sig: "u"},
-		{name: "axis_stop", sig: "uu"},
-		{name: "axis_discrete", sig: "ui"},
-		{name: "axis_value120", sig: "ui"},
-		{name: "axis_relative_direction", sig: "uu"},
-	}}
-	ifKeyboard = &iface{name: "wl_keyboard", events: []evSig{
-		{name: "keymap", sig: "uhu"},
-		{name: "enter", sig: "uoa"},
-		{name: "leave", sig: "uo"},
-		{name: "key", sig: "uuuu"},
-		{name: "modifiers", sig: "uuuuu"},
-		{name: "repeat_info", sig: "ii"},
-	}}
-	ifOutput = &iface{name: "wl_output", events: []evSig{
-		{name: "geometry", sig: "iiiiissi"},
-		{name: "mode", sig: "uiii"},
-		{name: "done", sig: ""},
-		{name: "scale", sig: "i"},
-		{name: "name", sig: "s"},
-		{name: "description", sig: "s"},
-	}}
-	ifDataDeviceManager = &iface{name: "wl_data_device_manager"}
-	ifDataSource        = &iface{name: "wl_data_source", events: []evSig{
-		{name: "target", sig: "?s"},
-		{name: "send", sig: "sh"},
-		{name: "cancelled", sig: ""},
-		{name: "dnd_drop_performed", sig: ""},
-		{name: "dnd_finished", sig: ""},
-		{name: "action", sig: "u"},
-	}}
-	ifDataOffer = &iface{name: "wl_data_offer", events: []evSig{
-		{name: "offer", sig: "s"},
-		{name: "source_actions", sig: "u"},
-		{name: "action", sig: "u"},
-	}}
-	ifDataDevice = &iface{name: "wl_data_device", events: []evSig{
-		{name: "data_offer", sig: "n", newIface: ifDataOffer},
-		{name: "enter", sig: "uoff?o"},
-		{name: "leave", sig: ""},
-		{name: "motion", sig: "uff"},
-		{name: "drop", sig: ""},
-		{name: "selection", sig: "?o"},
-	}}
-	ifWmBase     = &iface{name: "xdg_wm_base", events: []evSig{{name: "ping", sig: "u"}}}
-	ifXdgSurface = &iface{name: "xdg_surface", events: []evSig{{name: "configure", sig: "u"}}}
-	ifToplevel   = &iface{name: "xdg_toplevel", events: []evSig{
-		{name: "configure", sig: "iia"},
-		{name: "close", sig: ""},
-		{name: "configure_bounds", sig: "ii"},
-		{name: "wm_capabilities", sig: "a"},
-	}}
-	ifDecorationManager  = &iface{name: "zxdg_decoration_manager_v1"}
-	ifToplevelDecoration = &iface{name: "zxdg_toplevel_decoration_v1", events: []evSig{
-		{name: "configure", sig: "u"},
-	}}
-	ifViewporter         = &iface{name: "wp_viewporter"}
-	ifViewport           = &iface{name: "wp_viewport"}
-	ifFractionalScaleMgr = &iface{name: "wp_fractional_scale_manager_v1"}
-	ifFractionalScale    = &iface{name: "wp_fractional_scale_v1", events: []evSig{{name: "preferred_scale", sig: "u"}}}
-	ifCursorShapeManager = &iface{name: "wp_cursor_shape_manager_v1"}
-	ifCursorShapeDevice  = &iface{name: "wp_cursor_shape_device_v1"}
-	ifPrimaryManager     = &iface{name: "zwp_primary_selection_device_manager_v1"}
-	ifPrimaryOffer       = &iface{name: "zwp_primary_selection_offer_v1", events: []evSig{{name: "offer", sig: "s"}}}
-	ifPrimarySource      = &iface{name: "zwp_primary_selection_source_v1", events: []evSig{
-		{name: "send", sig: "sh"},
-		{name: "cancelled", sig: ""},
-	}}
-	ifPrimaryDevice = &iface{name: "zwp_primary_selection_device_v1", events: []evSig{
-		{name: "data_offer", sig: "n", newIface: ifPrimaryOffer},
-		{name: "selection", sig: "?o"},
-	}}
+	ifDisplay = &iface{
+		name: "wl_display",
+		events: []msgSig{
+			{name: "error", sig: "ous"},
+			{name: "delete_id", sig: "u"},
+		},
+		requests: []msgSig{
+			{name: "sync", sig: "n"},
+			{name: "get_registry", sig: "n"},
+		},
+	}
+	ifRegistry = &iface{
+		name: "wl_registry",
+		events: []msgSig{
+			{name: "global", sig: "usu"},
+			{name: "global_remove", sig: "u"},
+		},
+		requests: []msgSig{
+			{name: "bind", sig: "usun"},
+		},
+	}
+	ifCallback = &iface{
+		name:   "wl_callback",
+		events: []msgSig{{name: "done", sig: "u"}},
+	}
+	ifCompositor = &iface{
+		name: "wl_compositor",
+		requests: []msgSig{
+			{name: "create_surface", sig: "n"},
+			{name: "create_region", sig: "n"},
+		},
+	}
+	ifSurface = &iface{
+		name: "wl_surface",
+		events: []msgSig{
+			{name: "enter", sig: "o"},
+			{name: "leave", sig: "o"},
+			{name: "preferred_buffer_scale", sig: "i"},
+			{name: "preferred_buffer_transform", sig: "u"},
+		},
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "attach", sig: "?oii"},
+			{name: "damage", sig: "iiii"},
+			{name: "frame", sig: "n"},
+			{name: "set_opaque_region", sig: "?o"},
+			{name: "set_input_region", sig: "?o"},
+			{name: "commit", sig: ""},
+			{name: "set_buffer_transform", sig: "i"},
+			{name: "set_buffer_scale", sig: "i"},
+			{name: "damage_buffer", sig: "iiii"},
+			{name: "offset", sig: "ii"},
+		},
+	}
+	ifRegion = &iface{
+		name: "wl_region",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "add", sig: "iiii"},
+			{name: "subtract", sig: "iiii"},
+		},
+	}
+	ifShm = &iface{
+		name:   "wl_shm",
+		events: []msgSig{{name: "format", sig: "u"}},
+		requests: []msgSig{
+			{name: "create_pool", sig: "nhi"},
+			{name: "release", sig: ""},
+		},
+	}
+	ifShmPool = &iface{
+		name: "wl_shm_pool",
+		requests: []msgSig{
+			{name: "create_buffer", sig: "niiiiu"},
+			{name: "destroy", sig: ""},
+			{name: "resize", sig: "i"},
+		},
+	}
+	ifBuffer = &iface{
+		name:     "wl_buffer",
+		events:   []msgSig{{name: "release", sig: ""}},
+		requests: []msgSig{{name: "destroy", sig: ""}},
+	}
+	ifSeat = &iface{
+		name: "wl_seat",
+		events: []msgSig{
+			{name: "capabilities", sig: "u"},
+			{name: "name", sig: "s"},
+		},
+		requests: []msgSig{
+			{name: "get_pointer", sig: "n"},
+			{name: "get_keyboard", sig: "n"},
+			{name: "get_touch", sig: "n"},
+			{name: "release", sig: ""},
+		},
+	}
+	ifPointer = &iface{
+		name: "wl_pointer",
+		events: []msgSig{
+			{name: "enter", sig: "uoff"},
+			{name: "leave", sig: "uo"},
+			{name: "motion", sig: "uff"},
+			{name: "button", sig: "uuuu"},
+			{name: "axis", sig: "uuf"},
+			{name: "frame", sig: ""},
+			{name: "axis_source", sig: "u"},
+			{name: "axis_stop", sig: "uu"},
+			{name: "axis_discrete", sig: "ui"},
+			{name: "axis_value120", sig: "ui"},
+			{name: "axis_relative_direction", sig: "uu"},
+		},
+		requests: []msgSig{
+			{name: "set_cursor", sig: "u?oii"},
+			{name: "release", sig: ""},
+		},
+	}
+	ifKeyboard = &iface{
+		name: "wl_keyboard",
+		events: []msgSig{
+			{name: "keymap", sig: "uhu"},
+			{name: "enter", sig: "uoa"},
+			{name: "leave", sig: "uo"},
+			{name: "key", sig: "uuuu"},
+			{name: "modifiers", sig: "uuuuu"},
+			{name: "repeat_info", sig: "ii"},
+		},
+		requests: []msgSig{
+			{name: "release", sig: ""},
+		},
+	}
+	ifOutput = &iface{
+		name: "wl_output",
+		events: []msgSig{
+			{name: "geometry", sig: "iiiiissi"},
+			{name: "mode", sig: "uiii"},
+			{name: "done", sig: ""},
+			{name: "scale", sig: "i"},
+			{name: "name", sig: "s"},
+			{name: "description", sig: "s"},
+		},
+		requests: []msgSig{
+			{name: "release", sig: ""},
+		},
+	}
+	ifDataDeviceManager = &iface{
+		name: "wl_data_device_manager",
+		requests: []msgSig{
+			{name: "create_data_source", sig: "n"},
+			{name: "get_data_device", sig: "no"},
+		},
+	}
+	ifDataSource = &iface{
+		name: "wl_data_source",
+		events: []msgSig{
+			{name: "target", sig: "?s"},
+			{name: "send", sig: "sh"},
+			{name: "cancelled", sig: ""},
+			{name: "dnd_drop_performed", sig: ""},
+			{name: "dnd_finished", sig: ""},
+			{name: "action", sig: "u"},
+		},
+		requests: []msgSig{
+			{name: "offer", sig: "s"},
+			{name: "destroy", sig: ""},
+			{name: "set_actions", sig: "u"},
+		},
+	}
+	ifDataOffer = &iface{
+		name: "wl_data_offer",
+		events: []msgSig{
+			{name: "offer", sig: "s"},
+			{name: "source_actions", sig: "u"},
+			{name: "action", sig: "u"},
+		},
+		requests: []msgSig{
+			{name: "accept", sig: "u?s"},
+			{name: "receive", sig: "sh"},
+			{name: "destroy", sig: ""},
+			{name: "finish", sig: ""},
+			{name: "set_actions", sig: "uu"},
+		},
+	}
+	ifDataDevice = &iface{
+		name: "wl_data_device",
+		events: []msgSig{
+			{name: "data_offer", sig: "n", newIface: ifDataOffer},
+			{name: "enter", sig: "uoff?o"},
+			{name: "leave", sig: ""},
+			{name: "motion", sig: "uff"},
+			{name: "drop", sig: ""},
+			{name: "selection", sig: "?o"},
+		},
+		requests: []msgSig{
+			{name: "start_drag", sig: "?oo?ou"},
+			{name: "set_selection", sig: "?ou"},
+			{name: "release", sig: ""},
+		},
+	}
+	ifWmBase = &iface{
+		name:   "xdg_wm_base",
+		events: []msgSig{{name: "ping", sig: "u"}},
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "create_positioner", sig: "n"},
+			{name: "get_xdg_surface", sig: "no"},
+			{name: "pong", sig: "u"},
+		},
+	}
+	ifXdgSurface = &iface{
+		name:   "xdg_surface",
+		events: []msgSig{{name: "configure", sig: "u"}},
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "get_toplevel", sig: "n"},
+			{name: "get_popup", sig: "n?oo"},
+			{name: "set_window_geometry", sig: "iiii"},
+			{name: "ack_configure", sig: "u"},
+		},
+	}
+	ifToplevel = &iface{
+		name: "xdg_toplevel",
+		events: []msgSig{
+			{name: "configure", sig: "iia"},
+			{name: "close", sig: ""},
+			{name: "configure_bounds", sig: "ii"},
+			{name: "wm_capabilities", sig: "a"},
+		},
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "set_parent", sig: "?o"},
+			{name: "set_title", sig: "s"},
+			{name: "set_app_id", sig: "s"},
+			{name: "show_window_menu", sig: "ouii"},
+			{name: "move", sig: "ou"},
+			{name: "resize", sig: "ouu"},
+			{name: "set_max_size", sig: "ii"},
+			{name: "set_min_size", sig: "ii"},
+			{name: "set_maximized", sig: ""},
+			{name: "unset_maximized", sig: ""},
+			{name: "set_fullscreen", sig: "?o"},
+			{name: "unset_fullscreen", sig: ""},
+			{name: "set_minimized", sig: ""},
+		},
+	}
+	ifDecorationManager = &iface{
+		name: "zxdg_decoration_manager_v1",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "get_toplevel_decoration", sig: "no"},
+		},
+	}
+	ifToplevelDecoration = &iface{
+		name:   "zxdg_toplevel_decoration_v1",
+		events: []msgSig{{name: "configure", sig: "u"}},
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "set_mode", sig: "u"},
+			{name: "unset_mode", sig: ""},
+		},
+	}
+	ifViewporter = &iface{
+		name: "wp_viewporter",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "get_viewport", sig: "no"},
+		},
+	}
+	ifViewport = &iface{
+		name: "wp_viewport",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "set_source", sig: "ffff"},
+			{name: "set_destination", sig: "ii"},
+		},
+	}
+	ifFractionalScaleMgr = &iface{
+		name: "wp_fractional_scale_manager_v1",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "get_fractional_scale", sig: "no"},
+		},
+	}
+	ifFractionalScale = &iface{
+		name:     "wp_fractional_scale_v1",
+		events:   []msgSig{{name: "preferred_scale", sig: "u"}},
+		requests: []msgSig{{name: "destroy", sig: ""}},
+	}
+	ifCursorShapeManager = &iface{
+		name: "wp_cursor_shape_manager_v1",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "get_pointer", sig: "no"},
+			{name: "get_tablet_tool_v2", sig: "no"},
+		},
+	}
+	ifCursorShapeDevice = &iface{
+		name: "wp_cursor_shape_device_v1",
+		requests: []msgSig{
+			{name: "destroy", sig: ""},
+			{name: "set_shape", sig: "uu"},
+		},
+	}
+	ifPrimaryManager = &iface{
+		name: "zwp_primary_selection_device_manager_v1",
+		requests: []msgSig{
+			{name: "create_source", sig: "n"},
+			{name: "get_device", sig: "no"},
+			{name: "destroy", sig: ""},
+		},
+	}
+	ifPrimaryOffer = &iface{
+		name:   "zwp_primary_selection_offer_v1",
+		events: []msgSig{{name: "offer", sig: "s"}},
+		requests: []msgSig{
+			{name: "receive", sig: "sh"},
+			{name: "destroy", sig: ""},
+		},
+	}
+	ifPrimarySource = &iface{
+		name: "zwp_primary_selection_source_v1",
+		events: []msgSig{
+			{name: "send", sig: "sh"},
+			{name: "cancelled", sig: ""},
+		},
+		requests: []msgSig{
+			{name: "offer", sig: "s"},
+			{name: "destroy", sig: ""},
+		},
+	}
+	ifPrimaryDevice = &iface{
+		name: "zwp_primary_selection_device_v1",
+		events: []msgSig{
+			{name: "data_offer", sig: "n", newIface: ifPrimaryOffer},
+			{name: "selection", sig: "?o"},
+		},
+		requests: []msgSig{
+			{name: "set_selection", sig: "?ou"},
+			{name: "destroy", sig: ""},
+		},
+	}
 )
 
 // Request opcodes.
@@ -192,9 +430,15 @@ const (
 	opToplevelDestroy         = 0
 	opToplevelSetTitle        = 2
 	opToplevelSetAppID        = 3
+	opToplevelShowWindowMenu  = 4
+	opToplevelMove            = 5
+	opToplevelResize          = 6
 	opToplevelSetMinSize      = 8
+	opToplevelSetMaximized    = 9
+	opToplevelUnsetMaximized  = 10
 	opToplevelSetFullscreen   = 11
 	opToplevelUnsetFullscreen = 12
+	opToplevelSetMinimized    = 13
 	// zxdg_decoration_manager_v1
 	opDecoMgrGetToplevelDecoration = 1
 	// zxdg_toplevel_decoration_v1
@@ -241,9 +485,14 @@ const (
 	axisSourceWheel      = 0
 	axisSourceFinger     = 1
 
-	toplevelStateMaximized  = 1
-	toplevelStateFullscreen = 2
+	toplevelStateMaximized   = 1
+	toplevelStateFullscreen  = 2
+	toplevelStateTiledLeft   = 5
+	toplevelStateTiledRight  = 6
+	toplevelStateTiledTop    = 7
+	toplevelStateTiledBottom = 8
 
+	decorationModeClientSide = 1
 	decorationModeServerSide = 2
 )
 

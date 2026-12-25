@@ -16,8 +16,6 @@ import (
 // size while neither maximized nor fullscreen (window.go keeps it in
 // savedW/savedH while it is).
 
-const opToplevelSetMaximized = 9 // xdg_toplevel.set_maximized
-
 // toplevelStateSuspended (xdg_toplevel v6): the surface is not visible
 // (minimized, or covered where the compositor tracks it); reported as a
 // WindowStateEvent. Wayland has no other minimized state.

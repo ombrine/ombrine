@@ -86,7 +86,8 @@ func (b *Browser) searchRect() geom.Rect {
 	rows := max(1, min(n, searchRows))
 	h := searchFieldH + 1 + float64(rows)*searchRowH + 8
 	w := math.Min(searchPanelW, b.uiW()-8)
-	return geom.RectXYWH(b.uiW()-w-4, tabH+2, w, h)
+	x := math.Max(4, b.uiW()-w-4-b.csdControlsW())
+	return geom.RectXYWH(x, tabH+2, w, h)
 }
 
 func (b *Browser) searchRowRect(r geom.Rect, k int) geom.Rect {

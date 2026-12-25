@@ -143,11 +143,11 @@ func (in *input) applyCursorLocked() {
 		in.cursorHot[key] = hot
 	}
 	if in.cursorSurf == nil {
-		s, err := c.newObject(ifSurface, in.w.compositor.version, nil)
+		s, err := c.create(in.w.compositor, opCompositorCreateSurface, ifSurface, in.w.compositor.version, nil,
+			func(m *msg, s *object) { m.u32(s.id) })
 		if err != nil {
 			return
 		}
-		c.request(in.w.compositor, opCompositorCreateSurface, func(m *msg) { m.u32(s.id) })
 		in.cursorSurf = s
 	}
 	hot := in.cursorHot[key]
@@ -155,12 +155,12 @@ func (in *input) applyCursorLocked() {
 	if s.version >= 3 {
 		c.request(s, opSurfaceSetBufferScale, func(m *msg) { m.i32(int32(scale)) })
 	}
-	c.request(s, opSurfaceAttach, func(m *msg) { m.u32(buf.obj.id).i32(0).i32(0) })
+	c.request(s, opSurfaceAttach, func(m *msg) { m.u32(buf.obj.id).i32(0).i32(0) }, buf.obj)
 	c.request(s, opSurfaceDamage, func(m *msg) { m.i32(0).i32(0).i32(int32(buf.w)).i32(int32(buf.h)) })
 	c.request(s, opSurfaceCommit, nil)
 	c.request(in.pointer, opPointerSetCursor, func(m *msg) {
 		m.u32(serial).u32(s.id).i32(int32(hot.X)).i32(int32(hot.Y))
-	})
+	}, s)
 }
 
 type cursorKey struct {

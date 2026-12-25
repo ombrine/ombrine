@@ -339,6 +339,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			rest = b.vtA11yFix(&tl, rest, &nt, names, focusName, &focus) // vtabs_paint.go
 		}
 		rest = append([]a11y.Node{tl}, append(rest, nt, ts)...)
+		winKids, rest = b.csdAXNodes(winKids, rest, names) // csd.go: window control buttons
 
 		// toolbar
 		tb := a11y.Node{ID: axToolbar, Parent: axWindow, Role: a11y.RoleToolbar, Name: i18n.T("a11y.navigation", "Navigation"),

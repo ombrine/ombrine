@@ -804,8 +804,7 @@ func (b *Browser) assistSelPrimary() {
 		return
 	}
 	b.lastPrim = t
-	ps := b.primary
-	go func() { _ = ps.WritePrimary(t) }()
+	b.writePrimary(t)
 }
 
 // assistSelectAll selects the whole chat (not the input or the chrome).

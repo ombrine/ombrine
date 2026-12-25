@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "it": "Nuova scheda"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "it": "Riapri scheda chiusa"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "it": "Comprimi elenco schede"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "it": "Espandi elenco schede"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "it": "Espandi elenco schede"},
+  "csd.minimize": {"en": "Minimize", "it": "Riduci a icona"},
+  "csd.maximize": {"en": "Maximize", "it": "Ingrandisci"},
+  "csd.restore": {"en": "Restore", "it": "Ripristina"}
 }

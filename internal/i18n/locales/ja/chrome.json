@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "ja": "新しいタブ"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "ja": "閉じたタブを再度開く"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "ja": "タブ一覧を折りたたむ"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "ja": "タブ一覧を展開"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "ja": "タブ一覧を展開"},
+  "csd.minimize": {"en": "Minimize", "ja": "最小化"},
+  "csd.maximize": {"en": "Maximize", "ja": "最大化"},
+  "csd.restore": {"en": "Restore", "ja": "元のサイズに戻す"}
 }

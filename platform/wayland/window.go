@@ -61,6 +61,7 @@ type Window struct {
 	intScale   int // buffer scale when not using the viewport
 	sentScale  int // buffer scale last sent with set_buffer_scale
 	sentDest   image.Point
+	sentGeom   image.Point // logical size last sent with xdg_surface.set_window_geometry
 	fullscreen bool
 	maximized  bool
 	prevLW     int // last windowed (not fullscreen/maximized) logical size
@@ -79,6 +80,10 @@ type Window struct {
 	pendStates    []uint32
 	closed        bool
 	decoration    uint32 // decoration mode in effect (0 = none / client)
+	pendDeco      uint32 // pending zxdg_toplevel_decoration_v1.configure mode
+	pendDecoSet   bool
+	// tiled: xdg_toplevel tiled_* edges (csd.go)
+	tiled ptypes.ResizeEdge
 
 	// Presentation (guarded by mu; presentMu serializes Present).
 	presentMu    sync.Mutex
@@ -106,7 +111,6 @@ type global struct {
 }
 
 type output struct {
-	obj   *object
 	name  uint32
 	scale int
 	// current mode in hardware pixels, transform applied (screen.go)
@@ -173,11 +177,10 @@ func newWindow(c *conn, title string, w, h int, o ptypes.OpenOptions) (_ *Window
 		}
 	}()
 
-	win.registry, err = c.newObject(ifRegistry, 1, win.handleRegistry)
+	win.registry, err = c.create(c.display, opDisplayGetRegistry, ifRegistry, 1,
+		func(*object) handler { return win.handleRegistry },
+		func(m *msg, reg *object) { m.u32(reg.id) })
 	if err != nil {
-		return nil, err
-	}
-	if err := c.send(newMsg(1, opDisplayGetRegistry).u32(win.registry.id)); err != nil {
 		return nil, err
 	}
 	if err := c.roundtrip(); err != nil {
@@ -261,9 +264,10 @@ func (w *Window) handleRegistry(op uint16, args []arg) {
 			delete(w.entered, g.bound.id)
 			w.mu.Unlock()
 			if g.bound.version >= 3 {
-				w.c.request(g.bound, opOutputRelease, nil)
+				w.c.destroy(g.bound, opOutputRelease)
+			} else {
+				w.c.destroyed(g.bound)
 			}
-			w.c.destroyed(g.bound)
 			w.updateScale()
 		}
 	}
@@ -274,19 +278,20 @@ func (w *Window) bind(name uint32, ifc *iface, version uint32, h handler) (*obje
 	return w.bindWith(name, ifc, version, h, nil)
 }
 
-// bindWith is bind with a hook that runs after the object exists but
-// before the bind request is sent (events may arrive right after).
+// bindWith is bind with a lock-free hook that runs after the object
+// exists but before the bind request is written (events may arrive right
+// after).
 func (w *Window) bindWith(name uint32, ifc *iface, version uint32, h handler, pre func(*object)) (*object, error) {
-	o, err := w.c.newObject(ifc, version, h)
-	if err != nil {
-		return nil, err
-	}
-	if pre != nil {
-		pre(o)
-	}
-	err = w.c.request(w.registry, opRegistryBind, func(m *msg) {
-		m.u32(name).str(ifc.name).u32(version).u32(o.id)
-	})
+	o, err := w.c.create(w.registry, opRegistryBind, ifc, version,
+		func(o *object) handler {
+			if pre != nil {
+				pre(o)
+			}
+			return h
+		},
+		func(m *msg, o *object) {
+			m.u32(name).str(ifc.name).u32(version).u32(o.id)
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +403,7 @@ func (w *Window) bindGlobals() error {
 
 func (w *Window) bindOutput(name, ver uint32) {
 	out := &output{name: name, scale: 1}
-	w.bindWith(name, ifOutput, minVer(ver, 4), func(op uint16, args []arg) {
+	o, err := w.bind(name, ifOutput, minVer(ver, 4), func(op uint16, args []arg) {
 		// screen.go: geometry, mode, done
 		w.outputEvent(out, op, args)
 		if op == 3 { // scale
@@ -414,14 +419,27 @@ func (w *Window) bindOutput(name, ver uint32) {
 			w.mu.Unlock()
 			w.updateScale()
 		}
-	}, func(o *object) {
-		out.obj = o
+	})
+	if err != nil {
+		return
+	}
+	w.gmu.Lock()
+	g, live := w.globals[name]
+	if live && g.bound == o {
 		w.mu.Lock()
 		if len(w.outputs) < 64 {
 			w.outputs[o.id] = out
 		}
 		w.mu.Unlock()
-	})
+	}
+	w.gmu.Unlock()
+	if !live || g.bound != o {
+		if o.version >= 3 {
+			w.c.destroy(o, opOutputRelease)
+		} else {
+			w.c.destroyed(o)
+		}
+	}
 }
 
 func (w *Window) handleWmBase(op uint16, args []arg) {
@@ -444,40 +462,43 @@ func clampTitle(s string) string {
 func (w *Window) createSurface() error {
 	c := w.c
 	var err error
-	w.surface, err = c.newObject(ifSurface, w.compositor.version, w.handleSurface)
+	w.surface, err = c.create(w.compositor, opCompositorCreateSurface, ifSurface, w.compositor.version,
+		func(*object) handler { return w.handleSurface },
+		func(m *msg, s *object) { m.u32(s.id) })
 	if err != nil {
 		return err
 	}
-	if err := c.request(w.compositor, opCompositorCreateSurface, func(m *msg) { m.u32(w.surface.id) }); err != nil {
-		return err
-	}
 	if w.fracMgr != nil && w.viewporter != nil {
-		if w.viewport, err = c.newObject(ifViewport, 1, nil); err != nil {
+		if w.viewport, err = c.create(w.viewporter, opViewporterGetViewport, ifViewport, 1, nil,
+			func(m *msg, vp *object) { m.u32(vp.id).u32(w.surface.id) }, w.surface); err != nil {
 			return err
 		}
-		c.request(w.viewporter, opViewporterGetViewport, func(m *msg) { m.u32(w.viewport.id).u32(w.surface.id) })
-		if w.frac, err = c.newObject(ifFractionalScale, 1, w.handleFractional); err != nil {
+		if w.frac, err = c.create(w.fracMgr, opFracMgrGetFractionalScale, ifFractionalScale, 1,
+			func(*object) handler { return w.handleFractional },
+			func(m *msg, f *object) { m.u32(f.id).u32(w.surface.id) }, w.surface); err != nil {
 			return err
 		}
-		c.request(w.fracMgr, opFracMgrGetFractionalScale, func(m *msg) { m.u32(w.frac.id).u32(w.surface.id) })
 	}
-	if w.xdgSurface, err = c.newObject(ifXdgSurface, w.wmBase.version, w.handleXdgSurface); err != nil {
+	if w.xdgSurface, err = c.create(w.wmBase, opWmBaseGetXdgSurface, ifXdgSurface, w.wmBase.version,
+		func(*object) handler { return w.handleXdgSurface },
+		func(m *msg, xs *object) { m.u32(xs.id).u32(w.surface.id) }, w.surface); err != nil {
 		return err
 	}
-	c.request(w.wmBase, opWmBaseGetXdgSurface, func(m *msg) { m.u32(w.xdgSurface.id).u32(w.surface.id) })
-	if w.toplevel, err = c.newObject(ifToplevel, w.wmBase.version, w.handleToplevel); err != nil {
+	if w.toplevel, err = c.create(w.xdgSurface, opXdgSurfaceGetToplevel, ifToplevel, w.wmBase.version,
+		func(*object) handler { return w.handleToplevel },
+		func(m *msg, tl *object) { m.u32(tl.id) }); err != nil {
 		return err
 	}
-	c.request(w.xdgSurface, opXdgSurfaceGetToplevel, func(m *msg) { m.u32(w.toplevel.id) })
 	c.request(w.toplevel, opToplevelSetTitle, func(m *msg) { m.str(clampTitle(w.title)) })
 	c.request(w.toplevel, opToplevelSetAppID, func(m *msg) { m.str(AppID) })
 	w.setDefaultIcon() // icon.go: the logo, with the next commit
 	c.request(w.toplevel, opToplevelSetMinSize, func(m *msg) { m.i32(32).i32(32) })
 	if w.decoMgr != nil {
-		if w.deco, err = c.newObject(ifToplevelDecoration, 1, w.handleDecoration); err != nil {
+		if w.deco, err = c.create(w.decoMgr, opDecoMgrGetToplevelDecoration, ifToplevelDecoration, 1,
+			func(*object) handler { return w.handleDecoration },
+			func(m *msg, d *object) { m.u32(d.id).u32(w.toplevel.id) }, w.toplevel); err != nil {
 			return err
 		}
-		c.request(w.decoMgr, opDecoMgrGetToplevelDecoration, func(m *msg) { m.u32(w.deco.id).u32(w.toplevel.id) })
 		c.request(w.deco, opDecoSetMode, func(m *msg) { m.u32(decorationModeServerSide) })
 	}
 	w.requestOpenState() // placement.go: set_maximized before the first commit
@@ -485,11 +506,15 @@ func (w *Window) createSurface() error {
 }
 
 func (w *Window) handleDecoration(op uint16, args []arg) {
-	if op == 0 {
-		w.mu.Lock()
-		w.decoration = args[0].u
-		w.mu.Unlock()
+	if op != 0 {
+		return
 	}
+	// Per xdg-decoration-unstable-v1, decoration configure is double-buffered
+	// and must be latched on the next xdg_surface.configure.
+	w.mu.Lock()
+	w.pendDeco = args[0].u
+	w.pendDecoSet = true
+	w.mu.Unlock()
 }
 
 func (w *Window) handleSurface(op uint16, args []arg) {
@@ -621,7 +646,13 @@ func (w *Window) handleXdgSurface(op uint16, args []arg) {
 	if w.pendW > 0 && w.pendH > 0 {
 		w.lw, w.lh = min(w.pendW, maxBufferDim), min(w.pendH, maxBufferDim)
 	}
+	oldFrame := w.frameStateLocked()
+	if w.pendDecoSet {
+		w.decoration = w.pendDeco
+		w.pendDecoSet = false
+	}
 	full, maxed, susp := false, false, false
+	var tiled ptypes.ResizeEdge
 	for _, s := range w.pendStates {
 		switch s {
 		case toplevelStateFullscreen:
@@ -630,6 +661,14 @@ func (w *Window) handleXdgSurface(op uint16, args []arg) {
 			maxed = true
 		case toplevelStateSuspended:
 			susp = true
+		case toplevelStateTiledLeft:
+			tiled |= ptypes.ResizeEdgeLeft
+		case toplevelStateTiledRight:
+			tiled |= ptypes.ResizeEdgeRight
+		case toplevelStateTiledTop:
+			tiled |= ptypes.ResizeEdgeTop
+		case toplevelStateTiledBottom:
+			tiled |= ptypes.ResizeEdgeBottom
 		}
 	}
 	suspChanged := susp != w.suspended && w.configured
@@ -646,7 +685,8 @@ func (w *Window) handleXdgSurface(op uint16, args []arg) {
 		w.lw, w.lh = w.savedW, w.savedH
 	}
 	w.pendW, w.pendH = 0, 0
-	w.fullscreen, w.maximized = full, maxed
+	w.fullscreen, w.maximized, w.tiled = full, maxed, tiled
+	newFrame := w.frameStateLocked()
 	if !full && !maxed {
 		w.prevLW, w.prevLH = w.lw, w.lh
 	}
@@ -663,6 +703,9 @@ func (w *Window) handleXdgSurface(op uint16, args []arg) {
 	}
 	if suspChanged { // placement.go: minimized or fully hidden (xdg_toplevel v6 "suspended")
 		w.evq.push(ptypes.WindowStateEvent{Hidden: susp})
+	}
+	if newFrame != oldFrame {
+		w.evq.push(ptypes.WindowFrameEvent{State: newFrame})
 	}
 	if scale != oldScale {
 		w.evq.push(ptypes.ScaleEvent{Scale: scale})
@@ -875,7 +918,7 @@ func (w *Window) commitBuffer(buf *shmBuffer, dmg image.Rectangle) error {
 		c.request(w.surface, opSurfaceSetBufferScale, func(m *msg) { m.i32(int32(w.intScale)) })
 		w.sentScale = w.intScale
 	}
-	c.request(w.surface, opSurfaceAttach, func(m *msg) { m.u32(buf.obj.id).i32(0).i32(0) })
+	c.request(w.surface, opSurfaceAttach, func(m *msg) { m.u32(buf.obj.id).i32(0).i32(0) }, buf.obj)
 	if dmg.Empty() {
 		dmg = image.Rect(0, 0, 1, 1)
 	}
@@ -891,17 +934,21 @@ func (w *Window) commitBuffer(buf *shmBuffer, dmg image.Rectangle) error {
 		})
 	}
 	if w.frameCB == nil || !w.framePending {
-		cb, err := c.newObject(ifCallback, 1, nil)
+		cb, err := c.create(w.surface, opSurfaceFrame, ifCallback, 1,
+			func(cb *object) handler { return func(op uint16, args []arg) { w.onFrame(cb) } },
+			func(m *msg, cb *object) { m.u32(cb.id) })
 		if err != nil {
-			return err
-		}
-		c.setHandler(cb, func(op uint16, args []arg) { w.onFrame(cb) })
-		if err := c.request(w.surface, opSurfaceFrame, func(m *msg) { m.u32(cb.id) }); err != nil {
 			return err
 		}
 		w.frameCB = cb
 		w.framePending = true
 		w.frameSince = time.Now()
+	}
+	if g := image.Pt(w.lw, w.lh); g != w.sentGeom && w.xdgSurface != nil {
+		c.request(w.xdgSurface, opXdgSurfaceSetGeometry, func(m *msg) {
+			m.i32(0).i32(0).i32(int32(w.lw)).i32(int32(w.lh))
+		})
+		w.sentGeom = g
 	}
 	buf.busy = true
 	w.attached = true
@@ -950,24 +997,12 @@ func (w *Window) Close() error {
 	}
 	if !c.isClosed() {
 		w.clip.destroy()
-		if w.deco != nil {
-			c.request(w.deco, opDecoDestroy, nil)
-		}
-		if w.toplevel != nil {
-			c.request(w.toplevel, opToplevelDestroy, nil)
-		}
-		if w.xdgSurface != nil {
-			c.request(w.xdgSurface, opXdgSurfaceDestroy, nil)
-		}
-		if w.frac != nil {
-			c.request(w.frac, opFracDestroy, nil)
-		}
-		if w.viewport != nil {
-			c.request(w.viewport, opViewportDestroy, nil)
-		}
-		if w.surface != nil {
-			c.request(w.surface, opSurfaceDestroy, nil)
-		}
+		c.destroy(w.deco, opDecoDestroy)
+		c.destroy(w.toplevel, opToplevelDestroy)
+		c.destroy(w.xdgSurface, opXdgSurfaceDestroy)
+		c.destroy(w.frac, opFracDestroy)
+		c.destroy(w.viewport, opViewportDestroy)
+		c.destroy(w.surface, opSurfaceDestroy)
 		w.freeBuffers()
 		done := make(chan struct{})
 		go func() {
@@ -981,9 +1016,15 @@ func (w *Window) Close() error {
 	} else {
 		w.freeBuffers() // unmap even after a disconnect or protocol error
 	}
+	var fatalErr error
+	if c.isClosed() {
+		if err := c.closeError(); err != nil && !errors.Is(err, ErrClosed) {
+			fatalErr = err
+		}
+	}
 	c.close()
 	<-w.done
-	return nil
+	return fatalErr
 }
 
 // freeBuffers destroys the window's and the cursor's shm buffers

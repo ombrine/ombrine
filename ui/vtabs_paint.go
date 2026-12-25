@@ -311,7 +311,7 @@ func (b *Browser) vtStripeColor(t *tab) (gfx.Solid, bool) {
 func (b *Browser) vtToggleRect() geom.Rect { return geom.RectXYWH(8, 4, 30, tabH-8) }
 
 func (b *Browser) vtSearchRect() geom.Rect {
-	return geom.RectXYWH(b.uiW()-8-searchW, 4, searchW, tabH-8)
+	return geom.RectXYWH(b.uiW()-8-searchW-b.csdControlsW(), 4, searchW, tabH-8)
 }
 
 // vtTitleHit names the top row element at pt (chrome px): vtoggle,

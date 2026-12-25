@@ -57,39 +57,37 @@ func newShmBuffer(c *conn, shm *object, w, h int, format uint32, onRelease func(
 		return nil, fmt.Errorf("wayland: mmap: %w", err)
 	}
 	b := &shmBuffer{data: data, w: w, h: h, stride: stride, damage: image.Rect(0, 0, w, h)}
-	pool, err := c.newObject(ifShmPool, 1, nil)
+	pool, err := c.create(shm, opShmCreatePool, ifShmPool, 1, nil,
+		func(m *msg, pool *object) { m.u32(pool.id).fd(fd).i32(int32(size)) })
 	if err != nil {
 		syscall.Munmap(data)
 		return nil, err
 	}
-	if err := c.send(newMsg(shm.id, opShmCreatePool).u32(pool.id).fd(fd).i32(int32(size))); err != nil {
-		syscall.Munmap(data)
-		return nil, err
-	}
-	b.obj, err = c.newObject(ifBuffer, 1, func(op uint16, args []arg) {
-		if op == 0 && onRelease != nil {
-			onRelease(b)
-		}
-	})
-	if err != nil {
-		syscall.Munmap(data)
-		return nil, err
-	}
-	c.request(pool, opPoolCreateBuffer, func(m *msg) {
-		m.u32(b.obj.id).i32(0).i32(int32(w)).i32(int32(h)).i32(int32(stride)).u32(format)
-	})
+	b.obj, err = c.create(pool, opPoolCreateBuffer, ifBuffer, 1,
+		func(*object) handler {
+			return func(op uint16, args []arg) {
+				if op == 0 && onRelease != nil {
+					onRelease(b)
+				}
+			}
+		},
+		func(m *msg, buf *object) {
+			m.u32(buf.id).i32(0).i32(int32(w)).i32(int32(h)).i32(int32(stride)).u32(format)
+		})
 	// The pool's memory lives on in the buffer; we need no more buffers
 	// from it.
-	c.request(pool, opPoolDestroy, nil)
-	c.destroyed(pool)
+	c.destroy(pool, opPoolDestroy)
+	if err != nil {
+		syscall.Munmap(data)
+		return nil, err
+	}
 	return b, nil
 }
 
 // destroy destroys the wl_buffer and unmaps the memory.
 func (b *shmBuffer) destroy(c *conn) {
 	if b.obj != nil {
-		c.request(b.obj, opBufferDestroy, nil)
-		c.destroyed(b.obj)
+		c.destroy(b.obj, opBufferDestroy)
 		b.obj = nil
 	}
 	if b.data != nil {

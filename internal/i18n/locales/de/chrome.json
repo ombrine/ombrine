@@ -382,5 +382,8 @@
   "vtabs_settings.new_tab": {"en": "New tab", "de": "Neuer Tab"},
   "vtabs_settings.reopen": {"en": "Reopen closed tab", "de": "Geschlossenen Tab wieder öffnen"},
   "vtabs_settings.collapse": {"en": "Collapse tab list", "de": "Tab-Liste einklappen"},
-  "vtabs_settings.expand": {"en": "Expand tab list", "de": "Tab-Liste ausklappen"}
+  "vtabs_settings.expand": {"en": "Expand tab list", "de": "Tab-Liste ausklappen"},
+  "csd.minimize": {"en": "Minimize", "de": "Minimieren"},
+  "csd.maximize": {"en": "Maximize", "de": "Maximieren"},
+  "csd.restore": {"en": "Restore", "de": "Wiederherstellen"}
 }

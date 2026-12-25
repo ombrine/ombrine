@@ -122,11 +122,13 @@ func (s *selection) attach(seat *object) {
 	if s.device != nil {
 		return
 	}
-	dev, err := c.newObject(s.kind.ifDevice, s.mgr.version, s.handleDevice)
+	dev, err := c.create(s.mgr, s.kind.opGetDevice, s.kind.ifDevice, s.mgr.version,
+		func(*object) handler { return s.handleDevice },
+		func(m *msg, dev *object) { m.u32(dev.id).u32(seat.id) },
+		seat)
 	if err != nil {
 		return
 	}
-	c.request(s.mgr, s.kind.opGetDevice, func(m *msg) { m.u32(dev.id).u32(seat.id) })
 	s.device = dev
 }
 
@@ -135,8 +137,7 @@ func (s *selection) destroy() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.source != nil {
-		c.request(s.source, s.kind.opSourceDestroy, nil)
-		c.destroyed(s.source)
+		c.destroy(s.source, s.kind.opSourceDestroy)
 		s.source = nil
 	}
 	for id, o := range s.offers {
@@ -153,20 +154,21 @@ func (s *selection) destroy() {
 	}
 	if s.device != nil {
 		if s.device.version >= s.kind.deviceDestroyMinVer {
-			c.request(s.device, s.kind.opDeviceDestroy, nil)
+			c.destroy(s.device, s.kind.opDeviceDestroy)
+		} else {
+			c.destroyed(s.device)
 		}
-		c.destroyed(s.device)
 		s.device = nil
 	}
 	s.owned = false
+	s.text = ""
 }
 
 func (s *selection) destroyOfferLocked(o *selOffer) {
 	if o == nil || o.obj == nil {
 		return
 	}
-	s.w.c.request(o.obj, s.kind.opOfferDestroy, nil)
-	s.w.c.destroyed(o.obj)
+	s.w.c.destroy(o.obj, s.kind.opOfferDestroy)
 	o.obj = nil
 }
 
@@ -246,28 +248,33 @@ func (s *selection) write(text string) error {
 	if s.device == nil {
 		return errNoSelection
 	}
-	src, err := c.newObject(s.kind.ifSource, s.mgr.version, nil)
+	src, err := c.create(s.mgr, s.kind.opCreateSource, s.kind.ifSource, s.mgr.version,
+		func(o *object) handler { return func(op uint16, args []arg) { s.handleSource(o, op, args) } },
+		func(m *msg, o *object) { m.u32(o.id) })
 	if err != nil {
 		return err
 	}
-	c.setHandler(src, func(op uint16, args []arg) { s.handleSource(src, op, args) })
-	if err := c.request(s.mgr, s.kind.opCreateSource, func(m *msg) { m.u32(src.id) }); err != nil {
-		return err
-	}
 	for _, mt := range textMimes {
-		c.request(src, s.kind.opSourceOffer, func(m *msg) { m.str(mt) })
+		if err := c.request(src, s.kind.opSourceOffer, func(m *msg) { m.str(mt) }); err != nil {
+			c.destroy(src, s.kind.opSourceDestroy)
+			return err
+		}
 	}
 	serial := s.w.inp.Load().serial()
-	if err := c.request(s.device, s.kind.opSetSelection, func(m *msg) { m.u32(src.id).u32(serial) }); err != nil {
+	if err := c.request(s.device, s.kind.opSetSelection, func(m *msg) { m.u32(src.id).u32(serial) }, src); err != nil {
+		c.destroy(src, s.kind.opSourceDestroy)
 		return err
 	}
-	if s.source != nil {
-		c.request(s.source, s.kind.opSourceDestroy, nil)
-		c.destroyed(s.source)
-	}
+	old := s.source
 	s.source = src
 	s.owned = true
 	s.text = text
+	if old != nil {
+		// Destroying old is atomic and idempotent (conn.destroy), so a
+		// cancelled event for old racing on the reader goroutine cannot
+		// send a second destroy.
+		c.destroy(old, s.kind.opSourceDestroy)
+	}
 	return nil
 }
 
@@ -300,8 +307,7 @@ func (s *selection) handleSource(src *object, op uint16, args []arg) {
 			s.owned = false
 			s.text = ""
 		}
-		c.request(src, s.kind.opSourceDestroy, nil)
-		c.destroyed(src)
+		c.destroy(src, s.kind.opSourceDestroy)
 	}
 }
 

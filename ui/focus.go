@@ -396,6 +396,8 @@ func (b *Browser) activateChrome(name string) {
 		b.stripClick(name) // new tab, address bar focused
 	case name == "tabsearch":
 		b.stripClick(name)
+	case name == "winmin", name == "winmax", name == "winclose":
+		b.stripClick(name)
 	case name == "addr":
 		b.setChromeFocus("addr")
 	case name == "bmchev":

@@ -119,7 +119,12 @@ func (a *app) dropWindowSession(b *Browser) {
 // left by the windows' final writes but no longer marked running: the
 // next start sees a clean exit. (Each window's final write cannot tell
 // whether another window is closing at the same time.)
-func (a *app) saveCleanExit() {
+func (a *app) saveCleanExit() { a.saveExit(false) }
+
+// saveExit writes the final session state for all windows still tracked
+// in a.sessions; running=true marks an unclean exit (e.g. a fatal window
+// backend error) so the next launch offers crash recovery.
+func (a *app) saveExit(running bool) {
 	if a.prof == nil || a.prof.InMemory() {
 		return
 	}
@@ -128,7 +133,7 @@ func (a *app) saveCleanExit() {
 		a.mu.Unlock()
 		return // no window wrote a session
 	}
-	st := profile.SessionState{ClosedWindows: append([]profile.ClosedWindow(nil), a.closedWins...), LastWindow: a.lastWin}
+	st := profile.SessionState{Running: running, ClosedWindows: append([]profile.ClosedWindow(nil), a.closedWins...), LastWindow: a.lastWin}
 	for _, w := range a.sessOrder {
 		if ws, ok := a.sessions[w]; ok {
 			st.Windows = append(st.Windows, ws)
