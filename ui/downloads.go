@@ -357,22 +357,32 @@ func (b *Browser) downloadsChanged(priv bool) {
 	}
 	active := priv == b.curTabPrivate()
 	nextStates := make(map[int64]download.State, len(*states))
+	enteredWarning := false
 	for _, it := range m.List() {
 		if !sess[it.ID] && !it.State.Active() {
 			continue
 		}
-		if prev, ok := (*states)[it.ID]; ok && prev != it.State && it.State == download.StateComplete && !(b.dl.open && active) {
+		prev, ok := (*states)[it.ID]
+		if ok && prev != it.State && it.State == download.StateComplete && !(b.dl.open && active) {
 			if priv {
 				b.privTabs.dlUnseen = true
 			} else {
 				b.dl.unseen = true
 			}
 		}
+		if it.State == download.StateWarning && (!ok || prev != download.StateWarning) {
+			enteredWarning = true
+		}
 		nextStates[it.ID] = it.State
 	}
 	*states = nextStates
 	if !active {
 		return
+	}
+	if enteredWarning && b.dl.open {
+		// Newly rendered Keep buttons need a fresh permInputDelay even if
+		// the bubble was already open while the download was in progress.
+		b.dl.opened = time.Now()
 	}
 	b.refreshDownloads()
 	b.dirtyCh = true

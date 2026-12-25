@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"browser/download"
 	"browser/engine"
+	"browser/netload"
 	"browser/platform"
 	"browser/platform/headless"
 	"browser/profile"
@@ -725,11 +727,18 @@ func TestSRPrivilegedUploadDirMixedSlashAndActiveProfile(t *testing.T) {
 		}
 	}
 
-	// Custom -profile directory (outside profile.DefaultDir()) must be rejected.
-	customProfDir := t.TempDir()
+	// Custom -profile directory (outside profile.DefaultDir()), its
+	// subdirectory, and ancestor directories containing it must all be rejected
+	// by both agentSettingsAction and assistSettingsAction, while a sibling
+	// upload directory remains allowed.
+	parentDir := t.TempDir()
+	customProfDir := filepath.Join(parentDir, "myprof")
 	subDir := filepath.Join(customProfDir, "sub")
-	if err := os.MkdirAll(subDir, 0o700); err != nil {
-		t.Fatal(err)
+	siblingDir := filepath.Join(parentDir, "uploads")
+	for _, d := range []string{customProfDir, subDir, siblingDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	prof, err := profile.Open(profile.Options{Dir: customProfDir})
 	if err != nil {
@@ -738,15 +747,154 @@ func TestSRPrivilegedUploadDirMixedSlashAndActiveProfile(t *testing.T) {
 	t.Cleanup(func() { prof.Close() })
 	h := startUIWith(t, Config{Home: "about:blank", Profile: prof})
 
-	for _, p := range []string{customProfDir, subDir} {
-		var msg string
+	rejected := []string{customProfDir, subDir, parentDir, filepath.Dir(parentDir)}
+	if runtime.GOOS != "windows" {
+		symParent := filepath.Join(t.TempDir(), "link-to-parent")
+		if err := os.Symlink(parentDir, symParent); err == nil {
+			rejected = append(rejected, symParent)
+		}
+	}
+	// Also test an ancestor of the default profile / cache dirs when it exists
+	// and is not filesystem root.
+	if defProf, err := profile.DefaultDir(); err == nil {
+		if p := filepath.Dir(defProf); filepath.Dir(p) != p {
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				rejected = append(rejected, p)
+			}
+		}
+	}
+	if defCache, err := profile.DefaultCacheDir(); err == nil {
+		if p := filepath.Dir(defCache); filepath.Dir(p) != p {
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				rejected = append(rejected, p)
+			}
+		}
+	}
+
+	for _, p := range rejected {
+		var agentMsg, assistMsg string
 		h.call(func() {
 			c := &engine.SettingsContext{Profile: prof, Prefs: prof.Prefs()}
-			msg = agentSettingsAction(c, url.Values{"op": {"uploads"}, "uploaddir": {p}})
+			agentMsg = agentSettingsAction(c, url.Values{"op": {"uploads"}, "uploaddir": {p}})
+			assistMsg = assistSettingsAction(c, url.Values{"op": {"uploads"}, "uploaddir": {p}})
 		})
-		if msg != wantBad {
-			t.Errorf("agentSettingsAction(uploads=%q) = %q, want %q", p, msg, wantBad)
+		if agentMsg != wantBad {
+			t.Errorf("agentSettingsAction(uploads=%q) = %q, want %q", p, agentMsg, wantBad)
 		}
+		if assistMsg != wantBad {
+			t.Errorf("assistSettingsAction(uploads=%q) = %q, want %q", p, assistMsg, wantBad)
+		}
+	}
+
+	// Sibling directory next to the custom profile remains accepted.
+	var gotAgentDir, gotAssistDir string
+	h.call(func() {
+		c := &engine.SettingsContext{Profile: prof, Prefs: prof.Prefs()}
+		if msg := agentSettingsAction(c, url.Values{"op": {"uploads"}, "uploaddir": {siblingDir}}); msg != "Upload folder saved." {
+			t.Errorf("agentSettingsAction(sibling %q) = %q, want saved", siblingDir, msg)
+		}
+		gotAgentDir = readAgentPrefs(prof.Prefs()).UploadDir
+		if msg := assistSettingsAction(c, url.Values{"op": {"uploads"}, "uploaddir": {siblingDir}}); msg != "" {
+			t.Errorf("assistSettingsAction(sibling %q) = %q, want empty", siblingDir, msg)
+		}
+		gotAssistDir = readAssistSettings(prof.Prefs()).UploadDir
+	})
+	if gotAgentDir != siblingDir {
+		t.Errorf("agent UploadDir = %q, want %q", gotAgentDir, siblingDir)
+	}
+	if gotAssistDir != siblingDir {
+		t.Errorf("assistant UploadDir = %q, want %q", gotAssistDir, siblingDir)
+	}
+}
+
+// TestSRPrivilegedDownloadsWarningRefreshesInputDelay verifies that when an
+// in-progress download transitions to StateWarning while the downloads bubble
+// has already been open past permInputDelay, b.dl.opened is refreshed so the
+// newly rendered Keep button still enforces a fresh permInputDelay.
+func TestSRPrivilegedDownloadsWarningRefreshesInputDelay(t *testing.T) {
+	firstSent := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="payload.bin"`)
+		fl, _ := w.(http.Flusher)
+		// Send 3-byte prefix first so transfer stays StateInProgress with WarnNone.
+		_, _ = w.Write([]byte{0x7f, 'E', 'L'})
+		if fl != nil {
+			fl.Flush()
+		}
+		select {
+		case firstSent <- struct{}{}:
+		default:
+		}
+		<-release
+		// Complete an ELF binary so post-transfer sniffing triggers StateWarning.
+		_, _ = w.Write(append([]byte{'F', 0x02, 0x01, 0x01, 0x00}, make([]byte, 64)...))
+	}))
+	defer srv.Close()
+
+	h := startUI(t, "about:blank")
+	dlDir := t.TempDir()
+	l := netload.NewLoader()
+	l.AllowPrivateNetwork = true
+	m := download.NewManager(download.Config{
+		Loader:      l,
+		Dir:         func() string { return dlDir },
+		MarkFromWeb: func(string, string, string) error { return nil },
+		Space:       func(string) (int64, bool) { return 1 << 40, true },
+	})
+	t.Cleanup(m.Close)
+
+	dlURL, err := url.Parse(srv.URL + "/payload.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(download.Request{URL: dlURL, UserInitiated: true}); err != nil {
+		t.Fatalf("m.Start: %v", err)
+	}
+	<-firstSent
+
+	var dlID int64
+	waitUntil(t, "download listed", func() bool {
+		if items := m.List(); len(items) > 0 {
+			dlID = items[0].ID
+			return true
+		}
+		return false
+	})
+
+	h.call(func() {
+		h.b.dl.m = m
+		h.b.dl.session = map[int64]bool{dlID: true}
+		h.b.dl.states = map[int64]download.State{dlID: download.StateInProgress}
+		h.b.openDownloadsBubble(false)
+		// Bubble has been open longer than permInputDelay before the warning arrives.
+		h.b.dl.opened = time.Now().Add(-permInputDelay - time.Second)
+	})
+
+	close(release)
+
+	waitUntil(t, "download reaches StateWarning", func() bool {
+		it, ok := m.Get(dlID)
+		return ok && it.State == download.StateWarning
+	})
+
+	var earlyKeep bool
+	var stateAfter download.State
+	h.call(func() {
+		h.b.downloadsChanged(false)
+		hit := fmt.Sprintf("dl:%d:keep", dlID)
+		earlyKeep = h.b.dlActionEarly(hit)
+		h.b.downloadsAction(hit)
+		if it, ok := m.Get(dlID); ok {
+			stateAfter = it.State
+		}
+	})
+	if !earlyKeep {
+		t.Fatal("downloadsChanged did not refresh b.dl.opened when download entered StateWarning")
+	}
+	if stateAfter != download.StateWarning {
+		t.Fatalf("Keep succeeded immediately after StateWarning appeared (state=%v, want StateWarning)", stateAfter)
 	}
 }
 

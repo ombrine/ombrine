@@ -96,7 +96,7 @@ func trustedCertsSettingsAction(c *SettingsContext, f url.Values) string {
 				return i18n.T("settings.trusted_certs.read_failed", "Cannot read the file: {err}", "err", err.Error())
 			}
 			if !pre.Mode().IsRegular() {
-				return i18n.T("settings.trusted_certs.read_failed", "Cannot read the file: {err}", "err", "not a regular file")
+				return i18n.T("settings.trusted_certs.read_failed", "Cannot read the file: {err}", "err", i18n.T("internalpages_passwords.err_not_regular", "not a regular file"))
 			}
 			fh, err := os.Open(path)
 			if err != nil {
@@ -104,7 +104,7 @@ func trustedCertsSettingsAction(c *SettingsContext, f url.Values) string {
 			}
 			if fi, serr := fh.Stat(); serr != nil || !fi.Mode().IsRegular() {
 				fh.Close()
-				return i18n.T("settings.trusted_certs.read_failed", "Cannot read the file: {err}", "err", "not a regular file")
+				return i18n.T("settings.trusted_certs.read_failed", "Cannot read the file: {err}", "err", i18n.T("internalpages_passwords.err_not_regular", "not a regular file"))
 			}
 			data, err = io.ReadAll(io.LimitReader(fh, netload.MaxExtraRootsPEM+1))
 			fh.Close()

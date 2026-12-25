@@ -1607,6 +1607,57 @@ func (l SelectorList) String() string {
 	return strings.Join(parts, ", ")
 }
 
+// TestsAttr reports whether any selector in l tests an attribute with the
+// given name (ASCII case-insensitive), at any depth inside functional
+// pseudo-classes, ::slotted(), ::part() pseudo-classes or nesting lists.
+// The walk is bounded (depth and node count); when a bound is hit it
+// answers true (conservative).
+func (l SelectorList) TestsAttr(name string) bool {
+	low := asciiLower(name)
+	budget := 1 << 16
+	return listTestsAttr(l, low, 0, &budget)
+}
+
+func listTestsAttr(l SelectorList, low string, depth int, budget *int) bool {
+	if depth > maxSelectorDepth+2 {
+		return true
+	}
+	for _, s := range l {
+		if s == nil {
+			continue
+		}
+		for i := range s.compounds {
+			for j := range s.compounds[i].simples {
+				if simpleTestsAttr(&s.compounds[i].simples[j], low, depth, budget) {
+					return true
+				}
+			}
+		}
+		for j := range s.partSimples() {
+			if simpleTestsAttr(&s.partSimples()[j], low, depth, budget) {
+				return true
+			}
+		}
+		if listTestsAttr(s.slotted(), low, depth+1, budget) {
+			return true
+		}
+	}
+	return false
+}
+
+func simpleTestsAttr(x *simple, low string, depth int, budget *int) bool {
+	if *budget--; *budget < 0 {
+		return true
+	}
+	if x.kind == skAttr && x.name == low {
+		return true
+	}
+	if x.sub != nil {
+		return listTestsAttr(x.sub, low, depth+1, budget)
+	}
+	return false
+}
+
 func (s simple) String() string {
 	switch s.kind {
 	case skType:

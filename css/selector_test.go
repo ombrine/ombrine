@@ -353,3 +353,60 @@ func TestSelectorStringCombinators(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectorListTestsAttr(t *testing.T) {
+	yes := []string{
+		`[value]`,
+		`input[VALUE^="H"]`,
+		`input[\76 alue="x"]`,
+		`input[|value^="H"]`,
+		`input[*|value^="H"]`,
+		`input:not(:lang('"'))[value^="H"]`,
+		`input:not(:lang("\""))[value^="H"]`,
+		`input:not([a\"])[value^="H"]`,
+		`a\", input[value^="H"]`,
+		`input:not(:state(\"))[value^="H"]`,
+		`div::part(a\"), input[value^="H"]`,
+		`div::part(foo):not([value^="H"])`,
+		`::slotted([value^="H"])`,
+		`input:nth-child(1 of [value^="H"])`,
+		`input:nth-last-child(1 of [value^="H"])`,
+		`form:has(input[value*="a"])`,
+		`input:is(invalid, [value="a"])`,
+		`input:where(invalid, [value="a"])`,
+		`:host([value="a"])`,
+		`:host-context([value="a"])`,
+	}
+	for _, sel := range yes {
+		l, err := ParseSelector(sel)
+		if err != nil {
+			t.Fatalf("ParseSelector(%q): %v", sel, err)
+		}
+		if !l.TestsAttr("value") {
+			t.Errorf("TestsAttr(%q, \"value\") = false, want true", sel)
+		}
+		if !l.TestsAttr("VALUE") {
+			t.Errorf("TestsAttr(%q, \"VALUE\") = false, want true", sel)
+		}
+	}
+
+	no := []string{
+		`input[type="password"]`,
+		`div[data-value="x"]`,
+		`.foo[name="value"]`,
+		`input:not(:lang("value"))`,
+		`input:not(:state(value))`,
+		`div::part(value)`,
+		`::slotted(.value)`,
+		`#value.value`,
+	}
+	for _, sel := range no {
+		l, err := ParseSelector(sel)
+		if err != nil {
+			t.Fatalf("ParseSelector(%q): %v", sel, err)
+		}
+		if l.TestsAttr("value") {
+			t.Errorf("TestsAttr(%q, \"value\") = true, want false", sel)
+		}
+	}
+}

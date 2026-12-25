@@ -689,7 +689,7 @@ func (d *Doc) AgentQuery(selector string, max int) (out []*dom.Node, err error) 
 	if len(selector) > 4096 {
 		return nil, errors.New("selector too long")
 	}
-	if _, err := d.ds.doc.Node.QuerySelector(selector); err != nil {
+	if _, err := css.ParseSelector(selector); err != nil {
 		return nil, fmt.Errorf("invalid selector: %v", err)
 	}
 	if agentSelectorTestsValue(selector) && agentPasswordValueDoc(d.ds, 0) {
@@ -707,44 +707,16 @@ func (d *Doc) AgentQuery(selector string, max int) (out []*dom.Node, err error) 
 
 // agentSelectorTestsValue reports a selector that tests a value
 // attribute anywhere ([value], [*|value=...], inside :has(), :not(),
-// :is(), escaped names included: the parsed form is checked). An
-// unparsable selector counts if it mentions value or an escape.
+// :is(), ::slotted(), ::part(), escaped names included) by inspecting
+// the parsed selector AST. An unparsable selector counts if it mentions
+// value or an escape.
 func agentSelectorTestsValue(sel string) bool {
 	l, err := css.ParseSelector(sel)
 	if err != nil {
 		low := strings.ToLower(sel)
 		return strings.Contains(low, "value") || strings.Contains(low, `\`)
 	}
-	s := l.String() // attribute names decoded, values quoted
-	var quote byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case quote != 0:
-			if c == '\\' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-		case c == '\\':
-			i++ // escaped char in identifier/selector must not toggle quote state
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '[':
-			r := strings.TrimLeft(s[i+1:], " \t\r\n\f")
-			// Strip optional CSS attribute namespace prefix (|attr, *|attr, ns|attr),
-			// without confusing it with the |= dash-match operator.
-			if bar := strings.IndexByte(r, '|'); bar >= 0 && (bar+1 >= len(r) || r[bar+1] != '=') {
-				if !strings.ContainsAny(r[:bar], "]=~^$ \t\r\n\f") {
-					r = r[bar+1:]
-				}
-			}
-			if len(r) >= 5 && strings.EqualFold(r[:5], "value") && (len(r) == 5 || strings.IndexByte("=~|^$*] \t\r\n\f", r[5]) >= 0) {
-				return true
-			}
-		}
-	}
-	return false
+	return l.TestsAttr("value")
 }
 
 // agentPasswordValueDoc reports a password field with a non-empty value

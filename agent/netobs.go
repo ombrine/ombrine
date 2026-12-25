@@ -16,10 +16,9 @@ import (
 // Network observation: WrapLoader installs a netload.Observer (every
 // Fetch with its outcome; it also fails fetches of tabs emulating
 // offline). The loader's Blocker is left alone: the engine recognizes
-// the content blocker by its type. Requests are attributed to a tab's Recorder by the page
-// that started them (engine.PageFromContext: engine fetches carry their
-// document's context) or, for fetches without it (fetch()/XHR from
-// webapi), by the top-level URL the request belongs to.
+// the content blocker by its type. Requests are attributed to a tab's
+// Recorder strictly by the page that started them (engine.PageFromContext:
+// engine and webapi fetches carry their document's context).
 
 var registry struct {
 	sync.RWMutex

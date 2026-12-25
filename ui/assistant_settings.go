@@ -451,7 +451,11 @@ func assistSettingsAction(c *engine.SettingsContext, f url.Values) string {
 		x.chatsChanged()
 		return i18n.T("settings.assistant.chats_deleted", "Saved chats deleted.")
 	case "uploads":
-		d, msg := checkUploadDir(f.Get("uploaddir"))
+		var extra []string
+		if c.Profile != nil && c.Profile.Dir() != "" {
+			extra = append(extra, c.Profile.Dir())
+		}
+		d, msg := checkUploadDir(f.Get("uploaddir"), extra...)
 		if msg != "" {
 			return msg
 		}

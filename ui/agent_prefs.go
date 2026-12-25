@@ -119,6 +119,32 @@ func pathWithinDir(path, root string) bool {
 	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
 }
 
+// resolvePathPrefix resolves symlinks in p, falling back to resolving its
+// longest existing ancestor so containment checks still hold when p itself
+// does not yet exist on disk.
+func resolvePathPrefix(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	var tail []string
+	cur := p
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r
+		}
+	}
+}
+
 // checkUploadDir validates an upload directory: empty (uploads off) or
 // an absolute path of an existing directory. It returns the cleaned path.
 func checkUploadDir(s string, extraProtected ...string) (string, string) {
@@ -140,10 +166,7 @@ func checkUploadDir(s string, extraProtected ...string) (string, string) {
 	if err != nil || !fi.IsDir() {
 		return "", i18n.T("settings.agent_control.no_folder", "The upload folder does not exist or is not a folder.")
 	}
-	resolved := s
-	if r, err := filepath.EvalSymlinks(s); err == nil {
-		resolved = r
-	}
+	resolved := resolvePathPrefix(s)
 	var protected []string
 	for _, p := range extraProtected {
 		if p != "" {
@@ -156,12 +179,12 @@ func checkUploadDir(s string, extraProtected ...string) (string, string) {
 	if d, err := profile.DefaultCacheDir(); err == nil {
 		protected = append(protected, d)
 	}
+	// Reject directories inside OR containing any protected directory:
+	// upload tools read arbitrary relative subpaths under UploadDir.
 	for _, p := range protected {
-		rp := p
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			rp = r
-		}
-		if pathWithinDir(resolved, rp) || pathWithinDir(s, p) {
+		rp := resolvePathPrefix(p)
+		if pathWithinDir(resolved, rp) || pathWithinDir(s, p) ||
+			pathWithinDir(rp, resolved) || pathWithinDir(p, s) {
 			return "", i18n.T("settings.agent_control.bad_path", "Not a valid folder path.")
 		}
 	}

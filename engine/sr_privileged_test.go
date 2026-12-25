@@ -12,6 +12,7 @@ import (
 
 	"browser/dom"
 	"browser/download"
+	"browser/internal/i18n"
 	"browser/netload"
 	"browser/profile"
 	"browser/profile/vault"
@@ -74,8 +75,9 @@ func TestSRPrivilegedNamedPopupCrossOriginHijack(t *testing.T) {
 }
 
 // TestSRPrivilegedAgentSelectorValueBypass verifies that CSS selectors using
-// escaped quotes in identifiers or namespace prefixes cannot bypass the
-// password value-attribute selector guard.
+// escaped quotes, namespace prefixes, or unescaped debug-serialized parts
+// (:lang, :state, attribute/type names, ::part, ::slotted, :nth-child of)
+// cannot bypass the password value-attribute selector guard.
 func TestSRPrivilegedAgentSelectorValueBypass(t *testing.T) {
 	bypass := []string{
 		`input:not(.\")[value^="s"]`,
@@ -83,6 +85,22 @@ func TestSRPrivilegedAgentSelectorValueBypass(t *testing.T) {
 		`input[|value^="s"]`,
 		`input[*|value^="s"]`,
 		`input[foo|value="s"]`,
+		// Five bypass constructs that previously emitted unescaped quotes in
+		// css.SelectorList.String():
+		`input:not(:lang('"'))[value^="H"]`,
+		`input:not(:lang("\""))[value^="H"]`,
+		`input:not([a\"])[value^="H"]`,
+		`a\", input[value^="H"]`,
+		`input:not(:state(\"))[value^="H"]`,
+		`div::part(a\"), input[value^="H"]`,
+		// Nested functional and shadow selector constructs:
+		`div::part(foo):not([value^="H"])`,
+		`::slotted([value^="H"])`,
+		`input:nth-child(1 of [value^="H"])`,
+		`input:nth-last-child(1 of [value^="H"])`,
+		`input:is(invalid, [value^="H"])`,
+		`input:where(invalid, [value^="H"])`,
+		`form:has([value^="H"])`,
 	}
 	for _, sel := range bypass {
 		if !agentSelectorTestsValue(sel) {
@@ -90,10 +108,79 @@ func TestSRPrivilegedAgentSelectorValueBypass(t *testing.T) {
 		}
 	}
 	// Legitimate selectors without value attribute checks remain allowed.
-	for _, ok := range []string{`input[type="password"]`, `div[data-value="x"]`, `.foo[name="value"]`} {
+	for _, ok := range []string{
+		`input[type="password"]`,
+		`div[data-value="x"]`,
+		`.foo[name="value"]`,
+		`input:not(:lang("value"))`,
+		`div::part(value)`,
+	} {
 		if agentSelectorTestsValue(ok) {
 			t.Errorf("agentSelectorTestsValue(%q) = true, want false", ok)
 		}
+	}
+}
+
+// TestSRPrivilegedAgentQueryPasswordSelectorBypass verifies end-to-end that
+// Doc.AgentQuery refuses all five quote-injection bypass selectors on a page
+// containing a password input with a value attribute, while still allowing
+// selectors that do not test value.
+func TestSRPrivilegedAgentQueryPasswordSelectorBypass(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!DOCTYPE html><form><input id="pw" type="password" value="Hunter2Secret"></form>`))
+	}))
+	defer srv.Close()
+
+	tp := newWebPage(t)
+	tp.load(srv.URL + "/")
+	tp.waitFor("pw loaded", func(d *Doc) bool { return d.Document().GetElementByID("pw") != nil })
+
+	bypasses := []struct {
+		name string
+		sel  string
+	}{
+		{"baseline", `input[value^="H"]`},
+		{"lang-quote", `input:not(:lang('"'))[value^="H"]`},
+		{"attr-name-quote", `input:not([a\"])[value^="H"]`},
+		{"type-quote", `a\", input[value^="H"]`},
+		{"state-quote", `input:not(:state(\"))[value^="H"]`},
+		{"part-quote", `div::part(a\"), input[value^="H"]`},
+	}
+	for _, tc := range bypasses {
+		var nodes []*dom.Node
+		var err error
+		tp.do(func(d *Doc) { nodes, err = d.AgentQuery(tc.sel, 10) })
+		if err == nil || len(nodes) != 0 {
+			t.Errorf("%s (%q): AgentQuery returned %d nodes, err=%v; want error and 0 nodes", tc.name, tc.sel, len(nodes), err)
+		}
+	}
+
+	var nodes []*dom.Node
+	var err error
+	tp.do(func(d *Doc) { nodes, err = d.AgentQuery(`input[type="password"]`, 10) })
+	if err != nil || len(nodes) != 1 {
+		t.Errorf("legitimate selector input[type=\"password\"]: got %d nodes, err=%v; want 1 node, nil err", len(nodes), err)
+	}
+}
+
+// TestSRPrivilegedTrustedCertsNonRegularTranslated verifies that rejecting a
+// non-regular path in trustedCertsSettingsAction uses a translated error
+// string rather than hardcoded English.
+func TestSRPrivilegedTrustedCertsNonRegularTranslated(t *testing.T) {
+	prev := i18n.Current()
+	i18n.SetLanguage(i18n.Spanish)
+	t.Cleanup(func() { i18n.SetLanguage(prev) })
+
+	prof := profile.OpenInMemory()
+	t.Cleanup(func() { prof.Close() })
+	c := &SettingsContext{Profile: prof, Prefs: prof.Prefs()}
+	msg := trustedCertsSettingsAction(c, url.Values{"op": {"add"}, "path": {t.TempDir()}})
+	if strings.Contains(msg, "not a regular file") {
+		t.Errorf("trustedCertsSettingsAction returned untranslated English error in Spanish locale: %q", msg)
+	}
+	if !strings.Contains(msg, "no es un archivo normal") {
+		t.Errorf("trustedCertsSettingsAction message = %q, want translated Spanish error", msg)
 	}
 }
 
