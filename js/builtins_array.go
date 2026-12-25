@@ -17,7 +17,7 @@ func idxKey64(i int64) PropertyKey {
 // objects that keep their index properties as dense elements (no index
 // key in the shape) store v there without building the key string.
 func (rt *Runtime) createDataIdx(o *Object, i int64, v Value) error {
-	if o.ex == nil && i >= 0 && i < 4294967295 && o.shape.idxKeys == 0 && o.flags&ofNoElems == 0 {
+	if o.flags&(ofExotic|ofNoElems|ofProtoWatched) == 0 && i >= 0 && i < 4294967295 && o.shape.idxKeys == 0 {
 		u := uint32(i)
 		if !(o.class == classArray && u >= o.alen && o.flags&ofLengthRO != 0) {
 			if i < int64(len(o.elems)) {
@@ -43,25 +43,57 @@ func (rt *Runtime) createDataIdx(o *Object, i int64, v Value) error {
 }
 
 func (rt *Runtime) getIdx(o *Object, i int64) (Value, error) {
-	if o.ex == nil && i >= 0 && i < int64(len(o.elems)) {
-		if v := o.elems[i]; v.kind != kindEmpty {
-			return v, nil
+	if o.flags&ofExotic == 0 && i >= 0 {
+		if i < int64(len(o.elems)) {
+			if v := o.elems[i]; v.kind != kindEmpty {
+				return v, nil
+			}
+		}
+		if o.class == classArray && o.proto == rt.arrayProto && rt.noIndexedProto && o.shape.idxKeys == 0 && i < 4294967295 {
+			return Undefined, nil
 		}
 	}
 	return o.get(rt, idxKey64(i), o.Value())
 }
 
 func (rt *Runtime) setIdx(o *Object, i int64, v Value) error {
-	if o.ex == nil && i >= 0 && i < int64(len(o.elems)) && o.elems[i].kind != kindEmpty {
-		o.elems[i] = v
-		return nil
+	if o.flags&ofExotic == 0 && i >= 0 {
+		if i < int64(len(o.elems)) {
+			if o.elems[i].kind != kindEmpty {
+				o.elems[i] = v
+				return nil
+			}
+			if o.class == classArray && o.proto == rt.arrayProto && rt.noIndexedProto && o.flags&(ofNoElems|ofNonExtensible|ofProtoWatched) == 0 && o.shape.idxKeys == 0 && (uint32(i) < o.alen || o.flags&ofLengthRO == 0) {
+				o.elems[i] = v
+				if uint32(i) >= o.alen {
+					o.alen = uint32(i) + 1
+				}
+				return nil
+			}
+		} else if i < maxDenseElems && o.class == classArray && o.proto == rt.arrayProto && rt.noIndexedProto && o.flags&(ofNoElems|ofNonExtensible|ofProtoWatched) == 0 && o.shape.idxKeys == 0 {
+			u := uint32(i)
+			if (u < o.alen || o.flags&ofLengthRO == 0) && o.elemsOK(u) {
+				if err := rt.setElem(o, u, v); err != nil {
+					return err
+				}
+				if u >= o.alen {
+					o.alen = u + 1
+				}
+				return nil
+			}
+		}
 	}
 	return rt.setProp(o, idxKey64(i), v)
 }
 
 func (rt *Runtime) hasIdx(o *Object, i int64) (bool, error) {
-	if o.ex == nil && i >= 0 && i < int64(len(o.elems)) && o.elems[i].kind != kindEmpty {
-		return true, nil
+	if o.flags&ofExotic == 0 && i >= 0 {
+		if i < int64(len(o.elems)) && o.elems[i].kind != kindEmpty {
+			return true, nil
+		}
+		if o.class == classArray && o.proto == rt.arrayProto && rt.noIndexedProto && o.shape.idxKeys == 0 && i < 4294967295 {
+			return false, nil
+		}
 	}
 	return o.hasProperty(rt, idxKey64(i))
 }
@@ -71,7 +103,7 @@ func (rt *Runtime) delIdx(o *Object, i int64) error {
 }
 
 func (rt *Runtime) setLength(o *Object, n int64) error {
-	if o.class == classArray && o.ex == nil && o.flags&ofLengthRO == 0 && n >= 0 && n <= math.MaxUint32 {
+	if o.class == classArray && o.flags&(ofExotic|ofLengthRO) == 0 && n >= 0 && n <= math.MaxUint32 {
 		if uint32(n) >= o.alen {
 			o.alen = uint32(n)
 			return nil
@@ -106,7 +138,7 @@ func (rt *Runtime) plainSpecies(o *Object) bool {
 // fastArray reports whether o is a plain extensible array whose elements
 // can be manipulated directly.
 func fastArray(o *Object) bool {
-	return o.class == classArray && o.ex == nil && o.flags&(ofNoElems|ofLengthRO|ofNonExtensible) == 0 &&
+	return o.class == classArray && o.flags&(ofExotic|ofNoElems|ofLengthRO|ofNonExtensible|ofProtoWatched) == 0 &&
 		len(o.elems) == int(o.alen) && o.shape.idxKeys == 0
 }
 
@@ -157,7 +189,7 @@ func (rt *Runtime) thisObjLen(this Value) (*Object, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	if o.class == classArray && o.ex == nil {
+	if o.class == classArray && o.flags&ofExotic == 0 {
 		return o, int64(o.alen), nil
 	}
 	n, err := rt.lengthOf(o)
@@ -672,7 +704,7 @@ func (rt *Runtime) initArray() {
 				return Undefined, rt.typeError("Invalid array length")
 			}
 			k := int64(0)
-			if fastArray(a) && int64(len(a.elems)) == n && eo.class == classArray && eo.ex == nil && n+l < maxDenseElems {
+			if fastArray(a) && int64(len(a.elems)) == n && eo.class == classArray && eo.flags&ofExotic == 0 && n+l < maxDenseElems {
 				if err := rt.chargeMem(int(l) * 32); err != nil {
 					return Undefined, err
 				}
@@ -846,7 +878,7 @@ func (rt *Runtime) initArray() {
 					return Undefined, err
 				}
 				var v Value
-				if o.ex == nil && k < int64(len(o.elems)) && o.elems[k].kind != kindEmpty {
+				if o.flags&ofExotic == 0 && k < int64(len(o.elems)) && o.elems[k].kind != kindEmpty {
 					v = o.elems[k] // HasProperty and Get of a dense element
 				} else {
 					has, err := rt.hasIdx(o, k)
@@ -1116,7 +1148,7 @@ func (rt *Runtime) initArray() {
 		}
 		target := arg(args, 0)
 		for ; k < n; k++ {
-			if o.ex == nil && k < int64(len(o.elems)) {
+			if o.flags&ofExotic == 0 && k < int64(len(o.elems)) {
 				if v := o.elems[k]; v.kind != kindEmpty {
 					if strictEquals(v, target) {
 						return Number(float64(k)), nil

@@ -294,7 +294,12 @@ func (rt *Runtime) regexpMatch(o *Object, r *regexpObj, s *jsString) (*regexp.Ma
 		return nil, 0, nil
 	}
 	m := &rt.rxs().m
-	ok, err := r.re.ExecInto(m, s.units(), int(li))
+	var ok bool
+	if s.ascii {
+		ok, err = r.re.ExecASCIIInto(m, s.flat(), int(li))
+	} else {
+		ok, err = r.re.ExecInto(m, s.units(), int(li))
+	}
 	if err != nil {
 		return nil, 0, rt.regexpError(err)
 	}
@@ -872,6 +877,23 @@ func (rt *Runtime) initRegExp() {
 		s, err := rt.argStr(args, 0)
 		if err != nil {
 			return Undefined, err
+		}
+		if r := rt.pristineRegexp(o); r != nil && o.flags&ofExotic == 0 && o.shape.lookup(wkey("lastIndex")) == 0 && o.shape.props[0].flags&pWritable != 0 && o.slots[0].kind != kindAccessor {
+			prev := o.slots[0]
+			if !sameValue(prev, Int(0)) {
+				o.slots[0] = Int(0)
+			}
+			m, idx, err := rt.regexpMatch(o, r, s)
+			if err != nil {
+				return Undefined, err
+			}
+			if !sameValue(o.slots[0], prev) {
+				o.slots[0] = prev
+			}
+			if m == nil {
+				return Int(-1), nil
+			}
+			return Int(idx), nil
 		}
 		prev, err := o.getV(rt, wkey("lastIndex"))
 		if err != nil {
@@ -1539,6 +1561,37 @@ func (rt *Runtime) regexpSplit(o *Object, sv, limv Value) (Value, error) {
 func (rt *Runtime) searchFrom(r *regexpObj, s *jsString, q int, only bool) (*regexp.Match, error) {
 	re := r.re
 	m := &rt.rxs().m
+	if s.ascii {
+		f := s.flat()
+		if re.Flags().Sticky || only {
+			for i := q; i <= len(f); i++ {
+				ok, err := re.ExecASCIIInto(m, f, i)
+				if err != nil {
+					return nil, rt.regexpError(err)
+				}
+				if ok {
+					return m, nil
+				}
+				if only {
+					break
+				}
+				if i&0xfff == 0 {
+					if err := rt.checkInterrupt(); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return nil, nil
+		}
+		ok, err := re.ExecASCIIInto(m, f, q)
+		if err != nil {
+			return nil, rt.regexpError(err)
+		}
+		if !ok {
+			return nil, nil
+		}
+		return m, nil
+	}
 	u := s.units()
 	if re.Flags().Sticky || only {
 		// sticky regexps match only at the start position: try each one

@@ -19,7 +19,7 @@ type agRequest struct {
 // functions and async generators).
 type generator struct {
 	state    genState
-	frame    *frame
+	frame    frame
 	saved    []Value
 	handlers []handler // sp relative to frame base
 	lastOp   int32
@@ -49,12 +49,12 @@ func (rt *Runtime) newGenFrame(fn *Object, this Value, args []Value) (*generator
 	}
 	copy(vm.stack[base:], args)
 	vm.sp = base + len(args)
-	f := &frame{}
+	g := &generator{state: genSuspendedStart}
+	f := &g.frame
 	if err := vm.setupFrame(f, fn, code, base, len(args), this, Undefined); err != nil {
 		vm.sp = base
 		return nil, err
 	}
-	g := &generator{state: genSuspendedStart, frame: f}
 	f.gen = g
 	g.saved = append([]Value(nil), vm.stack[base:vm.sp]...)
 	rt.alloc(allocObject + 400 + 32*cap(g.saved))
@@ -63,30 +63,32 @@ func (rt *Runtime) newGenFrame(fn *Object, this Value, args []Value) (*generator
 	}
 	vm.sp = base
 	f.base = 0
-	f.lb -= base
+	f.lb -= int32(base)
 	return g, nil
 }
 
 // suspend saves the frame state of a yielding/awaiting entry frame.
 func (vm *vm) suspend(f *frame, op int32) {
 	g := f.gen
-	if n := vm.sp - f.base; n > cap(g.saved) {
+	base := int(f.base)
+	if n := vm.sp - base; n > cap(g.saved) {
 		vm.rt.alloc(32 * n)
 	}
-	g.saved = append(g.saved[:0], vm.stack[f.base:vm.sp]...)
+	g.saved = append(g.saved[:0], vm.stack[base:vm.sp]...)
 	g.handlers = g.handlers[:0]
 	for _, h := range vm.handlers[f.hbase:] {
-		h.sp -= f.base
+		h.sp -= base
 		g.handlers = append(g.handlers, h)
 	}
 	vm.handlers = vm.handlers[:f.hbase]
-	for i := f.base; i < vm.sp; i++ {
+	for i := base; i < vm.sp; i++ {
 		vm.stack[i] = Undefined
 	}
-	vm.sp = f.base
+	vm.sp = base
 	f.lb -= f.base
 	f.base = 0
-	vm.frames = vm.frames[:len(vm.frames)-1]
+	g.frame = *f
+	vm.popFrame()
 	vm.rt.callDepth--
 	g.lastOp = op
 	if op == opInitialYield {
@@ -113,9 +115,8 @@ func (g *generator) resume(rt *Runtime, v Value, mode int) (Value, error) {
 		rt.callDepth--
 		return Undefined, rt.rangeError("Maximum call stack size exceeded")
 	}
-	f := g.frame
 	base := vm.sp
-	if err := vm.ensure(base + len(g.saved) + f.code.maxStack + 4); err != nil {
+	if err := vm.ensure(base + len(g.saved) + g.frame.code.maxStack + 4); err != nil {
 		rt.callDepth--
 		return Undefined, err
 	}
@@ -125,23 +126,25 @@ func (g *generator) resume(rt *Runtime, v Value, mode int) (Value, error) {
 		g.saved[i] = Undefined
 	}
 	g.saved = g.saved[:0]
-	f.base = base
-	f.lb += base
-	f.hbase = len(vm.handlers)
+	hbase := len(vm.handlers)
 	for _, h := range g.handlers {
 		h.sp += base
 		vm.handlers = append(vm.handlers, h)
 	}
 	g.handlers = g.handlers[:0]
-	f.entry = true
-	f.ret = -1
 	if g.state == genSuspendedYield {
 		vm.stack[vm.sp] = v
 		vm.stack[vm.sp+1] = Int(mode)
 		vm.sp += 2
 	}
 	g.state = genExecuting
-	vm.frames = append(vm.frames, f)
+	nf := vm.pushFrame()
+	*nf = g.frame
+	nf.base = int32(base)
+	nf.lb += int32(base)
+	nf.hbase = int32(hbase)
+	nf.entry = true
+	nf.ret = -1
 	vm.reentry++
 	res, err := vm.run()
 	vm.reentry--
@@ -618,7 +621,7 @@ func (rt *Runtime) initAsyncFromSync() {
 
 // code returns the generator's function code (nil if unknown).
 func (g *generator) code() *FuncCode {
-	if g == nil || g.frame == nil {
+	if g == nil {
 		return nil
 	}
 	return g.frame.code

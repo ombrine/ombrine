@@ -401,6 +401,16 @@ func (rt *Runtime) call(fn *Object, this Value, args []Value) (Value, error) {
 		}
 		return rt.vm.callClosure(fn, this, args, nil, false)
 	case fkBound:
+		// Fast path for a single-level bound function with no bound args:
+		// avoids allocating the chain and argument slices.
+		if b := fd.bound; b.target != nil && (b.target.fn == nil || b.target.fn.kind != fkBound) && len(b.args) == 0 {
+			if err := rt.enterCall(); err != nil {
+				return Undefined, err
+			}
+			v, err := rt.call(b.target, b.this, args)
+			rt.callDepth--
+			return v, err
+		}
 		// Unwrap bound function chains iteratively into one argument slice to
 		// avoid quadratic O(D*K) transient allocations and Go stack growth,
 		// while still charging the chain length to rt.callDepth.
@@ -439,8 +449,9 @@ func (rt *Runtime) call(fn *Object, this Value, args []Value) (Value, error) {
 		}
 		copy(all[off:], args)
 		rt.callDepth += len(chain)
-		defer func() { rt.callDepth -= len(chain) }()
-		return rt.call(cur, chain[len(chain)-1].this, all)
+		v, err := rt.call(cur, chain[len(chain)-1].this, all)
+		rt.callDepth -= len(chain)
+		return v, err
 	case fkProxy:
 		return rt.proxyCall(fn, this, args)
 	}
@@ -503,6 +514,17 @@ func (rt *Runtime) construct(fn *Object, args []Value, newTarget *Object) (Value
 		}
 		return rt.vm.callClosure(fn, this.Value(), args, newTarget, true)
 	case fkBound:
+		if b := fd.bound; b.target != nil && (b.target.fn == nil || b.target.fn.kind != fkBound) && len(b.args) == 0 {
+			if err := rt.enterCall(); err != nil {
+				return Undefined, err
+			}
+			if newTarget == fn {
+				newTarget = b.target
+			}
+			v, err := rt.construct(b.target, args, newTarget)
+			rt.callDepth--
+			return v, err
+		}
 		var chain []*boundFunc
 		total := len(args)
 		cur := fn
@@ -541,8 +563,9 @@ func (rt *Runtime) construct(fn *Object, args []Value, newTarget *Object) (Value
 		}
 		copy(all[off:], args)
 		rt.callDepth += len(chain)
-		defer func() { rt.callDepth -= len(chain) }()
-		return rt.construct(cur, all, newTarget)
+		v, err := rt.construct(cur, all, newTarget)
+		rt.callDepth -= len(chain)
+		return v, err
 	case fkProxy:
 		return rt.proxyConstruct(fn, args, newTarget)
 	}

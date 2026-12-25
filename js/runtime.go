@@ -28,6 +28,7 @@ type globalBinding struct {
 type Env struct {
 	slots  []Value
 	parent *Env
+	grand  *Env // parent.parent (2-hop skip pointer; fits in 64-byte size class)
 	desc   *scopeDesc
 	with   *Object
 	vars   map[string]Value // vars added by sloppy direct eval
@@ -44,16 +45,17 @@ type Runtime struct {
 	// share a shape with ordinary objects: every shape-keyed inline cache
 	// (own slot, prototype holder, deep, add-property transition) then
 	// cannot replay a lookup made on an ordinary object for an Array.
-	arrayShape *Shape
-	aiCache    arrayIterCache
-	clShapes   *closureShapeSet
-	nNative    int            // native function objects created (NativeFunctionCount)
-	natives    []nativeRec    // builtins being run, outermost first (stacktrace.go)
-	builtins   []*Object      // pristine native functions created in initRealm (MatchingBuiltin)
-	inInit     bool           // true while initRealm is creating intrinsics
-	ctorProto  ctorProtoCache // ctorPrototype (function.go)
-	global     *Object
-	globalLex  map[string]*globalBinding
+	arrayShape     *Shape
+	noIndexedProto bool // true while Array.prototype & Object.prototype have no indexed properties, exotic hooks, or altered prototypes
+	aiCache        arrayIterCache
+	clShapes       *closureShapeSet
+	nNative        int            // native function objects created (NativeFunctionCount)
+	natives        []nativeRec    // builtins being run, outermost first (stacktrace.go)
+	builtins       []*Object      // pristine native functions created in initRealm (MatchingBuiltin)
+	inInit         bool           // true while initRealm is creating intrinsics
+	ctorProto      ctorProtoCache // ctorPrototype (function.go)
+	global         *Object
+	globalLex      map[string]*globalBinding
 	// codeCachePart is the code cache partition (codecache.go; "" = off)
 	codeCachePart string
 
@@ -169,6 +171,11 @@ func New() *Runtime {
 	}
 	rt.vm = newVM(rt)
 	rt.initRealm()
+	rt.noIndexedProto = true
+	rt.objectProto.flags |= ofProtoWatched
+	rt.objectProto.internal = rt
+	rt.arrayProto.flags |= ofProtoWatched
+	rt.arrayProto.internal = rt
 	return rt
 }
 
@@ -712,7 +719,7 @@ func (rt *Runtime) arrayCreate(length int64, proto *Object) (*Object, error) {
 func (rt *Runtime) newStringObject(s *jsString, proto *Object) *Object {
 	rt.alloc(allocObject)
 	o := &Object{shape: rt.emptyShape, proto: proto, class: classString, x: &objExtra{primitive: strVal(s)}}
-	o.ex = stringExotic{}
+	o.setExotic(stringExotic{})
 	o.setOwn(wkey("length"), Number(float64(s.n)), 0)
 	return o
 }

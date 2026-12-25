@@ -27,26 +27,28 @@ const (
 )
 
 type inst struct {
-	op     opcode
-	back   bool
-	ic     bool
-	ml     bool
-	neg    bool
-	greedy bool
-	akind  assertKind
-	c      rune
-	cs     []rune
-	cls    *classMatcher
-	str    []uint16
-	sub    *inst
-	follow *inst         // opStar: single-char instruction that must match next (optional)
-	guard  *classMatcher // opSplit: first code units of branch x (forward, not nullable); others skip x
-	x, y   int
-	r      int
-	min    int
-	max    int
-	lo, hi int
-	refs   []int
+	op        opcode
+	back      bool
+	ic        bool
+	ml        bool
+	neg       bool
+	greedy    bool
+	akind     assertKind
+	asciiFold byte // opCharSet: lowercase ASCII letter ('a'..'z'), or 0 if no ASCII variant
+	c         rune
+	cs        []rune
+	cls       *classMatcher
+	str       []uint16
+	asciiStr  string // opStr: ASCII bytes when every unit in str is < 128
+	sub       *inst
+	follow    *inst         // opStar: single-char instruction that must match next (optional)
+	guard     *classMatcher // opSplit: first code units of branch x (forward, not nullable); others skip x
+	x, y      int
+	r         int
+	min       int
+	max       int
+	lo, hi    int
+	refs      []int
 
 	// followSet (opStar, forward): first code units of the rest of the
 	// sequence after the loop (optional; used when follow is nil)
@@ -93,7 +95,14 @@ func (c *compiler) singleInst(n *node, back bool) *inst {
 		if n.ic {
 			vs := caseVariants(n.c, c.unicode)
 			if len(vs) > 1 {
-				return &inst{op: opCharSet, cs: vs, back: back}
+				var fold byte
+				for _, v := range vs {
+					if (v >= 'a' && v <= 'z') || (v >= 'A' && v <= 'Z') {
+						fold = byte(v | 0x20)
+						break
+					}
+				}
+				return &inst{op: opCharSet, cs: vs, asciiFold: fold, back: back}
 			}
 		}
 		return &inst{op: opChar, c: n.c, back: back}
@@ -261,7 +270,22 @@ func (c *compiler) compSeq(kids []*node, back bool) {
 			c.emit(inst{op: opChar, c: combine(rune(it.str[0]), rune(it.str[1])), back: back})
 			return
 		}
-		c.emit(inst{op: opStr, str: it.str, back: back})
+		var asciiStr string
+		allASCII := true
+		for _, u := range it.str {
+			if u >= 128 {
+				allASCII = false
+				break
+			}
+		}
+		if allASCII {
+			b := make([]byte, len(it.str))
+			for i, u := range it.str {
+				b[i] = byte(u)
+			}
+			asciiStr = string(b)
+		}
+		c.emit(inst{op: opStr, str: it.str, asciiStr: asciiStr, back: back})
 	}
 	if back {
 		for i := len(items) - 1; i >= 0; i-- {
@@ -523,6 +547,43 @@ func (c *compiler) literalPrefix(n *node) []uint16 {
 	}
 	walk(n)
 	return out
+}
+
+// pureASCIILiteral returns the exact ASCII string matched by n if n (with no
+// capturing groups) matches only that non-empty literal ASCII byte sequence.
+func (c *compiler) pureASCIILiteral(n *node) (string, bool) {
+	var buf []byte
+	var walk func(n *node, depth int) bool
+	walk = func(n *node, depth int) bool {
+		if depth > maxNesting {
+			return false
+		}
+		switch n.kind {
+		case nEmpty:
+			return true
+		case nChar:
+			if n.c < 0 || n.c >= 128 {
+				return false
+			}
+			if n.ic && len(caseVariants(n.c, c.unicode)) > 1 {
+				return false
+			}
+			buf = append(buf, byte(n.c))
+			return true
+		case nSeq:
+			for _, k := range n.kids {
+				if !walk(k, depth+1) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	if !walk(n, 0) || len(buf) == 0 {
+		return "", false
+	}
+	return string(buf), true
 }
 
 // anchoredStart reports whether every match must begin at position 0.

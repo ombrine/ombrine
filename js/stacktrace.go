@@ -155,7 +155,7 @@ func (rt *Runtime) snapshotStack(skip int, until *Object, limit int) *stackTrace
 		if i < 0 {
 			break
 		}
-		f := frames[i]
+		f := &frames[i]
 		if f.code == nil {
 			continue
 		}
@@ -171,9 +171,9 @@ func (rt *Runtime) snapshotStack(skip int, until *Object, limit int) *stackTrace
 		}
 		var key int
 		if i+1 < len(frames) && !frames[i+1].entry {
-			key = f.pc - 1 // f.pc is the return address of a call instruction
+			key = int(f.pc) - 1 // f.pc is the return address of a call instruction
 		} else {
-			key = f.code.positionKey(f.pc)
+			key = f.code.positionKey(int(f.pc))
 		}
 		var fl uint8
 		if f.construct {
@@ -186,7 +186,8 @@ func (rt *Runtime) snapshotStack(skip int, until *Object, limit int) *stackTrace
 		oldest = f
 	}
 	if oldest != nil {
-		for _, f := range frames {
+		for i := range frames {
+			f := &frames[i]
 			if f.code != nil {
 				if f == oldest { // no script frame below it
 					rt.appendAsyncFrames(t, oldest, limit)
@@ -217,7 +218,7 @@ func (rt *Runtime) appendAsyncFrames(t *stackTrace, f *frame, limit int) {
 		}
 		var next *generator
 		for _, r := range p.reactions {
-			if w, ok := r.ref.(*generator); ok && w.async && !w.isAG && w.frame != nil && w.frame.code != nil {
+			if w, ok := r.ref.(*generator); ok && w.async && !w.isAG && w.frame.code != nil {
 				next = w
 				break
 			}
@@ -225,8 +226,8 @@ func (rt *Runtime) appendAsyncFrames(t *stackTrace, f *frame, limit int) {
 		if next == nil {
 			return
 		}
-		wf := next.frame
-		key := wf.code.positionKey(wf.pc - 1)
+		wf := &next.frame
+		key := wf.code.positionKey(int(wf.pc) - 1)
 		t.frames = append(t.frames, stackFrame{fn: wf.fn, code: wf.code, this: wf.this, pos: int32(key), flags: sfAsync})
 		g = next
 	}
@@ -615,15 +616,15 @@ func (rt *Runtime) newEvalOrigin(ctor bool) *evalOrigin {
 	eo := &evalOrigin{}
 	frames := rt.vm.frames
 	for i := len(frames) - 1; i >= 0; i-- {
-		f := frames[i]
+		f := &frames[i]
 		if f.code == nil {
 			continue
 		}
 		eo.code = f.code
 		if i+1 < len(frames) && !frames[i+1].entry {
-			eo.pos = int32(f.pc - 1)
+			eo.pos = f.pc - 1
 		} else {
-			eo.pos = int32(f.code.positionKey(f.pc))
+			eo.pos = int32(f.code.positionKey(int(f.pc)))
 		}
 		if !ctor && !f.code.isTopLevel {
 			eo.fnName = f.code.name
@@ -693,7 +694,7 @@ func functionDebugName(fn *Object) string {
 // object's function; the "constructor" found on the prototype chain), a
 // Symbol.toStringTag string, or the class name.
 func constructorName(o *Object) string {
-	if g, ok := o.internal.(*generator); ok && g != nil && g.frame != nil && g.frame.fn != nil && (o.class == classGenerator || o.class == classAsyncGenerator) {
+	if g, ok := o.internal.(*generator); ok && g != nil && g.frame.fn != nil && (o.class == classGenerator || o.class == classAsyncGenerator) {
 		if n := functionDebugName(g.frame.fn); n != "" {
 			return n
 		}

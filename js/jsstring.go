@@ -1,6 +1,7 @@
 package js
 
 import (
+	"hash/maphash"
 	"strings"
 	"sync/atomic"
 	"unsafe"
@@ -28,15 +29,41 @@ const MaxStringLength = 1 << 28
 // costs one small allocation per step plus amortized copying, instead of
 // a rope node per step. Bytes of a buffer are written once, before any
 // string covers them, so strings stay immutable.
+// Hot fields (s, left, n, nb, u, hash, ascii) occupy the first 64-byte
+// cache line so flat ASCII charCodeAt/length/equality/hash checks touch
+// a single cache line.
 type jsString struct {
-	s           string
-	u           *uint16 // UTF-16 view (n units), lazily computed; see units()
-	left, right *jsString
-	buf         *strBuf     // s is a prefix of buf.b (flat strings only)
-	bk          *strBacking // arrays s.s / s.u point into, when shared (see Substring)
-	n           int         // length in UTF-16 code units
-	nb          int         // length in bytes (WTF-8)
-	ascii       bool
+	s     string
+	left  *jsString
+	n     int           // length in UTF-16 code units
+	nb    int           // length in bytes (WTF-8)
+	u     *uint16       // UTF-16 view (n units), lazily computed; see units()
+	hash  atomic.Uint32 // lazily computed non-zero hash of flat(); 0 = uncomputed
+	ascii bool
+	right *jsString
+	buf   *strBuf     // s is a prefix of buf.b (flat strings only)
+	bk    *strBacking // arrays s.s / s.u point into, when shared (see Substring)
+}
+
+var strHashSeed = maphash.MakeSeed()
+
+// hashCode returns a non-zero hash of the string's canonical WTF-8 form,
+// computed lazily and cached.
+func (s *jsString) hashCode() uint32 {
+	if h := s.hash.Load(); h != 0 {
+		return h
+	}
+	return s.computeHash()
+}
+
+func (s *jsString) computeHash() uint32 {
+	h64 := maphash.String(strHashSeed, s.flat())
+	h := uint32(h64 ^ (h64 >> 32))
+	if h == 0 {
+		h = 1
+	}
+	s.hash.Store(h)
+	return h
 }
 
 // strBuf is an append buffer shared by the strings that are prefixes of
@@ -271,6 +298,13 @@ func (s *jsString) units() []uint16 {
 
 // At returns the UTF-16 code unit at index i (0 <= i < Len()).
 func (s *jsString) At(i int) uint16 {
+	if s.ascii && s.left == nil {
+		return uint16(s.s[i])
+	}
+	return s.atSlow(i)
+}
+
+func (s *jsString) atSlow(i int) uint16 {
 	if s.ascii {
 		return uint16(s.flat()[i])
 	}

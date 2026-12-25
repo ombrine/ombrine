@@ -44,6 +44,14 @@ type Regexp struct {
 	// leadStar is the program's first instruction when it is a forward
 	// unbounded single-character loop (see search).
 	leadStar *inst
+	// Precomputed ASCII fast-path metadata (used by ExecASCII*).
+	pureLiteral     string
+	asciiPrefix     string
+	asciiImpossible bool
+	asciiFilter     *asciiFilter
+	asciiFirstKind  uint8
+	asciiFirstB0    byte
+	asciiFirstB1    byte
 	// spare is a cached matcher (most uses are single-threaded, so one
 	// cached machine avoids sync.Pool overhead; concurrent callers
 	// allocate their own).
@@ -158,6 +166,7 @@ func Compile(pattern []uint16, flags Flags) (*Regexp, error) {
 			re.firstSet = newClassMatcher(set, false)
 		}
 	}
+	re.initASCII(c, res.root)
 	return re, nil
 }
 
@@ -309,6 +318,7 @@ func (re *Regexp) getMachine() *machine {
 
 func (re *Regexp) putMachine(m *machine) {
 	m.input = nil
+	m.inputASCII = ""
 	m.ctx = nil
 	if cap(m.stack) > 1<<16 {
 		m.stack = nil
@@ -437,7 +447,11 @@ func (re *Regexp) search(m *machine, ctx context.Context, input []uint16, start 
 
 // MemSize returns the approximate heap footprint of the compiled program.
 func (re *Regexp) MemSize() int {
-	return 256 + len(re.prog)*192 + len(re.prefix)*2 + len(re.prefixLPS)*4
+	sz := 256 + len(re.prog)*208 + len(re.prefix)*2 + len(re.prefixLPS)*4 + len(re.asciiPrefix)
+	if re.asciiFilter != nil {
+		sz += 1088 + len(re.asciiFilter.branches)*32
+	}
+	return sz
 }
 
 // buildLPS computes the KMP failure table for literal prefix searches.
@@ -526,6 +540,17 @@ outer:
 		return i
 	}
 	return -1
+}
+
+func (re *Regexp) fillMatch0(dst *Match, start, end int) {
+	idx := dst.Indices[:0]
+	if cap(idx) < 1 {
+		idx = make([][2]int, 0, 1)
+	}
+	idx = append(idx, [2]int{start, end})
+	dst.Indices = idx
+	dst.Names = nil
+	dst.re = re
 }
 
 func (re *Regexp) fillMatch(dst *Match, m *machine, start, end int) {

@@ -1,166 +1,505 @@
 package js
 
-import "math"
+import (
+	"hash/maphash"
+	"math"
+	"math/big"
+	"weak"
+)
 
-type mapKey struct {
-	kind Kind
-	s    string
-	f    float64
-	p    any
+var numHashSeed = maphash.String(maphash.MakeSeed(), "js-map-seed") | 1
+
+func mix64Step(x uint64) uint64 {
+	x ^= x >> 33
+	x *= 0xff51afd7ed558ccd
+	x ^= x >> 33
+	x *= 0xc4ceb9fe1a85ec53
+	return x ^ (x >> 33)
 }
 
-func keyOf(v Value) mapKey {
+func mixHash64(x uint64) uint32 {
+	h := uint32(mix64Step(x ^ numHashSeed))
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
+
+func hashComparable[T comparable](v T) uint32 {
+	h64 := maphash.Comparable(strHashSeed, v)
+	h := uint32(h64 ^ (h64 >> 32))
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
+
+func hashBigInt(b *big.Int) uint32 {
+	h := uint64(b.Sign()+2) ^ numHashSeed
+	for _, w := range b.Bits() {
+		h = mix64Step(h ^ uint64(w))
+	}
+	return mixHash64(h)
+}
+
+// hashValue returns a non-zero hash consistent with SameValueZero.
+func hashValue(v Value) uint32 {
 	switch v.kind {
 	case KindString:
-		return mapKey{kind: KindString, s: v.str().flat()}
+		return v.str().hashCode()
 	case KindNumber:
 		f := v.num
 		if f == 0 {
 			f = 0
 		}
+		var bits uint64
 		if f != f {
-			return mapKey{kind: KindNumber, s: "NaN"}
+			bits = 0x7ff8000000000000
+		} else {
+			bits = math.Float64bits(f)
 		}
-		return mapKey{kind: KindNumber, f: f}
-	case KindBigInt:
-		// Compact binary representation avoids O(N^2) base-10 formatting per lookup.
-		bi := v.big()
-		b := bi.Bytes()
-		if bi.Sign() < 0 {
-			return mapKey{kind: KindBigInt, f: -1, s: string(b)}
-		}
-		return mapKey{kind: KindBigInt, s: string(b)}
+		return mixHash64(bits)
+	case KindObject:
+		return hashComparable(v.obj())
+	case KindSymbol:
+		return hashComparable(v.sym())
 	case KindBool:
-		return mapKey{kind: KindBool, f: v.num}
-	case KindUndefined, KindNull:
-		return mapKey{kind: v.kind}
+		if v.num != 0 {
+			return 0x9e3779b1
+		}
+		return 0x85ebca77
+	case KindUndefined:
+		return 0xc2b2ae3d
+	case KindNull:
+		return 0x27d4eb2f
+	case KindBigInt:
+		return hashBigInt(v.big())
+	default:
+		return 1
 	}
-	return mapKey{kind: v.kind, p: v.ref}
+}
+
+// mapKeyEqual reports whether a and b are equal under SameValueZero.
+func mapKeyEqual(a, b Value) bool {
+	if a.kind != b.kind {
+		return false
+	}
+	switch a.kind {
+	case KindString:
+		sa, sb := a.str(), b.str()
+		if sa == sb {
+			return true
+		}
+		if sa.left == nil && sb.left == nil {
+			return sa.s == sb.s
+		}
+		return sa.flat() == sb.flat()
+	case KindNumber:
+		if a.num == b.num {
+			return true
+		}
+		return a.num != a.num && b.num != b.num
+	case KindObject:
+		return a.obj() == b.obj()
+	case KindSymbol:
+		return a.sym() == b.sym()
+	case KindBool:
+		return a.num == b.num
+	case KindUndefined, KindNull:
+		return true
+	case KindBigInt:
+		return a.big().Cmp(b.big()) == 0
+	default:
+		return a.ref == b.ref
+	}
 }
 
 type mapEntry struct {
-	key, val   Value
-	next, prev *mapEntry
-	deleted    bool
+	key, val Value
+	hash     uint32
+	deleted  bool
 }
 
-// orderedMap is an insertion-ordered hash map that tolerates mutation
-// during iteration.
+// orderedMap is an insertion-ordered flat open-addressed hash map that
+// tolerates mutation during iteration. Active iterators are tracked via
+// weak pointers so abandoned iterators (e.g. break from for..of) cannot
+// leak memory or retain remap logs.
 type orderedMap struct {
-	index map[mapKey]*mapEntry
-	head  *mapEntry // sentinel
-	tail  *mapEntry
-	size  int
+	entries []mapEntry
+	buckets []int32 // 0 = empty, -1 = tombstone, >0 = entries index + 1
+	size    int     // live entries
+	used    int     // occupied bucket slots (live + tombstones)
+	iters   []weak.Pointer[mapIterState]
 }
 
 func newOrderedMap() *orderedMap {
-	h := &mapEntry{}
-	return &orderedMap{index: map[mapKey]*mapEntry{}, head: h, tail: h}
+	return &orderedMap{}
 }
 
-func (m *orderedMap) get(k Value) (*mapEntry, bool) {
-	e, ok := m.index[keyOf(k)]
-	return e, ok
+func nextBucketSize(need int) int {
+	n := 4
+	for need*10 > n*7 {
+		n <<= 1
+	}
+	return n
+}
+
+func (m *orderedMap) get(k Value) (Value, bool) {
+	if m.size == 0 {
+		return Undefined, false
+	}
+	h := hashValue(k)
+	buckets := m.buckets
+	entries := m.entries
+	mask := uint32(len(buckets) - 1)
+	for slot := h & mask; ; slot = (slot + 1) & mask {
+		b := buckets[slot]
+		if b == 0 {
+			return Undefined, false
+		}
+		if b > 0 {
+			e := &entries[b-1]
+			if e.hash == h && mapKeyEqual(e.key, k) {
+				return e.val, true
+			}
+		}
+	}
+}
+
+func (m *orderedMap) has(k Value) bool {
+	if m.size == 0 {
+		return false
+	}
+	h := hashValue(k)
+	buckets := m.buckets
+	entries := m.entries
+	mask := uint32(len(buckets) - 1)
+	for slot := h & mask; ; slot = (slot + 1) & mask {
+		b := buckets[slot]
+		if b == 0 {
+			return false
+		}
+		if b > 0 {
+			e := &entries[b-1]
+			if e.hash == h && mapKeyEqual(e.key, k) {
+				return true
+			}
+		}
+	}
 }
 
 func (m *orderedMap) set(k, v Value) bool {
-	mk := keyOf(k)
-	if e, ok := m.index[mk]; ok {
-		e.val = v
-		return false
+	h := hashValue(k)
+	if len(m.buckets) == 0 {
+		m.buckets = make([]int32, 4)
+	}
+	buckets := m.buckets
+	entries := m.entries
+	mask := uint32(len(buckets) - 1)
+	firstTomb := -1
+	var slot uint32
+	for slot = h & mask; ; slot = (slot + 1) & mask {
+		b := buckets[slot]
+		if b == 0 {
+			break
+		}
+		if b < 0 {
+			if firstTomb < 0 {
+				firstTomb = int(slot)
+			}
+			continue
+		}
+		e := &entries[b-1]
+		if e.hash == h && mapKeyEqual(e.key, k) {
+			e.val = v
+			return false
+		}
 	}
 	if k.kind == KindNumber && k.num == 0 {
-		k = Number(0)
+		k = valZero
 	}
-	e := &mapEntry{key: k, val: v, prev: m.tail}
-	m.tail.next = e
-	m.tail = e
-	m.index[mk] = e
+	if firstTomb >= 0 {
+		idx := len(m.entries)
+		m.entries = append(m.entries, mapEntry{key: k, val: v, hash: h})
+		m.buckets[firstTomb] = int32(idx + 1)
+		m.size++
+		return true
+	}
+	if (m.used+1)*10 > len(m.buckets)*7 {
+		if len(m.entries) >= 16 && m.size*2 <= len(m.entries) {
+			m.compact(m.size + 1)
+		} else {
+			m.rehash(nextBucketSize(m.size + 1))
+		}
+		mask = uint32(len(m.buckets) - 1)
+		slot = h & mask
+		for m.buckets[slot] != 0 {
+			slot = (slot + 1) & mask
+		}
+	}
+	idx := len(m.entries)
+	m.entries = append(m.entries, mapEntry{key: k, val: v, hash: h})
+	m.buckets[slot] = int32(idx + 1)
 	m.size++
+	m.used++
 	return true
 }
 
 func (m *orderedMap) delete(k Value) bool {
-	mk := keyOf(k)
-	e, ok := m.index[mk]
-	if !ok {
+	if m.size == 0 {
 		return false
 	}
-	delete(m.index, mk)
-	e.deleted = true
-	e.prev.next = e.next
-	if e.next != nil {
-		e.next.prev = e.prev
-	} else {
-		m.tail = e.prev
+	h := hashValue(k)
+	buckets := m.buckets
+	entries := m.entries
+	mask := uint32(len(buckets) - 1)
+	for slot := h & mask; ; slot = (slot + 1) & mask {
+		b := buckets[slot]
+		if b == 0 {
+			return false
+		}
+		if b > 0 {
+			e := &entries[b-1]
+			if e.hash == h && mapKeyEqual(e.key, k) {
+				e.deleted = true
+				e.key = Value{}
+				e.val = Value{}
+				e.hash = 0
+				if buckets[(slot+1)&mask] == 0 {
+					buckets[slot] = 0
+					m.used--
+				} else {
+					buckets[slot] = -1
+				}
+				m.size--
+				if len(m.entries) >= 16 && m.size*2 <= len(m.entries) {
+					m.compact(m.size)
+				}
+				return true
+			}
+		}
 	}
-	m.size--
-	return true
+}
+
+func (m *orderedMap) rehash(n int) {
+	buckets := make([]int32, n)
+	mask := uint32(n - 1)
+	used := 0
+	for i := range m.entries {
+		e := &m.entries[i]
+		if e.deleted {
+			continue
+		}
+		slot := e.hash & mask
+		for buckets[slot] != 0 {
+			slot = (slot + 1) & mask
+		}
+		buckets[slot] = int32(i + 1)
+		used++
+	}
+	m.buckets = buckets
+	m.used = used
+}
+
+func (m *orderedMap) pruneIters() {
+	w := 0
+	for _, wp := range m.iters {
+		if it := wp.Value(); it != nil && it.m == m {
+			m.iters[w] = wp
+			w++
+		}
+	}
+	clear(m.iters[w:])
+	m.iters = m.iters[:w]
+	if w == 0 && cap(m.iters) > 16 {
+		m.iters = nil
+	} else if cap(m.iters) > 64 && cap(m.iters) > w*4 {
+		ni := make([]weak.Pointer[mapIterState], w, w*2)
+		copy(ni, m.iters)
+		m.iters = ni
+	}
+}
+
+func (m *orderedMap) compact(targetSize int) {
+	oldLen := len(m.entries)
+	var single *mapIterState
+	var live []*mapIterState
+	if len(m.iters) > 0 {
+		w := 0
+		for _, wp := range m.iters {
+			if it := wp.Value(); it != nil && it.m == m {
+				m.iters[w] = wp
+				w++
+				if single == nil && live == nil {
+					single = it
+				} else {
+					if live == nil {
+						live = []*mapIterState{single}
+						single = nil
+					}
+					live = append(live, it)
+				}
+			}
+		}
+		clear(m.iters[w:])
+		m.iters = m.iters[:w]
+		if w == 0 && cap(m.iters) > 16 {
+			m.iters = nil
+		}
+	}
+	var remap []int32
+	if len(live) > 0 {
+		remap = make([]int32, oldLen+1)
+	}
+	w := 0
+	if single != nil {
+		oldIdx := single.idx
+		for r := 0; r < oldLen; r++ {
+			if r == oldIdx {
+				single.idx = w
+			}
+			if !m.entries[r].deleted {
+				if w != r {
+					m.entries[w] = m.entries[r]
+				}
+				w++
+			}
+		}
+		if oldIdx >= oldLen {
+			single.idx = w
+		}
+	} else if remap != nil {
+		for r := 0; r < oldLen; r++ {
+			remap[r] = int32(w)
+			if !m.entries[r].deleted {
+				if w != r {
+					m.entries[w] = m.entries[r]
+				}
+				w++
+			}
+		}
+		remap[oldLen] = int32(w)
+		for _, it := range live {
+			if it.idx >= oldLen {
+				it.idx = w
+			} else {
+				it.idx = int(remap[it.idx])
+			}
+		}
+	} else {
+		for r := 0; r < oldLen; r++ {
+			if !m.entries[r].deleted {
+				if w != r {
+					m.entries[w] = m.entries[r]
+				}
+				w++
+			}
+		}
+	}
+	if w == 0 {
+		if cap(m.entries) > 64 {
+			m.entries = nil
+		} else {
+			clear(m.entries)
+			m.entries = m.entries[:0]
+		}
+		if targetSize > 0 {
+			m.buckets = make([]int32, nextBucketSize(targetSize))
+		} else {
+			m.buckets = nil
+		}
+		m.used = 0
+		return
+	}
+	if cap(m.entries) > 64 && cap(m.entries) > w*4 {
+		ne := make([]mapEntry, w, w*2)
+		copy(ne, m.entries[:w])
+		m.entries = ne
+	} else {
+		clear(m.entries[w:oldLen])
+		m.entries = m.entries[:w]
+	}
+	need := w
+	if targetSize > need {
+		need = targetSize
+	}
+	m.rehash(nextBucketSize(need))
 }
 
 func (m *orderedMap) clear() {
-	for e := m.head.next; e != nil; {
-		n := e.next
-		e.deleted = true
-		e.next = m.head
-		e = n
+	if m.size == 0 && len(m.entries) == 0 {
+		return
 	}
-	m.head.next = nil
-	m.tail = m.head
-	m.index = map[mapKey]*mapEntry{}
+	clear(m.entries)
+	if cap(m.entries) > 64 {
+		m.entries = nil
+	} else {
+		m.entries = m.entries[:0]
+	}
+	m.buckets = nil
 	m.size = 0
-}
-
-// liveAfter returns the first live entry after e, a deleted entry whose
-// next is nil: e was the tail when it was deleted, so entries appended
-// since then are linked from its nearest live predecessor (every live
-// entry between that one and e was deleted, and the sentinel head is
-// never deleted).
-func liveAfter(e *mapEntry) *mapEntry {
-	for e.deleted {
-		e = e.prev
+	m.used = 0
+	if len(m.iters) > 0 {
+		w := 0
+		for _, wp := range m.iters {
+			if it := wp.Value(); it != nil && it.m == m {
+				it.idx = 0
+				m.iters[w] = wp
+				w++
+			}
+		}
+		clear(m.iters[w:])
+		m.iters = m.iters[:w]
+		if w == 0 && cap(m.iters) > 16 {
+			m.iters = nil
+		}
 	}
-	return e.next
 }
 
 type mapIterState struct {
 	m   *orderedMap
-	cur *mapEntry
+	idx int
 }
 
-func (it *mapIterState) step() *mapEntry {
-	if it.m == nil {
-		return nil
+func (m *orderedMap) newIter() *mapIterState {
+	it := &mapIterState{m: m}
+	if len(m.iters) == cap(m.iters) && len(m.iters) > 0 {
+		m.pruneIters()
 	}
-	e := it.cur.next
-	if e == nil && it.cur.deleted {
-		e = liveAfter(it.cur)
+	m.iters = append(m.iters, weak.Make(it))
+	return it
+}
+
+func (it *mapIterState) close() {
+	m := it.m
+	if m == nil {
+		return
 	}
-	for e != nil && e.deleted {
-		if e.next == nil {
-			e = liveAfter(e)
-		} else {
-			e = e.next
+	it.m = nil
+	if n := len(m.iters); n > 0 && m.iters[n-1].Value() == it {
+		m.iters[n-1] = weak.Pointer[mapIterState]{}
+		m.iters = m.iters[:n-1]
+		if len(m.iters) == 0 && cap(m.iters) > 16 {
+			m.iters = nil
 		}
 	}
-	if e == nil {
-		it.m = nil
-		return nil
+}
+
+func (it *mapIterState) step() (Value, Value, bool) {
+	m := it.m
+	if m == nil {
+		return Undefined, Undefined, false
 	}
-	if e == it.m.head {
-		// cleared: continue from the start
-		e = e.next
-		for e != nil && e.deleted {
-			e = e.next
-		}
-		if e == nil {
-			it.cur = it.m.head
-			it.m = nil
-			return nil
+	entries := m.entries
+	for it.idx < len(entries) {
+		e := &entries[it.idx]
+		it.idx++
+		if !e.deleted {
+			return e.key, e.val, true
 		}
 	}
-	it.cur = e
-	return e
+	it.close()
+	return Undefined, Undefined, false
 }
 
 func (rt *Runtime) thisMap(v Value, class objClass, name string) (*orderedMap, error) {
@@ -242,17 +581,17 @@ func (rt *Runtime) initCollections() {
 		res.internal = m
 		count := 0
 		err := rt.groupBy(arg(args, 0), arg(args, 1), false, func(k, v Value) error {
-			e, ok := m.get(k)
+			val, ok := m.get(k)
 			if !ok {
-				m.set(k, rt.newArray(0).Value())
-				e, _ = m.get(k)
+				val = rt.newArray(0).Value()
+				m.set(k, val)
 				if m.size&0xfff == 0 {
 					if err := rt.chargeMem(0x1000 * 128); err != nil {
 						return err
 					}
 				}
 			}
-			g := e.val.obj()
+			g := val.obj()
 			if len(g.elems) >= maxDenseElems {
 				return rt.rangeError("Invalid array length")
 			}
@@ -276,10 +615,8 @@ func (rt *Runtime) initCollections() {
 		if err != nil {
 			return Undefined, err
 		}
-		if e, ok := m.get(arg(args, 0)); ok {
-			return e.val, nil
-		}
-		return Undefined, nil
+		v, _ := m.get(arg(args, 0))
+		return v, nil
 	})
 	rt.mapSetFn = rt.defineMethod(mp, "set", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		m, err := rt.thisMap(this, classMap, "Map.prototype.set")
@@ -298,8 +635,7 @@ func (rt *Runtime) initCollections() {
 		if err != nil {
 			return Undefined, err
 		}
-		_, ok := m.get(arg(args, 0))
-		return Bool(ok), nil
+		return Bool(m.has(arg(args, 0))), nil
 	})
 	rt.defineMethod(mp, "delete", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		m, err := rt.thisMap(this, classMap, "Map.prototype.delete")
@@ -332,9 +668,10 @@ func (rt *Runtime) initCollections() {
 		if err != nil {
 			return Undefined, err
 		}
-		it := &mapIterState{m: m, cur: m.head}
-		for e := it.step(); e != nil; e = it.step() {
-			if _, err := rt.call(cb, arg(args, 1), []Value{e.val, e.key, this}); err != nil {
+		it := m.newIter()
+		defer it.close()
+		for k, v, ok := it.step(); ok; k, v, ok = it.step() {
+			if _, err := rt.call(cb, arg(args, 1), []Value{v, k, this}); err != nil {
 				return Undefined, err
 			}
 		}
@@ -346,19 +683,19 @@ func (rt *Runtime) initCollections() {
 			if err != nil {
 				return Undefined, err
 			}
-			st := &mapIterState{m: m, cur: m.head}
+			st := m.newIter()
 			return rt.newNativeIterator(rt.mapIteratorProto, func() (Value, bool, error) {
-				e := st.step()
-				if e == nil {
+				k, v, ok := st.step()
+				if !ok {
 					return Undefined, true, nil
 				}
 				switch kind {
 				case 0:
-					return e.key, false, nil
+					return k, false, nil
 				case 1:
-					return e.val, false, nil
+					return v, false, nil
 				}
-				return rt.NewArray(e.key, e.val).Value(), false, nil
+				return rt.NewArray(k, v).Value(), false, nil
 			}).Value(), nil
 		}
 	}
@@ -430,8 +767,7 @@ func (rt *Runtime) initCollections() {
 		if err != nil {
 			return Undefined, err
 		}
-		_, ok := m.get(arg(args, 0))
-		return Bool(ok), nil
+		return Bool(m.has(arg(args, 0))), nil
 	})
 	rt.defineMethod(sp, "delete", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		m, err := rt.thisMap(this, classSet, "Set.prototype.delete")
@@ -464,9 +800,10 @@ func (rt *Runtime) initCollections() {
 		if err != nil {
 			return Undefined, err
 		}
-		it := &mapIterState{m: m, cur: m.head}
-		for e := it.step(); e != nil; e = it.step() {
-			if _, err := rt.call(cb, arg(args, 1), []Value{e.key, e.key, this}); err != nil {
+		it := m.newIter()
+		defer it.close()
+		for k, _, ok := it.step(); ok; k, _, ok = it.step() {
+			if _, err := rt.call(cb, arg(args, 1), []Value{k, k, this}); err != nil {
 				return Undefined, err
 			}
 		}
@@ -478,16 +815,16 @@ func (rt *Runtime) initCollections() {
 			if err != nil {
 				return Undefined, err
 			}
-			st := &mapIterState{m: m, cur: m.head}
+			st := m.newIter()
 			return rt.newNativeIterator(rt.setIteratorProto, func() (Value, bool, error) {
-				e := st.step()
-				if e == nil {
+				k, _, ok := st.step()
+				if !ok {
 					return Undefined, true, nil
 				}
 				if entries {
-					return rt.NewArray(e.key, e.key).Value(), false, nil
+					return rt.NewArray(k, k).Value(), false, nil
 				}
-				return e.key, false, nil
+				return k, false, nil
 			}).Value(), nil
 		}
 	}
@@ -794,20 +1131,38 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		return (&Object{shape: rt.emptyShape, proto: rt.setProto, class: classSet, internal: m}).Value()
 	}
 	copyMap := func(rt *Runtime, m *orderedMap) (*orderedMap, error) {
+		n := newOrderedMap()
+		if m.size == 0 {
+			return n, nil
+		}
 		if m.size >= 1<<12 {
 			if err := rt.chargeMem(m.size * 128); err != nil {
 				return nil, err
 			}
 		}
-		n := newOrderedMap()
-		i := int64(0)
-		for e := m.head.next; e != nil; e = e.next {
-			if err := rt.tick(i); err != nil {
+		n.entries = make([]mapEntry, 0, m.size)
+		n.buckets = make([]int32, nextBucketSize(m.size))
+		mask := uint32(len(n.buckets) - 1)
+		cnt := int64(0)
+		for i := range m.entries {
+			e := &m.entries[i]
+			if e.deleted {
+				continue
+			}
+			if err := rt.tick(cnt); err != nil {
 				return nil, err
 			}
-			n.set(e.key, Undefined)
-			i++
+			cnt++
+			idx := len(n.entries)
+			n.entries = append(n.entries, mapEntry{key: e.key, val: e.val, hash: e.hash})
+			slot := e.hash & mask
+			for n.buckets[slot] != 0 {
+				slot = (slot + 1) & mask
+			}
+			n.buckets[slot] = int32(idx + 1)
 		}
+		n.size = len(n.entries)
+		n.used = n.size
 		return n, nil
 	}
 	op := func(name string, f func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error)) {
@@ -851,21 +1206,22 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 	op("intersection", func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error) {
 		n := newOrderedMap()
 		if float64(m.size) <= r.size {
-			it := &mapIterState{m: m, cur: m.head}
-			for e := it.step(); e != nil; e = it.step() {
-				ok, err := otherHas(rt, r, e.key)
+			it := m.newIter()
+			defer it.close()
+			for k, _, ok := it.step(); ok; k, _, ok = it.step() {
+				has, err := otherHas(rt, r, k)
 				if err != nil {
 					return Undefined, err
 				}
-				if ok {
-					if err := setAddCharged(rt, n, e.key); err != nil {
+				if has {
+					if err := setAddCharged(rt, n, k); err != nil {
 						return Undefined, err
 					}
 				}
 			}
 		} else {
 			err := rt.setRecordKeys(r, func(v Value) (bool, error) {
-				if _, ok := m.get(v); ok {
+				if m.has(v) {
 					if err := setAddCharged(rt, n, v); err != nil {
 						return false, err
 					}
@@ -886,14 +1242,15 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		if float64(m.size) <= r.size {
 			// over the copy (resultSetData): changes to this set made by
 			// other.has do not matter
-			it := &mapIterState{m: n, cur: n.head}
-			for e := it.step(); e != nil; e = it.step() {
-				ok, err := otherHas(rt, r, e.key)
+			it := n.newIter()
+			defer it.close()
+			for k, _, ok := it.step(); ok; k, _, ok = it.step() {
+				has, err := otherHas(rt, r, k)
 				if err != nil {
 					return Undefined, err
 				}
-				if ok {
-					n.delete(e.key)
+				if has {
+					n.delete(k)
 				}
 			}
 		} else {
@@ -910,7 +1267,7 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 			return Undefined, err
 		}
 		err = rt.setRecordKeys(r, func(v Value) (bool, error) {
-			if _, ok := m.get(v); ok {
+			if m.has(v) {
 				n.delete(v)
 			} else if err := setAddCharged(rt, n, v); err != nil {
 				return false, err
@@ -923,13 +1280,14 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		if float64(m.size) > r.size {
 			return valFalse, nil
 		}
-		it := &mapIterState{m: m, cur: m.head}
-		for e := it.step(); e != nil; e = it.step() {
-			ok, err := otherHas(rt, r, e.key)
+		it := m.newIter()
+		defer it.close()
+		for k, _, ok := it.step(); ok; k, _, ok = it.step() {
+			has, err := otherHas(rt, r, k)
 			if err != nil {
 				return Undefined, err
 			}
-			if !ok {
+			if !has {
 				return valFalse, nil
 			}
 		}
@@ -941,7 +1299,7 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		}
 		res := true
 		err := rt.setRecordKeys(r, func(v Value) (bool, error) {
-			if _, ok := m.get(v); !ok {
+			if !m.has(v) {
 				res = false
 				return false, nil
 			}
@@ -952,20 +1310,21 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 	op("isDisjointFrom", func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error) {
 		res := true
 		if float64(m.size) <= r.size {
-			it := &mapIterState{m: m, cur: m.head}
-			for e := it.step(); e != nil; e = it.step() {
-				ok, err := otherHas(rt, r, e.key)
+			it := m.newIter()
+			defer it.close()
+			for k, _, ok := it.step(); ok; k, _, ok = it.step() {
+				has, err := otherHas(rt, r, k)
 				if err != nil {
 					return Undefined, err
 				}
-				if ok {
+				if has {
 					return valFalse, nil
 				}
 			}
 			return valTrue, nil
 		}
 		err := rt.setRecordKeys(r, func(v Value) (bool, error) {
-			if _, ok := m.get(v); ok {
+			if m.has(v) {
 				res = false
 				return false, nil
 			}
@@ -974,5 +1333,3 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 		return Bool(res), err
 	})
 }
-
-var _ = math.Inf

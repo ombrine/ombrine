@@ -202,7 +202,8 @@ func (ins *inspector) object(o *Object, depth int) {
 		}
 		first := true
 		shown := 0
-		for e := m.head.next; e != nil; e = e.next {
+		for i := range m.entries {
+			e := &m.entries[i]
 			if e.deleted {
 				continue
 			}

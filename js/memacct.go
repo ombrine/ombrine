@@ -418,6 +418,11 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	}
 
 	if m.pw == nil {
+		// Drop the megamorphic property cache before walking under memory
+		// pressure so cached prototypes/shapes do not pin dead objects.
+		if rt.vm != nil {
+			rt.vm.pcache = nil
+		}
 		m.pw = newMemWalker(rt)
 		m.pw.stopAbove = limit
 		m.pwBase = m.alloc
@@ -977,18 +982,22 @@ func (w *memWalker) orderedMap(m *orderedMap) {
 		return
 	}
 	w.total += int64(unsafe.Sizeof(orderedMap{}))
-	n := int64(len(m.index))
-	w.total += mapBytes(n, int64(unsafe.Sizeof(mapKey{}))+8)
-	for e := m.head; e != nil; e = e.next {
-		w.total += int64(unsafe.Sizeof(mapEntry{}))
+	if cap(m.entries) > 0 {
+		w.region(unsafe.Pointer(unsafe.SliceData(m.entries)), int64(cap(m.entries))*int64(unsafe.Sizeof(mapEntry{})))
+	}
+	if cap(m.buckets) > 0 {
+		w.region(unsafe.Pointer(unsafe.SliceData(m.buckets)), int64(cap(m.buckets))*4)
+	}
+	if cap(m.iters) > 0 {
+		w.region(unsafe.Pointer(unsafe.SliceData(m.iters)), int64(cap(m.iters))*int64(unsafe.Sizeof(m.iters[0])))
+	}
+	for i := range m.entries {
+		e := &m.entries[i]
+		if e.deleted {
+			continue
+		}
 		w.val(e.key)
 		w.val(e.val)
-		// string and BigInt keys hold byte copies inside m.index
-		if e.key.kind == KindString {
-			w.total += int64(e.key.str().nb)
-		} else if e.key.kind == KindBigInt {
-			w.total += int64(e.key.big().BitLen()/8 + 1)
-		}
 		if w.tick() {
 			return
 		}

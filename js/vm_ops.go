@@ -1,6 +1,7 @@
 package js
 
 import (
+	"hash/maphash"
 	"math"
 	"math/big"
 	"unsafe"
@@ -663,11 +664,113 @@ func (vm *vm) putEvalFunc(env *Env, name string, v Value) error {
 
 // ---- property access ----
 
+const propCacheSize = 512 // power of 2 (~28 KB, fits in L1d)
+
+// propCacheEntry is one slot of the VM's direct-mapped megamorphic property
+// cache (own data properties and depth-1 prototype data properties;
+// non-accessor, non-exotic, non-index, non-array-length). writable marks an
+// own writable data property so put sites can share the cache.
+type propCacheEntry struct {
+	shape    *Shape
+	name     string
+	holder   *Object // nil: own property; non-nil: depth-1 prototype
+	hshape   *Shape
+	version  uint32
+	hver     uint32
+	slot     int32
+	writable bool
+}
+
+var pcacheSeed = maphash.MakeSeed()
+
+func pcacheIdx(sh *Shape, name string) uint64 {
+	h := maphash.Comparable(pcacheSeed, sh)
+	n := len(name)
+	h ^= uint64(n) * 0x9e3779b9
+	if n > 0 {
+		h ^= uint64(name[0])<<5 ^ uint64(name[n-1])<<11
+		if n > 2 {
+			h ^= uint64(name[n>>1]) << 17
+		}
+	}
+	return (h ^ (h >> 9)) & (propCacheSize - 1)
+}
+
+func (vm *vm) pcacheGet(o *Object, name string) (Value, bool) {
+	t := vm.pcache
+	if t == nil {
+		return Value{}, false
+	}
+	e := &t[pcacheIdx(o.shape, name)]
+	if e.shape == o.shape && e.version == o.shape.version && e.name == name {
+		if e.holder == nil {
+			return o.slots[e.slot], true
+		}
+		if h := e.holder; o.proto == h && h.shape == e.hshape && h.shape.version == e.hver {
+			return h.slots[e.slot], true
+		}
+	}
+	return Value{}, false
+}
+
+func (vm *vm) pcachePutSlot(o *Object, name string) (int32, bool) {
+	t := vm.pcache
+	if t == nil {
+		return 0, false
+	}
+	e := &t[pcacheIdx(o.shape, name)]
+	if e.shape == o.shape && e.version == o.shape.version && e.holder == nil && e.writable && e.name == name {
+		return e.slot, true
+	}
+	return 0, false
+}
+
+func (vm *vm) pcachePutOwn(sh *Shape, name string, slot int32, writable bool) {
+	t := vm.pcache
+	if t == nil {
+		t = new([propCacheSize]propCacheEntry)
+		vm.pcache = t
+	}
+	t[pcacheIdx(sh, name)] = propCacheEntry{
+		shape:    sh,
+		name:     name,
+		version:  sh.version,
+		slot:     slot,
+		writable: writable,
+	}
+}
+
+func (vm *vm) pcachePutProto(sh *Shape, name string, holder *Object, slot int32) {
+	t := vm.pcache
+	if t == nil {
+		t = new([propCacheSize]propCacheEntry)
+		vm.pcache = t
+	}
+	t[pcacheIdx(sh, name)] = propCacheEntry{
+		shape:   sh,
+		name:    name,
+		holder:  holder,
+		hshape:  holder.shape,
+		version: sh.version,
+		hver:    holder.shape.version,
+		slot:    slot,
+	}
+}
+
 func (vm *vm) getPropSlow(o *Object, k PropertyKey, ic *propIC) (Value, error) {
+	v, _, err := vm.getPropSlowExec(o, k, ic, 0, 0, -1)
+	return v, err
+}
+
+// getPropSlowExec resolves o[k] via ic. When nextPC >= 0 and the property
+// resolves to a plain JS getter closure, it pushes the getter's frame inline
+// onto vm.frames (storing its return value at stack[ret], starting the frame
+// at base, and advancing the caller's pc to nextPC) and returns pushed=true.
+func (vm *vm) getPropSlowExec(o *Object, k PropertyKey, ic *propIC, ret, base int, nextPC int32) (Value, bool, error) {
 	rt := vm.rt
 	// typed arrays are ordinary for keys that are not numeric strings, and
 	// mapped arguments objects for keys that are not array indexes
-	if o.ex == nil || o.class == classTypedArray && taPlainKey(k) || o.class == classArguments && (k.sym != nil || !maybeIndex(k.name)) {
+	if o.flags&ofExotic == 0 || o.class == classTypedArray && taPlainKey(k) || o.class == classArguments && (k.sym != nil || !maybeIndex(k.name)) {
 		if d := ic.deep; d != nil && ic.holder == deepSentinel && o.shape == ic.shape && o.shape.version == ic.version {
 			p := o.proto
 			i := 0
@@ -684,58 +787,101 @@ func (vm *vm) getPropSlow(o *Object, k PropertyKey, ic *propIC) (Value, error) {
 				if v.kind == kindAccessor {
 					g, isData := p.lazyGetter(int(d.slot), v)
 					if isData {
-						return p.slots[d.slot], nil
+						return p.slots[d.slot], false, nil
 					}
-					return vm.callGetter(o, g)
+					return vm.callGetterOrPush(o, g, ret, base, nextPC)
 				}
-				return v, nil
+				return v, false, nil
 			}
 		}
 		if pc := ic.poly; pc != nil {
 			for i := range pc.e {
 				if e := &pc.e[i]; e.shape == o.shape && e.version == o.shape.version {
 					if h, ok := e.holder(o); ok {
-						return vm.polyValue(o, h, e.slot)
+						return vm.polyValueOrPush(o, h, e.slot, ret, base, nextPC)
 					}
+				}
+			}
+			if o.flags&ofExotic == 0 && k.sym == nil && !maybeIndex(k.name) && !(o.class == classArray && k.name == "length") {
+				if v, ok := vm.pcacheGet(o, k.name); ok {
+					return v, false, nil
 				}
 			}
 		}
 		if ic.shape != nil && (ic.shape != o.shape || ic.version == o.shape.version && ic.otherProto(o)) && (k.sym != nil || !maybeIndex(k.name)) {
 			// polymorphic site (another shape, or the same shape with another
 			// prototype, like host wrappers of different interfaces): keep
-			// the monomorphic entry, cache this receiver in the polymorphic
-			// entries
+			// the monomorphic entry; fill the inline 2nd own-data slot before
+			// spilling to the polymorphic entries and megamorphic cache.
+			if o.flags&ofExotic == 0 && ic.shape != o.shape && ic.shape2 == nil && !o.shape.dict {
+				if s := o.shape.lookup(k); s >= 0 {
+					if f := o.shape.props[s].flags; f&pAccessor == 0 {
+						ic.shape2, ic.ver2, ic.slot2 = o.shape, o.shape.version, int32(s)
+						if k.sym == nil {
+							vm.pcachePutOwn(o.shape, k.name, int32(s), f&pWritable != 0)
+						}
+						return o.slots[s], false, nil
+					}
+				}
+			}
 			if e, ok := polyResolve(o, k); ok {
 				ic.addPoly(e)
+				if o.flags&ofExotic == 0 && k.sym == nil && e.slot >= 0 {
+					if e.chain.n == 0 {
+						if f := o.shape.props[e.slot].flags; f&pAccessor == 0 {
+							vm.pcachePutOwn(o.shape, k.name, e.slot, f&pWritable != 0)
+						}
+					} else if e.chain.n == 1 {
+						p := e.chain.protos[0]
+						if p.shape.props[e.slot].flags&pAccessor == 0 {
+							vm.pcachePutProto(o.shape, k.name, p, e.slot)
+						}
+					}
+				}
 				h, _ := e.holder(o)
-				return vm.polyValue(o, h, e.slot)
+				return vm.polyValueOrPush(o, h, e.slot, ret, base, nextPC)
 			}
 		}
 		if s := o.shape.lookup(k); s >= 0 {
 			if o.shape.props[s].flags&pAccessor == 0 {
 				ic.shape, ic.version, ic.slot, ic.holder = o.shape, o.shape.version, int32(s), nil
-				return o.slots[s], nil
+				return o.slots[s], false, nil
 			}
-		} else if p := o.proto; p != nil && p.ex == nil && (k.sym != nil || !maybeIndex(k.name)) && !(o.class == classArray && k.sym == nil && k.name == "length") {
+			if o.flags&ofExotic == 0 && (k.sym != nil || !maybeIndex(k.name)) && !(o.class == classArray && k.sym == nil && k.name == "length") {
+				ic.addPoly(polyEntry{shape: o.shape, version: o.shape.version, slot: int32(s)})
+				return vm.polyValueOrPush(o, o, int32(s), ret, base, nextPC)
+			}
+		} else if p := o.proto; p != nil && p.flags&ofExotic == 0 && (k.sym != nil || !maybeIndex(k.name)) && !(o.class == classArray && k.sym == nil && k.name == "length") {
 			if s := p.shape.lookup(k); s >= 0 && p.shape.props[s].flags&pAccessor == 0 {
 				ic.shape, ic.version, ic.slot = o.shape, o.shape.version, int32(s)
 				ic.holder, ic.hshape, ic.hver = p, p.shape, p.shape.version
 				if ic.deep != nil {
 					*ic.deep = protoIC{} // kept for reuse; drop its references
 				}
-				return p.slots[s], nil
+				return p.slots[s], false, nil
 			}
-			fillDeepIC(ic, o, k)
-			if ic.holder != deepSentinel || ic.shape != o.shape {
-				// not found: cache the absence
-				if e, ok := polyResolve(o, k); ok && e.slot < 0 {
-					ic.addPoly(e)
-					return Undefined, nil
+			if fillDeepIC(ic, o, k) {
+				d := ic.deep
+				h := d.protos[d.n-1]
+				v := h.slots[d.slot]
+				if v.kind == kindAccessor {
+					g, isData := h.lazyGetter(int(d.slot), v)
+					if isData {
+						return h.slots[d.slot], false, nil
+					}
+					return vm.callGetterOrPush(o, g, ret, base, nextPC)
 				}
+				return v, false, nil
+			}
+			// not found: cache the absence
+			if e, ok := polyResolve(o, k); ok && e.slot < 0 {
+				ic.addPoly(e)
+				return Undefined, false, nil
 			}
 		}
 	}
-	return o.get(rt, k, o.Value())
+	v, err := o.get(rt, k, o.Value())
+	return v, false, err
 }
 
 // otherProto reports whether the monomorphic entry ic caches a lookup
@@ -814,11 +960,11 @@ func (e *polyEntry) holder(o *Object) (*Object, bool) {
 	return h, true
 }
 
-// polyValue reads slot of h (o itself when nil; absent when slot < 0),
-// calling a getter with receiver o.
-func (vm *vm) polyValue(o, h *Object, slot int32) (Value, error) {
+// polyValueOrPush reads slot of h (o itself when nil; absent when slot < 0),
+// calling or inline-pushing a getter with receiver o.
+func (vm *vm) polyValueOrPush(o, h *Object, slot int32, ret, base int, nextPC int32) (Value, bool, error) {
 	if slot < 0 {
-		return Undefined, nil
+		return Undefined, false, nil
 	}
 	if h == nil {
 		h = o
@@ -827,25 +973,92 @@ func (vm *vm) polyValue(o, h *Object, slot int32) (Value, error) {
 	if v.kind == kindAccessor {
 		g, isData := h.lazyGetter(int(slot), v)
 		if isData {
-			return h.slots[slot], nil
+			return h.slots[slot], false, nil
 		}
-		return vm.callGetter(o, g)
+		return vm.callGetterOrPush(o, g, ret, base, nextPC)
 	}
-	return v, nil
+	return v, false, nil
 }
 
-// callGetter calls getter g (nil: undefined) with receiver o; the original
-// %TypedArray%.prototype.length getter is inlined.
-func (vm *vm) callGetter(o *Object, g *Object) (Value, error) {
+// callGetterOrPush invokes getter g (nil: undefined) with receiver o.
+// The original %TypedArray%.prototype.length getter is inlined directly;
+// when nextPC >= 0, a plain JS closure getter pushes its frame onto vm.frames
+// without re-entering vm.run().
+func (vm *vm) callGetterOrPush(o, g *Object, ret, base int, nextPC int32) (Value, bool, error) {
 	if g == nil {
-		return Undefined, nil
+		return Undefined, false, nil
 	}
 	if g == vm.rt.taLengthGetter {
 		if ta := taOf(o); ta != nil {
-			return Int(ta.length()), nil
+			return Int(ta.length()), false, nil
 		}
 	}
-	return vm.rt.call(g, o.Value(), nil)
+	if nextPC >= 0 {
+		if pushed, err := vm.pushGetterFrame(o, g, ret, base, nextPC); pushed {
+			return Value{}, true, err
+		}
+	}
+	v, err := vm.rt.call(g, o.Value(), nil)
+	return v, false, err
+}
+
+// pushGetterFrame pushes an inline VM frame for plain JS closure getter g
+// invoked with object receiver o. On success it updates the caller's pc to
+// nextPC, sets nf.ret = ret, and returns (true, nil). On setup failure it
+// rolls back and returns (true, err). When g cannot be inlined it leaves all
+// VM state untouched and returns (false, nil).
+func (vm *vm) pushGetterFrame(o, g *Object, ret, base int, nextPC int32) (bool, error) {
+	fd := g.fn
+	if fd == nil || !fd.plain || fd.kind != fkClosure {
+		return false, nil
+	}
+	rt := vm.rt
+	if rt.callDepth >= rt.maxCallDepth || rt.interruptFlag.Load() != 0 {
+		return false, nil
+	}
+	code := fd.code
+	thisv := Value{kind: KindObject, ref: o}
+	if code.ics != nil {
+		lb := base + code.nparams
+		newSP := lb + code.nlocals
+		if newSP+code.maxStack <= len(vm.stack) && ret < len(vm.stack) {
+			if base < newSP {
+				clear(vm.stack[base:newSP])
+			}
+			rt.callDepth++
+			vm.frames[len(vm.frames)-1].pc = nextPC
+			nf := vm.pushFrame()
+			*nf = frame{
+				code:  code,
+				fn:    g,
+				env:   fd.env,
+				this:  thisv,
+				base:  int32(base),
+				argc:  0,
+				lb:    int32(lb),
+				hbase: int32(len(vm.handlers)),
+				ret:   int32(ret),
+			}
+			vm.sp = newSP
+			return true, nil
+		}
+	}
+	savedPC := vm.frames[len(vm.frames)-1].pc
+	savedSP := vm.sp
+	rt.callDepth++
+	vm.frames[len(vm.frames)-1].pc = nextPC
+	nf := vm.pushFrame()
+	if err := vm.setupFrame(nf, g, code, base, 0, thisv, Undefined); err != nil {
+		rt.callDepth--
+		vm.popFrame()
+		vm.frames[len(vm.frames)-1].pc = savedPC
+		vm.sp = savedSP
+		return true, err
+	}
+	nf.ret = int32(ret)
+	nf.entry = false
+	nf.construct = false
+	return true, nil
 }
 
 // taPlainKey reports whether k can never be a CanonicalNumericIndexString
@@ -863,12 +1076,12 @@ func taPlainKey(k PropertyKey) bool {
 
 // fillDeepIC caches a property found on the prototype chain (beyond the
 // depth-1 data case handled inline) when every object on the path is
-// ordinary.
-func fillDeepIC(ic *propIC, o *Object, k PropertyKey) {
+// ordinary. It reports whether it populated ic.deep for this lookup.
+func fillDeepIC(ic *propIC, o *Object, k PropertyKey) bool {
 	var d protoIC // built here, copied into ic.deep (reused) on success
 	for p := o.proto; p != nil; p = p.proto {
-		if d.n == maxTransProtos || p.ex != nil || p.class == classArray && k.sym == nil && k.name == "length" {
-			return
+		if d.n == maxTransProtos || p.flags&ofExotic != 0 || p.class == classArray && k.sym == nil && k.name == "length" {
+			return false
 		}
 		d.protos[d.n] = p
 		d.shapes[d.n] = p.shape
@@ -881,9 +1094,10 @@ func fillDeepIC(ic *propIC, o *Object, k PropertyKey) {
 			}
 			*ic.deep = d
 			ic.shape, ic.version, ic.holder = o.shape, o.shape.version, deepSentinel
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (vm *vm) getPrimitiveProp(v Value, k PropertyKey, ic *propIC) (Value, error) {
@@ -922,7 +1136,7 @@ func (vm *vm) getPrimitiveProp(v Value, k PropertyKey, ic *propIC) (Value, error
 
 func (vm *vm) putPropSlow(o *Object, k PropertyKey, v Value, ic *propIC, strict bool) error {
 	rt := vm.rt
-	if o.ex == nil {
+	if o.flags&ofExotic == 0 {
 		if t := ic.trans; t != nil && ic.holder == transSentinel && o.shape == ic.shape && o.flags&ofNonExtensible == 0 && t.chainValid(o) {
 			o.shape = t.newShape
 			if len(o.slots) == cap(o.slots) {
@@ -950,12 +1164,28 @@ func (vm *vm) putPropSlow(o *Object, k PropertyKey, v Value, ic *propIC, strict 
 					return nil
 				}
 			}
+			if k.sym == nil && !maybeIndex(k.name) && !(o.class == classArray && k.name == "length") {
+				if slot, ok := vm.pcachePutSlot(o, k.name); ok {
+					o.slots[slot] = v
+					return nil
+				}
+			}
 		}
 		if s := o.shape.lookup(k); s >= 0 {
 			if o.shape.props[s].flags&(pAccessor|pWritable) == pWritable {
 				if ic.polyPut(o.shape) {
-					// polymorphic site: keep the monomorphic entry
-					ic.addPoly(polyEntry{shape: o.shape, version: o.shape.version, slot: int32(s)})
+					// polymorphic site: keep the monomorphic entry; fill the
+					// inline 2nd slot before spilling to ic.poly and pcache
+					if ic.shape2 == nil {
+						ic.shape2, ic.ver2, ic.slot2 = o.shape, o.shape.version, int32(s)
+					} else if ic.shape2 == o.shape {
+						ic.ver2, ic.slot2 = o.shape.version, int32(s)
+					} else {
+						ic.addPoly(polyEntry{shape: o.shape, version: o.shape.version, slot: int32(s)})
+						if k.sym == nil && !maybeIndex(k.name) {
+							vm.pcachePutOwn(o.shape, k.name, int32(s), true)
+						}
+					}
 				} else {
 					ic.shape, ic.version, ic.slot, ic.holder = o.shape, o.shape.version, int32(s), nil
 				}
@@ -969,7 +1199,7 @@ func (vm *vm) putPropSlow(o *Object, k PropertyKey, v Value, ic *propIC, strict 
 	if err != nil {
 		return err
 	}
-	if ok && o.ex == nil && !before.dict && o.shape != before {
+	if ok && o.flags&ofExotic == 0 && !before.dict && o.shape != before {
 		if ic.polyPut(before) {
 			if t, ok := transFor(o, before, k); ok {
 				e := polyEntry{shape: before, version: before.version, nshape: t.newShape}
@@ -1067,6 +1297,13 @@ func (vm *vm) getElem(ov, kv Value) (Value, error) {
 					return ta.get(i), nil
 				}
 			}
+		} else if o.class == classArray && o.flags&ofExotic == 0 && o.proto == rt.arrayProto && rt.noIndexedProto && o.shape.idxKeys == 0 {
+			if i := int(kv.num); float64(i) == kv.num && i >= 0 && uint64(i) < 4294967295 {
+				if i < len(o.elems) && o.elems[i].kind != kindEmpty {
+					return o.elems[i], nil
+				}
+				return Undefined, nil
+			}
 		}
 	}
 	if ov.IsNullish() {
@@ -1084,8 +1321,11 @@ func (vm *vm) getElem(ov, kv Value) (Value, error) {
 }
 
 func (vm *vm) protoHasIndexed(o *Object) bool {
+	if o.proto == vm.rt.arrayProto && vm.rt.noIndexedProto {
+		return false
+	}
 	for p := o.proto; p != nil; p = p.proto {
-		if p.ex != nil || len(p.elems) > 0 || p.shape.idxKeys > 0 {
+		if p.flags&ofExotic != 0 || len(p.elems) > 0 || p.shape.idxKeys > 0 {
 			return true
 		}
 	}
@@ -1102,6 +1342,19 @@ func (vm *vm) putElem(ov, kv, v Value, strict bool) error {
 					// TypedArraySetElement: convert first (user code may
 					// resize the buffer), then check the index (putNumeric)
 					return ta.set(rt, i, v)
+				}
+			}
+		} else if o.class == classArray && o.flags&(ofExotic|ofNoElems|ofNonExtensible|ofProtoWatched) == 0 && o.proto == rt.arrayProto && rt.noIndexedProto && o.shape.idxKeys == 0 {
+			if i := int(kv.num); float64(i) == kv.num && i >= 0 && i < maxDenseElems {
+				u := uint32(i)
+				if (u < o.alen || o.flags&ofLengthRO == 0) && o.elemsOK(u) {
+					if err := rt.setElem(o, u, v); err != nil {
+						return err
+					}
+					if u >= o.alen {
+						o.alen = u + 1
+					}
+					return nil
 				}
 			}
 		}
@@ -1582,6 +1835,7 @@ func (rt *Runtime) templateObject(site *templateSite) *Object {
 
 func (vm *vm) createClass(f *frame, ctorCode *FuncCode, flags int32) error {
 	rt := vm.rt
+	env, fn := f.env, f.fn
 	protoParent := rt.objectProto
 	ctorParent := rt.functionProto
 	if flags&1 == 0 {
@@ -1608,7 +1862,7 @@ func (vm *vm) createClass(f *frame, ctorCode *FuncCode, flags int32) error {
 		}
 	}
 	proto := rt.newObjectProto(protoParent)
-	ctor := rt.makeClosure(ctorCode, f.env, f.fn)
+	ctor := rt.makeClosure(ctorCode, env, fn)
 	ctor.proto = ctorParent
 	ctor.fn.home = proto
 	ctor.setOwn(wkey("prototype"), proto.Value(), 0)
@@ -1624,28 +1878,29 @@ func (vm *vm) createArguments(f *frame) *Object {
 		return f.argsObj
 	}
 	rt := vm.rt
-	elems := append([]Value(nil), vm.stack[f.base:f.base+f.argc]...)
+	base, argc := int(f.base), int(f.argc)
+	elems := append([]Value(nil), vm.stack[base:base+argc]...)
 	rt.alloc(allocObject)
 	o := newObjectSlots(rt.emptyShape, rt.objectProto, 3) // length, @@iterator, callee
 	o.class, o.elems = classArguments, elems
-	o.addSlot(wkey("length"), pWritable|pConfigurable, Int(f.argc))
+	o.addSlot(wkey("length"), pWritable|pConfigurable, Int(argc))
 	o.addSlot(SymKey(SymIterator), pWritable|pConfigurable, rt.arrayProtoValues.Value())
 	if f.code.strict || !f.code.simpleParams {
 		o.addSlot(wkey("callee"), pAccessor, Value{kind: kindAccessor, ref: &accessor{get: rt.throwTypeErrorFn, set: rt.throwTypeErrorFn}})
 	} else if f.fn != nil {
 		o.addSlot(wkey("callee"), pWritable|pConfigurable, f.fn.Value())
 	}
-	if am := f.code.argMap; am != nil && anyMapped(am[:min(f.argc, len(am))]) {
+	if am := f.code.argMap; am != nil && anyMapped(am[:min(argc, len(am))]) {
 		// (with no argument mapped to a parameter, a mapped arguments
 		// object behaves as an unmapped one)
-		n := min(f.argc, len(am))
+		n := min(argc, len(am))
 		x := &argsExoticInline{argsExotic: argsExotic{env: f.env}}
 		m := x.a[:0]
 		if n > len(x.a) {
 			m = make([]int32, 0, n)
 		}
 		x.mapped = append(m, am[:n]...)
-		o.ex = &x.argsExotic
+		o.setExotic(&x.argsExotic)
 	}
 	f.argsObj = o
 	return o
@@ -1679,6 +1934,7 @@ func (vm *vm) directEval(f *frame, args []Value, inParams bool) (Value, error) {
 		src = s.flat()
 	} else if s, ok := rt.codeForEval(arg0); ok {
 		src = s // HostGetCodeForEval: a code-like object (TrustedScript)
+		f = &vm.frames[len(vm.frames)-1]
 	} else {
 		return arg0, nil
 	}
@@ -1711,6 +1967,8 @@ func (vm *vm) directEval(f *frame, args []Value, inParams bool) (Value, error) {
 	if err != nil {
 		return Undefined, err
 	}
+	// compileEval may invoke a host Trusted Types hook that runs JS and grows vm.frames.
+	f = &vm.frames[len(vm.frames)-1]
 	this, nt := f.this, f.newTarget
 	if f.code.isArrow {
 		// arrows have no own this/new.target: use the captured bindings

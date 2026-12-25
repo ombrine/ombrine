@@ -590,7 +590,9 @@ func abOf(o *Object) *arrayBuffer {
 
 func (rt *Runtime) newTAObject(proto *Object, ta *typedArray) *Object {
 	rt.alloc(allocObject)
-	return &Object{shape: rt.emptyShape, proto: proto, class: classTypedArray, internal: ta, ex: taExotic{}}
+	o := &Object{shape: rt.emptyShape, proto: proto, class: classTypedArray, internal: ta}
+	o.setExotic(taExotic{})
+	return o
 }
 
 // taAllocate creates a typed array of kind with a fresh zeroed buffer.

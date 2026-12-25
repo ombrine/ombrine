@@ -239,6 +239,9 @@ func (o *Object) DefineAccessor(key string, get, set *Object, enumerable, config
 
 func (o *Object) storeNewPropNoCheck(k PropertyKey, f propFlags, v Value) {
 	if i, ok := arrayIndex(k.name); ok && k.sym == nil {
+		if o.flags&ofProtoWatched != 0 {
+			o.invalidateWatchedProto()
+		}
 		if f == pDefault && o.flags&ofNoElems == 0 && int(i) == len(o.elems) && i < maxDenseElems {
 			o.elems = append(o.elems, v)
 			return
@@ -509,10 +512,13 @@ func (o *Object) IsHTMLDDA() bool { return o != nil && o.flags&ofHTMLDDA != 0 }
 // nothing, if o already has exotic behaviour (array, proxy, host hooks,
 // ...). Set the hooks before script can see o.
 func (o *Object) SetHostHooks(hooks HostHooks) bool {
-	if o == nil || hooks == nil || o.ex != nil || o.class == classArray {
+	if o == nil || hooks == nil || o.flags&ofExotic != 0 || o.class == classArray {
 		return false
 	}
-	o.ex = newHostExotic(hooks)
+	o.setExotic(newHostExotic(hooks))
+	if o.flags&ofProtoWatched != 0 {
+		o.invalidateWatchedProto()
+	}
 	return true
 }
 
@@ -656,7 +662,7 @@ type hostExotic struct {
 func (rt *Runtime) NewExoticObject(c *Class, host any, hooks HostHooks) *Object {
 	o := rt.NewHostObject(c, host)
 	if hooks != nil {
-		o.ex = newHostExotic(hooks)
+		o.setExotic(newHostExotic(hooks))
 	}
 	return o
 }

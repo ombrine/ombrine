@@ -11,42 +11,137 @@ import (
 
 // Opcodes. Each instruction is an opcode followed by a fixed number of
 // int32 operands (see opInfo).
+//
+// All opcodes handled by vm.run1's fast switch are grouped contiguously at
+// 0..numFastOps-1 so the dispatch jump table stays compact and hot handlers
+// pack tightly in L1i. Cold opcodes (runSlow only) follow at opNop..numOps-1.
 const (
-	opNop int32 = iota
-	opPop
+	// --- Fast-path opcodes (handled in vm.run1) ---
+	opPop int32 = iota
 	opDup
+	opUndef
+	opNull
+	opTrue
+	opFalse
+	opInt   // imm
+	opConst // k
+
+	opGetLocal  // r
+	opSetLocal  // r (keeps value)
+	opPutLocal  // r (pops)
+	opGetArg    // i
+	opPutArg    // i
+	opGetEnv    // depth slot
+	opPutEnv    // depth slot
+	opGetEnvChk // depth slot nameK
+	opGetGlobal // nameK ic
+	opPutGlobal // nameK strict ic
+	opThis
+
+	opGetProp         // nameK ic
+	opGetMethod       // nameK ic   obj -> fn obj
+	opPutProp         // nameK ic   obj v -> v
+	opGetElem         // obj key -> v
+	opPutElem         // obj key v -> v
+	opDefineFieldName // nameK ic  obj v -> obj
+
+	opCall // argc
+	opNew  // argc
+	opReturn
+	opNewObject // n: expected property count (slots presizing)
+	opArrayLit  // n : v1..vn -> array (literal without holes or spreads, 1 <= n <= maxArrayLit)
+	opArrayPush // arr v -> arr
+	opClosure   // funcK
+
+	opAdd
+	opSub
+	opMul
+	opDiv
+	opMod
+	opNeg
+	opBitNot
+	opBitAnd
+	opBitOr
+	opBitXor
+	opShl
+	opSar
+	opShr
+	opNot
+	opInc
+	opDec
+	opTypeof
+
+	opEq
+	opNe
+	opSeq
+	opSne
+	opLt // opLt..opGe must stay contiguous in the same order as opFLtJumpF..opFGeJumpF
+	opGt
+	opLe
+	opGe
+
+	opJump            // t
+	opJumpIfFalse     // t
+	opJumpIfTrue      // t
+	opJumpIfFalseKeep // t
+	opJumpIfTrueKeep  // t
+	opSwitchScan      // r t : -> ; switch dispatch over locals[r] with switches[t] (vm_switch.go)
+	opCaseJump        // r t : v -> ; jump to t if v === locals[r] (switch case test)
+	opIterStep        // r doneT : -> value (or jump)
+
+	// Superinstructions. The peephole pass (fuse) overwrites the opcode of
+	// the first instruction of a common sequence; the operands and subsequent
+	// instructions stay in place, so code that jumps into the sequence, or a
+	// fused handler that falls back (by running the first opcode), runs the
+	// original sequence. opInfo gives them the first op's operand count so
+	// linear walks still see every subsequent instruction.
+	opFThisGetProp       // [this][getprop k ic]
+	opFArgGetProp        // [getarg i][getprop k ic]
+	opFLocalGetProp      // [getlocal r][getprop k ic]
+	opFLocalLocal        // [getlocal a][getlocal b]
+	opFLocalInt          // [getlocal a][int n]
+	opFArgLocal          // [getarg i][getlocal r]
+	opFLocalArg          // [getlocal r][getarg i]
+	opFArgArg            // [getarg i][getarg j]
+	opFArgInt            // [getarg i][int n]
+	opFPutLocalGetLocal  // [putlocal a][getlocal b]
+	opFPutPropPop        // [putprop k ic][pop]
+	opFLtJumpF           // [lt][jumpiffalse t]
+	opFGtJumpF           // [gt][jumpiffalse t]
+	opFLeJumpF           // [le][jumpiffalse t]
+	opFGeJumpF           // [ge][jumpiffalse t]
+	opFSeqJumpF          // [seq][jumpiffalse t]
+	opFSneJumpF          // [sne][jumpiffalse t]
+	opFSeqJumpT          // [seq][jumpiftrue t]
+	opFSneJumpT          // [sne][jumpiftrue t]
+	opFEnvJumpTK         // [getenv d i][jumpiftruekeep t] (lazy init: x || (x = ...))
+	opFEnvBitXor         // [getenv d i][bitxor] (obfuscated constants: 0x3f8e493e ^ key)
+	opFEnvChkBitXor      // [getenvchk d i k][bitxor]
+	opFLocalGetElem      // [getlocal a][getlocal b][getelem]
+	opFLocalLtLocalJumpF // [getlocal a][getlocal b][lt][jumpiffalse t]
+	opFLocalLeLocalJumpF // [getlocal a][getlocal b][le][jumpiffalse t]
+	opFLocalIntLtJumpF   // [getlocal a][int imm][lt][jumpiffalse t]
+	opFIncLocal          // [getlocal r][inc][putlocal r]
+	opFDecLocal          // [getlocal r][dec][putlocal r]
+
+	// --- Cold/slow opcodes (handled in vm.runSlow) ---
+	opNop
 	opDup2
 	opSwap
 	opRot3 // a b c -> c a b
 	opRot4 // a b c d -> d a b c
 	opPick // n: push copy of stack[top-n]
-	opUndef
-	opNull
-	opTrue
-	opFalse
 	opEmpty
-	opInt   // imm
-	opConst // k
 
-	opGetLocal    // r
-	opSetLocal    // r (keeps value)
-	opPutLocal    // r (pops)
 	opGetLocalChk // r nameK
 	opPutLocalChk // r nameK (assignment; throws if uninitialized)
-	opGetArg      // i
-	opPutArg      // i
-	opGetEnv      // depth slot
-	opPutEnv      // depth slot
-	opGetEnvChk   // depth slot nameK
 	opPutEnvChk   // depth slot nameK
 	opPushScope   // descK
 	opPopScope
 	opCopyScope
 	opPushWith
 
-	opGetGlobal        // nameK ic
 	opGetGlobalTypeof  // nameK
-	opPutGlobal        // nameK strict ic
 	opGetName          // nameK
 	opPutName          // nameK strict
 	opTypeofName       // nameK
@@ -59,11 +154,6 @@ const (
 	opDeclareEvalFuncB // nameK : -> bool (Annex B.3.3.3 block function var, false if skipped)
 	opPutEvalAnnexB    // nameK : v -> (Annex B.3.3.3 assignment to the eval's var binding)
 
-	opGetProp       // nameK ic
-	opPutProp       // nameK ic   obj v -> v
-	opGetElem       // obj key -> v
-	opPutElem       // obj key v -> v
-	opGetMethod     // nameK ic   obj -> fn obj
 	opGetElemMethod // obj key -> fn obj
 	opDeleteProp    // nameK
 	opDeleteElem
@@ -78,82 +168,44 @@ const (
 	opAddPrivMethod  // obj pn fn kind -> obj  ... kind operand
 	opNewPrivateName // nameK
 
-	opNewObject       // n: expected property count (slots presizing)
-	opNewArray        // n hint
-	opArrayPush       // arr v -> arr
-	opArrayHole       // arr -> arr
-	opArraySpread     // arr iterable -> arr
-	opDefineField     // obj key v -> obj
-	opDefineFieldName // nameK ic  obj v -> obj
-	opDefineMethod    // kind flags: obj key fn -> obj
-	opCopyData        // obj src -> obj
-	opCopyDataExcl    // n: src k1..kn -> newobj
-	opSetProtoLit     // obj v -> obj
+	opNewArray     // n hint
+	opArrayHole    // arr -> arr
+	opArraySpread  // arr iterable -> arr
+	opDefineField  // obj key v -> obj
+	opDefineMethod // kind flags: obj key fn -> obj
+	opCopyData     // obj src -> obj
+	opCopyDataExcl // n: src k1..kn -> newobj
+	opSetProtoLit  // obj v -> obj
 	opToPropertyKey
 	opRegExp      // k
 	opTemplateObj // k
 
-	opClosure        // funcK
 	opClass          // funcK flags : [heritage] -> ctor proto
 	opSetHome        // fn home -> fn  (internal)
 	opSetFuncName    // fn key -> fn
 	opSetClassFields // ctor fieldsFn -> ctor
 	opCallInit       // fn this -> (calls fn with this, discards result)
 
-	opCall       // argc
 	opCallSpread // fn this arr -> v
-	opNew        // argc
 	opNewSpread  // fn arr -> v
 	opSuperCall  // argc
 	opSuperCallSpread
-	opSuperCallFwd // default derived constructor
-	opCallEval     // argc
-	opReturn
+	opSuperCallFwd  // default derived constructor
+	opCallEval      // argc
 	opReturnDerived // v thisv -> return
-	opThis
 	opNewTarget
 	opCallee
 	opArguments
 	opRestArgs // from
 	opArgc
 
-	opAdd
-	opSub
-	opMul
-	opDiv
-	opMod
 	opExp
-	opNeg
 	opPos
-	opBitNot
-	opBitAnd
-	opBitOr
-	opBitXor
-	opShl
-	opSar
-	opShr
-	opNot
-	opInc
-	opDec
 	opToNumeric
-	opEq
-	opNe
-	opSeq
-	opSne
-	opLt
-	opGt
-	opLe
-	opGe
 	opInstanceOf
-	opTypeof
 	opToString
 	opVoid
 
-	opJump                 // t
-	opJumpIfFalse          // t
-	opJumpIfTrue           // t
-	opJumpIfFalseKeep      // t
-	opJumpIfTrueKeep       // t
 	opJumpIfNotNullishKeep // t  (keeps & jumps if not nullish, else pops)
 	opJumpIfNullish        // t  (pops & jumps if nullish, else keeps)
 	opJumpIfNotUndef       // t  (keeps & jumps if not undefined, else pops)
@@ -170,7 +222,6 @@ const (
 	opGetIterator      // obj -> iter next
 	opGetAsyncIterator // obj -> iter next
 	opGetIteratorV     // obj -> iter next (plain arrays: virtual iterator, see virtIterTag)
-	opIterStep         // r doneT : -> value (or jump)
 	opIterClose        // r
 	opIterCloseQuiet   // r
 	opIterCallNext     // r : -> result
@@ -204,9 +255,6 @@ const (
 	opGetRef            // nameK : ref -> ref value
 	opPutRef            // nameK strict : ref v -> v
 	opToPropertyKeyObj  // obj key -> obj key' (TypeError first if obj is nullish)
-	opCaseJump          // r t : v -> ; jump to t if v === locals[r] (switch case test)
-	opArrayLit          // n : v1..vn -> array (literal without holes or spreads, 1 <= n <= maxArrayLit)
-	opSwitchScan        // r t : -> ; switch dispatch over locals[r] with switches[t] (vm_switch.go)
 	opSwitchResume      // r t i : -> ; opSwitchScan from case i
 	// AsyncIteratorClose of a for await loop (r: iterator registers):
 	// opAsyncIterClose calls iterator.return() and pushes its result, or
@@ -218,37 +266,11 @@ const (
 	opAsyncIterCheck      // result -> (TypeError if not an object)
 	opResumeAwaitQuiet    // received mode -> (the awaited value or error is dropped)
 
-	// Superinstructions. The peephole pass (fuse) overwrites the opcode of
-	// the first instruction of a common pair; the operands and the second
-	// instruction stay in place, so code that jumps into the pair, or a
-	// fused handler that falls back (by re-dispatching the first opcode),
-	// runs the original sequence. opInfo gives them the first op's operand
-	// count so linear walks still see the second instruction.
-	opFThisGetProp      // [this][getprop k ic]
-	opFArgGetProp       // [getarg i][getprop k ic]
-	opFLocalGetProp     // [getlocal r][getprop k ic]
-	opFLocalLocal       // [getlocal a][getlocal b]
-	opFLocalInt         // [getlocal a][int n]
-	opFArgLocal         // [getarg i][getlocal r]
-	opFLocalArg         // [getlocal r][getarg i]
-	opFArgArg           // [getarg i][getarg j]
-	opFArgInt           // [getarg i][int n]
-	opFPutLocalGetLocal // [putlocal a][getlocal b]
-	opFPutPropPop       // [putprop k ic][pop]
-	opFLtJumpF          // [lt][jumpiffalse t]
-	opFGtJumpF          // [gt][jumpiffalse t]
-	opFLeJumpF          // [le][jumpiffalse t]
-	opFGeJumpF          // [ge][jumpiffalse t]
-	opFSeqJumpF         // [seq][jumpiffalse t]
-	opFSneJumpF         // [sne][jumpiffalse t]
-	opFSeqJumpT         // [seq][jumpiftrue t]
-	opFSneJumpT         // [sne][jumpiftrue t]
-	opFEnvJumpTK        // [getenv d i][jumpiftruekeep t] (lazy init: x || (x = ...))
-	opFEnvBitXor        // [getenv d i][bitxor] (obfuscated constants: 0x3f8e493e ^ key)
-	opFEnvChkBitXor     // [getenvchk d i k][bitxor]
-
 	numOps
 )
+
+// numFastOps is the number of contiguous fast-path opcodes handled in vm.run1.
+const numFastOps = opNop
 
 type opDesc struct {
 	name string
@@ -323,6 +345,12 @@ var opInfo = [numOps]opDesc{
 	opFGeJumpF: {"f:ge+jumpiffalse", 0}, opFSeqJumpF: {"f:seq+jumpiffalse", 0}, opFSneJumpF: {"f:sne+jumpiffalse", 0},
 	opFSeqJumpT: {"f:seq+jumpiftrue", 0}, opFSneJumpT: {"f:sne+jumpiftrue", 0},
 	opFEnvJumpTK: {"f:getenv+jumpiftruekeep", 2}, opFEnvBitXor: {"f:getenv+bitxor", 2}, opFEnvChkBitXor: {"f:getenvchk+bitxor", 3},
+	opFLocalGetElem:      {"f:getlocal+getlocal+getelem", 1},
+	opFLocalLtLocalJumpF: {"f:getlocal+getlocal+lt+jf", 1},
+	opFLocalLeLocalJumpF: {"f:getlocal+getlocal+le+jf", 1},
+	opFLocalIntLtJumpF:   {"f:getlocal+int+lt+jf", 1},
+	opFIncLocal:          {"f:inc+local", 1},
+	opFDecLocal:          {"f:dec+local", 1},
 }
 
 // fusedOps maps an instruction pair to its superinstruction.
@@ -347,7 +375,50 @@ var fuseNext = func() (t [numOps][]fusePair) {
 
 type fusePair struct{ second, fused int32 }
 
-// fuse rewrites common instruction pairs into superinstructions (see
+// multiFuse checks whether code[p:] starts a 3- or 4-instruction
+// superinstruction sequence (leaving operands and subsequent instructions
+// intact so mid-sequence jumps and fallbacks remain valid).
+func multiFuse(code []int32, p int) (int32, bool) {
+	if p >= len(code) || code[p] != opGetLocal {
+		return 0, false
+	}
+	q := p + 2
+	if q >= len(code) {
+		return 0, false
+	}
+	switch code[q] {
+	case opGetLocal:
+		if q+2 < len(code) {
+			switch code[q+2] {
+			case opGetElem:
+				return opFLocalGetElem, true
+			case opLt:
+				if q+4 < len(code) && code[q+3] == opJumpIfFalse {
+					return opFLocalLtLocalJumpF, true
+				}
+			case opLe:
+				if q+4 < len(code) && code[q+3] == opJumpIfFalse {
+					return opFLocalLeLocalJumpF, true
+				}
+			}
+		}
+	case opInt:
+		if q+4 < len(code) && code[q+2] == opLt && code[q+3] == opJumpIfFalse {
+			return opFLocalIntLtJumpF, true
+		}
+	case opInc:
+		if q+2 < len(code) && code[q+1] == opPutLocal && code[q+2] == code[p+1] {
+			return opFIncLocal, true
+		}
+	case opDec:
+		if q+2 < len(code) && code[q+1] == opPutLocal && code[q+2] == code[p+1] {
+			return opFDecLocal, true
+		}
+	}
+	return 0, false
+}
+
+// fuse rewrites common instruction sequences into superinstructions (see
 // opFThisGetProp). Code length and every pc stay the same.
 func fuse(code []int32) {
 	for p := 0; p < len(code); {
@@ -356,12 +427,16 @@ func fuse(code []int32) {
 			return
 		}
 		q := p + 1 + opInfo[op1].n
-		if q < len(code) {
+		if f, ok := multiFuse(code, p); ok {
+			code[p] = f
+		} else if q < len(code) {
 			if op2 := code[q]; op2 >= 0 && op2 < numOps && q+opInfo[op2].n < len(code) {
-				for _, fp := range fuseNext[op1] {
-					if fp.second == op2 {
-						code[p] = fp.fused
-						break
+				if _, nextMulti := multiFuse(code, q); !nextMulti {
+					for _, fp := range fuseNext[op1] {
+						if fp.second == op2 {
+							code[p] = fp.fused
+							break
+						}
 					}
 				}
 			}
@@ -400,12 +475,15 @@ type propIC struct {
 	shape   *Shape
 	version uint32
 	slot    int32
+	shape2  *Shape // 2nd inline own-data slot (writable on put sites)
+	ver2    uint32
+	slot2   int32
 	holder  *Object // non-nil: property found on this prototype
 	hshape  *Shape
 	hver    uint32
 	trans   *transIC // add-property transition cache (put sites)
 	deep    *protoIC // property found deeper in the prototype chain (get sites)
-	poly    *polyIC  // further receiver shapes (get sites; see getPropSlow)
+	poly    *polyIC  // further receiver shapes (see getPropSlow / putPropSlow)
 }
 
 // polyIC caches property reads for receiver shapes other than the one in
@@ -850,12 +928,19 @@ func (fc *FuncCode) disassemble() string {
 	return sb.String()
 }
 
+var emptyPropICs = []propIC{}
+
 // allocICs allocates the code's inline caches (on first execution, so
-// functions that never run do not pay for them).
+// functions that never run do not pay for them). Leaving ics non-nil
+// (emptyPropICs when nics == 0) also marks the FuncCode as compiled and
+// ready for the inline call fast path.
 func (fc *FuncCode) allocICs() {
-	fc.ics = make([]propIC, int(fc.nics))
-	fc.gics = make([]globalIC, int(fc.ngics))
-	if fc.ics == nil {
-		fc.ics = []propIC{}
+	if fc.nics > 0 {
+		fc.ics = make([]propIC, int(fc.nics))
+	} else {
+		fc.ics = emptyPropICs
+	}
+	if fc.ngics > 0 {
+		fc.gics = make([]globalIC, int(fc.ngics))
 	}
 }

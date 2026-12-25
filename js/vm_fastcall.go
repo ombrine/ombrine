@@ -3,6 +3,9 @@ package js
 import (
 	"encoding/binary"
 	"math"
+	"strings"
+
+	"browser/js/internal/jsmath"
 )
 
 // Fast natives: builtins that opCall runs without the native call glue
@@ -25,10 +28,49 @@ const (
 	fastImul
 	fastMapGet
 	fastMapHas
+	fastMapSet
+	fastMapDelete
+	fastSetHas
+	fastSetAdd
+	fastSetDelete
 	fastFloor
+	fastAbs
+	fastMathMin
+	fastMathMax
+	fastMathSqrt
+	fastMathCeil
+	fastMathRound
+	fastMathSin
+	fastMathCos
+	fastStrCharAt
+	fastStrIndexOf
+	fastStrSlice
+	fastStrFromCharCode
 	fastArrayPush
 	fastArrayPop
 	fastHasOwn
+	// Date fast natives are dispatched out-of-line in fastDateExec so
+	// fastNativeExec's hot switch stays small for L1i locality.
+	fastDateGetTime
+	fastDateSetTime
+	fastDateGetFullYear
+	fastDateGetMonth
+	fastDateGetDate
+	fastDateGetDay
+	fastDateGetHours
+	fastDateGetMinutes
+	fastDateGetSeconds
+	fastDateGetMilliseconds
+	fastDateGetTimezoneOffset
+	fastDateGetYear
+	fastDateGetUTCFullYear
+	fastDateGetUTCMonth
+	fastDateGetUTCDate
+	fastDateGetUTCDay
+	fastDateGetUTCHours
+	fastDateGetUTCMinutes
+	fastDateGetUTCSeconds
+	fastDateGetUTCMilliseconds
 )
 
 // maxFastApplyArgs bounds the argument list fastFnApply and fastBoundCall
@@ -51,8 +93,38 @@ func (rt *Runtime) markFastNatives() {
 	mark(rt.functionProto, "call", fastFnCall)
 	mark(rt.functionProto, "apply", fastFnApply)
 	mark(rt.stringProto, "charCodeAt", fastCharCodeAt)
+	mark(rt.stringProto, "charAt", fastStrCharAt)
+	mark(rt.stringProto, "indexOf", fastStrIndexOf)
+	mark(rt.stringProto, "slice", fastStrSlice)
+	mark(rt.stringCtor, "fromCharCode", fastStrFromCharCode)
 	mark(rt.mapProto, "get", fastMapGet)
 	mark(rt.mapProto, "has", fastMapHas)
+	mark(rt.mapProto, "set", fastMapSet)
+	mark(rt.mapProto, "delete", fastMapDelete)
+	mark(rt.setProto, "has", fastSetHas)
+	mark(rt.setProto, "add", fastSetAdd)
+	mark(rt.setProto, "delete", fastSetDelete)
+	mark(rt.dateProto, "getTime", fastDateGetTime)
+	mark(rt.dateProto, "valueOf", fastDateGetTime)
+	mark(rt.dateProto, "setTime", fastDateSetTime)
+	mark(rt.dateProto, "getFullYear", fastDateGetFullYear)
+	mark(rt.dateProto, "getMonth", fastDateGetMonth)
+	mark(rt.dateProto, "getDate", fastDateGetDate)
+	mark(rt.dateProto, "getDay", fastDateGetDay)
+	mark(rt.dateProto, "getHours", fastDateGetHours)
+	mark(rt.dateProto, "getMinutes", fastDateGetMinutes)
+	mark(rt.dateProto, "getSeconds", fastDateGetSeconds)
+	mark(rt.dateProto, "getMilliseconds", fastDateGetMilliseconds)
+	mark(rt.dateProto, "getTimezoneOffset", fastDateGetTimezoneOffset)
+	mark(rt.dateProto, "getYear", fastDateGetYear)
+	mark(rt.dateProto, "getUTCFullYear", fastDateGetUTCFullYear)
+	mark(rt.dateProto, "getUTCMonth", fastDateGetUTCMonth)
+	mark(rt.dateProto, "getUTCDate", fastDateGetUTCDate)
+	mark(rt.dateProto, "getUTCDay", fastDateGetUTCDay)
+	mark(rt.dateProto, "getUTCHours", fastDateGetUTCHours)
+	mark(rt.dateProto, "getUTCMinutes", fastDateGetUTCMinutes)
+	mark(rt.dateProto, "getUTCSeconds", fastDateGetUTCSeconds)
+	mark(rt.dateProto, "getUTCMilliseconds", fastDateGetUTCMilliseconds)
 	mark(rt.arrayProto, "push", fastArrayPush)
 	mark(rt.arrayProto, "pop", fastArrayPop)
 	mark(rt.objectProto, "hasOwnProperty", fastHasOwn)
@@ -62,6 +134,14 @@ func (rt *Runtime) markFastNatives() {
 				m := v.obj()
 				mark(m, "imul", fastImul)
 				mark(m, "floor", fastFloor)
+				mark(m, "abs", fastAbs)
+				mark(m, "min", fastMathMin)
+				mark(m, "max", fastMathMax)
+				mark(m, "sqrt", fastMathSqrt)
+				mark(m, "ceil", fastMathCeil)
+				mark(m, "round", fastMathRound)
+				mark(m, "sin", fastMathSin)
+				mark(m, "cos", fastMathCos)
 			}
 		}
 	}
@@ -71,6 +151,9 @@ func (rt *Runtime) markFastNatives() {
 // (this, args) without touching the VM stack. It reports whether it handled
 // the call without calling user code, allocating, or throwing.
 func (vm *vm) fastNativeExec(id uint8, this Value, args []Value) (Value, bool) {
+	if id >= fastDateGetTime {
+		return vm.fastDateExec(id, this, args)
+	}
 	argc := len(args)
 	switch id {
 	case fastCharCodeAt:
@@ -102,6 +185,154 @@ func (vm *vm) fastNativeExec(id uint8, this Value, args []Value) (Value, bool) {
 			return Value{}, false
 		}
 		return Value{kind: KindNumber, num: math.Floor(args[0].num)}, true
+	case fastAbs:
+		if argc < 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		return Value{kind: KindNumber, num: math.Abs(args[0].num)}, true
+	case fastMathMin:
+		if argc != 2 || args[0].kind != KindNumber || args[1].kind != KindNumber {
+			return Value{}, false
+		}
+		a, b := args[0].num, args[1].num
+		if a != a || b != b {
+			return valNaN, true
+		}
+		if a < b || (a == 0 && b == 0 && math.Signbit(a)) {
+			return args[0], true
+		}
+		return args[1], true
+	case fastMathMax:
+		if argc != 2 || args[0].kind != KindNumber || args[1].kind != KindNumber {
+			return Value{}, false
+		}
+		a, b := args[0].num, args[1].num
+		if a != a || b != b {
+			return valNaN, true
+		}
+		if a > b || (a == 0 && b == 0 && !math.Signbit(a)) {
+			return args[0], true
+		}
+		return args[1], true
+	case fastMathSqrt:
+		if argc < 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		return Number(math.Sqrt(args[0].num)), true
+	case fastMathCeil:
+		if argc < 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		return Number(math.Ceil(args[0].num)), true
+	case fastMathRound:
+		if argc < 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		x := args[0].num
+		if x != x || math.IsInf(x, 0) || math.Abs(x) >= 1<<52 || x == 0 {
+			return args[0], true
+		}
+		if x > 0 && x < 0.5 {
+			return valZero, true
+		}
+		if x < 0 && x >= -0.5 {
+			return Value{kind: KindNumber, num: math.Copysign(0, -1)}, true
+		}
+		return Value{kind: KindNumber, num: math.Floor(x + 0.5)}, true
+	case fastMathSin:
+		if argc < 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		return Number(jsmath.Sin(args[0].num)), true
+	case fastMathCos:
+		if argc < 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		return Number(jsmath.Cos(args[0].num)), true
+	case fastStrCharAt:
+		if this.kind != KindString {
+			return Value{}, false
+		}
+		p := 0.0
+		if argc > 0 {
+			a := args[0]
+			if a.kind != KindNumber {
+				return Value{}, false
+			}
+			if p = a.num; p != p {
+				p = 0
+			}
+		}
+		s := this.str()
+		if p = math.Trunc(p); p < 0 || p >= float64(s.n) {
+			return strVal(emptyString), true
+		}
+		return strVal(unitString(s.At(int(p)))), true
+	case fastStrIndexOf:
+		if this.kind != KindString || argc < 1 || args[0].kind != KindString {
+			return Value{}, false
+		}
+		s, sub := this.str(), args[0].str()
+		if !s.ascii || s.left != nil || !sub.ascii || sub.left != nil {
+			return Value{}, false
+		}
+		pos := 0
+		if argc >= 2 && args[1].kind != KindUndefined {
+			if args[1].kind != KindNumber {
+				return Value{}, false
+			}
+			f := toIntegerOrInfinity(args[1].num)
+			if f <= 0 {
+				pos = 0
+			} else if f >= float64(s.n) {
+				pos = s.n
+			} else {
+				pos = int(f)
+			}
+		}
+		if sub.n == 0 {
+			return Int(pos), true
+		}
+		if pos+sub.n > s.n {
+			return Int(-1), true
+		}
+		i := strings.Index(s.s[pos:], sub.s)
+		if i < 0 {
+			return Int(-1), true
+		}
+		return Int(i + pos), true
+	case fastStrSlice:
+		if this.kind != KindString {
+			return Value{}, false
+		}
+		s := this.str()
+		if !s.ascii || s.left != nil {
+			return Value{}, false
+		}
+		n := int64(s.n)
+		from := int64(0)
+		if argc >= 1 && args[0].kind != KindUndefined {
+			if args[0].kind != KindNumber {
+				return Value{}, false
+			}
+			from = relIndex(toIntegerOrInfinity(args[0].num), n)
+		}
+		to := n
+		if argc >= 2 && args[1].kind != KindUndefined {
+			if args[1].kind != KindNumber {
+				return Value{}, false
+			}
+			to = relIndex(toIntegerOrInfinity(args[1].num), n)
+		}
+		if from >= to {
+			return strVal(emptyString), true
+		}
+		return strVal(s.Substring(int(from), int(to))), true
+	case fastStrFromCharCode:
+		if argc != 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		return strVal(unitString(toUint16f(args[0].num))), true
 	case fastMapGet, fastMapHas:
 		if this.kind != KindObject || argc < 1 {
 			return Value{}, false
@@ -114,20 +345,107 @@ func (vm *vm) fastNativeExec(id uint8, this Value, args []Value) (Value, bool) {
 		if !ok {
 			return Value{}, false
 		}
-		e, ok := m.get(args[0])
 		if id == fastMapHas {
-			return Bool(ok), true
+			return Bool(m.has(args[0])), true
 		}
-		if ok {
-			return e.val, true
+		v, _ := m.get(args[0])
+		return v, true
+	case fastMapSet:
+		if this.kind != KindObject {
+			return Value{}, false
 		}
-		return Undefined, true
+		o := this.ref.(*Object)
+		if o.class != classMap {
+			return Value{}, false
+		}
+		m, ok := o.internal.(*orderedMap)
+		if !ok || (m.size+1)&0xfff == 0 {
+			return Value{}, false
+		}
+		var k, v Value
+		if argc > 0 {
+			k = args[0]
+			if argc > 1 {
+				v = args[1]
+			}
+		}
+		m.set(k, v)
+		return this, true
+	case fastMapDelete:
+		if this.kind != KindObject {
+			return Value{}, false
+		}
+		o := this.ref.(*Object)
+		if o.class != classMap {
+			return Value{}, false
+		}
+		m, ok := o.internal.(*orderedMap)
+		if !ok {
+			return Value{}, false
+		}
+		var k Value
+		if argc > 0 {
+			k = args[0]
+		}
+		return Bool(m.delete(k)), true
+	case fastSetHas:
+		if this.kind != KindObject {
+			return Value{}, false
+		}
+		o := this.ref.(*Object)
+		if o.class != classSet {
+			return Value{}, false
+		}
+		m, ok := o.internal.(*orderedMap)
+		if !ok {
+			return Value{}, false
+		}
+		var k Value
+		if argc > 0 {
+			k = args[0]
+		}
+		return Bool(m.has(k)), true
+	case fastSetAdd:
+		if this.kind != KindObject {
+			return Value{}, false
+		}
+		o := this.ref.(*Object)
+		if o.class != classSet {
+			return Value{}, false
+		}
+		m, ok := o.internal.(*orderedMap)
+		if !ok || (m.size+1)&0xfff == 0 {
+			return Value{}, false
+		}
+		var k Value
+		if argc > 0 {
+			k = args[0]
+		}
+		m.set(k, Undefined)
+		return this, true
+	case fastSetDelete:
+		if this.kind != KindObject {
+			return Value{}, false
+		}
+		o := this.ref.(*Object)
+		if o.class != classSet {
+			return Value{}, false
+		}
+		m, ok := o.internal.(*orderedMap)
+		if !ok {
+			return Value{}, false
+		}
+		var k Value
+		if argc > 0 {
+			k = args[0]
+		}
+		return Bool(m.delete(k)), true
 	case fastArrayPush:
 		if this.kind != KindObject || argc != 1 {
 			return Value{}, false
 		}
 		o := this.ref.(*Object)
-		if !fastArray(o) || len(o.elems) >= cap(o.elems) || len(o.elems)+1 >= maxDenseElems || vm.protoHasIndexed(o) {
+		if !fastArray(o) || len(o.elems) >= cap(o.elems) || len(o.elems)+1 >= maxDenseElems || (!(o.proto == vm.rt.arrayProto && vm.rt.noIndexedProto) && vm.protoHasIndexed(o)) {
 			return Value{}, false
 		}
 		n := len(o.elems)
@@ -161,12 +479,88 @@ func (vm *vm) fastNativeExec(id uint8, this Value, args []Value) (Value, bool) {
 		}
 		o := this.ref.(*Object)
 		ks := args[0].ref.(*jsString)
-		if o.ex != nil || ks.left != nil || maybeIndex(ks.s) || (o.class == classArray && ks.s == "length") {
+		if o.flags&ofExotic != 0 || ks.left != nil || maybeIndex(ks.s) || (o.class == classArray && ks.s == "length") {
 			return Value{}, false
 		}
 		return Bool(o.shape.lookup(PropertyKey{name: ks.s}) >= 0), true
 	}
 	return Value{}, false
+}
+
+// fastDateExec handles Date.prototype fast natives out of line so
+// fastNativeExec's hot switch stays small.
+//
+//go:noinline
+func (vm *vm) fastDateExec(id uint8, this Value, args []Value) (Value, bool) {
+	if this.kind != KindObject {
+		return Value{}, false
+	}
+	o := this.ref.(*Object)
+	if o.class != classDate || o.x == nil || o.x.primitive.kind != KindNumber {
+		return Value{}, false
+	}
+	if id == fastDateGetTime {
+		return o.x.primitive, true
+	}
+	if id == fastDateSetTime {
+		if len(args) < 1 || args[0].kind != KindNumber {
+			return Value{}, false
+		}
+		v := Number(timeClip(args[0].num))
+		o.x.primitive = v
+		return v, true
+	}
+	tv := o.x.primitive.num
+	if tv != tv {
+		return valNaN, true
+	}
+	if id <= fastDateGetYear {
+		f, off := vm.rt.dateLocalFields(o, tv)
+		switch id {
+		case fastDateGetFullYear:
+			return Value{kind: KindNumber, num: float64(f.year)}, true
+		case fastDateGetMonth:
+			return Value{kind: KindNumber, num: float64(f.month)}, true
+		case fastDateGetDate:
+			return Value{kind: KindNumber, num: float64(f.day)}, true
+		case fastDateGetDay:
+			return Value{kind: KindNumber, num: float64(f.wday)}, true
+		case fastDateGetHours:
+			return Value{kind: KindNumber, num: float64(f.hour)}, true
+		case fastDateGetMinutes:
+			return Value{kind: KindNumber, num: float64(f.min)}, true
+		case fastDateGetSeconds:
+			return Value{kind: KindNumber, num: float64(f.sec)}, true
+		case fastDateGetMilliseconds:
+			return Value{kind: KindNumber, num: float64(f.ms)}, true
+		case fastDateGetTimezoneOffset:
+			if off == 0 {
+				return valZero, true
+			}
+			return Value{kind: KindNumber, num: -off / msPerMinute}, true
+		default:
+			return Value{kind: KindNumber, num: float64(f.year - 1900)}, true
+		}
+	}
+	f := dateUTCFields(o, tv)
+	switch id {
+	case fastDateGetUTCFullYear:
+		return Value{kind: KindNumber, num: float64(f.year)}, true
+	case fastDateGetUTCMonth:
+		return Value{kind: KindNumber, num: float64(f.month)}, true
+	case fastDateGetUTCDate:
+		return Value{kind: KindNumber, num: float64(f.day)}, true
+	case fastDateGetUTCDay:
+		return Value{kind: KindNumber, num: float64(f.wday)}, true
+	case fastDateGetUTCHours:
+		return Value{kind: KindNumber, num: float64(f.hour)}, true
+	case fastDateGetUTCMinutes:
+		return Value{kind: KindNumber, num: float64(f.min)}, true
+	case fastDateGetUTCSeconds:
+		return Value{kind: KindNumber, num: float64(f.sec)}, true
+	default:
+		return Value{kind: KindNumber, num: float64(f.ms)}, true
+	}
 }
 
 // fastCall runs the call at f.pc (opCall with argc arguments, callee at
@@ -286,18 +680,17 @@ func (vm *vm) fastCall(f *frame, id uint8, fnIdx, argc int) (bool, error) {
 		// inline JS-to-JS call, as opCall does for a plain closure
 		rt.callDepth++
 		f.pc += 2
-		nf := vm.newFrame()
+		nf := vm.pushFrame()
 		if err := vm.setupFrame(nf, fo, fd.code, fnIdx+2, argc, stack[fnIdx+1], Undefined); err != nil {
 			// the stack was rearranged: throw at the call
 			rt.callDepth--
-			vm.freeFrame(nf)
-			f.pc -= 2
+			vm.popFrame()
+			vm.frames[len(vm.frames)-1].pc -= 2
 			return true, err
 		}
-		nf.ret = fnIdx
+		nf.ret = int32(fnIdx)
 		nf.entry = false
 		nf.construct = false
-		vm.frames = append(vm.frames, nf)
 		return true, nil
 	}
 	return false, nil
@@ -355,17 +748,16 @@ func (vm *vm) fastBoundCall(f *frame, b *boundFunc, fnIdx, argc int) (bool, erro
 			}
 			rt.callDepth++
 			f.pc += 2
-			nf := vm.newFrame()
+			nf := vm.pushFrame()
 			if err := vm.setupFrame(nf, fo, fd.code, fnIdx+2, argc, stack[fnIdx+1], Undefined); err != nil {
 				rt.callDepth--
-				vm.freeFrame(nf)
-				f.pc -= 2
+				vm.popFrame()
+				vm.frames[len(vm.frames)-1].pc -= 2
 				return true, err
 			}
-			nf.ret = fnIdx
+			nf.ret = int32(fnIdx)
 			nf.entry = false
 			nf.construct = false
-			vm.frames = append(vm.frames, nf)
 			return true, nil
 		}
 		return false, nil
@@ -404,17 +796,16 @@ func (vm *vm) fastBoundCall(f *frame, b *boundFunc, fnIdx, argc int) (bool, erro
 		vm.sp = fnIdx + 2 + total
 		rt.callDepth++
 		f.pc += 2
-		nf := vm.newFrame()
+		nf := vm.pushFrame()
 		if err := vm.setupFrame(nf, t, td.code, fnIdx+2, total, b.this, Undefined); err != nil {
 			rt.callDepth--
-			vm.freeFrame(nf)
-			f.pc -= 2
+			vm.popFrame()
+			vm.frames[len(vm.frames)-1].pc -= 2
 			return true, err
 		}
-		nf.ret = fnIdx
+		nf.ret = int32(fnIdx)
 		nf.entry = false
 		nf.construct = false
-		vm.frames = append(vm.frames, nf)
 		return true, nil
 	}
 	return false, nil
@@ -432,11 +823,11 @@ func applyListFast(o *Object) (*argsExotic, bool) {
 	var ax *argsExotic
 	switch o.class {
 	case classArray:
-		if o.ex != nil || len(o.elems) != int(o.alen) {
+		if o.flags&ofExotic != 0 || len(o.elems) != int(o.alen) {
 			return nil, false
 		}
 	case classArguments:
-		if o.ex != nil {
+		if o.flags&ofExotic != 0 {
 			var ok bool
 			if ax, ok = o.ex.(*argsExotic); !ok {
 				return nil, false

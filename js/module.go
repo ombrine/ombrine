@@ -562,7 +562,8 @@ func (rt *Runtime) moduleNamespace(m *moduleRecord) *Object {
 		return m.ns
 	}
 	ex := &nsExotic{cells: map[string]importCell{}}
-	o := &Object{shape: rt.emptyShape, class: classObject, ex: ex, flags: ofNonExtensible}
+	o := &Object{shape: rt.emptyShape, class: classObject, flags: ofNonExtensible}
+	o.setExotic(ex)
 	m.ns = o
 	o.setOwn(SymKey(SymToStringTag), String("Module"), 0)
 	seen := map[string]bool{}

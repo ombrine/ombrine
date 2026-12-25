@@ -86,9 +86,15 @@ type dateDateFields struct {
 }
 
 func dateSplitTime(t float64) dateDateFields {
-	days := int64(dateDayOf(t))
+	const iMsPerDay = 86400000
+	ms := int64(t)
+	days := ms / iMsPerDay
+	tw := ms % iMsPerDay
+	if tw < 0 {
+		tw += iMsPerDay
+		days--
+	}
 	y, m, d := civilFromDays(days)
-	tw := int64(timeWithinDay(t))
 	wd := (days + 4) % 7
 	if wd < 0 {
 		wd += 7
@@ -98,6 +104,37 @@ func dateSplitTime(t float64) dateDateFields {
 		hour: tw / 3600000, min: tw / 60000 % 60, sec: tw / 1000 % 60, ms: tw % 1000,
 		wday: wd,
 	}
+}
+
+// dateCache caches broken-down calendar fields and timezone offset bounds
+// for a Date object (stored in Object.internal). Entries are keyed by the
+// timestamp and *time.Location pointer so mutations (setTime/set*) and
+// Runtime.SetTimeZone invalidate them automatically.
+type dateCache struct {
+	localValid bool
+	localTV    float64
+	localLoc   *time.Location
+	localOff   float64 // UTC offset in ms
+	local      dateDateFields
+
+	utcValid bool
+	utcTV    float64
+	utc      dateDateFields
+
+	tzLoc   *time.Location
+	tzStart int64   // inclusive UnixMilli bound
+	tzEnd   int64   // exclusive UnixMilli bound
+	tzOff   float64 // UTC offset in ms
+	tzName  string
+}
+
+func dateCacheOf(o *Object) *dateCache {
+	if c, ok := o.internal.(*dateCache); ok && c != nil {
+		return c
+	}
+	c := &dateCache{}
+	o.internal = c
+	return c
 }
 
 func dateIsFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
@@ -160,7 +197,8 @@ func (rt *Runtime) dateLoc() *time.Location {
 // zoneAt returns the UTC offset (ms) and abbreviation in effect at the UTC
 // instant t.
 func (rt *Runtime) zoneAt(t float64) (float64, string) {
-	if !dateIsFinite(t) {
+	loc := rt.dateLoc()
+	if loc == time.UTC || !dateIsFinite(t) {
 		return 0, "UTC"
 	}
 	if t > maxTimeVal+msPerDay*2 {
@@ -168,9 +206,95 @@ func (rt *Runtime) zoneAt(t float64) (float64, string) {
 	} else if t < -maxTimeVal-msPerDay*2 {
 		t = -maxTimeVal - msPerDay*2
 	}
-	tm := time.UnixMilli(int64(t)).In(rt.dateLoc())
+	tm := time.UnixMilli(int64(t)).In(loc)
 	name, off := tm.Zone()
 	return float64(off) * 1000, name
+}
+
+// zoneAtCached looks up the UTC offset (ms) and zone abbreviation at UTC
+// instant t, reusing the cached [tzStart, tzEnd) zone interval in c when
+// t falls within it for the same *time.Location.
+func (rt *Runtime) zoneAtCached(c *dateCache, t float64) (float64, string) {
+	loc := rt.dateLoc()
+	if loc == time.UTC || !dateIsFinite(t) {
+		return 0, "UTC"
+	}
+	ct := t
+	if ct > maxTimeVal+msPerDay*2 {
+		ct = maxTimeVal + msPerDay*2
+	} else if ct < -maxTimeVal-msPerDay*2 {
+		ct = -maxTimeVal - msPerDay*2
+	}
+	ms := int64(ct)
+	if c.tzLoc == loc && ms >= c.tzStart && ms < c.tzEnd {
+		return c.tzOff, c.tzName
+	}
+	tm := time.UnixMilli(ms).In(loc)
+	name, off := tm.Zone()
+	offMS := float64(off) * 1000
+	start, end := tm.ZoneBounds()
+	var startMS, endMS int64
+	if start.IsZero() {
+		startMS = math.MinInt64
+	} else if s := start.Unix(); s < -9e12 {
+		startMS = math.MinInt64
+	} else if s > 9e12 {
+		return offMS, name
+	} else {
+		startMS = start.UnixMilli()
+		if start.Nanosecond()%1e6 != 0 {
+			startMS++
+		}
+	}
+	if end.IsZero() {
+		endMS = math.MaxInt64
+	} else if s := end.Unix(); s > 9e12 {
+		endMS = math.MaxInt64
+	} else if s < -9e12 {
+		return offMS, name
+	} else {
+		endMS = end.UnixMilli()
+	}
+	if ms >= startMS && ms < endMS {
+		c.tzLoc = loc
+		c.tzStart = startMS
+		c.tzEnd = endMS
+		c.tzOff = offMS
+		c.tzName = name
+	}
+	return offMS, name
+}
+
+// dateLocalFields returns the cached broken-down local calendar fields and
+// UTC offset (ms) for a finite Date timestamp tv.
+func (rt *Runtime) dateLocalFields(o *Object, tv float64) (dateDateFields, float64) {
+	c := dateCacheOf(o)
+	loc := rt.dateLoc()
+	if c.localValid && c.localTV == tv && c.localLoc == loc {
+		return c.local, c.localOff
+	}
+	off, _ := rt.zoneAtCached(c, tv)
+	f := dateSplitTime(tv + off)
+	c.localValid = true
+	c.localTV = tv
+	c.localLoc = loc
+	c.localOff = off
+	c.local = f
+	return f, off
+}
+
+// dateUTCFields returns the cached broken-down UTC calendar fields for a
+// finite Date timestamp tv.
+func dateUTCFields(o *Object, tv float64) dateDateFields {
+	c := dateCacheOf(o)
+	if c.utcValid && c.utcTV == tv {
+		return c.utc
+	}
+	f := dateSplitTime(tv)
+	c.utcValid = true
+	c.utcTV = tv
+	c.utc = f
+	return f
 }
 
 func (rt *Runtime) offsetAt(t float64) float64 {
@@ -1062,17 +1186,20 @@ func (rt *Runtime) initDate() {
 	for _, g := range getters {
 		g := g
 		rt.defineMethod(proto, g.name, 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-			_, tv, err := rt.thisTime(this, g.name)
+			o, tv, err := rt.thisTime(this, g.name)
 			if err != nil {
 				return Undefined, err
 			}
 			if math.IsNaN(tv) {
-				return Number(math.NaN()), nil
+				return valNaN, nil
 			}
+			var f dateDateFields
 			if g.local {
-				tv = rt.localTime(tv)
+				f, _ = rt.dateLocalFields(o, tv)
+			} else {
+				f = dateUTCFields(o, tv)
 			}
-			return Number(float64(g.f(dateSplitTime(tv)))), nil
+			return Number(float64(g.f(f))), nil
 		})
 	}
 	timeGetter := func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
@@ -1085,14 +1212,18 @@ func (rt *Runtime) initDate() {
 	rt.defineMethod(proto, "getTime", 0, timeGetter)
 	rt.defineMethod(proto, "valueOf", 0, timeGetter)
 	rt.defineMethod(proto, "getTimezoneOffset", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		_, tv, err := rt.thisTime(this, "getTimezoneOffset")
+		o, tv, err := rt.thisTime(this, "getTimezoneOffset")
 		if err != nil {
 			return Undefined, err
 		}
 		if math.IsNaN(tv) {
-			return Number(math.NaN()), nil
+			return valNaN, nil
 		}
-		return Number((tv - rt.localTime(tv)) / msPerMinute), nil
+		_, off := rt.dateLocalFields(o, tv)
+		if off == 0 {
+			return valZero, nil
+		}
+		return Number(-off / msPerMinute), nil
 	})
 	rt.defineMethod(proto, "setTime", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		o, _, err := rt.thisTime(this, "setTime")
@@ -1138,25 +1269,27 @@ func (rt *Runtime) initDate() {
 			if n == 0 {
 				n = 1
 			}
-			vals := make([]float64, n)
+			var vals [4]float64
 			for i := 0; i < n; i++ {
 				vals[i], err = rt.ToNumber(arg(args, i))
 				if err != nil {
 					return Undefined, err
 				}
 			}
+			var f dateDateFields
 			if math.IsNaN(tv) {
 				if s.first != 0 {
-					return Number(math.NaN()), nil
+					return valNaN, nil
 				}
-				tv = 0
+				f = dateSplitTime(0)
 			} else if s.local {
-				tv = rt.localTime(tv)
+				f, _ = rt.dateLocalFields(o, tv)
+			} else {
+				f = dateUTCFields(o, tv)
 			}
-			f := dateSplitTime(tv)
 			fields := [7]float64{float64(f.year), float64(f.month), float64(f.day), float64(f.hour), float64(f.min), float64(f.sec), float64(f.ms)}
-			for i, v := range vals {
-				fields[s.first+i] = v
+			for i := 0; i < n; i++ {
+				fields[s.first+i] = vals[i]
 			}
 			nt := makeDate(makeDay(fields[0], fields[1], fields[2]), makeTime(fields[3], fields[4], fields[5], fields[6]))
 			if s.local {

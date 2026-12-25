@@ -40,7 +40,7 @@ func (rt *Runtime) initRealm() {
 	rt.promiseProto = mk()
 	rt.arrayProto = &Object{shape: rt.arrayShape, proto: rt.objectProto, class: classArray}
 	rt.stringProto = &Object{shape: rt.emptyShape, proto: rt.objectProto, class: classString, x: &objExtra{primitive: strVal(emptyString)}}
-	rt.stringProto.ex = stringExotic{}
+	rt.stringProto.setExotic(stringExotic{})
 	rt.stringProto.setOwn(wkey("length"), Int(0), 0)
 	rt.numberProto = &Object{shape: rt.emptyShape, proto: rt.objectProto, class: classNumber, x: &objExtra{primitive: Number(0)}}
 	rt.booleanProto = &Object{shape: rt.emptyShape, proto: rt.objectProto, class: classBoolean, x: &objExtra{primitive: valFalse}}

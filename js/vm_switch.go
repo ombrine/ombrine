@@ -74,7 +74,7 @@ func switchElem(f *frame, stack []Value, a Value, k *switchKey) (Value, bool) {
 		return Value{}, false
 	}
 	o := a.ref.(*Object)
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		return Value{}, false
 	}
 	var kv Value
@@ -82,12 +82,17 @@ func switchElem(f *frame, stack []Value, a Value, k *switchKey) (Value, bool) {
 	case scConst:
 		kv = Number(k.num)
 	case scLocal:
-		kv = stack[f.lb+int(k.idx)]
+		kv = stack[int(f.lb)+int(k.idx)]
 	case scArg:
-		kv = stack[f.base+int(k.idx)]
+		kv = stack[int(f.base)+int(k.idx)]
 	default:
 		e := f.env
-		for d := k.depth; d > 0; d-- {
+		d := k.depth
+		for d >= 2 {
+			e = e.grand
+			d -= 2
+		}
+		if d == 1 {
 			e = e.parent
 		}
 		kv = e.slots[k.idx]
@@ -163,13 +168,18 @@ func (vm *vm) switchTarget(f *frame, t *switchTable, stack []Value, disc Value, 
 		case scConst:
 			v = f.code.consts[c.idx]
 		case scLocal:
-			v = stack[f.lb+int(c.idx)]
+			v = stack[int(f.lb)+int(c.idx)]
 		case scArg:
-			v = stack[f.base+int(c.idx)]
+			v = stack[int(f.base)+int(c.idx)]
 		case scEnv:
 			if c.depth != envDepth {
 				e = f.env
-				for d := c.depth; d > 0; d-- {
+				d := c.depth
+				for d >= 2 {
+					e = e.grand
+					d -= 2
+				}
+				if d == 1 {
 					e = e.parent
 				}
 				envDepth = c.depth
@@ -228,7 +238,12 @@ func (vm *vm) switchTargetStr(f *frame, t *switchTable, stack []Value, ds *jsStr
 		case scEnv:
 			if c.depth != envDepth {
 				e = f.env
-				for d := c.depth; d > 0; d-- {
+				d := c.depth
+				for d >= 2 {
+					e = e.grand
+					d -= 2
+				}
+				if d == 1 {
 					e = e.parent
 				}
 				envDepth = c.depth
@@ -237,9 +252,9 @@ func (vm *vm) switchTargetStr(f *frame, t *switchTable, stack []Value, ds *jsStr
 		case scConst:
 			v = f.code.consts[c.idx]
 		case scLocal:
-			v = stack[f.lb+int(c.idx)]
+			v = stack[int(f.lb)+int(c.idx)]
 		case scArg:
-			v = stack[f.base+int(c.idx)]
+			v = stack[int(f.base)+int(c.idx)]
 		default:
 			return int(c.test)
 		}

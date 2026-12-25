@@ -153,9 +153,11 @@ func fromPairs(p []uint32) charSet {
 
 // classMatcher is the compiled form of a character set used at match time.
 type classMatcher struct {
-	ascii  [2]uint64
-	ranges charSet // full set (also includes ASCII part)
-	invert bool
+	// asciiMask is the pre-inverted match bitmap for bytes 0..127.
+	// Elements 2..3 are zero so indexing by b>>6 for any byte b is always in bounds.
+	asciiMask [4]uint64
+	ranges    charSet // full set (also includes ASCII part)
+	invert    bool
 }
 
 func newClassMatcher(s charSet, invert bool) *classMatcher {
@@ -169,21 +171,46 @@ func newClassMatcher(s charSet, invert bool) *classMatcher {
 			hi = 127
 		}
 		for c := x.lo; c <= hi; c++ {
-			m.ascii[c>>6] |= 1 << (uint(c) & 63)
+			m.asciiMask[c>>6] |= 1 << (uint(c) & 63)
 		}
+	}
+	if invert {
+		m.asciiMask[0] = ^m.asciiMask[0]
+		m.asciiMask[1] = ^m.asciiMask[1]
 	}
 	return m
 }
 
 func (m *classMatcher) match(c rune) bool {
-	var in bool
-	if c < 128 {
-		in = m.ascii[c>>6]&(1<<(uint(c)&63)) != 0
-	} else {
-		in = m.ranges.has(c)
+	if uint(c) < 128 {
+		return m.asciiMask[c>>6]&(1<<(uint(c)&63)) != 0
 	}
-	return in != m.invert
+	return m.ranges.has(c) != m.invert
 }
+
+func (m *classMatcher) matchASCII(b byte) bool {
+	return m.asciiMask[b>>6]&(1<<(b&63)) != 0
+}
+
+var asciiWordMask = func() (m [4]uint64) {
+	for c := byte('0'); c <= '9'; c++ {
+		m[c>>6] |= 1 << (c & 63)
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		m[c>>6] |= 1 << (c & 63)
+	}
+	m['_'>>6] |= 1 << ('_' & 63)
+	for c := byte('a'); c <= 'z'; c++ {
+		m[c>>6] |= 1 << (c & 63)
+	}
+	return m
+}()
+
+func isWordASCII(b byte) bool {
+	return asciiWordMask[b>>6]&(1<<(b&63)) != 0
+}
+
+func isLineTermASCII(b byte) bool { return b == '\n' || b == '\r' }
 
 // Predefined sets.
 var (

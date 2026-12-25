@@ -387,7 +387,7 @@ func buildEnumCache(s *Shape) *enumCache {
 // noEnumerables reports whether o (an ordinary object) has no enumerable
 // string-keyed own properties.
 func (o *Object) noEnumerables() bool {
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		return false
 	}
 	for i := range o.elems {
@@ -555,10 +555,12 @@ const (
 	ofClassCtor // class constructor (throws when called without new)
 	ofHTMLDDA   // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
 	ofImmutableProto
-	ofInline2  // allocated with 2 inline slots (newObjectSlots) or elements (newArrayLit)
-	ofInline4  // allocated with 4 inline slots or elements
-	ofCtorLast // host class prototype: "constructor" listed after its members (see Class.ConstructorLast)
-	ofKeyOrder // string keys listed in a registered order (keyorder.go)
+	ofInline2      // allocated with 2 inline slots (newObjectSlots) or elements (newArrayLit)
+	ofInline4      // allocated with 4 inline slots or elements
+	ofCtorLast     // host class prototype: "constructor" listed after its members (see Class.ConstructorLast)
+	ofKeyOrder     // string keys listed in a registered order (keyorder.go)
+	ofProtoWatched // Array.prototype / Object.prototype watched by Runtime.noIndexedProto
+	ofExotic       // o.ex != nil (kept in Cache Line 1 with class/flags/alen)
 )
 
 // Objects with few named properties are allocated together with their
@@ -631,18 +633,31 @@ type privEntry struct {
 }
 
 // Object is a JavaScript object.
+// Hot fields (shape, slots, elems, class, flags, alen) are packed into the
+// first 64-byte cache line (offsets 0..63); colder fields follow in CL2.
 type Object struct {
 	shape    *Shape
 	slots    []Value
 	elems    []Value
-	proto    *Object
 	class    objClass
 	flags    objFlags
 	alen     uint32 // array length
+	proto    *Object
 	fn       *funcData
 	internal any
 	ex       exotic
 	x        *objExtra // rarely used state, allocated on demand
+}
+
+// setExotic attaches (or clears) exotic internal-method hooks and keeps
+// the Cache-Line-1 ofExotic flag in sync with o.ex != nil.
+func (o *Object) setExotic(ex exotic) {
+	o.ex = ex
+	if ex != nil {
+		o.flags |= ofExotic
+	} else {
+		o.flags &^= ofExotic
+	}
 }
 
 // objExtra holds the object state most objects do not have, so that
@@ -797,8 +812,24 @@ func (o *Object) ordinaryGetOwn(k PropertyKey) (PropertyDescriptor, bool) {
 	return dataDesc(o.slots[s], p.flags&pWritable != 0, p.flags&pEnumerable != 0, p.flags&pConfigurable != 0), true
 }
 
+// invalidateWatchedProto clears the runtime's noIndexedProto protector
+// when a watched intrinsic prototype (Array.prototype or Object.prototype)
+// gains an indexed property, exotic hooks, or a changed prototype.
+func (o *Object) invalidateWatchedProto() {
+	if o.flags&ofProtoWatched != 0 {
+		if rt, ok := o.internal.(*Runtime); ok {
+			rt.noIndexedProto = false
+		}
+	}
+}
+
 // addSlot appends a new named property to the shape.
 func (o *Object) addSlot(k PropertyKey, f propFlags, v Value) {
+	if o.flags&ofProtoWatched != 0 && k.sym == nil && maybeIndex(k.name) {
+		if _, ok := arrayIndex(k.name); ok {
+			o.invalidateWatchedProto()
+		}
+	}
 	sh := o.shape
 	if sh.dict {
 		// (the lookup index, if there is one, catches up at the next lookup)
@@ -920,6 +951,9 @@ const maxDenseElems = 1 << 27
 
 // setElem stores a value densely (caller checked elemsOK).
 func (rt *Runtime) setElem(o *Object, i uint32, v Value) error {
+	if o.flags&ofProtoWatched != 0 {
+		o.invalidateWatchedProto()
+	}
 	n := uint32(len(o.elems))
 	if i < n {
 		o.elems[i] = v
@@ -937,10 +971,11 @@ func (rt *Runtime) setElem(o *Object, i uint32, v Value) error {
 		copy(ne, o.elems)
 		o.elems = ne
 	}
+	o.elems = o.elems[:i+1]
 	for j := n; j < i; j++ {
-		o.elems = append(o.elems, empty)
+		o.elems[j] = empty
 	}
-	o.elems = append(o.elems, v)
+	o.elems[i] = v
 	return nil
 }
 
@@ -970,7 +1005,7 @@ func (o *Object) moveElemsToShape() {
 // Internal methods (dispatching)
 
 func (o *Object) getOwnProperty(rt *Runtime, k PropertyKey) (PropertyDescriptor, bool, error) {
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		return o.ex.getOwn(rt, o, k)
 	}
 	d, ok := o.ordinaryGetOwn(k)
@@ -978,7 +1013,7 @@ func (o *Object) getOwnProperty(rt *Runtime, k PropertyKey) (PropertyDescriptor,
 }
 
 func (o *Object) defineOwnProperty(rt *Runtime, k PropertyKey, d PropertyDescriptor) (bool, error) {
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		return o.ex.defineOwn(rt, o, k, d)
 	}
 	return rt.ordinaryDefineOwn(o, k, d)
@@ -986,7 +1021,7 @@ func (o *Object) defineOwnProperty(rt *Runtime, k PropertyKey, d PropertyDescrip
 
 func (o *Object) hasProperty(rt *Runtime, k PropertyKey) (bool, error) {
 	for obj := o; obj != nil; obj = obj.proto {
-		if obj.ex != nil {
+		if obj.flags&ofExotic != 0 {
 			return obj.ex.has(rt, obj, k)
 		}
 		if _, ok := obj.findElem(k); ok {
@@ -1003,7 +1038,7 @@ func (o *Object) hasProperty(rt *Runtime, k PropertyKey) (bool, error) {
 }
 
 func (o *Object) hasOwnProperty(rt *Runtime, k PropertyKey) (bool, error) {
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		_, ok, err := o.ex.getOwn(rt, o, k)
 		return ok, err
 	}
@@ -1024,7 +1059,7 @@ func (o *Object) ordinaryHasOwn(k PropertyKey) bool {
 
 func (o *Object) get(rt *Runtime, k PropertyKey, recv Value) (Value, error) {
 	for obj := o; obj != nil; obj = obj.proto {
-		if obj.ex != nil {
+		if obj.flags&ofExotic != 0 {
 			return obj.ex.get(rt, obj, k, recv)
 		}
 		if i, ok := obj.findElem(k); ok {
@@ -1054,21 +1089,21 @@ func (o *Object) getV(rt *Runtime, k PropertyKey) (Value, error) {
 }
 
 func (o *Object) set(rt *Runtime, k PropertyKey, v Value, recv Value) (bool, error) {
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		return o.ex.set(rt, o, k, v, recv)
 	}
 	return rt.ordinarySet(o, k, v, recv)
 }
 
 func (o *Object) deleteProp(rt *Runtime, k PropertyKey) (bool, error) {
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		return o.ex.del(rt, o, k)
 	}
 	return o.ordinaryDelete(k), nil
 }
 
 func (o *Object) ownKeys(rt *Runtime) ([]PropertyKey, error) {
-	if o.ex != nil {
+	if o.flags&ofExotic != 0 {
 		return o.ex.keys(rt, o)
 	}
 	return o.ordinaryOwnKeys(), nil
@@ -1115,6 +1150,9 @@ func (o *Object) ordinarySetPrototypeOf(proto *Object) bool {
 		}
 	}
 	o.proto = proto
+	if o.flags&ofProtoWatched != 0 {
+		o.invalidateWatchedProto()
+	}
 	return true
 }
 
@@ -1340,7 +1378,7 @@ func (rt *Runtime) ordinarySet(o *Object, k PropertyKey, v Value, recv Value) (b
 
 // createDataProperty implements CreateDataProperty.
 func (rt *Runtime) createDataProperty(o *Object, k PropertyKey, v Value) (bool, error) {
-	if o.ex == nil {
+	if o.flags&ofExotic == 0 {
 		return rt.ordinaryAddData(o, k, v)
 	}
 	return o.defineOwnProperty(rt, k, dataDesc(v, true, true, true))
@@ -1377,6 +1415,9 @@ func (rt *Runtime) ordinaryAddData(o *Object, k PropertyKey, v Value) (bool, err
 func (rt *Runtime) defineIndexData(o *Object, i uint32, k PropertyKey, v Value) (bool, error) {
 	if o.class == classArray && i >= o.alen && o.flags&ofLengthRO != 0 {
 		return false, nil
+	}
+	if o.flags&ofProtoWatched != 0 {
+		o.invalidateWatchedProto()
 	}
 	if int64(i) < int64(len(o.elems)) {
 		if o.elems[i].kind == kindEmpty && !o.extensible() {

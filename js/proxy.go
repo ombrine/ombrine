@@ -623,7 +623,7 @@ func (rt *Runtime) proxyCreate(target, handler Value) (*Object, error) {
 	t := target.obj()
 	rt.alloc(allocObject)
 	o := &Object{shape: rt.emptyShape, class: classProxy, proto: nil}
-	o.ex = &proxyHandler{target: t, handler: handler.obj()}
+	o.setExotic(&proxyHandler{target: t, handler: handler.obj()})
 	if t.isCallable() {
 		o.flags |= ofCallable
 		o.fn = &funcData{kind: fkProxy}

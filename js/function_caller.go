@@ -49,17 +49,18 @@ func (rt *Runtime) initRestrictedFunctionProps(fp *Object) {
 		if i < 0 {
 			return Null, nil
 		}
-		f := rt.vm.frames[i]
+		f := &rt.vm.frames[i]
 		vm := rt.vm
-		if f.base < 0 || f.argc < 0 || f.base+f.argc > len(vm.stack) {
+		base, argc := int(f.base), int(f.argc)
+		if base < 0 || argc < 0 || base+argc > len(vm.stack) {
 			return Null, nil
 		}
 		// a copy of the actual arguments: not the frame's own object
-		elems := append([]Value(nil), vm.stack[f.base:f.base+f.argc]...)
+		elems := append([]Value(nil), vm.stack[base:base+argc]...)
 		rt.alloc(allocObject + len(elems)*32)
 		o := newObjectSlots(rt.emptyShape, rt.objectProto, 3)
 		o.class, o.elems = classArguments, elems
-		o.addSlot(wkey("length"), pWritable|pConfigurable, Int(f.argc))
+		o.addSlot(wkey("length"), pWritable|pConfigurable, Int(argc))
 		o.addSlot(SymKey(SymIterator), pWritable|pConfigurable, rt.arrayProtoValues.Value())
 		o.addSlot(wkey("callee"), pWritable|pConfigurable, fn.Value())
 		return o.Value(), nil
@@ -75,7 +76,7 @@ func (rt *Runtime) initRestrictedFunctionProps(fp *Object) {
 		}
 		frames := rt.vm.frames
 		for j := i - 1; j >= 0; j-- {
-			c := frames[j]
+			c := &frames[j]
 			if c.code == nil {
 				continue
 			}
