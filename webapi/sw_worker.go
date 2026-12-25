@@ -20,6 +20,9 @@ import (
 	"sync"
 	"time"
 
+	"browser/internal/coi"
+	"browser/internal/origin"
+	"browser/internal/secfetch"
 	"browser/js"
 	"browser/netload"
 	"browser/profile/swstore"
@@ -232,7 +235,10 @@ func (sw *swWorker) run() {
 		return
 	}
 	main := res[0]
-	w.setWorkerCSP(cspListFromResponse(resourceHeader(&main), sw.v.scriptURL))
+	mainHdr := resourceHeader(&main)
+	w.setWorkerCSP(cspListFromResponse(mainHdr, sw.v.scriptURL))
+	w.opts.EmbedderPolicy = coi.ParseEmbedderPolicy(mainHdr)
+	w.setWorkerRefPolicy("", &netload.Response{Header: mainHdr})
 	src := decodeUTF8BOM(main.Body)
 	var evalErr error
 	if sw.v.typ == "module" {
@@ -541,12 +547,12 @@ type swScope struct {
 // and recorded in the version's script resource map; afterwards only
 // recorded resources are served (a network error otherwise, as in
 // Chromium).
-func (w *Window) swScriptResource(u string, module bool) (string, error) {
+func (w *Window) swScriptResource(u string, module bool) (string, bool, error) {
 	s := w.wk.sw
 	r, v := s.r, s.v
 	pu, err := netload.ParseURL(u)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	key := netload.StripFragment(pu).String()
 	r.mu.Lock()
@@ -554,21 +560,29 @@ func (w *Window) swScriptResource(u string, module bool) (string, error) {
 	for i := range v.resources {
 		if v.resources[i].URL == key && (i > 0 || module) {
 			body := v.resources[i].Body
+			muted := !module && (v.muted[key] || !origin.SameOriginURL(w.effOrigin(), pu))
 			r.mu.Unlock()
-			return decodeUTF8BOM(body), nil
+			return decodeUTF8BOM(body), muted, nil
 		}
 	}
 	r.mu.Unlock()
 	if state != "parsed" && state != "installing" {
-		return "", fmt.Errorf("the script was not imported while the service worker was installed")
+		return "", false, fmt.Errorf("the script was not imported while the service worker was installed")
 	}
 	if !w.freezeGate() {
-		return "", errWorkerTerminated
+		return "", false, errWorkerTerminated
 	}
-	resp, err := r.scriptFetch(w.ctx, s.reg, pu, false, module, v.scriptURL, false)
+	fetchOpts := swScriptFetchOpts{
+		csp:       w.CSPList(),
+		cspReport: w.cspPostReport,
+		coep:      w.opts.EmbedderPolicy,
+		coiReport: w.coiReporter(),
+	}
+	resp, err := r.scriptFetch(w.ctx, s.reg, pu, false, module, v.scriptURL, false, fetchOpts)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
+	muted := !module && resp.Tainting == secfetch.Opaque
 	res := resourceOf(netload.StripFragment(pu), resp)
 	r.mu.Lock()
 	total := int64(0)
@@ -577,9 +591,15 @@ func (w *Window) swScriptResource(u string, module bool) (string, error) {
 	}
 	if len(v.resources) >= swstore.MaxResources || total+int64(len(res.Body)) > swstore.MaxVersionBytes {
 		r.mu.Unlock()
-		return "", fmt.Errorf("the service worker imports too many scripts")
+		return "", false, fmt.Errorf("the service worker imports too many scripts")
 	}
 	v.resources = append(v.resources, res)
+	if muted {
+		if v.muted == nil {
+			v.muted = map[string]bool{}
+		}
+		v.muted[key] = true
+	}
 	r.mu.Unlock()
-	return decodeUTF8BOM(res.Body), nil
+	return decodeUTF8BOM(res.Body), muted, nil
 }

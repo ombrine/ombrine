@@ -29,6 +29,13 @@ type searchParams struct {
 // must always parse again.
 func (sp *searchParams) update() bool {
 	if sp.url == nil {
+		n := 0
+		for _, kv := range sp.list {
+			n += len(kv.name) + len(kv.value) + 2
+			if n > whatwgurl.MaxInput {
+				return false
+			}
+		}
 		return true
 	}
 	s := serializeURLEncoded(sp.list)
@@ -230,6 +237,9 @@ func (w *Window) installURL() {
 			}
 			h.list = parseURLEncoded(s)
 		}
+		if !h.update() {
+			c.RangeError("URL too long")
+		}
 		c.This.Object().SetHost(h)
 		return js.Undefined
 	}, 0)
@@ -243,6 +253,7 @@ func (w *Window) installURL() {
 		}
 		h.list = append(h.list, kvPair{c.Str(0), c.Str(1)})
 		if !h.update() {
+			h.list[len(h.list)-1] = kvPair{}
 			h.list = h.list[:len(h.list)-1]
 			c.RangeError("URL too long")
 		}
@@ -308,10 +319,7 @@ func (w *Window) installURL() {
 		c.Need(2)
 		h := sph(c)
 		name, val := c.Str(0), c.Str(1)
-		var old []kvPair
-		if h.url != nil {
-			old = append(old, h.list...)
-		}
+		old := append([]kvPair(nil), h.list...)
 		found := false
 		out := h.list[:0]
 		for _, kv := range h.list {
@@ -326,6 +334,10 @@ func (w *Window) installURL() {
 		}
 		h.list = out
 		if !found {
+			if len(h.list) >= maxParamPairs {
+				h.list = old
+				c.RangeError("too many parameters")
+			}
 			h.list = append(h.list, kvPair{name, val})
 		}
 		if !h.update() {

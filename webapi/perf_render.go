@@ -610,6 +610,11 @@ func (w *Window) renderWalk(t *layout.Tree) {
 			if best.url != "" {
 				info.loadTime = nowMS
 			}
+			if best.el.IsHTMLElement("img") && !w.imageClean(best.el) {
+				// Largest Contentful Paint: cross-origin non-TAO images must
+				// not expose renderTime (coarse loadTime only).
+				info.renderTime = 0
+			}
 			w.addRenderEntry(&perfEntry{typ: "largest-contentful-paint", start: nowMS, detail: js.Null, x: info})
 		}
 	}

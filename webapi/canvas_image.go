@@ -364,8 +364,12 @@ func (c *Call) bitmapOptions(i int) bitmapOpts {
 	return o
 }
 
-// decodeSem bounds concurrent createImageBitmap(blob) decodes.
-var decodeSem = make(chan struct{}, 2)
+// decodeSem bounds concurrent createImageBitmap(blob) decodes;
+// decodePending bounds total queued decode goroutines across pages.
+var (
+	decodeSem     = make(chan struct{}, 2)
+	decodePending = make(chan struct{}, 64)
+)
 
 // bitmapOutPixels estimates the pixels makeBitmap allocates (0 when it
 // will fail its own size checks).
@@ -584,17 +588,32 @@ func (w *Window) createImageBitmap(c *Call) js.Value {
 	if w.blobBytes != nil {
 		if data, _, ok := w.blobBytes(v); ok {
 			p, resolve, reject := w.NewPromise()
+			select {
+			case decodePending <- struct{}{}:
+			default:
+				reject(w.ErrorValue(DOMErr("InvalidStateError", "Too many pending image decodes.")))
+				return p.Value()
+			}
+			wctx := w.ctx
 			go func() {
+				defer func() { <-decodePending }()
 				var bmp *image.RGBA
 				var err error
+				select {
+				case decodeSem <- struct{}{}:
+				case <-wctx.Done():
+					return
+				}
 				func() {
-					decodeSem <- struct{}{}
 					defer func() {
 						<-decodeSem
 						if r := recover(); r != nil {
 							bmp, err = nil, DOMErr("InvalidStateError", "The source image could not be decoded.")
 						}
 					}()
+					if wctx.Err() != nil {
+						return
+					}
 					var img image.Image
 					img, err = decodeImageBytes(data)
 					if err != nil {
@@ -603,6 +622,9 @@ func (w *Window) createImageBitmap(c *Call) js.Value {
 					}
 					bmp, err = makeBitmap(img, rect, opts)
 				}()
+				if wctx.Err() != nil {
+					return
+				}
 				w.Post("canvas", func() {
 					if err == nil && !w.reservePixels(int64(len(bmp.Pix)/4), nil) {
 						err = errBitmapAlloc

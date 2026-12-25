@@ -202,7 +202,7 @@ func setChainState(el *Node, s ElementState, on bool) {
 // setHostsFocus sets :focus on the shadow hosts whose shadow trees contain el.
 func setHostsFocus(el *Node, on bool) {
 	r := el.Root()
-	for i := 0; r.IsShadowRoot() && i <= MaxShadowDepth; i++ {
+	for i := 0; r.IsShadowRoot() && i < maxShadowWalk; i++ {
 		h := r.rare.shadow.Host
 		h.SetState(StateFocus, on)
 		r = h.Root()

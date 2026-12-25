@@ -83,6 +83,9 @@ type netResponse struct {
 	// opaque-redirect one (netRequest.keepInternal): never exposed to
 	// script, only handed back to the page a service worker answers
 	internal *netResponse
+	// credsIncluded records whether the fetch that produced this response
+	// sent credentials on the network (used for COEP credentialless).
+	credsIncluded bool
 }
 
 // netError is a network error with a diagnostic for the console.
@@ -258,11 +261,24 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	default:
 		return nil, &netError{msg: "URL scheme \"" + scheme + "\" is not supported."}
 	}
+	hdr := r.header
+	if r.mode == "no-cors" && len(hdr) > 0 {
+		// Fetch: no-cors requests must never carry non-no-CORS-safelisted
+		// headers (for example a Request reconstituted from Cache.keys()).
+		filtered := http.Header{}
+		for k, vs := range hdr {
+			v := strings.Join(vs, ", ")
+			if isNoCORSSafelistedName(k) && isCORSSafelistedRequestHeader(k, v) {
+				filtered[k] = append([]string(nil), vs...)
+			}
+		}
+		hdr = filtered
+	}
 	sr := secfetch.Request{
-		URL: r.url, Method: r.method, Header: r.header, Body: r.body, Dest: netload.DestEmpty,
+		URL: r.url, Method: r.method, Header: hdr, Body: r.body, Dest: netload.DestEmpty,
 		Origin: r.org, Initiator: r.docURL, TopLevel: r.topURL, InitiatorAddressSpace: r.space,
 		ReferrerPolicy: r.refPolicy, Cache: cacheMode(r.cache), CrossSiteAncestor: r.crossSite,
-		UnsafeHeaders: unsafeHeaderNames(r.header), ForcePreflight: r.preflight,
+		UnsafeHeaders: unsafeHeaderNames(hdr), ForcePreflight: r.preflight,
 		MaxBodySize: r.maxBody,
 	}
 	if sr.TopLevel == nil {
@@ -334,11 +350,12 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	}
 	noteFetchResponse(ctx, resp) // resource timing (perf_net.go)
 	out := &netResponse{
-		typ:        "basic",
-		status:     resp.Status,
-		statusText: resp.StatusText,
-		body:       resp.Body,
-		redirected: resp.Redirected,
+		typ:           "basic",
+		status:        resp.Status,
+		statusText:    resp.StatusText,
+		body:          resp.Body,
+		redirected:    resp.Redirected,
+		credsIncluded: sr.Credentials == secfetch.CredInclude,
 	}
 	if resp.URL != nil {
 		out.url = netload.StripFragment(resp.URL).String()
@@ -368,7 +385,7 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	}
 	switch sresp.Tainting {
 	case secfetch.Opaque:
-		return &netResponse{typ: "opaque", header: &headers{}, nullBody: true, internal: internal}, nil
+		return &netResponse{typ: "opaque", header: &headers{}, nullBody: true, internal: internal, credsIncluded: out.credsIncluded}, nil
 	case secfetch.CORSOK:
 		out.typ = "cors"
 		include := r.credentials == "include"
@@ -492,7 +509,9 @@ func (c *Call) extractBody(v js.Value) (data []byte, ctype string) {
 	if o := v.Object(); o != nil {
 		switch h := o.Host().(type) {
 		case *formData:
-			return EncodeMultipart(h.entries())
+			b, ct, err := encodeMultipartChecked(h.entries(), "UTF-8")
+			c.Check(err)
+			return b, ct
 		case *searchParams:
 			return []byte(serializeURLEncoded(h.list)), "application/x-www-form-urlencoded;charset=UTF-8"
 		}

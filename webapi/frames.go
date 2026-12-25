@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"runtime"
 	"strings"
 	"weak"
 
@@ -80,13 +81,15 @@ type WindowOpener interface {
 
 // frameState is the window's place in the frame tree.
 type frameState struct {
-	parent    *Window
-	el        *dom.Node     // frame element in the parent document
-	org       origin.Origin // effective origin set by the host
-	orgSet    bool
-	ownOpaque origin.Origin   // opaque origin of a document without a tuple-origin URL
-	muted     map[string]bool // URLs of muted (cross-origin no-cors) classic scripts
-	proxies   map[*Window]*js.Object
+	parent       *Window
+	el           *dom.Node     // frame element in the parent document
+	org          origin.Origin // effective origin set by the host
+	orgSet       bool
+	ownOpaque    origin.Origin   // opaque origin of a document without a tuple-origin URL
+	muted        map[string]bool // URLs of muted (cross-origin no-cors) classic scripts
+	muteOverflow bool            // muted map hit cap; fail closed on non-same-origin URLs
+	postPending  int             // queued local postMessage tasks targeting this window
+	proxies      map[*Window]*js.Object
 	// goneProxies holds the WindowProxy objects of closed windows weakly
 	// (forgetWindow): the proxy keeps its identity for as long as script
 	// holds it, and neither side keeps the closed window alive.
@@ -517,11 +520,14 @@ func (hk *windowProxyHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value
 	if t == nil {
 		return js.Undefined, false, nil
 	}
-	has, err := t.global.Has(t.rt, k)
+	var has bool
+	var err error
+	t.inRealm(func() { has, err = t.global.Has(t.rt, k) })
 	if err != nil || !has {
 		return js.Undefined, false, nil
 	}
-	v, err := t.global.Get(t.rt, k)
+	var v js.Value
+	t.inRealm(func() { v, err = t.global.Get(t.rt, k) })
 	if err != nil {
 		return js.Undefined, false, w.foreignError(t, err)
 	}
@@ -532,6 +538,9 @@ func (hk *windowProxyHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Valu
 	h := hk.h
 	w, t := h.w, h.target
 	if key.IsSymbol() {
+		if !hk.sameOrigin() {
+			return true, hk.securityError("symbol")
+		}
 		return true, nil
 	}
 	k := key.String()
@@ -549,7 +558,10 @@ func (hk *windowProxyHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Valu
 	if t == nil {
 		return true, nil
 	}
-	if err := t.global.Set(t.rt, k, t.importValue(w, v)); err != nil {
+	fv := t.importValue(w, v)
+	var err error
+	t.inRealm(func() { err = t.global.Set(t.rt, k, fv) })
+	if err != nil {
 		return true, w.foreignError(t, err)
 	}
 	return true, nil
@@ -561,8 +573,11 @@ func (hk *windowProxyHooks) Delete(rt *js.Runtime, key js.PropertyKey) (bool, er
 		return true, hk.securityError(key.String())
 	}
 	if h.target != nil && !key.IsSymbol() {
-		_, err := h.target.global.Delete(h.target.rt, key.String())
-		return true, err
+		var err error
+		h.target.inRealm(func() { _, err = h.target.global.Delete(h.target.rt, key.String()) })
+		if err != nil {
+			return true, h.w.foreignError(h.target, err)
+		}
 	}
 	return true, nil
 }
@@ -572,7 +587,9 @@ func (hk *windowProxyHooks) OwnKeys(rt *js.Runtime) []js.PropertyKey {
 	if h.target == nil || !hk.sameOrigin() {
 		return nil
 	}
-	keys, err := h.target.global.Keys(h.target.rt)
+	var keys []string
+	var err error
+	h.target.inRealm(func() { keys, err = h.target.global.Keys(h.target.rt) })
 	if err != nil {
 		return nil
 	}
@@ -581,6 +598,51 @@ func (hk *windowProxyHooks) OwnKeys(rt *js.Runtime) []js.PropertyKey {
 		out = append(out, js.StrKey(k))
 	}
 	return out
+}
+
+// DefineOwn, PreventExtensions and SetIntegrity implement js.HostDefineHooks:
+// a cross-origin WindowProxy refuses all three with SecurityError (HTML
+// [[DefineOwnProperty]] / [[PreventExtensions]] on WindowProxy).
+func (hk *windowProxyHooks) DefineOwn(rt *js.Runtime, key js.PropertyKey, d js.PropertyDescriptor) (bool, bool, error) {
+	h := hk.h
+	if !hk.sameOrigin() {
+		return true, false, hk.securityError(key.String())
+	}
+	w, t := h.w, h.target
+	if t == nil {
+		return true, false, nil
+	}
+	if d.HasValue {
+		d.Value = t.importValue(w, d.Value)
+	}
+	if d.HasGet {
+		d.Get = t.importValue(w, d.Get)
+	}
+	if d.HasSet {
+		d.Set = t.importValue(w, d.Set)
+	}
+	var ok bool
+	var err error
+	t.inRealm(func() { ok, err = t.global.DefineOwnProperty(t.rt, key, d) })
+	if err != nil {
+		return true, false, w.foreignError(t, err)
+	}
+	return true, ok, nil
+}
+
+func (hk *windowProxyHooks) PreventExtensions(rt *js.Runtime) (bool, error) {
+	if !hk.sameOrigin() {
+		return false, hk.securityError("preventExtensions")
+	}
+	// HTML: WindowProxy.[[PreventExtensions]] always returns false.
+	return false, nil
+}
+
+func (hk *windowProxyHooks) SetIntegrity(rt *js.Runtime, frozen bool) (bool, error) {
+	if !hk.sameOrigin() {
+		return false, hk.securityError("freeze")
+	}
+	return false, nil
 }
 
 // proxyValue returns the proxy object of h itself.
@@ -805,16 +867,44 @@ func (w *Window) postMessageTo(c *Call, t *Window) {
 		m.discard()
 		return
 	}
+	tf := t.frames()
+	if tf.postPending >= maxRemoteInbox {
+		m.discard()
+		return
+	}
+	nb := w.netBudget()
+	charge := int64(m.bytes) + remoteTaskBytes
+	if !nb.tryCharge(charge) {
+		m.discard()
+		return
+	}
+	nc := &netCharge{b: nb, n: charge}
+	done := false
+	finish := func() {
+		if !done {
+			done = true
+			tf.postPending--
+			nc.release()
+		}
+	}
+	tok := &struct{ c *netCharge }{c: nc}
+	runtime.AddCleanup(tok, (*netCharge).release, nc)
+	tf.postPending++
 	srcOrigin := w.origin()
 	src := w
-	t.Post("postMessage", func() {
+	if !t.tryPost("postMessage", func() {
+		_ = tok
+		finish()
 		// the target origin is checked when the message is delivered
 		if t.closed || !anyOrigin && !t.effOrigin().SameOrigin(targetOrigin) {
 			m.discard()
 			return
 		}
 		t.deliverMessage(t, m, srcOrigin, t.windowValue(src)) // messaging.go
-	})
+	}) {
+		finish()
+		m.discard()
+	}
 }
 
 // ---------------------------------------------------------------------------

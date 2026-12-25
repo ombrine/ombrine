@@ -311,6 +311,9 @@ func (w *Window) installXHR() {
 		if isForbiddenRequestHeader(name, value) {
 			return js.Undefined
 		}
+		if x.headers.totalBytes()+len(name)+len(value)+2 > maxHeaderBytes {
+			c.RangeError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': request headers too large.")
+		}
 		if old, ok := x.headers.getRaw(name); ok {
 			x.headers.rawSet(name, old+", "+value)
 		} else if len(x.headers.list) < 4096 {

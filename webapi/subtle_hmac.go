@@ -20,6 +20,7 @@ import (
 
 const (
 	subtleMaxHMACBits         = 1 << 20
+	subtleMaxKDFKeyBytes      = 1 << 20
 	subtleMaxPBKDF2Iterations = 100_000_000
 	subtleMaxPBKDF2Bytes      = 1 << 20
 	subtleMaxPBKDF2Work       = 1_000_000_000
@@ -68,6 +69,9 @@ func hmacImport(p *algParams, format string, data []byte, j *jwkKey, extractable
 	default:
 		return nil, errBadFormat
 	}
+	if len(data) > subtleMaxKDFKeyBytes {
+		return nil, dataErr("HMAC key data is too large")
+	}
 	bits := len(data) * 8
 	if bits == 0 {
 		return nil, dataErr("HMAC key data must not be empty")
@@ -112,6 +116,9 @@ func kdfImport(p *algParams, format string, data []byte, extractable bool, usage
 	}
 	if extractable {
 		return nil, syntaxErr("KDF keys must set extractable=false")
+	}
+	if len(data) > subtleMaxKDFKeyBytes {
+		return nil, dataErr("KDF key data is too large")
 	}
 	return &cryptoKey{typ: keySecret, secret: data, alg: keyAlgorithm{name: p.name}}, nil
 }

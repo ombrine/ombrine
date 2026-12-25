@@ -1093,7 +1093,12 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 	ctype := enctype
 	switch enctype {
 	case "multipart/form-data":
-		body, ctype = EncodeMultipartWith(entries, charset)
+		var merr error
+		body, ctype, merr = encodeMultipartChecked(entries, charset)
+		if merr != nil {
+			w.consoleOut("error", "Form submission aborted: "+merr.Error())
+			return
+		}
 	case "text/plain":
 		body = EncodeTextPlainWith(entries, charset)
 		ctype = "text/plain;charset=" + charset

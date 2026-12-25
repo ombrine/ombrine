@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"browser/gfx/text"
+	"browser/internal/coi"
+	"browser/internal/csp"
 	"browser/internal/origin"
 	"browser/internal/secfetch"
 	"browser/netload"
@@ -218,6 +220,7 @@ type swVersion struct {
 	// guarded by r.mu
 	state       string // parsed, installing, installed, activating, activated, redundant
 	resources   []swstore.Resource
+	muted       map[string]bool // imported classic scripts whose response was opaque (error muting)
 	resLoaded   bool
 	hasFetch    bool
 	skipWaiting bool
@@ -704,23 +707,14 @@ func (r *SWRegistry) MatchNavigation(key SWKey, u *url.URL) *ServiceWorkerVersio
 // swSchemeOK reports whether u may have a service worker: https, or
 // http on a potentially trustworthy host (localhost, loopback).
 func swSchemeOK(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
 	switch strings.ToLower(u.Scheme) {
 	case "https":
 		return true
 	case "http":
-		return potentiallyTrustworthyHost(u.Hostname())
-	}
-	return false
-}
-
-// potentiallyTrustworthyHost: localhost names and loopback addresses.
-func potentiallyTrustworthyHost(h string) bool {
-	h = strings.ToLower(strings.TrimSuffix(h, "."))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") || h == "[::1]" || h == "::1" {
-		return true
-	}
-	if strings.HasPrefix(h, "127.") {
-		return true
+		return netload.IsPotentiallyTrustworthy(u)
 	}
 	return false
 }
@@ -798,6 +792,11 @@ func (r *SWRegistry) schedule(j *swJob) {
 	if n := len(q.jobs); n > 0 {
 		last := q.jobs[n-1]
 		if last.equivalent(j) && n > 1 {
+			if len(last.extra) >= swMaxJobs {
+				r.mu.Unlock()
+				j.fail(swErr("InvalidStateError", "Too many pending service worker jobs."))
+				return
+			}
 			last.extra = append(last.extra, j)
 			r.mu.Unlock()
 			return
@@ -982,14 +981,26 @@ func (reg *swRegistration) staleLocked() bool {
 	return !reg.lastUpdateCheck.IsZero() && time.Since(reg.lastUpdateCheck) > swStaleAfter
 }
 
+// swScriptFetchOpts carries a service worker's CSP and COEP policies into
+// scriptFetch for imported scripts and module graph fetches.
+type swScriptFetchOpts struct {
+	csp       *csp.List
+	cspReport func([]csp.Violation)
+	coep      coi.EmbedderPolicy
+	coiReport func(level, msg string)
+}
+
 // scriptFetch fetches a script of a version being installed: the main
 // script (top) or an imported script / module of the graph.
-func (r *SWRegistry) scriptFetch(ctx context.Context, reg *swRegistration, u *url.URL, top bool, module bool, clientURL *url.URL, bypass bool) (*secfetch.Response, error) {
+func (r *SWRegistry) scriptFetch(ctx context.Context, reg *swRegistration, u *url.URL, top bool, module bool, clientURL *url.URL, bypass bool, opts swScriptFetchOpts) (*secfetch.Response, error) {
 	ld := r.cfg.Loader
 	if ld == nil {
 		return nil, swErr("TypeError", "No network loader.")
 	}
 	org := reg.key.origin()
+	if a := r.cfg.Options.ScriptURLAllowed; a != nil && !scriptURLsAllowed(a, u) {
+		return nil, swErr("SecurityError", "The script is blocked by this site's JavaScript setting.")
+	}
 	r.mu.Lock()
 	uvc, stale := reg.updateViaCache, reg.staleLocked()
 	r.mu.Unlock()
@@ -1001,16 +1012,23 @@ func (r *SWRegistry) scriptFetch(ctx context.Context, reg *swRegistration, u *ur
 	} else if uvc == "none" || bypass || stale {
 		cache = netload.CacheNoCache
 	}
+	crossSite := reg.key.TopSite != "" && reg.key.TopSite != siteKey(org)
 	req := secfetch.Request{URL: u, Dest: netload.DestScript, Header: http.Header{"Service-Worker": {"script"}},
 		Mode: secfetch.SameOrigin, Credentials: secfetch.CredSameOrigin, Origin: org,
-		Initiator: clientURL, TopLevel: swTopURL(reg.key, u), Cache: cache, MaxBodySize: swstore.MaxScriptSize + 1}
+		Initiator: clientURL, TopLevel: swTopURL(reg.key, u), CrossSiteAncestor: crossSite,
+		Cache: cache, MaxBodySize: swstore.MaxScriptSize + 1}
+	cspBase := csp.Request{Directive: csp.ScriptSrcElem}
 	if !top {
 		req.Header = nil
 		if !module {
 			req.Mode = secfetch.NoCORS
 			req.Credentials = secfetch.CredInclude
+			coiNoCORSRequest(opts.coep, &req)
 		} else {
 			req.Mode = secfetch.CORS
+		}
+		if !opts.csp.Empty() {
+			cspSecfetch(&req, opts.csp, cspBase, opts.cspReport)
 		}
 	} else {
 		req.Redirect = netload.RedirectError
@@ -1029,6 +1047,16 @@ func (r *SWRegistry) scriptFetch(ctx context.Context, reg *swRegistration, u *ur
 	resp, err := secfetch.Fetch(fctx, ld, req)
 	if err != nil {
 		return nil, swErr("TypeError", "An unknown error occurred when fetching the script.")
+	}
+	if !top && !module {
+		if err := coiCheckResponse(opts.coep, org, req, resp, opts.coiReport); err != nil {
+			return nil, swErr("TypeError", "The script was blocked by Cross-Origin-Resource-Policy.")
+		}
+	}
+	if !top && !opts.csp.Empty() {
+		if cr := cspCheckHops(opts.csp, cspBase, resp.URLList); !cr.Allowed {
+			return nil, swErr("TypeError", "The script was blocked by Content Security Policy.")
+		}
 	}
 	if a := r.cfg.Options.ScriptURLAllowed; a != nil && !scriptURLsAllowed(a, append(resp.URLList, u)...) {
 		return nil, swErr("SecurityError", "The script is blocked by this site's JavaScript setting.")
@@ -1104,7 +1132,7 @@ func (r *SWRegistry) update(j *swJob, reg *swRegistration) {
 	r.mu.Lock()
 	newest := reg.newest()
 	r.mu.Unlock()
-	resp, err := r.scriptFetch(ctx, reg, j.scriptURL, true, j.typ == "module", j.clientURL, j.forceBypass)
+	resp, err := r.scriptFetch(ctx, reg, j.scriptURL, true, j.typ == "module", j.clientURL, j.forceBypass, swScriptFetchOpts{})
 	if err == nil {
 		err = checkMaxScope(j.scriptURL, reg.scope, resp.Header)
 	}
@@ -1198,12 +1226,17 @@ func (r *SWRegistry) sameScripts(ctx context.Context, reg *swRegistration, newes
 	if string(res[0].Body) != string(main.Body) {
 		return false, nil
 	}
+	mainHdr := resourceHeader(&res[0])
+	fetchOpts := swScriptFetchOpts{
+		csp:  cspListFromResponse(mainHdr, newest.scriptURL),
+		coep: coi.ParseEmbedderPolicy(mainHdr),
+	}
 	for _, x := range res[1:] {
 		u, err := netload.ParseURL(x.URL)
 		if err != nil {
 			return false, err
 		}
-		resp, err := r.scriptFetch(ctx, reg, u, false, newest.typ == "module", j.clientURL, j.forceBypass)
+		resp, err := r.scriptFetch(ctx, reg, u, false, newest.typ == "module", j.clientURL, j.forceBypass, fetchOpts)
 		if err != nil {
 			return false, err
 		}
@@ -1336,7 +1369,7 @@ func (r *SWRegistry) activate(reg *swRegistration) {
 		r.setStateLocked(v, "activated")
 	}
 	r.mu.Unlock()
-	r.broadcastAll(func(o *swObjects) { o.checkReady() })
+	r.broadcastLocked(reg, func(o *swObjects) { o.checkReady() })
 }
 
 // makeRedundantLocked sets v redundant and stops its worker (r.mu held).
@@ -1365,34 +1398,39 @@ func (r *SWRegistry) makeRedundantLocked(v *swVersion) {
 	r.notifyRegLocked(reg)
 }
 
-// setStateLocked updates v's state in every realm (r.mu held).
+// setStateLocked updates v's state in every realm of v's storage key (r.mu held).
 func (r *SWRegistry) setStateLocked(v *swVersion, state string) {
 	v.state = state
 	r.notifyRegLocked(v.reg)
+	key := v.reg.key
 	for o := range r.realms {
-		o.post(func() { o.updateWorkerState(v, state) })
+		if o.key == key {
+			o.post(func() { o.updateWorkerState(v, state) })
+		}
 	}
 }
 
-// notifyRegLocked queues Update Registration State in every realm (r.mu held).
+// notifyRegLocked queues Update Registration State in every realm of reg's storage key (r.mu held).
 func (r *SWRegistry) notifyRegLocked(reg *swRegistration) {
 	reg.gen++
 	snap := swRegSnapshot{installing: reg.installing, waiting: reg.waiting, active: reg.active, gen: reg.gen}
+	key := reg.key
 	for o := range r.realms {
-		o.post(func() { o.updateRegistration(reg, snap) })
+		if o.key == key {
+			o.post(func() { o.updateRegistration(reg, snap) })
+		}
 	}
 }
 
-// broadcastLocked runs fn in every realm (takes r.mu).
+// broadcastLocked runs fn in every realm of reg's storage key (takes r.mu).
 func (r *SWRegistry) broadcastLocked(reg *swRegistration, fn func(o *swObjects)) {
-	r.broadcastAll(fn)
-}
-
-func (r *SWRegistry) broadcastAll(fn func(o *swObjects)) {
+	key := reg.key
 	r.mu.Lock()
 	list := make([]*swObjects, 0, len(r.realms))
 	for o := range r.realms {
-		list = append(list, o)
+		if o.key == key {
+			list = append(list, o)
+		}
 	}
 	r.mu.Unlock()
 	for _, o := range list {

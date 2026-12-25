@@ -42,6 +42,9 @@ func (w *Window) clientReferrer(ref string) string {
 	if ref != "client" {
 		return ref
 	}
+	if w.effOrigin().IsOpaque() {
+		return ""
+	}
 	if h, ok := w.host.(ReferrerSourceHost); ok {
 		u, none := h.ReferrerSource()
 		switch {

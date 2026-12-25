@@ -24,15 +24,19 @@ const (
 	maxLockNameLen    = 1 << 16
 )
 
+type lockKey struct {
+	ns, org, part string
+}
+
 var lockManagers = struct {
 	mu sync.Mutex
-	m  map[string]*lockManager
-}{m: map[string]*lockManager{}}
+	m  map[lockKey]*lockManager
+}{m: map[lockKey]*lockManager{}}
 
-// lockManager is the lock state of one origin. All fields are guarded by
-// lockManagers.mu.
+// lockManager is the lock state of one origin + storage partition. All
+// fields are guarded by lockManagers.mu.
 type lockManager struct {
-	key    string
+	key    lockKey
 	held   []*lockReq
 	queues map[string][]*lockReq
 	names  []string // queue names in insertion order (query order)
@@ -100,7 +104,7 @@ func (w *Window) lockManagerFor(c *Call, cl *lockClient) *lockManager {
 	lockManagers.mu.Lock()
 	defer lockManagers.mu.Unlock()
 	if cl.mgr == nil {
-		key := w.opts.StorageNamespace + "\x00" + org.Key() // per profile (Options.StorageNamespace)
+		key := lockKey{ns: w.opts.StorageNamespace, org: org.Key(), part: w.storagePartition()}
 		m := lockManagers.m[key]
 		if m == nil {
 			m = &lockManager{key: key, queues: map[string][]*lockReq{}}

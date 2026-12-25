@@ -208,12 +208,14 @@ type workerConfig struct {
 	noPlatformVideo bool
 	// canvasShared: the creating page's canvas budget (offscreen_xfer.go)
 	canvasShared *canvasShared
+	clusterID    uint64 // browsing context group identity (isolation.go)
 }
 
 // workerHandle links a Worker object and its worker. Fields are
 // goroutine-safe unless noted.
 type workerHandle struct {
 	parent  *Window    // the creating agent (only Post is used off its goroutine)
+	top     *Window    // owning top-level window, captured on creator's goroutine (bfEvict)
 	obj     *workerObj // creator's goroutine only
 	outside *portCore  // the Worker object's implicit port
 	inside  *portCore  // the worker global's implicit port
@@ -297,7 +299,12 @@ func (w *Window) installWorker() {
 			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), creatorSpace: w.addrSpace(), topURL: w.topDocURL(),
 			secure: w.secureContext(), loader: w.host.Loader(), fonts: w.host.Fonts(),
 			nb: w.netBudget(), creatorCSP: w.CSPList(), creatorRefPolicy: w.docReferrerPolicy(),
-			useGPU: w.webglGPUAllowed(), noPlatformVideo: w.noPlatformVideo()}
+			useGPU: w.webglGPUAllowed(), noPlatformVideo: w.noPlatformVideo(), clusterID: w.clusterID}
+		if w.wk == nil {
+			if top := w.topWindow(); top != nil && top.clusterID != 0 {
+				cfg.clusterID = top.clusterID
+			}
+		}
 		if w.wk != nil {
 			cfg.partition, cfg.secure = w.wk.partition, w.wk.secure
 		} else {
@@ -308,13 +315,18 @@ func (w *Window) installWorker() {
 		}
 		// a worker's requests have its creator's site for cookies: that of
 		// the creating document (null in a cross-site frame), inherited by
-		// nested workers
-		if du := w.docURL(); du != nil {
-			cfg.siteCookies = w.siteForCookies(du)
-		} else {
+		// nested workers. Opaque data: workers are always cross-site.
+		if org.IsOpaque() {
 			cfg.siteCookies = crossSiteForCookies()
+			cfg.crossSite = true
+		} else {
+			if du := w.docURL(); du != nil {
+				cfg.siteCookies = w.siteForCookies(du)
+			} else {
+				cfg.siteCookies = crossSiteForCookies()
+			}
+			cfg.crossSite = w.crossSiteAncestor() // crosssite.go: the worker's requests inherit it
 		}
-		cfg.crossSite = w.crossSiteAncestor() // crosssite.go: the worker's requests inherit it
 		if cfg.module {
 			switch cred {
 			case "omit":
@@ -338,7 +350,13 @@ func (w *Window) installWorker() {
 			// (it keeps the owner's embedder policy: a local scheme)
 			cfg.opts.CrossOriginIsolated = false
 		}
-		h := &workerHandle{parent: w, obj: obj, outside: &portCore{}, inside: &portCore{}, group: grp,
+		var topWin *Window
+		if w.wk != nil && w.wk.h != nil {
+			topWin = w.wk.h.top
+		} else {
+			topWin = w.topWindow()
+		}
+		h := &workerHandle{parent: w, top: topWin, obj: obj, outside: &portCore{}, inside: &portCore{}, group: grp,
 			loop: newWorkerLoop(), cfg: cfg, done: make(chan struct{}),
 			queueCost: workerHandleCost + int64(len(name)+len(raw))}
 		entangle(h.outside, h.inside)

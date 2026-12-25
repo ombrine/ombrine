@@ -85,6 +85,18 @@ const (
 	f32Bytes           = 4 * webaudio.Quantum
 )
 
+// workletFetchSem bounds concurrent AudioWorklet.addModule fetch goroutines.
+var workletFetchSem = make(chan struct{}, 32)
+
+// hasActiveAudioWorklets reports whether w owns any live AudioWorklet realms
+// (BFCache eligibility, bfcache.go).
+func (w *Window) hasActiveAudioWorklets() bool {
+	waMu.Lock()
+	defer waMu.Unlock()
+	st := webAudioStates[w]
+	return st != nil && st.realms > 0
+}
+
 // ---------------------------------------------------------------- main side
 
 // audioWorkletObj is a context's AudioWorklet object.
@@ -191,7 +203,7 @@ func (w *Window) installAudioWorklet() {
 			c.TypeError("Illegal invocation")
 		}
 		c.Need(1)
-		raw := c.Str(0)
+		raw := w.ttValue(c, c.Arg(0), ttScriptURL, false, "Worklet addModule", "Failed to execute 'addModule' on 'Worklet': ")
 		cred := secfetch.CredSameOrigin
 		if o := c.Obj(1); o != nil {
 			if v := c.Get(o, "credentials"); !v.IsUndefined() {
@@ -210,6 +222,7 @@ func (w *Window) installAudioWorklet() {
 		if err != nil {
 			return w.RejectedPromise(DOMErr("SyntaxError", "Failed to execute 'addModule' on 'Worklet': The URL '"+raw+"' is invalid."))
 		}
+		u = w.cspUpgrade(u)
 		if !w.cspAllowsRequest(csp.ScriptSrcElem, u) { // the document's CSP (csp.go)
 			return w.RejectedPromise(DOMErr("AbortError", "Unable to load a worklet's module."))
 		}
@@ -350,12 +363,25 @@ func (w *Window) waAddModule(a *audioWorkletObj, u *url.URL, cred secfetch.Crede
 	}
 	req := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.CORS, Credentials: cred,
 		Origin: creator, Initiator: w.docURL(), TopLevel: w.topDocURL(), InitiatorAddressSpace: w.addrSpace(),
-		CrossSiteAncestor: w.crossSiteAncestor()}
+		CrossSiteAncestor: w.crossSiteAncestor(), ReferrerPolicy: w.docReferrerPolicy(),
+		NoReferrer: creator.IsOpaque()}
+	cspList := w.CSPList()
+	cspBase := csp.Request{Directive: csp.ScriptSrcElem}
+	if !cspList.Empty() {
+		cspSecfetch(&req, cspList, cspBase, w.cspPostReport)
+	}
 	ld := w.host.Loader()
 	wctx := w.ctx
 	allow := w.opts.ScriptURLAllowed // security.go
+	select {
+	case workletFetchSem <- struct{}{}:
+	default:
+		abort("Unable to load a worklet's module.")
+		return p.Value()
+	}
 	go func() {
-		src, final, err := fetchWorkletModule(wctx, ld, req, blob, creator.Key(), allow)
+		defer func() { <-workletFetchSem }()
+		src, final, err := fetchWorkletModule(wctx, ld, req, blob, creator.Key(), allow, cspList, cspBase)
 		if err != nil {
 			w.Post("console", func() {
 				w.consoleOut("error", "Failed to load the audio worklet module "+redactForConsole(u)+": "+err.Error())
@@ -389,7 +415,7 @@ func (w *Window) waAddModule(a *audioWorkletObj, u *url.URL, cred secfetch.Crede
 }
 
 // fetchWorkletModule fetches a worklet module script (any goroutine).
-func fetchWorkletModule(ctx context.Context, ld *netload.Loader, req secfetch.Request, blob *blobURLEntry, creatorKey string, allow func(*url.URL) bool) (string, *url.URL, error) {
+func fetchWorkletModule(ctx context.Context, ld *netload.Loader, req secfetch.Request, blob *blobURLEntry, creatorKey string, allow func(*url.URL) bool, cspList *csp.List, cspBase csp.Request) (string, *url.URL, error) {
 	u := req.URL
 	if !scriptURLsAllowed(allow, u) {
 		return "", nil, errScriptRefused
@@ -415,6 +441,11 @@ func fetchWorkletModule(ctx context.Context, ld *netload.Loader, req secfetch.Re
 	}
 	if !scriptURLsAllowed(allow, resp.URLList...) || !scriptURLsAllowed(allow, resp.URL) {
 		return "", nil, errScriptRefused
+	}
+	if !cspList.Empty() {
+		if r := cspCheckHops(cspList, cspBase, resp.URLList); !r.Allowed {
+			return "", nil, errCSPBlocked
+		}
 	}
 	if !resp.OK() {
 		return "", nil, fmt.Errorf("HTTP %d", resp.Status)
@@ -601,17 +632,25 @@ func (w *Window) newWorkletRealm(a *audioWorkletObj) *workletRealm {
 	r := &workletRealm{parent: w, ctx: ch.ctx, rate: ch.ctx.SampleRate(), loop: newWorkerLoop(), sem: make(chan struct{}, 1),
 		peer: a.peer, defs: map[string][]webaudio.ParamDescriptor{}, ctors: map[string]js.Value{}, skipFrame: -1}
 	u := w.docURL()
+	if u == nil {
+		u = &url.URL{Scheme: "about", Opaque: "blank"}
+	}
 	cfg := workerConfig{url: u, origin: w.effOrigin(), creatorOrigin: w.effOrigin(), creatorURL: u, creatorSpace: w.addrSpace(),
-		topURL: w.topDocURL(), secure: true, loader: w.host.Loader(), fonts: w.host.Fonts(), nb: w.netBudget(),
-		creatorCSP: w.CSPList()}
-	if wsk := w.topWindow(); wsk != nil {
-		cfg.partition = siteKey(wsk.effOrigin())
+		topURL: w.topDocURL(), partition: w.storagePartition(), crossSite: w.crossSiteAncestor(),
+		secure: true, loader: w.host.Loader(), fonts: w.host.Fonts(), nb: w.netBudget(),
+		creatorCSP: w.CSPList(), creatorRefPolicy: w.docReferrerPolicy(), clusterID: w.clusterID}
+	topWin := w.topWindow()
+	if w.wk != nil && w.wk.h != nil {
+		topWin = w.wk.h.top
+	}
+	if topWin != nil && topWin.clusterID != 0 {
+		cfg.clusterID = topWin.clusterID
 	}
 	cfg.opts = w.workerOptions()
 	cfg.opts.TimeLimit = workletTaskLimit
 	cfg.opts.MemoryLimit = workletMemoryLimit
 	cfg.opts.MaxWorkers = -1
-	r.h = &workerHandle{parent: w, outside: &portCore{}, inside: &portCore{}, group: &workerGroup{max: 1},
+	r.h = &workerHandle{parent: w, top: topWin, outside: &portCore{}, inside: &portCore{}, group: &workerGroup{max: 1},
 		loop: r.loop, cfg: cfg, done: make(chan struct{})}
 	waMu.Lock()
 	ch.realms = append(ch.realms, r)
@@ -723,14 +762,18 @@ func (r *workletRealm) release() {
 func (r *workletRealm) newWindow() *Window {
 	cfg := &r.h.cfg
 	u := *cfg.url
-	wk := &workerScope{h: r.h, url: &u, topURL: cfg.topURL, siteCookies: crossSiteForCookies(), partition: cfg.partition,
-		module: true, secure: true, loop: r.loop, creatorSpace: cfg.creatorSpace}
+	wk := &workerScope{h: r.h, url: &u, topURL: cfg.topURL, siteCookies: crossSiteForCookies(), crossSite: cfg.crossSite,
+		partition: cfg.partition, module: true, secure: true, loop: r.loop, creatorSpace: cfg.creatorSpace}
 	host := &workerHost{wk: wk, loader: cfg.loader, fonts: cfg.fonts, parent: r.parent}
 	w := newWindowCore(host, cfg.opts)
 	w.wk, wk.w = wk, w
 	w.nb = cfg.nb
+	if cfg.clusterID != 0 {
+		w.clusterID = cfg.clusterID
+	}
 	w.SetEffectiveOrigin(cfg.origin)
 	w.setWorkerCSP(cfg.creatorCSP)
+	w.setWorkerRefPolicy(cfg.creatorRefPolicy, nil)
 	w.installAudioWorkletScope(r)
 	w.installCompileHooks()
 	return w

@@ -77,8 +77,15 @@ func cacheErr(op, iface string, err error) error {
 // cacheOp runs fn on the store's goroutine and settles the returned
 // promise with done(result) in a task.
 func cacheOp[T any](w *Window, cs *cachestore.Storage, op, iface string, fn func() (T, error), done func(T) js.Value) js.Value {
+	return cacheOpHeld(w, cs, 0, op, iface, fn, done)
+}
+
+func cacheOpHeld[T any](w *Window, cs *cachestore.Storage, held int64, op, iface string, fn func() (T, error), done func(T) js.Value) js.Value {
 	p, resolve, reject := w.NewPromise()
 	ok := cs.Run(func() {
+		if held > 0 {
+			defer cs.Release(held)
+		}
 		v, err := fn()
 		w.Post("cache", func() {
 			if err != nil {
@@ -107,6 +114,9 @@ func cacheOp[T any](w *Window, cs *cachestore.Storage, op, iface string, fn func
 		})
 	})
 	if !ok {
+		if held > 0 {
+			cs.Release(held)
+		}
 		reject(w.ErrorValue(DOMErr("UnknownError", "Failed to execute '"+op+"' on '"+iface+"': Too many pending cache operations.")))
 	}
 	return p.Value()
@@ -417,8 +427,7 @@ func (w *Window) installCacheStorage() {
 				return
 			}
 			e := storeEntry(r, resp, data)
-			resolve(cacheOp(w, h.cs, "put", iface, func() (struct{}, error) {
-				defer h.cs.Release(n)
+			resolve(cacheOpHeld(w, h.cs, n, "put", iface, func() (struct{}, error) {
 				return struct{}{}, h.cs.Put(h.id, []cachestore.Entry{e}, false)
 			}, func(struct{}) js.Value { return js.Undefined }))
 		}, func(e js.Value) { rejectP(e) })
@@ -512,8 +521,7 @@ func (w *Window) installCacheStorage() {
 					}
 					held := reserved
 					reserved = 0
-					resolve(cacheOp(w, h.cs, op, iface, func() (struct{}, error) {
-						defer h.cs.Release(held)
+					resolve(cacheOpHeld(w, h.cs, held, op, iface, func() (struct{}, error) {
 						return struct{}{}, h.cs.Put(h.id, entries, false) // same URL but fragment: the last wins
 					}, func(struct{}) js.Value { return js.Undefined }))
 				}, fail)

@@ -160,6 +160,9 @@ func (wk *workerScope) runLoop() {
 			}
 			w.flushOffscreen() // frames drawn by the task (offscreen_xfer.go)
 		}
+		if h.group != nil && h.group.frozenWait() != nil {
+			continue
+		}
 		now := time.Now()
 		if next, ok := w.NextTimerDeadline(); ok && !next.After(now) {
 			w.RunDueTimers(now)
@@ -346,6 +349,9 @@ func newWorkerWindow(h *workerHandle) *Window {
 	w := newWindowCore(host, cfg.opts)
 	w.wk, wk.w = wk, w
 	w.nb = cfg.nb
+	if cfg.clusterID != 0 {
+		w.clusterID = cfg.clusterID
+	}
 	w.SetEffectiveOrigin(cfg.origin)
 	w.installWorkerScope()
 	w.installCompileHooks() // the worker's CSP (csp.go) and Trusted Types
@@ -362,6 +368,12 @@ const workerFetchTimeout = 30 * time.Second
 func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 	cfg := &w.wk.h.cfg
 	u := cfg.url
+	if !w.freezeGate() {
+		return "", nil, errWorkerTerminated
+	}
+	if !scriptURLsAllowed(w.opts.ScriptURLAllowed, u) {
+		return "", nil, errScriptRefused
+	}
 	if strings.EqualFold(u.Scheme, "blob") {
 		e := cfg.blob
 		if e == nil {
@@ -384,9 +396,6 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 	if ld == nil {
 		return "", nil, fmt.Errorf("no loader")
 	}
-	if !w.freezeGate() {
-		return "", nil, errWorkerTerminated
-	}
 	ctx, cancel := context.WithTimeout(w.ctx, workerFetchTimeout)
 	defer cancel()
 	wsr := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.SameOrigin,
@@ -400,6 +409,9 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 	resp, err := secfetch.Fetch(ctx, ld, wsr)
 	if err != nil {
 		return "", nil, err
+	}
+	if !scriptURLsAllowed(w.opts.ScriptURLAllowed, resp.URLList...) || !scriptURLsAllowed(w.opts.ScriptURLAllowed, resp.URL) {
+		return "", nil, errScriptRefused
 	}
 	if cl := cfg.creatorCSP; !cl.Empty() {
 		// the creator's worker-src on the redirect hops (reported to it)
@@ -500,6 +512,7 @@ func moduleGraphError(rt *js.Runtime, err error) bool {
 // URL for an opaque response) and whether the response is opaque (its
 // errors are muted).
 func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
+	u = w.cspUpgrade(u)
 	// CSP: the worker's script-src-elem, not parser-inserted (csp.go)
 	if !w.cspAllowsRequest(csp.ScriptSrcElem, u) {
 		return "", "", false, errCSPBlocked
@@ -527,6 +540,9 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 	sr := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.NoCORS,
 		Credentials: secfetch.CredSameOrigin, Origin: org, Initiator: w.docURL(), TopLevel: w.wk.topURL,
 		InitiatorAddressSpace: w.addrSpace(), CrossSiteAncestor: w.crossSiteAncestor(), ReferrerPolicy: w.docReferrerPolicy()}
+	if l := w.CSPList(); !l.Empty() {
+		cspSecfetch(&sr, l, csp.Request{Directive: csp.ScriptSrcElem}, w.cspPostReport)
+	}
 	coiNoCORSRequest(w.opts.EmbedderPolicy, &sr) // coi.go
 	resp, err := secfetch.Fetch(ctx, ld, sr)
 	if err != nil {

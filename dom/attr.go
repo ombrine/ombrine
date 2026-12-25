@@ -175,6 +175,18 @@ func (n *Node) getAttrNoNS(local string) (string, bool) {
 	return "", false
 }
 
+// GetAttrNoNS returns the value of the no-namespace attribute local.
+// Internal HTML/SVG platform checks use this instead of GetAttribute so
+// namespaced attributes with an empty prefix cannot spoof them.
+func (n *Node) GetAttrNoNS(local string) (string, bool) { return n.getAttrNoNS(local) }
+
+// HasAttrNoNS reports whether n has an attribute with no namespace and
+// local name local.
+func (n *Node) HasAttrNoNS(local string) bool {
+	_, ok := n.getAttrNoNS(local)
+	return ok
+}
+
 // GetAttribute implements Element.getAttribute (ok=false means null).
 func (n *Node) GetAttribute(name string) (string, bool) {
 	if i := n.attrIndexByQName(name); i >= 0 {
@@ -601,6 +613,16 @@ func orderedSetParse(s string) []string {
 		return toks
 	}
 	out := toks[:0:0]
+	if len(toks) > 16 {
+		seen := make(map[string]struct{}, len(toks))
+		for _, t := range toks {
+			if _, ok := seen[t]; !ok {
+				seen[t] = struct{}{}
+				out = append(out, t)
+			}
+		}
+		return out
+	}
 	for _, t := range toks {
 		dup := false
 		for _, o := range out {

@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -539,9 +540,32 @@ func evalKeyPathString(s *sval, path string) (*sval, bool) {
 	return s, true
 }
 
+// maxKeyElems and maxKeyBytes bound the work and copied bytes of one
+// IndexedDB key conversion (both JS -> key and sval -> key), preventing
+// shared-reference DAG blowup and multi-hundred-MiB key allocations.
+const (
+	maxKeyElems = 1 << 20
+	maxKeyBytes = 32 << 20
+)
+
+type keyBudget struct {
+	elems int
+	bytes int
+}
+
+func newKeyBudget() *keyBudget {
+	return &keyBudget{elems: maxKeyElems, bytes: maxKeyBytes}
+}
+
+func (b *keyBudget) take(nbytes int) bool {
+	b.elems--
+	b.bytes -= nbytes
+	return b.elems >= 0 && b.bytes >= 0
+}
+
 // svToKey implements "convert a value to a key" on a cloned value.
-func svToKey(s *sval, seen map[*sval]bool, depth int) (idb.Key, bool) {
-	if s == nil || depth > idb.MaxKeyDepth {
+func svToKey(s *sval, seen map[*sval]bool, depth int, b *keyBudget) (idb.Key, bool) {
+	if s == nil || depth > idb.MaxKeyDepth || !b.take(0) {
 		return idb.Key{}, false
 	}
 	switch s.kind {
@@ -551,13 +575,38 @@ func svToKey(s *sval, seen map[*sval]bool, depth int) (idb.Key, bool) {
 		}
 		return idb.NumberKey(s.f), true
 	case svString:
-		return idb.StringKey(utf16.Encode([]rune(s.s))), true
+		// Fast O(1) lower bound: UTF-8 to UTF-16 byte length is at least
+		// (len(s.s)/3)*2. Reject clearly oversized strings before scanning.
+		if (len(s.s)/3)*2 > b.bytes {
+			b.bytes = -1
+			return idb.Key{}, false
+		}
+		// Count exact UTF-16 code units without allocating []rune / []uint16.
+		n := 0
+		for _, r := range s.s {
+			if r >= 0x10000 {
+				n += 2
+			} else {
+				n++
+			}
+		}
+		if b.bytes -= n * 2; b.bytes < 0 {
+			return idb.Key{}, false
+		}
+		u := make([]uint16, 0, n)
+		for _, r := range s.s {
+			u = utf16.AppendRune(u, r)
+		}
+		return idb.StringKey(u), true
 	case svDate:
 		if math.IsNaN(s.f) {
 			return idb.Key{}, false
 		}
 		return idb.DateKey(s.f), true
 	case svBuffer:
+		if b.bytes -= len(s.bytes); b.bytes < 0 {
+			return idb.Key{}, false
+		}
 		return idb.BinaryKey(bytes.Clone(s.bytes)), true
 	case svView:
 		if s.buf == nil || s.buf.kind != svBuffer {
@@ -567,20 +616,31 @@ func svToKey(s *sval, seen map[*sval]bool, depth int) (idb.Key, bool) {
 		if s.off < 0 || n < 0 || s.off+n > len(s.buf.bytes) {
 			return idb.Key{}, false
 		}
-		return idb.BinaryKey(bytes.Clone(s.buf.bytes[s.off : s.off+n])), true
-	case svArray:
-		if seen[s] {
+		if b.bytes -= n; b.bytes < 0 {
 			return idb.Key{}, false
 		}
+		return idb.BinaryKey(bytes.Clone(s.buf.bytes[s.off : s.off+n])), true
+	case svArray:
+		if seen[s] || s.length < 0 || s.length > len(s.keys) {
+			return idb.Key{}, false
+		}
+		if s.length > b.elems || len(s.keys) > b.elems {
+			b.elems = 0
+			return idb.Key{}, false
+		}
+		// Charge the O(len(s.keys)) scan work before calling svArrayElems.
+		b.elems -= len(s.keys)
 		seen[s] = true
 		defer delete(seen, s)
 		elems, ok := svArrayElems(s)
 		if !ok {
 			return idb.Key{}, false
 		}
-		arr := make([]idb.Key, 0, len(elems))
+		// Cap initial preallocation so arrays failing early do not allocate
+		// O(len(elems)) idb.Key slots.
+		arr := make([]idb.Key, 0, min(len(elems), 64))
 		for _, e := range elems {
-			k, ok := svToKey(e, seen, depth+1)
+			k, ok := svToKey(e, seen, depth+1, b)
 			if !ok {
 				return idb.Key{}, false
 			}
@@ -628,6 +688,7 @@ func viewElemSize(name string) int {
 // (multiEntry: "convert a value to a multiEntry key"). ok is false for
 // failure (a path step missing); valid false for an invalid key.
 func extractKey(s *sval, kp idb.KeyPath, multiEntry bool) (k idb.Key, ok, valid bool) {
+	budget := newKeyBudget()
 	if kp.IsArray() {
 		arr := make([]idb.Key, 0, len(kp.Paths))
 		for _, p := range kp.Paths {
@@ -635,7 +696,7 @@ func extractKey(s *sval, kp idb.KeyPath, multiEntry bool) (k idb.Key, ok, valid 
 			if !ok {
 				return idb.Key{}, false, false
 			}
-			ek, valid := svToKey(v, map[*sval]bool{}, 0)
+			ek, valid := svToKey(v, map[*sval]bool{}, 0, budget)
 			if !valid {
 				return idb.Key{}, true, false
 			}
@@ -653,25 +714,36 @@ func extractKey(s *sval, kp idb.KeyPath, multiEntry bool) (k idb.Key, ok, valid 
 	if multiEntry && v != nil && v.kind == svArray {
 		elems, _ := svArrayElemsSparse(v)
 		var keys []idb.Key
+		visited := make(map[*sval]bool)
 		for _, e := range elems {
-			ek, ok := svToKey(e, map[*sval]bool{v: true}, 1)
+			if e != nil {
+				if visited[e] {
+					continue
+				}
+				visited[e] = true
+			}
+			if budget.elems <= 0 || budget.bytes <= 0 {
+				break
+			}
+			ek, ok := svToKey(e, map[*sval]bool{v: true}, 1, budget)
 			if !ok {
 				continue
 			}
-			dup := false
-			for _, x := range keys {
-				if idb.Equal(x, ek) {
-					dup = true
-					break
+			keys = append(keys, ek)
+		}
+		if len(keys) > 1 {
+			slices.SortFunc(keys, idb.Compare)
+			out := keys[:1]
+			for _, x := range keys[1:] {
+				if !idb.Equal(out[len(out)-1], x) {
+					out = append(out, x)
 				}
 			}
-			if !dup {
-				keys = append(keys, ek)
-			}
+			keys = out
 		}
 		return idb.ArrayKey(keys), true, true
 	}
-	k, valid = svToKey(v, map[*sval]bool{}, 0)
+	k, valid = svToKey(v, map[*sval]bool{}, 0, budget)
 	return k, true, valid
 }
 
@@ -845,21 +917,17 @@ func (w *Window) idbHelper(name string, args ...js.Value) (js.Value, error) {
 	return w.rt.Call(f, js.Undefined, args...)
 }
 
-// maxKeyElems bounds the members visited by one key conversion.
-const maxKeyElems = 1 << 20
-
 // errInvalidKey: the value is not a valid key (DataError).
 var errInvalidKey = errors.New("invalid key")
 
 // toKey implements "convert a value to a key". JS exceptions (getters)
 // are returned as they are; an invalid key is errInvalidKey.
 func (w *Window) toKey(v js.Value) (idb.Key, error) {
-	budget := maxKeyElems
-	return w.toKeyRec(v, map[*js.Object]bool{}, 0, &budget)
+	return w.toKeyRec(v, map[*js.Object]bool{}, 0, newKeyBudget())
 }
 
-func (w *Window) toKeyRec(v js.Value, seen map[*js.Object]bool, depth int, budget *int) (idb.Key, error) {
-	if *budget--; *budget < 0 || depth > idb.MaxKeyDepth {
+func (w *Window) toKeyRec(v js.Value, seen map[*js.Object]bool, depth int, budget *keyBudget) (idb.Key, error) {
+	if !budget.take(0) || depth > idb.MaxKeyDepth {
 		return idb.Key{}, errInvalidKey
 	}
 	switch {
@@ -870,7 +938,11 @@ func (w *Window) toKeyRec(v js.Value, seen map[*js.Object]bool, depth int, budge
 		}
 		return idb.NumberKey(f), nil
 	case v.IsString():
-		return idb.StringKey(v.UTF16()), nil
+		u := v.UTF16()
+		if budget.bytes -= len(u) * 2; budget.bytes < 0 {
+			return idb.Key{}, errInvalidKey
+		}
+		return idb.StringKey(u), nil
 	}
 	o := v.Object()
 	if o == nil {
@@ -898,6 +970,9 @@ func (w *Window) toKeyRec(v js.Value, seen map[*js.Object]bool, depth int, budge
 		if !ok {
 			return idb.Key{}, errInvalidKey
 		}
+		if budget.bytes -= len(b); budget.bytes < 0 {
+			return idb.Key{}, errInvalidKey
+		}
 		return idb.BinaryKey(bytes.Clone(b)), nil
 	case 4:
 		if seen[o] || !o.IsArray() { // a Proxy is not an Array exotic object
@@ -913,7 +988,7 @@ func (w *Window) toKeyRec(v js.Value, seen map[*js.Object]bool, depth int, budge
 		if err != nil {
 			return idb.Key{}, err
 		}
-		if n > maxKeyElems {
+		if n > float64(budget.elems) {
 			return idb.Key{}, errInvalidKey
 		}
 		arr := []idb.Key{}

@@ -236,11 +236,15 @@ func (d *Document) HasShadowRoots() bool { return d.hasShadowRoots }
 // ---------------------------------------------------------------------------
 // Shadow-including tree relations
 
+// maxShadowWalk bounds shadow-host ancestor walks against cycles even
+// when detached shadow trees are composed deeper than MaxShadowDepth.
+const maxShadowWalk = 1 << 20
+
 // ShadowIncludingRoot returns n's shadow-including root: the root of n's
 // tree, or, if that is a shadow root, its host's shadow-including root.
 func (n *Node) ShadowIncludingRoot() *Node {
 	r := n.Root()
-	for i := 0; r.IsShadowRoot() && i <= MaxShadowDepth+1; i++ {
+	for i := 0; r.IsShadowRoot() && i < maxShadowWalk; i++ {
 		r = r.rare.shadow.Host.Root()
 	}
 	return r
@@ -282,7 +286,7 @@ func (n *Node) IsShadowIncludingInclusiveAncestorOf(other *Node) bool {
 func rootChain(n *Node, buf []*Node) []*Node {
 	r := n.Root()
 	buf = append(buf, r)
-	for i := 0; r.IsShadowRoot() && i <= MaxShadowDepth+1; i++ {
+	for i := 0; r.IsShadowRoot() && i < maxShadowWalk; i++ {
 		r = r.rare.shadow.Host.Root()
 		buf = append(buf, r)
 	}
@@ -296,7 +300,8 @@ func Retarget(a, b *Node) *Node {
 		return nil
 	}
 	var chain []*Node
-	for i := 0; i <= MaxShadowDepth+1; i++ {
+	var chainSet map[*Node]struct{}
+	for i := 0; i < maxShadowWalk; i++ {
 		r := a.Root()
 		if !r.IsShadowRoot() {
 			return a
@@ -304,10 +309,22 @@ func Retarget(a, b *Node) *Node {
 		if b != nil {
 			if chain == nil {
 				chain = rootChain(b, make([]*Node, 0, 4))
+				if len(chain) > 16 {
+					chainSet = make(map[*Node]struct{}, len(chain))
+					for _, c := range chain {
+						chainSet[c] = struct{}{}
+					}
+				}
 			}
-			for _, c := range chain {
-				if c == r {
+			if chainSet != nil {
+				if _, ok := chainSet[r]; ok {
 					return a
+				}
+			} else {
+				for _, c := range chain {
+					if c == r {
+						return a
+					}
 				}
 			}
 		}

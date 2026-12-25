@@ -223,6 +223,18 @@ func (h *headers) validate(name, value string) (skip bool, err error) {
 	return false, nil
 }
 
+// maxHeaderBytes bounds the total name+value bytes held in one Headers or
+// XMLHttpRequest header list.
+const maxHeaderBytes = 512 << 10
+
+func (h *headers) totalBytes() int {
+	n := 0
+	for _, kv := range h.list {
+		n += len(kv.name) + len(kv.value)
+	}
+	return n
+}
+
 // add implements Headers append.
 func (h *headers) add(name, value string) error {
 	value = trimHTTPWS(value)
@@ -239,7 +251,7 @@ func (h *headers) add(name, value string) error {
 			return nil
 		}
 	}
-	if len(h.list) >= maxParamPairs {
+	if len(h.list) >= maxParamPairs || h.totalBytes()+len(name)+len(value) > maxHeaderBytes {
 		return RangeErr("too many headers")
 	}
 	h.list = append(h.list, kvPair{strings.ToLower(name), value})
@@ -257,6 +269,16 @@ func (h *headers) set(name, value string) error {
 	}
 	if h.guard == guardRequestNoCORS && (!isNoCORSSafelistedName(name) || !isCORSSafelistedRequestHeader(name, value)) {
 		return nil
+	}
+	low := strings.ToLower(name)
+	existing := 0
+	for _, kv := range h.list {
+		if kv.name == low {
+			existing += len(kv.name) + len(kv.value)
+		}
+	}
+	if (existing == 0 && len(h.list) >= maxParamPairs) || h.totalBytes()-existing+len(low)+len(value) > maxHeaderBytes {
+		return RangeErr("too many headers")
 	}
 	h.rawSet(name, value)
 	if h.guard == guardRequestNoCORS {

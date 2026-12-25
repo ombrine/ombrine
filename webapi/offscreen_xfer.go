@@ -522,10 +522,8 @@ func (w *Window) offscreenTransfer(t *js.Object, i int, st *serState, offs []off
 	if !ok || !w.isClass(t, "OffscreenCanvas") {
 		return offs, false, nil
 	}
-	for _, x := range offs {
-		if x.o == t {
-			return offs, true, DOMErr("DataCloneError", "OffscreenCanvas at index "+strconv.Itoa(i)+" is a duplicate of an earlier OffscreenCanvas.")
-		}
+	if _, dup := st.memo[t]; dup {
+		return offs, true, DOMErr("DataCloneError", "OffscreenCanvas at index "+strconv.Itoa(i)+" is a duplicate of an earlier OffscreenCanvas.")
 	}
 	if err := offscreenTransferable(oh.s, i); err != nil {
 		return offs, true, err

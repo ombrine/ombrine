@@ -1,7 +1,7 @@
 package webapi
 
 import (
-	"fmt"
+	"strconv"
 
 	"browser/internal/sharedmem"
 	"browser/js"
@@ -88,9 +88,10 @@ func (w *Window) serializeSAB(o *js.Object, b *sharedmem.Buffer, forStorage bool
 }
 
 // deserializeSAB recreates a SharedArrayBuffer over the same block in this
-// realm; another agent cluster or a non-isolated realm gets DataCloneError.
+// realm; another agent cluster, a non-isolated realm, or a service worker
+// gets a DataCloneError (messageerror).
 func (w *Window) deserializeSAB(sc *sabClone) (*js.Object, error) {
-	if sc == nil || sc.b == nil || !w.sabTransferAllowed() || sc.cluster != w.agentClusterKey() {
+	if sc == nil || sc.b == nil || !w.sabTransferAllowed() || (w.wk != nil && w.wk.sw != nil) || sc.cluster != w.agentClusterKey() {
 		return nil, errDeserialize
 	}
 	if sc.fixed >= 0 {
@@ -100,16 +101,26 @@ func (w *Window) deserializeSAB(sc *sabClone) (*js.Object, error) {
 	return w.rt.NewSharedArrayBuffer(sc.b), nil
 }
 
-// agentClusterKey is the realm's agent cluster: the site of its origin in
-// its storage namespace and cross-origin isolation state (with each Service
-// Worker in its own cluster), shared by a window and its dedicated workers.
+// agentClusterKey identifies the realm's agent cluster: scoped to the
+// browsing context group (top-level page + its frames and dedicated
+// workers), storage namespace, cross-origin-isolated bit, and origin
+// (when cross-origin isolated) or site otherwise. Service workers always
+// occupy their own isolated agent cluster.
 func (w *Window) agentClusterKey() string {
 	if w.wk != nil && w.wk.sw != nil {
-		return fmt.Sprintf("sw:%p", w.wk.sw)
+		return "sw:" + strconv.FormatUint(w.clusterID, 10)
+	}
+	cid := w.clusterID
+	if w.wk == nil {
+		if top := w.topWindow(); top != nil && top.clusterID != 0 {
+			cid = top.clusterID
+		}
 	}
 	iso := "0"
+	scope := siteKey(w.effOrigin())
 	if w.CrossOriginIsolated() {
 		iso = "1"
+		scope = w.effOrigin().Key()
 	}
-	return w.opts.StorageNamespace + "\x00" + siteKey(w.effOrigin()) + "\x00" + iso
+	return w.opts.StorageNamespace + "\x00" + strconv.FormatUint(cid, 10) + "\x00" + iso + "\x00" + scope
 }

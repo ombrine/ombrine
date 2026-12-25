@@ -503,13 +503,23 @@ func (w *Window) closeMessaging() {
 // ---------------------------------------------------------------------------
 // BroadcastChannel
 
+// bcKey identifies a BroadcastChannel partition + name without string
+// delimiters so NUL bytes in a channel name can never collide across
+// storage partitions.
+type bcKey struct {
+	ns     string
+	origin string
+	part   string
+	name   string
+}
+
 // bcChannel is a BroadcastChannel object. Channels are keyed by the
 // storage key of their agent (origin + top-level site) and their name.
 type bcChannel struct {
 	Target
 	w      *Window
 	name   string
-	key    string
+	key    bcKey
 	closed bool // msgMu
 	// pending counts the delivery tasks posted to this channel and not
 	// yet run (msgMu): at most maxPortQueue, like a port's queue.
@@ -534,7 +544,7 @@ func (p *bcPost) done() {
 	}
 }
 
-var bcRegistry = map[string][]*bcChannel{} // msgMu
+var bcRegistry = map[bcKey][]*bcChannel{} // msgMu
 
 func (ch *bcChannel) unregisterLocked() {
 	if ch.closed {
@@ -581,8 +591,15 @@ func siteKey(o origin.Origin) string {
 func (w *Window) installBroadcastChannel() {
 	bc := w.DefineClass("BroadcastChannel", "EventTarget", func(c *Call) js.Value {
 		c.Need(1)
-		ch := &bcChannel{w: w, name: c.Str(0)}
-		ch.key = w.storageKey() + "\x00" + ch.name
+		name := c.Str(0)
+		if len(name) > workerMaxName {
+			c.DOMError("QuotaExceededError", "Failed to construct 'BroadcastChannel': channel name is too long.")
+		}
+		ch := &bcChannel{
+			w:    w,
+			name: name,
+			key:  bcKey{ns: w.opts.StorageNamespace, origin: w.effOrigin().Key(), part: w.storagePartition(), name: name},
+		}
 		ch.SetJSObject(c.This.Object())
 		c.This.Object().SetHost(ch)
 		msgMu.Lock()
@@ -654,7 +671,7 @@ func (w *Window) installBroadcastChannel() {
 				bp.done() // the receiver is not keeping up: dropped
 				continue
 			}
-			x.w.Post("posted-message", func() {
+			if !x.w.tryPost("posted-message", func() {
 				msgMu.Lock()
 				x.pending--
 				closed := x.closed
@@ -663,7 +680,12 @@ func (w *Window) installBroadcastChannel() {
 				if !closed {
 					x.w.deliverMessage(x, &message{data: m.data}, org, js.Null)
 				}
-			})
+			}) {
+				msgMu.Lock()
+				x.pending--
+				msgMu.Unlock()
+				bp.done()
+			}
 		}
 		return js.Undefined
 	})

@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"browser/dom"
 	"browser/internal/csp"
 	"browser/js"
+	"browser/js/syntax"
 )
 
 // EventData carries the interface-specific attributes of an event. The
@@ -502,6 +504,15 @@ func (w *Window) compileSlot(s *handlerSlot) {
 		if _, isWin := s.target.(*Window); isWin {
 			params = "event, source, lineno, colno, error"
 		}
+	}
+	// Validate the attribute source as a standalone FunctionBody before
+	// wrapping it in the scope factory so malformed source cannot break
+	// out of the wrapper and execute at compile time.
+	if _, err := syntax.ParseFunctionPartsInterruptible("on"+s.typ, params, s.src, false, false, w.hostInterrupted); err != nil {
+		if !errors.Is(err, syntax.ErrInterrupted) {
+			w.reportException(w.rt.NewError(js.SyntaxErrorKind, "%s", err.Error()))
+		}
+		return
 	}
 	src := fmt.Sprintf("(function(__wa_d,__wa_f,__wa_e){with(__wa_d)with(__wa_f)with(__wa_e)return function on%s(%s){\n%s\n};})", s.typ, params, s.src)
 	name := "on" + s.typ

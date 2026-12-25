@@ -332,7 +332,13 @@ func (w *Window) installCodec(kind wcKind) {
 		h.obj.SetHost(h)
 		return js.Undefined
 	}, 1)
-	hc := func(c *Call) *wcCodec { return HostAs[*wcCodec](c) }
+	hc := func(c *Call) *wcCodec {
+		h := HostAs[*wcCodec](c)
+		if h.kind != kind {
+			c.TypeError("Illegal invocation")
+		}
+		return h
+	}
 	cl.Getter("state", func(c *Call) js.Value { return Str(hc(c).state) })
 	qName := "decodeQueueSize"
 	if kind == wcVideoEncoder || kind == wcAudioEncoder {

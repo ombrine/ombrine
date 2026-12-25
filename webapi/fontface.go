@@ -934,9 +934,16 @@ func (b *basicFontHost) tryFrom(f *basicFace, i int) {
 			continue // blocked by font-src (csp.go): as a failed load
 		}
 		next := i + 1
-		req := secfetch.Request{URL: u, Dest: netload.DestFont, Mode: secfetch.CORS, Origin: w.effOrigin(),
-			Initiator: w.host.BaseURL(), InitiatorAddressSpace: w.addrSpace(), CrossSiteAncestor: w.crossSiteAncestor(),
-			ReferrerPolicy: w.docReferrerPolicy()} // referrer.go
+		org := w.effOrigin()
+		req := secfetch.Request{URL: u, Dest: netload.DestFont, Mode: secfetch.CORS, Origin: org,
+			Initiator: w.docURL(), TopLevel: w.topDocURL(), InitiatorAddressSpace: w.addrSpace(),
+			CrossSiteAncestor: w.crossSiteAncestor(), ReferrerPolicy: w.docReferrerPolicy(),
+			NoReferrer: org.IsOpaque()} // referrer.go
+		cspList := w.CSPList()
+		cspBase := csp.Request{Directive: csp.FontSrc}
+		if !cspList.Empty() {
+			cspSecfetch(&req, cspList, cspBase, w.cspPostReport)
+		}
 		ld := w.host.Loader()
 		finish := func(ok bool) {
 			w.host.PostTask("networking", func() {
@@ -962,7 +969,8 @@ func (b *basicFontHost) tryFrom(f *basicFace, i int) {
 			if errors.Is(err, netload.ErrTooLarge) && t.retry() {
 				return // again once a full-size reservation is free
 			}
-			ok := err == nil && r != nil && r.Response != nil && r.Response.OK() && validFontData(r.Response.Body)
+			cspOK := err == nil && r != nil && (cspList.Empty() || cspCheckHops(cspList, cspBase, r.URLList).Allowed)
+			ok := cspOK && r.Response != nil && r.Response.OK() && validFontData(r.Response.Body)
 			var body []byte
 			if ok {
 				body = r.Response.Body

@@ -736,7 +736,8 @@ func (w *Window) installNavigator(win *Class) {
 		docURL, org := w.netContext()
 		nr := &netRequest{url: u, method: "POST", header: hdr, body: body, mode: mode, credentials: "include",
 			cache: "no-store", redirect: "follow", referrer: w.clientReferrer("client"), docURL: docURL, origin: org.Serialize(), org: org,
-			topURL: w.topDocURL(), loader: ld, space: w.addrSpace(), refPolicy: w.docReferrerPolicy()} // referrer.go
+			topURL: w.topDocURL(), crossSite: w.crossSiteAncestor(), coi: w.coiFetch(),
+			loader: ld, space: w.addrSpace(), refPolicy: w.docReferrerPolicy()} // referrer.go
 		w.cspNetRequest(nr)
 		// through the page's request scheduler (netbudget.go): a beacon
 		// flood queues instead of opening a socket per call, and fails

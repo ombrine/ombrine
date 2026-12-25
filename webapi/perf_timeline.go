@@ -181,7 +181,7 @@ func (w *Window) buildResTiming(r ResourceTiming, tao bool) (rt *resTiming, star
 		}
 		return in(t)
 	}
-	rt = &resTiming{initiator: r.InitiatorType, deliveryType: r.DeliveryType, renderBlocking: "non-blocking", fetchStart: fetch, respEnd: end}
+	rt = &resTiming{initiator: r.InitiatorType, renderBlocking: "non-blocking", fetchStart: fetch, respEnd: end}
 	if r.RenderBlocking {
 		rt.renderBlocking = "blocking"
 	}
@@ -193,6 +193,7 @@ func (w *Window) buildResTiming(r ResourceTiming, tao bool) (rt *resTiming, star
 	if !tao {
 		return rt, start, end
 	}
+	rt.deliveryType = r.DeliveryType
 	rt.nextHop = r.NextHopProtocol
 	if !r.RedirectStart.IsZero() {
 		rt.redirectStart = math.Max(rel(r.RedirectStart), start)

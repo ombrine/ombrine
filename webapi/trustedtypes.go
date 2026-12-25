@@ -252,7 +252,8 @@ func ttEventHandlerAttr(name string) bool {
 	}
 	typ := name[2:]
 	switch typ {
-	case "begin", "end", "repeat", "fullscreenchange", "fullscreenerror", "encrypted", "waitingforkey":
+	case "begin", "end", "repeat", "fullscreenchange", "fullscreenerror", "encrypted", "waitingforkey",
+		"touchstart", "touchend", "touchmove", "touchcancel":
 		return true
 	}
 	return knownHandler[typ]
@@ -601,9 +602,10 @@ func (w *Window) installTrustedTypes() {
 		if name == "default" && st.def != nil {
 			c.TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name \"default\" already exists.")
 		}
-		if len(st.names) < maxTTPolicyNames {
-			st.names[name] = struct{}{}
+		if _, exists := st.names[name]; !exists && len(st.names) >= maxTTPolicyNames {
+			c.TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy limit exceeded.")
 		}
+		st.names[name] = struct{}{}
 		o := w.rt.NewHostObject(pc.JS, p)
 		if name == "default" {
 			st.def, st.defObj = p, o
@@ -705,6 +707,15 @@ func (w *Window) installTrustedTypeSinks() {
 	urlProp("HTMLIFrameElement", "srcdoc", ttHTML)
 	urlProp("HTMLEmbedElement", "src", ttScriptURL)
 	urlProp("HTMLObjectElement", "data", ttScriptURL)
+	// HTMLObjectElement.codeBase reflects the "codebase" attribute.
+	if cl := w.classes["HTMLObjectElement"]; cl != nil {
+		sink, errp := "HTMLObjectElement codeBase", ttSetErr("HTMLObjectElement", "codeBase")
+		cl.Prop("codeBase", func(c *Call) js.Value {
+			return Str(w.reflectURL(c.Node(), "codebase"))
+		}, func(c *Call, v js.Value) {
+			c.Node().SetAttribute("codebase", w.ttValue(c, v, ttScriptURL, false, sink, errp))
+		})
+	}
 }
 
 // ttScriptTextSetter converts a value assigned to a script text property

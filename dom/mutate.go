@@ -863,6 +863,9 @@ func cloneSingle(n *Node, doc *Document) *Node {
 	return c
 }
 
+// maxCloneTemplateDepth bounds nested <template> cloning recursion.
+const maxCloneTemplateDepth = 512
+
 // cloneNode implements "clone a node". doc nil means n's node document.
 // The deep clone is iterative so that very deep trees cannot overflow the stack.
 func cloneNode(n *Node, doc *Document, deep bool, _ *Node) *Node {
@@ -874,19 +877,23 @@ func cloneNode(n *Node, doc *Document, deep bool, _ *Node) *Node {
 		doc = root.OwnerDocument
 	}
 	if n.TemplateContent != nil && deep && root.TemplateContent != nil {
-		cloneChildrenInto(n.TemplateContent, root.TemplateContent, root.TemplateContent.OwnerDocument)
+		cloneChildrenInto(n.TemplateContent, root.TemplateContent, root.TemplateContent.OwnerDocument, 0, 1)
 	}
-	cloneShadowInto(n, root, doc)
+	cloneShadowInto(n, root, doc, 0, 0)
 	if !deep {
 		return root
 	}
-	cloneChildrenInto(n, root, doc)
+	cloneChildrenInto(n, root, doc, 0, 0)
 	return root
 }
 
 // cloneShadowInto clones src's shadow root into dst if it is clonable.
-// Recursion is bounded by MaxShadowDepth (every level is a shadow tree).
-func cloneShadowInto(src, dst *Node, doc *Document) {
+// shadowDepth bounds recursion explicitly because dst is not yet linked into
+// its parent tree when called from cloneChildrenInto (so dst.ShadowDepth() is 0).
+func cloneShadowInto(src, dst *Node, doc *Document, shadowDepth, tplDepth int) {
+	if shadowDepth >= MaxShadowDepth {
+		return
+	}
 	sr := src.ShadowRoot()
 	if sr == nil || dst.Type != ElementNode {
 		return
@@ -901,13 +908,13 @@ func cloneShadowInto(src, dst *Node, doc *Document) {
 		return
 	}
 	nsr.rare.shadow.Declarative = s.Declarative
-	cloneChildrenInto(sr, nsr, doc)
+	cloneChildrenInto(sr, nsr, doc, shadowDepth+1, tplDepth)
 	if nsr.FirstChild != nil {
 		assignSlottablesForTree(nsr)
 	}
 }
 
-func cloneChildrenInto(src, dstRoot *Node, doc *Document) {
+func cloneChildrenInto(src, dstRoot *Node, doc *Document, shadowDepth, tplDepth int) {
 	x := src.FirstChild
 	dst := dstRoot
 	poll := NewPoller(src.OwnerDocument)
@@ -916,10 +923,10 @@ func cloneChildrenInto(src, dstRoot *Node, doc *Document) {
 			break // interrupted or over the DOM budget: the clone so far is a well-formed partial tree
 		}
 		c := cloneSingle(x, doc)
-		if x.TemplateContent != nil && c.TemplateContent != nil {
-			cloneChildrenInto(x.TemplateContent, c.TemplateContent, c.TemplateContent.OwnerDocument)
+		if x.TemplateContent != nil && c.TemplateContent != nil && tplDepth < maxCloneTemplateDepth {
+			cloneChildrenInto(x.TemplateContent, c.TemplateContent, c.TemplateContent.OwnerDocument, shadowDepth, tplDepth+1)
 		}
-		cloneShadowInto(x, c, doc)
+		cloneShadowInto(x, c, doc, shadowDepth, tplDepth)
 		dst.link(c, nil)
 		if dst.rare != nil && dst.rare.shadowRoot != nil && c.IsSlottable() {
 			assignASlot(c)

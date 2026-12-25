@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 
 	"browser/dom"
+	"browser/internal/coi"
 	"browser/internal/origin"
 	"browser/js"
 	"browser/netload"
@@ -258,6 +259,52 @@ func (c *SWClient) interceptFetch(ctx context.Context, nr *netRequest) (*netResp
 	}
 	if err != nil {
 		return nil, true, &netError{msg: err.Error()}
+	}
+	if resp.typ == "opaque" {
+		var coep coi.EmbedderPolicy
+		var rep func(level, msg string)
+		if nr.coi != nil {
+			coep, rep = nr.coi.coep, nr.coi.report
+		}
+		ru := nr.url
+		hdr := http.Header{}
+		org := nr.org
+		creds := true // fail closed when credentials status is unknown (e.g. cached opaque response)
+		if resp.internal != nil {
+			if resp.internal.url != "" {
+				if pu, perr := url.Parse(resp.internal.url); perr == nil {
+					ru = pu
+				}
+			}
+			if resp.internal.header != nil {
+				hdr = resp.internal.header.toHTTP()
+			}
+			creds = resp.internal.credsIncluded
+		} else {
+			if resp.url != "" {
+				if pu, perr := url.Parse(resp.url); perr == nil {
+					ru = pu
+				}
+			}
+			// An opaque response without internal metadata (e.g. from Cache
+			// Storage) is cross-origin by definition even if the intercepted
+			// request URL was same-origin; use an opaque origin so CORP and
+			// COEP require-corp / credentialless fail closed.
+			org = origin.NewOpaque()
+		}
+		v := coi.CheckCORP(coi.CORPCheck{
+			Origin: org, Embedder: coep, URL: ru,
+			Header: hdr, CredentialsIncluded: creds,
+		})
+		if v.ReportOnly && rep != nil {
+			rep("warn", "[Report Only] "+coi.CORPBlockMessage(v, ru))
+		}
+		if !v.Allowed {
+			if rep != nil {
+				rep("error", coi.CORPBlockMessage(v, ru))
+			}
+			return nil, true, &netError{msg: "net::ERR_BLOCKED_BY_RESPONSE"}
+		}
 	}
 	out := *resp
 	out.internal = nil

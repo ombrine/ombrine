@@ -360,7 +360,7 @@ func ElementNonce(el *dom.Node) string { return elementNonce(el) }
 // policy, its nonce moves to the slot and the content attribute is set to
 // "" (so CSS attribute selectors cannot exfiltrate it).
 func (w *Window) hideNonce(el *dom.Node) {
-	v, ok := el.GetAttribute("nonce")
+	v, ok := el.GetAttrNoNS("nonce")
 	if !ok || v == "" || !(el.IsHTML() || el.IsSVG()) {
 		return
 	}
@@ -383,7 +383,8 @@ func elementNonce(el *dom.Node) string {
 	if s, ok := el.UserData(nonceSlotKey).(*string); ok && s != nil {
 		return *s
 	}
-	return el.GetAttr("nonce")
+	v, _ := el.GetAttrNoNS("nonce")
+	return v
 }
 
 // noteScriptOpts remembers the fetch options of the script at url run
@@ -441,28 +442,43 @@ func (w *Window) cspAllowsModule(u *url.URL, report bool) bool {
 // as a script-src-elem request, with the element's nonce and parser
 // metadata. Violations are reported. Loop goroutine.
 func (w *Window) cspAllowsScriptElement(el *dom.Node, u *url.URL) bool {
+	if u == nil {
+		if el == nil {
+			return true
+		}
+		return w.cspAllowsInlineScriptElement(el, el.ChildTextContent())
+	}
 	l := w.CSPList()
 	if l.Empty() || el == nil {
 		return true
-	}
-	if u == nil {
-		res := l.CheckInlineScript(elementNonce(el), el.ChildTextContent(), el.ParserInserted())
-		if len(res.Violations) > 0 {
-			file, line, col := w.cspScriptLocation()
-			w.ReportCSP(res.Violations, el, file, line, col)
-		}
-		return res.Allowed
 	}
 	r := cspScriptElementRequest(el)
 	r.URL = u
 	return w.cspCheckRequest(r)
 }
 
+// cspAllowsInlineScriptElement checks an inline script element's final
+// source text (after Trusted Types default-policy transformation) against
+// script-src-elem inline rules.
+func (w *Window) cspAllowsInlineScriptElement(el *dom.Node, text string) bool {
+	l := w.CSPList()
+	if l.Empty() || el == nil {
+		return true
+	}
+	res := l.CheckInlineScript(elementNonce(el), text, el.ParserInserted())
+	if len(res.Violations) > 0 {
+		file, line, col := w.cspScriptLocation()
+		w.ReportCSP(res.Violations, el, file, line, col)
+	}
+	return res.Allowed
+}
+
 // cspScriptElementRequest is the CSP request of a script element's fetch
 // (URL unset).
 func cspScriptElementRequest(el *dom.Node) csp.Request {
+	integrity, _ := el.GetAttrNoNS("integrity")
 	return csp.Request{Directive: csp.ScriptSrcElem, Nonce: elementNonce(el),
-		Integrity: el.GetAttr("integrity"), ParserInserted: el.ParserInserted()}
+		Integrity: integrity, ParserInserted: el.ParserInserted()}
 }
 
 // cspConsoleURL is a URL as Chromium prints it in CSP console messages

@@ -46,8 +46,9 @@ type webAudioState struct {
 }
 
 var (
-	waMu           sync.Mutex
-	webAudioStates = map[*Window]*webAudioState{}
+	waMu            sync.Mutex
+	webAudioStates  = map[*Window]*webAudioState{}
+	waDecodePending = make(chan struct{}, 64)
 )
 
 func (w *Window) webAudioSt() *webAudioState {
@@ -357,18 +358,44 @@ func (w *Window) installWebAudio() {
 			c.TypeError("Failed to execute 'decodeAudioData' on 'BaseAudioContext': parameter 1 is not of type 'ArrayBuffer'.")
 		}
 		success, failure := c.Func(1), c.Func(2)
+		p, resolve, reject := w.NewPromise()
+		select {
+		case waDecodePending <- struct{}{}:
+		default:
+			if b, ok := o.DetachArrayBuffer(); ok {
+				_ = b
+			}
+			w.Post("webaudio", func() {
+				ev := w.ErrorValue(DOMErr("QuotaExceededError", "Too many pending audio decodes."))
+				if failure != nil {
+					if _, err := w.rt.Call(failure.Value(), js.Undefined, ev); err != nil {
+						w.reportException(err)
+					}
+				}
+				reject(ev)
+			})
+			return p.Value()
+		}
 		// The spec detaches the buffer; copy instead so the decoder never
 		// races with script (the page keeps a usable buffer, harmless).
 		cp := append([]byte(nil), data...)
 		if b, ok := o.DetachArrayBuffer(); ok {
 			_ = b
 		}
-		p, resolve, reject := w.NewPromise()
 		rate := h.ctx.SampleRate()
+		wctx := w.ctx
 		go func() {
-			waDecodeSem <- struct{}{} // bounded concurrent decodes (M4)
+			defer func() { <-waDecodePending }()
+			select {
+			case waDecodeSem <- struct{}{}: // bounded concurrent decodes (M4)
+			case <-wctx.Done():
+				return
+			}
 			buf, err := webaudio.DecodeAudioData(cp, rate)
 			<-waDecodeSem
+			if wctx.Err() != nil {
+				return
+			}
 			w.Post("webaudio", func() {
 				if err == nil && !w.waFits(waBufferBytes(buf.Channels(), buf.Length)) {
 					buf, err = nil, errors.New("not enough memory for the decoded audio")

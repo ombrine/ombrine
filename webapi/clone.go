@@ -75,13 +75,14 @@ const cloneHelperSrc = `(function(){
 const O = Object, fcall = Function.prototype.call;
 const uc = (f) => fcall.bind(f); // uncurryThis: uc(f)(thisArg, ...args)
 const gopd = O.getOwnPropertyDescriptor, defProp = O.defineProperty, create = O.create;
-const getter = (proto, name) => { const d = gopd(proto, name); return d && d.get ? uc(d.get) : null; };
 const hasOwn = uc(O.prototype.hasOwnProperty);
-const AF = Array.from;
+const StringC = String, TypeErrorC = TypeError;
 const DateC = Date, RegExpC = RegExp, MapC = Map, SetC = Set, ArrayC = Array, ArrayBufferC = ArrayBuffer, U8 = Uint8Array, ErrorC = Error;
 const dateTime = uc(Date.prototype.getTime);
-const mapEntries = uc(Map.prototype.entries), setValues = uc(Set.prototype.values);
+const mapForEach = uc(Map.prototype.forEach), setForEach = uc(Set.prototype.forEach);
 const mapSet = uc(Map.prototype.set), setAdd = uc(Set.prototype.add);
+const getter = (proto, name) => { const d = gopd(proto, name); return d && d.get ? uc(d.get) : null; };
+const dataDesc = (v) => { const d = create(null); d.value = v; d.writable = true; d.configurable = true; return d; };
 const reSrc = getter(RegExp.prototype, "source");
 const reFlagGetters = [["hasIndices", "d"], ["global", "g"], ["ignoreCase", "i"], ["multiline", "m"], ["dotAll", "s"],
   ["unicode", "u"], ["unicodeSets", "v"], ["sticky", "y"]].map(([n, c]) => [getter(RegExp.prototype, n), c]).filter((x) => x[0]);
@@ -103,8 +104,8 @@ valueOfs.String = uc(String.prototype.valueOf); valueOfs.BigInt = uc(BigInt.prot
 return {
   date: (v) => dateTime(v),
   regexp: (v) => { let f = ""; for (const [g, c] of reFlagGetters) if (g(v)) f += c; return [reSrc(v), f]; },
-  map: (v) => AF(mapEntries(v)),
-  set: (v) => AF(setValues(v)),
+  map: (v) => { const r = new ArrayC(); let i = 0; mapForEach(v, (val, k) => { defProp(r, i++, dataDesc([k, val])); }); return r; },
+  set: (v) => { const r = new ArrayC(); let i = 0; setForEach(v, (val) => { defProp(r, i++, dataDesc(val)); }); return r; },
   boxed: (v, kind) => valueOfs[kind](v),
   view: (v) => {
     const name = taName ? taName(v) : undefined;
@@ -115,22 +116,22 @@ return {
     let name = v.name;
     if (typeof name !== "string" || !hasOwn(errs, name)) name = "Error";
     const md = gopd(v, "message");
-    const msg = md && hasOwn(md, "value") ? String(md.value) : "";
+    const msg = md && hasOwn(md, "value") ? StringC(md.value) : "";
     const d = gopd(v, "cause");
     const st = v.stack;
     const r = [name, msg, typeof st === "string" ? st : ""];
-    if (d && hasOwn(d, "value")) r.push(d.value);
+    if (d && hasOwn(d, "value")) defProp(r, 3, dataDesc(d.value));
     return r;
   },
   makeDate: (t) => new DateC(t),
   makeRegExp: (s, f) => new RegExpC(s, f),
   makeMap: () => new MapC(), mapSet: (m, k, v) => { mapSet(m, k, v); },
   makeSet: () => new SetC(), setAdd: (s, v) => { setAdd(s, v); },
-  makeError: (n, m, st, hc, c) => { const e = new (hasOwn(errs, n) ? errs[n] : ErrorC)(m); if (st) defProp(e, "stack", {value: st, writable: true, configurable: true}); if (hc) defProp(e, "cause", {value: c, writable: true, configurable: true}); return e; },
-  setCause: (e, c) => { defProp(e, "cause", {value: c, writable: true, configurable: true}); },
+  makeError: (n, m, st, hc, c) => { const e = new (hasOwn(errs, n) ? errs[n] : ErrorC)(m); if (st) defProp(e, "stack", dataDesc(st)); if (hc) defProp(e, "cause", dataDesc(c)); return e; },
+  setCause: (e, c) => { defProp(e, "cause", dataDesc(c)); },
   bufInfo: (b) => abResizable && abResizable(b) ? abMax(b) : -1,
   makeResizable: (src, max) => { const b = new ArrayBufferC(abLen(src), {maxByteLength: max}); taSet(new U8(b), new U8(src)); return b; },
-  makeView: (n, b, o, l) => { if (!hasOwn(ctors, n)) throw new TypeError("bad view"); return new ctors[n](b, o, l); },
+  makeView: (n, b, o, l) => { if (!hasOwn(ctors, n)) throw new TypeErrorC("bad view"); return new ctors[n](b, o, l); },
   makeBoxed: (v) => O(v),
   makeArray: (n) => new ArrayC(n),
 };
@@ -347,7 +348,9 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 	var portIdx []int
 	var bitmaps []*imageBitmapHost
 	var bitmapIdx []int
+	bmSeen := map[*imageBitmapHost]bool{}
 	var wcTransfers []wcTransfer
+	wcSeen := map[*js.Object]bool{}
 	var offs []offTransfer // OffscreenCanvases (offscreen_xfer.go)
 	for i, t := range transfer {
 		var isOff bool
@@ -359,11 +362,16 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 			continue
 		}
 		if bh, ok := t.Host().(*imageBitmapHost); ok && w.isClass(t, "ImageBitmap") {
-			for _, x := range bitmaps {
-				if x == bh {
-					return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is a duplicate of an earlier ImageBitmap.", i))
-				}
+			if bmSeen[bh] {
+				return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is a duplicate of an earlier ImageBitmap.", i))
 			}
+			if bh.closed {
+				return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is detached.", i))
+			}
+			bmSeen[bh] = true
+			bitmaps = append(bitmaps, bh) // cloned, then closed (transfer)
+			bitmapIdx = append(bitmapIdx, i)
+			continue
 		}
 		if _, ok := st.memo[t]; ok {
 			if _, isPort := t.Host().(*messagePort); isPort {
@@ -380,23 +388,14 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 			portIdx = append(portIdx, i)
 			continue
 		}
-		if bh, ok := t.Host().(*imageBitmapHost); ok && w.isClass(t, "ImageBitmap") {
-			if bh.closed {
-				return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is detached.", i))
-			}
-			bitmaps = append(bitmaps, bh) // cloned, then closed (transfer)
-			bitmapIdx = append(bitmapIdx, i)
-			continue
-		}
 		if closeFn, ok, err := w.wcTransferable(t); ok { // VideoFrame, AudioData (webcodecs_frame.go)
 			if err != nil {
 				return nil, err
 			}
-			for _, x := range wcTransfers {
-				if x.o == t {
-					return nil, DOMErr("DataCloneError", fmt.Sprintf("Value at index %d is a duplicate of an earlier transferable.", i))
-				}
+			if wcSeen[t] {
+				return nil, DOMErr("DataCloneError", fmt.Sprintf("Value at index %d is a duplicate of an earlier transferable.", i))
 			}
+			wcSeen[t] = true
 			wcTransfers = append(wcTransfers, wcTransfer{t, closeFn, i})
 			continue
 		}
@@ -432,8 +431,14 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 	}
 	for i, t := range transfer {
 		if sv := st.memo[t]; sv != nil && sv.kind == svBuffer && sv.b {
-			if _, ok := t.ArrayBufferBytes(); !ok {
+			b, ok := t.ArrayBufferBytes()
+			if !ok {
 				return nil, DOMErr("DataCloneError", fmt.Sprintf("ArrayBuffer at index %d is already detached.", i))
+			}
+			// Account for transferred buffer bytes in the message budget so
+			// queued messages cannot bypass netBudget via transfer lists.
+			if err := st.addBytes(len(b)); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -858,12 +863,17 @@ func (w *Window) deser(s *sval, ds *deserState, depth int) (js.Value, error) {
 	case svRegExp:
 		v, err = w.cloneCall("makeRegExp", js.String(s.s), js.String(s.s2))
 	case svError:
-		hasCause, cause := js.Bool(false), js.Undefined
-		if len(s.vals) == 1 {
-			hasCause = js.Bool(true)
-			cause = sub(s.vals[0])
+		v, err = w.cloneCall("makeError", js.String(s.s), js.String(s.s2), js.String(s.s3), js.Bool(false), js.Undefined)
+		if err != nil {
+			break
 		}
-		v, err = w.cloneCall("makeError", js.String(s.s), js.String(s.s2), js.String(s.s3), hasCause, cause)
+		ds.memo[s] = v
+		if len(s.vals) == 1 {
+			if _, cerr := w.cloneCall("setCause", v, sub(s.vals[0])); cerr != nil {
+				return js.Undefined, cerr
+			}
+		}
+		return v, nil
 	case svBoxed:
 		if len(s.vals) == 1 {
 			v, err = w.cloneCall("makeBoxed", sub(s.vals[0]))

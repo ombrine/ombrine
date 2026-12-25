@@ -96,14 +96,31 @@ func (w *Window) rtcGenerateCertificate(c *Call) js.Value {
 		expiresSet = true
 	}
 	p, resolve, reject := w.NewPromise()
+	select {
+	case rtcCertPending <- struct{}{}:
+	default:
+		reject(w.newDOMException("OperationError", pfx+"Too many pending certificate generations."))
+		return p.Value()
+	}
 	now := w.host.Now()
+	wctx := w.ctx
 	go func() {
+		defer func() { <-rtcCertPending }()
+		select {
+		case rtcCertSem <- struct{}{}:
+		case <-wctx.Done():
+			return
+		}
+		defer func() { <-rtcCertSem }()
 		// key generation (RSA: tens of milliseconds) off the page loop
 		genValidity := validity
 		if genValidity <= 0 {
 			genValidity = time.Millisecond // dtls treats <= 0 as its default
 		}
 		cert, err := dtls.GenerateCertificate(alg, genValidity, rand.Reader)
+		if wctx.Err() != nil {
+			return
+		}
 		var fp string
 		if err == nil {
 			fp, err = dtls.Fingerprint(cert.DER, "sha-256")
@@ -123,6 +140,11 @@ func (w *Window) rtcGenerateCertificate(c *Call) js.Value {
 	}()
 	return p.Value()
 }
+
+var (
+	rtcCertSem     = make(chan struct{}, 4)
+	rtcCertPending = make(chan struct{}, 32)
+)
 
 // rtcCertExpired reports whether a certificate is expired at the window's
 // current time.

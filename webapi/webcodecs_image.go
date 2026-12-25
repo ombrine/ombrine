@@ -412,9 +412,14 @@ func markHandled(w *Window, p *js.Object) {
 	}
 }
 
+// wcImageSem bounds concurrent ImageDecoder decode goroutines across pages.
+var wcImageSem = make(chan struct{}, 4)
+
 func (h *imageDecoderHost) abortPending(err error) {
 	h.gen++
-	h.busy = false
+	// Do not clear h.busy here: any in-flight decode goroutine will clear it
+	// on completion and re-run h.work() if needed, preventing a reset()/decode()
+	// loop from spawning unbounded concurrent decodes.
 	if len(h.pending) == 0 {
 		return
 	}
@@ -439,7 +444,17 @@ func (h *imageDecoderHost) work() {
 	gen := h.gen
 	snap := h.data[:len(h.data):len(h.data)]
 	complete := h.complete
+	wctx := h.w.ctx
 	go func() {
+		select {
+		case wcImageSem <- struct{}{}:
+		case <-wctx.Done():
+			return
+		}
+		defer func() { <-wcImageSem }()
+		if wctx.Err() != nil {
+			return
+		}
 		info, ierr := imagecodec.DecodeInfo(snap, imagecodec.Options{})
 		var anim *imagecodec.Animation
 		var aerr error
@@ -456,11 +471,18 @@ func (h *imageDecoderHost) work() {
 			}
 			orient = imagecodec.Orientation(snap)
 		}
+		if wctx.Err() != nil {
+			return
+		}
 		h.w.Post("webcodecs", func() {
-			if gen != h.gen || h.closed {
+			h.busy = false
+			if h.closed {
 				return
 			}
-			h.busy = false
+			if gen != h.gen {
+				h.work()
+				return
+			}
 			h.apply(len(snap), complete, info, ierr, anim, aerr, orient)
 			h.work()
 		})

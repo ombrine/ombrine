@@ -31,8 +31,10 @@ package webapi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"weak"
@@ -493,9 +495,16 @@ func (w *Window) fetchLive(ctx context.Context, cancel context.CancelFunc, nr *n
 		}
 		req := *nr
 		req.live = nr.integrity == "" && !nr.bufferBody // SRI / response scriptlets buffer the body first
+		if !req.live || strings.EqualFold(nr.url.Scheme, "blob") || strings.EqualFold(nr.url.Scheme, "data") {
+			req.maxBody = t.reserve
+		}
 		tm := NewNetTimer()
 		resp, err := doFetch(tm.Context(ctx), &req)
 		if err != nil {
+			var ne *netError
+			if errors.As(err, &ne) && ne.tooLarge && (req.method == "GET" || req.method == "HEAD") && t.retry() {
+				return
+			}
 			t.finish(nil)
 			fail(err)
 			return

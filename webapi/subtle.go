@@ -477,6 +477,21 @@ func checkUsable(k *cryptoKey) error {
 // ---------------------------------------------------------------------------
 // Methods
 
+// algHeldBytes estimates the Go memory held by normalized algorithm
+// parameter buffers so off-thread crypto jobs account for them in netBudget.
+func algHeldBytes(p *algParams) int64 {
+	if p == nil {
+		return 0
+	}
+	n := int64(len(p.iv) + len(p.additionalData) + len(p.counter) + len(p.label) +
+		len(p.salt) + len(p.info) + len(p.publicExponent) +
+		len(p.functionName) + len(p.customization) + len(p.context))
+	if p.outputLength > 0 {
+		n += int64(p.outputLength+7) / 8
+	}
+	return n
+}
+
 func (s *subtleState) encryptDecrypt(c *Call, enc bool) js.Value {
 	s.need(c, 3)
 	key := s.keyArg(c, 1)
@@ -488,7 +503,8 @@ func (s *subtleState) encryptDecrypt(c *Call, enc bool) js.Value {
 	p := s.normalize(c, c.Arg(0), op)
 	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, use))
-	return s.runN(opMode(p.name, key, len(data)), 2*int64(len(data)), func(ctx context.Context) (any, error) {
+	held := 2*int64(len(data)) + algHeldBytes(p)
+	return s.runN(opMode(p.name, key, len(data)), held, func(ctx context.Context) (any, error) {
 		if enc {
 			return doEncrypt(p, key, data)
 		}
@@ -503,7 +519,7 @@ func (s *subtleState) sign(c *Call) js.Value {
 	p := s.normalize(c, c.Arg(0), opSign)
 	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, useSign))
-	return s.runN(outMode(opMode(p.name, key, len(data)), p), int64(len(data)), func(ctx context.Context) (any, error) { return doSign(p, key, data) })
+	return s.runN(outMode(opMode(p.name, key, len(data)), p), int64(len(data))+algHeldBytes(p), func(ctx context.Context) (any, error) { return doSign(p, key, data) })
 }
 
 func (s *subtleState) verify(c *Call) js.Value {
@@ -515,7 +531,7 @@ func (s *subtleState) verify(c *Call) js.Value {
 	sig := s.bytesOf(sv)
 	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, useVerify))
-	return s.runN(outMode(opMode(p.name, key, len(data)), p), int64(len(data)+len(sig)), func(ctx context.Context) (any, error) {
+	return s.runN(outMode(opMode(p.name, key, len(data)), p), int64(len(data)+len(sig))+algHeldBytes(p), func(ctx context.Context) (any, error) {
 		return doVerify(p, key, sig, data)
 	})
 }
@@ -525,7 +541,7 @@ func (s *subtleState) digest(c *Call) js.Value {
 	dv := s.bufferArg(c, 1)
 	p := s.normalize(c, c.Arg(0), opDigest)
 	data := s.bytesOf(dv)
-	return s.runN(outMode(dataMode(len(data)), p), int64(len(data)), func(ctx context.Context) (any, error) { return doDigest(p, data) })
+	return s.runN(outMode(dataMode(len(data)), p), int64(len(data))+algHeldBytes(p), func(ctx context.Context) (any, error) { return doDigest(p, data) })
 }
 
 func (s *subtleState) generateKey(c *Call) js.Value {
@@ -538,7 +554,7 @@ func (s *subtleState) generateKey(c *Call) js.Value {
 	if isRSA(p.name) {
 		mode = modeHeavy
 	}
-	return s.run(mode, func(ctx context.Context) (any, error) {
+	return s.runN(mode, algHeldBytes(p), func(ctx context.Context) (any, error) {
 		res, err := doGenerate(p, extractable, usages)
 		if err != nil {
 			return nil, err
@@ -568,7 +584,7 @@ func (s *subtleState) deriveKey(c *Call) js.Value {
 	imp := s.normalize(c, derived, opImport)
 	kl := s.normalize(c, derived, opKeyLength)
 	c.Check(canUse(p, base, useDeriveKey))
-	return s.run(deriveMode(p), func(ctx context.Context) (any, error) {
+	return s.runN(deriveMode(p), algHeldBytes(p)+int64(len(base.secret)), func(ctx context.Context) (any, error) {
 		n, has, err := keyLength(kl)
 		if err != nil {
 			return nil, err
@@ -598,7 +614,11 @@ func (s *subtleState) deriveBits(c *Call) js.Value {
 	}
 	p := s.normalize(c, alg, opDerive)
 	c.Check(canUse(p, base, useDeriveBits))
-	return s.run(deriveMode(p), func(ctx context.Context) (any, error) { return doDeriveBits(ctx, p, base, n, has) })
+	held := algHeldBytes(p) + int64(len(base.secret))
+	if has && n > 0 {
+		held += int64(n+7) / 8
+	}
+	return s.runN(deriveMode(p), held, func(ctx context.Context) (any, error) { return doDeriveBits(ctx, p, base, n, has) })
 }
 
 // keyData is the converted importKey keyData argument: the
@@ -643,7 +663,7 @@ func (s *subtleState) importKey(c *Call) js.Value {
 	usages := s.usagesArg(c, 4)
 	p := s.normalize(c, alg, opImport)
 	data, jwk := s.keyBytes(c, format, kd)
-	return s.run(importMode(p.name, data, jwk), func(ctx context.Context) (any, error) {
+	return s.runN(importMode(p.name, data, jwk), int64(len(data))+algHeldBytes(p), func(ctx context.Context) (any, error) {
 		k, err := doImport(p, format, data, jwk, extractable, usages)
 		if err != nil {
 			return nil, err
@@ -705,7 +725,7 @@ func (s *subtleState) wrapKey(c *Call) js.Value {
 	if !key.extractable {
 		c.Throw(DOMErr("InvalidAccessError", s.prefix()+"key is not extractable"))
 	}
-	return s.run(opMode(p.name, wk, 0), func(ctx context.Context) (any, error) {
+	return s.runN(opMode(p.name, wk, 0), algHeldBytes(p), func(ctx context.Context) (any, error) {
 		ex, err := doExport(format, key)
 		if err != nil {
 			return nil, err
@@ -741,7 +761,7 @@ func (s *subtleState) unwrapKey(c *Call) js.Value {
 	if importMode(imp.name, wrapped, nil) == modeHeavy {
 		mode = modeHeavy
 	}
-	return s.run(mode, func(ctx context.Context) (any, error) {
+	return s.runN(mode, 2*int64(len(wrapped))+algHeldBytes(p), func(ctx context.Context) (any, error) {
 		var b []byte
 		var err error
 		if p.name == algAESKW {

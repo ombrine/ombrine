@@ -650,10 +650,12 @@ func (r *Range) extractOrClone(extract bool) (*Node, error) {
 					break
 				}
 			}
-			for k := len(clones) - 1; k > 0; k-- {
-				clones[k-1].link(clones[k], nil)
+			if len(clones) > 0 {
+				for k := len(clones) - 1; k > 0; k-- {
+					clones[k-1].link(clones[k], nil)
+				}
+				frag.link(clones[0], nil)
 			}
-			frag.link(clones[0], nil)
 			if poll.Stopped() {
 				return frag, nil
 			}
@@ -719,9 +721,19 @@ func (r *Range) InsertNode(node *Node) error {
 
 // SurroundContents implements Range.surroundContents.
 func (r *Range) SurroundContents(newParent *Node) error {
-	root := r.root()
-	for x := root; x != nil; x = x.NextInTree(root) {
-		if !x.IsText() && r.partiallyContains(x) {
+	// Partially contained nodes are exactly the inclusive ancestors of one
+	// endpoint strictly below their common ancestor (pathS and pathE).
+	_, pathS, pathE, ok := r.sides()
+	if !ok {
+		return newErr("InvalidStateError", "range endpoints are not in the same tree")
+	}
+	for _, x := range pathS {
+		if !x.IsText() {
+			return newErr("InvalidStateError", "range partially contains a non-Text node")
+		}
+	}
+	for _, x := range pathE {
+		if !x.IsText() {
 			return newErr("InvalidStateError", "range partially contains a non-Text node")
 		}
 	}

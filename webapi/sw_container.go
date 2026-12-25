@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 
+	"browser/internal/csp"
 	"browser/internal/origin"
 	"browser/js"
 	"browser/netload"
@@ -178,7 +179,8 @@ func originOfURL(u *url.URL) string {
 // register implements ServiceWorkerContainer.register (Start Register).
 func (sc *swContainer) register(c *Call) js.Value {
 	w, r := sc.w, sc.r
-	raw := c.Str(0)
+	c.Need(1)
+	raw := w.ttValue(c, c.Arg(0), ttScriptURL, false, "ServiceWorkerContainer register", "Failed to execute 'register' on 'ServiceWorkerContainer': ")
 	scopeRaw, hasScope, typ, uvc := "", false, "classic", "imports"
 	if v := c.Arg(1); !v.IsNullish() {
 		o := v.Object()
@@ -206,7 +208,7 @@ func (sc *swContainer) register(c *Call) js.Value {
 	if err != nil {
 		return w.RejectedPromise(TypeErr("%sThe URL provided (%s) is invalid.", prefix, raw))
 	}
-	script = netload.StripFragment(script)
+	script = w.cspUpgrade(netload.StripFragment(script))
 	if s := strings.ToLower(script.Scheme); s != "http" && s != "https" {
 		return w.RejectedPromise(TypeErr("%sThe URL protocol of the script ('%s') is not supported.", prefix, script.String()))
 	}
@@ -232,6 +234,9 @@ func (sc *swContainer) register(c *Call) js.Value {
 	full := "Failed to register a ServiceWorker for scope ('" + scope.String() + "') with script ('" + script.String() + "'): "
 	if !swSchemeOK(w.docURL()) && !w.secureContext() {
 		return w.RejectedPromise(DOMErr("SecurityError", full+"The document is not a secure context."))
+	}
+	if !w.cspAllowsRequest(csp.WorkerSrc, script) {
+		return w.RejectedPromise(DOMErr("SecurityError", full+"Blocked by the page's Content Security Policy."))
 	}
 	if !w.freezeGate() {
 		return w.RejectedPromise(DOMErr("InvalidStateError", full+"The document is in an invalid state."))

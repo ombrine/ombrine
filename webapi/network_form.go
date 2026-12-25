@@ -268,32 +268,63 @@ func multipartBoundary() string {
 // names, file names and values are encoded with it (unencodable characters
 // become "&#N;"); file contents are sent as is.
 func EncodeMultipartWith(entries []FormEntry, charset string) (body []byte, contentType string) {
+	body, contentType, _ = encodeMultipartChecked(entries, charset)
+	return body, contentType
+}
+
+// encodeMultipartChecked serializes entries as multipart/form-data bounded by
+// MaxBlobSize. Oversized entries are not started, so the returned body is
+// always well-formed multipart even when err is non-nil.
+func encodeMultipartChecked(entries []FormEntry, charset string) (body []byte, contentType string, err error) {
 	enc := func(s string) []byte { return netload.EncodeHTML(charset, s) }
 	boundary := multipartBoundary()
+	closingLen := len(boundary) + 6 // "--" + boundary + "--\r\n"
 	var b bytes.Buffer
 	for _, e := range entries {
-		b.WriteString("--" + boundary + "\r\n")
-		name := enc(multipartEscape(normalizeNewlines(e.Name)))
-		b.WriteString(`Content-Disposition: form-data; name="`)
-		b.Write(name)
+		rem := MaxBlobSize - b.Len() - closingLen
+		if rem <= 0 || len(e.Name) > rem {
+			err = RangeErr("FormData body exceeds maximum size")
+			break
+		}
 		if e.File != nil {
-			b.WriteString(`"; filename="`)
-			b.Write(enc(multipartEscape(e.File.Name)))
-			b.WriteString("\"\r\n")
+			if len(e.File.Name) > rem || len(e.File.Type) > rem || len(e.File.Data) > rem {
+				err = RangeErr("FormData body exceeds maximum size")
+				break
+			}
+		} else if len(e.Value) > rem {
+			err = RangeErr("FormData body exceeds maximum size")
+			break
+		}
+		name := enc(multipartEscape(normalizeNewlines(e.Name)))
+		var hdr bytes.Buffer
+		hdr.WriteString("--" + boundary + "\r\n")
+		hdr.WriteString(`Content-Disposition: form-data; name="`)
+		hdr.Write(name)
+		var payload []byte
+		if e.File != nil {
+			hdr.WriteString(`"; filename="`)
+			hdr.Write(enc(multipartEscape(e.File.Name)))
+			hdr.WriteString("\"\r\n")
 			t := e.File.Type
 			if t == "" {
 				t = "application/octet-stream"
 			}
-			b.WriteString("Content-Type: " + t + "\r\n\r\n")
-			b.Write(e.File.Data)
+			hdr.WriteString("Content-Type: " + t + "\r\n\r\n")
+			payload = e.File.Data
 		} else {
-			b.WriteString("\"\r\n\r\n")
-			b.Write(enc(normalizeNewlines(e.Value)))
+			hdr.WriteString("\"\r\n\r\n")
+			payload = enc(normalizeNewlines(e.Value))
 		}
+		if hdr.Len()+len(payload)+2 > rem {
+			err = RangeErr("FormData body exceeds maximum size")
+			break
+		}
+		b.Write(hdr.Bytes())
+		b.Write(payload)
 		b.WriteString("\r\n")
 	}
 	b.WriteString("--" + boundary + "--\r\n")
-	return b.Bytes(), "multipart/form-data; boundary=" + boundary
+	return b.Bytes(), "multipart/form-data; boundary=" + boundary, err
 }
 
 // parseFormBody parses a urlencoded or multipart body (Body.formData()).

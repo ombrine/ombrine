@@ -607,7 +607,7 @@ func crossSiteForCookies() *url.URL { return &url.URL{Scheme: "data", Opaque: "c
 // no parent window to walk).
 func (w *Window) siteForCookies(u *url.URL) *url.URL {
 	null := crossSiteForCookies()
-	if w.effOrigin().IsOpaque() {
+	if w.effOrigin().IsOpaque() || w.crossSiteAncestor() {
 		return null
 	}
 	if w.wk != nil {
@@ -618,7 +618,10 @@ func (w *Window) siteForCookies(u *url.URL) *url.URL {
 		return &c
 	}
 	site := u
-	for p, i := w.parentWindow(), 0; p != nil && i < 32; p, i = p.parentWindow(), i+1 {
+	for p, i := w.parentWindow(), 0; p != nil; p, i = p.parentWindow(), i+1 {
+		if i >= 32 {
+			return null
+		}
 		po := p.effOrigin()
 		if po.IsOpaque() {
 			return null

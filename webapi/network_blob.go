@@ -526,8 +526,9 @@ func lookupBlobURLFor(u string, c blobClient) *blobURLEntry {
 var blobStore = struct {
 	sync.Mutex
 	m     map[string]*blobURLEntry
+	refs  map[*blobData]int
 	bytes int64
-}{m: map[string]*blobURLEntry{}}
+}{m: map[string]*blobURLEntry{}, refs: map[*blobData]int{}}
 
 // maxBlobURLs and maxBlobURLBytes bound the blob URL store (process-wide
 // backstops); maxBlobURLsPerPage is one page's share of the entries, so
@@ -568,11 +569,16 @@ func (w *Window) registerBlobURL(b *blobData) (string, error) {
 	nb.mu.Lock()
 	full := nb.blobURLs >= maxBlobURLsPerPage
 	nb.mu.Unlock()
-	if full || len(blobStore.m) >= maxBlobURLs || blobStore.bytes+int64(b.pinned()) > maxBlobURLBytes {
+	addBytes := int64(0)
+	if blobStore.refs[b] == 0 {
+		addBytes = int64(b.pinned())
+	}
+	if full || len(blobStore.m) >= maxBlobURLs || blobStore.bytes+addBytes > maxBlobURLBytes {
 		return "", DOMErr("QuotaExceededError", "Too many blob URLs.")
 	}
 	blobStore.m[u] = &blobURLEntry{nb: nb, blob: b, origin: origin, key: org.Key(), owner: w.blobClient()}
-	blobStore.bytes += int64(b.pinned())
+	blobStore.refs[b]++
+	blobStore.bytes += addBytes
 	nb.mu.Lock()
 	nb.blobURLs++
 	nb.mu.Unlock()
@@ -630,7 +636,14 @@ func (w *Window) revokeObjectURL(s string) {
 
 // forgetLocked uncounts a removed entry. blobStore locked.
 func (e *blobURLEntry) forgetLocked() {
-	blobStore.bytes -= int64(e.blob.pinned())
+	if e.blob != nil {
+		if n := blobStore.refs[e.blob] - 1; n <= 0 {
+			delete(blobStore.refs, e.blob)
+			blobStore.bytes -= int64(e.blob.pinned())
+		} else {
+			blobStore.refs[e.blob] = n
+		}
+	}
 	if e.nb != nil {
 		e.nb.mu.Lock()
 		e.nb.blobURLs--

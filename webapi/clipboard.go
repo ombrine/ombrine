@@ -25,6 +25,7 @@ package webapi
 
 import (
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"browser/dom"
@@ -68,7 +69,10 @@ type ClipboardReadRequester interface {
 	RequestClipboardRead(done func(granted bool))
 }
 
-const maxClipboardText = 8 << 20
+const (
+	maxClipboardText       = 8 << 20
+	clipboardWriteDeadline = 5 * time.Second
+)
 
 // lastSelectedKey is the document user-data key of the text control whose
 // selection script set last (noteScriptSelection).
@@ -733,7 +737,8 @@ func (w *Window) installClipboard() {
 	})
 	cb.PromiseMethod("write", 1, func(c *Call) js.Value {
 		c.Need(1)
-		items := c.Sequence(c.Arg(0))
+		var items []js.Value
+		c.iterate(c.Arg(0), 2, func(x js.Value) { items = append(items, x) })
 		if !w.hasTransientActivation() {
 			return w.RejectedPromise(DOMErr("NotAllowedError", "Failed to execute 'write' on 'Clipboard': Write permission denied."))
 		}
@@ -759,9 +764,14 @@ func (w *Window) installClipboard() {
 			resolve(js.Undefined)
 			return p.Value()
 		}
+		deadline := w.host.Now().Add(clipboardWriteDeadline)
 		w.clipboardValueText(promiseThen, text, func(s string, err error) {
 			if err == nil {
-				err = w.clipboardWrite(s)
+				if w.hidden || w.host.Now().After(deadline) {
+					err = DOMErr("NotAllowedError", "Write permission denied.")
+				} else {
+					err = w.clipboardWrite(s)
+				}
 			}
 			if err != nil {
 				reject(w.ErrorValue(err))

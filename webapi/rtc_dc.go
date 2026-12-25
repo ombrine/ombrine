@@ -92,7 +92,11 @@ func (d *rtcDataChannel) OnMessage(binary bool, data []byte) {
 	if !binary {
 		v = Str(strings.ToValidUTF8(string(data), "\uFFFD"))
 	} else if d.binaryType == "blob" {
-		v = w.newBlob(&blobData{data: append([]byte(nil), data...)})
+		cp := append([]byte(nil), data...)
+		if len(cp) > 0 {
+			w.netBudget().chargeBuf(cp, true)
+		}
+		v = w.newBlob(&blobData{data: cp})
 	} else {
 		ab, err := w.NewArrayBuffer(data)
 		if err != nil {

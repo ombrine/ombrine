@@ -38,6 +38,9 @@ type StorageAccessHost interface {
 // same-site with its top-level document without a cross-site ancestor
 // (it has its cookies anyway; an A->B->A frame does not).
 func (w *Window) storageAccessSameSite() bool {
+	if w.crossSiteAncestor() {
+		return false
+	}
 	if w.parentWindow() == nil {
 		return true
 	}
@@ -46,7 +49,7 @@ func (w *Window) storageAccessSameSite() bool {
 	if top.IsOpaque() || own.IsOpaque() {
 		return false
 	}
-	return siteKey(top) == siteKey(own) && !w.crossSiteAncestor() // crosssite.go
+	return siteKey(top) == siteKey(own) // crosssite.go
 }
 
 func (w *Window) storageAccessPermission() string {

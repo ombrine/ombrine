@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"browser/dom"
+	"browser/internal/csp"
 	"browser/internal/origin"
 	"browser/js"
 	"browser/netload"
@@ -24,6 +25,9 @@ import (
 // swInteractionWindow is how long a notificationclick handler may open
 // or focus windows.
 const swInteractionWindow = 10 * time.Second
+
+// swNavPollSem bounds concurrent WindowClient.navigate polling goroutines.
+var swNavPollSem = make(chan struct{}, 32)
 
 // swEventState is an extendable event's lifetime (worker goroutine).
 type swEventState struct {
@@ -68,10 +72,17 @@ func (w *Window) installSWGlobal(wgs, sgs *Class) {
 // recorded scripts load (a NetworkError otherwise).
 func (w *Window) swImportScripts(c *Call, urls []*url.URL) {
 	for _, u := range urls {
-		src, err := w.swScriptResource(u.String(), false)
+		u = w.cspUpgrade(u)
+		if !w.cspAllowsRequest(csp.ScriptSrcElem, u) {
+			c.DOMError("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+redactForConsole(u)+"' failed to load.")
+		}
+		src, muted, err := w.swScriptResource(u.String(), false)
 		if err != nil {
 			w.consoleOut("error", "importScripts: "+redactForConsole(u)+": "+err.Error())
 			c.DOMError("NetworkError", "Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '"+redactForConsole(u)+"' failed to load.")
+		}
+		if muted {
+			w.muteScriptURL(u.String())
 		}
 		if _, err := c.RT.RunScript(u.String(), src); err != nil {
 			c.Throw(err)
@@ -321,7 +332,7 @@ func (w *Window) installClientsClasses() {
 		r.mu.Lock()
 		cli := r.clients[id]
 		r.mu.Unlock()
-		if cli == nil || cli.key != key || cli.closed.Load() || !cli.ready.Load() || cli.frozen() {
+		if cli == nil || cli.key != key || cli.closed.Load() || !cli.ready.Load() || cli.frozen() || !cli.secure {
 			return w.ResolvedPromise(js.Undefined)
 		}
 		return w.ResolvedPromise(w.newClientObject(cli))
@@ -412,7 +423,7 @@ func (w *Window) installClientsClasses() {
 		}
 		var moved []*SWClient
 		for _, cli := range r.clientsOfKeyLocked(key) {
-			if !cli.secure || cli.ctl.Load() == s.v {
+			if !cli.secure || !cli.ready.Load() || cli.frozen() || cli.ctl.Load() == s.v {
 				continue
 			}
 			if r.matchLocked(key, cli.url.Load()) != s.reg {
@@ -484,7 +495,7 @@ func (w *Window) installClientsClasses() {
 		c.Need(1)
 		co := ch(c)
 		u, err := w.resolveURL(c.Str(0))
-		if err != nil || strings.EqualFold(u.Scheme, "about") {
+		if err != nil || !(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
 			return w.RejectedPromise(TypeErr("Failed to execute 'navigate' on 'WindowClient': Cannot navigate to URL: %s", c.Str(0)))
 		}
 		if co.c.ctl.Load() != s.v {
@@ -493,24 +504,46 @@ func (w *Window) installClientsClasses() {
 		p, resolve, reject := w.NewPromise()
 		ctxID := co.c.ctxID
 		start := time.Now()
+		select {
+		case swNavPollSem <- struct{}{}:
+		default:
+			reject(w.ErrorValue(DOMErr("InvalidStateError", "Failed to execute 'navigate' on 'WindowClient': Too many pending navigations.")))
+			return p.Value()
+		}
 		if !co.c.post(func(cw *Window) { cw.host.Navigate(u.String(), false) }) {
+			<-swNavPollSem
 			reject(w.ErrorValue(TypeErr("Failed to execute 'navigate' on 'WindowClient': The client is gone.")))
 			return p.Value()
 		}
+		wctx := w.ctx
 		go func() {
+			defer func() { <-swNavPollSem }()
 			// the new document's client (same browsing context), if it is
 			// same-origin with the worker
 			deadline := time.Now().Add(swNavTimeout)
+			t := time.NewTicker(20 * time.Millisecond)
+			defer t.Stop()
 			var found *SWClient
 			for time.Now().Before(deadline) && found == nil {
-				time.Sleep(20 * time.Millisecond)
+				select {
+				case <-wctx.Done():
+					return
+				case <-t.C:
+				}
 				r.mu.Lock()
-				for _, x := range r.clients {
-					if x != co.c && ctxID != "" && x.ctxID == ctxID && x.created.After(start) && x.ready.Load() {
-						found = x
+				closed := r.closed
+				if !closed {
+					for _, x := range r.clients {
+						if x != co.c && ctxID != "" && x.ctxID == ctxID && x.created.After(start) && x.ready.Load() {
+							found = x
+							break
+						}
 					}
 				}
 				r.mu.Unlock()
+				if closed {
+					return
+				}
 			}
 			w.Post("dom-manipulation", func() {
 				if found == nil || found.key != key {

@@ -32,7 +32,7 @@ const (
 
 // CrossOriginSetting returns the CORS settings attribute state of el.
 func CrossOriginSetting(el *dom.Node) CORSSetting {
-	v, ok := el.GetAttribute("crossorigin")
+	v, ok := el.GetAttrNoNS("crossorigin")
 	if !ok {
 		return CORSNone
 	}
@@ -166,7 +166,7 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 	}
 	sr := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.NoCORS, Origin: org,
 		Initiator: sc.initiator, TopLevel: sc.top, InitiatorAddressSpace: sc.space, CrossSiteAncestor: sc.crossSite,
-		ReferrerPolicy: sc.refPolicy}
+		ReferrerPolicy: sc.refPolicy, NoReferrer: org.IsOpaque()}
 	if module || cors != CORSNone {
 		sr.Mode = secfetch.CORS
 		if cors == CORSUseCredentials {
@@ -238,12 +238,23 @@ func (w *Window) loadModuleSource(u string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	pu = w.cspUpgrade(pu)
 	// CSP script-src-elem with the importer's nonce and parser metadata
 	// (csp.go), also for a module the graph prefetch got (its check
 	// reported nothing)
 	if !w.cspAllowsModule(pu, true) {
 		w.mods.drop(u)
 		return "", errModuleFetch
+	}
+	if w.wk != nil && w.wk.sw != nil {
+		// Service worker modules must be fetched and recorded through the
+		// version's script resource map (no network loads after install).
+		src, _, err := w.swScriptResource(pu.String(), true)
+		if err != nil {
+			w.consoleOut("error", "Failed to load module script "+redactForConsole(pu)+": "+err.Error())
+			return "", errModuleFetch
+		}
+		return src, nil
 	}
 	if text, err, ok := w.takeModule(u); ok {
 		// fetched ahead with the graph (modulegraph.go)
@@ -315,13 +326,35 @@ func (w *Window) muteScriptURL(url string) {
 	}
 	if len(f.muted) < 10000 {
 		f.muted[url] = true
+	} else {
+		// Fail closed once the table is full so cross-origin errors cannot
+		// bypass muting by filling the map first.
+		f.muteOverflow = true
 	}
 }
 
 // mutedScript reports whether errors located in the script at file are
 // muted.
 func (w *Window) mutedScript(file string) bool {
-	return file != "" && w.fr != nil && w.fr.muted[file]
+	if file == "" || w.fr == nil {
+		return false
+	}
+	if w.fr.muted[file] {
+		return true
+	}
+	if !w.fr.muteOverflow {
+		return false
+	}
+	// Overflow fallback: mute unless file is a same-origin tuple URL.
+	org := w.effOrigin()
+	if org.IsOpaque() {
+		return true
+	}
+	u, err := netload.ParseURL(file)
+	if err != nil {
+		return true
+	}
+	return !origin.SameOriginURL(org, u)
 }
 
 // ---------------------------------------------------------------------------
@@ -352,13 +385,13 @@ func CanRewriteURL(doc, target *url.URL) bool {
 
 // canRewrite checks a pushState/replaceState URL for this window: the URL
 // must be rewritable from the document URL, and a document with an
-// opaque effective origin (sandboxed, data:) may only change the fragment.
+// opaque effective origin (sandboxed, data:, file:) may only change the fragment.
 func (w *Window) canRewrite(target *url.URL) bool {
 	cur := w.docURL()
 	if !CanRewriteURL(cur, target) {
 		return false
 	}
-	if w.effOrigin().IsOpaque() && origin.HasTupleOrigin(cur.Scheme) {
+	if w.effOrigin().IsOpaque() {
 		a, b := *cur, *target
 		a.Fragment, a.RawFragment, b.Fragment, b.RawFragment = "", "", "", ""
 		return a.String() == b.String()

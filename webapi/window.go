@@ -307,7 +307,10 @@ type Window struct {
 	curScriptURL string // its URL
 	curScriptRun uint64 // its run number (0: none)
 	scriptRuns   uint64 // scripts run so far (numbers curScriptRun)
+	clusterID    uint64 // browsing-context-group / agent cluster identity (isolation.go)
 }
+
+var nextClusterID atomic.Uint64
 
 type rejection struct {
 	promise *js.Object
@@ -411,6 +414,7 @@ func newWindowCore(h Host, opts Options) *Window {
 		adoptedSheets:  js.Undefined,
 		historyStateJS: js.Undefined,
 		namedDirty:     true,
+		clusterID:      nextClusterID.Add(1),
 	}
 	base := context.Background()
 	if opts.NetContext != nil {

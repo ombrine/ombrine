@@ -21,8 +21,10 @@ package webapi
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"math"
+	"sync"
 	"time"
 
 	"browser/dom"
@@ -398,6 +400,33 @@ func (s *canvasSource) Stop()                              { s.End() }
 // maxCaptureFPS bounds canvas capture rates.
 const maxCaptureFPS = 240
 
+const maxCanvasCaptureTracks = 32
+
+var (
+	canvasCaptureMu    sync.Mutex
+	canvasCaptureCount = map[*Window]int{}
+)
+
+func (w *Window) acquireCanvasCapture() bool {
+	canvasCaptureMu.Lock()
+	defer canvasCaptureMu.Unlock()
+	if canvasCaptureCount[w] >= maxCanvasCaptureTracks {
+		return false
+	}
+	canvasCaptureCount[w]++
+	return true
+}
+
+func (w *Window) releaseCanvasCapture() {
+	canvasCaptureMu.Lock()
+	if n := canvasCaptureCount[w] - 1; n <= 0 {
+		delete(canvasCaptureCount, w)
+	} else {
+		canvasCaptureCount[w] = n
+	}
+	canvasCaptureMu.Unlock()
+}
+
 func (w *Window) installCaptureStream() {
 	cv := w.classes["HTMLCanvasElement"]
 	mt := w.classes["MediaStreamTrack"]
@@ -437,6 +466,9 @@ func (w *Window) installCaptureStream() {
 		if s := w.surfaceOf(n, false); s != nil && s.ctx != nil && !s.ctx.OriginClean() {
 			c.DOMError("SecurityError", pfx+"Canvas is not origin-clean.")
 		}
+		if !w.acquireCanvasCapture() {
+			c.DOMError("QuotaExceededError", pfx+"Too many active canvas capture streams.")
+		}
 		width, height := canvasDim(n, "width", 300), canvasDim(n, "height", 150)
 		if s := w.surfaceOf(n, false); s != nil {
 			width, height = s.width, s.height
@@ -463,7 +495,17 @@ func (w *Window) installCaptureStream() {
 		if fps != 0 {
 			cc.timer = w.addTimer(period, true, func() { w.captureCanvasFrame(cc) })
 		}
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(w.releaseCanvasCapture) }
+		var stopCtx func() bool
+		if w.ctx != nil {
+			stopCtx = context.AfterFunc(w.ctx, release)
+		}
 		t.OnEnded(func() {
+			if stopCtx != nil {
+				stopCtx()
+			}
+			release()
 			w.Post("canvascapture", func() {
 				if cc.timer != 0 {
 					w.clearTimer(cc.timer)

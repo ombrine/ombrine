@@ -51,12 +51,26 @@ type bfWindowState struct {
 	nrr       *js.Object   // the notRestoredReasons object (notRestoredReasons)
 }
 
-// frozenNow reports whether the window is frozen (goroutine-safe).
-func (w *Window) frozenNow() bool { return w.bf.frozen.Load() }
+// frozenNow reports whether the window (or dedicated worker's owning
+// page) is frozen (goroutine-safe).
+func (w *Window) frozenNow() bool {
+	if w.bf.frozen.Load() {
+		return true
+	}
+	if w.wk != nil && w.wk.sw == nil && w.wk.h != nil && w.wk.h.group != nil {
+		return w.wk.h.group.frozenWait() != nil
+	}
+	return false
+}
 
 // bfEvict asks the host to evict the frozen window's document
-// (goroutine-safe; once per freeze).
+// (goroutine-safe; once per freeze). Dedicated workers forward to their
+// owning top-level window.
 func (w *Window) bfEvict(reason string) {
+	if w.wk != nil && w.wk.sw == nil && w.wk.h != nil && w.wk.h.top != nil {
+		w.wk.h.top.bfEvict(reason)
+		return
+	}
 	if !w.bf.frozen.Load() || !w.bf.evicted.CompareAndSwap(false, true) {
 		return
 	}
@@ -155,6 +169,9 @@ func (w *Window) BFCacheBlockers() []string {
 	}
 	if w.rtcBlocksBFCache() {
 		r = append(r, "webrtc") // an open RTCPeerConnection (closed ones do not block)
+	}
+	if w.hasActiveAudioWorklets() {
+		r = append(r, "masked")
 	}
 	return r
 }

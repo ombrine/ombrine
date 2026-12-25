@@ -52,7 +52,7 @@ func (w *Window) onMutation(d *dom.Document, rec dom.MutationRecord) {
 		if len(rec.RemovedNodes) > 0 {
 			w.mediaNodesRemoved(rec.RemovedNodes) // media.go: removed media pauses
 		}
-		if t := rec.Target; t != nil && t.IsHTMLElement("script") && t.IsConnected() && !t.HasAttribute("src") {
+		if t := rec.Target; t != nil && t.IsHTMLElement("script") && t.IsConnected() && !t.HasAttrNoNS("src") {
 			w.maybeRunScript(t)
 		}
 		if t := rec.Target; t != nil && (t.IsHTMLElement("style") || (t.IsSVG() && t.LocalName == "style")) {
@@ -74,7 +74,7 @@ func (w *Window) attrChanged(rec dom.MutationRecord) {
 		if rec.AttributeNamespace == "" && name == "nonce" && !w.hidingNonce && el.UserData(nonceSlotKey) != nil {
 			el.SetUserData(nonceSlotKey, nil) // the content attribute sets the slot again
 		}
-		if el.IsHTML() {
+		if rec.AttributeNamespace == "" && el.IsHTML() {
 			switch {
 			case el.LocalName == "script" && name == "src" && el.IsConnected() && !rec.HasOldValue:
 				w.maybeRunScript(el)
@@ -106,7 +106,7 @@ func (w *Window) nodesInserted(nodes []*dom.Node) {
 			if n.Type != dom.ElementNode {
 				return true
 			}
-			if n.HasAttribute("nonce") {
+			if n.HasAttrNoNS("nonce") {
 				w.hideNonce(n) // csp.go
 			}
 			if n.IsHTML() {
@@ -148,7 +148,7 @@ func (w *Window) maybeRunScript(el *dom.Node) {
 	if el.ScriptAlreadyStarted() || el.ParserInserted() || !el.IsConnected() {
 		return
 	}
-	if !el.HasAttribute("src") && el.ChildTextContent() == "" {
+	if !el.HasAttrNoNS("src") && el.ChildTextContent() == "" {
 		return
 	}
 	if scriptKind(el) == "" {
@@ -164,7 +164,7 @@ func (w *Window) maybeRunScript(el *dom.Node) {
 
 // scriptKind returns "classic", "module" or "" (not executable).
 func scriptKind(el *dom.Node) string {
-	if t, ok := el.GetAttribute("type"); ok {
+	if t, ok := el.GetAttrNoNS("type"); ok {
 		t = strings.ToLower(strings.TrimSpace(t))
 		switch {
 		case t == "" || isJSMIME(t):
@@ -174,7 +174,7 @@ func scriptKind(el *dom.Node) string {
 		}
 		return ""
 	}
-	if lang, ok := el.GetAttribute("language"); ok && lang != "" {
+	if lang, ok := el.GetAttrNoNS("language"); ok && lang != "" {
 		if isJSMIME("text/" + strings.ToLower(lang)) {
 			return "classic"
 		}
@@ -213,9 +213,9 @@ func (w *Window) runParserScriptElement(el *dom.Node) {
 	if w.scriptingDisabled() {
 		return // sandboxed without allow-scripts, or scripts blocked
 	}
-	src, hasSrc := el.GetAttribute("src")
-	if !hasSrc || scriptKind(el) != "classic" || el.HasAttribute("nomodule") ||
-		el.HasAttribute("async") || el.HasAttribute("defer") {
+	src, hasSrc := el.GetAttrNoNS("src")
+	if !hasSrc || scriptKind(el) != "classic" || el.HasAttrNoNS("nomodule") ||
+		el.HasAttrNoNS("async") || el.HasAttrNoNS("defer") {
 		w.runScriptElement(el)
 		return
 	}
@@ -227,6 +227,7 @@ func (w *Window) runParserScriptElement(el *dom.Node) {
 	if w.hostPoll.intr != nil {
 		return // the writing script was already interrupted
 	}
+	u = w.cspUpgrade(u)
 	if !w.cspAllowsScriptElement(el, u) {
 		w.FireEvent(el, "error", false, false)
 		return
@@ -277,13 +278,13 @@ func (w *Window) runScriptElement(el *dom.Node) {
 	if kind == "" {
 		return
 	}
-	if kind == "classic" && el.HasAttribute("nomodule") {
+	if kind == "classic" && el.HasAttrNoNS("nomodule") {
 		return
 	}
-	src, hasSrc := el.GetAttribute("src")
+	src, hasSrc := el.GetAttrNoNS("src")
 	if !hasSrc {
 		text, ok := w.TrustedScriptText(el, el.ChildTextContent()) // trustedtypes.go
-		if !ok || !w.cspAllowsScriptElement(el, nil) {
+		if !ok || !w.cspAllowsInlineScriptElement(el, text) {
 			return
 		}
 		if kind == "module" {
@@ -299,6 +300,7 @@ func (w *Window) runScriptElement(el *dom.Node) {
 		w.Post("script", func() { w.FireEvent(el, "error", false, false) })
 		return
 	}
+	u = w.cspUpgrade(u)
 	if !w.cspAllowsScriptElement(el, u) {
 		w.Post("script", func() { w.FireEvent(el, "error", false, false) })
 		return
@@ -307,7 +309,22 @@ func (w *Window) runScriptElement(el *dom.Node) {
 	cors := CrossOriginSetting(el) // the CORS mode is fixed when the fetch starts
 	// the window is read here, not on the fetch goroutine
 	fetch := w.scriptFetcherCSP(u, module, cors, cspScriptElementRequest(el))
+	select {
+	case scriptFallbackSem <- struct{}{}:
+	default:
+		w.Post("script", func() { w.FireEvent(el, "error", false, false) })
+		return
+	}
 	go func() {
+		defer func() {
+			<-scriptFallbackSem
+			if r := recover(); r != nil {
+				w.Post("script", func() {
+					w.consoleOut("error", fmt.Sprintf("internal error loading script: %v", r))
+					w.FireEvent(el, "error", false, false)
+				})
+			}
+		}()
 		ctx, cancel := context.WithTimeout(w.ctx, 60*time.Second)
 		defer cancel()
 		sf, err := fetch(ctx)
@@ -326,6 +343,10 @@ func (w *Window) runScriptElement(el *dom.Node) {
 		})
 	}()
 }
+
+// scriptFallbackSem caps concurrent fallback/document.open() script
+// fetch goroutines so a script-insertion flood cannot exhaust goroutines.
+var scriptFallbackSem = make(chan struct{}, 64)
 
 // sheetsChanged invalidates the cached CSSOM style sheet list.
 func (w *Window) sheetsChanged() {

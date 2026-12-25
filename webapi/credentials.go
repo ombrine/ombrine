@@ -182,21 +182,35 @@ func (w *Window) installCredentials() {
 	rh := func(c *Call) *pkResponse { return HostAs[*pkResponse](c) }
 	ar.Getter("clientDataJSON", func(c *Call) js.Value { return rh(c).clientData })
 	aar := w.DefineClass("AuthenticatorAttestationResponse", "AuthenticatorResponse", nil, 0)
-	aar.Getter("attestationObject", func(c *Call) js.Value { return rh(c).attObj })
-	aar.Method("getTransports", 0, func(c *Call) js.Value { return w.StrArray(rh(c).create.Transports) })
+	att := func(c *Call) *pkResponse {
+		r := rh(c)
+		if r.create == nil {
+			c.TypeError("Illegal invocation")
+		}
+		return r
+	}
+	asrt := func(c *Call) *pkResponse {
+		r := rh(c)
+		if r.get == nil {
+			c.TypeError("Illegal invocation")
+		}
+		return r
+	}
+	aar.Getter("attestationObject", func(c *Call) js.Value { return att(c).attObj })
+	aar.Method("getTransports", 0, func(c *Call) js.Value { return w.StrArray(att(c).create.Transports) })
 	aar.Method("getAuthenticatorData", 0, func(c *Call) js.Value {
-		v, _ := w.NewArrayBuffer(rh(c).create.AuthenticatorData)
+		v, _ := w.NewArrayBuffer(att(c).create.AuthenticatorData)
 		return v
 	})
 	aar.Method("getPublicKey", 0, func(c *Call) js.Value {
-		v, _ := w.NewArrayBuffer(rh(c).create.PublicKey)
+		v, _ := w.NewArrayBuffer(att(c).create.PublicKey)
 		return v
 	})
-	aar.Method("getPublicKeyAlgorithm", 0, func(c *Call) js.Value { return Num(float64(rh(c).create.Alg)) })
+	aar.Method("getPublicKeyAlgorithm", 0, func(c *Call) js.Value { return Num(float64(att(c).create.Alg)) })
 	asr := w.DefineClass("AuthenticatorAssertionResponse", "AuthenticatorResponse", nil, 0)
-	asr.Getter("authenticatorData", func(c *Call) js.Value { return rh(c).authData })
-	asr.Getter("signature", func(c *Call) js.Value { return rh(c).signature })
-	asr.Getter("userHandle", func(c *Call) js.Value { return rh(c).userHandle })
+	asr.Getter("authenticatorData", func(c *Call) js.Value { return asrt(c).authData })
+	asr.Getter("signature", func(c *Call) js.Value { return asrt(c).signature })
+	asr.Getter("userHandle", func(c *Call) js.Value { return asrt(c).userHandle })
 
 	cc := w.DefineClass("CredentialsContainer", "", nil, 0)
 	cc.PromiseMethod("create", 0, func(c *Call) js.Value { return w.credCreate(c, st) })

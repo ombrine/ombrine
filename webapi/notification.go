@@ -121,7 +121,7 @@ func (w *Window) installNotifications() {
 		if opts != nil {
 			// dictionary members in lexicographic order (WebIDL)
 			if v := c.Get(opts, "actions"); !v.IsUndefined() {
-				actions = c.Sequence(v)
+				c.iterate(v, 2, func(x js.Value) { actions = append(actions, x) })
 			}
 			if v := c.Get(opts, "badge"); !v.IsUndefined() {
 				n.d.Badge = w.notificationURL(c, v)

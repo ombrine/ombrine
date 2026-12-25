@@ -352,7 +352,7 @@ func (w *Window) installSWObjectClasses(r *SWRegistry, key SWKey) {
 	nc.PromiseMethod("setHeaderValue", 1, func(c *Call) js.Value {
 		c.Need(1)
 		v, ok := byteString(c.Str(0))
-		if !ok || !isHeaderValue(v) {
+		if !ok || !isHeaderValue(v) || len(v) > 8192 {
 			return w.RejectedPromise(TypeErr("Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': The string provided is not a valid HTTP header field value."))
 		}
 		return setPreload(c, func(reg *swRegistration) error { reg.navPreloadHeader = v; return nil })

@@ -47,7 +47,11 @@ func (w *Window) setInnerXML(n *dom.Node, s string) error {
 // n, and the result is a fragment of n's document.
 func parseXMLFragment(n *dom.Node, s string) (*dom.Node, error) {
 	src := `<__wrap` + inScopeNamespaceDecls(n) + `>` + s + `</__wrap>`
-	d, err := xml.ParseString(src, xml.Options{})
+	d := dom.NewXMLDocument()
+	if n.OwnerDocument != nil {
+		d.SetBudget(n.OwnerDocument.Budget())
+	}
+	d, err := xml.ParseString(src, xml.Options{Document: d})
 	if err != nil {
 		return nil, DOMErr("SyntaxError", "The provided markup is not well-formed XML.")
 	}
@@ -469,10 +473,8 @@ func (w *Window) installParsers() {
 	}, 0)
 	dp.Method("parseFromString", 2, func(c *Call) js.Value {
 		c.Need(2)
-		src, typ := c.Str(0), c.Str(1)
-		if _, ok := trustedOf(c.Arg(0), ttHTML); !ok {
-			src = w.ttCompliant(c, ttHTML, src, "DOMParser parseFromString", ttExecErr("DOMParser", "parseFromString")) // trustedtypes.go
-		}
+		src := w.ttValue(c, c.Arg(0), ttHTML, false, "DOMParser parseFromString", ttExecErr("DOMParser", "parseFromString")) // trustedtypes.go
+		typ := c.Str(1)
 		switch typ {
 		case "text/html":
 			d, _ := html.ParseChecked(src, w.scriptParseOptions(w.doc.URL)) // interruptible, budgeted
@@ -480,7 +482,9 @@ func (w *Window) installParsers() {
 			d.ReadyState = "complete"
 			return w.Wrap(&d.Node)
 		case "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
-			d, err := xml.ParseString(src, xml.Options{URL: w.doc.URL, ContentType: typ})
+			xd := dom.NewXMLDocument()
+			xd.SetBudget(w.domBudget())
+			d, err := xml.ParseString(src, xml.Options{Document: xd, URL: w.doc.URL, ContentType: typ})
 			if err != nil {
 				// parsererror document
 				d = dom.NewXMLDocument()
