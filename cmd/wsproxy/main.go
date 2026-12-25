@@ -4,7 +4,7 @@
 // for it, then copies bytes both ways. TLS runs in the module, end to
 // end: for https the relay only sees ciphertext. Developer tool.
 //
-//	wsproxy [-addr 127.0.0.1:8090] [-token T] [-origin http://host:8080] [-allow-private] [-dns 1.1.1.1:53]
+//	wsproxy [-addr 127.0.0.1:8090] [-token T] [-origin http://host:8080] [-allow-private] [-dns 1.1.1.1:53] [-cert server.crt -key server.key -client-ca ca.crt]
 //
 // Rules: a request needs the token (WebSocket subprotocol "bgo.<token>";
 // a random one is generated and printed when -token is empty); only
@@ -122,7 +122,21 @@ func main() {
 	origins := flag.String("origin", "", "comma-separated page origins allowed to connect (default: any)")
 	allowPrivate := flag.Bool("allow-private", false, "allow loopback, private and link-local targets")
 	dns := flag.String("dns", "", "resolve target names with this DNS server (host:port) instead of the system resolver")
+	certFile := flag.String("cert", "", "TLS server certificate PEM file (reloaded automatically when updated)")
+	keyFile := flag.String("key", "", "TLS server private key PEM file (reloaded automatically when updated)")
+	clientCA := flag.String("client-ca", "", "PEM CA bundle for required client certificates (applied to every request including /dial)")
+	allowNoClientCert := flag.Bool("allow-no-client-cert", false, "allow WSS without -client-ca (unsafe unless the network already restricts who can connect, e.g. Tailscale)")
 	flag.Parse()
+	tlsOpts := tlsOptions{
+		CertFile:          *certFile,
+		KeyFile:           *keyFile,
+		ClientCAFile:      *clientCA,
+		AllowNoClientCert: *allowNoClientCert,
+	}
+	tlsCfg, _, err := buildTLSConfig(tlsOpts, log.Printf)
+	if err != nil {
+		log.Fatalf("wsproxy: %v", err)
+	}
 	r := &relay{token: *token, allowPrivate: *allowPrivate, origins: map[string]bool{}}
 	if *dns != "" {
 		if _, _, err := net.SplitHostPort(*dns); err != nil {
@@ -151,14 +165,24 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/dial", r.handler())
-	srv := &http.Server{
-		Addr:              *addr,
-		Handler:           mux,
-		ReadHeaderTimeout: statusTimeout,
-		IdleTimeout:       statusTimeout,
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatalf("wsproxy: listen %s: %v", *addr, err)
+	}
+	limited := newLimitListener(ln, r.connLimit()+max(r.connLimit(), 16))
+	srv := newHTTPServer(*addr, mux, tlsCfg)
+	if tlsCfg != nil {
+		tlsLn := newHandshakeLimitListener(limited, tlsCfg, defaultMaxTLSHandshakes, statusTimeout)
+		if tlsOpts.AllowNoClientCert {
+			log.Printf("wsproxy: warning: serving WSS without -client-ca (-allow-no-client-cert); make sure the network restricts who can connect")
+			log.Printf("wsproxy: listening on wss://%s/dial (NO client cert check, private targets allowed: %v)", *addr, *allowPrivate)
+		} else {
+			log.Printf("wsproxy: listening on wss://%s/dial (client cert required, private targets allowed: %v)", *addr, *allowPrivate)
+		}
+		log.Fatal(srv.Serve(tlsLn))
 	}
 	log.Printf("wsproxy: listening on ws://%s/dial (private targets allowed: %v)", *addr, *allowPrivate)
-	log.Fatal(srv.ListenAndServe())
+	log.Fatal(srv.Serve(limited))
 }
 
 // handler bounds the HTTP/WebSocket handshake and admission stages before

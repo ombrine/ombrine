@@ -43,26 +43,54 @@ Two programs run on your computer:
 
 ## Start it
 
+Because any device on your network that can open the page can read the
+relay token, serve Ombrine over HTTPS with access control. See
+[HTTPS for the web version](web-https.md) for three setups:
+
+- **Tailscale** (`tailscale serve` or `tailscale cert`) — easiest if
+  your computer and iPhone are already on a tailnet.
+- **Caddy** with `client_auth` — one hostname for both programs, with a
+  client certificate on the iPhone.
+- **Built-in HTTPS** — `wasmdemo` and `wsproxy` serve HTTPS directly
+  with `-cert`, `-key`, and `-client-ca`.
+
+Here is a quick built-in HTTPS setup on a home network:
+
 1. Unpack the archive and open a terminal in its folder.
 2. Find your computer's address on your network, for example
    `192.168.1.20`. On Linux, `ip -4 addr` shows it; on macOS, System
    Settings > Wi-Fi > Details; on Windows, `ipconfig`.
-3. Choose a secret token: any long random word. The relay only serves
-   pages that know it.
-4. Start the relay and the server, with your address and token in place
-   of the examples:
+3. Generate certificates for that address and bundle the client
+   certificate for your iPhone (see [HTTPS for the web version](web-https.md#client-certificates-and-iphone-setup)
+   for the iPhone install steps):
 
    ```sh
-   ./wsproxy -addr 192.168.1.20:8090 -token MY-SECRET-TOKEN \
-       -origin http://192.168.1.20:8080 &
-   ./wasmdemo -addr 192.168.1.20:8080 -wasm browser.wasm.gz \
-       -proxy ws://192.168.1.20:8090/dial -token MY-SECRET-TOKEN
+   ./wasmdemo -gen-certs ./certs -host 192.168.1.20
+   openssl pkcs12 -export -inkey certs/client.key -in certs/client.crt \
+       -certfile certs/ca.crt -out certs/client.p12
+   ```
+
+4. Install `certs/client.p12` and `certs/ca.crt` on the iPhone or iPad,
+   and enable full trust for the root CA under **Settings > General >
+   About > Certificate Trust Settings**.
+5. Choose a secret token: any long random word. Start the relay and the
+   server, with your address and token in place of the examples:
+
+   ```sh
+   ./wsproxy -addr 192.168.1.20:8444 -token MY-SECRET-TOKEN \
+       -origin https://192.168.1.20:8443 \
+       -cert certs/server.crt -key certs/server.key \
+       -client-ca certs/ca.crt &
+   ./wasmdemo -addr 192.168.1.20:8443 -wasm browser.wasm.gz \
+       -proxy wss://192.168.1.20:8444/dial -token MY-SECRET-TOKEN \
+       -cert certs/server.crt -key certs/server.key \
+       -client-ca certs/ca.crt
    ```
 
    On Windows, use `wsproxy.exe` and `wasmdemo.exe`, each in its own
    Command Prompt window, and put each command on one line.
-5. On the iPhone or iPad, open Safari and go to
-   `http://192.168.1.20:8080/`.
+6. On the iPhone or iPad, open Safari and go to
+   `https://192.168.1.20:8443/`.
 
 The first start downloads about 35 MB from your computer, which takes a
 few seconds on Wi-Fi. Then Ombrine opens with a demo page. Type an
@@ -72,7 +100,7 @@ To get a full-screen icon, tap the Share button in Safari, then **Add to
 Home Screen**.
 
 If your computer has a firewall, allow incoming connections on ports
-8080 and 8090 from your home network.
+8443 and 8444 from your home network.
 
 ## Using it
 
@@ -94,7 +122,7 @@ If your computer has a firewall, allow incoming connections on ports
   internet: anyone with the token could use your computer to browse.
   The relay refuses connections to your home network's own devices.
 - `wasmdemo` hands the token only to its own page, never to other
-  sites. Don't forward ports 8080 or 8090 on your router.
+  sites. Don't forward the server or relay ports on your router.
 
 ## Limits
 

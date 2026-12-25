@@ -3,7 +3,7 @@
 // browser runs inside another browser's <canvas>. Developer tool; see
 // README.md for the build.
 //
-//	wasmdemo [-addr 127.0.0.1:8080] [-wasm browser.wasm] [-proxy ws://host:8090/dial -token T] [-host name,...]
+//	wasmdemo [-addr 127.0.0.1:8080] [-wasm browser.wasm] [-proxy ws://host:8090/dial -token T] [-host name,...] [-cert server.crt -key server.key -client-ca ca.crt]
 //
 // -proxy and -token are handed to the page as browserGo.proxy/token: the
 // WebSocket relay (cmd/wsproxy) the module dials through. The page
@@ -30,6 +30,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,16 +97,60 @@ func main() {
 	home := flag.String("home", "", "first page (default http://demo.test/, built into the module)")
 	roots := flag.String("roots", "", "PEM bundle of trusted CAs handed to the module (default: the system bundle)")
 	hosts := flag.String("host", "", "comma-separated host names the page may be served under besides IP addresses and localhost (the relay settings are refused to other Host headers)")
+	certFile := flag.String("cert", "", "TLS server certificate PEM file (reloaded automatically when updated)")
+	keyFile := flag.String("key", "", "TLS server private key PEM file (reloaded automatically when updated)")
+	clientCA := flag.String("client-ca", "", "PEM CA bundle for required client certificates (applied to every request)")
+	allowNoClientCert := flag.Bool("allow-no-client-cert", false, "allow HTTPS without -client-ca (unsafe unless the network already restricts who can connect, e.g. Tailscale)")
+	genCerts := flag.String("gen-certs", "", "generate a private CA, server cert (for -host), and client cert in DIR, then exit")
 	flag.Parse()
+	if *genCerts != "" {
+		if err := generateCerts(*genCerts, splitList(*hosts)); err != nil {
+			log.Fatalf("wasmdemo: %v", err)
+		}
+		fmt.Printf("wasmdemo: wrote CA, server, and client certificates to %s\n", *genCerts)
+		fmt.Printf("To bundle the client certificate for an iPhone:\n  openssl pkcs12 -export -inkey %s -in %s -certfile %s -out %s\n",
+			filepath.Join(*genCerts, "client.key"),
+			filepath.Join(*genCerts, "client.crt"),
+			filepath.Join(*genCerts, "ca.crt"),
+			filepath.Join(*genCerts, "client.p12"))
+		return
+	}
+	tlsOpts := tlsOptions{
+		CertFile:          *certFile,
+		KeyFile:           *keyFile,
+		ClientCAFile:      *clientCA,
+		AllowNoClientCert: *allowNoClientCert,
+	}
+	tlsCfg, _, err := buildTLSConfig(tlsOpts, log.Printf)
+	if err != nil {
+		log.Fatalf("wasmdemo: %v", err)
+	}
 	found, err := checkWasm(*wasm)
 	if err != nil {
 		log.Fatalf("wasmdemo: %v (build it: see cmd/wasmdemo/README.md)", err)
 	}
+	if tlsCfg != nil && strings.HasPrefix(strings.ToLower(*proxy), "ws://") {
+		log.Printf("wasmdemo: warning: -proxy uses ws:// while serving HTTPS; browsers block mixed-content WebSockets, use wss://")
+	}
 	s := &server{wasm: *wasm, rootsPEM: loadRoots(*roots), hosts: splitList(*hosts)}
 	s.config, _ = json.Marshal(map[string]string{"proxy": *proxy, "token": *token, "home": *home})
-	srv := &http.Server{Addr: *addr, Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatalf("wasmdemo: listen %s: %v", *addr, err)
+	}
+	limited := newLimitListener(ln, defaultMaxConns)
+	srv := newHTTPServer(*addr, s.handler(), tlsCfg)
+	if tlsCfg != nil {
+		if tlsOpts.AllowNoClientCert {
+			log.Printf("wasmdemo: warning: serving HTTPS without -client-ca (-allow-no-client-cert); make sure the network restricts who can connect")
+			log.Printf("wasmdemo: serving https://%s/ (module %s, NO client cert check)", *addr, found)
+		} else {
+			log.Printf("wasmdemo: serving https://%s/ (module %s, client cert required)", *addr, found)
+		}
+		log.Fatal(srv.ServeTLS(limited, "", ""))
+	}
 	log.Printf("wasmdemo: serving http://%s/ (module %s)", *addr, found)
-	log.Fatal(srv.ListenAndServe())
+	log.Fatal(srv.Serve(limited))
 }
 
 // wasmPaths splits a -wasm path into the plain and gzipped module paths.
@@ -376,8 +421,15 @@ func (s *server) refuseConfig(r *http.Request) string {
 	default:
 		return "Sec-Fetch-Site " + quoteShort(site)
 	}
-	if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host && o != "https://"+r.Host {
-		return "Origin " + quoteShort(o)
+	if o := r.Header.Get("Origin"); o != "" {
+		wantHTTPS := "https://" + r.Host
+		if r.TLS != nil {
+			if o != wantHTTPS {
+				return "Origin " + quoteShort(o)
+			}
+		} else if o != "http://"+r.Host && o != wantHTTPS {
+			return "Origin " + quoteShort(o)
+		}
 	}
 	return ""
 }

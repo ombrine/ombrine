@@ -54,3 +54,56 @@ func TestCloseError(t *testing.T) {
 		t.Errorf("not cleaned: %d bytes", len(err.Error()))
 	}
 }
+
+func TestValidateRelayURL(t *testing.T) {
+	// Allowed combinations.
+	for _, tc := range []struct {
+		raw, proto string
+	}{
+		{"ws://127.0.0.1:8090/dial", "http:"},
+		{"wss://relay.example/dial", "http:"},
+		{"wss://relay.example/dial", "https:"},
+		{"WSS://relay.example/dial", "HTTPS:"},
+		{"ws://127.0.0.1:8090/dial", ""},
+	} {
+		u, err := validateRelayURL(tc.raw, tc.proto, "example.org")
+		if err != nil || u == nil {
+			t.Errorf("validateRelayURL(%q, %q) = %v, %v; want valid", tc.raw, tc.proto, u, err)
+		}
+	}
+
+	// Mixed content: ws:// relay on an https: page must fail immediately with
+	// a clear RelayError naming mixed content and wss://.
+	for _, tc := range []struct {
+		raw, proto string
+	}{
+		{"ws://relay.example:8090/dial", "https:"},
+		{"ws://127.0.0.1:8090/dial", "https:"},
+		{"WS://relay.example/dial", "HTTPS:"},
+	} {
+		_, err := validateRelayURL(tc.raw, tc.proto, "example.org")
+		if err == nil {
+			t.Fatalf("validateRelayURL(%q, %q) succeeded, want mixed-content error", tc.raw, tc.proto)
+		}
+		var re *RelayError
+		if !errors.As(err, &re) {
+			t.Fatalf("validateRelayURL(%q, %q): err = %T (%v), want *RelayError", tc.raw, tc.proto, err, err)
+		}
+		if re.Code != 0 || re.Timeout() || re.Host != "example.org" || re.Unwrap() != nil {
+			t.Errorf("unexpected RelayError fields: %+v", re)
+		}
+		msg := err.Error()
+		for _, want := range []string{"mixed content", "ws://", "https://", "wss://"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("mixed-content error %q missing %q", msg, want)
+			}
+		}
+	}
+
+	// Non-WebSocket or malformed URLs are still rejected.
+	for _, bad := range []string{"", "http://127.0.0.1:8090/dial", "https://relay.example/dial", "://bad"} {
+		if _, err := validateRelayURL(bad, "https:", "example.org"); err == nil {
+			t.Errorf("validateRelayURL(%q) unexpectedly succeeded", bad)
+		}
+	}
+}

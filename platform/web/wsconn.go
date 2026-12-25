@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"strconv"
 	"sync"
@@ -70,20 +69,18 @@ func (p *Proxy) DialContext(ctx context.Context, network, addr string) (net.Conn
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 		return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("web: bad port")}
 	}
-	u, err := url.Parse(p.URL)
-	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") {
-		return nil, errors.New("web: relay URL must be ws:// or wss://")
+	u, err := validateRelayURL(p.URL, pageProtocol(), host)
+	if err != nil {
+		return nil, &net.OpError{Op: "dial", Net: network, Addr: wsAddr(addr), Err: err}
 	}
 	q := u.Query()
 	q.Set("host", host)
 	q.Set("port", port)
 	u.RawQuery = q.Encode()
 	c := &wsConn{host: host, remote: wsAddr(addr), local: wsAddr("wasm"), wake: make(chan struct{}, 1), opened: make(chan struct{})}
-	var ws js.Value
-	if p.Token != "" {
-		ws = js.Global().Get("WebSocket").New(u.String(), "bgo."+p.Token)
-	} else {
-		ws = js.Global().Get("WebSocket").New(u.String())
+	ws, err := openWebSocket(u.String(), p.Token, host)
+	if err != nil {
+		return nil, &net.OpError{Op: "dial", Net: network, Addr: c.remote, Err: err}
 	}
 	ws.Set("binaryType", "arraybuffer")
 	c.ws = ws
@@ -105,6 +102,36 @@ func (p *Proxy) DialContext(ctx context.Context, network, addr string) (net.Conn
 }
 
 type wsAddr string
+
+func pageProtocol() string {
+	loc := js.Global().Get("location")
+	if !loc.Truthy() {
+		return ""
+	}
+	p := loc.Get("protocol")
+	if p.Type() != js.TypeString {
+		return ""
+	}
+	return p.String()
+}
+
+// openWebSocket calls new WebSocket(...) and turns any JS exception (such as
+// SecurityError or SyntaxError) into a RelayError so the module does not exit.
+func openWebSocket(rawURL, token, host string) (ws js.Value, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			msg := "WebSocket failed to open"
+			if e, ok := r.(error); ok && e.Error() != "" {
+				msg = e.Error()
+			}
+			err = &RelayError{Code: 0, Reason: "relay: " + cleanReason(msg), Host: host}
+		}
+	}()
+	if token != "" {
+		return js.Global().Get("WebSocket").New(rawURL, "bgo."+token), nil
+	}
+	return js.Global().Get("WebSocket").New(rawURL), nil
+}
 
 func (a wsAddr) Network() string { return "ws-relay" }
 func (a wsAddr) String() string  { return string(a) }

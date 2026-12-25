@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/tls"
 	"encoding/json"
 	"image/color"
 	"image/png"
@@ -99,6 +100,24 @@ func TestConfigCrossOriginRefused(t *testing.T) {
 	}
 	if w := get(t, h, "POST", "/config.json", "127.0.0.1:8080", nil); w.Code != http.StatusMethodNotAllowed || strings.Contains(w.Body.String(), testToken) {
 		t.Errorf("POST: status %d body %q", w.Code, w.Body.String())
+	}
+}
+
+// Over direct HTTPS (r.TLS != nil), an http:// Origin header for the same host
+// is cross-origin and must be refused.
+func TestConfigHTTPSOriginDowngradeRefused(t *testing.T) {
+	h := testServer(t).handler()
+	r := httptest.NewRequest("GET", "https://127.0.0.1:8443/config.json", nil)
+	r.Host = "127.0.0.1:8443"
+	r.TLS = &tls.ConnectionState{}
+	r.Header.Set("Origin", "http://127.0.0.1:8443")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("http Origin over TLS: status %d, want 403", w.Code)
+	}
+	if strings.Contains(w.Body.String(), testToken) {
+		t.Errorf("http Origin over TLS leaked token")
 	}
 }
 

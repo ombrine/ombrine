@@ -7,7 +7,9 @@ package web
 // frame with the same code and reason.
 
 import (
+	"errors"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -87,6 +89,25 @@ func closeError(code int, reason, host string) error {
 		reason = "relay: " + reason
 	}
 	return &RelayError{Code: code, Reason: reason, Host: host}
+}
+
+// validateRelayURL parses rawURL and checks that it uses ws:// or wss://.
+// When the hosting page is https:, a ws:// relay is mixed content (Chromium
+// throws SecurityError and Safari hangs until timeout), so it is rejected
+// immediately with a RelayError naming the problem.
+func validateRelayURL(rawURL, pageProtocol, host string) (*url.URL, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") {
+		return nil, errors.New("web: relay URL must be ws:// or wss://")
+	}
+	if strings.EqualFold(pageProtocol, "https:") && u.Scheme == "ws" {
+		return nil, &RelayError{
+			Code:   0,
+			Reason: "relay: mixed content: cannot use a ws:// relay on an https:// page (use wss://)",
+			Host:   host,
+		}
+	}
+	return u, nil
 }
 
 // cleanReason bounds the relay's text and drops control characters.

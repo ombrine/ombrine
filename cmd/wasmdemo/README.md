@@ -78,8 +78,25 @@ These checks only stop other web pages. They don't stop other machines on
 the same network: any device that can reach wasmdemo can fetch
 `/config.json` with a plain HTTP request and read the token, and plain HTTP
 can be observed on the network. Keep both programs on 127.0.0.1 (the
-default) unless every device on the network is yours; a LAN setup with
-pairing and HTTPS is planned.
+default) unless you serve them over HTTPS with access control; see
+[docs/web-https.md](../../docs/web-https.md) for Tailscale, Caddy with
+`client_auth`, and built-in HTTPS.
+
+Built-in HTTPS flags on both `wasmdemo` and `wsproxy`:
+
+- `-cert FILE` and `-key FILE`: serve HTTPS/WSS using the given PEM
+  certificate and private key (reloaded automatically when renewed,
+  checked at most once every 5 seconds during TLS handshakes).
+- `-client-ca FILE`: require and verify client certificates signed by
+  the given PEM CA bundle on every request, including `/dial`.
+- `-allow-no-client-cert`: explicit opt-out when `-cert` is set without
+  `-client-ca`. Without it, both programs refuse to start. Only use it
+  when the network itself restricts who can connect (such as a Tailscale
+  interface).
+
+`wasmdemo -gen-certs DIR -host NAME[,IP...]` generates a private CA, a
+server certificate, and a client certificate in `DIR` (without
+overwriting existing files) for built-in HTTPS setups.
 
 Page query parameters: `url` (first page), `proxy`, `token` (override
 config.json), `wasm` (module URL), `args` (extra command-line flags,
