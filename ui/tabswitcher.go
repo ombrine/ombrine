@@ -61,11 +61,13 @@ type swHit struct {
 const (
 	swNone = iota
 	swPlus
+	swPlusPriv // new private tab (header button or ⋮ menu)
 	swDone
 	swCard
 	swClose
-	swMenu     // the ⋮ button (phone_chrome.go)
-	swCloseAll // its "Close all tabs" row
+	swMenu         // the ⋮ button (phone_chrome.go)
+	swClosePrivate // its "Close private tabs" row
+	swCloseAll     // its "Close all tabs" row
 )
 
 func (b *Browser) tabSwitcherOpen() bool { return b.ph.sw.open }
@@ -101,6 +103,7 @@ func (b *Browser) openTabSwitcher() {
 		b.snapTab(t) // framemem.go: before the engine frees its frame
 		t.page.SetVisible(false)
 	}
+	b.syncSecureWindow()
 	b.dirtyCh = true
 }
 
@@ -114,23 +117,27 @@ func (b *Browser) closeTabSwitcher() {
 	if t := b.cur(); t != nil {
 		t.page.SetVisible(!b.winHidden) // winstate.go
 	}
+	b.syncSecureWindow()
 	b.dirtyCh, b.dirtyPg = true, true
 }
 
 // --- layout ---
 
 type swLayout struct {
-	plus, done geom.Rect
-	cols       int
-	cardW      float64
-	cardH      float64
-	contentH   float64 // height of the grid (scrollable)
+	plus, plusPriv, done geom.Rect
+	cols                 int
+	cardW                float64
+	cardH                float64
+	contentH             float64 // height of the grid (scrollable)
 }
 
 func (b *Browser) swLayout() swLayout {
 	W := b.uiW()
 	var L swLayout
 	L.plus = geom.RectXYWH(4, (swHeadH-phBtnS)/2, phBtnS, phBtnS)
+	if b.canOpenPrivateTabs() {
+		L.plusPriv = geom.RectXYWH(4+phBtnS, (swHeadH-phBtnS)/2, phBtnS, phBtnS)
+	}
 	L.done = geom.RectXYWH(W-4-swDoneW, (swHeadH-phBtnS)/2, swDoneW, phBtnS)
 	L.cols = max(2, int((W-swPad)/(swMinCardW+swPad)))
 	L.cardW = math.Max(1, (W-swPad*float64(L.cols+1))/float64(L.cols))
@@ -184,6 +191,8 @@ func (b *Browser) swHitAt(pt geom.Point) swHit {
 		switch {
 		case L.plus.Contains(pt):
 			return swHit{kind: swPlus}
+		case !L.plusPriv.Empty() && L.plusPriv.Contains(pt):
+			return swHit{kind: swPlusPriv}
 		case L.done.Contains(pt):
 			return swHit{kind: swDone}
 		}
@@ -217,7 +226,7 @@ func (b *Browser) tabSwitcherMouse(e platform.MouseEvent) bool {
 		if e.Button == platform.ButtonLeft {
 			sw.press = b.swHitAt(pt)
 		}
-		if sw.menu && sw.press.kind != swMenu && sw.press.kind != swCloseAll {
+		if sw.menu && sw.press.kind != swMenu && sw.press.kind != swCloseAll && sw.press.kind != swClosePrivate && sw.press.kind != swPlusPriv {
 			sw.menu, sw.dirty, b.dirtyCh = false, true, true // a press elsewhere closes the menu
 			sw.press = swHit{}
 		}
@@ -240,6 +249,10 @@ func (b *Browser) swActivate(h swHit) {
 	case swPlus:
 		b.closeTabSwitcher()
 		b.openNewTab() // newtab.go: focuses the address bar (soft keyboard)
+	case swPlusPriv:
+		sw.menu = false
+		b.closeTabSwitcher()
+		b.openNewPrivateTab()
 	case swDone:
 		b.closeTabSwitcher()
 	case swCard:
@@ -251,6 +264,9 @@ func (b *Browser) swActivate(h swHit) {
 		b.swCloseTab(h.t)
 	case swMenu:
 		sw.menu = !sw.menu
+	case swClosePrivate:
+		sw.menu = false
+		b.closePrivateTabs()
 	case swCloseAll:
 		b.swCloseAll() // phone_chrome.go
 	}
@@ -422,13 +438,24 @@ func (b *Browser) paintTabSwitcher(dirty image.Rectangle) image.Rectangle {
 	p.rect(geom.RectXYWH(0, swHeadH-1, W, 1), colBorder)
 	pc := L.plus.Min.Add(geom.Pt(L.plus.W()/2, L.plus.H()/2))
 	p.plus(pc.X, pc.Y, 8, 2, colIcon)
+	if !L.plusPriv.Empty() {
+		pp := L.plusPriv.Min.Add(geom.Pt(L.plusPriv.W()/2, L.plusPriv.H()/2))
+		paintPrivateGlyph(p, pp.X, pp.Y, colFocus)
+	}
 	title := i18n.T("tabswitcher.n_tabs", "{n, plural, one {# tab} other {# tabs}}", "n", len(b.tabs))
-	if b.cfg.Private || b.privateWindow() {
+	if b.curPrivate() {
 		title = i18n.T("tabswitcher.private_n_tabs", "Private: {n, plural, one {# tab} other {# tabs}}", "n", len(b.tabs))
 	}
 	tw := p.measure(title)
 	base := p.baseline(0, swHeadH)
-	p.text(title, (W-tw)/2, base, W-2*(swDoneW+8), colText)
+	leftEdge := L.plus.Max.X + 4
+	if !L.plusPriv.Empty() {
+		leftEdge = L.plusPriv.Max.X + 4
+	}
+	rightEdge := W - 4 - swDoneW - phBtnS - 4
+	maxTW := math.Max(1, rightEdge-leftEdge)
+	tx := math.Max(leftEdge, math.Min((W-tw)/2, rightEdge-math.Min(tw, maxTW)))
+	p.text(title, tx, base, maxTW, colText)
 	done := i18n.T("common.done", "Done")
 	p.text(done, L.done.Min.X+(L.done.W()-p.measure(done))/2, base, 0, colLink)
 	b.swPaintMenu(p) // phone_chrome.go: ⋮ and its menu
@@ -436,25 +463,49 @@ func (b *Browser) paintTabSwitcher(dirty image.Rectangle) image.Rectangle {
 }
 
 func (b *Browser) swPaintCard(p *painter, t *tab, r geom.Rect, active bool) {
-	p.round(r, 10, colToolbar)
+	priv := b.isTabPrivate(t)
+	cardBg, textCol, iconCol := colToolbar, colText, colIcon
+	if priv {
+		cardBg, textCol, iconCol = themePrivate.Toolbar, themePrivate.Text, themePrivate.Icon
+	}
+	p.round(r, 10, cardBg)
 	if active {
-		p.strokeRound(r.Inset(-1.5, -1.5, -1.5, -1.5), 11.5, 3, colFocus)
+		ring := colFocus
+		if priv {
+			ring = themePrivate.Focus
+		}
+		p.strokeRound(r.Inset(-1.5, -1.5, -1.5, -1.5), 11.5, 3, ring)
+	} else if priv {
+		p.strokeRound(r.Inset(0.5, 0.5, 0.5, 0.5), 10, 1.5, themePrivate.Focus)
 	} else {
 		p.strokeRound(r.Inset(0.5, 0.5, 0.5, 0.5), 10, 1, colBorder)
 	}
-	// title row: favicon, title, ×
+	// title row: favicon (or private glyph), title, ×
 	cy := r.Min.Y + swTitleH/2
-	ic := t.icon
-	if ic == nil {
-		ic = b.iconFor(t.url)
+	if priv {
+		paintPrivateGlyph(p, r.Min.X+18, cy, themePrivate.Focus)
+	} else {
+		ic := t.icon
+		if ic == nil {
+			ic = b.iconFor(t.url)
+		}
+		b.paintIcon(p, ic, glyphPage, r.Min.X+10, cy-8)
 	}
-	b.paintIcon(p, ic, glyphPage, r.Min.X+10, cy-8)
 	cr := swCloseRect(r)
-	p.text(clipRunes(tabTitle(t), 200), r.Min.X+32, p.baseline(r.Min.Y, swTitleH), math.Max(1, cr.Min.X-r.Min.X-32), colText)
-	p.cross(cr.Min.X+cr.W()/2, cr.Min.Y+cr.H()/2, 5, 1.8, colIcon)
-	// thumbnail
+	p.text(clipRunes(tabTitle(t), 200), r.Min.X+32, p.baseline(r.Min.Y, swTitleH), math.Max(1, cr.Min.X-r.Min.X-32), textCol)
+	p.cross(cr.Min.X+cr.W()/2, cr.Min.Y+cr.H()/2, 5, 1.8, iconCol)
+	// thumbnail (never captured or shown for private tabs)
 	tr := geom.Rect{Min: geom.Pt(r.Min.X+4, r.Min.Y+swTitleH), Max: geom.Pt(r.Max.X-4, r.Max.Y-4)}
 	if tr.Empty() {
+		return
+	}
+	if priv {
+		p.rect(tr, themePrivate.Chrome)
+		cx, cy := tr.Min.X+tr.W()/2, tr.Min.Y+tr.H()/2-10
+		paintPrivateGlyph(p, cx, cy, themePrivate.Focus)
+		lbl := i18n.T("tabswitcher.private_card", "Private tab")
+		lw := p.measure(lbl)
+		p.text(lbl, tr.Min.X+math.Max(6, (tr.W()-lw)/2), cy+26, math.Max(1, tr.W()-12), themePrivate.TextDim)
 		return
 	}
 	if th := b.swThumb(t, tr); th != nil {

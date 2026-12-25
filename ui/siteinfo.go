@@ -236,10 +236,11 @@ func (b *Browser) siteInfoItems() []popItem {
 		items = append(items, popItem{kind: itemSecurity, id: "userca", icon: siteSecureUserCA, label: i18n.T("siteinfo.user_ca", "Verified by a certificate you added")})
 	}
 	key := profile.SiteKey(u)
-	if key == "" || b.prof == nil {
+	prof := b.tabProfile(b.pop.tab)
+	if key == "" || prof == nil {
 		return items
 	}
-	ps := b.prof.Prefs()
+	ps := prof.Prefs()
 	g, eff := ps.Get(), ps.For(u)
 	if t := b.pop.tab; t != nil {
 		if tier, ok := t.js.get(jsKey(u)); ok {
@@ -301,14 +302,15 @@ func (b *Browser) siteInfoItems() []popItem {
 func (b *Browser) setSiteToggle(field string, v, global bool) {
 	u, err := url.Parse(b.pop.url)
 	key := profile.SiteKey(u)
-	if err != nil || key == "" || b.prof == nil {
+	prof := b.tabProfile(b.pop.tab)
+	if err != nil || key == "" || prof == nil {
 		return
 	}
 	tg := toggleFor(v, global)
 	if t := b.pop.tab; field == "js" && t != nil {
 		t.js.del(jsKey(u)) // the saved choice replaces the tab's temporary one (jsbutton.go)
 	}
-	b.prof.Prefs().UpdateSite(key, func(s *profile.SiteSettings) {
+	prof.Prefs().UpdateSite(key, func(s *profile.SiteSettings) {
 		switch field {
 		case "js":
 			s.JavaScript = tg

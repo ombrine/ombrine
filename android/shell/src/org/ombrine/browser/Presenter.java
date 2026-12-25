@@ -52,7 +52,10 @@ final class Presenter {
         sh = height;
     }
 
-    synchronized void clearSurface() {
+    synchronized void clearSurface(Surface s) {
+        // Only clear if s is still the active surface: an older Activity
+        // finishing late (relaunch, update) must not wipe the live one.
+        if (s != null && surface != s) return;
         closeWriter();
         surface = null;
     }
@@ -109,7 +112,14 @@ final class Presenter {
 
     /** Shows buffer buf of generation g, if it matches the surface. */
     synchronized void draw(int g, int buf, int seq) {
-        if (g != gen || map == null || buf < 0 || buf >= nbuf || surface == null || !surface.isValid() || w != sw || h != sh) {
+        if (g != gen || map == null || buf < 0 || buf >= nbuf || surface == null || !surface.isValid()) {
+            return;
+        }
+        if (w != sw || h != sh) {
+            // Buffer dimensions do not match the live surface (e.g. a
+            // size change raced connect): re-send CONFIG so Go resizes
+            // instead of dropping frames indefinitely.
+            shell.requestResync();
             return;
         }
         long t0 = System.nanoTime();
@@ -148,9 +158,12 @@ final class Presenter {
             }
             writer.queueInputImage(img);
         } catch (Exception e) {
-            // the surface went away under us: drop the frame
+            // the surface went away or wasn't ready yet: drop and ask for a
+            // repaint if the surface is still valid so a transient failure
+            // cannot leave a static page black
             Log.i(Shell.TAG, "draw: " + e);
             closeWriter();
+            if (surface != null && surface.isValid()) shell.requestResync();
             return;
         }
         stats(t0, seq);

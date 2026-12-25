@@ -30,6 +30,7 @@ type (
 	TextInputStater     = ptypes.TextInputStater
 	VideoLayer          = ptypes.VideoLayer
 	VideoLayerer        = ptypes.VideoLayerer
+	WindowSecurer       = ptypes.WindowSecurer
 )
 
 const (

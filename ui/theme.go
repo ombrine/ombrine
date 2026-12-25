@@ -468,6 +468,9 @@ func (b *Browser) pagesPreferDark() bool { return b.theme.dark }
 
 // chromeTheme returns the window's chrome theme.
 func (b *Browser) chromeTheme() *Theme {
+	if b.curPrivate() {
+		return &themePrivate
+	}
 	if b.theme.cur == nil {
 		return &themeLight
 	}

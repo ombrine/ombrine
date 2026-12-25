@@ -130,8 +130,8 @@ type downloadsUI struct {
 func init() {
 	menuDownloads = func(b *Browser) { b.openInternal("about:downloads") }
 	printSaved = func(b *Browser, path string, size int64) {
-		if b.dl.m != nil {
-			b.dl.m.AddFile(path, size, "")
+		if m := b.tabDownloads(b.cur()); m != nil {
+			m.AddFile(path, size, "")
 		}
 	}
 }
@@ -1938,12 +1938,22 @@ func saveFieldIndex(p *painter, field []rune, tx, x float64) int {
 
 // dlConfigure gives a tab's engine page the download manager.
 func (b *Browser) dlConfigure(t *tab, cfg *engine.Config) {
-	if b.dl.m == nil {
-		return
+	if t != nil && t.priv {
+		if pm := b.privateTabDownloads(); pm != nil {
+			cfg.Downloads = pm
+			if b.prof != nil {
+				cfg.RegularDownloads = func() (*download.Manager, func()) { return lendDownloads(b.prof) }
+			}
+		}
 	}
-	cfg.Downloads = b.dl.m
-	if reg := regularProfileOf(b.prof); reg != nil {
-		cfg.RegularDownloads = func() (*download.Manager, func()) { return lendDownloads(reg) } // alwaysprivate.go
+	if cfg.Downloads == nil {
+		if b.dl.m == nil {
+			return
+		}
+		cfg.Downloads = b.dl.m
+		if reg := regularProfileOf(b.prof); reg != nil {
+			cfg.RegularDownloads = func() (*download.Manager, func()) { return lendDownloads(reg) } // alwaysprivate.go
+		}
 	}
 	// a tab a page opened only for a download closes, as in Chromium
 	cfg.OnDownloadInEmptyTab = func() {
@@ -1976,7 +1986,7 @@ func (b *Browser) dlTabClosed(t *tab) {
 	for _, pr := range drop {
 		pr.decide(false, false)
 	}
-	if b.dl.m != nil && t.page != nil {
-		b.dl.m.ForgetTab(t.page)
+	if m := b.tabDownloads(t); m != nil && t.page != nil {
+		m.ForgetTab(t.page)
 	}
 }

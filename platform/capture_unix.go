@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"browser/platform/internal/hostsvc"
 	"browser/platform/pipewire"
 	"browser/platform/pulse"
 	"browser/platform/v4l2"
@@ -26,7 +27,12 @@ type unixCapture struct{ noCapture }
 
 var unixCaptureBackend CaptureBackend = unixCapture{}
 
-func nativeCapture() CaptureBackend { return unixCaptureBackend }
+func nativeCapture() CaptureBackend {
+	if h := hostsvc.Get(); h != nil && h.Capture != nil {
+		return h.Capture
+	}
+	return unixCaptureBackend
+}
 
 // Devices merges the audio devices of the sound server with the V4L2
 // cameras. A missing sound server or V4L2 support only removes those

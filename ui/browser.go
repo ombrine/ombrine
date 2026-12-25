@@ -138,6 +138,7 @@ type tab struct {
 	x         tabExt              // pinned, group, audio, memory saver, owning window (tabs_state.go)
 	js        tabJS               // temporary per-site JavaScript choices (jsbutton.go)
 	ctr       tabCtr              // container (containers.go)
+	priv      bool                // in-window private tab (privatetabs.go)
 	xl        *xlTab              // in-page translation (translate.go)
 	sec       tabSec              // the engine's security state of the shown URL (siteinfo.go)
 	vlayers   []engine.VideoLayer // guarded by mu (videolayer.go)
@@ -233,6 +234,8 @@ type Browser struct {
 	ntf notifUI // web notification toasts (notifications.go)
 
 	spell spellUIState // spell checker and page context menu (spellcheck.go)
+
+	privTabs privTabsState // in-window private tabs on single-window platforms (privatetabs.go)
 
 	pw pwUI // password manager: key icon, save bubble (passwords.go)
 
@@ -525,7 +528,13 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 	t := &tab{zoom: b.defaultZoom(), title: "New Tab"} // i18n:ignore: stored placeholder, translated when shown (tabTitle)
 	t.x.host.Store(b)
 	t.x.sandbox = sb
-	t.ctr.id = b.ctrNext // containers.go
+	if b.privTabs.next && b.canOpenPrivateTabs() {
+		if b.acquirePrivateTab() {
+			t.priv = true
+		}
+	} else {
+		t.ctr.id = b.ctrNext // containers.go
+	}
 	t.page = b.newEnginePage(t)
 	b.tabs = append(b.tabs, t)
 	b.switchTab(len(b.tabs) - 1)
@@ -581,7 +590,9 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 		OnFavicon: func(img image.Image) {
 			t.post(func(b *Browser) {
 				t.icon = img
-				b.rememberFavicon(t.url, img) // bookmarkbar.go
+				if !b.isTabPrivate(t) {
+					b.rememberFavicon(t.url, img) // bookmarkbar.go
+				}
 				b.dirtyCh = true
 			})
 		},
@@ -685,11 +696,15 @@ func (b *Browser) closeTab(i int) {
 	b.inspectTabClosed(t)  // inspect.go
 	b.forgetTab(t)         // tabforget.go
 	b.closePage(t.page)
+	if t.priv {
+		b.releasePrivateTab()
+	}
 	// (slices.Delete clears the vacated slot: a stale pointer there kept
 	// the closed tab and its page alive)
 	b.tabs = slices.Delete(b.tabs, i, i+1)
 	b.tabRemoved(t) // tabs_state.go
 	if len(b.tabs) == 0 {
+		b.syncSecureWindow()
 		b.quit = true
 		return
 	}
@@ -737,6 +752,7 @@ func (b *Browser) switchTab(i int) {
 	b.updateCursor()
 	b.caretOK = false
 	b.syncVideoLayers()
+	b.syncSecureWindow()
 }
 
 func displayURL(s string) string {

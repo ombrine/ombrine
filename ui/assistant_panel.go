@@ -380,7 +380,7 @@ func (b *Browser) assistStatus() (ok bool, why string, inSettings bool) {
 		return false, i18n.T("assistant_panel.unavailable", "The assistant is not available in this window."), false
 	}
 	s := x.settings()
-	if (b.privateWindow() || b.cfg.Private) && !s.PrivateWindows {
+	if b.curPrivate() && !s.PrivateWindows {
 		return false, i18n.T("assistant_panel.off_private", "The AI assistant is off in private windows. You can allow it in Settings, section AI assistant."), true
 	}
 	if !x.configured(s) {

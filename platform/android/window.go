@@ -68,6 +68,7 @@ type Window struct {
 	lastSeq  uint32
 	visible  bool
 	fullscr  bool
+	secure   bool
 	touchRaw bool
 	schemeFn func(ptypes.ColorScheme)
 	imeShown bool       // an editable is described to the shell
@@ -401,6 +402,7 @@ func (w *Window) allocLocked(bw, bh int) error {
 
 func (w *Window) lifecycle(s ptypes.LifecycleState) {
 	w.mu.Lock()
+	wasVisible := w.visible
 	switch s {
 	case ptypes.LifecycleStopped:
 		w.visible = false
@@ -417,6 +419,11 @@ func (w *Window) lifecycle(s ptypes.LifecycleState) {
 		w.emitAll(w.ime.finish())
 	case ptypes.LifecycleStarted:
 		w.emit(ptypes.ExposeEvent{Rect: image.Rect(0, 0, bw, bh)})
+	case ptypes.LifecycleResumed:
+		if !wasVisible {
+			// A reconnect replay can deliver Resumed without Started.
+			w.emit(ptypes.ExposeEvent{Rect: image.Rect(0, 0, bw, bh)})
+		}
 	}
 	w.emit(ptypes.LifecycleEvent{State: s})
 	switch s {
@@ -643,6 +650,19 @@ func (w *Window) IsFullscreen() bool {
 // MoveToBack sends the app to the background (Back with nothing left
 // to go back to).
 func (w *Window) MoveToBack() { w.c.send(gMoveToBack, nil) }
+
+// SetSecure toggles Android's FLAG_SECURE so screenshots and the
+// recent-apps switcher hide private tabs (ptypes.WindowSecurer).
+func (w *Window) SetSecure(on bool) {
+	w.mu.Lock()
+	if w.secure == on {
+		w.mu.Unlock()
+		return
+	}
+	w.secure = on
+	w.mu.Unlock()
+	w.c.send(gSecure, new(enc).bool(on).b)
+}
 
 // SetTouchEvents switches between raw TouchEvents and the gesture
 // fallback (ptypes.TouchEventer).
@@ -904,6 +924,7 @@ var (
 	_ ptypes.TouchEventer      = (*Window)(nil)
 	_ ptypes.Backgrounder      = (*Window)(nil)
 	_ ptypes.FileDialoger      = (*Window)(nil)
+	_ ptypes.WindowSecurer     = (*Window)(nil)
 )
 
 // Debug dumps (DEBUG): requested through `adb shell dumpsys activity

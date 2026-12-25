@@ -155,7 +155,7 @@ func (b *Browser) siteZoomOnURL(t *tab, s string) {
 // rememberSiteZoom stores a tab's zoom (after Ctrl+/-/0) for its site;
 // the default zoom removes the site's entry.
 func (b *Browser) rememberSiteZoom(t *tab) {
-	if b.set.prefs == nil || b.cfg.DPR <= 0 || t.page != nil && t.page.ShowsPDFViewer() {
+	if b.set.prefs == nil || b.cfg.DPR <= 0 || b.isTabPrivate(t) || t.page != nil && t.page.ShowsPDFViewer() {
 		return
 	}
 	u, _ := url.Parse(t.url)
@@ -256,7 +256,7 @@ func (b *Browser) sessionSnapshot() profile.Session {
 	var s profile.Session
 	groups := map[*tabGroup]int{}
 	for i, t := range b.tabs {
-		if isNewTabURL(t.url) { // newtab.go
+		if t.priv || isNewTabURL(t.url) { // privatetabs.go, newtab.go
 			continue
 		}
 		if i == b.active {

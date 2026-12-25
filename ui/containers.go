@@ -173,6 +173,11 @@ func newContainerLoader(base *netload.Loader, cp *profile.Profile) *netload.Load
 
 // tabProfile and tabLoader are the profile and loader of t's pages.
 func (b *Browser) tabProfile(t *tab) *profile.Profile {
+	if t != nil && t.priv {
+		if pp, _, ok := b.privateTabProfile(); ok {
+			return pp
+		}
+	}
 	if t != nil && t.ctr.id != "" {
 		if cp, _, ok := b.containerPage(t.ctr.id); ok {
 			return cp
@@ -182,6 +187,11 @@ func (b *Browser) tabProfile(t *tab) *profile.Profile {
 }
 
 func (b *Browser) tabLoader(t *tab) *netload.Loader {
+	if t != nil && t.priv {
+		if _, l, ok := b.privateTabProfile(); ok {
+			return l
+		}
+	}
 	if t != nil && t.ctr.id != "" {
 		if _, l, ok := b.containerPage(t.ctr.id); ok {
 			return l
@@ -259,6 +269,9 @@ func (b *Browser) assignedContainer(u string) string {
 // that container instead (t closes if it was a new tab page) and true is
 // returned.
 func (b *Browser) redirectToContainer(t *tab, u string) bool {
+	if b.isTabPrivate(t) {
+		return false
+	}
 	id := b.assignedContainer(u)
 	if id == "" || id == t.ctr.id {
 		return false

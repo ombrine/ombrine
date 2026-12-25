@@ -46,6 +46,12 @@ func (b *Browser) handleLifecycle(e platform.LifecycleEvent) {
 	case platform.LifecycleStopped:
 		b.vlStopped = true
 		b.syncVideoLayers()
+		// Release camera and microphone when the app goes to background.
+		for _, tb := range b.tabs {
+			if tb.page != nil {
+				tb.page.StopCapture()
+			}
+		}
 		if t != nil {
 			t.page.SetVisible(false)
 		}
@@ -60,6 +66,15 @@ func (b *Browser) handleLifecycle(e platform.LifecycleEvent) {
 		}
 		b.syncVideoLayers()
 		b.dirtyCh, b.dirtyPg = true, true
+	case platform.LifecycleResumed:
+		if b.vlStopped {
+			b.vlStopped = false
+			if t != nil {
+				t.page.SetVisible(!b.winHidden)
+			}
+			b.syncVideoLayers()
+			b.dirtyCh, b.dirtyPg = true, true
+		}
 	}
 }
 
@@ -116,7 +131,7 @@ func (b *Browser) addrTextInputState(r image.Rectangle) bool {
 	st := platform.TextInputState{
 		Kind:       platform.TextInputURL,
 		Action:     platform.ActionGo,
-		NoLearning: b.privateWindow() || b.cfg.Private,
+		NoLearning: b.curPrivate(),
 		Rect:       r,
 		CompStart:  -1,
 		CompEnd:    -1,

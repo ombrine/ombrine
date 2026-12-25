@@ -63,7 +63,7 @@ func (b *Browser) pageTextInputState() bool {
 	}
 	st := rep.State
 	st.Rect = st.Rect.Add(b.pageOrigin())
-	st.NoLearning = st.NoLearning || b.privateWindow() || b.cfg.Private
+	st.NoLearning = st.NoLearning || b.curPrivate()
 	if rep.Gesture && rep.FocusSeq != pt.seq {
 		// focus() from a tap or click the page handled, maybe later than
 		// the backend's own tap window (a slow page)

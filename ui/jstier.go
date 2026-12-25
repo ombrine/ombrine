@@ -59,7 +59,7 @@ func (b *Browser) jsTierItems() []popItem {
 	}
 	rem := popItem{kind: itemToggle, id: "js-remember", label: i18n.T("jstier.remember_for", "Remember for {site}", "site", site), on: v.remembered && !v.temp}
 	switch {
-	case !v.canSave && b.cfg.Private:
+	case !v.canSave && b.isTabPrivate(t):
 		rem.disabled, rem.hint = true, i18n.T("jstier.not_remembered_private", "Not remembered in private windows")
 	case !v.canSave:
 		rem.disabled, rem.hint = true, i18n.T("jstier.not_remembered_files", "Not remembered for local files")
@@ -191,8 +191,12 @@ func paintJSFirstParty(p *painter, tile geom.Rect, base float64, temp bool) {
 // other containers start from their own profile's choices.
 
 // openTabFromTab opens a tab requested by opener's page, in opener's
-// container, with opener's temporary JavaScript tiers.
+// container (or private session), with opener's temporary JavaScript tiers.
 func (b *Browser) openTabFromTab(opener *tab, r engine.NewTabRequest) {
+	if opener != nil && opener.priv {
+		b.withPrivateTab(func() { b.jsFromOpener(opener, func() { b.openTabFromPage(r) }) })
+		return
+	}
 	b.jsFromOpener(opener, func() { b.openTabFromPageIn(opener.ctr.id, r) }) // containers.go
 }
 

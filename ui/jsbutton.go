@@ -148,7 +148,7 @@ func (b *Browser) jsViewOf(t *tab) jsView {
 			v.scripts = n
 		}
 	}
-	v.canSave = !b.cfg.Private && v.key != "file:"
+	v.canSave = !b.isTabPrivate(t) && v.key != "file:"
 	return v
 }
 
@@ -262,7 +262,7 @@ func (b *Browser) jsTooltip(name string) string {
 		switch {
 		case !v.usable:
 			return i18n.T("jsbutton.pin_remember", "Remember the JavaScript choice")
-		case !v.canSave && b.cfg.Private:
+		case !v.canSave && b.isTabPrivate(b.cur()):
 			return i18n.T("jsbutton.pin_private", "Choices are not remembered in private windows")
 		case !v.canSave:
 			return i18n.T("jsbutton.pin_files", "Choices for local files are not remembered")

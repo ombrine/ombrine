@@ -71,18 +71,23 @@ const (
 	gHaptic      = 115 // kind u32 (1 long press)
 	gOpenFile    = 116 // mime str; 1 fd (superseded by reqOpenFile, which answers; the shell still accepts it)
 	gVideoLayers = 117 // count u32 (0..4), then count × {id, dst(4), clip(4), flags, z}
+	gSecure      = 118 // on u32 (1 sets FLAG_SECURE, 0 clears it)
 )
 
 // Request kinds (gRequest), answered by sReply with the same req id.
 const (
-	reqClipboard = 1 // → 1 item: the clipboard text
-	reqOpenFiles = 2 // flags 1 multiple; items: MIME types → n items (display names) + n fds
-	reqCreate    = 3 // items: name, MIME type → 1 item (display name) + 1 fd (read-write)
-	reqProtect   = 4 // items: vault id, key → 1 item: blob
-	reqUnprotect = 5 // items: vault id, blob → 1 item: key
-	reqDownload  = 6 // items: name, MIME type; 1 fd (the finished file, read-only) → 1 item (content URI)
-	reqDefault   = 7 // no items: ask for the default-browser role → OK, Cancelled
-	reqOpenFile  = 8 // items: MIME type, name; 1 fd (a regular file for ACTION_VIEW) → OK at once, NotFound: no app
+	reqClipboard      = 1  // → 1 item: the clipboard text
+	reqOpenFiles      = 2  // flags 1 multiple; items: MIME types → n items (display names) + n fds
+	reqCreate         = 3  // items: name, MIME type → 1 item (display name) + 1 fd (read-write)
+	reqProtect        = 4  // items: vault id, key → 1 item: blob
+	reqUnprotect      = 5  // items: vault id, blob → 1 item: key
+	reqDownload       = 6  // items: name, MIME type; 1 fd (the finished file, read-only) → 1 item (content URI)
+	reqDefault        = 7  // no items: ask for the default-browser role → OK, Cancelled
+	reqOpenFile       = 8  // items: MIME type, name; 1 fd (a regular file for ACTION_VIEW) → OK at once, NotFound: no app
+	reqCaptureDevices = 12 // no items → 6*N items (kind, id, label, facing, default, formats)
+	reqCapturePerm    = 13 // 1 item ("camera"|"microphone") → OK, Cancelled
+	reqAudioCapture   = 14 // flags 1 voice; items: id, rate, ch, frames; 1 fd (stream socket) → 2 items: rate, procFlags
+	reqVideoCapture   = 15 // items: id, w, h, fps; 1 fd (stream socket) → 3 items: w, h, fps
 )
 
 // Reply statuses.

@@ -235,3 +235,74 @@ func TestBadToken(t *testing.T) {
 		t.Fatal("wrong token accepted")
 	}
 }
+
+func TestLifecycleStoppedThenResumedAndSecure(t *testing.T) {
+	exitAfterLoss = 0
+	defer hostsvc.Set(nil)
+	dir, err := os.MkdirTemp("", "omb-lc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "s.sock")
+	token := "00112233445566778899aabbccddeeff"
+	pr, pw := io.Pipe()
+	go fmt.Fprintln(pw, token)
+	shc := make(chan *fakeShell, 1)
+	go func() {
+		for i := 0; i < 500; i++ {
+			c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+			if err == nil {
+				s := &fakeShell{t: t, c: c}
+				s.send(sHello, new(enc).u32(ProtocolVersion).u32(37).str(token).b)
+				s.recv(gHello)
+				s.send(sConfig, configMsg(32, 32))
+				shc <- s
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		shc <- nil
+	}()
+	w, err := openAt(path, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := <-shc
+	defer sh.c.Close()
+	bm := sh.recv(gBuffers)
+	closeFDs(bm.fds)
+
+	// Transition Stopped -> Resumed directly (no Started in between, as can
+	// happen on reconnect replay): must emit ExposeEvent and allow Present.
+	sh.send(sLifecycle, new(enc).u32(uint32(ptypes.LifecycleStopped)).b)
+	nextEvent(t, w, func(e ptypes.Event) bool {
+		lc, ok := e.(ptypes.LifecycleEvent)
+		return ok && lc.State == ptypes.LifecycleStopped
+	})
+	sh.send(sLifecycle, new(enc).u32(uint32(ptypes.LifecycleResumed)).b)
+	nextEvent(t, w, func(e ptypes.Event) bool {
+		_, ok := e.(ptypes.ExposeEvent)
+		return ok
+	})
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	if err := w.Present(img, img.Rect); err != nil {
+		t.Fatal(err)
+	}
+	fm := sh.recv(gFrame)
+	d := newDec(fm.p)
+	gen, buf := d.u32(), d.u32()
+	sh.send(sAck, new(enc).u32(gen).u32(buf).b)
+
+	// WindowSecurer (FLAG_SECURE): deduplicated toggle messages.
+	w.SetSecure(true)
+	w.SetSecure(true) // deduped
+	sm := sh.recv(gSecure)
+	if v, ok := parseU32(sm.p); !ok || v != 1 {
+		t.Fatalf("expected gSecure=1, got %v %v", v, ok)
+	}
+	w.SetSecure(false)
+	sm = sh.recv(gSecure)
+	if v, ok := parseU32(sm.p); !ok || v != 0 {
+		t.Fatalf("expected gSecure=0, got %v %v", v, ok)
+	}
+}

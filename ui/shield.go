@@ -183,10 +183,11 @@ func (b *Browser) shieldItems() []popItem {
 		blocked, _, active = t.page.ContentBlocking()
 	}
 	key := profile.SiteKey(u)
-	if key == "" || b.prof == nil || !active {
+	prof := b.tabProfile(b.pop.tab)
+	if key == "" || prof == nil || !active {
 		items = append(items, popItem{kind: itemNote, id: "cbnone", label: i18n.T("shield.nothing", "Nothing is blocked on this page")})
 	} else {
-		ps := b.prof.Prefs()
+		ps := prof.Prefs()
 		g, eff := ps.Get(), ps.For(u)
 		hint := i18n.T("shield.off_site", "Off for this site")
 		if eff.ContentBlocking {

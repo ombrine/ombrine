@@ -120,7 +120,7 @@ func (b *Browser) saveFieldState(d *saveDialog, fr geom.Rect, st *saveIME) platf
 	s := platform.TextInputState{
 		Kind:       platform.TextInputURL, // a path: no autocorrect, a "/" key
 		Action:     platform.ActionDone,
-		NoLearning: b.privateWindow() || b.cfg.Private,
+		NoLearning: b.curPrivate(),
 		Rect:       image.Rect(int(x*b.scale), int((fr.Min.Y+6)*b.scale), int(x*b.scale)+1, int(math.Ceil((fr.Max.Y-6)*b.scale))),
 		Text:       string(d.field),
 		CompStart:  -1,

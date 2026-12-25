@@ -276,3 +276,11 @@ type VideoLayer struct {
 type VideoLayerer interface {
 	SetVideoLayers(layers []VideoLayer)
 }
+
+// WindowSecurer is optionally implemented by windows that can hide their
+// contents from system screenshots and the recent-apps switcher
+// (Android WindowManager.LayoutParams.FLAG_SECURE) while private content
+// is shown.
+type WindowSecurer interface {
+	SetSecure(on bool)
+}

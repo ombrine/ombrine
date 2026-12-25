@@ -141,14 +141,14 @@ type histRow struct {
 // assistSaveAllowed reports whether chats of this window may be saved.
 func (b *Browser) assistSaveAllowed(s assistant.Settings) bool {
 	x := b.assistApp()
-	return s.SaveChats && x != nil && x.prof != nil && !x.prof.InMemory() && !b.privateWindow() && !b.cfg.Private
+	return s.SaveChats && x != nil && x.prof != nil && !x.prof.InMemory() && !b.curPrivate()
 }
 
 // assistHistoryOffered: the history button is shown in regular windows
 // once saving is on or saved chats exist.
 func (b *Browser) assistHistoryOffered() bool {
 	x := b.assistApp()
-	if x == nil || x.prof == nil || x.prof.InMemory() || b.privateWindow() || b.cfg.Private {
+	if x == nil || x.prof == nil || x.prof.InMemory() || b.curPrivate() {
 		return false
 	}
 	return x.settings().SaveChats || x.chatCount() > 0

@@ -125,7 +125,14 @@ func (b *Browser) captureIconRect() geom.Rect {
 	if b.pwKeyShown() {
 		x -= 30
 	}
-	return geom.RectXYWH(x, kr.Min.Y, 28, kr.H())
+	w, h := 28.0, kr.H()
+	y := kr.Min.Y
+	if h > 30 {
+		y += (h - 30) / 2
+		h = 30
+		w = 30
+	}
+	return geom.RectXYWH(x, y, w, h)
 }
 
 // paintCaptureIcon draws the address-bar capture icon (paintChrome).

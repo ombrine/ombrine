@@ -34,7 +34,7 @@ type closedTab struct {
 
 // rememberClosed records tab t (about to be closed from position i).
 func (b *Browser) rememberClosed(t *tab, i int) {
-	if t == nil || isNewTabURL(t.url) {
+	if t == nil || b.isTabPrivate(t) || isNewTabURL(t.url) {
 		return
 	}
 	c := closedTab{url: t.url, title: t.title, icon: t.icon, index: i, sess: t.x.sess, sessIdx: t.x.sessIdx, at: time.Now(), ctr: t.ctr.id}

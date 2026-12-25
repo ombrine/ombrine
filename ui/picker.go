@@ -183,6 +183,11 @@ func (b *Browser) epickCreate() {
 	if f == "" || svc == nil {
 		return
 	}
+	if b.isTabPrivate(pk.t) {
+		pk.msg = i18n.T("picker.private", "Filters cannot be saved in a private window.")
+		b.dirtyPg = true
+		return
+	}
 	if err := svc.AddUserRule(f); err != nil {
 		pk.msg = i18n.T("picker.not_saved", "Not saved: {err}", "err", err.Error())
 		if b.prof != nil && b.prof.InMemory() {

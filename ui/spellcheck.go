@@ -404,7 +404,7 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 			w := m.Misspelled
 			sep()
 			es = append(es,
-				menuEntry{label: i18n.T("spellcheck.add_to_dictionary", "Add to dictionary"), disabled: !spell.ValidUserWord(w), act: func() { sm.AddWord(w) }},
+				menuEntry{label: i18n.T("spellcheck.add_to_dictionary", "Add to dictionary"), disabled: b.isTabPrivate(t) || !spell.ValidUserWord(w), act: func() { sm.AddWord(w) }},
 				menuEntry{label: i18n.T("spellcheck.ignore", "Ignore"), act: func() { sm.IgnoreWord(w) }},
 			)
 		}
@@ -429,6 +429,8 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 		es = append(es, b.linkContainerEntry(t, link, m.FrameURL)...) // containers.go
 		if b.canOpenPrivateLink(link) {
 			es = append(es, menuEntry{label: i18n.T("spellcheck.open_link_private_window", "Open link in private window"), act: func() { b.openLinkInPrivateWindow(link) }})
+		} else if b.canOpenPrivateTabs() && !b.isTabPrivate(t) && webURL(link) != "" {
+			es = append(es, menuEntry{label: i18n.T("spellcheck.open_link_private_tab", "Open link in private tab"), act: func() { b.openLinkInPrivateTab(link) }})
 		}
 		sep()
 		es = append(es,
@@ -589,11 +591,12 @@ func downloadableURL(s string) bool {
 // saveURL downloads a link or image of the page m was opened on (a
 // browser-initiated download: "Save link as…", "Save image as…").
 func (b *Browser) saveURL(raw string, m engine.ContextMenu) {
+	dm := b.tabDownloads(b.cur())
 	u, err := url.Parse(raw)
-	if err != nil || b.dl.m == nil {
+	if err != nil || dm == nil {
 		return
 	}
-	req := download.Request{URL: u, UserInitiated: true, SaveAs: true, Loader: b.tabLoader(b.cur())} // a container tab's cookies
+	req := download.Request{URL: u, UserInitiated: true, SaveAs: true, Loader: b.tabLoader(b.cur())} // a container or private tab's cookies
 	if fu, err := url.Parse(m.FrameURL); err == nil && (fu.Scheme == "http" || fu.Scheme == "https") {
 		req.Initiator = fu
 		req.Frame = m.FrameURL != m.PageURL
@@ -601,7 +604,7 @@ func (b *Browser) saveURL(raw string, m engine.ContextMenu) {
 	if pu, err := url.Parse(m.PageURL); err == nil && (pu.Scheme == "http" || pu.Scheme == "https") {
 		req.TopLevel = pu
 	}
-	_ = b.dl.m.Start(req)
+	_ = dm.Start(req)
 }
 
 // ---------------------------------------------------------------------------

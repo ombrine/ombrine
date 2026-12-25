@@ -245,7 +245,7 @@ func (b *Browser) agentRunDone() {
 // while it is off get none (no cost for users who never enable it).
 func (b *Browser) agentConfigure(t *tab, cfg *engine.Config) {
 	aa := b.ag.aa
-	if aa == nil || b.privateWindow() || !aa.instrumented() {
+	if aa == nil || b.isTabPrivate(t) || !aa.instrumented() {
 		return
 	}
 	at := aa.tabFor(t)
@@ -256,7 +256,7 @@ func (b *Browser) agentConfigure(t *tab, cfg *engine.Config) {
 // attaches the recorder while an agent session is live.
 func (b *Browser) agentPageCreated(t *tab, p *engine.Page) {
 	aa := b.ag.aa
-	if aa == nil || b.privateWindow() {
+	if aa == nil || b.isTabPrivate(t) {
 		return
 	}
 	aa.setPage(t, p)

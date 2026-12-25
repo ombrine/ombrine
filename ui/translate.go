@@ -226,7 +226,7 @@ func xlSite(u string) string {
 }
 
 // xlPrivate: a private window (never automatic translation).
-func (b *Browser) xlPrivate() bool { return b.privateWindow() || b.cfg.Private }
+func (b *Browser) xlPrivate() bool { return b.curPrivate() }
 
 // xlAutoOK reports whether t's page is translated without a click: the
 // user chose "Always translate" its language (and acknowledged what it

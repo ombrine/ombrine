@@ -23,7 +23,7 @@ const privLabelW = 86.0
 // private window (Ctrl+Shift+N, or a -private run). The slot shows the
 // container of a container tab otherwise (containers.go).
 func (b *Browser) privateLabelShown() bool {
-	if b.cfg.Private {
+	if b.curPrivate() {
 		return true
 	}
 	_, ok := b.curContainer()
@@ -37,7 +37,7 @@ func (b *Browser) privateLabelSpace() float64 {
 	if !b.privateLabelShown() {
 		return 0
 	}
-	if !b.cfg.Private {
+	if !b.curPrivate() {
 		if c, ok := b.curContainer(); ok {
 			return b.containerLabelW(engine.ContainerName(c))
 		}
@@ -75,26 +75,20 @@ func (b *Browser) paintPrivateLabel(p *painter) {
 		return
 	}
 	r := b.privateLabelRect()
-	if !b.cfg.Private {
+	if !b.curPrivate() {
 		if c, ok := b.curContainer(); ok {
 			b.paintContainerLabel(p, r, c) // containers.go
 		}
 		return
 	}
 	p.round(r, r.H()/2, colSurface)
-	cx, cy := r.Min.X+16, r.Min.Y+r.H()/2
-	// hat brim and crown over two lenses (Chromium's incognito glyph)
-	p.round(geom.RectXYWH(cx-7, cy-4, 14, 1.6), 0.8, colText)
-	p.round(geom.RectXYWH(cx-4.5, cy-8, 9, 4.5), 1.5, colText)
-	p.strokeRound(geom.RectXYWH(cx-7, cy+0.5, 5.5, 5.5), 2.75, 1.4, colText)
-	p.strokeRound(geom.RectXYWH(cx+1.5, cy+0.5, 5.5, 5.5), 2.75, 1.4, colText)
-	p.line(cx-1.5, cy+3, cx+1.5, cy+3, 1.2, colText)
+	paintPrivateGlyph(p, r.Min.X+16, r.Min.Y+r.H()/2, colText)
 	p.text(i18n.T("private.label", "Private"), r.Min.X+29, p.baseline(r.Min.Y, r.H()), r.Max.X-r.Min.X-31, colText)
 }
 
 // windowTitleSuffix is appended to the window title.
 func (b *Browser) windowTitleSuffix() string {
-	if b.cfg.Private {
+	if b.curPrivate() {
 		return " — " + i18n.T("private.title_suffix", "{brand} (Private)", "brand", brand.Name)
 	}
 	return " — " + brand.Name
@@ -103,7 +97,7 @@ func (b *Browser) windowTitleSuffix() string {
 // privateLabelAX is the label's accessibility node (static text).
 func (b *Browser) privateLabelAX() a11y.Node {
 	name := i18n.T("private.ax_window", "Private window")
-	if c, ok := b.curContainer(); ok && !b.cfg.Private {
+	if c, ok := b.curContainer(); ok && !b.curPrivate() {
 		name = i18n.T("private.ax_container", "{name} container", "name", engine.ContainerName(c)) // containers.go
 	}
 	return a11y.Node{ID: axPrivate, Parent: axToolbar, Role: a11y.RoleStaticText, Name: name,

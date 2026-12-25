@@ -28,7 +28,7 @@ func httpIsLocal(raw string) bool {
 
 // siteCookieToggle is the popup's third-party cookie toggle for site key.
 func (b *Browser) siteCookieToggle(key string) popItem {
-	ps := b.prof.Prefs()
+	ps := b.tabProfile(b.pop.tab).Prefs()
 	g := ps.Get()
 	globalOn := g.ThirdPartyCookies == profile.CookiesAllow
 	ss, _ := ps.Site(key)

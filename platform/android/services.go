@@ -190,6 +190,7 @@ func (w *Window) host() *hostsvc.Host {
 		Publisher: publisher{w},
 		Languages: androidenv.Locales,
 		Audio:     w.openAudio, // audio.go
+		Capture:   androidCapture{w},
 	}
 }
 

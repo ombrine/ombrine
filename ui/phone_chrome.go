@@ -286,7 +286,7 @@ func (b *Browser) chromeFieldState(cf chromeField) platform.TextInputState {
 	st := platform.TextInputState{
 		Kind:       cf.kind,
 		Action:     cf.action,
-		NoLearning: b.privateWindow() || b.cfg.Private || f.secret,
+		NoLearning: b.curPrivate() || f.secret,
 		Rect:       image.Rect(int(cx*b.scale), int(cf.r.Min.Y*b.scale), int(cx*b.scale)+1, int(math.Ceil(cf.r.Max.Y*b.scale))),
 		CompStart:  -1,
 		CompEnd:    -1,
@@ -423,25 +423,58 @@ func phoneFindLayout(r geom.Rect) findParts {
 
 const swMenuW = 240.0
 
-// swMenuRects are the switcher's ⋮ button and its menu's row (chrome px;
-// the row is empty while the menu is closed).
-func (b *Browser) swMenuRects() (btn, row geom.Rect) {
+type swMenuRow struct {
+	kind  int
+	label string
+	rect  geom.Rect
+}
+
+// swMenuLayout returns the switcher's ⋮ button and its menu rows (empty
+// while the menu is closed).
+func (b *Browser) swMenuLayout() (btn geom.Rect, rows []swMenuRow) {
 	L := b.swLayout()
 	btn = geom.RectXYWH(L.done.Min.X-phBtnS, L.done.Min.Y, phBtnS, phBtnS)
-	if b.ph.sw.menu {
-		w := math.Min(swMenuW, b.uiW()-8)
-		row = geom.RectXYWH(b.uiW()-4-w, swHeadH-4+popPad, w, phRowH)
+	if !b.ph.sw.menu {
+		return btn, nil
 	}
-	return btn, row
+	w := math.Min(swMenuW, b.uiW()-8)
+	x := b.uiW() - 4 - w
+	y := swHeadH - 4 + popPad
+	add := func(kind int, label string) {
+		rows = append(rows, swMenuRow{kind: kind, label: label, rect: geom.RectXYWH(x, y, w, phRowH)})
+		y += phRowH
+	}
+	if b.canOpenPrivateTabs() {
+		add(swPlusPriv, i18n.T("phone_layout.new_private_tab", "New private tab"))
+	}
+	if b.hasPrivateTabs() {
+		add(swClosePrivate, i18n.T("tabswitcher.close_private", "Close private tabs"))
+	}
+	add(swCloseAll, i18n.T("tabswitcher.close_all", "Close all tabs"))
+	return btn, rows
+}
+
+// swMenuRects returns the switcher's ⋮ button and its "Close all tabs"
+// row (tests).
+func (b *Browser) swMenuRects() (btn, row geom.Rect) {
+	btn, rows := b.swMenuLayout()
+	for _, r := range rows {
+		if r.kind == swCloseAll {
+			return btn, r.rect
+		}
+	}
+	return btn, geom.Rect{}
 }
 
 // swMenuHit returns the ⋮ button or the menu row at pt.
 func (b *Browser) swMenuHit(pt geom.Point) (swHit, bool) {
-	btn, row := b.swMenuRects()
-	switch {
-	case !row.Empty() && row.Contains(pt):
-		return swHit{kind: swCloseAll}, true
-	case btn.Contains(pt):
+	btn, rows := b.swMenuLayout()
+	for _, r := range rows {
+		if r.rect.Contains(pt) {
+			return swHit{kind: r.kind}, true
+		}
+	}
+	if btn.Contains(pt) {
 		return swHit{kind: swMenu}, true
 	}
 	return swHit{}, false
@@ -449,7 +482,7 @@ func (b *Browser) swMenuHit(pt geom.Point) (swHit, bool) {
 
 // swPaintMenu draws the ⋮ button and, when open, its menu.
 func (b *Browser) swPaintMenu(p *painter) {
-	btn, row := b.swMenuRects()
+	btn, rows := b.swMenuLayout()
 	cx, cy := btn.Min.X+btn.W()/2, btn.Min.Y+btn.H()/2
 	if b.ph.sw.menu {
 		p.round(btn.Inset(4, 4, 4, 4), 20, colHover)
@@ -457,16 +490,19 @@ func (b *Browser) swPaintMenu(p *painter) {
 	for _, dy := range []float64{-6, 0, 6} {
 		p.round(geom.RectXYWH(cx-2, cy+dy-2, 4, 4), 2, colIcon)
 	}
-	if row.Empty() {
+	if len(rows) == 0 {
 		return
 	}
-	box := row.Inset(0, -popPad, 0, -popPad)
+	first, last := rows[0].rect, rows[len(rows)-1].rect
+	box := geom.Rect{Min: geom.Pt(first.Min.X, first.Min.Y-popPad), Max: geom.Pt(last.Max.X, last.Max.Y+popPad)}
 	for i := 1.0; i <= 4; i++ {
 		p.round(box.Inset(-i, -i+1.5, -i, -i-1.5), popRadius+i, colShadow)
 	}
 	p.round(box, popRadius, colPopup)
 	p.strokeRound(box.Inset(0.5, 0.5, 0.5, 0.5), popRadius, 1, colPopupLine)
-	p.text(i18n.T("tabswitcher.close_all", "Close all tabs"), row.Min.X+16, p.baseline(row.Min.Y, row.H()), row.W()-32, colText)
+	for _, r := range rows {
+		p.text(r.label, r.rect.Min.X+16, p.baseline(r.rect.Min.Y, r.rect.H()), r.rect.W()-32, colText)
+	}
 }
 
 // swCloseAll closes every tab of the window from the switcher (the last

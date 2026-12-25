@@ -80,6 +80,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
         setContentView(root);
         applyTheme();
+        if (shell.secure) setSecure(true);
         view.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
         view.getHolder().addCallback(this);
         shell.videoLayers.attach(videoContainer);
@@ -146,8 +147,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    private void sendConfig() {
-        if (surfW <= 0 || surfH <= 0) return;
+    void sendConfig() {
+        if (shell.act != this || surfW <= 0 || surfH <= 0) return;
         Configuration c = getResources().getConfiguration();
         int sw, sh;
         if (Build.VERSION.SDK_INT >= 30) {
@@ -168,6 +169,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        if (shell.act != this) return;
         applyTheme();
         sendConfig();
         String l = Shell.locales();
@@ -183,6 +185,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void surfaceChanged(SurfaceHolder h, int format, int w, int hh) {
+        if (shell.act != this) return;
         surfW = w;
         surfH = hh;
         shell.presenter.setSurface(h.getSurface(), w, hh);
@@ -192,15 +195,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void surfaceDestroyed(SurfaceHolder h) {
-        shell.presenter.clearSurface();
+        shell.presenter.clearSurface(h.getSurface());
     }
 
     // ---- lifecycle -------------------------------------------------------------
 
-    @Override protected void onStart() { super.onStart(); shell.sendLifecycle(3); }
-    @Override protected void onResume() { super.onResume(); shell.sendLifecycle(0); }
-    @Override protected void onPause() { super.onPause(); shell.sendLifecycle(1); }
-    @Override protected void onStop() { super.onStop(); shell.sendLifecycle(2); } // the browser saves its session now
+    @Override protected void onStart() {
+        super.onStart();
+        if (shell.act == null && !isFinishing() && !isDestroyed()) shell.act = this;
+        if (shell.act != this) return;
+        shell.sendLifecycle(3);
+    }
+    @Override protected void onResume() { super.onResume(); if (shell.act == this) shell.sendLifecycle(0); }
+    @Override protected void onPause() { super.onPause(); if (shell.act == this) shell.sendLifecycle(1); }
+    @Override protected void onStop() { super.onStop(); if (shell.act == this) shell.sendLifecycle(2); } // the browser saves its session now
 
     @Override
     public void onTrimMemory(int level) {
@@ -226,6 +234,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // stop the browser a newer one started
         boolean current = shell.act == this;
         shell.videoLayers.detach(videoContainer);
+        cancelPendingPerms();
         if (current) shell.act = null;
         if (isFinishing() && current) shell.stop();
     }
@@ -358,6 +367,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         setTaskDescription(new ActivityManager.TaskDescription(title.isEmpty() ? null : title));
     }
 
+    void setSecure(boolean on) {
+        if (on) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        } else {
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        }
+    }
+
     void setFullscreen(boolean on) {
         fullscreen = on;
         if (Build.VERSION.SDK_INT >= 30) {
@@ -409,6 +426,75 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             askedNotifications = true;
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
+    }
+
+    // ---- capture runtime permissions (camera, microphone) -------------------
+
+    private static final int PERM_BASE = 0x5000;
+    private static final class PendingPerm {
+        final int req;
+        final String perm;
+        int code;
+        PendingPerm(int req, String perm) { this.req = req; this.perm = perm; }
+    }
+    private final java.util.ArrayDeque<PendingPerm> permQueue = new java.util.ArrayDeque<>();
+    private PendingPerm permActive;
+    private int nextPermCode;
+
+    void requestCapturePermission(int req, String perm) {
+        if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) {
+            shell.reply(req, Wire.OK, new String[0]);
+            return;
+        }
+        permQueue.add(new PendingPerm(req, perm));
+        pumpCapturePerm();
+    }
+
+    private void pumpCapturePerm() {
+        if (permActive != null) return;
+        while (!permQueue.isEmpty()) {
+            PendingPerm p = permQueue.poll();
+            if (checkSelfPermission(p.perm) == PackageManager.PERMISSION_GRANTED) {
+                shell.reply(p.req, Wire.OK, new String[0]);
+                continue;
+            }
+            p.code = PERM_BASE + (nextPermCode++ & 0xfff);
+            permActive = p;
+            try {
+                requestPermissions(new String[]{p.perm}, p.code);
+            } catch (Exception e) {
+                permActive = null;
+                shell.replyError(p.req, Wire.CANCELLED, e.toString());
+                continue;
+            }
+            return;
+        }
+    }
+
+    private void cancelPendingPerms() {
+        if (permActive != null) {
+            shell.replyError(permActive.req, Wire.CANCELLED, "activity destroyed");
+            permActive = null;
+        }
+        PendingPerm p;
+        while ((p = permQueue.poll()) != null) {
+            shell.replyError(p.req, Wire.CANCELLED, "activity destroyed");
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (permActive != null && requestCode == permActive.code) {
+            PendingPerm p = permActive;
+            permActive = null;
+            boolean ok = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (ok) shell.reply(p.req, Wire.OK, new String[0]);
+            else shell.replyError(p.req, Wire.CANCELLED, "denied");
+            pumpCapturePerm();
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     /** The browser cannot run: show why, with a way to try again. */

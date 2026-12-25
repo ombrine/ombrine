@@ -39,7 +39,7 @@ const (
 // snapTab makes t's tab switcher snapshot from its current frame (UI
 // goroutine, before t is hidden). Off the phone layout nothing uses it.
 func (b *Browser) snapTab(t *tab) {
-	if t == nil || t.page == nil || !b.phoneLayout() {
+	if t == nil || t.page == nil || !b.phoneLayout() || b.isTabPrivate(t) {
 		return
 	}
 	var snap *image.RGBA

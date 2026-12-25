@@ -82,7 +82,7 @@ func (b *Browser) assistModeNow() string {
 		return "ask"
 	}
 	s := x.settings()
-	if s.KeepYolo && !b.privateWindow() && !b.cfg.Private {
+	if s.KeepYolo && !b.curPrivate() {
 		return "yolo"
 	}
 	if s.AskBeforeActing() {

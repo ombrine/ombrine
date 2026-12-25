@@ -207,7 +207,11 @@ func (b *Browser) paintPhoneButtons(p *painter) {
 	}
 	cx, cy := r.Min.X+r.W()/2, r.Min.Y+r.H()/2
 	box := geom.RectXYWH(cx-10, cy-10, 20, 20)
-	p.strokeRound(box, 4, 2, colIcon)
+	col := colIcon
+	if b.curPrivate() {
+		col = colFocus
+	}
+	p.strokeRound(box, 4, 2, col)
 	n := len(b.tabs)
 	label := strconv.Itoa(n)
 	if n > 99 {
@@ -219,9 +223,15 @@ func (b *Browser) paintPhoneButtons(p *painter) {
 		p.size = 10
 	}
 	tw := p.measure(label)
-	p.text(label, cx-tw/2, p.baseline(box.Min.Y, box.H()), 0, colIcon)
-	p.text(label, cx-tw/2+0.4, p.baseline(box.Min.Y, box.H()), 0, colIcon) // faux bold
+	p.text(label, cx-tw/2, p.baseline(box.Min.Y, box.H()), 0, col)
+	p.text(label, cx-tw/2+0.4, p.baseline(box.Min.Y, box.H()), 0, col) // faux bold
 	p.size = old
+	if b.curPrivate() {
+		// small private badge at the top-right corner of the tab-count box
+		p.round(geom.RectXYWH(cx+4, cy-14, 10, 10), 5, colFocus)
+		p.round(geom.RectXYWH(cx+6, cy-10, 6, 1.5), 0.75, colOnAccent)
+		p.round(geom.RectXYWH(cx+7, cy-12.5, 4, 2.5), 1, colOnAccent)
+	}
 }
 
 // paintPhoneMenuButton draws the ⋮ menu button.
@@ -359,9 +369,9 @@ func (b *Browser) phoneMenuItems() []popItem {
 	items = append(items, popItem{kind: itemSep},
 		popItem{kind: itemAction, id: "newtab", label: i18n.T("phone_layout.new_tab", "New tab"), act: act(func() { b.openNewTab() })},
 	)
-	if b.canOpenWindows() && !singleWindowPlatform() && !b.privateWindow() && !b.cfg.Private {
-		// private tabs live in private windows; a single-window platform
-		// (Android) has none yet (TODO.md)
+	if b.canOpenPrivateTabs() {
+		items = append(items, popItem{kind: itemAction, id: "newprivate", label: i18n.T("phone_layout.new_private_tab", "New private tab"), act: act(func() { b.openNewPrivateTab() })})
+	} else if b.canOpenWindows() && !singleWindowPlatform() && !b.privateWindow() && !b.cfg.Private {
 		items = append(items, popItem{kind: itemAction, id: "newprivate", label: i18n.T("phone_layout.new_private_tab", "New private tab"), act: act(func() { b.openPrivateWindow() })})
 	}
 	items = append(items, popItem{kind: itemSep},

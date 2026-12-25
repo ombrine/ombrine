@@ -136,6 +136,7 @@ Validation on the Go side (`messages.go`):
 | 115 | HAPTIC | kind u32 (1 long press) |
 | 116 | OPEN_FILE | mime str, name str; 1 fd (a regular file to open with ACTION_VIEW); superseded by REQUEST 8, which answers |
 | 117 | VIDEO_LAYERS | count u32 (0..4), then count × { id u32 (non-zero, unique), dstX0 i32, dstY0 i32, dstX1 i32, dstY1 i32, clipX0 i32, clipY0 i32, clipX1 i32, clipY1 i32, flags u32 (bit 0: visible), z i32 }; the shell rejects the whole message on a bad count, length, zero or duplicate id, clamps coordinates, confines the clip to dst and the surface, and hides a layer whose dst or clip is empty. Sent only when the active tab's hardware video layers or their device-pixel geometry change. Each layer maps to a `SurfaceView` stacked behind `GoView` (`RGBA_8888`, `ZOrderMediaOverlay`) whose `Surface` is sent over Binder to `MediaService` so `MediaCodec` decodes directly to it while the page punches a transparent hole |
+| 118 | SECURE | on u32 (1 sets `WindowManager.LayoutParams.FLAG_SECURE`, 0 clears it): set while a private tab is active or visible in the tab switcher, hiding private content from screenshots and Android Recents |
 
 REQUEST kinds (the reply items):
 
@@ -152,8 +153,12 @@ REQUEST kinds (the reply items):
 | 9 media helper | shared memory size (decimal, 1 MiB..64 MiB), `test` (debuggable builds only: obey fault injection) or empty | none + 2 fds: the browser's end of a Unix stream socket connected to a fresh media service, and the shared memory region (ashmem or memfd) of that size; NotFound when the service cannot start (the shell answers within 10 s, across at most 4 bind attempts); Error for a bad size or flag |
 | 10 media stop | none (sent with req 0) | none: the shell unbinds the media service; the browser drops the reply |
 | 11 audio output | sample rate (8000..192000), channels (1 or 2), buffer frames (the latency asked for), stream name; flags 1 low latency, 2 call voice; 1 fd: the shell's end of a Unix stream socket pair the browser created | 1 item: the credit in frames (what the AudioTrack holds); Error when no track can be made (at most 16 streams). See Audio output |
+| 12 capture devices | none | 6 × N items (at most 10 devices, 60 items): `kind` (`audioinput`\|`videoinput`), `id`, `label`, `facing` (`user`\|`environment`\|empty), `default` (`1`\|`0`), `formats` (`WxH@fps,...` or `rate:ch`). Does not ask for runtime permissions |
+| 13 capture permission | 1 item: `camera` or `microphone` | OK if granted (asks the Android runtime permission only now, after Ombrine's own site prompt was accepted), Cancelled if denied |
+| 14 audio capture | device id, sample rate (8000..192000), channels (1 or 2), buffer frames; flags 1 voice processing (AEC/NS/AGC); 1 fd: Unix stream socket pair end | 2 items: actual sample rate, processing bitmask (1 AEC, 2 NS, 4 AGC); Cancelled if `RECORD_AUDIO` not granted. See Media capture |
+| 15 video capture | device id, width (1..4096), height (1..4096), fps (1..60); 1 fd: Unix stream socket pair end | 3 items: actual width, actual height, actual fps; Cancelled if `CAMERA` not granted, NotFound if no matching camera. See Media capture |
 
-A REQUEST carries fds only for kinds 6, 8 and 11; the shell closes any others.
+A REQUEST carries fds only for kinds 6, 8, 11, 14 and 15; the shell closes any others.
 At most 64 requests can be in flight. A late reply after a timeout is
 dropped and its fds closed. Every fd from the shell is checked with
 `fstat` (regular file or pipe only) before use, except REQUEST 9's socket
@@ -236,6 +241,23 @@ Policy (shell):
   ongoing notification (started within the background-start grace
   period, stopped when the app is visible again or 10 s after the sound
   stops), so that the system does not freeze the app.
+
+## Media capture
+
+Microphone (`AudioRecord`) and camera (`Camera2`, no CameraX) capture run
+on the Java side (`Capture.java`, `CaptureProto.java`) and stream over a
+per-capture Unix stream socket pair created by Go (`platform/android/capture.go`),
+using the same 8-byte little-endian framing (`type u32 | length u32 | payload`):
+
+| type | direction | payload |
+|---|---|---|
+| 1 CAP_AUDIO_DATA | shell → browser | `timestampNs i64` followed by interleaved float32 LE PCM samples (length ≤ 64 KiB, multiple of `4 × channels`) |
+| 2 CAP_VIDEO_FRAME | shell → browser | `width u32, height u32, rotation u32 (0\|90\|180\|270), pix u32 (1=I420), timestampNs i64` followed by tightly packed I420 planes (`w×h + 2×((w+1)/2)×((h+1)/2)` bytes; `w,h` ≤ 4096) |
+| 3 CAP_VIDEO_ACK | browser → shell | empty (0 bytes): sent after each frame is consumed; the shell keeps at most 2 frames in flight and drops newer camera images under backpressure |
+
+Either side closing the socket stops capture and releases the hardware
+immediately. On `onStop` (LIFECYCLE 2) both the browser and the shell stop
+all active captures and release camera/microphone devices.
 
 ## Frames
 

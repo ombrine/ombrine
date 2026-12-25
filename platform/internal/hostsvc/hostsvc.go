@@ -69,6 +69,9 @@ type Host struct {
 	// Audio opens an audio output stream (platform.OpenAudio); errors
 	// wrap ptypes.ErrNoAudio when the host has no output for it.
 	Audio func(ptypes.AudioConfig) (ptypes.AudioStream, error)
+	// Capture provides camera, microphone and OS permission handling
+	// (platform.Devices, OpenCamera, OpenAudioInput, RequestOSCapturePermission).
+	Capture ptypes.CaptureBackend
 }
 
 var cur atomic.Pointer[Host]

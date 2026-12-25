@@ -407,6 +407,7 @@ func (b *Browser) windowDone(closeErr error) {
 	if last {
 		a.saveExit(uncleanExit) // tabsession.go: clean exit, or running=true on backend error
 	}
+	b.releaseAllPrivateTabs()
 	if b.prof != a.prof {
 		a.releasePrivate(b.prof) // the last private window drops the private profile
 	}

@@ -43,7 +43,7 @@ How to install is in [docs/getting-started.md](../docs/getting-started.md#androi
 |---|---|
 | `build.sh` | builds the APK with the SDK's command-line tools (no Gradle) |
 | `PROTOCOL.md` | the shell ↔ browser protocol, version 1 |
-| `shell/AndroidManifest.xml` | package, permissions (INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS, FOREGROUND_SERVICE and FOREGROUND_SERVICE_MEDIA_PLAYBACK for background media playback), intent filters (launcher, http/https VIEW for the default-browser role, SEND text, WEB_SEARCH) |
+| `shell/AndroidManifest.xml` | package, permissions (INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS, CAMERA and RECORD_AUDIO requested at runtime only on use after Ombrine's own prompt, FOREGROUND_SERVICE and FOREGROUND_SERVICE_MEDIA_PLAYBACK for background media playback), intent filters (launcher, http/https VIEW for the default-browser role, SEND text, WEB_SEARCH) |
 | `shell/src/org/ombrine/browser/Wire.java` | framing and payload codec (mirror of `platform/android/wire.go`) |
 | `.../Shell.java` | process-wide part: browser process supervision, socket, requests (clipboard, Keystore, SAF, MediaStore, notifications, share, open), network and locale changes |
 | `.../MainActivity.java` | the Activity: insets, theme, configuration, lifecycle, intents, pickers, fullscreen, error screen |
@@ -54,6 +54,7 @@ How to install is in [docs/getting-started.md](../docs/getting-started.md#androi
 | `.../Shares.java` | one fresh directory and URI per file handed to other apps; expiry and revocation (host test: `android/shell/test`, run with `javac` and `java` as its comment says) |
 | `.../NotifyReceiver.java` | notification dismissals |
 | `.../Audio.java` | audio output: one AudioTrack per browser stream, audio focus, headphones unplugged, background policy |
+| `.../Capture.java`, `.../CaptureProto.java` | microphone (`AudioRecord`) and camera (`Camera2`) capture for `getUserMedia`, runtime permission prompts on use, released immediately on stop or background (host test: `CaptureProtoTest`) |
 | `.../PlaybackService.java` | mediaPlayback foreground service while a page plays sound in the background |
 | `.../VideoLayers.java`, `.../VideoLayerSpec.java` | hardware video layers: VIDEO_LAYERS (117) parsed and bounded (at most 4 layers, clamped rectangles), one SurfaceView per layer behind GoView, its Surface handed to `:media` (MediaLink, MediaService) so MediaCodec decodes into it; `dumpsys activity org.ombrine.browser ombrine-video` shows them (host test: `VideoLayerProtoTest`) |
 
@@ -118,11 +119,17 @@ Milestone M2 (fixes from dogfooding on emulators), also done:
   layers go away on Home, in the tab switcher (whose card shows the video
   area black) and when the tab closes. Videos in iframes stay in
   software, and a fast fling can move the video one frame behind the page.
+- private tabs inside the single window: shared in-memory private profile
+  dropped when the last private tab closes, nothing written to disk,
+  `FLAG_SECURE` while private content is on screen, no switcher thumbnails;
+- microphone (`AudioRecord`) and camera (`Camera2`) capture for
+  `getUserMedia`: runtime permissions requested only on use after Ombrine's
+  own prompt, hardware released immediately on track stop, tab close or
+  background.
 
 Open (`platform/android/TODO.md`, `ui/TODO.md`, `engine/TODO.md`):
 
 - pull to refresh; text-selection insertion handle and edge auto-scroll;
-- private tabs, since there is a single window;
 - frame-production speed and memory per tab;
 - pinch zoom checked on a device (adb cannot send multi-touch).
 

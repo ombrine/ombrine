@@ -78,6 +78,7 @@ final class Shell {
     final VideoLayers videoLayers = new VideoLayers(this);
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
     final Audio audio;
+    final Capture capture;
 
     volatile MainActivity act;
 
@@ -105,6 +106,7 @@ final class Shell {
     private byte[] lastConfig;
     private int lifecycle = -1;
     private final List<byte[]> queued = new ArrayList<>(); // INTENT messages before the connection
+    volatile boolean secure; // FLAG_SECURE while a private tab is in front
 
     private int seq;
     private final String notifyToken;
@@ -117,6 +119,7 @@ final class Shell {
         for (byte b : nt) nhex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
         notifyToken = nhex.toString();
         audio = new Audio(this, app);
+        capture = new Capture(this, app);
         watchNetwork();
         // shares to other apps left by an earlier process: revoke and delete
         // the expired ones (Shares; security re-audit AND-1)
@@ -411,8 +414,12 @@ final class Shell {
 
     private void connect(Process p, String path, String token, long t0) {
         LocalSocket s = null;
-        for (int i = 0; i < 500 && s == null; i++) {
+        // Wait up to 20 s (matching Go's acceptTimeout and safely above
+        // Android's 10 s profileLockWait on package update), aborting early
+        // if the browser exits.
+        for (int i = 0; i < 1000 && s == null; i++) {
             synchronized (this) { if (child != p) return; }
+            if (!p.isAlive()) return;
             try {
                 LocalSocket ls = new LocalSocket();
                 ls.connect(new LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM));
@@ -430,30 +437,35 @@ final class Shell {
         Wire.Reader reader;
         try {
             reader = new Wire.Reader(s);
-            synchronized (outLock) {
-                sock = s;
-                out = s.getOutputStream();
+            // Publish sock/out and write HELLO plus the latest CONFIG,
+            // LIFECYCLE and queued intents atomically under (this, outLock)
+            // so no concurrent send() can precede HELLO and no stale
+            // CONFIG/LIFECYCLE can overtake a newer one from the UI thread.
+            synchronized (this) {
+                if (child != p) {
+                    try { s.close(); } catch (Exception ignored) { }
+                    return;
+                }
+                synchronized (outLock) {
+                    sock = s;
+                    out = s.getOutputStream();
+                    if (!sendLocked(Wire.S_HELLO, new Wire.Enc().u32(Wire.VERSION).u32(android.os.Build.VERSION.SDK_INT).str(token).done())) {
+                        throw new java.io.IOException("HELLO write failed");
+                    }
+                    if (lastConfig != null) sendLocked(Wire.S_CONFIG, lastConfig);
+                    if (lifecycle >= 0) sendLocked(Wire.S_LIFECYCLE, new Wire.Enc().u32(lifecycle).done());
+                    for (byte[] m : queued) sendLocked(Wire.S_INTENT, m);
+                    queued.clear();
+                }
             }
         } catch (Exception e) {
             Log.e(TAG, "socket", e);
+            closeSocket();
             p.destroy();
             return;
         }
-        send(Wire.S_HELLO, new Wire.Enc().u32(Wire.VERSION).u32(android.os.Build.VERSION.SDK_INT).str(token).done());
-        byte[] cfg;
-        int lc;
-        List<byte[]> q;
-        synchronized (this) {
-            cfg = lastConfig;
-            lc = lifecycle;
-            q = new ArrayList<>(queued);
-            queued.clear();
-        }
-        if (cfg != null) send(Wire.S_CONFIG, cfg);
-        if (lc >= 0) send(Wire.S_LIFECYCLE, new Wire.Enc().u32(lc).done());
         lastAdj = Integer.MIN_VALUE;
         main.post(oomPoll);
-        for (byte[] m : q) send(Wire.S_INTENT, m);
         readLoop(s, reader);
     }
 
@@ -470,24 +482,29 @@ final class Shell {
 
     /** Sends a message; false when there is no connection. Thread-safe. */
     boolean send(int type, byte[] p, FileDescriptor... fds) {
-        if (p.length > Wire.MAX_PAYLOAD || fds.length > Wire.MAX_FDS) return false;
         synchronized (outLock) {
-            if (out == null) return false;
-            try {
-                if (fds.length > 0) sock.setFileDescriptorsForSend(fds);
-                byte[] m = new byte[Wire.HEADER + p.length];
-                System.arraycopy(Wire.header(type, fds.length, p.length), 0, m, 0, Wire.HEADER);
-                System.arraycopy(p, 0, m, Wire.HEADER, p.length);
-                out.write(m);
-                out.flush();
-                return true;
-            } catch (Exception e) {
-                Log.w(TAG, "send", e);
-                return false;
-            } finally {
-                if (fds.length > 0) {
-                    try { sock.setFileDescriptorsForSend(null); } catch (Exception ignored) { }
-                }
+            return sendLocked(type, p, fds);
+        }
+    }
+
+    /** Caller must hold outLock. */
+    private boolean sendLocked(int type, byte[] p, FileDescriptor... fds) {
+        if (p.length > Wire.MAX_PAYLOAD || fds.length > Wire.MAX_FDS) return false;
+        if (out == null) return false;
+        try {
+            if (fds.length > 0) sock.setFileDescriptorsForSend(fds);
+            byte[] m = new byte[Wire.HEADER + p.length];
+            System.arraycopy(Wire.header(type, fds.length, p.length), 0, m, 0, Wire.HEADER);
+            System.arraycopy(p, 0, m, Wire.HEADER, p.length);
+            out.write(m);
+            out.flush();
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "send", e);
+            return false;
+        } finally {
+            if (fds.length > 0) {
+                try { sock.setFileDescriptorsForSend(null); } catch (Exception ignored) { }
             }
         }
     }
@@ -500,14 +517,32 @@ final class Shell {
     }
 
     void sendConfig(byte[] cfg) {
-        synchronized (this) { lastConfig = cfg; }
-        send(Wire.S_CONFIG, cfg);
+        synchronized (this) {
+            lastConfig = cfg;
+            synchronized (outLock) {
+                sendLocked(Wire.S_CONFIG, cfg);
+            }
+        }
+    }
+
+    /** Asks the current Activity to re-send its surface CONFIG (throttled), e.g. after a dropped frame or surface mismatch. */
+    private final java.util.concurrent.atomic.AtomicLong lastResyncMs = new java.util.concurrent.atomic.AtomicLong();
+    void requestResync() {
+        long now = SystemClock.uptimeMillis();
+        long prev = lastResyncMs.get();
+        if (now - prev < 250 || !lastResyncMs.compareAndSet(prev, now)) return;
+        ui(new ActRunnable() { void run(MainActivity a) { a.sendConfig(); } });
     }
 
     void sendLifecycle(int state) {
-        synchronized (this) { lifecycle = state; }
+        synchronized (this) {
+            lifecycle = state;
+            synchronized (outLock) {
+                sendLocked(Wire.S_LIFECYCLE, new Wire.Enc().u32(state).done());
+            }
+        }
         audio.lifecycle(state);
-        send(Wire.S_LIFECYCLE, new Wire.Enc().u32(state).done());
+        capture.lifecycle(state);
         main.removeCallbacks(oomPoll);
         main.postDelayed(oomPoll, 500);
     }
@@ -535,12 +570,14 @@ final class Shell {
     void sendIntent(int kind, String text) {
         byte[] m = new Wire.Enc().u32(kind).str(text).done();
         synchronized (this) {
-            if (sock == null) {
-                if (queued.size() < 16) queued.add(m);
-                return;
+            synchronized (outLock) {
+                if (out == null) {
+                    if (queued.size() < 16) queued.add(m);
+                    return;
+                }
+                sendLocked(Wire.S_INTENT, m);
             }
         }
-        send(Wire.S_INTENT, m);
     }
 
     private void readLoop(LocalSocket s, Wire.Reader r) {
@@ -560,6 +597,11 @@ final class Shell {
             r.closeQueued();
             presenter.reset();
             videoLayers.clearAll();
+            capture.closeAll();
+            if (secure) {
+                secure = false;
+                ui(new ActRunnable() { void run(MainActivity a) { a.setSecure(false); } });
+            }
             synchronized (outLock) {
                 if (sock == s) { sock = null; out = null; }
             }
@@ -669,6 +711,12 @@ final class Shell {
             case Wire.G_VIDEO_LAYERS:
                 videoLayers.update(VideoLayerSpec.parse(m.payload));
                 break;
+            case Wire.G_SECURE: {
+                final boolean on = d.u32() != 0;
+                secure = on;
+                ui(new ActRunnable() { void run(MainActivity a) { a.setSecure(on); } });
+                break;
+            }
             default:
                 break;
         }
@@ -766,7 +814,10 @@ final class Shell {
 
     private void request(final int req, int kind, final int flags, final String[] items, final byte[][] raw,
                          final FileDescriptor[] fds) {
-        if (kind != Wire.REQ_DOWNLOAD && kind != Wire.REQ_OPEN_FILE && kind != Wire.REQ_AUDIO) for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
+        if (kind != Wire.REQ_DOWNLOAD && kind != Wire.REQ_OPEN_FILE && kind != Wire.REQ_AUDIO
+                && kind != Wire.REQ_AUDIO_CAPTURE && kind != Wire.REQ_VIDEO_CAPTURE) {
+            for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
+        }
         switch (kind) {
             case Wire.REQ_CLIPBOARD:
                 main.post(new Runnable() { public void run() {
@@ -812,6 +863,28 @@ final class Shell {
                     return;
                 }
                 audio.open(req, flags, items, fds[0]); // Audio.java
+                break;
+            case Wire.REQ_CAPTURE_DEVICES:
+                capture.listDevices(req);
+                break;
+            case Wire.REQ_CAPTURE_PERM:
+                capture.requestPermission(req, items);
+                break;
+            case Wire.REQ_AUDIO_CAPTURE:
+                if (fds.length != 1 || !isStreamSocket(fds[0])) {
+                    for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
+                    replyError(req, Wire.ERROR, "bad audio capture request");
+                    return;
+                }
+                capture.openAudio(req, flags, items, fds[0]);
+                break;
+            case Wire.REQ_VIDEO_CAPTURE:
+                if (fds.length != 1 || !isStreamSocket(fds[0])) {
+                    for (FileDescriptor fd : fds) Wire.closeQuietly(fd);
+                    replyError(req, Wire.ERROR, "bad video capture request");
+                    return;
+                }
+                capture.openVideo(req, flags, items, fds[0]);
                 break;
             case Wire.REQ_OPEN_FILE:
                 if (items.length != 2 || fds.length != 1 || !isRegularFile(fds[0])) {
