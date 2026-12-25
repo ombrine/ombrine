@@ -61,7 +61,7 @@ shrinks to its icon and stays at the left), **Mute site**, **Close**,
 ### Group tabs
 
 Right-click a tab and choose **Add tab to new group**. Type a name in **Name
-this group**, pick a colour, and press Enter. To add more tabs, right-click
+this group**, pick a color, and press Enter. To add more tabs, right-click
 them and choose **Add tab to group**.
 
 Click a group's name to collapse or expand it. Right-click it for **New tab
@@ -98,7 +98,7 @@ load the page again).
 ### Background tabs save power
 
 A tab you can't see (another tab is in front, it has just opened in the
-background, or its window is minimised) slows down its page's timers, the
+background, or its window is minimized) slows down its page's timers, the
 way Chrome does:
 
 - At once, the page's `setTimeout` and `setInterval` callbacks run at most
@@ -120,7 +120,7 @@ Some tabs keep running normally:
 
 Web workers and service workers aren't slowed down either.
 
-A minimised window counts as hidden too: its current tab is treated like a
+A minimized window counts as hidden too: its current tab is treated like a
 background tab until you bring the window back. This works on Windows,
 macOS and Linux with X11. On Wayland it works when your desktop tells
 apps that a window is hidden (its "suspended" state); not all desktops
@@ -187,6 +187,12 @@ profile and the same kinds of data of the private session.
 
 The private windows of one run share their cookies and logins with each
 other. They're gone when you close the last private window.
+
+On Android, Ombrine uses a single window, so private browsing opens as
+**private tabs** alongside regular tabs: choose **New private tab** in the
+☰ menu or the tab switcher. All open private tabs share one in-memory
+private session that is dropped when the last private tab closes, and
+Android blocks screenshots while a private tab is on screen.
 
 ### Always open private windows
 
@@ -287,7 +293,7 @@ Click the theme button in the toolbar to choose:
 - **Force dark on pages** (Ctrl+Shift+D), which darkens pages that have no
   dark design of their own.
 
-The theme changes the browser's colours and what sites see as your
+The theme changes the browser's colors and what sites see as your
 preference: sites with a dark design switch to it at once, without a reload.
 The same choices are in Settings › Appearance.
 
@@ -302,7 +308,7 @@ the article: no menus, ads or comments.
 ![Reader view, with its settings bar](images/reader.png)
 
 The bar at the top changes the text size (**A−**, **A+**), the line length,
-the font (serif or sans-serif) and the colours (**Auto**, **Light**, **Dark**
+the font (serif or sans-serif) and the colors (**Auto**, **Light**, **Dark**
 or **Sepia**). Click **×**, or press F9 again, to go back to the page.
 
 ## Read more

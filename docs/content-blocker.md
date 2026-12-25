@@ -14,7 +14,7 @@ supports a subset of their syntax: see
 
 The **shield** in the toolbar shows a badge with the number of requests
 blocked on the page ("99+" above 99). A filled shield with a check mark means
-blocking is on for this page; a grey, struck-through outline means it is off.
+blocking is on for this page; a gray, struck-through outline means it is off.
 
 Click the shield to open its menu:
 
@@ -267,7 +267,7 @@ dropped.
   variants follow the same name rule.
   Residual scope: a page that decodes stored data (for example base64 or
   character codes) and then evaluates it is out of scope, and a list can
-  still delete page text or data. As defence in depth, Ombrine also
+  still delete page text or data. As defense in depth, Ombrine also
   refuses executable targets directly:
   - `replace-node-text` / `trusted-replace-node-text` never edits the text
     of executable scripts (classic scripts, modules, SVG scripts,

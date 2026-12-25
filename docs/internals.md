@@ -140,7 +140,7 @@ for debugging and test setups, not for everyday use.
 
 | Variable | Effect |
 |---|---|
-| `BROWSER_COLOR_SCHEME` | `light` or `dark`: override the system colour scheme |
+| `BROWSER_COLOR_SCHEME` | `light` or `dark`: override the system color scheme |
 | `BROWSER_CONTRAST` | `more`, `less`, `custom` or `no-preference`: override the contrast preference |
 | `BROWSER_REDUCED_MOTION`, `BROWSER_REDUCED_TRANSPARENCY`, `BROWSER_FORCED_COLORS` | `1`/`0` (also `true`/`false`, `on`/`off`): override these system preferences |
 | `BROWSER_NO_A11Y` | Any value: do not start the accessibility bridge |
@@ -154,6 +154,8 @@ for debugging and test setups, not for everyday use.
 | `BROWSER_KEYRING` | `none`: do not use the OS keyring for the password vault |
 | `BROWSER_NOTIFY` | `none`: never use desktop notifications (the browser's own toast is shown) |
 | `BROWSER_HWCODEC` | `off`, `hardware` or `software`: limit video codecs to none of the OS codecs, hardware only, or OS software only; when set, the per-site hardware video policy (engine/hwvpolicy.go) steps aside |
+| `BROWSER_GPU` | `0` or `1`: never use the GPU for WebGL, or allow it on every site, overriding the per-site GPU policy |
+| `BROWSER_MEDIA_HELPER` | `0`: unsafe developer switch to run hardware/OS video codecs in the browser process instead of the media helper |
 | `BROWSER_PREFER_HW_CODECS` | `0`: stop preferring codecs the hardware can decode when a site offers a choice |
 | `BROWSER_VAAPI` | `0`: do not use VA-API on Linux |
 | `BROWSER_VAAPI_DEVICE` | A path such as `/dev/dri/renderD129`: the VA-API render node to use |

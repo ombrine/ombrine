@@ -142,7 +142,7 @@ For video, Ombrine relies on your hardware or operating system where it can:
 | Codec | Sending | Receiving |
 |---|---|---|
 | VP8 | Built-in software encoder (a hardware encoder if available) | Built-in decoder |
-| H.264 | Linux: VA-API or V4L2 hardware. Windows: Media Foundation. macOS: VideoToolbox. | The same. **On Linux without hardware support, H.264 video can't be received.** |
+| H.264 | Linux: VA-API or V4L2 hardware. Windows: Media Foundation. macOS: VideoToolbox. | The same, plus Android: MediaCodec. **On Linux without hardware support, H.264 video can't be received.** |
 | VP9 | Not supported | Built-in decoder (hardware on Windows) |
 | AV1 | Not supported (except on some V4L2 hardware) | Built-in decoder (hardware on Windows) |
 
@@ -200,4 +200,8 @@ that:
 - DTLS 1.3 isn't supported.
 - On Linux, Flatpak and Snap camera access through the desktop portal isn't
   supported.
+- On Android, camera and microphone work for calls (Android asks for
+  permission only when a page uses them, and releases them when the call
+  ends or Ombrine goes to the background); screen sharing and hardware
+  H.264 sending aren't supported yet.
 - macOS needs a signed app bundle for camera and microphone access.

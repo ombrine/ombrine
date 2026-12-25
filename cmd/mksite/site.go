@@ -509,7 +509,7 @@ func build(root, out string) (*site, error) {
 			"Download Ombrine for Linux, Windows, macOS or Android from GitHub Releases, and check the SHA-256 checksums.", "download", nil},
 		{"privacy.html", "pages/privacy.html", "Website privacy · Ombrine",
 			"The ombrine.org website has no cookies, no analytics and no scripts.", "privacy", nil},
-		{"licence.html", "pages/licence.html", "Licence and credits · Ombrine",
+		{"licence.html", "pages/licence.html", "License and credits · Ombrine",
 			"Ombrine is free software under the Apache License 2.0. Credits for the code it includes from other projects.", "licence",
 			func(d *pageData) { d.Notices = template.HTML(nr.Body) }},
 		{"404.html", "pages/notfound.html", "Page not found · Ombrine", "There is no page at this address.", "404",

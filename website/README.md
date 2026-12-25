@@ -70,7 +70,7 @@ To add a chapter to the manual, add its name to `manual` in
 - Every claim must come from `README.md`, `docs/`, `CHANGELOG.md` or the
   code.
 - Accessibility: landmarks, a skip link, alt text, visible focus, and
-  colour contrast of at least 4.5:1 in both themes (`TestContrast`).
+  color contrast of at least 4.5:1 in both themes (`TestContrast`).
 
 The checker (`checkSite` in `cmd/mksite/check.go`) enforces the
 structural rules: links, images and fragments resolve, no forbidden tags,

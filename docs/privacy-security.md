@@ -292,12 +292,12 @@ too.
 
 ## Send Global Privacy Control
 
-**Send a Global Privacy Control signal** (on by default, in every starting
-point) tells sites that you don't want your data sold or shared. Ombrine
-sends the `Sec-GPC: 1` header and sets `navigator.globalPrivacyControl`.
-In some places, such as California, sites must honour it; elsewhere it is a
-request. Change it in **Settings › Privacy and security › JavaScript,
-images and cookies**.
+**Send a Global Privacy Control signal** (on by default, in Strict and
+Balanced; off in Chrome-like) tells sites that you don't want your data
+sold or shared. Ombrine sends the `Sec-GPC: 1` header and sets
+`navigator.globalPrivacyControl`. In some places, such as California, sites
+must honor it; elsewhere it is a request. Change it in **Settings › Privacy
+and security › JavaScript, images and cookies**.
 
 ## Manage site permissions
 
@@ -350,9 +350,10 @@ click the red icon in the address bar and choose **Stop**.
 Click the icon left of the address to open the **site information popup**.
 It shows whether the connection is secure and has switches for the site:
 **JavaScript**, **Images**, **Content blocking** and **Cookies of embedded
-sites**, and the site's [Autoplay](#autoplay) setting. **Site settings**
-opens the full list in **Settings › Site settings**, where you can also add
-a site before you visit it.
+sites**, plus the site's [Autoplay](#autoplay) setting and **Browser
+identity for this site**. **Site settings** opens the full list in
+**Settings › Site settings**, where you can also add a site before you
+visit it.
 
 ### Autoplay
 
@@ -600,15 +601,21 @@ Ombrine does and doesn't do:
   plus a product token, as Edge, Opera and Vivaldi do:
 
   ```
-  Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Ombrine/0.1
+  Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Ombrine/0.2
   ```
 
   The client hints (`Sec-CH-UA`, `navigator.userAgentData`) list an
   "Ombrine" brand next to "Chromium". Ombrine never claims to be Google
   Chrome. The token gives only the major and minor version, the same for
   every user of a release. Still, few people use Ombrine, so the token makes
-  you stand out among Chrome users. Some sites also mishandle extra tokens;
-  there is no per-site User-Agent override yet.
+  you stand out among Chrome users. For sites that mishandle extra tokens or
+  require another browser, you can change the identity for one site from
+  **Browser identity for this site** in the site information popup, or for
+  all sites in **Settings › Site settings › Site compatibility** (Chrome,
+  Edge, Firefox, Safari, curl or wget; see
+  [Troubleshooting](troubleshooting.md#a-page-doesnt-work)). Keep
+  **Automatic** unless a site needs another identity: a rare combination can
+  make you easier to recognize across sites.
 - **Generic strings elsewhere.** WebGL reports the same vendor and renderer
   strings as Chrome with its software renderer. A site you allowed to use
   the GPU ([3D graphics and the GPU](#3d-graphics-and-the-gpu)) may still

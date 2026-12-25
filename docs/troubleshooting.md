@@ -74,7 +74,7 @@ Ombrine uses the fonts installed on your computer, plus the web fonts that
 sites provide. If text shows as empty boxes, the system has no font for
 those characters.
 
-- **Emoji:** install a colour emoji font. On Linux, that's usually the
+- **Emoji:** install a color emoji font. On Linux, that's usually the
   Noto Color Emoji package (`fonts-noto-color-emoji` on Debian and Ubuntu,
   `google-noto-emoji-color-fonts` on Fedora). Windows and macOS have one
   already.
@@ -101,6 +101,8 @@ Restart Ombrine after you install fonts.
      microphones through PulseAudio or PipeWire (with pipewire-pulse). Check
      that your user may open the camera device (on many systems, by being
      in the `video` group) and that the sound server is running.
+   - Android: Settings › Apps › Ombrine › Permissions: allow Camera and
+     Microphone.
 4. **Close other programs** that use the camera. Some cameras work with one
    program at a time.
 

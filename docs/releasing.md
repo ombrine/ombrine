@@ -84,7 +84,7 @@ Android targets zip and the SDK and JDK of
   and hicolor icons in `share/` (from `cmd/mkicons -xdg`, `Exec=ombrine`).
   The Windows exe gets its icon from the `.syso` resources, and the
   script checks it with `cmd/mkicons -check`. The macOS zip holds
-  `Ombrine.app`, built by `cmd/mkapp`, with the licence files and README
+  `Ombrine.app`, built by `cmd/mkapp`, with the license files and README
   in `Contents/Resources`.
 - **Safe to re-run.** The script never deletes anything. If OUTDIR
   exists and isn't empty, it stops, unless you pass `-f`. Then it
@@ -165,9 +165,9 @@ go run ./cmd/mkapp -zip ombrine-$V-macos.zip -version $V -mtime $DATE \
   docs/getting-started.md).
 - **Windows.** The exe is not Authenticode-signed either, so SmartScreen
   warns on first start (More info, then Run anyway).
-- **Licences.** Every release archive and installer must include
+- **Licenses.** Every release archive and installer must include
   `THIRD_PARTY_NOTICES.md` and `LICENSE` next to the binary: the BSD,
-  MIT and Apache licences of the code we include require their notices
+  MIT and Apache licenses of the code we include require their notices
   in binary distributions (the browser also shows them on
   about:credits).
 - **Reproducibility.** With these flags, builds of the same commit are
@@ -260,9 +260,10 @@ toolchain (the `go` line in go.mod) or the affected golang.org/x module,
 then scan again. Findings in modules or packages that are never called
 need no action; mention them in the release notes.
 
-The HSTS preload list is compiled in (`netload/hsts_preload.txt`): refresh
-that file in the source before the release if needed. Nothing refreshes
-it at run time.
+The HSTS preload list is compiled in (`netload/hsts_preload.gz`),
+generated from Chromium's HSTS preload list and Ombrine's own additions
+(`netload/hsts_preload.txt`) with `go generate ./netload`: refresh it in
+the source before the release if needed. Nothing refreshes it at run time.
 
 Refresh the PGO profile `cmd/browser/default.pgo` with
 `scripts/pgo-profile.sh`, check with paired benchmarks that the new one

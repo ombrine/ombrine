@@ -37,7 +37,10 @@ To build Ombrine from source instead, see [Building](building.md).
 3. Optional: move `ombrine` to a folder on your `PATH`, such as `~/bin`.
 
 Ombrine works on X11 and on Wayland. It picks Wayland when
-`WAYLAND_DISPLAY` is set.
+`WAYLAND_DISPLAY` is set. On GNOME and other Wayland desktops without
+server-side title bars, Ombrine draws its own minimize, maximize and close
+buttons and supports moving from the tab strip and resizing from the window
+edges.
 
 This build uses the system's VA-API library (libva), when there is one, to
 decode video in hardware, so it needs a glibc-based distribution. The
@@ -149,12 +152,13 @@ What works in this preview:
 - video on the phone's hardware decoders; on sites allowed to use them
   (YouTube is), a playing video is shown on its own hardware layer behind
   the page, for smooth playback at low battery use. Videos inside frames,
-  and videos a page draws into a canvas, are shown the ordinary way.
-
-Still missing:
-
-- private tabs;
-- the microphone and camera (video calls).
+  and videos a page draws into a canvas, are shown the ordinary way;
+- private tabs (from the ☰ menu or the tab switcher): kept in memory only,
+  dropped when the last private tab closes, with screenshots blocked while
+  a private tab is on screen;
+- video calls with the phone's camera and microphone: Android asks for
+  camera or microphone permission only when a page uses them, and releases
+  the hardware when the call ends or Ombrine goes to the background.
 
 See [android/README.md](../android/README.md) for the status.
 
@@ -239,7 +243,7 @@ From left to right:
   choose Blocked, First-party only or Allowed for the site in this tab.
   **The pin** next to it remembers that choice for the site.
 - **The theme button** switches between light, dark and the system's
-  setting, and can force dark colours on pages.
+  setting, and can force dark colors on pages.
 - **The AI assistant** button opens the assistant panel (Ctrl+Shift+Y). It
   does nothing until you add a model provider. See
   [AI assistant](assistant.md).

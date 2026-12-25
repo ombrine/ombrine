@@ -90,7 +90,7 @@ assistant is off until you set it up: see [AI assistant](assistant.md).
 | Down, Up | Show the suggestions, then move through them |
 | Page Down, Page Up | Jump to the last or first suggestion |
 | Tab, Shift+Tab | Move through the suggestions while the list is open |
-| Right (at the end) | Accept the grey completion |
+| Right (at the end) | Accept the gray completion |
 | Shift+Delete | Remove the selected history suggestion |
 | Esc | Put back the page's address; press again to leave the address bar |
 | Shift+F10 or the Menu key | Cut, copy and paste menu |

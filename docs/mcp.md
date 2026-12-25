@@ -152,7 +152,7 @@ asks, for example "*agent* wants to evaluate JavaScript in pages", with
 
 ### While an agent is connected
 
-- A coloured bar under the toolbar says "This browser is controlled by an
+- A colored bar under the toolbar says "This browser is controlled by an
   AI agent (*name*)", counts its actions, and has **Activity** (the audit
   log) and **Stop**. **Stop** ends every agent session at once.
 - Tabs the agent opened are marked in the tab strip.
@@ -294,7 +294,7 @@ granted.
 | `browser_performance` | navigation timing, frame times, long tasks, memory; `cpu_profile` records a pprof profile of the engine | inspect |
 | `browser_cookies` | list, set or delete cookies | storage, storage.write |
 | `browser_storage` | read or change localStorage and sessionStorage of the current origin | storage, storage.write |
-| `browser_emulate` | viewport, device pixel ratio, colour scheme, reduced motion, offline, user agent | interact |
+| `browser_emulate` | viewport, device pixel ratio, color scheme, reduced motion, offline, user agent | interact |
 | `browser_pdf` | print the page to PDF (returns a resource link) | inspect |
 | `browser_save` | save the page as it is now: MHTML (default), original HTML or text (returns a resource link) | inspect |
 | `browser_downloads` | the downloads list | browser_data |

@@ -321,7 +321,7 @@ zip entries are sorted and stamped with `SOURCE_DATE_EPOCH` (by default,
 the last commit's time). So the unsigned, aligned APK
 (`android/out/ombrine-unsigned.apk`, whose SHA-256 the script prints)
 comes out the same from the same sources and tools. The signature itself
-is not reproducible, because ECDSA signatures are randomised. Copying the
+is not reproducible, because ECDSA signatures are randomized. Copying the
 signature onto an independent build (as F-Droid's `apksigcopier` does)
 gives a byte-identical signed APK.
 
@@ -603,7 +603,7 @@ go build -p 4 -trimpath -ldflags="-s -w -buildid=" -o ombrine ./cmd/browser
 ## Generated files
 
 Some tables are generated (`go generate` in `engine`, `gfx/text/segment`,
-`internal/whatwgurl` and several video DSP packages), and the output is
+`internal/whatwgurl`, `netload` and several video DSP packages), and the output is
 committed. A normal build never runs `go generate`. Run it in a package
 only when you change its generator or its input data. After you edit
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), run

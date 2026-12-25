@@ -102,10 +102,12 @@ mode](#how--profile-works-in-each-mode)).
 | `-dump-dom` | Print the page's HTML after it loaded (the live DOM, with script changes). |
 | `-print-to-pdf FILE` | Print the page to a PDF file (Letter paper, default margins). |
 | `-no-pdf-header-footer` | With `-print-to-pdf`: leave out the date and title header and the URL and page number footer. |
-| `-pdf-background` | With `-print-to-pdf`: print background colours and images. |
+| `-pdf-background` | With `-print-to-pdf`: print background colors and images. |
 | `-save-page FILE` | Save the page. The extension chooses the format: `.mhtml` or `.mht` is a single file, `.html` is the complete web page with a `_files` folder, `.txt` is text. |
 | `-format NAME` | With `-save-page`: `mhtml`, `complete`, `html` (the original HTML only) or `text`, whatever the extension. |
-| `-strict-egress` | For rendering services and agents: nothing the run loads may reach loopback, private or link-local addresses or cloud metadata, not even the URLs you give (checked when connecting, after DNS, so redirects and DNS rebinding can't get around it). `file:` URLs are refused and WebRTC is off. Through a proxy, the proxy resolves names, so only IP literals and `localhost` can be refused: give the proxy its own egress rules. Works with `-mcp`, `-dump` and `-text` too. |
+| `-ua IDENTITY` | Headless and `-mcp`: browser identity or User-Agent for this run. Takes an identity name (`chrome-windows`, `edge-macos`, `firefox-linux`, `safari-ios`, `auto-android` or `android`, `chrome`, `curl`, `wget`) or a literal User-Agent string. Default: the profile's setting, else desktop Chrome for the host OS. |
+| `-mobile` | Headless: emulate the Android app's phone setup (mobile viewport, touch screen, and Chrome for Android's User-Agent unless `-ua` is given); pair with `-w 412 -h 915 -dpr 2.625`. |
+| `-strict-egress` | For rendering services and agents: nothing the run loads may reach loopback, private or link-local addresses or cloud metadata, not even the URLs you give (checked when connecting, after DNS, so redirects and DNS rebinding can't get around it). `file:` URLs are refused and WebRTC is off. Through a proxy, the proxy resolves names, so only IP literals and `localhost` can be refused: give the proxy its own egress rules. Works with `-mcp`, `-dump`, `-text` and the browser window too. |
 
 Examples:
 
@@ -131,8 +133,8 @@ ombrine -save-page page.mhtml https://example.org/
 | `-block=false` | With `-dump` and `-text`: don't block ads and trackers (they're blocked by default, with your profile's lists and filters). |
 | `-images` | Text mode: load images and show them as pixels where the terminal can, instead of their alt text. |
 | `-image-proto NAME` | Text mode: how to draw images: `auto` (the default), `kitty`, `iterm2`, `sixel` or `none`. |
-| `-colors NAME` | Text mode colours: `auto` (the default), `truecolor`, `256`, `16` or `mono`. |
-| `-page-colors` | Text mode: show the page's own colours (press `c` to switch). |
+| `-colors NAME` | Text mode colors: `auto` (the default), `truecolor`, `256`, `16` or `mono`. |
+| `-page-colors` | Text mode: show the page's own colors (press `c` to switch). |
 | `-text-bidi NAME` | Text mode, right-to-left text: `visual` (your terminal doesn't reorder it), `logical` (it does, like Terminal.app or Konsole) or `auto` (the default). |
 | `-console-log FILE` | Text mode: append the pages' console errors and warnings to FILE. |
 

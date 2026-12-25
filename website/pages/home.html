@@ -61,7 +61,7 @@ you grant.</p>
 
 <section class="wrap limits" aria-labelledby="limits">
 <h2 id="limits">Know its limits</h2>
-<p>Ombrine is young: it is an early public release (0.1.1), and many
+<p>Ombrine is young: it is an early public release (0.2), and many
 everyday sites work well. Please know its limits before you rely on it.</p>
 <ul>
 <li><strong>Web pages share one process.</strong> They are isolated from each
@@ -76,10 +76,10 @@ process.</li>
 <li><strong>Some sites break.</strong> The engines are new; if a page doesn't
 work, see <a href="docs/troubleshooting.html">Troubleshooting</a> and
 please report it.</li>
-<li><strong>Bot checks on some sites.</strong> Typical Cloudflare-protected
-sites work; only the strictest challenge may show the "Verify you are
-human" checkbox, which can take longer than in Chrome or fail to
-complete.</li>
+<li><strong>Bot checks on some sites.</strong> Sites behind Cloudflare and
+similar bot checks can take much longer than in Chrome to get through the
+check, and on some sites Cloudflare's "Verify you are human" check doesn't
+complete. This is being worked on.</li>
 <li><strong>Unsigned desktop builds</strong> and <strong>no automatic updates</strong>,
 both by design.</li>
 </ul>

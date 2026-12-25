@@ -61,7 +61,9 @@ choice of search engine.</li>
 <li>Fast shutdown: quitting or closing a window closes tabs in parallel
 under one shared 3-second deadline, cutting off hanging unload handlers
 while still saving your session, cookies and site data.</li>
-<li>Private windows, and an option to always open private windows.</li>
+<li>Private windows on desktop (with an option to always open private
+windows), and private tabs on Android (kept in memory only, with
+screenshots blocked while one is open).</li>
 <li>Containers: separate identities (such as Work or Banking), each with
 its own cookies, cache and site data.</li>
 </ul>
@@ -78,13 +80,15 @@ passphrase-encrypted file. More: <a href="docs/passwords.html">Passwords and
 passkeys</a>.</p>
 
 <h2 id="reading">Reading</h2>
-<p>Reader view, find in page, zoom, light and dark themes, and a forced
-dark mode for pages. Spell checking uses Hunspell-compatible
-dictionaries.</p>
+<p>Reader view, find in page, zoom, optional smooth scrolling for the mouse
+wheel (off by default, respecting your system's reduced-motion setting),
+light and dark themes, and a forced dark mode for pages. Spell checking
+uses Hunspell-compatible dictionaries.</p>
 <p class="shot">{{img .Root "docs/images/reader.png" "Reader view, with its settings bar" true}}</p>
 
 <h2 id="pdf">PDF, printing and saving</h2>
-<p>A built-in PDF viewer that fills in forms; printing with a print
+<p>A built-in PDF viewer with a resizable thumbnails and outline sidebar
+(remembered per profile) and form filling; printing with a print
 preview to CUPS, network (IPP Everywhere) and Windows printers; PDF export
 with real text and links. Save pages as a complete web page, a single
 MHTML file, HTML or text. Automatic downloads are off by default: a
@@ -129,7 +133,7 @@ inspection, and "Copy as cURL" or "Copy as fetch" for requests.</p>
 <ul>
 <li>Screen reader support on Linux (AT-SPI2), Windows (UI Automation) and
 macOS (NSAccessibility); keyboard access to the toolbar, tabs and menus;
-caret browsing and forced colours.</li>
+caret browsing and forced colors.</li>
 <li>Ombrine's own menus and settings are in English, French, Spanish,
 German, Italian, Brazilian Portuguese, Russian, Japanese, Korean and
 Simplified Chinese. The languages after Spanish are machine
@@ -160,8 +164,10 @@ process for the sites you allow (on Linux).</li>
 <li>Canvas 2D, SVG, web fonts and OpenType
 shaping for complex scripts.</li>
 <li>Image decoders for PNG/APNG, JPEG, GIF, WebP, AVIF, BMP and ICO.</li>
-<li>Its own window backends for X11, Wayland, Windows and macOS.</li>
-<li>Release builds use profile-guided optimisation (a committed CPU profile
+<li>Its own window backends for X11, Wayland (with client-side window
+controls and edge resizing on GNOME and other compositors without
+server-side title bars), Windows and macOS.</li>
+<li>Release builds use profile-guided optimization (a committed CPU profile
 in <code>cmd/browser/default.pgo</code>, making JavaScript about 3%
 faster).</li>
 </ul>
@@ -176,9 +182,9 @@ by the engine, not by an operating-system sandbox. Only video codecs and
 GPU drivers run in sandboxed helper processes.</li>
 <li>JavaScript and WebAssembly are interpreted, without a JIT, so large web
 apps and games can be slower than in Chrome.</li>
-<li>Typical Cloudflare-protected sites work; only the strictest challenge
-may show the "Verify you are human" checkbox, which can take longer than in
-Chrome or fail to complete.</li>
+<li>Sites behind Cloudflare and similar bot checks can take much longer
+than in Chrome to get through the check, and on some sites Cloudflare's
+"Verify you are human" check doesn't complete. This is being worked on.</li>
 <li>WebGL renders in software by default; GPU rendering runs in a sandboxed
 helper only for sites you allow, on Linux.</li>
 <li>No extensions, by design, and no sync.</li>
@@ -206,7 +212,7 @@ Video and Spotify don't play. See the <a href="docs/faq.html#why-cant-i-watch-ne
 <tr><td>Linux</td><td>X11 or Wayland, amd64 and arm64</td><td>The standard build uses VA-API (libva) for hardware video and needs glibc. A static build runs anywhere but has no H.264 or GPU WebGL.</td></tr>
 <tr><td>Windows</td><td>10 and later, amd64 and arm64</td><td></td></tr>
 <tr><td>macOS</td><td>12 and later, Apple silicon and Intel</td><td>One universal app, not notarized: allow it once with Open Anyway.</td></tr>
-<tr><td>Android</td><td>10 and later, 64-bit (arm64 and x86_64)</td><td>An early preview, installed from the APK file. Not on any app store.</td></tr>
+<tr><td>Android</td><td>10 and later, 64-bit (arm64 and x86_64)</td><td>An early preview, installed from the APK file. Not on any app store. Includes private tabs, hardware video layers, and camera and microphone for video calls.</td></tr>
 </tbody>
 </table>
 </div>

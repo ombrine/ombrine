@@ -291,7 +291,7 @@ go run ./cmd/perfbench run -no-pages -bench sp3,jetstream,motionmark
   layout, paint, image decoding, GC).
 - `-runs N` sets the runs per browser (default 3); the timings are
   medians.
-- Runs on one machine are serialised by a lock, and wait while the
+- Runs on one machine are serialized by a lock, and wait while the
   machine is busy, so results stay comparable.
 - The benchmarks (Speedometer 3, JetStream, MotionMark) run from local
   clones under `~/.cache/perfbench/bench`.

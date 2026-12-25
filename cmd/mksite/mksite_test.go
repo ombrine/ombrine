@@ -271,3 +271,66 @@ func TestBranchIsOneSetting(t *testing.T) {
 		t.Error("no links to repository files")
 	}
 }
+
+// reUKSpelling catches British spellings that should stay US English in
+// the website pages and rendered user manual.
+var reUKSpelling = regexp.MustCompile(`(?i)\b(notaris\w*|colour\w*|behaviour\w*|honour\w*|minimis\w*|optimis\w*|defenc\w*|grey\w*|serialis\w*|randomis\w*)\b`)
+
+// TestSiteUSEnglishAndReleaseContent checks US English consistency across
+// rendered site/manual pages and verifies the 0.2 release highlights on
+// the home, features and download pages.
+func TestSiteUSEnglishAndReleaseContent(t *testing.T) {
+	pages := sitePages(t, buildTestSite(t))
+
+	if lic := pages["licence.html"]; !strings.Contains(lic, "<title>License and credits · Ombrine</title>") {
+		t.Error("licence.html: expected US English title \"License and credits · Ombrine\"")
+	}
+
+	for name, page := range pages {
+		// changelog.html and security.html render CHANGELOG.md and .github/SECURITY.md;
+		// licence.html embeds THIRD_PARTY_NOTICES.md which may quote upstream license text.
+		if name == "changelog.html" || name == "security.html" {
+			continue
+		}
+		text := page
+		if name == "licence.html" {
+			if i := strings.Index(text, `<h2 id="third-party">`); i >= 0 {
+				text = text[:i]
+			}
+		}
+		if m := reUKSpelling.FindString(text); m != "" {
+			t.Errorf("%s: British spelling %q found; use US English", name, m)
+		}
+	}
+
+	home := strings.Join(strings.Fields(pages["index.html"]), " ")
+	for _, want := range []string{
+		"early public release (0.2)",
+		`Cloudflare's "Verify you are human" check doesn't`,
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("index.html: missing %q", want)
+		}
+	}
+
+	feat := strings.Join(strings.Fields(pages["features.html"]), " ")
+	for _, want := range []string{
+		"Per-site autoplay control",
+		"Automatic downloads are off by default",
+		"choice of search engine",
+		"blue padlock",
+		"HSTS preload list",
+		"stapled OCSP",
+		"scriptlet rules",
+		"HTTP/2",
+		"smooth scrolling",
+		"resizable thumbnails and outline sidebar",
+		"private tabs on Android",
+		"client-side window controls",
+		`Cloudflare's "Verify you are human" check doesn't`,
+	} {
+		if !strings.Contains(feat, want) {
+			t.Errorf("features.html: missing %q", want)
+		}
+	}
+}

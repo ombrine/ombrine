@@ -138,7 +138,7 @@ Ask in plain words, for example "add the cheapest one to the cart" or
 "fill this form with my work address". Each action appears in the chat:
 what it did and on which tab.
 
-While the assistant acts, a coloured bar appears under the toolbar:
+While the assistant acts, a colored bar appears under the toolbar:
 "This browser is controlled by an AI agent (AI assistant: *provider* ·
 *model*)", with an action count, **Activity** and **Stop**. Stop ends the
 run at once.

@@ -61,7 +61,7 @@ Shopping tab belong to the same person. You can be signed in to two accounts
 of the same site at once, one in each container.
 
 Four containers come ready: **Personal**, **Work**, **Shopping** and
-**Banking**. Each has a colour.
+**Banking**. Each has a color.
 
 ### What a container keeps apart, and what it shares
 
@@ -85,7 +85,7 @@ choose which account to fill.
 - Right-click a tab and choose **Reopen in container ▸** (this opens a new
   tab and closes the old one).
 
-A container tab has a stripe in the container's colour at its top, and the
+A container tab has a stripe in the container's color at its top, and the
 toolbar shows the container's name. Links and pop-ups opened from a container
 tab stay in that container.
 
@@ -102,7 +102,7 @@ type it in the address bar or open it in a new tab from a page.
 Open **Settings › Privacy and security › Containers** (or **Manage
 containers…** in the container menus):
 
-- Rename a container or change its colour, then click **Save**.
+- Rename a container or change its color, then click **Save**.
 - **Clear data** deletes the container's cookies, site data, cache and
   permissions.
 - **Remove** deletes the container and its data, and closes its tabs.
@@ -142,6 +142,12 @@ A private window hides your browsing from other people who use your
 computer. It doesn't hide it from the sites you visit, your network, or your
 employer.
 
+On Android, Ombrine uses a single window, so private browsing opens as
+**private tabs** alongside regular tabs (choose **New private tab** in the
+☰ menu or the tab switcher). All open private tabs share one in-memory
+private session that is dropped when the last private tab closes, and
+Android blocks screenshots while a private tab is on screen.
+
 ### Always open private windows
 
 Tick **Always open private windows** in **Settings › Privacy and security ›
@@ -173,7 +179,7 @@ it to move to another computer or to keep a copy. Nothing is uploaded.
    - **Settings and site settings** (including remembered JavaScript
      choices, site permissions and the chosen filter lists)
    - **My filters and site styles**
-   - **Containers** (their names, colours and site assignments, but not their
+   - **Containers** (their names, colors and site assignments, but not their
      cookies or data)
 3. Type a **Passphrase** of at least 8 characters, twice.
 4. Click **Export to the download folder**.

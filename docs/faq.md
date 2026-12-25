@@ -18,7 +18,7 @@ were written for it, in Go. A few small pieces were adapted from those
 projects, such as Chromium's HSTS preload list, some Web Audio tables and
 V8's date parsing rules; each is credited in
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Ombrine follows the same web
-standards and often copies Chromium's behaviour where the standards leave a
+standards and often copies Chromium's behavior where the standards leave a
 choice, so that sites work as they expect.
 
 ### Is it free?

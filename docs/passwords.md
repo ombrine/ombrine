@@ -219,8 +219,10 @@ their creation and last-use dates. You can **Rename** or **Delete** them.
 Deleting a passkey here doesn't remove it from the site's account settings:
 remove it there too.
 
-Passkeys are separate in each [container](profiles-containers.md). Private
-windows can't create passkeys.
+Passkeys are separate in each [container](profiles-containers.md). A private
+window opened from a regular window uses your regular profile's vault (a
+passkey you create there is saved in your regular profile); a run started
+with `-private` has no vault, so passkeys aren't available there.
 
 Limits:
 
@@ -252,6 +254,7 @@ again for 20 seconds.
 
 ## Private windows
 
-A private window opened from a regular window fills passwords from your
-regular profile, and a password you choose to save there goes to your
-regular profile. A run started with `-private` has no password store at all.
+A private window opened from a regular window uses your regular profile's
+vault: saved passwords and passkeys fill there, and a password or passkey
+you choose to save there goes to your regular profile. A run started with
+`-private` has no password or passkey store at all.

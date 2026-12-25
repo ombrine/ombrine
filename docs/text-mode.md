@@ -42,8 +42,8 @@ Useful flags:
 | `-images` | load images and draw them where the terminal can (see below) |
 | `-image-proto auto\|kitty\|iterm2\|sixel\|none` | skip image protocol detection |
 | `-reader` | start in reader view |
-| `-colors auto\|truecolor\|256\|16\|mono` | colour depth (default: detected) |
-| `-page-colors` | start with the page's own colours on (`c` toggles) |
+| `-colors auto\|truecolor\|256\|16\|mono` | color depth (default: detected) |
+| `-page-colors` | start with the page's own colors on (`c` toggles) |
 | `-text-bidi auto\|visual\|logical` | how right-to-left lines are sent |
 | `-js=false` | turn JavaScript off for the whole run |
 | `-block=false` | turn ad and tracker blocking off for this run |
@@ -129,7 +129,7 @@ Then:
 | J | JavaScript for this site: blocked, first-party only, allowed |
 | I | inline images on or off |
 | v | reader view on or off |
-| c | the page's own colours on or off |
+| c | the page's own colors on or off |
 | = | page information (title, address, link and field counts) |
 | r, Ctrl+R | reload |
 | x | stop loading |
@@ -243,7 +243,7 @@ dialog or smaller than two cells is not drawn.
 Ombrine lays out right-to-left text itself and sends each line in the
 order it is shown (visual order). It asks the terminal not to reorder
 lines (the ECMA-48 BDSM mode). VTE terminals such as GNOME Terminal, and
-mintty, honour that.
+mintty, honor that.
 
 Terminal.app and Konsole reorder every line and can't be told not to. For
 them, lines with right-to-left text are sent in logical order, which their
@@ -385,7 +385,7 @@ Blocking follows the profile's "Block ads and trackers" setting.
   an `aspect-ratio`) shrink to their text, and content that a page shows
   only once a picture has loaded is shown anyway.
 - Text painted with its background (`background-clip: text`, gradient
-  headings) is shown in the gradient's first colour.
+  headings) is shown in the gradient's first color.
 - An inline SVG drawing with text labels (a chart) is drawn; other inline
   SVG drawings (icons) take one blank cell.
 - Ruby annotations follow their base in parentheses: 漢字(かんじ).

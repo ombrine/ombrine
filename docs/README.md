@@ -10,7 +10,7 @@ New to Ombrine? Start with [Getting started](getting-started.md).
 
 | Chapter | What's in it |
 |---|---|
-| [Getting started](getting-started.md) | Install on Linux, Windows or macOS, choose your privacy settings on the first start, bring your bookmarks, take the toolbar tour, and change the language. |
+| [Getting started](getting-started.md) | Install on Linux, Windows, macOS or Android, choose your privacy settings on the first start, bring your bookmarks, take the toolbar tour, and change the language. |
 | [Browsing](browsing.md) | The address bar and search, tabs and groups, vertical tabs, windows, private windows, session restore, bookmarks, history, find, zoom, dark mode and reader view. |
 | [Files, printing and PDF](files-and-printing.md) | Downloads, saving pages, printing, PDF export, the PDF viewer and PDF forms. |
 | [Keyboard shortcuts](shortcuts.md) | Every shortcut, with the macOS keys. |
@@ -54,7 +54,7 @@ New to Ombrine? Start with [Getting started](getting-started.md).
 | [Releasing](releasing.md) | Reproducible builds, release archives with SHA-256 checksums, the Android APK, and icons. |
 | [Contributing](../CONTRIBUTING.md) | How to send changes. |
 | [Changelog](../CHANGELOG.md) | What changed in each version. |
-| [Third-party notices](../THIRD_PARTY_NOTICES.md) | Code from other projects and its licences. |
+| [Third-party notices](../THIRD_PARTY_NOTICES.md) | Code from other projects and its licenses. |
 
 ## Security
 

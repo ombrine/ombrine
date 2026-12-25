@@ -54,7 +54,7 @@ Ombrine remembers your answer for that site. Change it in **Settings › Site
 settings › Automatic downloads** (**Ask**, **Allow** or **Block**, and
 **Reset**): **Allow** lets the site download files without asking, and
 **Block** refuses its downloads, even after a click. Private windows forget
-their answers when they close. To restore the behaviour of Chrome, which
+their answers when they close. To restore the behavior of Chrome, which
 lets each tab start one download without asking, turn on **Allow a site to
 start one download on its own** in the same section; a site's own setting
 still wins.
