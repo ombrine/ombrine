@@ -25,15 +25,15 @@ type BackupResult struct {
 
 // Export returns the vault's content. The vault must be open (unlocked).
 func (v *Vault) Export() (Data, error) {
-	st, err := v.State()
-	if st != StateOpen {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.state != StateOpen {
+		err := v.err
 		if err == nil {
 			err = ErrLocked
 		}
 		return Data{}, err
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
 	d := v.d.clone()
 	return Data{Logins: d.Logins, Never: d.Never, Addresses: d.Addresses, Passkeys: d.Passkeys}, nil
 }
@@ -76,7 +76,8 @@ func (v *Vault) Import(d Data, replace bool) (BackupResult, error) {
 				}
 			}
 			res.Added, res.PasskeysAdded = len(d.Logins), len(d.Passkeys)
-			p.Logins, p.Never, p.Addresses, p.Passkeys = d.Logins, d.Never, d.Addresses, d.Passkeys
+			zeroPayload(p)
+			p.Logins, p.Never, p.Addresses, p.Passkeys = d.Logins, d.Never, d.Addresses, clonePasskeys(d.Passkeys)
 			return nil
 		}
 		idx := make(map[[2]string]int, len(p.Logins))
@@ -159,18 +160,20 @@ func importPasskeys(p *payload, ks []Passkey, res *BackupResult) {
 	acct := make(map[string]int, len(p.Passkeys))
 	ids := make(map[string]bool, len(p.Passkeys))
 	for i, k := range p.Passkeys {
-		acct[k.RPID+"\x00"+string(k.UserHandle)] = i
+		acct[k.Container+"\x00"+k.RPID+"\x00"+string(k.UserHandle)] = i
 		ids[k.ID] = true
 	}
 	for _, k := range ks {
-		key := k.RPID + "\x00" + string(k.UserHandle)
+		key := k.Container + "\x00" + k.RPID + "\x00" + string(k.UserHandle)
 		if i, ok := acct[key]; ok {
 			ex := &p.Passkeys[i]
 			switch {
 			case bytes.Equal(ex.CredentialID, k.CredentialID):
 				res.Unchanged++
 			case k.Created.After(ex.Created):
+				zero(ex.PrivateKey)
 				k.ID = ex.ID
+				k.PrivateKey = bytes.Clone(k.PrivateKey)
 				*ex = k
 				res.PasskeysUpdated++
 			default:
@@ -187,6 +190,7 @@ func importPasskeys(p *payload, ks []Passkey, res *BackupResult) {
 		}
 		ids[k.ID] = true
 		acct[key] = len(p.Passkeys)
+		k.PrivateKey = bytes.Clone(k.PrivateKey)
 		p.Passkeys = append(p.Passkeys, k)
 		res.PasskeysAdded++
 	}

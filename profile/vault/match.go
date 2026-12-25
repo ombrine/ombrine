@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"browser/internal/whatwgurl"
+
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -27,19 +29,31 @@ func NormalizeOrigin(s string) (string, bool) {
 	if scheme != "http" && scheme != "https" {
 		return "", false
 	}
-	host := strings.ToLower(u.Hostname())
-	host = strings.TrimSuffix(host, ".")
-	if host == "" || strings.ContainsAny(host, " /\\@%") {
+	rawHost := u.Hostname()
+	if rawHost == "" || strings.ContainsAny(rawHost, " /\\@%") {
 		return "", false
 	}
-	for _, r := range host {
-		if r < 0x21 || r == 0x7f {
+	for _, r := range rawHost {
+		if r < 0x21 || r == 0x7f || (r >= 0x80 && r < 0xa0) ||
+			r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
 			return "", false
 		}
 	}
-	if !strings.Contains(host, ":") {
-		// no empty labels ("http://..", "a..b")
-		for _, l := range strings.Split(host, ".") {
+	if strings.Contains(rawHost, ":") && !strings.HasPrefix(rawHost, "[") {
+		rawHost = "[" + rawHost + "]"
+	}
+	host, ok := whatwgurl.ParseHost(rawHost, false)
+	if !ok || host == "" {
+		return "", false
+	}
+	if !strings.HasPrefix(host, "[") {
+		// Reject empty labels ("http://..", "a..b"); preserve a single
+		// trailing dot rather than collapsing distinct origins to MatchExact.
+		check := strings.TrimSuffix(host, ".")
+		if check == "" {
+			return "", false
+		}
+		for _, l := range strings.Split(check, ".") {
 			if l == "" || len(l) > 63 {
 				return "", false
 			}
@@ -55,9 +69,6 @@ func NormalizeOrigin(s string) (string, bool) {
 		if scheme == "http" && n == 80 || scheme == "https" && n == 443 {
 			port = ""
 		}
-	}
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
 	}
 	o := scheme + "://" + host
 	if port != "" {

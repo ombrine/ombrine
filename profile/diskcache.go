@@ -354,7 +354,15 @@ func (c *DiskCache) writer() {
 			delete(c.pending, p.key)
 		}
 		if p.superseded {
-			continue // a later save of the key writes the same file
+			if c.pending[p.key] == nil {
+				// The superseding save was cleared/deleted (or dropped on
+				// closeFast) before writing: remove the stale file we just wrote.
+				os.Remove(path)
+				if old := c.index[p.key]; old != nil {
+					c.removeLocked(old)
+				}
+			}
+			continue
 		}
 		if err != nil {
 			// not written: an older version of the key on disk is stale

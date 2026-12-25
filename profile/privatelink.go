@@ -25,6 +25,7 @@ var privateLocalSections = map[string]bool{
 	"mediaPermissions":        true, // engine/permissions.go
 	"clipboardPermissions":    true, // engine/clipboard_perm.go
 	"gpuPermissions":          true, // engine/gpupolicy.go
+	"hwVideoPermissions":      true, // engine/hwvpolicy.go
 	storageAccessKey:          true, // privacy.go
 	"mutedSites":              true, // ui/tabaudio.go
 	"firstRun":                true, // engine/firstrun.go

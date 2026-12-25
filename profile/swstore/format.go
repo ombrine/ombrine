@@ -373,5 +373,9 @@ func parseBodyKey(k []byte) (id uint64, idx int, ok bool) {
 	if len(k) != 13 || k[0] != keyBody {
 		return 0, 0, false
 	}
-	return binary.BigEndian.Uint64(k[1:9]), int(binary.BigEndian.Uint32(k[9:])), true
+	u := binary.BigEndian.Uint32(k[9:])
+	if u >= MaxResources {
+		return 0, 0, false
+	}
+	return binary.BigEndian.Uint64(k[1:9]), int(u), true
 }

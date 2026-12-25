@@ -285,6 +285,7 @@ func (s *Store) load() error {
 		}
 	}
 	s.size = end
+	s.committedLive = s.live
 	return nil
 }
 
@@ -326,7 +327,6 @@ func (s *Store) replay(size int64) (end int64, corrupt bool, err error) {
 		if n == 0 || n > size-start {
 			break
 		}
-		var ops []replayOp
 		var ok bool
 		if n <= smallRecord {
 			if int64(cap(buf)) < n {
@@ -343,7 +343,9 @@ func (s *Store) replay(size int64) (end int64, corrupt bool, err error) {
 				corrupt = true
 				break
 			}
-			ops, ok = parseOps(&sliceSrc{b: buf}, start, n)
+			if ok = walkOps(&sliceSrc{b: buf}, start, n, nil); ok {
+				ok = walkOps(&sliceSrc{b: buf}, start, n, s.applyReplayOp)
+			}
 		} else {
 			h := crc32.New(crcTable)
 			if _, err := io.CopyBuffer(h, io.NewSectionReader(s.f, start, n), make([]byte, 256<<10)); err != nil {
@@ -356,53 +358,51 @@ func (s *Store) replay(size int64) (end int64, corrupt bool, err error) {
 				corrupt = true
 				break
 			}
-			ops, ok = parseOps(bufio.NewReaderSize(io.NewSectionReader(s.f, start, n), 256<<10), start, n)
+			if ok = walkOps(bufio.NewReaderSize(io.NewSectionReader(s.f, start, n), 256<<10), start, n, nil); ok {
+				ok = walkOps(bufio.NewReaderSize(io.NewSectionReader(s.f, start, n), 256<<10), start, n, s.applyReplayOp)
+			}
 			br.Reset(io.NewSectionReader(s.f, start+n, size-start-n))
 		}
 		if !ok {
 			corrupt = true
 			break
 		}
-		s.applyReplay(ops)
 		pos = start + n
 	}
 	return pos, corrupt, nil
 }
 
-func (s *Store) applyReplay(ops []replayOp) {
-	for i := range ops {
-		o := &ops[i]
-		switch o.kind {
-		case opPut:
-			e := entry{key: o.key, off: o.voff, n: o.vlen}
-			old, had := s.t.set(e)
-			s.live += entrySize(&e)
-			if had {
+func (s *Store) applyReplayOp(o *replayOp) {
+	switch o.kind {
+	case opPut:
+		e := entry{key: o.key, off: o.voff, n: o.vlen}
+		old, had := s.t.set(e)
+		s.live += entrySize(&e)
+		if had {
+			s.live -= entrySize(&old)
+		}
+	case opDelete:
+		if old, had := s.t.delete(o.key); had {
+			s.live -= entrySize(&old)
+		}
+	case opDelRange, opDelRangeOpen:
+		hi := o.hi
+		if o.kind == opDelRangeOpen {
+			hi = nil
+		} else if bytes.Compare(o.key, hi) >= 0 {
+			return
+		}
+		var keys [][]byte
+		s.t.ascend(o.key, true, func(e *entry) bool {
+			if hi != nil && bytes.Compare(e.key, hi) >= 0 {
+				return false
+			}
+			keys = append(keys, e.key)
+			return true
+		})
+		for _, k := range keys {
+			if old, had := s.t.delete(k); had {
 				s.live -= entrySize(&old)
-			}
-		case opDelete:
-			if old, had := s.t.delete(o.key); had {
-				s.live -= entrySize(&old)
-			}
-		case opDelRange, opDelRangeOpen:
-			hi := o.hi
-			if o.kind == opDelRangeOpen {
-				hi = nil
-			} else if bytes.Compare(o.key, hi) >= 0 {
-				continue
-			}
-			var keys [][]byte
-			s.t.ascend(o.key, true, func(e *entry) bool {
-				if hi != nil && bytes.Compare(e.key, hi) >= 0 {
-					return false
-				}
-				keys = append(keys, e.key)
-				return true
-			})
-			for _, k := range keys {
-				if old, had := s.t.delete(k); had {
-					s.live -= entrySize(&old)
-				}
 			}
 		}
 	}
@@ -448,9 +448,12 @@ func (r *sliceSrc) Discard(n int) (int, error) {
 	return n, nil
 }
 
-// parseOps parses an n-byte payload starting at file offset base. It
-// validates every length against the remaining payload before allocating.
-func parseOps(r opSource, base, n int64) ([]replayOp, bool) {
+var emptyKey = []byte{}
+
+// walkOps streams an n-byte payload starting at file offset base without
+// buffering all operations in memory. When fn is nil it only validates syntax
+// and lengths (zero allocations); when fn is non-nil it invokes fn per op.
+func walkOps(r opSource, base, n int64, fn func(*replayOp)) bool {
 	var pos int64
 	readByte := func() (byte, bool) {
 		if pos >= n {
@@ -480,12 +483,41 @@ func parseOps(r opSource, base, n int64) ([]replayOp, bool) {
 		}
 		return 0, false
 	}
-	readField := func(max uint64) ([]byte, bool) {
+	discardN := func(l uint64) bool {
+		for l > 0 {
+			step := int(min(l, 1<<20))
+			if _, err := r.Discard(step); err != nil {
+				return false
+			}
+			pos += int64(step)
+			l -= uint64(step)
+		}
+		return true
+	}
+	var scratch1, scratch2 []byte
+	readField := func(max uint64, dst *[]byte, own bool) ([]byte, bool) {
 		l, ok := readUvarint()
 		if !ok || l > max || l > uint64(n-pos) {
 			return nil, false
 		}
-		b := make([]byte, l)
+		if l == 0 {
+			if own {
+				return emptyKey, true
+			}
+			return nil, true
+		}
+		if fn == nil {
+			return nil, discardN(l)
+		}
+		var b []byte
+		if own {
+			b = make([]byte, l)
+		} else {
+			if uint64(cap(*dst)) < l {
+				*dst = make([]byte, l)
+			}
+			b = (*dst)[:l]
+		}
 		if _, err := io.ReadFull(r, b); err != nil {
 			return nil, false
 		}
@@ -493,46 +525,47 @@ func parseOps(r opSource, base, n int64) ([]replayOp, bool) {
 		return b, true
 	}
 	if t, ok := readByte(); !ok || t != recBatch {
-		return nil, false
+		return false
 	}
-	var ops []replayOp
+	var o replayOp
 	for pos < n {
 		kind, _ := readByte()
-		o := replayOp{kind: kind}
+		o = replayOp{kind: kind}
 		var ok bool
 		switch kind {
 		case opPut:
-			if o.key, ok = readField(MaxKeySize); !ok {
-				return nil, false
+			if o.key, ok = readField(MaxKeySize, &scratch1, true); !ok {
+				return false
 			}
 			l, ok := readUvarint()
 			if !ok || l > uint64(n-pos) {
-				return nil, false
+				return false
 			}
 			o.voff, o.vlen = base+pos, uint32(l)
-			if _, err := r.Discard(int(l)); err != nil {
-				return nil, false
+			if !discardN(l) {
+				return false
 			}
-			pos += int64(l)
 		case opDelete, opDelRangeOpen:
 			max := uint64(MaxKeySize)
 			if kind == opDelRangeOpen {
 				max = maxBoundLen
 			}
-			if o.key, ok = readField(max); !ok {
-				return nil, false
+			if o.key, ok = readField(max, &scratch1, false); !ok {
+				return false
 			}
 		case opDelRange:
-			if o.key, ok = readField(maxBoundLen); !ok {
-				return nil, false
+			if o.key, ok = readField(maxBoundLen, &scratch1, false); !ok {
+				return false
 			}
-			if o.hi, ok = readField(maxBoundLen); !ok {
-				return nil, false
+			if o.hi, ok = readField(maxBoundLen, &scratch2, false); !ok {
+				return false
 			}
 		default:
-			return nil, false
+			return false
 		}
-		ops = append(ops, o)
+		if fn != nil {
+			fn(&o)
+		}
 	}
-	return ops, true
+	return true
 }

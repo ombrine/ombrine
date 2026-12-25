@@ -68,8 +68,16 @@ func normZero(f float64) float64 {
 	return f
 }
 
-// Valid reports whether k is a valid key (numbers and dates not NaN).
+// Valid reports whether k is a valid key (numbers and dates not NaN,
+// array nesting depth <= MaxKeyDepth).
 func (k Key) Valid() bool {
+	return k.validDepth(0)
+}
+
+func (k Key) validDepth(depth int) bool {
+	if depth > MaxKeyDepth {
+		return false
+	}
 	switch k.Type {
 	case KeyNumber, KeyDate:
 		return !math.IsNaN(k.Num)
@@ -77,7 +85,7 @@ func (k Key) Valid() bool {
 		return true
 	case KeyArray:
 		for _, e := range k.Arr {
-			if !e.Valid() {
+			if !e.validDepth(depth + 1) {
 				return false
 			}
 		}

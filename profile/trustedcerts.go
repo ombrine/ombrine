@@ -29,6 +29,8 @@ type trustedCertsJSON struct {
 
 type trustedCertsState struct {
 	once   sync.Once
+	mu     sync.Mutex
+	closed bool
 	cancel func()
 }
 
@@ -127,13 +129,27 @@ func (p *Profile) attachTrustedCerts() {
 		return
 	}
 	p.tcerts.once.Do(func() {
+		p.tcerts.mu.Lock()
+		closed := p.tcerts.closed
+		p.tcerts.mu.Unlock()
+		if closed {
+			return
+		}
 		if cs := p.TrustedCertificates(); len(cs) > 0 {
 			p.net.SetExtraRoots(cs)
 		}
-		p.tcerts.cancel = p.prefs.Subscribe(func(c PrefsChange) {
+		cancel := p.prefs.Subscribe(func(c PrefsChange) {
 			if c.Extra == TrustedCertsKey {
 				p.net.SetExtraRoots(p.TrustedCertificates())
 			}
 		})
+		p.tcerts.mu.Lock()
+		if p.tcerts.closed {
+			p.tcerts.mu.Unlock()
+			cancel()
+			return
+		}
+		p.tcerts.cancel = cancel
+		p.tcerts.mu.Unlock()
 	})
 }

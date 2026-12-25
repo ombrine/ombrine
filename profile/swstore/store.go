@@ -861,7 +861,7 @@ func (s *Store) Delete(scope string) error {
 // fixed overhead per record). It loads the store if needed.
 func (s *Store) Usage() int64 {
 	s.mu.Lock()
-	defer s.unlockNotify()
+	defer s.mu.Unlock()
 	if s.ensure() != nil {
 		return 0
 	}

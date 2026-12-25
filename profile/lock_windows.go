@@ -47,3 +47,5 @@ func lockDir(dir string) (*os.File, error) {
 // lockSurvivesRename is false: an open file keeps its directory from
 // being renamed on Windows (migrateLegacy closes the lock first).
 const lockSurvivesRename = false
+
+func openFileNoFollow(path string) (*os.File, error) { return os.Open(path) }

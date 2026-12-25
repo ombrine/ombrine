@@ -107,7 +107,8 @@ type Bucket struct {
 	dir      string // "" in memory
 	detached bool   // not tracked by the manager (profile closed, too many buckets)
 
-	ioMu sync.Mutex // serializes bucket.json writes and wiping
+	ioMu    sync.Mutex // serializes bucket.json writes and wiping
+	usageMu sync.Mutex // serializes backend usage reads with m.mu updates and wipe()
 
 	// guarded by m.mu
 	f          *idb.Factory
@@ -119,7 +120,10 @@ type Bucket struct {
 	persisted  bool
 	active     bool // had open connections when last looked at (not evictable)
 	lastUsed   time.Time
-	onDisk     bool // bucket.json exists
+	onDisk     bool    // bucket.json exists
+	pruned     bool    // removed from m.buckets while idle; re-registered on use
+	ioActive   int     // in-flight save() or wipe() touching b.dir; blocks pruning
+	fallback   *Bucket // detached in-memory bucket if pruned and cannot re-register
 }
 
 // protected reports whether eviction will not reclaim the bucket's
@@ -129,7 +133,7 @@ func (b *Bucket) protected() bool { return b.persisted || b.active }
 // update applies fn to b's accounting fields, keeping the manager's sums
 // right (m.mu held).
 func (m *storageManager) update(b *Bucket, fn func()) {
-	if b.detached {
+	if b.detached || b.pruned {
 		fn()
 		return
 	}
@@ -144,22 +148,94 @@ func (m *storageManager) update(b *Bucket, fn func()) {
 	}
 }
 
+// pruneIdleLocked removes idle zero-usage buckets with no live backends and no
+// in-flight disk I/O from m.buckets (m.mu held).
+func (m *storageManager) pruneIdleLocked() {
+	for k, cand := range m.buckets {
+		if cand.usage == 0 && !cand.persisted && !cand.onDisk &&
+			cand.f == nil && cand.cs == nil && cand.sw == nil &&
+			cand.ioActive == 0 && !m.dirty[cand] {
+			delete(m.buckets, k)
+			cand.pruned = true
+		}
+	}
+}
+
+// peekLocked returns the canonical bucket for read-only inspection without
+// re-registering a pruned bucket or creating a fallback (m.mu held).
+func (b *Bucket) peekLocked() *Bucket {
+	if b.detached || !b.pruned {
+		return b
+	}
+	if b.fallback != nil {
+		return b.fallback
+	}
+	return b.m.buckets[b.key]
+}
+
+// reattachLocked returns the canonical tracked bucket for b's key (m.mu held),
+// re-registering a pruned bucket when the manager is open and under maxBuckets.
+// Returns nil if b is detached (or already fell back) or cannot be tracked.
+func (b *Bucket) reattachLocked() *Bucket {
+	if b.detached || b.fallback != nil {
+		return nil
+	}
+	if !b.pruned {
+		return b
+	}
+	m := b.m
+	if cur := m.buckets[b.key]; cur != nil {
+		return cur
+	}
+	if !m.closed && len(m.buckets) >= maxBuckets {
+		m.pruneIdleLocked()
+	}
+	if !m.closed && len(m.buckets) < maxBuckets {
+		b.pruned = false
+		m.buckets[b.key] = b
+		return b
+	}
+	return nil
+}
+
+// resolveLocked returns the canonical bucket for b's key (m.mu held), falling
+// back to a per-handle detached in-memory bucket if b cannot be tracked so a
+// pruned handle never opens b.dir on disk or mutates manager accounting.
+func (b *Bucket) resolveLocked() *Bucket {
+	if b.detached {
+		return b
+	}
+	if cur := b.reattachLocked(); cur != nil {
+		return cur
+	}
+	if b.fallback == nil {
+		b.fallback = &Bucket{m: b.m, key: b.key, detached: true}
+	}
+	return b.fallback
+}
+
 // Key returns the bucket's storage key.
 func (b *Bucket) Key() StorageKey { return b.key }
 
 // IndexedDB returns the bucket's IndexedDB backend.
 func (b *Bucket) IndexedDB() *idb.Factory {
+	_, f := b.indexedDB()
+	return f
+}
+
+func (b *Bucket) indexedDB() (*Bucket, *idb.Factory) {
 	m := b.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if b.f == nil {
-		dir := b.dir
+	cur := b.resolveLocked()
+	if cur.f == nil {
+		dir := cur.dir
 		if m.closed {
 			dir = "" // nothing is written after Profile.Close
 		}
-		b.f = idb.NewFactory(idb.Options{Dir: dir, Quota: b.quota, OnChange: b.changed, OnAccess: b.accessed})
+		cur.f = idb.NewFactory(idb.Options{Dir: dir, Quota: cur.quota, OnChange: cur.changed, OnAccess: cur.accessed})
 	}
-	return b.f
+	return cur, cur.f
 }
 
 func (b *Bucket) factory() *idb.Factory {
@@ -172,28 +248,32 @@ func (b *Bucket) factory() *idb.Factory {
 // effective quota: the per-bucket quota, lowered to what is left of the
 // profile's global quota.
 func (b *Bucket) Estimate() (usage, quota int64) {
-	u := b.IndexedDB().Usage()
-	if cs := b.cacheStorage(); cs != nil {
-		b.setCacheUsage(cs.Usage(), false)
+	cur, f := b.indexedDB()
+	cur.usageMu.Lock()
+	u := f.Usage()
+	if cs := cur.cacheStorage(); cs != nil {
+		cur.setCacheUsage(cs.Usage(), false)
 	}
-	if sw := b.swStore(); sw != nil {
-		b.setSWUsage(sw.Usage(), false)
+	if sw := cur.swStore(); sw != nil {
+		cur.setSWUsage(sw.Usage(), false)
 	}
-	b.setUsage(u, false, false)
-	if b.detached {
-		return u + b.detachedCacheUsage() + b.detachedSWUsage(), b.estimateQuota()
+	cur.setUsage(u, false, false)
+	cur.usageMu.Unlock()
+	if cur.detached {
+		return u + cur.detachedCacheUsage() + cur.detachedSWUsage(), cur.estimateQuota()
 	}
-	b.m.mu.Lock()
-	u = b.usage
-	b.m.mu.Unlock()
-	return u, b.estimateQuota()
+	cur.m.mu.Lock()
+	u = cur.usage
+	cur.m.mu.Unlock()
+	return u, cur.estimateQuota()
 }
 
 // Persisted reports whether the bucket is exempt from eviction.
 func (b *Bucket) Persisted() bool {
 	b.m.mu.Lock()
 	defer b.m.mu.Unlock()
-	return b.persisted
+	cur := b.peekLocked()
+	return cur != nil && cur.persisted
 }
 
 // Persist makes the bucket exempt from eviction if the user bookmarked
@@ -201,6 +281,9 @@ func (b *Bucket) Persisted() bool {
 // another site's partition) and reports whether it is persisted.
 func (b *Bucket) Persist() bool {
 	m := b.m
+	if b.detached || m.p.private {
+		return false
+	}
 	if b.Persisted() {
 		return true
 	}
@@ -208,8 +291,13 @@ func (b *Bucket) Persist() bool {
 		return false
 	}
 	m.mu.Lock()
-	m.update(b, func() { b.persisted = true })
-	m.markDirtyLocked(b)
+	cur := b.reattachLocked()
+	if cur == nil {
+		m.mu.Unlock()
+		return false
+	}
+	m.update(cur, func() { cur.persisted = true })
+	m.markDirtyLocked(cur)
 	m.mu.Unlock()
 	m.saver.mark()
 	return true
@@ -255,7 +343,23 @@ const (
 func (b *Bucket) partQuota(part storagePart) int64 {
 	m := b.m
 	if b.detached {
-		return MemoryBucketQuota
+		var other int64
+		if part != partIDB {
+			if f := b.factory(); f != nil {
+				other += f.Usage()
+			}
+		}
+		if part != partCache {
+			other += b.detachedCacheUsage()
+		}
+		if part != partSW {
+			other += b.detachedSWUsage()
+		}
+		q := MemoryBucketQuota - other
+		if q < 1 {
+			q = 1
+		}
+		return q
 	}
 	m.mu.Lock()
 	total, protected := m.total, m.protected
@@ -293,12 +397,15 @@ func effectiveQuota(per, global, others int64) int64 {
 
 // changed is the factory's OnChange callback.
 func (b *Bucket) changed() {
+	b.usageMu.Lock()
 	f := b.factory()
-	if f == nil {
-		return
+	if f != nil {
+		b.setUsage(f.Usage(), true, f.InUse())
 	}
-	b.setUsage(f.Usage(), true, f.InUse())
-	b.m.maybeEvict()
+	b.usageMu.Unlock()
+	if f != nil {
+		b.m.maybeEvict()
+	}
 }
 
 // refreshActive re-reads which buckets have open connections (the
@@ -343,6 +450,10 @@ func (b *Bucket) touch() {
 	}
 	m := b.m
 	m.mu.Lock()
+	if b.pruned {
+		m.mu.Unlock()
+		return
+	}
 	b.lastUsed = m.nowLocked()
 	save := b.onDisk
 	if save {
@@ -362,6 +473,10 @@ func (b *Bucket) setUsage(u int64, used, active bool) {
 	}
 	m := b.m
 	m.mu.Lock()
+	if b.pruned {
+		m.mu.Unlock()
+		return
+	}
 	u += b.cacheUsage + b.swUsage
 	changed := u != b.usage
 	m.update(b, func() {
@@ -403,10 +518,20 @@ func (b *Bucket) save() error {
 	b.ioMu.Lock()
 	defer b.ioMu.Unlock()
 	m.mu.Lock()
+	if b.pruned {
+		m.mu.Unlock()
+		return nil
+	}
+	b.ioActive++
 	meta := bucketMeta{Version: formatVersion, Top: b.key.TopSite, Origin: b.key.Origin,
 		Persisted: b.persisted, LastUsed: b.lastUsed.UTC(), Usage: b.usage, CacheUsage: b.cacheUsage, SWUsage: b.swUsage}
 	hasFactory := b.f != nil || b.cs != nil || b.sw != nil
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		b.ioActive--
+		m.mu.Unlock()
+	}()
 	path := filepath.Join(b.dir, bucketMetaName)
 	if meta.Usage <= 0 && !meta.Persisted {
 		os.Remove(path)
@@ -436,7 +561,15 @@ func (b *Bucket) wipe() int64 {
 	m := b.m
 	b.ioMu.Lock()
 	defer b.ioMu.Unlock()
-	if b.dir != "" && (b.factory() != nil || b.cacheStorage() != nil || b.swStore() != nil) {
+	m.mu.Lock()
+	if b.pruned {
+		m.mu.Unlock()
+		return 0
+	}
+	b.ioActive++
+	hasBackend := b.f != nil || b.cs != nil || b.sw != nil
+	m.mu.Unlock()
+	if b.dir != "" && hasBackend {
 		// a backend may have files open in the directory: it cannot be
 		// moved away, so each backend (IndexedDB, Cache API, service
 		// workers) deletes its own files
@@ -483,6 +616,51 @@ func (b *Bucket) wipe() int64 {
 	if trash != "" {
 		os.RemoveAll(trash)
 	}
+	// Re-synchronize usage under usageMu after DeleteAll() completes so any
+	// concurrent OnChange/Estimate read from before the wipe cannot resurrect
+	// stale usage or bucket.json, and prune idle empty buckets from m.buckets.
+	b.usageMu.Lock()
+	m.mu.Lock()
+	f2, cs2, sw2 := b.f, b.cs, b.sw
+	if f2 == nil && cs2 == nil && sw2 == nil {
+		m.update(b, func() { b.usage, b.cacheUsage, b.swUsage, b.persisted, b.active = 0, 0, 0, false, false })
+		b.onDisk = false
+		delete(m.dirty, b)
+		b.ioActive--
+		if m.buckets[b.key] == b {
+			delete(m.buckets, b.key)
+			b.pruned = true
+		}
+		m.mu.Unlock()
+	} else {
+		m.mu.Unlock()
+		var iu, cu, su int64
+		if f2 != nil {
+			iu = f2.Usage()
+		}
+		if cs2 != nil {
+			if u, ok := cs2.LoadedUsage(); ok {
+				cu = u
+			}
+		}
+		if sw2 != nil {
+			if u, ok := sw2.LoadedUsage(); ok {
+				su = u
+			}
+		}
+		m.mu.Lock()
+		m.update(b, func() {
+			b.cacheUsage, b.swUsage, b.usage = cu, su, iu+cu+su
+			b.persisted = false
+		})
+		if b.usage == 0 {
+			b.onDisk = false
+			delete(m.dirty, b)
+		}
+		b.ioActive--
+		m.mu.Unlock()
+	}
+	b.usageMu.Unlock()
 	return freed
 }
 
@@ -549,6 +727,11 @@ func (p *Profile) StorageBucket(key StorageKey) *Bucket {
 	m.mu.Lock()
 	b := m.buckets[key]
 	if b == nil {
+		if !m.closed && len(m.buckets) >= maxBuckets {
+			// Prune idle zero-usage buckets that hold no live backend handles so
+			// cleared/empty entries cannot permanently exhaust maxBuckets.
+			m.pruneIdleLocked()
+		}
 		if m.closed || len(m.buckets) >= maxBuckets {
 			m.mu.Unlock()
 			return &Bucket{m: m, key: key, detached: true}
@@ -614,14 +797,16 @@ func (m *storageManager) disk() (total, free int64) {
 }
 
 func (m *storageManager) markDirtyLocked(b *Bucket) {
-	if m.dir != "" && !b.detached {
+	if m.dir != "" && !b.detached && !b.pruned {
 		m.dirty[b] = true
 	}
 }
 
 func (m *storageManager) setOnDisk(b *Bucket, v bool) {
 	m.mu.Lock()
-	b.onDisk = v
+	if !b.pruned {
+		b.onDisk = v
+	}
 	m.mu.Unlock()
 }
 
@@ -852,7 +1037,7 @@ func (m *storageManager) wipeOrphans() {
 	m.mu.Lock()
 	known := make(map[string]bool, len(m.buckets))
 	for k, b := range m.buckets {
-		if b.f != nil || b.cs != nil || b.sw != nil {
+		if b.f != nil || b.cs != nil || b.sw != nil || b.ioActive > 0 {
 			known[k.id()] = true
 		}
 	}

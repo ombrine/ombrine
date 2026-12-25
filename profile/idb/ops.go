@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+
+	"browser/profile/idb/kv"
 )
 
 // Key space of a database store:
@@ -134,10 +136,10 @@ func (t *Txn) gen(st *StoreMeta) float64 {
 	return f
 }
 
-func (t *Txn) setGen(st *StoreMeta, v float64) {
+func (t *Txn) setGen(st *StoreMeta, v float64) error {
 	var b [8]byte
 	binary.BigEndian.PutUint64(b[:], math.Float64bits(v))
-	t.kvt.Put(genKey(st.ID), b[:])
+	return t.kvt.Put(genKey(st.ID), b[:])
 }
 
 func (t *Txn) indexKeys(ix *IndexMeta, value []byte) []Key {
@@ -184,6 +186,9 @@ func (t *Txn) Put(storeID int64, value []byte, key *Key, noOverwrite bool) (Key,
 		}
 	} else {
 		k = *key
+		if !k.Valid() {
+			return Key{}, errorf("DataError", "The parameter is not a valid key.")
+		}
 		if st.AutoIncrement && k.Type == KeyNumber {
 			v := math.Floor(math.Min(k.Num, MaxKeyGenerator))
 			if v >= t.gen(st) {
@@ -192,39 +197,61 @@ func (t *Txn) Put(storeID int64, value []byte, key *Key, noOverwrite bool) (Key,
 		}
 	}
 	dk := dataKey(st.ID, k)
+	if len(dk) > kv.MaxKeySize {
+		return Key{}, errorf("DataError", "The key is too large.")
+	}
 	old, exists, _ := t.d.store.Get(dk)
 	if exists && noOverwrite {
 		return Key{}, errorf("ConstraintError", "Key already exists in the object store.")
 	}
-	type entry struct {
-		ix   *IndexMeta
-		keys []Key
-	}
-	entries := make([]entry, 0, len(st.Indexes))
+	var newIdxKeys [][]byte
 	for _, ix := range st.Indexes {
 		keys := t.indexKeys(ix, value)
-		if ix.Unique {
-			for _, ik := range keys {
-				if t.uniqueConflict(ix, ik, k) {
-					return Key{}, errorf("ConstraintError", "Unable to add key to index '"+ix.Name+"': at least one key does not satisfy the uniqueness requirements.")
-				}
+		for _, ik := range keys {
+			if !ik.Valid() {
+				continue
 			}
+			ek := indexEntry(ix.ID, ik, k)
+			if len(ek) > kv.MaxKeySize {
+				return Key{}, errorf("DataError", "The index key is too large.")
+			}
+			if ix.Unique && t.uniqueConflict(ix, ik, k) {
+				return Key{}, errorf("ConstraintError", "Unable to add key to index '"+ix.Name+"': at least one key does not satisfy the uniqueness requirements.")
+			}
+			newIdxKeys = append(newIdxKeys, ek)
 		}
-		entries = append(entries, entry{ix, keys})
+	}
+	// Take a savepoint before mutating t.kvt so any error (primary Put,
+	// index Put, or key-generator update) rolls back all mutations of this
+	// Put atomically, preserving store/index consistency within the txn.
+	sp := t.kvt.Savepoint()
+	if e := t.kvt.Put(dk, value); e != nil {
+		t.kvt.Restore(sp)
+		if e == kv.ErrTxnTooLarge {
+			return Key{}, errorf("QuotaExceededError", "The transaction is too large: "+e.Error())
+		}
+		return Key{}, errorf("DataError", "The value is too large to be stored: "+e.Error())
 	}
 	if exists {
 		t.removeIndexEntries(st, k, old)
 	}
-	if e := t.kvt.Put(dk, value); e != nil {
-		return Key{}, errorf("DataError", "The value is too large to be stored: "+e.Error())
-	}
-	for _, e := range entries {
-		for _, ik := range e.keys {
-			t.kvt.Put(indexEntry(e.ix.ID, ik, k), nil)
+	for _, ek := range newIdxKeys {
+		if e := t.kvt.Put(ek, nil); e != nil {
+			t.kvt.Restore(sp)
+			if e == kv.ErrTxnTooLarge {
+				return Key{}, errorf("QuotaExceededError", "The transaction is too large: "+e.Error())
+			}
+			return Key{}, errorf("DataError", "The index key could not be stored: "+e.Error())
 		}
 	}
 	if newGen >= 0 {
-		t.setGen(st, newGen)
+		if e := t.setGen(st, newGen); e != nil {
+			t.kvt.Restore(sp)
+			if e == kv.ErrTxnTooLarge {
+				return Key{}, errorf("QuotaExceededError", "The transaction is too large: "+e.Error())
+			}
+			return Key{}, errorf("DataError", "The key generator could not be updated: "+e.Error())
+		}
 	}
 	return k, nil
 }
@@ -271,10 +298,22 @@ func (t *Txn) populateIndex(st *StoreMeta, ix *IndexMeta) error {
 			continue
 		}
 		for _, ik := range t.indexKeys(ix, v) {
+			if !ik.Valid() {
+				continue
+			}
+			ek := indexEntry(ix.ID, ik, pk)
+			if len(ek) > kv.MaxKeySize {
+				return errorf("DataError", "The index key is too large.")
+			}
 			if ix.Unique && t.uniqueConflict(ix, ik, pk) {
 				return errorf("ConstraintError", "Unable to add key to index '"+ix.Name+"': at least one key does not satisfy the uniqueness requirements.")
 			}
-			t.kvt.Put(indexEntry(ix.ID, ik, pk), nil)
+			if e := t.kvt.Put(ek, nil); e != nil {
+				if e == kv.ErrTxnTooLarge {
+					return errorf("QuotaExceededError", "The transaction is too large: "+e.Error())
+				}
+				return errorf("DataError", "The index key could not be stored: "+e.Error())
+			}
 		}
 	}
 	return nil

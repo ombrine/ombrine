@@ -206,10 +206,14 @@ func (s *storageAccessStore) loadLocked() {
 		return
 	}
 	now := s.clock().Unix()
+	maxExp := now + int64(storageAccessTTL/time.Second)
 	for k, e := range raw {
 		top, site, ok := strings.Cut(k, " ")
 		if !ok || normalizeSchemefulSite(top) != top || normalizeSchemefulSite(site) != site || e.Expires <= now || len(s.m) >= maxStorageAccessGrants {
 			continue // also the schemeless keys of older builds
+		}
+		if e.Expires > maxExp {
+			e.Expires = maxExp
 		}
 		s.m[k] = e
 	}
@@ -435,6 +439,9 @@ func (p *Profile) clearOnExit() {
 		return
 	}
 	cs := p.Containers()
+	if cs == nil {
+		return
+	}
 	for _, c := range cs.List() {
 		if cp, err := cs.Open(c.ID); err == nil {
 			cp.clearCookiesAndSiteData()
@@ -463,6 +470,7 @@ func (p *Profile) clearCookiesAndSiteData() {
 // DNS over HTTPS resolver, so a removed container is not kept alive.
 func (p *Profile) detachRootPrefs() {
 	p.sdns.mu.Lock()
+	p.sdns.closed = true
 	cancelDNS, res := p.sdns.cancel, p.sdns.res
 	p.sdns.cancel, p.sdns.res = nil, nil
 	p.sdns.mu.Unlock()
@@ -472,8 +480,12 @@ func (p *Profile) detachRootPrefs() {
 	if res != nil {
 		res.Close()
 	}
-	if c := p.tcerts.cancel; c != nil {
-		p.tcerts.cancel = nil
+	p.tcerts.mu.Lock()
+	p.tcerts.closed = true
+	c := p.tcerts.cancel
+	p.tcerts.cancel = nil
+	p.tcerts.mu.Unlock()
+	if c != nil {
 		c()
 	}
 }

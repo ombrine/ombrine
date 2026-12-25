@@ -237,7 +237,11 @@ func (s *Schema) AddIndex(storeID int64, name string, kp KeyPath, unique, multiE
 	if st.Index(name) != nil {
 		return nil, nil, errorf("ConstraintError", "An index with the specified name already exists.")
 	}
-	if len(st.Indexes) >= maxSchemaStores {
+	totalIndexes := 0
+	for _, x := range s.Stores {
+		totalIndexes += len(x.Indexes)
+	}
+	if totalIndexes >= maxSchemaStores {
 		return nil, nil, errorf("QuotaExceededError", "Too many indexes.")
 	}
 	ix := &IndexMeta{ID: s.NextIndexID, Name: name, KeyPath: kp, Unique: unique, MultiEntry: multiEntry}
@@ -306,14 +310,33 @@ func unmarshalSchema(b []byte) (*Schema, bool) {
 	if json.Unmarshal(b, &s) != nil || len(s.Stores) > maxSchemaStores {
 		return nil, false
 	}
+	if s.NextStoreID < 1 || s.NextIndexID < 1 {
+		return nil, false
+	}
+	seenStoreIDs := make(map[int64]bool, len(s.Stores))
+	seenStoreNames := make(map[string]bool, len(s.Stores))
+	seenIndexIDs := map[int64]bool{}
+	totalIndexes := 0
 	for _, st := range s.Stores {
-		if st == nil || !st.KeyPath.Valid() || len(st.Indexes) > maxSchemaStores {
+		if st == nil || st.ID <= 0 || st.ID >= s.NextStoreID || seenStoreIDs[st.ID] || seenStoreNames[st.Name] {
 			return nil, false
 		}
+		if !st.KeyPath.Valid() || (st.AutoIncrement && st.KeyPath.IsArray()) || len(st.Indexes) > maxSchemaStores {
+			return nil, false
+		}
+		seenStoreIDs[st.ID] = true
+		seenStoreNames[st.Name] = true
+		seenIxNames := make(map[string]bool, len(st.Indexes))
 		for _, ix := range st.Indexes {
-			if ix == nil || !ix.KeyPath.Valid() || ix.KeyPath.IsNone() {
+			totalIndexes++
+			if totalIndexes > maxSchemaStores || ix == nil || ix.ID <= 0 || ix.ID >= s.NextIndexID || seenIndexIDs[ix.ID] || seenIxNames[ix.Name] {
 				return nil, false
 			}
+			if !ix.KeyPath.Valid() || ix.KeyPath.IsNone() || (ix.MultiEntry && ix.KeyPath.IsArray()) {
+				return nil, false
+			}
+			seenIndexIDs[ix.ID] = true
+			seenIxNames[ix.Name] = true
 		}
 	}
 	s.mapNames(unescName)

@@ -21,6 +21,7 @@ import (
 type secureDNSState struct {
 	once   sync.Once
 	mu     sync.Mutex
+	closed bool
 	res    *doh.Resolver
 	err    error  // why the configured secure DNS cannot be used
 	raw    []byte // the section last applied
@@ -34,11 +35,19 @@ func (p *Profile) attachSecureDNS() {
 	}
 	p.sdns.once.Do(func() {
 		p.applySecureDNS(true)
-		p.sdns.cancel = p.prefs.Subscribe(func(c PrefsChange) {
+		cancel := p.prefs.Subscribe(func(c PrefsChange) {
 			if c.Extra == doh.PrefsKey || c.Extra == "" {
 				p.applySecureDNS(false)
 			}
 		})
+		p.sdns.mu.Lock()
+		if p.sdns.closed {
+			p.sdns.mu.Unlock()
+			cancel()
+			return
+		}
+		p.sdns.cancel = cancel
+		p.sdns.mu.Unlock()
 	})
 }
 
@@ -46,7 +55,7 @@ func (p *Profile) attachSecureDNS() {
 func (p *Profile) applySecureDNS(first bool) {
 	raw := p.prefs.Extra(doh.PrefsKey)
 	p.sdns.mu.Lock()
-	if !first && bytes.Equal(raw, p.sdns.raw) {
+	if p.sdns.closed || (!first && bytes.Equal(raw, p.sdns.raw)) {
 		p.sdns.mu.Unlock()
 		return
 	}

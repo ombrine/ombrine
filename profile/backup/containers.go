@@ -101,11 +101,17 @@ func applyContainers(cs *profile.ContainerSet, c *Containers, replace bool) (cre
 		ids[k] = x.ID
 		created++
 	}
+	existing := map[string]bool{}
+	if !replace {
+		for _, s := range cs.Sites() {
+			existing[s.Site] = true
+		}
+	}
 	want := map[string]bool{}
 	for _, s := range c.Sites {
 		id, ok := ids[containerKey(s.Container)]
 		site := profile.NormalizeSite(s.Site)
-		if !ok || site == "" || want[site] {
+		if !ok || site == "" || want[site] || existing[site] {
 			continue
 		}
 		want[site] = true

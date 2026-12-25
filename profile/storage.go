@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // Web Storage limits.
@@ -26,6 +28,10 @@ const (
 	// backstop for the disk (a full area of BMP characters takes at most
 	// 15 MiB).
 	MaxStorageBytes = 16 << 20
+	// maxStorageJSONBytes caps an area's serialized JSON item bytes so
+	// control-character or lone-surrogate escaping cannot amplify disk
+	// usage 6x-18x or exceed readState's reload limit (2*MaxStorageBytes+1 MiB).
+	maxStorageJSONBytes = 2 * MaxStorageBytes
 	// MaxLocalStorageTotal caps the localStorage of all origins of a
 	// persistent profile together (UTF-8 bytes of keys and values; file
 	// sizes for areas not loaded). A write past it evicts the least
@@ -64,11 +70,12 @@ type Storage struct {
 	// (nor removed) in this run
 	noSave bool
 
-	mu    sync.Mutex
-	m     map[string]string
-	keys  []string
-	size  int // UTF-8 bytes of keys and values
-	units int // UTF-16 code units of keys and values
+	mu       sync.Mutex
+	m        map[string]string
+	keys     []string
+	size     int // UTF-8 bytes of keys and values
+	units    int // UTF-16 code units of keys and values
+	jsonSize int // approximate marshaled JSON bytes of items
 
 	used atomic.Int64 // last use (opened or written), Unix ns: eviction order
 
@@ -159,14 +166,17 @@ func (s *Storage) Set(key, value string) error {
 // that no open document uses; if that is not enough, nothing changes
 // and the error is ErrQuotaExceeded.
 func (s *Storage) Swap(key, value string) (old string, had bool, err error) {
+	if len(key) > MaxStorageBytes || len(value) > MaxStorageBytes {
+		return "", false, ErrQuotaExceeded
+	}
 	s.mu.Lock()
 	old, had = s.m[key]
 	if had && old == value {
 		s.mu.Unlock()
 		return old, true, nil
 	}
-	ns, nu := s.sizesAfterLocked(key, value, old, had)
-	if ns > MaxStorageBytes || nu > StorageQuotaUnits {
+	ns, nu, nj := s.sizesAfterLocked(key, value, old, had)
+	if ns > MaxStorageBytes || nu > StorageQuotaUnits || nj > maxStorageJSONBytes {
 		s.mu.Unlock()
 		return old, had, ErrQuotaExceeded
 	}
@@ -174,7 +184,7 @@ func (s *Storage) Swap(key, value string) (old string, had bool, err error) {
 		s.mu.Unlock()
 		return s.swapGrow(key, value)
 	}
-	s.applyLocked(key, value, had, ns, nu)
+	s.applyLocked(key, value, had, ns, nu, nj)
 	s.mu.Unlock()
 	s.changed()
 	return old, had, nil
@@ -193,8 +203,8 @@ func (s *Storage) swapGrow(key, value string) (old string, had bool, err error) 
 		s.mu.Unlock()
 		return old, true, nil
 	}
-	ns, nu := s.sizesAfterLocked(key, value, old, had)
-	if ns > MaxStorageBytes || nu > StorageQuotaUnits {
+	ns, nu, nj := s.sizesAfterLocked(key, value, old, had)
+	if ns > MaxStorageBytes || nu > StorageQuotaUnits || nj > maxStorageJSONBytes {
 		s.mu.Unlock()
 		return old, had, ErrQuotaExceeded
 	}
@@ -202,27 +212,29 @@ func (s *Storage) swapGrow(key, value string) (old string, had bool, err error) 
 		s.mu.Unlock()
 		return old, had, ErrQuotaExceeded
 	}
-	s.applyLocked(key, value, had, ns, nu)
+	s.applyLocked(key, value, had, ns, nu, nj)
 	s.mu.Unlock()
 	s.changed()
 	return old, had, nil
 }
 
-// sizesAfterLocked returns the area's byte size and code unit count
-// after setting key (holding old if had) to value.
-func (s *Storage) sizesAfterLocked(key, value, old string, had bool) (size, units int) {
+// sizesAfterLocked returns the area's byte size, code unit count, and
+// serialized JSON size after setting key (holding old if had) to value.
+func (s *Storage) sizesAfterLocked(key, value, old string, had bool) (size, units, jsize int) {
 	size = s.size + len(key) + len(value)
 	units = s.units + units16(key) + units16(value)
+	jsize = s.jsonSize + jsonItemSize(key, value)
 	if had {
 		size -= len(key) + len(old)
 		units -= units16(key) + units16(old)
+		jsize -= jsonItemSize(key, old)
 	}
-	return size, units
+	return size, units, jsize
 }
 
-func (s *Storage) applyLocked(key, value string, had bool, size, units int) {
+func (s *Storage) applyLocked(key, value string, had bool, size, units, jsize int) {
 	delta := size - s.size
-	s.size, s.units = size, units
+	s.size, s.units, s.jsonSize = size, units, jsize
 	s.m[key] = value
 	if !had {
 		s.keys = append(s.keys, key)
@@ -244,10 +256,13 @@ func (s *Storage) Take(key string) (old string, ok bool) {
 		d := len(key) + len(old)
 		s.size -= d
 		s.units -= units16(key) + units16(old)
+		s.jsonSize -= jsonItemSize(key, old)
 		delete(s.m, key)
 		for i, k := range s.keys {
 			if k == key {
-				s.keys = append(s.keys[:i], s.keys[i+1:]...)
+				copy(s.keys[i:], s.keys[i+1:])
+				s.keys[len(s.keys)-1] = ""
+				s.keys = s.keys[:len(s.keys)-1]
 				break
 			}
 		}
@@ -286,7 +301,7 @@ func (s *Storage) clearLocked() {
 	}
 	s.m = map[string]string{}
 	s.keys = nil
-	s.size, s.units = 0, 0
+	s.size, s.units, s.jsonSize = 0, 0, 0
 }
 
 // evict empties the area for the profile's cap unless an open document
@@ -325,6 +340,41 @@ func units16(s string) int {
 				n++
 			}
 		}
+	}
+	return n
+}
+
+// jsonItemSize returns an upper bound on the bytes encoding/json (with
+// SetEscapeHTML(false)) writes for one {"k":"...","v":"..."}, item.
+func jsonItemSize(k, v string) int {
+	return jsonStringSize(k) + jsonStringSize(v) + 16
+}
+
+func jsonStringSize(s string) int {
+	n := 0
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch {
+			case b < 0x20:
+				n += 6 // \u00xx
+			case b == '"' || b == '\\':
+				n += 2
+			default:
+				n++
+			}
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && w == 1 {
+			n += 6 // encoding/json replaces each invalid UTF-8 byte with \ufffd
+		} else if r == '\u2028' || r == '\u2029' {
+			n += 6
+		} else {
+			n += w
+		}
+		i += w
 	}
 	return n
 }
@@ -544,7 +594,8 @@ func (ss *storageSet) load(s *Storage) (held, save bool) {
 	dropped := 0
 	for _, it := range f.Items {
 		u := units16(it.K) + units16(it.V)
-		if _, dup := s.m[it.K]; dup || s.size+len(it.K)+len(it.V) > MaxStorageBytes || s.units+u > StorageQuotaUnits {
+		js := jsonItemSize(it.K, it.V)
+		if _, dup := s.m[it.K]; dup || s.size+len(it.K)+len(it.V) > MaxStorageBytes || s.units+u > StorageQuotaUnits || s.jsonSize+js > maxStorageJSONBytes {
 			dropped++
 			continue
 		}
@@ -552,6 +603,7 @@ func (ss *storageSet) load(s *Storage) (held, save bool) {
 		s.keys = append(s.keys, it.K)
 		s.size += len(it.K) + len(it.V)
 		s.units += u
+		s.jsonSize += js
 	}
 	if dropped > 0 {
 		// the next save would lose them: keep the whole file
@@ -714,10 +766,13 @@ func (ss *storageSet) save() error {
 			}
 			return nil
 		}
-		b, err := json.Marshal(snap)
-		if err != nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(snap); err != nil {
 			return err
 		}
+		b := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 		if dirSync {
 			return writeFileAtomic(path, b)
 		}

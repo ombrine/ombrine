@@ -116,7 +116,12 @@ func migrateLegacy(newDir, oldDir string) (dir string, held *os.File, err error)
 	if fi, err := os.Lstat(tmp); err == nil && fi.IsDir() {
 		os.RemoveAll(tmp) // left by an interrupted copy
 	}
-	if err := copyProfile(oldDir, tmp); err != nil || os.Rename(tmp, newDir) != nil {
+	// Only remove tmp on error if we created it: a pre-existing file or
+	// symlink at tmp must never be deleted.
+	if err := os.Mkdir(tmp, dirPerm); err != nil {
+		return oldDir, lf, nil
+	}
+	if err := copyProfileInto(oldDir, tmp); err != nil || os.Rename(tmp, newDir) != nil {
 		os.RemoveAll(tmp)
 		return oldDir, lf, nil
 	}
@@ -139,12 +144,16 @@ const (
 // regular files and directories only (no symlinks or devices), without
 // the lock file and the disk cache.
 func copyProfile(src, dst string) error {
+	if err := os.Mkdir(dst, dirPerm); err != nil {
+		return err
+	}
+	return copyProfileInto(src, dst)
+}
+
+func copyProfileInto(src, dst string) error {
 	type job struct {
 		src, dst string
 		depth    int
-	}
-	if err := os.Mkdir(dst, dirPerm); err != nil {
-		return err
 	}
 	stack := []job{{src, dst, 0}}
 	entries := 0
@@ -184,7 +193,7 @@ func copyProfile(src, dst string) error {
 }
 
 func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+	in, err := openFileNoFollow(src)
 	if err != nil {
 		return err
 	}

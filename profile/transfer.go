@@ -93,7 +93,14 @@ func (s *PrefStore) ImportPrefsDocument(doc []byte, replace bool) error {
 	if err != nil {
 		return errPrefsDoc
 	}
+	// Never import trust anchors (root CA certificates) from an untrusted
+	// settings document; trusted certs are managed only via explicit user
+	// action on about:settings.
+	delete(raw, TrustedCertsKey)
 	s.mu.Lock()
+	if cur, ok := s.raw[TrustedCertsKey]; ok && replace {
+		raw[TrustedCertsKey] = append(json.RawMessage(nil), cur...)
+	}
 	old := s.p.clone()
 	np := p.clone()
 	np.DownloadDir = old.DownloadDir

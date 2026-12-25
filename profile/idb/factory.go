@@ -229,6 +229,26 @@ func (f *Factory) usageLocked() int64 {
 	return n
 }
 
+func (f *Factory) committedUsageLocked() int64 {
+	var n int64
+	for _, d := range f.dbs {
+		if d.store != nil {
+			n += d.store.CommittedLiveBytes()
+		}
+	}
+	return n
+}
+
+func (f *Factory) diskUsageLocked() int64 {
+	var n int64
+	for _, d := range f.dbs {
+		if d.store != nil {
+			n += max(d.store.CommittedLiveBytes(), d.store.FileSize())
+		}
+	}
+	return n
+}
+
 // InUse reports whether any connection is open.
 func (f *Factory) InUse() bool {
 	f.lock()
@@ -252,8 +272,10 @@ func (f *Factory) Close() {
 	f.closed = true
 	for _, d := range f.dbs {
 		d.forceClose()
+		d.failQueued(errorf("UnknownError", "The storage is closed."))
 		if d.store != nil {
 			d.store.Close()
+			d.store = nil
 		}
 	}
 }
@@ -267,6 +289,7 @@ func (f *Factory) DeleteAll() {
 	f.scan()
 	for name, d := range f.dbs {
 		d.forceClose()
+		d.failQueued(errorf("AbortError", "The database was deleted."))
 		d.destroy()
 		if len(d.queue) == 0 {
 			delete(f.dbs, name)
@@ -274,10 +297,11 @@ func (f *Factory) DeleteAll() {
 	}
 	f.broken = nil // their files are removed below
 	if f.opts.Dir != "" {
-		// stray files (corrupt databases skipped by scan)
+		// stray files (corrupt databases and compaction temps left by crashes)
 		if ents, err := os.ReadDir(f.opts.Dir); err == nil {
 			for _, e := range ents {
-				if strings.HasSuffix(e.Name(), ".idb") || strings.Contains(e.Name(), ".tmp") || strings.Contains(e.Name(), ".corrupt-") {
+				if strings.HasSuffix(e.Name(), ".idb") || strings.Contains(e.Name(), ".tmp") ||
+					strings.Contains(e.Name(), ".compact-") || strings.Contains(e.Name(), ".corrupt-") {
 					os.Remove(filepath.Join(f.opts.Dir, e.Name()))
 				}
 			}
@@ -359,6 +383,28 @@ func (d *database) forceClose() {
 		// the upgrade transaction is gone: let the agent finish the request
 		d.queue[0].state = reqWaitDone
 	}
+}
+
+// failQueued aborts queued requests that have not started upgrading so
+// DeleteAll and Close never leave them wedged or able to resurrect deleted DBs.
+func (d *database) failQueued(err *Error) {
+	kept := d.queue[:0]
+	for _, r := range d.queue {
+		if r.state == reqWaitDone {
+			kept = append(kept, r)
+			continue
+		}
+		r.state = reqDone
+		r.acks = nil
+		if r.cb.Error != nil && !d.f.closed {
+			r := r
+			d.f.post(r, func() { r.cb.Error(err) })
+		}
+	}
+	for i := len(kept); i < len(d.queue); i++ {
+		d.queue[i] = nil
+	}
+	d.queue = kept
 }
 
 // RequestCallbacks receive the outcome of an open or delete request.
@@ -466,7 +512,7 @@ func (r *Request) Done() {
 	f := r.f
 	f.lock()
 	defer f.unlock()
-	if r.state == reqDone || r.d == nil {
+	if f.closed || r.state == reqDone || r.d == nil {
 		return
 	}
 	r.d.finishRequest(r)
@@ -489,7 +535,7 @@ func (d *database) finishRequest(r *Request) {
 	}
 	d.queue[0] = nil
 	d.queue = d.queue[1:]
-	if len(d.queue) > 0 {
+	if len(d.queue) > 0 && !d.f.closed {
 		d.process()
 	} else if d.schema == nil && len(d.conns) == 0 {
 		delete(d.f.dbs, d.name)
@@ -498,7 +544,7 @@ func (d *database) finishRequest(r *Request) {
 
 // process advances the head of the connection queue.
 func (d *database) process() {
-	if len(d.queue) == 0 {
+	if d.f.closed || len(d.queue) == 0 {
 		return
 	}
 	r := d.queue[0]
@@ -599,7 +645,7 @@ func (r *Request) ack(c *Conn) {
 	f := r.f
 	f.lock()
 	defer f.unlock()
-	if r.state != reqWaitAcks || !r.acks[c] {
+	if f.closed || r.state != reqWaitAcks || !r.acks[c] {
 		return
 	}
 	delete(r.acks, c)
@@ -679,8 +725,10 @@ func (c *Conn) closeLocked() {
 			u.state = reqWaitDone
 		}
 	}
-	if len(d.queue) > 0 {
+	if len(d.queue) > 0 && !d.f.closed {
 		d.process()
+	} else if len(d.queue) == 0 && d.schema == nil && len(d.conns) == 0 {
+		delete(d.f.dbs, d.name)
 	}
 }
 

@@ -105,6 +105,7 @@ func parseNetscape(data []byte, maxItems int) (*importNode, int) {
 		add(n)
 	}
 	i := 0
+	tagScanBudget := max(2*len(data), maxImportTag)
 	for i < len(data) {
 		lt := bytes.IndexByte(data[i:], '<')
 		if lt < 0 {
@@ -126,16 +127,22 @@ func parseNetscape(data []byte, maxItems int) (*importNode, int) {
 			i += 4 + e + 3
 			continue
 		}
-		gt, scanned := tagEnd(data[i:])
+		gt, scanned, openQuote := tagEnd(data[i:])
+		tagScanBudget -= scanned
 		if gt < 0 {
-			if scanned >= maxImportTag {
-				// overlong tag: skip all of it (scanning again from the
-				// next '<' inside would make hostile files quadratic)
+			if scanned >= maxImportTag || tagScanBudget <= 0 {
+				// overlong tag or exhausted scan budget: skip all of it
+				// (scanning again from the next '<' inside would make
+				// hostile files quadratic)
 				if name, _ := splitTag(data[i+1 : i+min(len(data)-i, 64)]); name == "a" {
 					skipped++
 				}
 				i += scanned
 				continue
+			}
+			if !openQuote && i+scanned >= len(data) {
+				// reached EOF without finding any unquoted '>': no more tags
+				break
 			}
 			// unterminated tag: skip the '<'
 			i++
@@ -186,8 +193,9 @@ func parseNetscape(data []byte, maxItems int) (*importNode, int) {
 
 // tagEnd returns the index of the '>' closing the tag starting at s[0]
 // ('<'), honouring quoted attribute values; -1 if none within
-// maxImportTag bytes. scanned is how far it looked.
-func tagEnd(s []byte) (end, scanned int) {
+// maxImportTag bytes. scanned is how far it looked; openQuote reports
+// whether scanning ended inside a quoted attribute value.
+func tagEnd(s []byte) (end, scanned int, openQuote bool) {
 	var q byte
 	j := 1
 	for ; j < len(s) && j < maxImportTag; j++ {
@@ -200,12 +208,12 @@ func tagEnd(s []byte) (end, scanned int) {
 		case c == '"' || c == '\'':
 			q = c
 		case c == '>':
-			return j, j
+			return j, j, false
 		case c == '<' && j == 1:
-			return -1, j
+			return -1, j, false
 		}
 	}
-	return -1, j
+	return -1, j, q != 0
 }
 
 // splitTag returns the lower-case tag name ("/dl" for end tags) and the
@@ -301,13 +309,19 @@ func (b *Bookmarks) ImportHTML(r io.Reader) (ImportStats, error) {
 		return ImportStats{}, ErrImportTooLarge
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.initLocked()
 	room := MaxBookmarks - (len(b.items) - 2)
+	b.mu.Unlock()
 	if room <= 0 {
 		return ImportStats{}, ErrTooManyBookmarks
 	}
 	root, skipped := parseNetscape(data, room)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.initLocked()
+	if len(b.items)-2 >= MaxBookmarks {
+		return ImportStats{}, ErrTooManyBookmarks
+	}
 	st := ImportStats{Skipped: skipped}
 	empty := len(b.items) == 2
 	if !empty {

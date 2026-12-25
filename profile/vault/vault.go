@@ -415,7 +415,12 @@ func Open(dir string, opts Options) *Vault {
 		if m, ok := opts.Protector.(multiUnprotector); ok && len(hdr.KCV) > 0 {
 			// the keyring may hold several items for this vault (a stray
 			// duplicate, a restored keyring): keep the key that belongs
-			if keys, err := callProtectorAll(func() ([][]byte, error) { return m.UnprotectAll(hdr.ID, hdr.Blob) }); err == nil && len(keys) > 0 {
+			keys, err := callProtectorAll(func() ([][]byte, error) { return m.UnprotectAll(hdr.ID, hdr.Blob) })
+			if errors.Is(err, ErrKeyringTimeout) {
+				v.state, v.err = StateLocked, ErrKeyringTimeout
+				return v
+			}
+			if err == nil && len(keys) > 0 {
 				var key []byte
 				for _, k := range keys {
 					if key == nil && len(k) == 32 && hmac.Equal(keyCheck(k), hdr.KCV) {
@@ -476,10 +481,17 @@ func (v *Vault) Load(opts Options) {
 	o := Open(filepath.Dir(path), opts)
 	o.mu.Lock()
 	v.mu.Lock()
+	adopted := false
 	if v.err == ErrOpening {
 		v.adoptLocked(o)
+		adopted = true
 	}
 	v.mu.Unlock()
+	if !adopted {
+		zero(o.key)
+		zeroPayload(&o.d)
+		o.key = nil
+	}
 	o.mu.Unlock()
 	v.notify()
 }
@@ -488,8 +500,10 @@ func (v *Vault) Load(opts Options) {
 // (both locks held).
 func (v *Vault) adoptLocked(o *Vault) {
 	zero(v.key)
+	zeroPayload(&v.d)
 	v.opts, v.state, v.err, v.hdr, v.key, v.d = o.opts, o.state, o.err, o.hdr, o.key, o.d
 	o.key = nil
+	o.d = payload{}
 	v.gen++
 }
 
@@ -526,6 +540,7 @@ func (v *Vault) Retry() error {
 	o.mu.Unlock()
 	if changed {
 		zero(o.key)
+		zeroPayload(&o.d)
 		return ErrChanged
 	}
 	v.notify()
@@ -599,20 +614,21 @@ func decryptPayload(key, aad, body []byte) (payload, error) {
 		return p, err
 	}
 	if err := json.Unmarshal(plain, &p); err != nil {
-		return p, fmt.Errorf("%w: payload: %v", ErrCorrupt, err)
+		zeroPayload(&p)
+		return payload{}, fmt.Errorf("%w: payload: %v", ErrCorrupt, err)
 	}
 	p.sanitize()
 	return p, nil
 }
 
-// elemCount counts the elements of a JSON array without decoding them
-// (json.Unmarshal hands it the raw, already validated array).
+// elemCount accumulates the elements of a JSON array without decoding
+// them (json.Unmarshal hands it the raw, already validated array),
+// summing across duplicate keys so repeated keys cannot amplify
+// allocations in json.Unmarshal.
 type elemCount int
 
 func (c *elemCount) UnmarshalJSON(b []byte) error {
-	if n := countArray(b); n > int(*c) { // a repeated key: keep the largest
-		*c = elemCount(n)
-	}
+	*c += elemCount(countArray(b))
 	return nil
 }
 
@@ -948,13 +964,19 @@ func (np protection) discard(prot Protector) {
 // zeroes the key and removes a previous keyring item once unlocked.
 func (v *Vault) installLocked(np protection, p payload, flushPending bool) (header, []byte, error) {
 	oldHdr, oldKey, oldState, oldErr, oldD, oldPending := v.hdr, v.key, v.state, v.err, v.d.clone(), v.pending
+	origD := v.d
 	v.hdr, v.key, v.d, v.state, v.err = np.hdr, np.key, p, StateOpen, nil
 	if flushPending {
 		v.flushPendingLocked()
 	}
 	if err := v.writeLocked(); err != nil {
 		v.hdr, v.key, v.state, v.err, v.d, v.pending = oldHdr, oldKey, oldState, oldErr, oldD, oldPending
+		zeroPayload(&origD)
 		return header{}, nil, err
+	}
+	zeroPayload(&oldD)
+	if len(origD.Passkeys) > 0 && (len(v.d.Passkeys) == 0 || &origD.Passkeys[0] != &v.d.Passkeys[0]) {
+		zeroPayload(&origD)
 	}
 	v.gen++
 	return oldHdr, oldKey, nil
@@ -1030,15 +1052,18 @@ func (v *Vault) mutate(fn func(p *payload) error) error {
 	}
 	old := v.d.clone()
 	if err := fn(&v.d); err != nil {
+		zeroPayload(&v.d)
 		v.d = old
 		v.mu.Unlock()
 		return err
 	}
 	if err := v.commitLocked(); err != nil {
+		zeroPayload(&v.d)
 		v.d = old
 		v.mu.Unlock()
 		return err
 	}
+	zeroPayload(&old)
 	v.mu.Unlock()
 	v.notify()
 	return nil
@@ -1130,26 +1155,33 @@ func (v *Vault) UsePlaintext() error {
 	v.opMu.Lock()
 	defer v.opMu.Unlock()
 	v.mu.Lock()
-	defer func() {
+	if v.opts.Protector != nil {
 		v.mu.Unlock()
-		v.notify()
-	}()
+		return errors.New("vault: cannot use unencrypted storage while a system keyring is available")
+	}
 	if v.state != StateNeedsSetup && !(v.state == StateOpen && v.hdr.Mode == ModeNone) {
+		var err error
 		if v.state == StateOpen {
-			return errors.New("vault: already set up")
+			err = errors.New("vault: already set up")
+		} else {
+			err = v.writableLocked()
 		}
-		return v.writableLocked()
+		v.mu.Unlock()
+		return err
 	}
 	if v.path == "" {
+		v.mu.Unlock()
 		return ErrDisabled
 	}
 	np := protection{hdr: header{Version: formatVersion, ID: newID(), Mode: ModePlain}, key: append([]byte(nil), plainKey[:]...)}
 	_, oldKey, err := v.installLocked(np, v.d, true)
+	v.mu.Unlock()
 	if err != nil {
 		zero(np.key)
 		return err
 	}
 	zero(oldKey)
+	v.notify()
 	return nil
 }
 
@@ -1189,19 +1221,26 @@ func (v *Vault) ProtectPlaintext() error {
 		v.notify()
 		return ErrBroken
 	}
+	return v.installProtectedPlaintext(prot, gen, p)
+}
+
+func (v *Vault) installProtectedPlaintext(prot Protector, gen uint64, p payload) error {
 	np, err := newProtection(prot, "", 0)
 	if err != nil {
+		zeroPayload(&p)
 		return err
 	}
 	v.mu.Lock()
 	if v.gen != gen {
 		v.mu.Unlock()
+		zeroPayload(&p)
 		np.discard(prot)
 		return ErrChanged
 	}
 	_, oldKey, err := v.installLocked(np, p, true)
 	v.mu.Unlock()
 	if err != nil {
+		zeroPayload(&p)
 		np.discard(prot)
 		return err
 	}
@@ -1272,8 +1311,10 @@ func (v *Vault) Unlock(pw string) error {
 	if v.gen != gen {
 		v.mu.Unlock()
 		zero(key)
+		zeroPayload(&p)
 		return ErrChanged
 	}
+	zeroPayload(&v.d)
 	v.hdr, v.key, v.d, v.state, v.err = hdr, key, p, StateOpen, nil
 	v.gen++
 	v.mu.Unlock()
@@ -1314,6 +1355,7 @@ func (v *Vault) Lock() {
 	if v.hdr.Mode == ModePrimary && v.state == StateOpen {
 		zero(v.key)
 		v.key = nil
+		zeroPayload(&v.d)
 		v.d = payload{}
 		v.state, v.err = StateLocked, ErrLocked
 		v.gen++
@@ -1327,6 +1369,7 @@ func (v *Vault) Close() {
 	v.mu.Lock()
 	zero(v.key)
 	v.key = nil
+	zeroPayload(&v.d)
 	v.d = payload{}
 	v.pending = nil
 	v.state, v.err = StateDisabled, ErrDisabled
@@ -1362,7 +1405,8 @@ func (v *Vault) Reset() error {
 	// vault was open): a forged header could name another vault's item
 	oldHdr, prot, authentic := v.hdr, v.opts.Protector, v.key != nil
 	zero(v.key)
-	v.key, v.d, v.hdr = nil, payload{}, header{}
+	zeroPayload(&v.d)
+	v.key, v.d, v.hdr, v.pending = nil, payload{}, header{}, nil
 	if v.opts.Protector == nil && v.path != "" {
 		v.state, v.err = StateNeedsSetup, ErrNeedsSetup
 	} else {
@@ -1406,6 +1450,10 @@ func wrapKey(pw string, salt []byte, iter int, key []byte) ([]byte, error) {
 }
 
 func unwrapKey(pw string, salt []byte, iter int, wrapped []byte) ([]byte, error) {
+	// AES-GCM standard 12-byte nonce + 16-byte tag: fail fast before running PBKDF2.
+	if len(wrapped) < 12+16 {
+		return nil, ErrCorrupt
+	}
 	kek, err := deriveKEK(pw, salt, iter)
 	if err != nil {
 		return nil, err
@@ -1673,6 +1721,13 @@ func zero(b []byte) {
 	}
 }
 
+func zeroPayload(p *payload) {
+	for i := range p.Passkeys {
+		zero(p.Passkeys[i].PrivateKey)
+		p.Passkeys[i].PrivateKey = nil
+	}
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -1767,6 +1822,10 @@ func writeAtomic(path string, data []byte) error {
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
 	}
 	ok = true
 	return nil

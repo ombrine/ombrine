@@ -19,19 +19,20 @@ func (b *Bucket) ServiceWorkers() *swstore.Store {
 	m := b.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if b.sw == nil {
+	cur := b.resolveLocked()
+	if cur.sw == nil {
 		path := ""
-		if b.dir != "" && !m.closed { // nothing is written after Profile.Close
-			path = filepath.Join(b.dir, swstore.FileName)
+		if cur.dir != "" && !m.closed { // nothing is written after Profile.Close
+			path = filepath.Join(cur.dir, swstore.FileName)
 		}
-		b.sw = swstore.New(swstore.Options{
+		cur.sw = swstore.New(swstore.Options{
 			Path:     path,
-			Quota:    b.swQuota,
-			OnChange: b.swChanged,
-			OnAccess: b.touch,
+			Quota:    cur.swQuota,
+			OnChange: cur.swChanged,
+			OnAccess: cur.touch,
 		})
 	}
-	return b.sw
+	return cur.sw
 }
 
 // swStore returns the store if it was created.
@@ -44,12 +45,19 @@ func (b *Bucket) swStore() *swstore.Store {
 // ServiceWorkerUsage reports the service worker part of the bucket's
 // usage, as last accounted.
 func (b *Bucket) ServiceWorkerUsage() int64 {
-	if b.detached {
-		return b.detachedSWUsage()
-	}
 	b.m.mu.Lock()
-	defer b.m.mu.Unlock()
-	return b.swUsage
+	cur := b.peekLocked()
+	if cur == nil {
+		b.m.mu.Unlock()
+		return 0
+	}
+	if cur.detached {
+		b.m.mu.Unlock()
+		return cur.detachedSWUsage()
+	}
+	u := cur.swUsage
+	b.m.mu.Unlock()
+	return u
 }
 
 func (b *Bucket) detachedSWUsage() int64 {
@@ -67,16 +75,19 @@ func (b *Bucket) swQuota() int64 { return b.partQuota(partSW) }
 
 // swChanged is the store's OnChange callback.
 func (b *Bucket) swChanged() {
+	b.usageMu.Lock()
 	sw := b.swStore()
-	if sw == nil {
-		return
+	if sw != nil {
+		u, ok := sw.LoadedUsage()
+		if !ok {
+			u = 0 // wiped
+		}
+		b.setSWUsage(u, true)
 	}
-	u, ok := sw.LoadedUsage()
-	if !ok {
-		u = 0 // wiped
+	b.usageMu.Unlock()
+	if sw != nil {
+		b.m.maybeEvict()
 	}
-	b.setSWUsage(u, true)
-	b.m.maybeEvict()
 }
 
 // setSWUsage records the service worker part of the usage; used marks
@@ -87,6 +98,10 @@ func (b *Bucket) setSWUsage(u int64, used bool) {
 	}
 	m := b.m
 	m.mu.Lock()
+	if b.pruned {
+		m.mu.Unlock()
+		return
+	}
 	changed := u != b.swUsage
 	m.update(b, func() {
 		b.usage += u - b.swUsage

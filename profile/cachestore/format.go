@@ -48,12 +48,13 @@ type meta struct {
 }
 
 const (
-	metaVersion  = 1
-	headerMagic  = "BGCS"
-	headerVer    = 1
-	cacheRecVer  = 1
-	flagNullBody = 1 << 0
-	flagRedirect = 1 << 1
+	metaVersion     = 1
+	headerMagic     = "BGCS"
+	headerVer       = 1
+	headerVerPadKey = 2
+	cacheRecVer     = 1
+	flagNullBody    = 1 << 0
+	flagRedirect    = 1 << 1
 )
 
 var errCorrupt = errors.New("cachestore: corrupt record")
@@ -233,6 +234,40 @@ func decodeHeader(b []byte) (nextID, nextSeq uint64, err error) {
 		return 0, 0, errCorrupt
 	}
 	return nextID, nextSeq, nil
+}
+
+// encodeHeaderWithKey serializes the storage header record with the persisted
+// 32-byte opaque-response padding key (format version 2).
+func encodeHeaderWithKey(nextID, nextSeq uint64, padKey [32]byte) []byte {
+	e := &encoder{b: append([]byte(headerMagic), headerVerPadKey)}
+	e.uvarint(nextID)
+	e.uvarint(nextSeq)
+	e.b = append(e.b, padKey[:]...)
+	return e.b
+}
+
+// decodeHeaderWithKey decodes a version 1 (no padding key) or version 2 (with
+// 32-byte padding key) storage header record.
+func decodeHeaderWithKey(b []byte) (nextID, nextSeq uint64, padKey [32]byte, hasKey bool, err error) {
+	if len(b) < len(headerMagic)+1 || string(b[:len(headerMagic)]) != headerMagic {
+		return 0, 0, padKey, false, errCorrupt
+	}
+	switch b[len(headerMagic)] {
+	case headerVer:
+		nextID, nextSeq, err = decodeHeader(b)
+		return nextID, nextSeq, padKey, false, err
+	case headerVerPadKey:
+		d := &decoder{b: b[len(headerMagic)+1:]}
+		nextID = d.uvarint(maxID)
+		nextSeq = d.uvarint(maxID)
+		if d.err || len(d.b) != len(padKey) || nextID == 0 || nextSeq == 0 {
+			return 0, 0, padKey, false, errCorrupt
+		}
+		copy(padKey[:], d.b)
+		return nextID, nextSeq, padKey, true, nil
+	default:
+		return 0, 0, padKey, false, errCorrupt
+	}
 }
 
 // encodeCacheRec serializes a cache record (its name).

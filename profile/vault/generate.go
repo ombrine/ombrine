@@ -3,6 +3,7 @@ package vault
 import (
 	"crypto/rand"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -105,6 +106,12 @@ func parseClasses(v string, forRequired bool) []string {
 	return out
 }
 
+func canonicalClass(s string) string {
+	b := []byte(s)
+	slices.Sort(b)
+	return string(b)
+}
+
 // ParsePasswordRules parses a passwordrules attribute value. Unknown
 // rules and malformed values are ignored, as the syntax requires.
 func ParsePasswordRules(s string) PasswordRules {
@@ -112,6 +119,7 @@ func ParsePasswordRules(s string) PasswordRules {
 	if len(s) > maxRulesLen {
 		s = s[:maxRulesLen]
 	}
+	seenReq := map[string]bool{}
 	for _, rule := range strings.Split(s, ";") {
 		name, val, ok := strings.Cut(rule, ":")
 		if !ok {
@@ -123,8 +131,15 @@ func ParsePasswordRules(s string) PasswordRules {
 		case "required":
 			cls := parseClasses(val, true)
 			if len(cls) > 0 && len(pr.Required) < 16 {
-				// "required: upper, lower" means one of either
-				pr.Required = append(pr.Required, uniq(strings.Join(cls, "")))
+				// "required: upper, lower" means one of either; deduplicate
+				// identical required sets so repeated 1-char rules cannot fill
+				// the password length and force zero entropy.
+				u := uniq(strings.Join(cls, ""))
+				key := canonicalClass(u)
+				if u != "" && !seenReq[key] {
+					seenReq[key] = true
+					pr.Required = append(pr.Required, u)
+				}
 			}
 		case "allowed":
 			pr.Allowed = uniq(pr.Allowed + strings.Join(parseClasses(val, false), ""))
@@ -168,9 +183,6 @@ func GeneratePassword(opts GenerateOptions) string {
 		pool += r
 	}
 	pool = uniq(pool)
-	if pool == "" {
-		pool = genLower + genUpper + genDigit
-	}
 	length := DefaultGenLength
 	lo, hi := 1, MaxGenLength
 	for _, m := range []int{pr.MinLength, opts.MinLength} {
@@ -192,6 +204,15 @@ func GeneratePassword(opts GenerateOptions) string {
 	length = min(max(length, lo), hi)
 	if len(required) > length {
 		required = required[:length]
+	}
+	// Refuse degenerate zero/low-entropy rules (single-char alphabets, tiny
+	// pools on normal-length passwords, or single-slot forced constants).
+	if len(pool) < 2 || (length >= 8 && len(pool) < 8) || (len(required) == length && len(required) == 1 && len(required[0]) == 1) {
+		required = []string{genLower, genUpper, genDigit}
+		pool = genLower + genUpper + genDigit
+		if len(required) > length {
+			required = required[:length]
+		}
 	}
 	var best string
 	for try := 0; try < 64; try++ {

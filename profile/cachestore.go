@@ -16,19 +16,20 @@ func (b *Bucket) CacheStorage() *cachestore.Storage {
 	m := b.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if b.cs == nil {
+	cur := b.resolveLocked()
+	if cur.cs == nil {
 		path := ""
-		if b.dir != "" && !m.closed { // nothing is written after Profile.Close
-			path = filepath.Join(b.dir, cachestore.FileName)
+		if cur.dir != "" && !m.closed { // nothing is written after Profile.Close
+			path = filepath.Join(cur.dir, cachestore.FileName)
 		}
-		b.cs = cachestore.New(cachestore.Options{
+		cur.cs = cachestore.New(cachestore.Options{
 			Path:     path,
-			Quota:    b.cacheQuota,
-			OnChange: b.cacheChanged,
-			OnAccess: b.touch,
+			Quota:    cur.cacheQuota,
+			OnChange: cur.cacheChanged,
+			OnAccess: cur.touch,
 		})
 	}
-	return b.cs
+	return cur.cs
 }
 
 // cacheStorage returns the backend if it was created.
@@ -41,12 +42,19 @@ func (b *Bucket) cacheStorage() *cachestore.Storage {
 // CacheUsage reports the Cache API's part of the bucket's usage, as last
 // accounted (navigator.storage.estimate() usageDetails).
 func (b *Bucket) CacheUsage() int64 {
-	if b.detached {
-		return b.detachedCacheUsage()
-	}
 	b.m.mu.Lock()
-	defer b.m.mu.Unlock()
-	return b.cacheUsage
+	cur := b.peekLocked()
+	if cur == nil {
+		b.m.mu.Unlock()
+		return 0
+	}
+	if cur.detached {
+		b.m.mu.Unlock()
+		return cur.detachedCacheUsage()
+	}
+	u := cur.cacheUsage
+	b.m.mu.Unlock()
+	return u
 }
 
 func (b *Bucket) detachedCacheUsage() int64 {
@@ -64,16 +72,19 @@ func (b *Bucket) cacheQuota() int64 { return b.partQuota(partCache) }
 
 // cacheChanged is the store's OnChange callback.
 func (b *Bucket) cacheChanged() {
+	b.usageMu.Lock()
 	cs := b.cacheStorage()
-	if cs == nil {
-		return
+	if cs != nil {
+		u, ok := cs.LoadedUsage()
+		if !ok {
+			u = 0 // wiped
+		}
+		b.setCacheUsage(u, true)
 	}
-	u, ok := cs.LoadedUsage()
-	if !ok {
-		u = 0 // wiped
+	b.usageMu.Unlock()
+	if cs != nil {
+		b.m.maybeEvict()
 	}
-	b.setCacheUsage(u, true)
-	b.m.maybeEvict()
 }
 
 // setCacheUsage records the Cache API's usage; used marks the bucket
@@ -84,6 +95,10 @@ func (b *Bucket) setCacheUsage(u int64, used bool) {
 	}
 	m := b.m
 	m.mu.Lock()
+	if b.pruned {
+		m.mu.Unlock()
+		return
+	}
 	changed := u != b.cacheUsage
 	m.update(b, func() {
 		b.usage += u - b.cacheUsage

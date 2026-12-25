@@ -331,6 +331,10 @@ func Seal(c *Contents, passphrase string, iterations int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer zero(plain)
+	if len(plain) > MaxPlainBytes {
+		return nil, ErrTooLarge
+	}
 	var z bytes.Buffer
 	fw, _ := flate.NewWriter(&z, flate.BestCompression)
 	if _, err := fw.Write(plain); err != nil {
@@ -339,7 +343,7 @@ func Seal(c *Contents, passphrase string, iterations int) ([]byte, error) {
 	if err := fw.Close(); err != nil {
 		return nil, err
 	}
-	zero(plain)
+	defer zero(z.Bytes())
 	if z.Len() > MaxFileBytes-HeaderSize-16 {
 		return nil, ErrTooLarge
 	}
@@ -365,7 +369,6 @@ func Seal(c *Contents, passphrase string, iterations int) ([]byte, error) {
 	out := make([]byte, HeaderSize, HeaderSize+z.Len()+g.Overhead())
 	copy(out, hdr)
 	out = g.Seal(out, hdr[32:44], z.Bytes(), hdr)
-	zero(z.Bytes())
 	return out, nil
 }
 
@@ -461,6 +464,7 @@ func OpenBytes(data []byte, passphrase string) (*Backup, error) {
 // decode decompresses and parses the authenticated plaintext.
 func decode(z []byte) (*Backup, error) {
 	fr := flate.NewReader(bytes.NewReader(z))
+	defer fr.Close()
 	plain, err := io.ReadAll(io.LimitReader(fr, MaxPlainBytes+1))
 	if err != nil {
 		return nil, ErrCorrupt
@@ -476,11 +480,120 @@ func decode(z []byte) (*Backup, error) {
 	return &Backup{c: c}, nil
 }
 
+// elemCount accumulates top-level element counts of a JSON array without
+// allocating elements (summing across duplicate keys so repeated sections
+// cannot amplify allocations in json.Decoder.Decode).
+type elemCount int
+
+func (c *elemCount) UnmarshalJSON(b []byte) error {
+	*c += elemCount(countJSONItems(b, '[', ']'))
+	return nil
+}
+
+// objCount accumulates top-level key-value counts of a JSON object without
+// allocating entries.
+type objCount int
+
+func (c *objCount) UnmarshalJSON(b []byte) error {
+	*c += objCount(countJSONItems(b, '{', '}'))
+	return nil
+}
+
+func countJSONItems(b []byte, open, close byte) int {
+	i := 0
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') {
+		i++
+	}
+	if i >= len(b) || b[i] != open {
+		return 0
+	}
+	depth, n, any, inStr := 0, 0, false, false
+	for ; i < len(b); i++ {
+		c := b[i]
+		if inStr {
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+			any = any || depth == 1
+		case '[', '{':
+			depth++
+			any = any || depth == 2
+		case ']', '}':
+			depth--
+			if depth == 0 {
+				if c == close && any {
+					return n + 1
+				}
+				return 0
+			}
+		case ',':
+			if depth == 1 {
+				n++
+			}
+		case ' ', '\t', '\n', '\r':
+		default:
+			any = any || depth == 1
+		}
+	}
+	return 0
+}
+
+// checkBackupCounts rejects oversized arrays/maps before json.Decoder allocates
+// millions of Go structs (e.g. a 96 MiB DEFLATE-expanded addresses bomb).
+// Section fields are non-pointer structs so a trailing duplicate `"passwords":null`
+// (or `"filters":null` / `"containers":null`) cannot clear accumulated counts.
+func checkBackupCounts(plain []byte) error {
+	var c struct {
+		Bookmarks elemCount `json:"bookmarks"`
+		History   elemCount `json:"history"`
+		Passwords struct {
+			Logins    elemCount `json:"logins"`
+			Never     elemCount `json:"never"`
+			Addresses elemCount `json:"addresses"`
+			Passkeys  elemCount `json:"passkeys"`
+		} `json:"passwords"`
+		Filters struct {
+			UserStyles objCount `json:"userStyles"`
+		} `json:"filters"`
+		Containers struct {
+			List  elemCount `json:"list"`
+			Sites elemCount `json:"sites"`
+		} `json:"containers"`
+	}
+	if err := json.Unmarshal(plain, &c); err != nil {
+		return ErrCorrupt
+	}
+	if int(c.Bookmarks) > maxBookmarkItems || int(c.History) > maxVisits {
+		return ErrTooLarge
+	}
+	if int(c.Passwords.Logins) > maxLogins || int(c.Passwords.Never) > maxNever || int(c.Passwords.Addresses) > maxAddresses || int(c.Passwords.Passkeys) > vault.MaxPasskeys {
+		return ErrTooLarge
+	}
+	if int(c.Filters.UserStyles) > maxUserStyles {
+		return ErrTooLarge
+	}
+	if int(c.Containers.List) > maxContainerDefs || int(c.Containers.Sites) > maxContainerSites {
+		return ErrTooLarge
+	}
+	return nil
+}
+
 // parseContents parses the JSON document strictly and enforces the
 // section caps.
 func parseContents(plain []byte) (*Contents, error) {
 	if len(plain) > MaxPlainBytes {
 		return nil, ErrTooLarge
+	}
+	if err := checkBackupCounts(plain); err != nil {
+		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(plain))
 	dec.DisallowUnknownFields()

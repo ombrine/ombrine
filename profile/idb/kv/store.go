@@ -71,13 +71,14 @@ type Store struct {
 	f    *os.File // nil for memory stores
 	size int64    // log size (valid prefix)
 
-	t        tree
-	live     int64
-	seq      uint64 // last put sequence number (for inline entries)
-	openTxns int
-	closed   bool
-	dirty    bool  // unsynced writes appended since the last fsync
-	broken   error // set when the log could not be restored after a failed write
+	t             tree
+	live          int64
+	committedLive int64
+	seq           uint64 // last put sequence number (for inline entries)
+	openTxns      int
+	closed        bool
+	dirty         bool  // unsynced writes appended since the last fsync
+	broken        error // set when the log could not be restored after a failed write
 	// compactAt delays the next automatic compaction after a failure.
 	compactAt int64
 }
@@ -322,6 +323,31 @@ func (s *Store) LiveBytes() int64 {
 		return 0
 	}
 	return s.live
+}
+
+// CommittedLiveBytes returns the live bytes of committed transactions only
+// (uncommitted puts and deletes are excluded so concurrent uncommitted
+// deletions cannot bypass storage quotas).
+func (s *Store) CommittedLiveBytes() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0
+	}
+	return s.committedLive
+}
+
+// CompactMinBytes returns the configured minimum log size for compaction.
+func (s *Store) CompactMinBytes() int64 { return s.opts.CompactMinBytes }
+
+// OpenTxns returns the number of currently open write transactions.
+func (s *Store) OpenTxns() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0
+	}
+	return s.openTxns
 }
 
 // FileSize returns the current log size (0 for memory stores).

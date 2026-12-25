@@ -394,15 +394,29 @@ func (p *Profile) ConfigureLoader(l *netload.Loader) {
 	// about:settings applies without reconfiguring loaders
 	l.GPC = p.gpcEnabled
 	p.jar.SetThirdPartyPolicy(p.thirdPartyCookiePolicy) // privacy.go
-	if d := p.Dir(); d != "" {
-		// pages may never read the profile through file: URLs
-		l.ProtectedPaths = append(l.ProtectedPaths, d)
+	// pages may never read the profile or its disk caches through file: URLs
+	addProtected := func(path string) {
+		if path != "" {
+			l.ProtectedPaths = append(l.ProtectedPaths, path)
+		}
 	}
+	addProtected(p.Dir())
 	if p.disk != nil {
-		l.ProtectedPaths = append(l.ProtectedPaths, p.disk.dir)
+		addProtected(p.disk.dir)
+		if p.parent == nil {
+			addProtected(filepath.Join(filepath.Dir(p.disk.dir), "container-cache"))
+		}
 	}
 	if r := p.parent; r != nil && r.disk != nil {
-		l.ProtectedPaths = append(l.ProtectedPaths, filepath.Dir(r.disk.dir)) // the caches of every container
+		addProtected(r.disk.dir)
+		addProtected(filepath.Join(filepath.Dir(r.disk.dir), "container-cache"))
+	}
+	if r := p.regular; r != nil {
+		addProtected(r.Dir())
+		if r.disk != nil {
+			addProtected(r.disk.dir)
+			addProtected(filepath.Join(filepath.Dir(r.disk.dir), "container-cache"))
+		}
 	}
 }
 
@@ -457,6 +471,7 @@ func (p *Profile) Close() error {
 		if p.regSub != nil {
 			p.regSub() // privatelink.go
 		}
+		p.detachRootPrefs() // privacy.go: stop DoH resolver and prefs subscriptions
 
 		// Close independent stores concurrently so per-store fsyncs overlap,
 		// keeping lockFile open until every write is durably on disk.

@@ -33,12 +33,13 @@ type undo struct {
 
 // Txn is a write transaction. See the package documentation.
 type Txn struct {
-	s     *Store
-	done  bool
-	ops   []op
-	undo  []undo
-	size  int64 // encoded payload bytes of ops (without header and type byte)
-	delta int64
+	s      *Store
+	done   bool
+	ops    []op
+	undo   []undo
+	size   int64 // encoded payload bytes of ops (without header and type byte)
+	delta  int64
+	putOps int
 }
 
 // Begin starts a transaction. On a closed store the transaction is
@@ -81,6 +82,9 @@ func (t *Txn) usable() bool { return !t.done && !t.s.closed }
 
 func (t *Txn) addOp(o op) {
 	t.size += o.encodedLen()
+	if o.kind == opPut {
+		t.putOps++
+	}
 	t.ops = append(t.ops, o)
 }
 
@@ -97,6 +101,13 @@ func (t *Txn) Put(k, v []byte) error {
 	}
 	if len(v) > s.opts.MaxValueSize {
 		return ErrValueTooLarge
+	}
+	addLen := 1 + bytesLen(k) + bytesLen(v)
+	// Hard-cap uncommitted transaction buffering before Commit() so repeated
+	// overwrites cannot exhaust process RAM while still allowing Commit() to
+	// report ErrTxnTooLarge for moderately oversized batches.
+	if 1+t.size+addLen > 2*int64(s.opts.MaxRecordSize) {
+		return ErrTxnTooLarge
 	}
 	kc := append(make([]byte, 0, len(k)), k...)
 	vc := cloneBytes(v)
@@ -168,10 +179,27 @@ func (t *Txn) DeleteRange(lo, hi []byte) {
 	}
 	s.live -= d
 	t.delta -= d
+	if len(keys) == 1 {
+		t.addOp(op{kind: opDelete, key: keys[0]})
+		return
+	}
+	// Tighten overly long bounds to the deleted span so pure-delete log
+	// records cannot amplify disk usage beyond the live bytes removed.
+	if len(lo) > len(keys[0]) {
+		lo = keys[0]
+	}
 	o := op{kind: opDelRangeOpen, key: append(make([]byte, 0, len(lo)), lo...)}
 	if hi != nil {
+		last := keys[len(keys)-1]
+		if len(hi) > len(last)+1 {
+			h := make([]byte, len(last)+1)
+			copy(h, last)
+			hi = h
+		} else {
+			hi = append(make([]byte, 0, len(hi)), hi...)
+		}
 		o.kind = opDelRange
-		o.hi = append(make([]byte, 0, len(hi)), hi...)
+		o.hi = hi
 	}
 	t.addOp(o)
 }
@@ -208,11 +236,62 @@ func (t *Txn) LiveDelta() int64 {
 	return t.delta
 }
 
+// HasPut reports whether this transaction contains any Put operation.
+func (t *Txn) HasPut() bool {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	return t.putOps > 0
+}
+
+// Savepoint records the transaction's state so partial multi-key mutations can
+// be undone atomically via Restore without aborting the whole transaction.
+type Savepoint struct {
+	ops    int
+	undo   int
+	size   int64
+	delta  int64
+	putOps int
+}
+
+// Savepoint returns a mark that Restore can roll back to.
+func (t *Txn) Savepoint() Savepoint {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	return Savepoint{ops: len(t.ops), undo: len(t.undo), size: t.size, delta: t.delta, putOps: t.putOps}
+}
+
+// Restore undoes every operation recorded after sp.
+func (t *Txn) Restore(sp Savepoint) {
+	s := t.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !t.usable() || sp.ops < 0 || sp.undo < 0 || sp.putOps < 0 || sp.ops > len(t.ops) || sp.undo > len(t.undo) || sp.putOps > t.putOps {
+		return
+	}
+	for i := len(t.undo) - 1; i >= sp.undo; i-- {
+		u := &t.undo[i]
+		if u.had {
+			s.t.set(u.old)
+		} else {
+			s.t.delete(u.key)
+		}
+	}
+	s.live -= t.delta - sp.delta
+	clear(t.undo[sp.undo:])
+	t.undo = t.undo[:sp.undo]
+	clear(t.ops[sp.ops:])
+	t.ops = t.ops[:sp.ops]
+	t.size = sp.size
+	t.delta = sp.delta
+	t.putOps = sp.putOps
+}
+
 // finish releases the transaction. Caller holds s.mu.
 func (t *Txn) finish() {
 	t.done = true
 	t.ops = nil
 	t.undo = nil
+	t.putOps = 0
 	if !t.s.closed {
 		t.s.openTxns--
 	}
@@ -270,6 +349,7 @@ func (t *Txn) Commit(sync bool) error {
 		return ErrTxnTooLarge
 	}
 	if s.f == nil {
+		s.committedLive += t.delta
 		t.finish()
 		return nil
 	}
@@ -293,6 +373,7 @@ func (t *Txn) Commit(sync bool) error {
 			e.off = o.voff
 		}
 	}
+	s.committedLive += t.delta
 	t.finish()
 	s.maybeCompact()
 	return nil

@@ -174,10 +174,49 @@ func (t *Txn) Commit(sync bool) error {
 			return errorf("UnknownError", err.Error())
 		}
 	}
-	if delta := t.kvt.LiveDelta(); delta > 0 && f.opts.Quota != nil {
-		if q := f.opts.Quota(); q > 0 && f.usageLocked() > q {
-			t.abortLocked()
-			return errorf("QuotaExceededError", "The transaction was aborted because the storage quota was exceeded.")
+	var needCompact bool
+	var diskLimit int64
+	if f.opts.Quota != nil {
+		if q := f.opts.Quota(); q > 0 {
+			delta := t.kvt.LiveDelta()
+			// Check committed usage + this transaction's delta so concurrent
+			// uncommitted deletions in other transactions cannot bypass quota.
+			if delta > 0 && f.committedUsageLocked()+delta > q {
+				t.abortLocked()
+				return errorf("QuotaExceededError", "The transaction was aborted because the storage quota was exceeded.")
+			}
+			// Bound on-disk log growth whenever a transaction writes Put records
+			// or does not shrink committed live bytes (another open transaction
+			// may suppress compaction while overwrites have LiveDelta <= 0).
+			// Pure-delete transactions (delta < 0 && !HasPut) are exempt so
+			// Delete/Clear cannot be wedged; their log footprint is strictly
+			// smaller than the committed live bytes they remove.
+			if (delta >= 0 || t.kvt.HasPut()) && d.store != nil && d.store.FileSize() > 0 {
+				if recSize := t.kvt.Size(); recSize > 0 {
+					diskLimit = max(2*q, q+d.store.CompactMinBytes())
+					if f.diskUsageLocked()+recSize > diskLimit {
+						for _, other := range f.dbs {
+							if other != d && other.store != nil && other.store.FileSize() > other.store.CommittedLiveBytes() {
+								_ = other.store.Compact()
+							}
+						}
+						if f.diskUsageLocked()+recSize > diskLimit {
+							// When no other transaction is open on d.store, Commit
+							// can append and compact immediately afterwards if the
+							// transaction and post-compaction usage fit within diskLimit.
+							otherDisk := f.diskUsageLocked() - max(d.store.CommittedLiveBytes(), d.store.FileSize())
+							if d.store.OpenTxns() == 1 && recSize <= diskLimit &&
+								f.diskUsageLocked() <= 2*diskLimit &&
+								otherDisk+d.store.CommittedLiveBytes()+delta <= diskLimit {
+								needCompact = true
+							} else {
+								t.abortLocked()
+								return errorf("QuotaExceededError", "The transaction was aborted because the storage quota was exceeded.")
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 	// schema changes are always made durable
@@ -191,6 +230,9 @@ func (t *Txn) Commit(sync bool) error {
 		return errorf(name, "The transaction could not be committed: "+err.Error())
 	}
 	t.kvt = nil
+	if needCompact && d.store != nil && f.diskUsageLocked() > diskLimit {
+		_ = d.store.Compact()
+	}
 	if t.mode == VersionChange {
 		t.prevSchema = nil
 		if u := t.conn.upgrade; u != nil && u.state == reqUpgrading {

@@ -18,6 +18,8 @@ const (
 	maxHistoryURL    = 8 << 10
 	maxHistoryTitle  = 1 << 10
 	maxJournalLine   = 64 << 10
+	maxJournalLines  = 2_000_000
+	maxJournalBytes  = 128 << 20
 )
 
 // Visit is one history entry.
@@ -67,13 +69,16 @@ func (h *History) load() error {
 	if err != nil {
 		return err
 	}
-	r := bufio.NewReaderSize(f, 64<<10)
+	r := bufio.NewReaderSize(io.LimitReader(f, maxJournalBytes), 64<<10)
 	lastNL := true
-	for {
+	validOps := 0
+	for h.lines < maxJournalLines {
 		line, err := readLine(r, maxJournalLine)
 		if len(line) > 0 {
 			lastNL = line[len(line)-1] == '\n'
-			h.apply(bytes.TrimSpace(line))
+			if h.apply(bytes.TrimSpace(line)) {
+				validOps++
+			}
 			h.lines++
 		}
 		if err != nil {
@@ -85,6 +90,30 @@ func (h *History) load() error {
 		return err
 	}
 	h.f = f
+	if h.lines > 0 && validOps == 0 {
+		// Non-empty file with zero valid journal records: keep a copy aside
+		// before compaction or new writes overwrite it.
+		if renameNeedsClose {
+			h.f.Close()
+			h.f = nil
+		}
+		ok := keepAside(h.path, nil, "corrupt history journal")
+		if ok {
+			if nf, oerr := os.OpenFile(h.path, os.O_RDWR|os.O_CREATE, filePerm); oerr == nil {
+				if h.f != nil {
+					h.f.Close()
+				}
+				h.f = nf
+				h.lines = 0
+				return nil
+			}
+		}
+		if h.f != nil {
+			h.f.Close()
+			h.f = nil
+		}
+		return nil
+	}
 	if !lastNL {
 		// A crash cut the last record short: terminate it so the next
 		// append starts on a fresh line.
@@ -123,30 +152,37 @@ func readLine(r *bufio.Reader, limit int) ([]byte, error) {
 }
 
 // apply replays one journal record; malformed records are ignored.
-func (h *History) apply(line []byte) {
+// Reports whether the line decoded as a known journal operation.
+func (h *History) apply(line []byte) bool {
 	if len(line) == 0 {
-		return
+		return false
 	}
 	var rec journalRecord
 	if json.Unmarshal(line, &rec) != nil {
-		return
+		return false
 	}
 	switch rec.Op {
 	case "v":
 		if rec.URL == "" || len(rec.URL) > maxHistoryURL {
-			return
+			return false
 		}
 		h.addLocked(Visit{URL: rec.URL, Title: truncTitle(rec.Title), Time: time.UnixMilli(rec.Time)})
+		return true
 	case "t":
 		h.setTitleLocked(rec.URL, truncTitle(rec.Title))
+		return true
 	case "d":
 		h.deleteLocked(rec.URL)
+		return true
 	case "c":
 		h.visits = nil
 		h.idx.reset()
+		return true
 	case "y":
 		h.idx.setTyped(rec.URL, rec.N)
+		return true
 	}
+	return false
 }
 
 func truncTitle(t string) string {
@@ -183,6 +219,9 @@ func (h *History) addLocked(v Visit) {
 func (h *History) setTitleLocked(url, title string) bool {
 	for i := len(h.visits) - 1; i >= 0; i-- {
 		if h.visits[i].URL == url {
+			if h.visits[i].Title == title {
+				return false
+			}
 			h.visits[i].Title = title
 			h.idx.setTitle(url, title)
 			return true

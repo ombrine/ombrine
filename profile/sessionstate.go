@@ -139,11 +139,11 @@ func cleanGeometry(g WindowGeometry) WindowGeometry {
 	if g.Width > 0 && g.Height > 0 && g.Width <= maxWindowDim && g.Height <= maxWindowDim {
 		out.Width, out.Height = g.Width, g.Height
 	}
-	if g.HasPos && absInt(g.X) <= maxWindowPos && absInt(g.Y) <= maxWindowPos {
+	if g.HasPos && inPosRange(g.X) && inPosRange(g.Y) {
 		out.X, out.Y, out.HasPos = g.X, g.Y, true
 	}
 	out.Maximized = g.Maximized
-	if d := g.Display; d.W > 0 && d.H > 0 && d.W <= maxWindowPos && d.H <= maxWindowPos && absInt(d.X) <= maxWindowPos && absInt(d.Y) <= maxWindowPos {
+	if d := g.Display; d.W > 0 && d.H > 0 && d.W <= maxWindowPos && d.H <= maxWindowPos && inPosRange(d.X) && inPosRange(d.Y) {
 		out.Display = d
 	}
 	return out
@@ -165,11 +165,8 @@ func cleanClosedTabs(cs []ClosedTab, bud *sessionBudget) []ClosedTab {
 	return out
 }
 
-func absInt(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
+func inPosRange(n int) bool {
+	return n >= -maxWindowPos && n <= maxWindowPos
 }
 
 // cleanState bounds and filters st: at most MaxSessionWindows windows

@@ -138,11 +138,10 @@ func (p *payload) sanitizePasskeys() {
 	var out []Passkey
 	seen := map[string]bool{}
 	cred := map[string]bool{}
-	for _, k := range p.Passkeys {
-		if len(out) >= MaxPasskeys {
-			break
-		}
-		if !k.valid() || cred[k.RPID+"\x00"+string(k.CredentialID)] {
+	for i := range p.Passkeys {
+		k := p.Passkeys[i]
+		if len(out) >= MaxPasskeys || !k.valid() || cred[k.RPID+"\x00"+string(k.CredentialID)] {
+			zero(k.PrivateKey)
 			continue
 		}
 		if len(k.ID) != 32 || seen[k.ID] {
@@ -172,8 +171,10 @@ func (v *Vault) SavePasskey(k Passkey) (Passkey, error) {
 	err := v.mutate(func(p *payload) error {
 		k.Created = v.now()
 		keep := p.Passkeys[:0:0]
+		var replaced [][]byte
 		for _, o := range p.Passkeys {
 			if o.in(k.Container, k.RPID) && bytes.Equal(o.UserHandle, k.UserHandle) {
+				replaced = append(replaced, o.PrivateKey)
 				continue
 			}
 			if o.RPID == k.RPID && bytes.Equal(o.CredentialID, k.CredentialID) {
@@ -183,6 +184,9 @@ func (v *Vault) SavePasskey(k Passkey) (Passkey, error) {
 		}
 		if len(keep) >= MaxPasskeys {
 			return ErrTooMany
+		}
+		for _, rk := range replaced {
+			zero(rk)
 		}
 		p.Passkeys = append(keep, k)
 		return nil
@@ -272,9 +276,14 @@ func (v *Vault) PasskeyKey(id string) (Passkey, bool) {
 
 // Passkey returns passkey id without its private key.
 func (v *Vault) Passkey(id string) (Passkey, bool) {
-	k, ok := v.PasskeyKey(id)
-	k.PrivateKey = nil
-	return k, ok
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, k := range v.d.Passkeys {
+		if k.ID == id {
+			return withoutKey(k), true
+		}
+	}
+	return Passkey{}, false
 }
 
 // PasskeyCount returns the number of stored passkeys.
@@ -313,6 +322,7 @@ func (v *Vault) DeletePasskey(id string) error {
 	return v.mutate(func(p *payload) error {
 		for i := range p.Passkeys {
 			if p.Passkeys[i].ID == id {
+				zero(p.Passkeys[i].PrivateKey)
 				p.Passkeys = append(p.Passkeys[:i:i], p.Passkeys[i+1:]...)
 				return nil
 			}

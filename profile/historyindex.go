@@ -152,6 +152,10 @@ func (x *urlIndex) setEntryTitle(e *urlEntry, title string) {
 	}
 	e.title = title
 	e.lowTitle = strings.ToLower(title)
+	if x.stale > len(x.ents)/2+1000 {
+		x.rebuild()
+		return
+	}
 	x.indexWords(x.byURL[e.url], e.lowTitle, maxIndexedWords/2)
 }
 
@@ -177,6 +181,9 @@ func (x *urlIndex) dropVisit(v Visit) {
 		x.ents[i] = nil
 		x.dead++
 		x.stale++
+		if x.dead > len(x.ents)/2+1000 || x.stale > len(x.ents)/2+1000 {
+			x.rebuild()
+		}
 	}
 }
 

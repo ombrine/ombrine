@@ -1,7 +1,9 @@
 package cachestore
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -125,6 +127,10 @@ type Storage struct {
 	usage      int64
 	entries    int
 	indexBytes int64
+
+	padMu     sync.Mutex
+	padKeySet bool
+	padKey    [32]byte
 }
 
 // New returns the storage; nothing is read until first use.
@@ -291,8 +297,10 @@ func (s *Storage) load() {
 	var delRanges [][2][]byte
 	writeHeader := false
 	hv, ok, err := st.Get([]byte{keyHeader})
+	var padKey [32]byte
+	var hasKey bool
 	if err == nil && ok {
-		s.nextID, s.nextSeq, err = decodeHeader(hv)
+		s.nextID, s.nextSeq, padKey, hasKey, err = decodeHeaderWithKey(hv)
 	}
 	if err != nil || !ok {
 		// no header (new store) or a corrupt one: start empty
@@ -302,6 +310,15 @@ func (s *Storage) load() {
 		}
 		writeHeader = true
 	} else {
+		if hasKey {
+			s.padMu.Lock()
+			s.padKey = padKey
+			s.padKeySet = true
+			s.padMu.Unlock()
+		} else {
+			// Legacy v1 header without a persisted padding key: upgrade on load.
+			writeHeader = true
+		}
 		st.Ascend([]byte{keyCache}, []byte{keyMeta}, func(k []byte) bool {
 			if len(k) != 9 {
 				del = append(del, k)
@@ -390,7 +407,7 @@ func (s *Storage) load() {
 	for _, k := range del {
 		tx.Delete(k)
 	}
-	tx.Put([]byte{keyHeader}, encodeHeader(s.nextID, s.nextSeq))
+	tx.Put([]byte{keyHeader}, s.headerBytes(s.nextID, s.nextSeq))
 	_ = tx.Commit(false) // on failure the garbage stays; the index ignores it
 }
 
@@ -412,39 +429,86 @@ func stripSearch(u string) string {
 
 // headerValue is the combined value of name in h (Fetch "get").
 func headerValue(h []Header, name string) (string, bool) {
-	var out string
+	var b strings.Builder
 	found := false
 	for _, kv := range h {
 		if strings.EqualFold(kv.Name, name) {
 			if found {
-				out += ", " + kv.Value
+				b.WriteString(", ")
+				b.WriteString(kv.Value)
 			} else {
-				out, found = kv.Value, true
+				b.WriteString(kv.Value)
+				found = true
 			}
 		}
 	}
-	return out, found
+	return b.String(), found
 }
 
-// VaryNames returns the field names of the Vary header of h (lowercase);
-// star reports a "*" member.
+// headerMap indexes headers by lowercase name (combining duplicates with ", ").
+func headerMap(h []Header) map[string]string {
+	m := make(map[string]string, len(h))
+	var builders map[string]*strings.Builder
+	for _, kv := range h {
+		k := strings.ToLower(kv.Name)
+		if prev, ok := m[k]; ok {
+			if builders == nil {
+				builders = map[string]*strings.Builder{}
+			}
+			b := builders[k]
+			if b == nil {
+				b = &strings.Builder{}
+				b.WriteString(prev)
+				builders[k] = b
+			}
+			b.WriteString(", ")
+			b.WriteString(kv.Value)
+			continue
+		}
+		m[k] = kv.Value
+	}
+	for k, b := range builders {
+		m[k] = b.String()
+	}
+	return m
+}
+
+// VaryNames returns the unique field names of the Vary header of h (lowercase);
+// star reports a "*" member. Always scans the entire header for "*" so dummy
+// tokens cannot hide a wildcard.
 func VaryNames(h []Header) (names []string, star bool) {
 	v, ok := headerValue(h, "vary")
 	if !ok {
 		return nil, false
 	}
-	for _, f := range strings.Split(v, ",") {
+	var seen map[string]bool
+	for len(v) > 0 {
+		var f string
+		if i := strings.IndexByte(v, ','); i >= 0 {
+			f, v = v[:i], v[i+1:]
+		} else {
+			f, v = v, ""
+		}
 		f = strings.ToLower(strings.Trim(f, " \t"))
 		if f == "" {
 			continue
 		}
 		if f == "*" {
 			star = true
+			continue
 		}
+		if seen == nil {
+			seen = map[string]bool{}
+		}
+		if seen[f] {
+			continue
+		}
+		if len(names) >= MaxHeaders {
+			// Overflow is non-matchable (treated as Vary: *).
+			return names, true
+		}
+		seen[f] = true
 		names = append(names, f)
-		if len(names) > MaxHeaders {
-			break
-		}
 	}
 	return names, star
 }
@@ -455,9 +519,19 @@ func varyMatches(query, stored, respHeader []Header) bool {
 	if star {
 		return false
 	}
+	if len(names) == 0 {
+		return true
+	}
+	if len(names) == 1 {
+		a, aok := headerValue(query, names[0])
+		b, bok := headerValue(stored, names[0])
+		return aok == bok && a == b
+	}
+	qm := headerMap(query)
+	sm := headerMap(stored)
 	for _, n := range names {
-		a, aok := headerValue(query, n)
-		b, bok := headerValue(stored, n)
+		a, aok := qm[n]
+		b, bok := sm[n]
 		if aok != bok || a != b {
 			return false
 		}
@@ -561,7 +635,7 @@ func (s *Storage) Open(name string) (CacheID, error) {
 		tx.Rollback()
 		return CacheID{}, quotaErr("The cache name is too long.")
 	}
-	tx.Put([]byte{keyHeader}, encodeHeader(id+1, s.nextSeq))
+	tx.Put([]byte{keyHeader}, s.headerBytes(id+1, s.nextSeq))
 	if err := tx.Commit(false); err != nil {
 		return CacheID{}, errf("UnknownError", "The cache could not be created.")
 	}
@@ -769,7 +843,8 @@ func (s *Storage) Match(id CacheID, req *Request, opts QueryOptions, limit int, 
 }
 
 // DeleteEntries deletes the entries of cache id matching req and reports
-// whether there were any.
+// whether there were any. Streams candidate metadata one entry at a time so
+// deletions never fail on MaxResultBytes or retain all metadata in memory.
 func (s *Storage) DeleteEntries(id CacheID, req *Request, opts QueryOptions) (bool, error) {
 	s.access()
 	s.mu.Lock()
@@ -781,17 +856,47 @@ func (s *Storage) DeleteEntries(id CacheID, req *Request, opts QueryOptions) (bo
 	if c == nil || req == nil {
 		return false, nil
 	}
-	var budget int64
-	hs, err := s.query(c, req, opts, 0, false, &budget)
-	if err != nil || len(hs) == 0 {
-		return false, err
+	if !opts.IgnoreMethod && req.Method != "GET" {
+		return false, nil
 	}
-	gone := make(map[*entry]bool, len(hs))
+	var cands []*entry
+	if opts.IgnoreSearch {
+		q := stripSearch(stripFragment(req.URL))
+		for _, e := range c.entries {
+			if stripSearch(e.url) == q {
+				cands = append(cands, e)
+			}
+		}
+	} else {
+		cands = c.byURL[stripFragment(req.URL)]
+	}
+	var matched []*entry
+	for _, e := range cands {
+		if opts.IgnoreVary {
+			matched = append(matched, e)
+			continue
+		}
+		v, ok, err := s.st.Get(entryKey(keyMeta, c.id, e.seq))
+		if err != nil || !ok {
+			continue
+		}
+		m, err := decodeMeta(v)
+		if err != nil {
+			continue
+		}
+		if varyMatches(req.Header, m.Request.Header, m.Response.Header) {
+			matched = append(matched, e)
+		}
+	}
+	if len(matched) == 0 {
+		return false, nil
+	}
+	gone := make(map[*entry]bool, len(matched))
 	tx := s.st.Begin()
-	for _, h := range hs {
-		gone[h.e] = true
-		tx.Delete(entryKey(keyMeta, c.id, h.e.seq))
-		tx.Delete(entryKey(keyBody, c.id, h.e.seq))
+	for _, e := range matched {
+		gone[e] = true
+		tx.Delete(entryKey(keyMeta, c.id, e.seq))
+		tx.Delete(entryKey(keyBody, c.id, e.seq))
 	}
 	if err := tx.Commit(false); err != nil {
 		return false, errf("UnknownError", "The entries could not be deleted.")
@@ -876,6 +981,9 @@ func (s *Storage) Put(id CacheID, entries []Entry, rejectDuplicates bool) error 
 		if len(r.Header) > MaxHeaders || len(p.Header) > MaxHeaders || len(p.URLList) > MaxURLList {
 			return quotaErr("Too many headers.")
 		}
+		if err := validateMetaBounds(r, p, url); err != nil {
+			return err
+		}
 		if len(p.Body) > MaxBodySize {
 			return quotaErr("The response body is too large.")
 		}
@@ -886,7 +994,7 @@ func (s *Storage) Put(id CacheID, entries []Entry, rejectDuplicates bool) error 
 			m.bodyLen = 0
 		}
 		if p.Type == "opaque" || p.Type == "opaqueredirect" {
-			m.padding = s.padding()
+			m.padding = s.paddingFor(url, p, m.bodyLen)
 		}
 		mb := encodeMeta(m)
 		if len(mb) > MaxMetaSize {
@@ -968,7 +1076,7 @@ func (s *Storage) Put(id CacheID, entries []Entry, rejectDuplicates bool) error 
 		added[i] = &entry{seq: seq, url: it.url, size: it.size}
 		seq++
 	}
-	tx.Put([]byte{keyHeader}, encodeHeader(s.nextID, seq))
+	tx.Put([]byte{keyHeader}, s.headerBytes(s.nextID, seq))
 	if err := tx.Commit(false); err != nil {
 		if errors.Is(err, kv.ErrTxnTooLarge) || errors.Is(err, kv.ErrValueTooLarge) {
 			return quotaErr("The operation stores too many bytes at once.")
@@ -988,17 +1096,95 @@ func (s *Storage) Put(id CacheID, entries []Entry, rejectDuplicates bool) error 
 	return nil
 }
 
-// padding returns a random padding in [0, PaddingRange].
-func (s *Storage) padding() int64 {
-	r := s.opts.Rand
-	if r == nil {
-		r = rand.Reader
+// validateMetaBounds checks decodeMeta's per-field bounds and an upper bound
+// on total metadata bytes before encodeMeta allocates, preventing both
+// pre-quota memory spikes and entries that decodeMeta would later reject.
+func validateMetaBounds(r *Request, p *Response, url string) error {
+	if len(r.Method) > MaxMethodLen || len(p.Type) > 32 || p.Status < 0 || p.Status > 999 || len(p.StatusText) > MaxURLLen {
+		return quotaErr("The request or response metadata is invalid or too large.")
 	}
-	var b [8]byte
-	if _, err := io.ReadFull(r, b[:]); err != nil {
+	total := len(url) + len(r.Method) + len(p.Type) + len(p.StatusText)
+	for _, s := range []string{r.Mode, r.Credentials, r.Cache, r.Redirect, r.Referrer, r.ReferrerPolicy, r.Integrity} {
+		if len(s) > MaxURLLen {
+			return quotaErr("The request or response metadata is too large.")
+		}
+		total += len(s)
+	}
+	for _, u := range p.URLList {
+		if len(u) > MaxURLLen {
+			return quotaErr("The request or response metadata is too large.")
+		}
+		total += len(u)
+		if total > MaxMetaSize {
+			return quotaErr("The request or response metadata is too large.")
+		}
+	}
+	for _, hs := range [][]Header{r.Header, p.Header} {
+		for _, h := range hs {
+			if len(h.Name) > MaxMetaSize || len(h.Value) > MaxMetaSize {
+				return quotaErr("The request or response metadata is too large.")
+			}
+			total += len(h.Name) + len(h.Value) + 2
+			if total > MaxMetaSize {
+				return quotaErr("The request or response metadata is too large.")
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Storage) initPadKey() ([32]byte, bool) {
+	s.padMu.Lock()
+	defer s.padMu.Unlock()
+	if !s.padKeySet {
+		r := s.opts.Rand
+		if r == nil {
+			r = rand.Reader
+		}
+		if _, err := io.ReadFull(r, s.padKey[:]); err != nil {
+			return [32]byte{}, false
+		}
+		s.padKeySet = true
+	}
+	return s.padKey, true
+}
+
+func (s *Storage) headerBytes(nextID, nextSeq uint64) []byte {
+	if key, ok := s.initPadKey(); ok {
+		return encodeHeaderWithKey(nextID, nextSeq, key)
+	}
+	return encodeHeader(nextID, nextSeq)
+}
+
+// paddingFor returns deterministic per-bucket HMAC padding in [0, PaddingRange]
+// for an opaque response, so storing or cloning the same response repeatedly
+// (within or across restarts) yields the exact same padding.
+func (s *Storage) paddingFor(url string, p *Response, bodyLen int64) int64 {
+	key, ok := s.initPadKey()
+	if !ok {
 		return PaddingRange / 2
 	}
-	return int64(binary.LittleEndian.Uint64(b[:]) % (PaddingRange + 1))
+
+	mac := hmac.New(sha256.New, key[:])
+	var tmp [8]byte
+	writeStr := func(v string) {
+		binary.LittleEndian.PutUint64(tmp[:], uint64(len(v)))
+		mac.Write(tmp[:])
+		mac.Write([]byte(v))
+	}
+	writeStr(url)
+	writeStr(p.Type)
+	binary.LittleEndian.PutUint64(tmp[:], uint64(p.Status))
+	mac.Write(tmp[:])
+	binary.LittleEndian.PutUint64(tmp[:], uint64(bodyLen))
+	mac.Write(tmp[:])
+	binary.LittleEndian.PutUint64(tmp[:], uint64(len(p.URLList)))
+	mac.Write(tmp[:])
+	for _, u := range p.URLList {
+		writeStr(u)
+	}
+	sum := mac.Sum(nil)
+	return int64(binary.LittleEndian.Uint64(sum[:8]) % (PaddingRange + 1))
 }
 
 // --- accounting and lifetime ---
@@ -1037,6 +1223,10 @@ func (s *Storage) DeleteAll() {
 	s.loaded = false
 	s.resetIndex()
 	s.epoch++ // CacheIDs handed out before the wipe never come back
+	s.padMu.Lock()
+	s.padKeySet = false
+	s.padKey = [32]byte{}
+	s.padMu.Unlock()
 	closed := s.closed
 	s.mu.Unlock()
 	if !closed {
@@ -1062,5 +1252,9 @@ func (s *Storage) Close() error {
 		s.st = nil
 	}
 	s.resetIndex()
+	s.padMu.Lock()
+	s.padKeySet = false
+	s.padKey = [32]byte{}
+	s.padMu.Unlock()
 	return err
 }
