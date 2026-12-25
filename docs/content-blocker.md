@@ -245,22 +245,30 @@ dropped.
   `$document` exception disables scriptlets on that page.
 - Unsupported scriptlet names are skipped silently and counted in the
   page's request log (`about:blocked`).
-- **Lists choose values, they don't write code**, for trusted lists as
-  well as untrusted ones. Any scriptlet that puts a list-supplied value into page JavaScript
-  or the DOM may only choose from Ombrine's fixed vocabulary (booleans,
-  `null`, `undefined`, fixed no-op functions, integers in `[-1, 32767]`,
-  and uBlock Origin's short cookie/attribute words; trusted variants also
-  accept bounded JSON up to 4 KiB and depth 8 whose every string leaf is in
-  that vocabulary). Free-form list text and regex backreferences (`$1`,
-  `$&`) are refused.
-  Known gaps in 0.1.0, to be closed in 0.1.1: the names a list gives to
-  storage items and the keys of JSON objects are not yet limited, and the
-  allowed values (numbers in a JSON array, for example) can still encode
-  text. A page that evaluates such data (with `eval`, or after decoding it)
-  could therefore be steered into running list-chosen code. This needs an
-  enabled list with such a rule and a page that runs its own data as code.
-  A list can also still delete page text or data. As defence in depth,
-  Ombrine also refuses executable targets directly:
+- **Lists can't hand pages code-shaped text**, for trusted lists as
+  well as untrusted ones. Every value or name a filter list puts into
+  page JavaScript, storage, cookies, or the DOM (scriptlet values,
+  storage item names, cookie names, attribute names, and property paths
+  that create page-visible names) must be one of:
+  - a word from Ombrine's fixed vocabulary (booleans, `null`,
+    `undefined`, fixed no-op functions, `emptyObj`, `emptyArr`, and
+    uBlock Origin's short cookie/attribute words; plus browser-generated
+    timestamp tokens for trusted cookie/storage setters),
+  - a single canonical integer in `[-1, 32767]`, or
+  - a bounded identifier-like name matching
+    `^[A-Za-z_$][A-Za-z0-9_$.-]{0,63}$` (no `=`, `(`, `)`, quotes,
+    backticks, spaces, `;`, brackets, `+`, `/`, or `:`), allowed only
+    for names (storage/cookie/attribute names and property paths), never
+    as a value.
+  JSON objects and arrays authored in filter lists are not accepted —
+  only the fixed tokens `emptyObj` and `emptyArr`. Text-replacement
+  scriptlets accept only deletion (`""`) or a fixed vocabulary word,
+  with no regex backreferences (`$1`, `$&`). Non-trusted scriptlet
+  variants follow the same name rule.
+  Residual scope: a page that decodes stored data (for example base64 or
+  character codes) and then evaluates it is out of scope, and a list can
+  still delete page text or data. As defence in depth, Ombrine also
+  refuses executable targets directly:
   - `replace-node-text` / `trusted-replace-node-text` never edits the text
     of executable scripts (classic scripts, modules, SVG scripts,
     importmaps, or speculationrules) and never injects executable CSS into

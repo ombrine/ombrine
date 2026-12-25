@@ -1103,9 +1103,6 @@ func parseTrustedPreventFetchBody(raw string) (body string, custom bool, ok bool
 	if isScriptletVocabWord(raw) {
 		return raw, true, true
 	}
-	if len(raw) > 0 && (raw[0] == '{' || raw[0] == '[') && isAllowedTrustedJSON(raw, false) {
-		return raw, true, true
-	}
 	return "", false, false
 }
 

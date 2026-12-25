@@ -506,7 +506,7 @@ func TestScriptletPriority2AndCanonicalNames(t *testing.T) {
 		{Name: "popads-dummy"},
 		{Name: "prevent-refresh"},
 		{Name: "trusted-replace-argument", Args: []string{"document.getElementById", "0", "accepted", "condition", "fake-id"}, Trusted: true},
-		{Name: "trusted-prevent-fetch", Args: []string{"url:/stub", `{"ok":123}`}, Trusted: true},
+		{Name: "trusted-prevent-fetch", Args: []string{"url:/stub", "emptyObj"}, Trusted: true},
 	}
 
 	html := `<!doctype html><head><meta id="mref" http-equiv="refresh" content="5;url=https://bad.test/"></head><body>
@@ -541,7 +541,7 @@ func TestScriptletPriority2AndCanonicalNames(t *testing.T) {
 		t.Fatalf("timed out waiting for priority-2 fetches")
 	}
 	e.Expect(`je`, "1:v1")
-	e.Expect(`pf`, `{"ok":123}`)
+	e.Expect(`pf`, `{}`)
 }
 
 // Hostile page objects must not make a rule do unbounded work: a sparse

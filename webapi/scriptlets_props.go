@@ -345,9 +345,18 @@ func splitPropChain(chain string) []string {
 // set-constant / trusted-set-constant
 
 func (w *Window) addSetConstant(st *scriptletState, args []string, trusted bool) bool {
-	segs := splitPropChain(argAt(args, 0))
-	if len(segs) == 0 {
+	rawChain := strings.TrimSpace(argAt(args, 0))
+	if rawChain == "" {
 		return true
+	}
+	ruleName := "set-constant"
+	if trusted {
+		ruleName = "trusted-set-constant"
+	}
+	segs := splitPropChain(rawChain)
+	if !validScriptletPropChain(segs) {
+		w.skipDisallowedScriptlet(ruleName)
+		return false
 	}
 	rawVal := argAt(args, 1)
 	if rawVal == "" && len(args) < 2 {
@@ -370,11 +379,6 @@ func (w *Window) addSetConstant(st *scriptletState, args []string, trusted bool)
 		}
 	}
 
-	ruleName := "set-constant"
-	if trusted {
-		ruleName = "trusted-set-constant"
-	}
-
 	// Defence in depth: report executable URL/HTML property sinks before
 	// checking the fixed vocabulary.
 	if trusted && isExecutableSetConstantSinkRaw(segs, rawVal) {
@@ -382,33 +386,21 @@ func (w *Window) addSetConstant(st *scriptletState, args []string, trusted bool)
 		return false
 	}
 
-	var val js.Value
-	var ok bool
+	// JSON containers from lists are not accepted; only emptyObj/emptyArr.
 	if asMode == "json" {
-		if !trusted || !isAllowedTrustedJSON(rawVal, false) {
-			w.skipDisallowedScriptlet(ruleName)
-			return false
-		}
-		parsed, err := w.rt.JSONParse(rawVal)
-		if err != nil {
-			w.skipDisallowedScriptlet(ruleName)
-			return false
-		}
-		val, ok = parsed, true
-	} else {
-		val, ok = w.parseConstantValue(rawVal, trusted)
-		if !ok {
-			w.skipDisallowedScriptlet(ruleName)
-			return false
-		}
+		w.skipDisallowedScriptlet(ruleName)
+		return false
+	}
+	val, ok := w.parseConstantValue(rawVal, trusted)
+	if !ok {
+		w.skipDisallowedScriptlet(ruleName)
+		return false
 	}
 	if trusted && isExecutableSetConstantSink(segs, val) {
 		w.skipExecutableScriptlet(ruleName)
 		return false
 	}
-	if asMode != "json" {
-		val = w.wrapConstantAs(val, asMode)
-	}
+	val = w.wrapConstantAs(val, asMode)
 
 	// Type guard matches uBO's anti-breakage behaviour: if cValue is a
 	// non-nullish constant (outside trusted-set-constant) and the site
@@ -514,23 +506,9 @@ func (w *Window) parseConstantValue(raw string, trusted bool) (js.Value, bool) {
 		return js.Undefined, false
 	}
 
-	// Trusted variants may choose any word in the fixed vocabulary, or a
-	// bounded JSON value whose every string leaf (keys excluded) is in the
-	// fixed vocabulary. Free-form list text is never accepted.
+	// Trusted variants may choose any word in the fixed vocabulary.
+	// JSON containers (objects/arrays) and free-form text are never accepted.
 	if scriptletVocabWords[strings.ToLower(raw)] {
-		return js.String(raw), true
-	}
-	if strings.HasPrefix(raw, "json:") {
-		payload := raw[5:]
-		if !isAllowedTrustedJSON(payload, false) {
-			return js.Undefined, false
-		}
-		if v, err := w.rt.JSONParse(payload); err == nil {
-			return v, true
-		}
-		return js.Undefined, false
-	}
-	if len(raw) > 0 && (raw[0] == '{' || raw[0] == '[') && isAllowedTrustedJSON(raw, false) {
 		return js.String(raw), true
 	}
 	return js.Undefined, false
@@ -555,12 +533,6 @@ func (w *Window) wrapConstantAs(v js.Value, mode string) js.Value {
 		p, _, reject := w.NewPromise()
 		reject(v)
 		return p.Value()
-	case "json":
-		if v.IsString() {
-			if parsed, err := w.rt.JSONParse(v.StringValue()); err == nil {
-				return parsed
-			}
-		}
 	}
 	return v
 }
@@ -608,10 +580,19 @@ func jsTypeOf(v js.Value) string {
 // ---------------------------------------------------------------------------
 // abort-on-property-read / abort-on-property-write
 
-func (w *Window) addAbortOnProperty(st *scriptletState, args []string, onRead, onWrite bool) {
-	segs := splitPropChain(argAt(args, 0))
-	if len(segs) == 0 {
-		return
+func (w *Window) addAbortOnProperty(st *scriptletState, args []string, onRead, onWrite bool) bool {
+	rawChain := strings.TrimSpace(argAt(args, 0))
+	if rawChain == "" {
+		return true
+	}
+	ruleName := "abort-on-property-write"
+	if onRead {
+		ruleName = "abort-on-property-read"
+	}
+	segs := splitPropChain(rawChain)
+	if !validScriptletPropChain(segs) {
+		w.skipDisallowedScriptlet(ruleName)
+		return false
 	}
 	magic := st.magic
 	w.chainProperty(st, w.global, segs, func(target *js.Object, prop string) {
@@ -630,15 +611,21 @@ func (w *Window) addAbortOnProperty(st *scriptletState, args []string, onRead, o
 			})
 		}
 	})
+	return true
 }
 
 // ---------------------------------------------------------------------------
 // abort-current-script (acs / acis)
 
-func (w *Window) addAbortCurrentScript(st *scriptletState, args []string) {
-	segs := splitPropChain(argAt(args, 0))
-	if len(segs) == 0 {
-		return
+func (w *Window) addAbortCurrentScript(st *scriptletState, args []string) bool {
+	rawChain := strings.TrimSpace(argAt(args, 0))
+	if rawChain == "" {
+		return true
+	}
+	segs := splitPropChain(rawChain)
+	if !validScriptletPropChain(segs) {
+		w.skipDisallowedScriptlet("abort-current-script")
+		return false
 	}
 	needleRaw := argAt(args, 1)
 	ctxRaw := argAt(args, 2)
@@ -719,6 +706,7 @@ func (w *Window) addAbortCurrentScript(st *scriptletState, args []string) {
 			return v, true, nil
 		})
 	})
+	return true
 }
 
 func isDataURL(s string) bool {
@@ -797,15 +785,23 @@ func unhexDigit(c byte) byte {
 // ---------------------------------------------------------------------------
 // abort-on-stack-trace (aost)
 
-func (w *Window) addAbortOnStackTrace(st *scriptletState, args []string) {
-	segs := splitPropChain(argAt(args, 0))
+func (w *Window) addAbortOnStackTrace(st *scriptletState, args []string) bool {
+	rawChain := strings.TrimSpace(argAt(args, 0))
 	needleRaw := argAt(args, 1)
-	if len(segs) == 0 || needleRaw == "" {
-		return
+	if rawChain == "" {
+		return true
+	}
+	segs := splitPropChain(rawChain)
+	if !validScriptletPropChain(segs) {
+		w.skipDisallowedScriptlet("abort-on-stack-trace")
+		return false
+	}
+	if needleRaw == "" {
+		return true
 	}
 	needle := compilePattern(needleRaw, false)
 	if needle.invalid {
-		return
+		return true
 	}
 	magic := st.magic
 
@@ -827,4 +823,5 @@ func (w *Window) addAbortOnStackTrace(st *scriptletState, args []string) {
 			return v, true, nil
 		})
 	})
+	return true
 }

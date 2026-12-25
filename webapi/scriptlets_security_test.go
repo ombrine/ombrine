@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/contentblock"
 	"browser/netload"
 	"browser/webapi"
 	"browser/webapi/webapitest"
@@ -147,9 +148,10 @@ func TestScriptletSetAttrRejectsExecutableSinks(t *testing.T) {
 		{Name: "trusted-set-attr", Args: []string{"#base1", "href", "https://evil.test/"}, Trusted: true},
 		// SVG SMIL animation semicolon-separated values smuggling
 		{Name: "trusted-set-attr", Args: []string{"#anim1", "values", "https://safe.test;javascript:alert(1)"}, Trusted: true},
-		// Safe writes (fixed vocabulary and bounded JSON) continue to work;
-		// free-form strings even on benign attributes are rejected.
+		// Safe writes (fixed vocabulary and emptyObj/emptyArr) continue to work;
+		// JSON containers and free-form strings even on benign attributes are rejected.
 		{Name: "trusted-set-attr", Args: []string{"#safe-div", "data-ok", "accepted"}, Trusted: true},
+		{Name: "trusted-set-attr", Args: []string{"#safe-div", "data-empty", "emptyObj"}, Trusted: true},
 		{Name: "trusted-set-attr", Args: []string{"#safe-div", "data-cfg", `{"ok":true,"n":42}`}, Trusted: true},
 		{Name: "trusted-set-attr", Args: []string{"#safe-div", "data-free", "yes-trusted"}, Trusted: true},
 		{Name: "trusted-set-attr", Args: []string{"#safe-a", "href", "https://safe.test/ok"}, Trusted: true},
@@ -221,14 +223,15 @@ func TestScriptletSetAttrRejectsExecutableSinks(t *testing.T) {
 		e.Expect(check, "true")
 	}
 
-	// Safe vocabulary/JSON writes succeeded; free-form writes were rejected.
+	// Safe vocabulary/emptyObj writes succeeded; JSON container and free-form writes were rejected.
 	e.Expect(`document.getElementById("safe-div").getAttribute("data-ok")`, "accepted")
-	e.Expect(`document.getElementById("safe-div").getAttribute("data-cfg")`, `{"ok":true,"n":42}`)
+	e.Expect(`document.getElementById("safe-div").getAttribute("data-empty")`, `{}`)
+	e.Expect(`!document.getElementById("safe-div").hasAttribute("data-cfg")`, "true")
 	e.Expect(`!document.getElementById("safe-div").hasAttribute("data-free")`, "true")
 	e.Expect(`!document.getElementById("safe-a").hasAttribute("href")`, "true")
 
-	if st := e.W.ScriptletStats(); st.SkippedExecutable < 25 || st.SkippedDisallowed < 6 {
-		t.Errorf("expected SkippedExecutable >= 25 and SkippedDisallowed >= 6, got %+v", st)
+	if st := e.W.ScriptletStats(); st.SkippedExecutable < 25 || st.SkippedDisallowed < 7 {
+		t.Errorf("expected SkippedExecutable >= 25 and SkippedDisallowed >= 7, got %+v", st)
 	}
 }
 
@@ -277,7 +280,8 @@ func TestScriptletReplaceResponseRejectsExecutableResources(t *testing.T) {
 		{Name: "trusted-replace-xhr-response", Args: []string{"origJS", "false", "url:/app.js"}, Trusted: true},
 		{Name: "trusted-replace-xhr-response", Args: []string{"ORIG", "none", "url:/api/data"}, Trusted: true},
 		{Name: "trusted-prevent-fetch", Args: []string{"url:/stub.js", "window.pwnStub=1;"}, Trusted: true},
-		{Name: "trusted-prevent-fetch", Args: []string{"url:/stub2.js", `{"ok":1}`}, Trusted: true},
+		{Name: "trusted-prevent-fetch", Args: []string{"url:/stub2.js", "accepted"}, Trusted: true},
+		{Name: "trusted-prevent-fetch", Args: []string{"url:/api/data", `{"ok":1}`}, Trusted: true},
 	}
 
 	e := newScriptletEnv(t, `<!doctype html>`, calls, func(o *webapitest.Options) {
@@ -318,8 +322,8 @@ func TestScriptletReplaceResponseRejectsExecutableResources(t *testing.T) {
 		return x.responseText;
 	})()`, `{"v":"none"}`)
 
-	if st := e.W.ScriptletStats(); st.SkippedExecutable < 5 || st.SkippedDisallowed < 1 {
-		t.Errorf("expected SkippedExecutable >= 5 and SkippedDisallowed >= 1, got %+v", st)
+	if st := e.W.ScriptletStats(); st.SkippedExecutable < 5 || st.SkippedDisallowed < 2 {
+		t.Errorf("expected SkippedExecutable >= 5 and SkippedDisallowed >= 2, got %+v", st)
 	}
 }
 
@@ -397,19 +401,53 @@ func TestScriptletSetConstantSafeSinks(t *testing.T) {
 
 // Permanent regression tests from the delta audit (D1/D2: indirect flows
 // through eval.call, bound eval, wrappers, and config properties).
+// TestDeltaBoundEval and TestDeltaWrapper use a trapped parent assigned
+// with its callable member already present so the argument wrapper actually
+// attaches, and include a positive control proving permitted replacements
+// reach the target while code-shaped replacements are refused and counted.
 
 func TestDeltaBoundEval(t *testing.T) {
-	e := newScriptletEnv(t, `<!doctype html><script>window.runCode=eval.bind(null);runCode("window.pageCode=1;");</script>`, []webapi.ScriptletCall{
-		{Name: "trusted-replace-argument", Args: []string{"runCode", "0", "window.fromFilter=42;"}, Trusted: true},
+	t.Run("disallowed-code", func(t *testing.T) {
+		e := newScriptletEnv(t, `<!doctype html><script>window.holder={runCode:eval.bind(null)};window.holder.runCode("window.pageCode=1;");</script>`, []webapi.ScriptletCall{
+			{Name: "trusted-replace-argument", Args: []string{"holder.runCode", "0", "window.fromFilter=42;"}, Trusted: true},
+		})
+		e.Expect(`typeof window.fromFilter`, "undefined")
+		e.Expect(`window.pageCode`, "1")
+		if st := e.W.ScriptletStats(); st.SkippedDisallowed != 1 || st.Applied != 0 {
+			t.Fatalf("expected SkippedDisallowed=1 Applied=0, got %+v", st)
+		}
 	})
-	e.Expect(`typeof window.fromFilter`, "undefined")
+	t.Run("positive-control", func(t *testing.T) {
+		e := newScriptletEnv(t, `<!doctype html><script>window.holder={runCode:eval.bind(null)};window.res=window.holder.runCode("1+1");</script>`, []webapi.ScriptletCall{
+			{Name: "trusted-replace-argument", Args: []string{"holder.runCode", "0", "42"}, Trusted: true},
+		})
+		e.Expect(`window.res`, "42")
+		if st := e.W.ScriptletStats(); st.Applied != 1 || st.SkippedDisallowed != 0 {
+			t.Fatalf("expected Applied=1 SkippedDisallowed=0, got %+v", st)
+		}
+	})
 }
 
 func TestDeltaWrapper(t *testing.T) {
-	e := newScriptletEnv(t, `<!doctype html><script>window.runCode=function(s){return (0,eval)(s)};runCode("window.pageCode=1;");</script>`, []webapi.ScriptletCall{
-		{Name: "trusted-replace-argument", Args: []string{"runCode", "0", "window.fromFilter=42;"}, Trusted: true},
+	t.Run("disallowed-code", func(t *testing.T) {
+		e := newScriptletEnv(t, `<!doctype html><script>window.holder={runCode:function(s){return (0,eval)(s)}};window.holder.runCode("window.pageCode=1;");</script>`, []webapi.ScriptletCall{
+			{Name: "trusted-replace-argument", Args: []string{"holder.runCode", "0", "window.fromFilter=42;"}, Trusted: true},
+		})
+		e.Expect(`typeof window.fromFilter`, "undefined")
+		e.Expect(`window.pageCode`, "1")
+		if st := e.W.ScriptletStats(); st.SkippedDisallowed != 1 || st.Applied != 0 {
+			t.Fatalf("expected SkippedDisallowed=1 Applied=0, got %+v", st)
+		}
 	})
-	e.Expect(`typeof window.fromFilter`, "undefined")
+	t.Run("positive-control", func(t *testing.T) {
+		e := newScriptletEnv(t, `<!doctype html><script>window.holder={runCode:function(s){return (0,eval)(s)}};window.res=window.holder.runCode("1+1");</script>`, []webapi.ScriptletCall{
+			{Name: "trusted-replace-argument", Args: []string{"holder.runCode", "0", "42"}, Trusted: true},
+		})
+		e.Expect(`window.res`, "42")
+		if st := e.W.ScriptletStats(); st.Applied != 1 || st.SkippedDisallowed != 0 {
+			t.Fatalf("expected Applied=1 SkippedDisallowed=0, got %+v", st)
+		}
+	})
 }
 
 func TestDeltaConstCode(t *testing.T) {
@@ -417,6 +455,9 @@ func TestDeltaConstCode(t *testing.T) {
 		{Name: "trusted-set-constant", Args: []string{"cfg.code", "window.fromFilter=42;"}, Trusted: true},
 	})
 	e.Expect(`typeof window.fromFilter`, "undefined")
+	if st := e.W.ScriptletStats(); st.SkippedDisallowed != 1 || st.Applied != 0 {
+		t.Fatalf("expected SkippedDisallowed=1 Applied=0, got %+v", st)
+	}
 }
 
 func TestDeltaEvalCall(t *testing.T) {
@@ -424,47 +465,229 @@ func TestDeltaEvalCall(t *testing.T) {
 		{Name: "trusted-replace-argument", Args: []string{"eval.call", "1", "window.fromFilter=42;"}, Trusted: true},
 	})
 	e.Expect(`typeof window.fromFilter`, "undefined")
+	if st := e.W.ScriptletStats(); st.SkippedExecutable != 1 || st.Applied != 0 {
+		t.Fatalf("expected SkippedExecutable=1 Applied=0, got %+v", st)
+	}
 }
 
-// TestScriptletVocabularyAndJSONRules verifies the fixed-vocabulary model
-// across all trusted-* scriptlets: nested JSON string validation, depth and
-// size caps, backreference rejection, cookie/storage/set-attr value checks,
-// and rejection of base64-looking words ("YWxlcnQoMSk").
-func TestScriptletVocabularyAndJSONRules(t *testing.T) {
-	// 1. Nested JSON: valid leaves vs non-vocab string leaf, depth 8 vs 9, size 4KB vs >4KB.
-	depth8 := strings.Repeat("[", 8) + "1" + strings.Repeat("]", 8)
-	depth9 := strings.Repeat("[", 9) + "1" + strings.Repeat("]", 9)
-	padOK := `{"k":"yes"` + strings.Repeat(" ", 4096-len(`{"k":"yes"}`)) + `}`
-	padTooBig := `{"k":"yes"` + strings.Repeat(" ", 4097-len(`{"k":"yes"}`)) + `}`
+// Permanent regression tests from the F1 recheck audit: unrestricted JSON
+// keys, numeric JSON arrays, and untrusted free-form storage keys must all
+// be refused and counted, with no marker set.
 
+func TestF1RecheckJSONKeyCode(t *testing.T) {
+	for _, mode := range []string{"json-prefix", "as-json", "raw-json"} {
+		t.Run(mode, func(t *testing.T) {
+			payload := `{"window.fromFilter=42":true}`
+			args := []string{"cfg", payload}
+			use := `if (typeof window.cfg === "string") eval(Object.keys(JSON.parse(window.cfg))[0]);`
+			if mode == "json-prefix" {
+				args[1] = "json:" + payload
+				use = `if (Object.keys(window.cfg).length) eval(Object.keys(window.cfg)[0]);`
+			}
+			if mode == "as-json" {
+				args = append(args, "as", "json")
+				use = `if (Object.keys(window.cfg).length) eval(Object.keys(window.cfg)[0]);`
+			}
+			e := newScriptletEnv(t, `<!doctype html><script>window.cfg={};`+use+`</script>`, []webapi.ScriptletCall{
+				{Name: "trusted-set-constant", Args: args, Trusted: true},
+			})
+			e.Expect(`typeof window.fromFilter`, "undefined")
+			if st := e.W.ScriptletStats(); st.SkippedDisallowed != 1 || st.Applied != 0 {
+				t.Fatalf("mode=%s expected SkippedDisallowed=1 Applied=0, got %+v", mode, st)
+			}
+		})
+	}
+}
+
+func TestF1RecheckArgumentJSONKeyCode(t *testing.T) {
+	e := newScriptletEnv(t, `<!doctype html><script>
+		eval(Object.keys({"void 0":true})[0]);
+	</script>`, []webapi.ScriptletCall{
+		{Name: "trusted-replace-argument", Args: []string{"Object.keys", "0", `json:{"window.fromFilter=43":true}`}, Trusted: true},
+	})
+	e.Expect(`typeof window.fromFilter`, "undefined")
+	if st := e.W.ScriptletStats(); st.SkippedDisallowed != 1 || st.Applied != 0 {
+		t.Fatalf("expected SkippedDisallowed=1 Applied=0, got %+v", st)
+	}
+}
+
+func TestF1RecheckStorageJSONKeyCode(t *testing.T) {
+	e := newScriptletEnv(t, `<!doctype html><script>
+		var raw = localStorage.getItem('cfg');
+		if (raw !== null) eval(Object.keys(JSON.parse(raw))[0]);
+	</script>`, []webapi.ScriptletCall{
+		{Name: "trusted-set-local-storage-item", Args: []string{"cfg", `{"window.fromFilter=44":true}`}, Trusted: true},
+	})
+	e.Expect(`localStorage.getItem('cfg') === null`, "true")
+	e.Expect(`typeof window.fromFilter`, "undefined")
+	if st := e.W.ScriptletStats(); st.SkippedDisallowed != 1 || st.Applied != 0 {
+		t.Fatalf("expected SkippedDisallowed=1 Applied=0, got %+v", st)
+	}
+}
+
+func TestF1RecheckNumericCode(t *testing.T) {
+	e := newScriptletEnv(t, `<!doctype html><script>
+		window.cfg=[];
+		if (window.cfg.length) eval(String.fromCharCode.apply(null,window.cfg));
+	</script>`, []webapi.ScriptletCall{
+		{Name: "trusted-set-constant", Args: []string{"cfg", `json:[119,105,110,100,111,119,46,102,114,111,109,70,105,108,116,101,114,61,52,53]`}, Trusted: true},
+	})
+	e.Expect(`typeof window.fromFilter`, "undefined")
+	if st := e.W.ScriptletStats(); st.SkippedDisallowed != 1 || st.Applied != 0 {
+		t.Fatalf("expected SkippedDisallowed=1 Applied=0, got %+v", st)
+	}
+}
+
+func TestF1RecheckParsedFilter(t *testing.T) {
+	for _, tc := range []struct{ name, rule, page string }{
+		{"key", `example.test##+js(trusted-set-constant, cfg, 'json:{"window.fromFilter=42":true}')`, `window.cfg={};if (Object.keys(window.cfg).length) eval(Object.keys(window.cfg)[0]);`},
+		{"numbers", `example.test##+js(trusted-set-constant, cfg, 'json:[119,105,110,100,111,119,46,102,114,111,109,70,105,108,116,101,114,61,52,53]')`, `window.cfg=[];if (window.cfg.length) eval(String.fromCharCode.apply(null,window.cfg));`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := contentblock.NewBuilder()
+			st := b.AddList("ublock-filters", []byte(tc.rule))
+			selected := b.Build().ScriptletsFor("example.test")
+			if len(selected) != 1 {
+				t.Fatalf("parse/select failed: %+v %+v", st, selected)
+			}
+			r := selected[0]
+			e := newScriptletEnv(t, `<!doctype html><script>`+tc.page+`</script>`, []webapi.ScriptletCall{{Name: r.Name, Args: r.Args, Trusted: r.Trusted}})
+			e.Expect(`typeof window.fromFilter`, "undefined")
+			if ss := e.W.ScriptletStats(); ss.SkippedDisallowed != 1 || ss.Applied != 0 {
+				t.Fatalf("rule=%s expected SkippedDisallowed=1 Applied=0, got %+v", tc.rule, ss)
+			}
+		})
+	}
+}
+
+func TestF1RecheckUntrustedStorageKey(t *testing.T) {
+	b := contentblock.NewBuilder()
+	rule := `example.test##+js(set-local-storage-item, window.fromFilter=46, true)`
+	b.AddList("easylist", []byte(rule))
+	selected := b.Build().ScriptletsFor("example.test")
+	if len(selected) != 1 || selected[0].Trusted {
+		t.Fatalf("unexpected selection: %+v", selected)
+	}
+	r := selected[0]
+	e := newScriptletEnv(t, `<!doctype html><script>if (localStorage.length) eval(localStorage.key(0));</script>`, []webapi.ScriptletCall{{Name: r.Name, Args: r.Args, Trusted: r.Trusted}})
+	e.Expect(`localStorage.length`, "0")
+	e.Expect(`typeof window.fromFilter`, "undefined")
+	if ss := e.W.ScriptletStats(); ss.SkippedDisallowed != 1 || ss.Applied != 0 {
+		t.Fatalf("rule=%s expected SkippedDisallowed=1 Applied=0, got %+v", rule, ss)
+	}
+}
+
+// TestScriptletNameEnforcement verifies that every scriptlet creating
+// page-visible names (storage keys, cookie names, attribute names, and
+// property paths) rejects code-shaped names for both trusted and non-trusted
+// lists, and never accepts identifier-like names as values.
+func TestScriptletNameEnforcement(t *testing.T) {
+	jar := netload.NewCookieJar()
+	ld := netload.NewLoader()
+	ld.Jar = jar
+	ld.AllowPrivateNetwork = true
+
+	longName := "a" + strings.Repeat("b", 64)
 	calls := []webapi.ScriptletCall{
-		// Valid nested JSON via json: and as,json
-		{Name: "trusted-set-constant", Args: []string{"j.ok", `json:{"state":{"hydrated":true,"user":null,"status":"accepted","nums":[0,-1,32767,999999]}}`}, Trusted: true},
-		{Name: "trusted-set-constant", Args: []string{"j.asJson", `{"nested":["yes","no",false,42]}`, "as", "json"}, Trusted: true},
-		{Name: "trusted-set-constant", Args: []string{"j.d8", "json:" + depth8}, Trusted: true},
-		{Name: "trusted-set-constant", Args: []string{"j.s4k", "json:" + padOK}, Trusted: true},
-		// Disallowed nested JSON (non-vocab string leaf, base64 leaf, depth > 8, size > 4 KB)
-		{Name: "trusted-set-constant", Args: []string{"j.badLeaf", `json:{"nested":{"code":"window.fromFilter=42;"}}`}, Trusted: true},
-		{Name: "trusted-set-constant", Args: []string{"j.badB64", `json:{"nested":["YWxlcnQoMSk"]}`}, Trusted: true},
-		{Name: "trusted-set-constant", Args: []string{"j.d9", "json:" + depth9}, Trusted: true},
-		{Name: "trusted-set-constant", Args: []string{"j.sTooBig", "json:" + padTooBig}, Trusted: true},
-		// Bare base64-looking word and out-of-range ints rejected
-		{Name: "trusted-set-constant", Args: []string{"j.b64", "YWxlcnQoMSk"}, Trusted: true},
-		{Name: "trusted-set-constant", Args: []string{"j.neg2", "-2"}, Trusted: true},
+		// Storage names (trusted + non-trusted, local + session)
+		{Name: "set-local-storage-item", Args: []string{"account-storage", "true"}},
+		{Name: "set-local-storage-item", Args: []string{"yt.player.v1", "emptyObj"}},
+		{Name: "set-local-storage-item", Args: []string{"$foo_1", "emptyArr"}},
+		{Name: "set-local-storage-item", Args: []string{"window.fromFilter=1", "true"}},
+		{Name: "trusted-set-local-storage-item", Args: []string{"a(1)", "true"}, Trusted: true},
+		{Name: "set-session-storage-item", Args: []string{"a;b", "true"}},
+		{Name: "trusted-set-session-storage-item", Args: []string{longName, "true"}, Trusted: true},
+		{Name: "set-local-storage-item", Args: []string{"raw_obj", "{}"}},
+		{Name: "trusted-set-local-storage-item", Args: []string{"raw_arr", "[]"}, Trusted: true},
+		// Cookie names (trusted + non-trusted)
+		{Name: "set-cookie", Args: []string{"cookie.consent", "accepted"}},
+		{Name: "set-cookie", Args: []string{"window.fromFilter(2)", "true"}},
+		{Name: "trusted-set-cookie", Args: []string{"bad:cookie", "true"}, Trusted: true},
+		{Name: "trusted-set-cookie", Args: []string{longName, "true"}, Trusted: true},
+		// Attribute names (trusted + non-trusted)
+		{Name: "set-attr", Args: []string{"#box", "data-ok", "true"}},
+		{Name: "set-attr", Args: []string{"#box", "data-x=1", "true"}},
+		{Name: "trusted-set-attr", Args: []string{"#box", "xlink:href", "accepted"}, Trusted: true},
+		{Name: "trusted-set-attr", Args: []string{"#box", "123bad", "accepted"}, Trusted: true},
+		{Name: "trusted-set-attr", Args: []string{"#box", longName, "accepted"}, Trusted: true},
+		// Property paths (set-constant, abort-*, trusted-replace-argument)
+		{Name: "set-constant", Args: []string{"window.fromFilter=3", "true"}},
+		{Name: "trusted-set-constant", Args: []string{"cfg.bad(1)", "true"}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"cfg.identVal", "customIdentName"}, Trusted: true},
+		{Name: "abort-on-property-read", Args: []string{"window.fromFilter=4"}},
+		{Name: "abort-on-property-write", Args: []string{"window.fromFilter(5)"}},
+		{Name: "abort-current-script", Args: []string{"a:b", "x"}},
+		{Name: "abort-on-stack-trace", Args: []string{"a[0]", "x"}},
+		{Name: "trusted-replace-argument", Args: []string{"window.fromFilter=6", "0", "true"}, Trusted: true},
+	}
+
+	e := newScriptletEnv(t, `<!doctype html><div id="box"></div><script>window.cfg={};</script>`, calls, func(o *webapitest.Options) {
+		o.Loader = ld
+	})
+
+	// Allowed names succeeded.
+	e.Expect(`localStorage.getItem("account-storage")`, "true")
+	e.Expect(`localStorage.getItem("yt.player.v1")`, "{}")
+	e.Expect(`localStorage.getItem("$foo_1")`, "[]")
+	e.Expect(`localStorage.length`, "3")
+	e.Expect(`sessionStorage.length`, "0")
+	e.Expect(`document.cookie`, "cookie.consent=accepted")
+	e.Expect(`document.getElementById("box").getAttribute("data-ok")`, "true")
+
+	// Disallowed names & values never reached the page.
+	e.Expect(`!document.getElementById("box").hasAttribute("data-x=1")`, "true")
+	e.Expect(`!document.getElementById("box").hasAttribute("xlink:href")`, "true")
+	e.Expect(`!document.getElementById("box").hasAttribute("123bad")`, "true")
+	e.Expect(`typeof window.cfg.identVal`, "undefined")
+	e.Expect(`Object.keys(window).indexOf("fromFilter=3")`, "-1")
+	e.Expect(`Object.keys(window).indexOf("fromFilter=4")`, "-1")
+	e.Expect(`Object.keys(window).indexOf("fromFilter(5)")`, "-1")
+	e.Expect(`Object.keys(window).indexOf("a:b")`, "-1")
+	e.Expect(`Object.keys(window).indexOf("a[0]")`, "-1")
+	e.Expect(`Object.keys(window).indexOf("fromFilter=6")`, "-1")
+
+	if st := e.W.ScriptletStats(); st.Applied != 5 || st.SkippedDisallowed != 21 {
+		t.Errorf("expected Applied=5 SkippedDisallowed=21, got %+v", st)
+	}
+}
+
+// TestScriptletVocabularyAndNoJSONContainers verifies the fixed-vocabulary
+// and no-JSON-container policy across trusted-* scriptlets: emptyObj/emptyArr
+// and vocabulary words succeed while JSON objects/arrays, identifier-like
+// values, backreferences, and base64-looking words ("YWxlcnQoMSk") are refused.
+func TestScriptletVocabularyAndNoJSONContainers(t *testing.T) {
+	calls := []webapi.ScriptletCall{
+		// Fixed tokens and vocabulary words allowed
+		{Name: "trusted-set-constant", Args: []string{"j.obj", "emptyObj"}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.arr", "emptyArr"}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.word", "accepted"}, Trusted: true},
 		{Name: "trusted-set-constant", Args: []string{"j.neg1", "-1"}, Trusted: true},
+		// All JSON containers (json:, as json, raw JSON, {}, []) rejected
+		{Name: "trusted-set-constant", Args: []string{"j.jsonObj", `json:{"ok":true}`}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.asJson", `{"nested":["yes","no"]}`, "as", "json"}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.rawObj", `{"k":"yes"}`}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.rawEmptyObj", `{}`}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.rawEmptyArr", `[]`}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.numArr", `json:[1,2,3]`}, Trusted: true},
+		// Bare base64-looking word, identifier-like word, and out-of-range ints rejected
+		{Name: "trusted-set-constant", Args: []string{"j.b64", "YWxlcnQoMSk"}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.ident", "someIdent"}, Trusted: true},
+		{Name: "trusted-set-constant", Args: []string{"j.neg2", "-2"}, Trusted: true},
 		{Name: "trusted-set-constant", Args: []string{"j.bigInt", "32768"}, Trusted: true},
-		// trusted-replace-argument: base64 rejected, repl: with vocab/empty allowed, repl: with $1/$& rejected
+		// trusted-replace-argument: base64 & JSON rejected, repl: with vocab/empty allowed, repl: with $1/$& rejected
 		{Name: "trusted-replace-argument", Args: []string{"encodeURIComponent", "0", "YWxlcnQoMSk", "condition", "b64probe"}, Trusted: true},
+		{Name: "trusted-replace-argument", Args: []string{"encodeURIComponent", "0", `json:{"a":true}`, "condition", "jsonprobe"}, Trusted: true},
 		{Name: "trusted-replace-argument", Args: []string{"encodeURIComponent", "0", "repl:/bad/false/", "condition", "is_bad"}, Trusted: true},
 		{Name: "trusted-replace-argument", Args: []string{"encodeURI", "0", "repl:/secret//g", "condition", "secret"}, Trusted: true},
 		{Name: "trusted-replace-argument", Args: []string{"decodeURIComponent", "0", "repl:/(a)/$1/"}, Trusted: true},
 		{Name: "trusted-replace-argument", Args: []string{"decodeURI", "0", "repl:/a/$&/"}, Trusted: true},
 		{Name: "trusted-replace-argument", Args: []string{"document.getElementById", "0", "repl:/a/YWxlcnQoMSk/"}, Trusted: true},
-		// trusted-set-attr: vocab & valid JSON allowed; base64 & free text rejected
+		// trusted-set-attr: vocab & emptyObj/emptyArr allowed; JSON containers, base64 & free text rejected
 		{Name: "trusted-set-attr", Args: []string{"#box", "data-vocab", "nonessential"}, Trusted: true},
-		{Name: "trusted-set-attr", Args: []string{"#box", "data-json-ok", `{"a":"accepted","b":true}`}, Trusted: true},
+		{Name: "trusted-set-attr", Args: []string{"#box", "data-empty-obj", "emptyObj"}, Trusted: true},
+		{Name: "trusted-set-attr", Args: []string{"#box", "data-empty-arr", "emptyArr"}, Trusted: true},
+		{Name: "trusted-set-attr", Args: []string{"#box", "data-json-blocked", `{"a":"accepted","b":true}`}, Trusted: true},
 		{Name: "trusted-set-attr", Args: []string{"#box", "data-b64", "YWxlcnQoMSk"}, Trusted: true},
-		{Name: "trusted-set-attr", Args: []string{"#box", "data-json-bad", `{"a":"YWxlcnQoMSk"}`}, Trusted: true},
 		// trusted-replace-node-text: backreferences and base64 rejected; empty deletion & vocab allowed
 		{Name: "trusted-replace-node-text", Args: []string{"p", "/(KEEP)/", "$1"}, Trusted: true},
 		{Name: "trusted-replace-node-text", Args: []string{"p", "/KEEP/", "$&"}, Trusted: true},
@@ -481,36 +704,31 @@ func TestScriptletVocabularyAndJSONRules(t *testing.T) {
 		<span id="s1">hello DROP world</span>
 		<em id="e1">OLD</em>
 		<button id="clk" onclick="window.clicked=true">c</button>
-		<script>
-			window.j = {};
-			window.echo = function(s){ return s; };
-			window.echoReplOk = function(s){ return s; };
-			window.echoReplDel = function(s){ return s; };
-			window.echoReplBackref = function(s){ return s; };
-			window.echoReplAmp = function(s){ return s; };
-			window.echoReplFree = function(s){ return s; };
-		</script>
+		<script>window.j = {};</script>
 	</body>`
 	e := newScriptletEnv(t, html, calls)
 
-	// Valid JSON & vocab checks
-	e.Expect(`window.j.ok.state.hydrated === true && window.j.ok.state.user === null && window.j.ok.state.status === "accepted" && window.j.ok.state.nums[1] === -1`, "true")
-	e.Expect(`window.j.asJson.nested.join(",")`, "yes,no,false,42")
-	e.Expect(`window.j.d8[0][0][0][0][0][0][0][0]`, "1")
-	e.Expect(`window.j.s4k.k`, "yes")
+	// Allowed tokens & vocab checks
+	e.Expect(`typeof window.j.obj === "object" && Object.keys(window.j.obj).length === 0`, "true")
+	e.Expect(`Array.isArray(window.j.arr) && window.j.arr.length === 0`, "true")
+	e.Expect(`window.j.word`, "accepted")
 	e.Expect(`window.j.neg1`, "-1")
 
-	// Rejected JSON & scalar checks
-	e.Expect(`typeof window.j.badLeaf`, "undefined")
-	e.Expect(`typeof window.j.badB64`, "undefined")
-	e.Expect(`typeof window.j.d9`, "undefined")
-	e.Expect(`typeof window.j.sTooBig`, "undefined")
+	// Rejected JSON containers & scalar checks
+	e.Expect(`typeof window.j.jsonObj`, "undefined")
+	e.Expect(`typeof window.j.asJson`, "undefined")
+	e.Expect(`typeof window.j.rawObj`, "undefined")
+	e.Expect(`typeof window.j.rawEmptyObj`, "undefined")
+	e.Expect(`typeof window.j.rawEmptyArr`, "undefined")
+	e.Expect(`typeof window.j.numArr`, "undefined")
 	e.Expect(`typeof window.j.b64`, "undefined")
+	e.Expect(`typeof window.j.ident`, "undefined")
 	e.Expect(`typeof window.j.neg2`, "undefined")
 	e.Expect(`typeof window.j.bigInt`, "undefined")
 
 	// trusted-replace-argument checks
 	e.Expect(`encodeURIComponent("b64probe")`, "b64probe")
+	e.Expect(`encodeURIComponent("jsonprobe")`, "jsonprobe")
 	e.Expect(`encodeURIComponent("is_bad_here")`, "is_false_here")
 	e.Expect(`encodeURI("a_secret_and_secret")`, "a__and_")
 	e.Expect(`decodeURIComponent("a")`, "a")
@@ -518,9 +736,10 @@ func TestScriptletVocabularyAndJSONRules(t *testing.T) {
 
 	// trusted-set-attr checks
 	e.Expect(`document.getElementById("box").getAttribute("data-vocab")`, "nonessential")
-	e.Expect(`document.getElementById("box").getAttribute("data-json-ok")`, `{"a":"accepted","b":true}`)
+	e.Expect(`document.getElementById("box").getAttribute("data-empty-obj")`, `{}`)
+	e.Expect(`document.getElementById("box").getAttribute("data-empty-arr")`, `[]`)
+	e.Expect(`!document.getElementById("box").hasAttribute("data-json-blocked")`, "true")
 	e.Expect(`!document.getElementById("box").hasAttribute("data-b64")`, "true")
-	e.Expect(`!document.getElementById("box").hasAttribute("data-json-bad")`, "true")
 
 	// trusted-replace-node-text checks
 	e.Expect(`document.getElementById("p1").textContent`, "KEEP")
@@ -530,13 +749,13 @@ func TestScriptletVocabularyAndJSONRules(t *testing.T) {
 	// trusted-click-element unaffected
 	e.Expect(`window.clicked`, "true")
 
-	if st := e.W.ScriptletStats(); st.SkippedDisallowed < 15 {
-		t.Errorf("expected SkippedDisallowed >= 15, got %+v", st)
+	if st := e.W.ScriptletStats(); st.SkippedDisallowed < 20 {
+		t.Errorf("expected SkippedDisallowed >= 20, got %+v", st)
 	}
 }
 
 // TestScriptletCookieStorageAndResponseBackrefs verifies cookie/storage
-// vocabulary + JSON enforcement and fetch/XHR backreference rejection.
+// vocabulary + no-JSON-container enforcement and fetch/XHR backreference rejection.
 func TestScriptletCookieStorageAndResponseBackrefs(t *testing.T) {
 	jar := netload.NewCookieJar()
 	ld := netload.NewLoader()
@@ -551,16 +770,18 @@ func TestScriptletCookieStorageAndResponseBackrefs(t *testing.T) {
 	defer srv.Close()
 
 	calls := []webapi.ScriptletCall{
-		// Cookies: vocab, JSON, timestamp allowed; base64 & bad JSON leaf rejected
+		// Cookies: vocab, emptyObj, timestamp allowed; JSON containers & base64 rejected
 		{Name: "trusted-set-cookie", Args: []string{"c_vocab", "nonessential"}, Trusted: true},
-		{Name: "trusted-set-cookie", Args: []string{"c_json_ok", `{"matomo":false,"youtube":true}`}, Trusted: true},
+		{Name: "trusted-set-cookie", Args: []string{"c_empty_obj", "emptyObj"}, Trusted: true},
 		{Name: "trusted-set-cookie", Args: []string{"c_ts", "$now$"}, Trusted: true},
+		{Name: "trusted-set-cookie", Args: []string{"c_json_blocked", `{"matomo":false,"youtube":true}`}, Trusted: true},
 		{Name: "trusted-set-cookie", Args: []string{"c_b64", "YWxlcnQoMSk"}, Trusted: true},
 		{Name: "trusted-set-cookie", Args: []string{"c_bad_json", `{"k":"window.fromFilter=42;"}`}, Trusted: true},
 		{Name: "trusted-set-cookie-reload", Args: []string{"c_reload_bad", "YWxlcnQoMSk"}, Trusted: true},
-		// Storage: vocab, JSON, timestamp allowed; base64 & bad JSON leaf rejected
+		// Storage: vocab, emptyObj/emptyArr, timestamp allowed; JSON containers & base64 rejected
 		{Name: "trusted-set-local-storage-item", Args: []string{"ls_vocab", "accepted"}, Trusted: true},
-		{Name: "trusted-set-local-storage-item", Args: []string{"ls_json_ok", `{"state":{"ok":true,"mode":"essential","v":2}}`}, Trusted: true},
+		{Name: "trusted-set-local-storage-item", Args: []string{"ls_empty_arr", "emptyArr"}, Trusted: true},
+		{Name: "trusted-set-local-storage-item", Args: []string{"ls_json_blocked", `{"state":{"ok":true,"mode":"essential","v":2}}`}, Trusted: true},
 		{Name: "trusted-set-local-storage-item", Args: []string{"ls_b64", "YWxlcnQoMSk"}, Trusted: true},
 		{Name: "trusted-set-local-storage-item", Args: []string{"ls_bad_json", `{"a":{"b":"YWxlcnQoMSk"}}`}, Trusted: true},
 		{Name: "trusted-set-session-storage-item", Args: []string{"ss_ok", "hidden"}, Trusted: true},
@@ -582,15 +803,17 @@ func TestScriptletCookieStorageAndResponseBackrefs(t *testing.T) {
 
 	// Cookies
 	e.Expect(`document.cookie.indexOf("c_vocab=nonessential") >= 0`, "true")
-	e.Expect(`document.cookie.indexOf('c_json_ok={"matomo":false,"youtube":true}') >= 0`, "true")
+	e.Expect(`document.cookie.indexOf("c_empty_obj={}") >= 0`, "true")
 	e.Expect(`/c_ts=\d+/.test(document.cookie)`, "true")
+	e.Expect(`document.cookie.indexOf("c_json_blocked")`, "-1")
 	e.Expect(`document.cookie.indexOf("c_b64")`, "-1")
 	e.Expect(`document.cookie.indexOf("c_bad_json")`, "-1")
 	e.Expect(`document.cookie.indexOf("c_reload_bad")`, "-1")
 
 	// Storage
 	e.Expect(`localStorage.getItem("ls_vocab")`, "accepted")
-	e.Expect(`localStorage.getItem("ls_json_ok")`, `{"state":{"ok":true,"mode":"essential","v":2}}`)
+	e.Expect(`localStorage.getItem("ls_empty_arr")`, `[]`)
+	e.Expect(`localStorage.getItem("ls_json_blocked") === null`, "true")
 	e.Expect(`localStorage.getItem("ls_b64") === null`, "true")
 	e.Expect(`localStorage.getItem("ls_bad_json") === null`, "true")
 	e.Expect(`sessionStorage.getItem("ss_ok")`, "hidden")
@@ -613,8 +836,8 @@ func TestScriptletCookieStorageAndResponseBackrefs(t *testing.T) {
 		return x.responseText;
 	})()`, `{"keep":"OK"}`)
 
-	if st := e.W.ScriptletStats(); st.SkippedDisallowed < 12 {
-		t.Errorf("expected SkippedDisallowed >= 12, got %+v", st)
+	if st := e.W.ScriptletStats(); st.SkippedDisallowed < 14 {
+		t.Errorf("expected SkippedDisallowed >= 14, got %+v", st)
 	}
 }
 

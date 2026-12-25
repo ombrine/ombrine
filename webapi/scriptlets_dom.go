@@ -185,7 +185,7 @@ func (w *Window) addSetAttr(st *scriptletState, args []string, trusted bool) boo
 	sel := strings.TrimSpace(argAt(args, 0))
 	attr := strings.TrimSpace(argAt(args, 1))
 	val := argAt(args, 2)
-	if sel == "" || attr == "" || !validAttrToken(attr) {
+	if sel == "" || attr == "" {
 		return true
 	}
 	if _, err := css.ParseSelector(sel); err != nil {
@@ -199,7 +199,8 @@ func (w *Window) addSetAttr(st *scriptletState, args []string, trusted bool) boo
 	if len(val) > 2 && val[0] == '[' && val[len(val)-1] == ']' {
 		copyAttr = val[1 : len(val)-1]
 		if !validAttrToken(copyAttr) {
-			return true
+			w.skipDisallowedScriptlet(ruleName)
+			return false
 		}
 	}
 	// Reject executable attribute sinks for both trusted and untrusted rules.
@@ -215,14 +216,25 @@ func (w *Window) addSetAttr(st *scriptletState, args []string, trusted bool) boo
 			return false
 		}
 	}
+	// Attribute names created on the page must be identifier-like (no '=', ':', etc.).
+	if !isScriptletIdentifierName(attr) {
+		w.skipDisallowedScriptlet(ruleName)
+		return false
+	}
 	if copyAttr == "" {
-		if val == "''" || val == "emptyStr" {
+		isEmptyContainer := false
+		switch val {
+		case "''", "emptyStr":
 			val = ""
+		case "emptyObj":
+			val = "{}"
+			isEmptyContainer = true
+		case "emptyArr":
+			val = "[]"
+			isEmptyContainer = true
 		}
 		if trusted {
-			allowed := isScriptletVocabWord(val) ||
-				(len(val) > 0 && (val[0] == '{' || val[0] == '[') && isAllowedTrustedJSON(val, false))
-			if !allowed {
+			if !(isEmptyContainer || isScriptletVocabWord(val)) {
 				w.skipDisallowedScriptlet(ruleName)
 				return false
 			}
@@ -1061,12 +1073,16 @@ func (w *Window) applySetCookie(args []string, trusted bool) bool {
 	}
 	name := strings.TrimSpace(argAt(args, 0))
 	rawVal := argAt(args, 1)
-	if name == "" || !validCookiePart(name) || strings.ContainsRune(name, '=') {
+	if name == "" {
 		return true
 	}
 	ruleName := "set-cookie"
 	if trusted {
 		ruleName = "trusted-set-cookie"
+	}
+	if !isScriptletAllowedName(name) {
+		w.skipDisallowedScriptlet(ruleName)
+		return false
 	}
 	var offsetExp, path, domain string
 	var named map[string]string
@@ -1117,26 +1133,30 @@ func (w *Window) applySetCookie(args []string, trusted bool) bool {
 	}
 
 	val := rawVal
-	if val == "''" || val == "emptyStr" {
+	isEmptyContainer := false
+	switch val {
+	case "''", "emptyStr":
 		val = ""
+	case "emptyObj":
+		val = "{}"
+		isEmptyContainer = true
+	case "emptyArr":
+		val = "[]"
+		isEmptyContainer = true
 	}
 	if trusted {
 		now := w.host.Now()
 		switch {
 		case isScriptletTimestampToken(val):
 			val = expandScriptletTimestampToken(val, now)
-		case isScriptletVocabWord(val):
+		case isEmptyContainer || isScriptletVocabWord(val):
 			// allowed as-is
 		default:
-			expanded, ok := expandTrustedJSONTimestamps(val, now)
-			if !ok {
-				w.skipDisallowedScriptlet(ruleName)
-				return false
-			}
-			val = expanded
+			w.skipDisallowedScriptlet(ruleName)
+			return false
 		}
 	} else {
-		if !isScriptletVocabWord(val) {
+		if !(isEmptyContainer || isScriptletVocabWord(val)) {
 			w.skipDisallowedScriptlet(ruleName)
 			return false
 		}
@@ -1254,13 +1274,6 @@ func (w *Window) applySetStorage(args []string, session, trusted bool) bool {
 	if key == "" {
 		return true
 	}
-	if o := w.effOrigin(); o.IsOpaque() && !o.IsFile() {
-		return true
-	}
-	s := w.host.Storage(session)
-	if s == nil {
-		return true
-	}
 
 	ruleName := "set-local-storage-item"
 	if session {
@@ -1271,6 +1284,13 @@ func (w *Window) applySetStorage(args []string, session, trusted bool) bool {
 	}
 
 	if rawVal == "$remove$" {
+		if o := w.effOrigin(); o.IsOpaque() && !o.IsFile() {
+			return true
+		}
+		s := w.host.Storage(session)
+		if s == nil {
+			return true
+		}
 		// Support /regex/ key matching for $remove$ (bounded to existing keys).
 		if re, isRegex, ok := compileRegexLiteral(key); isRegex {
 			if !ok {
@@ -1295,12 +1315,22 @@ func (w *Window) applySetStorage(args []string, session, trusted bool) bool {
 		return true
 	}
 
+	// Storage item names (for both trusted and non-trusted rules) must be
+	// allowed names: vocabulary word, single integer, or identifier-like.
+	if !isScriptletAllowedName(key) {
+		w.skipDisallowedScriptlet(ruleName)
+		return false
+	}
+
 	val := rawVal
+	isEmptyContainer := false
 	switch val {
 	case "emptyObj":
 		val = "{}"
+		isEmptyContainer = true
 	case "emptyArr":
 		val = "[]"
+		isEmptyContainer = true
 	case "''", "emptyStr":
 		val = ""
 	}
@@ -1309,21 +1339,24 @@ func (w *Window) applySetStorage(args []string, session, trusted bool) bool {
 		switch {
 		case isScriptletTimestampToken(val):
 			val = expandScriptletTimestampToken(val, now)
-		case val == "{}" || val == "[]" || isScriptletVocabWord(val):
+		case isEmptyContainer || isScriptletVocabWord(val):
 			// allowed as-is
 		default:
-			expanded, ok := expandTrustedJSONTimestamps(val, now)
-			if !ok {
-				w.skipDisallowedScriptlet(ruleName)
-				return false
-			}
-			val = expanded
-		}
-	} else {
-		if !(val == "{}" || val == "[]" || isScriptletVocabWord(val)) {
 			w.skipDisallowedScriptlet(ruleName)
 			return false
 		}
+	} else {
+		if !(isEmptyContainer || isScriptletVocabWord(val)) {
+			w.skipDisallowedScriptlet(ruleName)
+			return false
+		}
+	}
+	if o := w.effOrigin(); o.IsOpaque() && !o.IsFile() {
+		return true
+	}
+	s := w.host.Storage(session)
+	if s == nil {
+		return true
 	}
 	_ = s.Set(key, val)
 	return true

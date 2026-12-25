@@ -301,11 +301,16 @@ func (w *Window) addTrustedReplaceArgument(st *scriptletState, args []string, tr
 	if !trusted {
 		return true
 	}
-	segs := splitPropChain(argAt(args, 0))
+	rawChain := strings.TrimSpace(argAt(args, 0))
 	posStr := strings.TrimSpace(argAt(args, 1))
 	rawVal := argAt(args, 2)
-	if len(segs) == 0 || posStr == "" {
+	if rawChain == "" || posStr == "" {
 		return true
+	}
+	segs := splitPropChain(rawChain)
+	if !validScriptletPropChain(segs) {
+		w.skipDisallowedScriptlet("trusted-replace-argument")
+		return false
 	}
 	pos, err := strconv.Atoi(posStr)
 	if err != nil || pos < 0 || pos > 32 {

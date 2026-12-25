@@ -468,16 +468,18 @@ process; it exists for troubleshooting and is unsafe.
 - **Extensions.** Ombrine has no extension system, so there are no
   extension risks, but also no extension-based protections. Filter lists
   for the content blocker run natively in Go, including built-in
-  scriptlet rules. Scriptlets that place values into page JavaScript or
-  the DOM may only choose from Ombrine's fixed vocabulary (or, for
-  trusted variants, bounded JSON whose string leaves are in that
-  vocabulary); free-form list text and regex backreferences are refused,
-  and executable sinks stay blocked. Known gaps in 0.1.0: list-chosen
-  storage names and JSON keys are not limited yet, and allowed values can
-  still encode text, so a page that evaluates or decodes such data could
-  run list-chosen code; a list can also delete page text (see
-  [content-blocker.md](content-blocker.md)). Fixes are planned for
-  0.1.1.
+  scriptlet rules. Lists cannot hand pages code-shaped text in either
+  values or names: every value or name a scriptlet puts into page
+  JavaScript, storage, cookies, or the DOM must be a word from Ombrine's
+  fixed vocabulary, a single integer in `[-1, 32767]`, or (for names
+  only, never values) a bounded identifier-like name
+  (`^[A-Za-z_$][A-Za-z0-9_$.-]{0,63}$`). List-supplied JSON objects and
+  arrays are not accepted (only `emptyObj` and `emptyArr`), free-form
+  text and regex backreferences are refused, non-trusted variants follow
+  the same name rule, and executable sinks stay blocked. Residual scope:
+  a page that decodes stored data (for example base64 or character
+  codes) and then evaluates it is out of scope, and a list can still
+  delete page text (see [content-blocker.md](content-blocker.md)).
 - **Certificate revocation and Certificate Transparency** are not
   checked (Go's standard library doesn't do them).
 - **Resource abuse within budgets.** A page can still use a lot of CPU

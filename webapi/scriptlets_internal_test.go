@@ -249,19 +249,44 @@ func TestScriptletSafetyHelpers(t *testing.T) {
 			t.Errorf("isAllowedTextReplacement(%q) = true, want false", badWord)
 		}
 	}
-	if !isAllowedTrustedJSON(`{"a":{"b":[true,false,null,42,"accepted"]}}`, false) {
-		t.Error("valid nested trusted JSON rejected")
+	// Identifier-like names (^[A-Za-z_$][A-Za-z0-9_$.-]{0,63}$) and allowed names.
+	max64 := "a" + strings.Repeat("b", 63)
+	tooLong65 := "a" + strings.Repeat("b", 64)
+	for _, okName := range []string{"a", "_", "$", "cfg", "account-storage", "yt.player.v1", "$foo_1.bar-2", max64} {
+		if !isScriptletIdentifierName(okName) {
+			t.Errorf("isScriptletIdentifierName(%q) = false, want true", okName)
+		}
+		if !isScriptletAllowedName(okName) {
+			t.Errorf("isScriptletAllowedName(%q) = false, want true", okName)
+		}
 	}
-	if isAllowedTrustedJSON(`{"a":{"b":["YWxlcnQoMSk"]}}`, false) {
-		t.Error("nested JSON with base64 leaf accepted")
+	for _, badIdent := range []string{
+		"", "0", "-1", "1abc", "-abc", ".abc", tooLong65,
+		"window.fromFilter=42", "a(b)", "a)b", "a'b", `a"b`, "a`b",
+		"a b", "a;b", "a[0]", "a]b", "a{b}", "a+b", "a/b", "a:b", "xlink:href",
+		"a\\b", "café",
+	} {
+		if isScriptletIdentifierName(badIdent) {
+			t.Errorf("isScriptletIdentifierName(%q) = true, want false", badIdent)
+		}
 	}
-	if isAllowedTrustedJSON(`{"a":1}{"b":2}`, false) {
-		t.Error("JSON with trailing tokens accepted")
+	for _, okNumName := range []string{"-1", "0", "1", "42", "32767"} {
+		if !isScriptletAllowedName(okNumName) {
+			t.Errorf("isScriptletAllowedName(%q) = false, want true", okNumName)
+		}
 	}
-	if !isAllowedTrustedJSON(strings.Repeat("[", 8)+"1"+strings.Repeat("]", 8), false) {
-		t.Error("depth-8 JSON rejected")
+	for _, badName := range []string{
+		"", "-2", "32768", "007", "-0", "1abc", tooLong65,
+		"window.fromFilter=42", "a(b)", "a;b", "a b", "a:b", "a[0]", "a/b", "a+b",
+	} {
+		if isScriptletAllowedName(badName) {
+			t.Errorf("isScriptletAllowedName(%q) = true, want false", badName)
+		}
 	}
-	if isAllowedTrustedJSON(strings.Repeat("[", 9)+"1"+strings.Repeat("]", 9), false) {
-		t.Error("depth-9 JSON accepted")
+	if !validScriptletPropChain([]string{"yt", "config_", "0", "adSlots"}) {
+		t.Error("valid property chain rejected")
+	}
+	if validScriptletPropChain(nil) || validScriptletPropChain([]string{"fromFilter=42"}) || validScriptletPropChain([]string{"a", "b(1)"}) {
+		t.Error("invalid property chain accepted")
 	}
 }

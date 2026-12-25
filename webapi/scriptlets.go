@@ -379,7 +379,7 @@ func (w *Window) skipExecutableScriptlet(name string) {
 }
 
 // skipDisallowedScriptlet records that a scriptlet rule was skipped
-// because its argument was outside the fixed vocabulary or used a
+// because its value or name was outside the allowed policy or used a
 // forbidden backreference.
 func (w *Window) skipDisallowedScriptlet(name string) {
 	if w.scr != nil {
@@ -402,13 +402,21 @@ func (w *Window) applyOneScriptlet(st *scriptletState, name string, args []strin
 			return scriptletSkipped
 		}
 	case "abort-on-property-read":
-		w.addAbortOnProperty(st, args, true, false)
+		if !w.addAbortOnProperty(st, args, true, false) {
+			return scriptletSkipped
+		}
 	case "abort-on-property-write":
-		w.addAbortOnProperty(st, args, false, true)
+		if !w.addAbortOnProperty(st, args, false, true) {
+			return scriptletSkipped
+		}
 	case "abort-current-script":
-		w.addAbortCurrentScript(st, args)
+		if !w.addAbortCurrentScript(st, args) {
+			return scriptletSkipped
+		}
 	case "abort-on-stack-trace":
-		w.addAbortOnStackTrace(st, args)
+		if !w.addAbortOnStackTrace(st, args) {
+			return scriptletSkipped
+		}
 	case "json-prune":
 		w.addJSONPrune(st, args)
 	case "json-edit":

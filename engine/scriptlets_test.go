@@ -129,6 +129,8 @@ func TestEngineScriptletExecutableSkipLogged(t *testing.T) {
 		`127.0.0.1##+js(trusted-replace-node-text, script, window.orig = 1;, window.pwn = 1;)`,
 		`127.0.0.1##+js(trusted-set-attr, #b, onclick, window.pwn2 = 1;)`,
 		`127.0.0.1##+js(trusted-set-constant, cfg.code, window.pwn3 = 1;)`,
+		`127.0.0.1##+js(set-local-storage-item, window.pwn4=1, true)`,
+		`127.0.0.1##+js(trusted-set-constant, cfg.arr, 'json:[1,2,3]')`,
 	}, "\n") + "\n"
 
 	tp, _ := cbTestPage(t, rules, nil)
@@ -137,6 +139,7 @@ func TestEngineScriptletExecutableSkipLogged(t *testing.T) {
 	wantJS(t, tp, "typeof window.pwn", `"undefined"`)
 	wantJS(t, tp, "typeof window.pwn2", `"undefined"`)
 	wantJS(t, tp, "typeof window.pwn3", `"undefined"`)
+	wantJS(t, tp, "localStorage.length", "0")
 
 	logID := tp.ContentBlockLogID()
 	if logID == 0 {

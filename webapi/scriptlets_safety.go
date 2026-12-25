@@ -2,18 +2,23 @@ package webapi
 
 // Executable-sink and fixed-vocabulary checks for content-blocker scriptlets.
 //
-// Policy: filter-list content is never executable page code, for trusted
-// lists as well as untrusted ones. A filter list may only choose values
-// from Ombrine's fixed vocabulary (or, for trusted variants, bounded JSON
-// whose string leaves are themselves in that vocabulary); free-form list
-// text and regex backreferences are never inserted into page JS or the DOM.
-// Existing executable-sink checks stay in place as defence in depth.
+// Policy: filter-list content must never carry code-shaped text into the
+// page, for trusted lists as well as untrusted ones. Every value or name
+// a filter list puts into page JavaScript, storage, cookies, or the DOM
+// must be one of:
+//   - a word from Ombrine's fixed vocabulary,
+//   - a single canonical decimal integer in [-1, 32767], or
+//   - an identifier-like name matching ^[A-Za-z_$][A-Za-z0-9_$.-]{0,63}$
+//     (used only for names such as storage/cookie/attribute names and
+//     property path segments, never as a value).
+// JSON containers (objects/arrays) from filter lists are not accepted;
+// only the fixed tokens emptyObj and emptyArr are allowed. Text-replacement
+// scriptlets allow only deletion ("") or a vocabulary word, with no regex
+// backreferences. Existing executable-sink checks stay in place as defence
+// in depth.
 
 import (
-	"encoding/json"
 	"html"
-	"io"
-	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -30,8 +35,7 @@ const (
 	maxSafetyURLBytes     = 65536
 	maxSafetyStyleBytes   = 65536
 	maxEntityPasses       = 4
-	maxScriptletJSONBytes = 4096 // 4 KiB cap for trusted JSON values
-	maxScriptletJSONDepth = 8    // max container nesting depth for trusted JSON
+	maxScriptletNameBytes = 64 // ^[A-Za-z_$][A-Za-z0-9_$.-]{0,63}$
 	minScriptletVocabInt  = -1
 	maxScriptletVocabInt  = 32767 // 0x7FFF, matching uBO's documented limit
 )
@@ -153,127 +157,55 @@ func expandScriptletTimestampToken(tok string, now time.Time) string {
 	}
 }
 
-// isAllowedTrustedJSON reports whether raw is a valid single JSON value
-// within maxScriptletJSONBytes (4 KiB) and container nesting depth <=
-// maxScriptletJSONDepth (8), whose every string leaf (object keys excluded)
-// is itself in Ombrine's fixed vocabulary (or, when allowTimestamps is
-// true, an exact Ombrine timestamp token). Top-level scalar numbers must be
-// integers in [-1, 32767]; numbers inside objects/arrays must be finite.
-func isAllowedTrustedJSON(raw string, allowTimestamps bool) bool {
-	_, ok := parseAllowedTrustedJSON(raw, allowTimestamps)
+// isScriptletIdentifierName reports whether s matches
+// ^[A-Za-z_$][A-Za-z0-9_$.-]{0,63}$: a bounded identifier-like name with
+// no code-shaped punctuation ('=', '(', ')', quotes, backticks, spaces,
+// ';', brackets, '+', '/', ':'). Used only for names (storage/cookie/
+// attribute names, property path segments), never as a value.
+func isScriptletIdentifierName(s string) bool {
+	if len(s) == 0 || len(s) > maxScriptletNameBytes {
+		return false
+	}
+	c0 := s[0]
+	if !((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z') || c0 == '_' || c0 == '$') {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '.' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// isScriptletAllowedName reports whether s is permitted as a page-visible
+// name created by a filter list (storage/cookie name or property path
+// segment): a non-empty vocabulary word, a single canonical integer in
+// [-1, 32767], or an identifier-like name.
+func isScriptletAllowedName(s string) bool {
+	if s == "" {
+		return false
+	}
+	if isScriptletIdentifierName(s) {
+		return true
+	}
+	_, ok := isScriptletVocabInt(s)
 	return ok
 }
 
-func parseAllowedTrustedJSON(raw string, allowTimestamps bool) (any, bool) {
-	if len(raw) == 0 || len(raw) > maxScriptletJSONBytes {
-		return nil, false
-	}
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber()
-	var val any
-	if err := dec.Decode(&val); err != nil {
-		return nil, false
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return nil, false
-	}
-	if !validateTrustedJSONValue(val, 0, allowTimestamps) {
-		return nil, false
-	}
-	return val, true
-}
-
-func validateTrustedJSONValue(v any, depth int, allowTimestamps bool) bool {
-	switch x := v.(type) {
-	case nil, bool:
-		return true
-	case json.Number:
-		s := x.String()
-		if depth == 0 {
-			_, ok := isScriptletVocabInt(s)
-			return ok
-		}
-		f, err := strconv.ParseFloat(s, 64)
-		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
-	case string:
-		if allowTimestamps && isScriptletTimestampToken(x) {
-			return true
-		}
-		return isScriptletVocabWord(x)
-	case []any:
-		if depth+1 > maxScriptletJSONDepth {
-			return false
-		}
-		for _, elem := range x {
-			if !validateTrustedJSONValue(elem, depth+1, allowTimestamps) {
-				return false
-			}
-		}
-		return true
-	case map[string]any:
-		if depth+1 > maxScriptletJSONDepth {
-			return false
-		}
-		for _, elem := range x {
-			if !validateTrustedJSONValue(elem, depth+1, allowTimestamps) {
-				return false
-			}
-		}
-		return true
-	default:
+// validScriptletPropChain reports whether every segment in a parsed
+// property path is an allowed name.
+func validScriptletPropChain(segs []string) bool {
+	if len(segs) == 0 {
 		return false
 	}
-}
-
-// expandTrustedJSONTimestamps validates raw as a trusted JSON container
-// (object or array) and expands any exact Ombrine timestamp token leaves
-// ($now$, $currentDate$, $currentISODate$). When no timestamp tokens appear,
-// raw is returned unchanged.
-func expandTrustedJSONTimestamps(raw string, now time.Time) (string, bool) {
-	if len(raw) == 0 || (raw[0] != '{' && raw[0] != '[') {
-		return "", false
-	}
-	val, ok := parseAllowedTrustedJSON(raw, true)
-	if !ok {
-		return "", false
-	}
-	if !strings.Contains(raw, "$now$") && !strings.Contains(raw, "$currentDate$") && !strings.Contains(raw, "$currentISODate$") {
-		return raw, true
-	}
-	changed := false
-	var walk func(v any) any
-	walk = func(v any) any {
-		switch x := v.(type) {
-		case string:
-			if isScriptletTimestampToken(x) {
-				changed = true
-				return expandScriptletTimestampToken(x, now)
-			}
-			return x
-		case []any:
-			for i, elem := range x {
-				x[i] = walk(elem)
-			}
-			return x
-		case map[string]any:
-			for k, elem := range x {
-				x[k] = walk(elem)
-			}
-			return x
-		default:
-			return v
+	for _, seg := range segs {
+		if !isScriptletAllowedName(seg) {
+			return false
 		}
 	}
-	val = walk(val)
-	if !changed {
-		return raw, true
-	}
-	b, err := json.Marshal(val)
-	if err != nil || len(b) > maxScriptletJSONBytes {
-		return "", false
-	}
-	return string(b), true
+	return true
 }
 
 // parseReplaceArgPattern parses a uBO trusted-replace-argument "repl:"
