@@ -23,10 +23,11 @@ addEventListener("wheel", function (e) {
 ["mousemove", "mousedown"].forEach(function (t) {
   document.addEventListener(t, function (e) { ev.push(t + "@" + e.clientX + "," + e.clientY); });
 });</script>`})
-	// (no smooth scrolling: this test is about coalescing; a wheel the
-	// loop scrolls for itself while a compositor smooth scroll runs cuts
-	// that animation short, which made the final offset depend on timing)
-	tp := newWebPage(t, func(c *Config) { c.NoSmoothScroll = true })
+	// Smooth scrolling is enabled (default in newWebPage): wheel events
+	// that fall back to the loop or have small deltas during a running
+	// compositor smooth scroll add to its target instead of dropping the
+	// remaining distance.
+	tp := newWebPage(t)
 	tp.load(s.URL + "/p")
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {

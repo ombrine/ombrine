@@ -13,29 +13,36 @@ import (
 
 var ptZero = geom.Point{}
 
-// scrollTo scrolls the viewport (document coordinates, clamped).
+// scrollTo scrolls the viewport immediately (document coordinates, clamped).
 func (ds *docState) scrollTo(x, y float64) {
+	moved := ds.cancelSmoothScroll(nil, false)
 	t := ds.layoutTree()
 	if t == nil {
+		if moved {
+			ds.pendingScrollEnd(nil)
+		}
 		return
 	}
-	vp := ds.viewport()
-	w, h := t.DocumentSize()
-	x = math.Max(0, math.Min(x, w-vp.W))
-	y = math.Max(0, math.Min(y, h-vp.H))
-	if math.IsNaN(x) {
-		x = 0
-	}
-	if math.IsNaN(y) {
-		y = 0
-	}
+	ds.applyViewportScroll(t, x, y, true, moved)
+}
+
+func (ds *docState) applyViewportScroll(t *layout.Tree, x, y float64, fireEnd, hadMoved bool) {
+	maxX, maxY := ds.viewportMaxScroll(t)
+	x = clampScrollAxis(x, maxX)
+	y = clampScrollAxis(y, maxY)
 	t.SetScroll(nil, x, y)
 	x, y = t.ScrollPosition(nil)
 	if x == ds.scrollX && y == ds.scrollY {
+		if fireEnd && hadMoved {
+			ds.pendingScrollEnd(nil)
+		}
 		return
 	}
 	ds.scrollX, ds.scrollY = x, y
 	ds.pendingScroll(nil)
+	if fireEnd {
+		ds.pendingScrollEnd(nil)
+	}
 	if ds.parent == nil {
 		ds.p.scrolled = true // the tile cache composites; no content change
 		ds.p.mainScrolled()  // the compositor's commit is behind (compositor.go)
@@ -45,10 +52,6 @@ func (ds *docState) scrollTo(x, y float64) {
 }
 
 func (ds *docState) pendingScroll(n *dom.Node) {
-	if fs, ok := ds.win.(interface{ FireScroll(n *dom.Node) }); ok {
-		fs.FireScroll(n)
-		return
-	}
 	if ds.in.scrollEvents == nil {
 		ds.in.scrollEvents = map[*dom.Node]bool{}
 	}
@@ -57,17 +60,22 @@ func (ds *docState) pendingScroll(n *dom.Node) {
 
 // fireScrollEvents dispatches pending scroll events (rendering step).
 func (ds *docState) fireScrollEvents() {
-	if len(ds.in.scrollEvents) == 0 {
+	if len(ds.in.scrollEvents) == 0 || ds.unloaded || ds.p.closing.Load() {
 		return
 	}
 	evs := ds.in.scrollEvents
 	ds.in.scrollEvents = nil
 	for n := range evs {
+		if ds.unloaded || ds.p.closing.Load() {
+			return
+		}
 		if n == nil {
 			ev := dom.NewEvent("scroll", true, false)
 			ds.dispatch(&ds.doc.Node, ev)
+			ds.checkpoint()
 		} else if n.IsConnected() {
 			ds.dispatch(n, dom.NewEvent("scroll", false, false))
+			ds.checkpoint()
 		}
 	}
 }
@@ -77,19 +85,33 @@ func (ds *docState) setElementScroll(n *dom.Node, x, y float64) {
 		ds.scrollTo(x, y)
 		return
 	}
+	moved := ds.cancelSmoothScroll(n, false)
 	t := ds.layoutTree()
 	if t == nil {
+		if moved {
+			ds.pendingScrollEnd(n)
+		}
 		return
 	}
+	ds.applyElementScroll(t, n, x, y, true, moved)
+}
+
+func (ds *docState) applyElementScroll(t *layout.Tree, n *dom.Node, x, y float64, fireEnd, hadMoved bool) {
 	ox, oy := t.ScrollPosition(n)
 	t.SetScroll(n, x, y)
 	nx, ny := t.ScrollPosition(n)
 	if nx == ox && ny == oy {
+		if fireEnd && hadMoved {
+			ds.pendingScrollEnd(n)
+		}
 		return
 	}
 	ds.elemScroll[n] = [2]float64{nx, ny}
 	ds.elemScrollGen++
 	ds.pendingScroll(n)
+	if fireEnd {
+		ds.pendingScrollEnd(n)
+	}
 	ds.p.dirty = true
 }
 
@@ -101,6 +123,10 @@ func scrollableStyle(o css.Overflow) bool {
 // in the requested direction, else the viewport. It reports whether
 // anything scrolled.
 func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) bool {
+	return ds.scrollByOpts(start, dx, dy, false)
+}
+
+func (ds *docState) scrollByOpts(start *dom.Node, dx, dy float64, fromWheel bool) bool {
 	ds.cancelRestoreScroll() // the user scrolls: a pending restoration would jump
 	t := ds.layoutTree()
 	if t == nil {
@@ -139,10 +165,15 @@ func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) bool {
 				dx = 0
 			}
 			if dx == 0 && dy == 0 {
+				ds.cancelSmoothScroll(n, true)
 				return true // contained: consumed
 			}
 		}
 	}
+	// A user scroll reaching the viewport interrupts any programmatic
+	// smooth scroll on the viewport, even if this axis is already at its
+	// limit (e.g. pressing Left at scrollLeft == 0).
+	progMoved := ds.cancelSmoothScroll(nil, false)
 	// the viewport: not user-scrollable on an axis whose (propagated)
 	// overflow is hidden/clip, nor in a frame with scrolling=no (the
 	// delta then chains to the embedding document)
@@ -153,13 +184,32 @@ func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) bool {
 	if !uy {
 		dy = 0
 	}
-	if dx == 0 && dy == 0 {
+	baseY := ds.scrollY
+	hadWheelAnim := false
+	if fromWheel && ds.parent == nil && ds == ds.p.cur {
+		// If a compositor wheel smooth scroll or pending wheel offset is
+		// in flight, add to its target instead of cancelling it mid-flight
+		// and losing its remaining distance.
+		baseY, hadWheelAnim = ds.p.comp.takeWheelAnimTarget(ds, ds.scrollY)
+	}
+	if dx == 0 && dy == 0 && !hadWheelAnim {
+		if progMoved {
+			ds.pendingScrollEnd(nil)
+		}
 		return false
 	}
 	ox, oy := ds.scrollX, ds.scrollY
-	ds.scrollTo(ds.scrollX+dx, ds.scrollY+dy)
+	ds.applyViewportScroll(t, ds.scrollX+dx, baseY+dy, true, progMoved || hadWheelAnim)
 	if ds.scrollX != ox || ds.scrollY != oy {
 		ds.noteUserScroll(nil) // touchind.go
+		return true
+	}
+	if hadWheelAnim {
+		// takeWheelAnimTarget cleared the compositor's running wheel
+		// animation and any un-synced pend; ensure the screen returns
+		// to the true offset even if the combined delta landed back at oy.
+		ds.p.scrolled = true
+		ds.p.mainScrolled()
 		return true
 	}
 	// a frame's root overscroll-behavior keeps the delta from chaining
@@ -218,7 +268,7 @@ func (ds *docState) handleWheel(e platform.WheelEvent) bool {
 		// containers, then this viewport, take the delta (no wheel event
 		// is dispatched in this document, as in browsers)
 		dx, dy := ds.wheelDelta(e)
-		moved := ds.scrollBy(el, dx, dy)
+		moved := ds.scrollByOpts(el, dx, dy, true)
 		ds.updateCursorStatus()
 		return moved
 	}
@@ -234,11 +284,12 @@ func (ds *docState) handleWheel(e platform.WheelEvent) bool {
 		// not canceled: the compositor shows the scroll now
 		// (compositor.go); the document takes it at once, as from any
 		// compositor scroll
+		ds.cancelSmoothScroll(nil, false)
 		ds.p.syncCompositorScroll()
 		ds.updateCursorStatus()
 		return true
 	}
-	moved := ds.scrollBy(target, dx, dy)
+	moved := ds.scrollByOpts(target, dx, dy, true)
 	ds.updateCursorStatus()
 	return moved
 }
@@ -350,10 +401,14 @@ func (ds *docState) dragScroll() {
 	}
 	v := d.startScr + (ptr-d.startPos)*d.ratio
 	if d.node == nil {
+		ox, oy := ds.scrollX, ds.scrollY
 		if d.vertical {
 			ds.scrollTo(ds.scrollX, v)
 		} else {
 			ds.scrollTo(v, ds.scrollY)
+		}
+		if ds.scrollX != ox || ds.scrollY != oy {
+			d.moved = true
 		}
 		return
 	}
@@ -366,5 +421,8 @@ func (ds *docState) dragScroll() {
 		ds.setElementScroll(d.node, x, v)
 	} else {
 		ds.setElementScroll(d.node, v, y)
+	}
+	if nx, ny := t.ScrollPosition(d.node); nx != x || ny != y {
+		d.moved = true
 	}
 }

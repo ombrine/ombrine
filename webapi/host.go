@@ -173,6 +173,22 @@ type ElementScroller interface {
 	SetElementScroll(n *dom.Node, x, y float64)
 }
 
+// SmoothScroller is an optional Host extension for CSSOM View smooth
+// scrolling (scroll-behavior, ScrollOptions.behavior) and rendering-step
+// scroll/scrollend event delivery. When present, window.scroll/scrollTo/
+// scrollBy, Element.scroll/scrollTo/scrollBy, and Element.scrollTop/
+// scrollLeft setters route through it instead of Host.ScrollTo /
+// ElementScroller.SetElementScroll.
+//
+// hasX and hasY indicate which axes were supplied (false keeps the
+// existing axis position, or the target of an ongoing smooth scroll on
+// that axis when the new scroll is also smooth); rel indicates a
+// relative delta (scrollBy).
+type SmoothScroller interface {
+	ScrollViewport(x, y float64, hasX, hasY, rel bool, b ScrollBehavior)
+	ScrollElement(n *dom.Node, x, y float64, hasX, hasY, rel bool, b ScrollBehavior)
+}
+
 // ImageState is the state of an <img> element's current request.
 type ImageState int
 

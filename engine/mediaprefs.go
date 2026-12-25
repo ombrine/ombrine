@@ -55,10 +55,14 @@ func (p *Page) SetMediaPrefs(m MediaPrefs) {
 		if p.mediaPrefs.equal(m) {
 			return
 		}
+		prevReduced := p.mediaPrefs.ReducedMotion
 		p.mediaPrefs = m
 		for _, ds := range p.allDocs() {
 			if ds.res == nil || ds.unloaded {
 				continue
+			}
+			if m.ReducedMotion && !prevReduced {
+				ds.finishAllSmoothScrolls()
 			}
 			ds.applyForcedColors()
 			ds.res.SetMedia(ds.mediaEnv()) // also drops every cached style

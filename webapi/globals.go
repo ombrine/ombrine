@@ -118,31 +118,31 @@ func (w *Window) installWindow() {
 	replaceable("pageYOffset", sy)
 	scroll := func(rel bool) Fn {
 		return func(c *Call) js.Value {
-			x, y := w.host.Scroll()
-			nx, ny := x, y
-			if o := c.Obj(0); o != nil {
-				if v := c.Get(o, "left"); !v.IsUndefined() {
-					nx = w.toNum(v)
-					if rel {
-						nx += x
-					}
-				}
-				if v := c.Get(o, "top"); !v.IsUndefined() {
-					ny = w.toNum(v)
-					if rel {
-						ny += y
-					}
-				}
-			} else if len(c.Args) >= 2 {
-				nx, ny = c.Num(0), c.Num(1)
+			x, y, hasX, hasY, beh := w.parseScrollArgs(c)
+			if ss, ok := w.host.(SmoothScroller); ok {
+				ss.ScrollViewport(x, y, hasX, hasY, rel, beh)
+				return js.Undefined
+			}
+			cx, cy := w.host.Scroll()
+			nx, ny := cx, cy
+			if hasX {
 				if rel {
-					nx, ny = nx+x, ny+y
+					nx = cx + x
+				} else {
+					nx = x
 				}
 			}
-			nx, ny = finiteOr(nx, x), finiteOr(ny, y)
+			if hasY {
+				if rel {
+					ny = cy + y
+				} else {
+					ny = y
+				}
+			}
 			w.host.ScrollTo(math.Max(0, nx), math.Max(0, ny))
-			if ax, ay := w.host.Scroll(); ax != x || ay != y {
+			if ax, ay := w.host.Scroll(); ax != cx || ay != cy {
 				w.queueScrollEvent(nil)
+				w.queueScrollEndEvent(nil)
 			}
 			return js.Undefined
 		}
@@ -263,6 +263,33 @@ func (w *Window) queueScrollEvent(n *dom.Node) {
 
 // FireScroll is called by the engine after user scrolling (n nil: viewport).
 func (w *Window) FireScroll(n *dom.Node) { w.queueScrollEvent(n) }
+
+// queueScrollEndEvent queues a scrollend event (n nil: the document).
+func (w *Window) queueScrollEndEvent(n *dom.Node) {
+	key := n
+	if w.pendingScrollEnd == nil {
+		w.pendingScrollEnd = map[*dom.Node]bool{}
+	}
+	if w.pendingScrollEnd[key] {
+		return
+	}
+	w.pendingScrollEnd[key] = true
+	w.Post("scroll", func() {
+		delete(w.pendingScrollEnd, key)
+		if n == nil {
+			if w.doc != nil {
+				w.FireEvent(&w.doc.Node, "scrollend", true, false)
+			}
+			return
+		}
+		if n.IsConnected() {
+			w.FireEvent(n, "scrollend", false, false)
+		}
+	})
+}
+
+// FireScrollEnd is called by hosts after scrolling finishes (n nil: viewport).
+func (w *Window) FireScrollEnd(n *dom.Node) { w.queueScrollEndEvent(n) }
 
 // ---------------------------------------------------------------------------
 // Location
@@ -509,6 +536,10 @@ func (w *Window) scrollToFragment(frag string) {
 	d := w.doc
 	if frag == "" || strings.EqualFold(frag, "top") {
 		d.SetTarget(nil)
+		if ss, ok := w.host.(SmoothScroller); ok {
+			ss.ScrollViewport(0, 0, false, true, false, ScrollBehaviorAuto)
+			return
+		}
 		x, _ := w.host.Scroll()
 		w.host.ScrollTo(x, 0)
 		return

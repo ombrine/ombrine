@@ -980,7 +980,7 @@ func (cp *compositor) touchScroll(x, y int, dy float64) bool {
 	rest := dy // device px
 	for i := 0; rest != 0 && i < 256; i++ {
 		step := math.Max(-maxStep, math.Min(maxStep, rest))
-		if !cp.scrollWheelLocked(c, platform.WheelEvent{X: x, Y: y, DY: step / c.dpr, DeltaMode: platform.DeltaPixel}, true) {
+		if !cp.scrollWheelLocked(c, platform.WheelEvent{X: x, Y: y, DY: step / c.dpr, DeltaMode: platform.DeltaPixel}, true, true) {
 			if i == 0 {
 				if cp.stats.touchDeclined == nil {
 					cp.stats.touchDeclined = map[string]int{}
