@@ -94,12 +94,12 @@ func (b *Browser) syncWindowFrame() {
 // csdResizeBlocked reports whether an active press, drag, menu or modal
 // overlay must take precedence over edge/corner resize handling.
 func (b *Browser) csdResizeBlocked() bool {
+	asBlocked := b.as != nil && (b.as.resizing || b.as.sel.dragging || (b.as.open && (b.as.picker || b.as.md.menu || b.as.md.dlg != nil)))
 	return b.pressBtn != "" || b.tx.press.on || b.vt.press.on || b.vt.press.resize ||
-		b.as.resizing || b.as.sel.dragging || b.fx.drag.active || b.fx.drag.pending ||
+		asBlocked || b.fx.drag.active || b.fx.drag.pending ||
 		b.frame.drag.on || b.popupOpen() || b.tabOverlayOpen() || b.ph.sw.open ||
 		b.fx.menu != nil || b.fx.edit != nil || b.dl.open || b.dl.save != nil ||
-		b.ag.prompt != nil || b.epickLive() ||
-		(b.as.open && (b.as.picker || b.as.md.menu || b.as.md.dlg != nil))
+		b.ag.prompt != nil || b.epickLive()
 }
 
 // handleWindowFrame applies a WindowFrameEvent from the backend.

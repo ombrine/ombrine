@@ -569,13 +569,13 @@ func (b *Browser) paneCycle(back bool) {
 	}
 	pageIdx := len(panes)
 	panes = append(panes, "")
-	if b.as.open && b.assistW() > 0 {
+	if b.as != nil && b.as.open && b.assistW() > 0 {
 		panes = append(panes, "assistpane") // assistant_a11y.go: the AI assistant panel
 	}
 	cur := b.focusedItem()
 	i := pageIdx
 	switch {
-	case b.as.focus && b.as.open:
+	case b.as != nil && b.as.focus && b.as.open:
 		i = len(panes) - 1
 		b.as.focus = false
 		b.as.dirty = true

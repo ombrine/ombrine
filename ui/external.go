@@ -118,8 +118,17 @@ func (b *Browser) openHandedOff(text string) {
 	if u == "" {
 		return
 	}
-	if t := b.newTab(u); t == nil { // the tab limit: use the current tab
-		if t = b.cur(); t != nil {
+	if t := b.newTab(u); t == nil { // the tab limit: use a regular tab if one exists
+		t = b.cur()
+		if t != nil && t.priv {
+			for _, x := range b.tabs {
+				if !x.priv {
+					t = x
+					break
+				}
+			}
+		}
+		if t != nil {
 			b.navigateInput(t, u)
 		}
 	}

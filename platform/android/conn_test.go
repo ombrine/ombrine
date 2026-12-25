@@ -91,12 +91,8 @@ func nextEvent(t *testing.T, w *Window, match func(ptypes.Event) bool) ptypes.Ev
 }
 
 func TestShellSession(t *testing.T) {
-	exitAfterLoss = 0
-	defer hostsvc.Set(nil)
-	dir, err := os.MkdirTemp("", "omb")
-	if err != nil {
-		t.Fatal(err)
-	}
+	exitAfterLoss.Store(0)
+	dir := t.TempDir()
 	path := filepath.Join(dir, "s.sock")
 	token := "00112233445566778899aabbccddeeff"
 	pr, pw := io.Pipe()
@@ -125,6 +121,11 @@ func TestShellSession(t *testing.T) {
 	if sh == nil {
 		t.Fatal("fake shell could not connect")
 	}
+	t.Cleanup(func() {
+		sh.c.Close()
+		<-w.runDone
+		hostsvc.Set(nil)
+	})
 	if ww, hh := w.Size(); ww != 64 || hh != 32 || w.ScaleFactor() != 2 {
 		t.Fatalf("size %dx%d scale %v", ww, hh, w.ScaleFactor())
 	}
@@ -217,7 +218,7 @@ func TestShellSession(t *testing.T) {
 }
 
 func TestBadToken(t *testing.T) {
-	dir, _ := os.MkdirTemp("", "omb")
+	dir := t.TempDir()
 	path := filepath.Join(dir, "s.sock")
 	pr, pw := io.Pipe()
 	go fmt.Fprintln(pw, "00112233445566778899aabbccddeeff")
@@ -237,12 +238,8 @@ func TestBadToken(t *testing.T) {
 }
 
 func TestLifecycleStoppedThenResumedAndSecure(t *testing.T) {
-	exitAfterLoss = 0
-	defer hostsvc.Set(nil)
-	dir, err := os.MkdirTemp("", "omb-lc")
-	if err != nil {
-		t.Fatal(err)
-	}
+	exitAfterLoss.Store(0)
+	dir := t.TempDir()
 	path := filepath.Join(dir, "s.sock")
 	token := "00112233445566778899aabbccddeeff"
 	pr, pw := io.Pipe()
@@ -268,7 +265,11 @@ func TestLifecycleStoppedThenResumedAndSecure(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh := <-shc
-	defer sh.c.Close()
+	t.Cleanup(func() {
+		sh.c.Close()
+		<-w.runDone
+		hostsvc.Set(nil)
+	})
 	bm := sh.recv(gBuffers)
 	closeFDs(bm.fds)
 

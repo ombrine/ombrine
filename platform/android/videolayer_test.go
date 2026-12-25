@@ -114,8 +114,7 @@ func TestEncodeVideoLayersDeterministic(t *testing.T) {
 }
 
 func TestWindowSetVideoLayersDedup(t *testing.T) {
-	exitAfterLoss = 0
-	defer hostsvc.Set(nil)
+	exitAfterLoss.Store(0)
 	dir := t.TempDir()
 	path := dir + "/vl.sock"
 	token := "11223344556677889900aabbccddeeff"
@@ -126,12 +125,16 @@ func TestWindowSetVideoLayersDedup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
 	sh := <-shc
 	if sh == nil {
 		t.Fatal("fake shell did not connect")
 	}
-	defer sh.c.Close()
+	t.Cleanup(func() {
+		sh.c.Close()
+		w.Close()
+		<-w.runDone
+		hostsvc.Set(nil)
+	})
 	_ = pw
 
 	l1 := []ptypes.VideoLayer{{ID: 1, Dst: image.Rect(0, 10, 64, 30), Clip: image.Rect(0, 10, 64, 30), Visible: true}}

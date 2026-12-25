@@ -173,9 +173,9 @@ func (b *Browser) buildSuggestions(typed string) []suggestItem {
 		cands = append(cands, it)
 	}
 	var bm *profile.Bookmarks
-	if b.prof != nil {
-		bm = b.prof.Bookmarks()
-		for _, h := range b.prof.History().Suggest(typed, maxSuggRows) {
+	if p := b.tabProfile(b.cur()); p != nil {
+		bm = p.Bookmarks()
+		for _, h := range p.History().Suggest(typed, maxSuggRows) {
 			it := suggestItem{kind: sHistory, url: h.URL, title: h.Title, fill: displaySuggestURL(h.URL), score: h.Score}
 			// inline completion needs a URL the user typed before or
 			// visits repeatedly (Chromium: typed_count > 0)
@@ -225,8 +225,12 @@ func (b *Browser) buildSuggestions(typed string) []suggestItem {
 	}
 	// open tabs
 	ntab := 0
+	curPriv := b.curPrivate()
 	for _, t := range b.tabs {
 		if t == b.cur() || ntab >= maxSuggTabs || len(out) >= maxSuggRows-1 || t.url == "" || strings.HasPrefix(t.url, "about:") {
+			continue
+		}
+		if b.isTabPrivate(t) != curPriv {
 			continue
 		}
 		if _, _, ok := profile.MatchScore(t.url, t.title, typed); ok {
@@ -263,9 +267,9 @@ func (b *Browser) hostRootMatch(typed string, c suggestItem) suggestItem {
 		return c
 	}
 	r := suggestItem{kind: sHistory, url: root, fill: displaySuggestURL(root), score: c.score, inline: true}
-	if b.prof != nil {
-		r.title = b.prof.History().TitleOf(root)
-		if _, ok := b.prof.Bookmarks().Find(root); ok {
+	if p := b.tabProfile(b.cur()); p != nil {
+		r.title = p.History().TitleOf(root)
+		if _, ok := p.Bookmarks().Find(root); ok {
 			r.starred = true
 		}
 	}
@@ -380,7 +384,7 @@ func (b *Browser) suggestKey(e platform.KeyEvent) bool {
 			return true
 		}
 		// no dropdown: navigate what was typed, counting it as typed
-		b.markTypedInput(string(b.addr))
+		b.markTypedInput(t, string(b.addr))
 		b.closeSuggest()
 		return false // addrKey navigates
 	case !open:
@@ -457,10 +461,11 @@ func (b *Browser) showSelected() {
 // removeSuggestion deletes row i's history entry (Shift+Delete, ×).
 func (b *Browser) removeSuggestion(i int) {
 	s := &b.fx.sugg
-	if b.prof == nil || i < 0 || i >= len(s.items) || s.items[i].kind != sHistory {
+	p := b.tabProfile(b.cur())
+	if p == nil || i < 0 || i >= len(s.items) || s.items[i].kind != sHistory {
 		return
 	}
-	b.prof.History().Delete(s.items[i].url)
+	p.History().Delete(s.items[i].url)
 	typed := s.typed
 	b.addr = []rune(typed)
 	b.anchor, b.caret = len(b.addr), len(b.addr)
@@ -493,7 +498,12 @@ func (b *Browser) acceptSuggestion(it suggestItem, newTab bool) {
 		b.addrFocus = false
 		t.editing = false
 		b.addr = addrText(t.url)
-		nt := b.newTab("")
+		var nt *tab
+		if t.priv {
+			b.withPrivateTab(func() { nt = b.newTab("") })
+		} else {
+			nt = b.newTab("")
+		}
 		if nt == nil {
 			return
 		}
@@ -502,7 +512,7 @@ func (b *Browser) acceptSuggestion(it suggestItem, newTab bool) {
 	if it.kind == sURL {
 		b.addrFocus = false
 		t.editing = false
-		b.markTypedInput(it.fill)
+		b.markTypedInput(t, it.fill)
 		b.navigateInput(t, addrInput(t, it.fill))
 		return
 	}
@@ -518,8 +528,10 @@ func (b *Browser) acceptSuggestion(it suggestItem, newTab bool) {
 	}
 	b.addrFocus = false
 	t.editing = false
-	if it.kind != sSearch && b.prof != nil {
-		b.prof.History().MarkTyped(it.url)
+	if it.kind != sSearch {
+		if p := b.tabProfile(t); p != nil && (!b.isTabPrivate(t) || p.Private()) {
+			p.History().MarkTyped(it.url)
+		}
 	}
 	b.setAddrOptimistic(t, displayURL(it.url))
 	b.userAction(t).Navigate(it.url)
@@ -528,8 +540,9 @@ func (b *Browser) acceptSuggestion(it suggestItem, newTab bool) {
 
 // markTypedInput counts a typed address in the history (search terms are
 // not addresses).
-func (b *Browser) markTypedInput(text string) {
-	if b.prof == nil {
+func (b *Browser) markTypedInput(t *tab, text string) {
+	p := b.tabProfile(t)
+	if p == nil || (b.isTabPrivate(t) && !p.Private()) {
 		return
 	}
 	c := ClassifyInput(text)
@@ -543,7 +556,7 @@ func (b *Browser) markTypedInput(text string) {
 	if u.Path == "" && u.Host != "" {
 		u.Path = "/"
 	}
-	b.prof.History().MarkTyped(u.String())
+	p.History().MarkTyped(u.String())
 }
 
 // --- geometry, painting, mouse ---

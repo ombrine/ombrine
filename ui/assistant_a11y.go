@@ -337,7 +337,7 @@ func (b *Browser) focusAssistPane() {
 // assistComposition shows the preedit in the panel's input (true if the
 // input has the keyboard).
 func (b *Browser) assistComposition(e platform.CompositionEvent) bool {
-	if !b.as.open || !b.as.focus || b.as.kf != "" || b.addrFocus {
+	if b.as == nil || !b.as.open || !b.as.focus || b.as.kf != "" || b.addrFocus {
 		return false
 	}
 	f := &b.as.field
@@ -358,7 +358,7 @@ func (b *Browser) assistComposition(e platform.CompositionEvent) bool {
 // assistCaretDev is the input's caret in window device px (ok false when
 // the input does not have the keyboard).
 func (b *Browser) assistCaretDev() (image.Rectangle, bool) {
-	if !b.as.open || !b.as.focus || b.as.kf != "" || b.addrFocus {
+	if b.as == nil || !b.as.open || !b.as.focus || b.as.kf != "" || b.addrFocus {
 		return image.Rectangle{}, false
 	}
 	p := b.painter(nil)
@@ -373,7 +373,7 @@ func (b *Browser) assistCaretDev() (image.Rectangle, bool) {
 
 // assistPanelAX adds the open panel's nodes (a11y.go buildChrome).
 func (b *Browser) assistPanelAX(btn axBtnFunc, kids []a11y.NodeID, rest []a11y.Node, focus a11y.NodeID) ([]a11y.NodeID, []a11y.Node, a11y.NodeID) {
-	if !b.as.open || b.assistW() <= 0 {
+	if b.as == nil || !b.as.open || b.assistW() <= 0 {
 		return kids, rest, focus
 	}
 	p := b.painter(nil)
@@ -720,7 +720,7 @@ func assistItemSpeech(it *chatItem) string {
 // assistAXDirty reports whether the panel's nodes may have changed since
 // they were published (a11y.go a11ySync).
 func (b *Browser) assistAXDirty() bool {
-	if !b.as.open && b.as.axState.ver == 0 {
+	if b.as == nil || (!b.as.open && b.as.axState.ver == 0) {
 		return false
 	}
 	b.as.mu.Lock()
@@ -734,6 +734,9 @@ func (b *Browser) assistAXDirty() bool {
 // (finished answers and tool rows, notices and errors; confirmations as
 // alerts). reset: the tree was rebuilt; nothing old is announced.
 func (b *Browser) assistAXEvents(reset bool) []a11y.Event {
+	if b.as == nil {
+		return nil
+	}
 	st := &b.as.axState
 	if st.announced == nil {
 		st.announced = map[*chatItem]bool{}
@@ -803,7 +806,7 @@ func (b *Browser) assistAXEvents(reset bool) []a11y.Event {
 // (names "as:…"; a11y.go chromeAction).
 func (b *Browser) assistAXAction(name string, a a11y.Action) {
 	name = strings.TrimPrefix(name, "as:")
-	if !b.as.open {
+	if b.as == nil || !b.as.open {
 		return
 	}
 	l := b.assistLayout(b.painter(nil))

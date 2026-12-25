@@ -10,6 +10,7 @@ import (
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
+	"browser/spell"
 )
 
 // Private tabs inside a regular window on single-window platforms
@@ -32,11 +33,45 @@ import (
 
 // privTabsState holds per-window state for private tabs.
 type privTabsState struct {
-	next   bool              // newTabWith creates a private tab when true
-	prof   *profile.Profile  // non-nil while this window holds >= 1 private tab
-	count  int               // number of open private tabs in this window
-	dl     *download.Manager // in-memory download manager for private tabs
-	secure bool              // last value sent to WindowSecurer
+	next       bool                     // newTabWith creates a private tab when true
+	prof       *profile.Profile         // non-nil while this window holds >= 1 private tab
+	count      int                      // number of open private tabs in this window
+	dl         *download.Manager        // in-memory download manager for private tabs
+	dlStop     func()                   // stops publishDownloads goroutine for dl
+	dlSession  map[int64]bool           // private downloads started in this private session
+	dlStates   map[int64]download.State // last seen states of private downloads
+	dlUnseen   bool                     // a private download finished since the bubble was open
+	muted      map[string]bool          // in-memory muted sites for private tabs
+	spell      *spell.Manager           // in-memory spell manager for private tabs
+	spellUnsub func()                   // unsubscribes from spell
+	lastFind   string                   // last find-in-page query for private tabs
+	as         *assistWin               // isolated assistant panel state for private tabs
+	secure     bool                     // last value sent to WindowSecurer
+}
+
+// syncAssistSession points b.as at the assistant panel state for the
+// active tab's privacy mode so private and regular tabs never share
+// live chats, conversations, confirmations or draft input.
+func (b *Browser) syncAssistSession() {
+	if b.as == nil {
+		b.as = &b.asReg
+	}
+	want := &b.asReg
+	if !b.cfg.Private && !b.privateWindow() && b.curPrivate() {
+		if b.privTabs.as == nil {
+			b.privTabs.as = &assistWin{}
+		}
+		want = b.privTabs.as
+	}
+	if b.as == want {
+		return
+	}
+	b.as = want
+	if b.as.confirm != nil && !b.as.open {
+		b.as.open = true
+	}
+	b.as.dirty = true
+	b.as.lay = nil
 }
 
 // canOpenPrivateTabs reports whether this window can open in-window
@@ -100,11 +135,41 @@ func (b *Browser) releasePrivateTab() {
 	b.privTabs.count--
 	p := b.privTabs.prof
 	if b.privTabs.count == 0 {
+		if b.privTabs.dlStop != nil {
+			b.privTabs.dlStop()
+			b.privTabs.dlStop = nil
+		}
 		if b.privTabs.dl != nil {
 			b.privTabs.dl.Close()
 			b.privTabs.dl = nil
 		}
+		b.privTabs.dlSession = nil
+		b.privTabs.dlStates = nil
+		b.privTabs.dlUnseen = false
+		b.privTabs.muted = nil
+		b.privTabs.lastFind = ""
+		if b.privTabs.spellUnsub != nil {
+			b.privTabs.spellUnsub()
+			b.privTabs.spellUnsub = nil
+		}
+		if b.privTabs.spell != nil {
+			b.privTabs.spell = nil
+			releaseSpell(p)
+		}
+		if b.privTabs.as != nil {
+			b.stopAssistWin(b.privTabs.as)
+			if b.as == b.privTabs.as {
+				b.as = &b.asReg
+				b.as.dirty = true
+				b.as.lay = nil
+			}
+			b.privTabs.as = nil
+		}
 		b.privTabs.prof = nil
+		if b.dl.lastPriv {
+			b.closeDownloadsBubble()
+			b.refreshDownloads()
+		}
 	}
 	if b.app != nil && p != nil {
 		b.app.releasePrivate(p)
@@ -137,25 +202,73 @@ func (b *Browser) privateTabDownloads() *download.Manager {
 			protected = append(protected, d)
 		}
 	}
+	if d, err := profile.DefaultDir(); err == nil {
+		protected = append(protected, d)
+	}
+	if d, err := profile.DefaultCacheDir(); err == nil {
+		protected = append(protected, d)
+	}
 	m := newDownloadManager(download.Config{
-		Loader:        l,
-		Dir:           func() string { return p.Prefs().Get().DownloadDir },
+		Loader:         l,
+		Dir:            func() string { return p.Prefs().Get().DownloadDir },
+		AskWhereToSave: func() bool { return p.Prefs().Get().AskWhereToSave },
+		AskSave: func(r download.SaveRequest) {
+			if b.dl.s != nil && b.dl.s.window() != nil {
+				b.postUser(func() { b.queueSaveDialog(r) })
+			} else {
+				r.Reply("", false)
+			}
+		},
+		AskTabPermission: func(page any, origin string, decide func(allow, user bool)) {
+			pg, _ := page.(*engine.Page)
+			if pg == nil || b.dl.s == nil || b.dl.s.window() == nil {
+				decide(false, false)
+				return
+			}
+			b.postUser(func() {
+				if t := b.tabOfPage(pg); t != nil {
+					b.addTabDownloadPrompt(t, origin, decide)
+				} else {
+					decide(false, false)
+				}
+			})
+		},
+		Permissions: p.PermissionPrefs(),
+		OneFreeDownload: func() bool {
+			ps := p.Prefs()
+			if b.prof != nil {
+				ps = b.prof.Prefs()
+			}
+			return download.OneFreeDownload(ps)
+		},
 		Store:         p.DownloadHistory(),
 		ProtectedDirs: protected,
 		Private:       true,
+		OnStart: func(it download.Item) {
+			b.postUser(func() { b.privateDownloadStarted(it) })
+		},
 	})
-	publishDownloads(m)
+	m.Subscribe(func() { b.post(func() { b.downloadsChanged(true) }) })
+	b.privTabs.dlStop = publishDownloads(m)
 	b.privTabs.dl = m
 	return m
 }
 
 // tabDownloads returns the download manager for tab t (the in-memory
 // private download manager for private tabs, else the window's manager).
+// A private tab never falls back to the regular download manager.
 func (b *Browser) tabDownloads(t *tab) *download.Manager {
 	if t != nil && t.priv {
-		if pm := b.privateTabDownloads(); pm != nil {
-			return pm
-		}
+		return b.privateTabDownloads()
+	}
+	return b.dl.m
+}
+
+// existingTabDownloads returns the download manager for tab t without
+// lazily creating the private download manager.
+func (b *Browser) existingTabDownloads(t *tab) *download.Manager {
+	if t != nil && t.priv {
+		return b.privTabs.dl
 	}
 	return b.dl.m
 }
@@ -207,28 +320,43 @@ func (b *Browser) openLinkInPrivateTab(link string) {
 
 // closePrivateTabs closes all in-window private tabs. If every open tab
 // was private, a fresh regular new tab page replaces them so the app
-// stays open.
+// stays open (closing all but the last private tab first when at maxTabs).
 func (b *Browser) closePrivateTabs() {
 	if !b.hasPrivateTabs() {
 		return
 	}
-	if b.privTabs.count == len(b.tabs) {
-		nt := b.newTab("")
-		if nt != nil {
+	allPrivate := b.privTabs.count == len(b.tabs)
+	var privs []*tab
+	for _, t := range b.tabs {
+		if t.priv {
+			privs = append(privs, t)
+		}
+	}
+	if allPrivate && len(privs) > 0 {
+		for _, t := range privs[:len(privs)-1] {
+			if i := b.tabIndex(t); i >= 0 {
+				b.closeTab(i)
+			}
+			delete(b.ph.sw.thumbs, t)
+		}
+		if nt := b.newTab(""); nt != nil {
 			b.loadNewTabPage(nt)
 			if b.ph.sw.open {
 				nt.page.SetVisible(false)
 			}
 		}
-	}
-	for _, t := range append([]*tab(nil), b.tabs...) {
-		if !t.priv {
-			continue
-		}
-		if i := b.tabIndex(t); i >= 0 {
+		last := privs[len(privs)-1]
+		if i := b.tabIndex(last); i >= 0 {
 			b.closeTab(i)
 		}
-		delete(b.ph.sw.thumbs, t)
+		delete(b.ph.sw.thumbs, last)
+	} else {
+		for _, t := range privs {
+			if i := b.tabIndex(t); i >= 0 {
+				b.closeTab(i)
+			}
+			delete(b.ph.sw.thumbs, t)
+		}
 	}
 	if b.ph.sw.open {
 		if c := b.cur(); c != nil {
@@ -243,14 +371,15 @@ func (b *Browser) closePrivateTabs() {
 }
 
 // syncSecureWindow updates FLAG_SECURE (platform.WindowSecurer) whenever
-// private content enters or leaves the screen: active private tab, or
-// tab switcher open while any private tab exists.
+// private content enters or leaves the screen: active private tab, tab
+// switcher open while any private tab exists, or tablet layout where
+// inactive private tab titles remain visible in the tab strip.
 func (b *Browser) syncSecureWindow() {
 	ws, ok := b.win.(platform.WindowSecurer)
 	if !ok {
 		return
 	}
-	on := b.curPrivate() || (b.tabSwitcherOpen() && b.hasPrivateTabs())
+	on := b.curPrivate() || (b.hasPrivateTabs() && (b.tabSwitcherOpen() || (singleWindowPlatform() && !b.phoneLayout())))
 	if on == b.privTabs.secure {
 		return
 	}

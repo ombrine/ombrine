@@ -141,7 +141,8 @@ type histRow struct {
 // assistSaveAllowed reports whether chats of this window may be saved.
 func (b *Browser) assistSaveAllowed(s assistant.Settings) bool {
 	x := b.assistApp()
-	return s.SaveChats && x != nil && x.prof != nil && !x.prof.InMemory() && !b.curPrivate()
+	return s.SaveChats && x != nil && x.prof != nil && !x.prof.InMemory() &&
+		!b.curPrivate() && b.as == &b.asReg && !b.as.hasTouchedPrivate()
 }
 
 // assistHistoryOffered: the history button is shown in regular windows
@@ -193,14 +194,15 @@ func (x *assistApp) chatsChanged() {
 	x.changed()
 }
 
-// assistSaveChat stores the window's chat (run goroutine, after a
+// assistSaveChat stores the chat of as (run goroutine, after a
 // message finished).
-func (b *Browser) assistSaveChat(x *assistApp) {
+func (b *Browser) assistSaveChat(x *assistApp, as *assistWin) {
 	cs := x.chatStore()
-	if cs == nil {
+	// Compare against &b.asReg (immutable field address) instead of reading
+	// b.privTabs.as, which the UI goroutine mutates without a lock.
+	if cs == nil || as == nil || as != &b.asReg || as.hasTouchedPrivate() {
 		return
 	}
-	as := &b.as
 	as.mu.Lock()
 	if as.chatID == "" {
 		as.chatID = assistant.NewChatID()
@@ -383,7 +385,7 @@ func (b *Browser) assistOpenSaved(c assistant.SavedChat) {
 		}
 		items = append(items, it)
 	}
-	as := &b.as
+	as := b.as
 	as.mu.Lock()
 	as.chat = nil
 	for _, it := range items {
@@ -394,6 +396,7 @@ func (b *Browser) assistOpenSaved(c assistant.SavedChat) {
 	as.usage = assistant.Usage{}
 	as.chatID = c.ID
 	as.created = time.UnixMilli(c.Created)
+	as.touchedPrivate = false
 	as.ver++
 	as.mu.Unlock()
 	as.history = false

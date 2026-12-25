@@ -16,8 +16,9 @@ import (
 // shieldPauseItems are the pause rows: the paused state with "Resume",
 // or the pause choices.
 func (b *Browser) shieldPauseItems() []popItem {
-	svc := b.contentBlocker()
-	if svc == nil || b.prof == nil || !b.prof.Prefs().Get().ContentBlocking {
+	svc := b.tabContentBlocker(b.pop.tab)
+	prof := b.tabProfile(b.pop.tab)
+	if svc == nil || prof == nil || !prof.Prefs().Get().ContentBlocking {
 		return nil
 	}
 	reload := func() {
@@ -47,7 +48,7 @@ func (b *Browser) shieldPauseItems() []popItem {
 
 // shieldCookieItem is the "Hide cookie banners" switch.
 func (b *Browser) shieldCookieItem() (popItem, bool) {
-	if b.contentBlocker() == nil || b.prof == nil || len(contentblock.CookieLists()) == 0 {
+	if b.tabContentBlocker(b.pop.tab) == nil || b.prof == nil || len(contentblock.CookieLists()) == 0 {
 		return popItem{}, false
 	}
 	ps := b.mainPrefs() // jsbutton.go: a global setting, the regular profile's (private windows follow)

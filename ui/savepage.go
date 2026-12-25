@@ -127,13 +127,19 @@ func (b *Browser) savePageAs(t *tab) {
 		}
 		f := savePageFormats[choice.sel]
 		savePageLast = choice.sel
-		go b.writeSavedPage(page, f.format, path, src)
+		go b.writeSavedPageFor(t, page, f.format, path, src)
 	}}
 	b.startDialog(saveQueued{req: r, page: choice}) // filedialogs.go
 }
 
 // writeSavedPage saves page in format to path (and its folder).
 func (b *Browser) writeSavedPage(page savePageBackend, format engine.SaveFormat, path, src string) {
+	b.writeSavedPageFor(nil, page, format, path, src)
+}
+
+// writeSavedPageFor saves t's page in format to path (and its folder),
+// attributing the saved file to t's download session when t is non-nil.
+func (b *Browser) writeSavedPageFor(t *tab, page savePageBackend, format engine.SaveFormat, path, src string) {
 	ctx, cancel := context.WithTimeout(context.Background(), savePageTimeout)
 	defer cancel()
 	folder := pagesave.FolderName(filepath.Base(path))
@@ -147,7 +153,7 @@ func (b *Browser) writeSavedPage(page savePageBackend, format engine.SaveFormat,
 			b.showPrintToast(i18n.T("savepage.failed", "Could not save the page: {error}", "error", clipRunes(cleanDialogText(err.Error(), true), 160)))
 			return
 		}
-		motwSrc := b.savedMOTWSrc(nil, src)
+		motwSrc := b.savedMOTWSrc(t, src)
 		markSavedFromWeb(path, motwSrc)
 		if format == engine.SaveComplete && n > 0 {
 			dir := filepath.Join(filepath.Dir(path), folder)
@@ -156,7 +162,7 @@ func (b *Browser) writeSavedPage(page savePageBackend, format engine.SaveFormat,
 			}
 		}
 		if printSaved != nil {
-			printSaved(b, path, int64(len(sp.Data)))
+			printSaved(b, t, path, int64(len(sp.Data)))
 		}
 		msg := i18n.T("print.saved_path", "Saved {path}", "path", path)
 		if sp.Skipped > 0 && format != engine.SaveText && format != engine.SaveHTMLOnly {
@@ -382,7 +388,7 @@ func (b *Browser) saveAsPDF(t *tab) {
 						}
 						markSavedFromWeb(path, motwSrc)
 						if printSaved != nil {
-							printSaved(b, path, int64(len(data)))
+							printSaved(b, t, path, int64(len(data)))
 						}
 						b.showPrintToast(i18n.T("print.saved_path", "Saved {path}", "path", path))
 					})

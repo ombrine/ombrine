@@ -295,8 +295,12 @@ func (b *Browser) paintVTab(p *painter, L *vtLayout, it vtItem, r geom.Rect) {
 	}
 }
 
-// vtStripeColor is the colour stripe of t's container (containers.go).
+// vtStripeColor is the colour stripe of t's container (containers.go)
+// or in-window private tab indicator.
 func (b *Browser) vtStripeColor(t *tab) (gfx.Solid, bool) {
+	if t != nil && t.priv {
+		return themePrivate.Focus, true
+	}
 	c, ok := b.tabContainer(t)
 	if !ok {
 		return gfx.Solid{}, false

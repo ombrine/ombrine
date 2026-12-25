@@ -310,7 +310,12 @@ func (b *Browser) openBookmark(id int64, newTab bool) {
 	t := b.cur()
 	if newTab || t == nil {
 		cur := b.active
-		nt := b.newTab("")
+		var nt *tab
+		if b.curPrivate() {
+			b.withPrivateTab(func() { nt = b.newTab("") })
+		} else {
+			nt = b.newTab("")
+		}
 		if nt == nil {
 			return
 		}
@@ -384,11 +389,17 @@ func (b *Browser) openAll(id int64) {
 		return
 	}
 	n := 0
+	priv := b.curPrivate()
 	for _, k := range bm.Children(id) {
 		if k.Folder || n >= 20 {
 			continue
 		}
-		t := b.newTab("")
+		var t *tab
+		if priv {
+			b.withPrivateTab(func() { t = b.newTab("") })
+		} else {
+			t = b.newTab("")
+		}
 		if t == nil {
 			return
 		}

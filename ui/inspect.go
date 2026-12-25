@@ -84,10 +84,23 @@ func inspectKeeps(rec *agent.Recorder) bool {
 	return e != nil && e.on
 }
 
+// inspectProfile returns the profile isolating about:inspect for t:
+// in-window private tabs use their private profile so regular
+// about:inspect tabs cannot inspect private tabs (container tabs stay on
+// b.prof since their inspector opens as a regular tab).
+func (b *Browser) inspectProfile(t *tab) *profile.Profile {
+	if t != nil && t.priv {
+		if pp, _, ok := b.privateTabProfile(); ok {
+			return pp
+		}
+	}
+	return b.prof
+}
+
 // inspectConfigure lets the tab's pages show about:inspect for the tabs
-// of the window's profile.
+// of the tab's profile.
 func (b *Browser) inspectConfigure(t *tab, cfg *engine.Config) {
-	cfg.Inspect = inspectHost{prof: b.prof}
+	cfg.Inspect = inspectHost{prof: b.inspectProfile(t)}
 }
 
 // inspectPageCreated re-attaches an inspected tab's recorder to its new
@@ -202,11 +215,12 @@ func (b *Browser) openInspector(t *tab, ref string) {
 	if !canInspect(t) {
 		return
 	}
+	prof := b.inspectProfile(t)
 	inspReg.mu.Lock()
 	e := inspEntryLocked(t)
 	attach := !e.on
 	e.on = true
-	e.prof = b.prof
+	e.prof = prof
 	insp := e.inspector
 	id := e.id
 	inspReg.mu.Unlock()
@@ -226,7 +240,12 @@ func (b *Browser) openInspector(t *tab, ref string) {
 			return
 		}
 	}
-	nt := b.newTab("")
+	var nt *tab
+	if t.priv {
+		b.withPrivateTab(func() { nt = b.newTab("") })
+	} else {
+		nt = b.newTab("")
+	}
 	if nt == nil {
 		return
 	}

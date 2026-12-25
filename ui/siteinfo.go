@@ -285,15 +285,24 @@ func (b *Browser) siteInfoItems() []popItem {
 	if it, ok := b.uaIDSiteItem(); ok { // uaidentity.go: Browser identity for this site
 		items = append(items, it)
 	}
+	privTab := b.pop.tab != nil && b.pop.tab.priv
 	items = append(items,
 		popItem{kind: itemSep},
 		popItem{kind: itemLink, id: "sitesettings", label: i18n.T("siteinfo.site_settings", "Site settings"), act: func() {
 			b.closePopup()
-			b.openSettings("about:settings?site=" + url.QueryEscape(key) + "#sites")
+			if privTab {
+				b.openSettings("about:settings#sites")
+			} else {
+				b.openSettings("about:settings?site=" + url.QueryEscape(key) + "#sites")
+			}
 		}},
 		popItem{kind: itemLink, id: "sitestyle", label: i18n.T("siteinfo.site_css", "Custom CSS for this site"), act: func() {
 			b.closePopup()
-			b.openSettings("about:settings?style=" + url.QueryEscape(key) + "#site-styles")
+			if privTab {
+				b.openSettings("about:settings#site-styles")
+			} else {
+				b.openSettings("about:settings?style=" + url.QueryEscape(key) + "#site-styles")
+			}
 		}},
 	)
 	return items

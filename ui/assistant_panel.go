@@ -138,19 +138,20 @@ type assistWin struct {
 	md                 assistModeState // mode menu, YOLO, picker scroll (assistant_mode.go)
 	sel                assistSel       // chat text selection (assistant_select.go)
 
-	mu       sync.Mutex
-	chat     []*chatItem
-	ver      int
-	running  bool
-	usage    assistant.Usage
-	conv     *assistant.Conversation
-	session  string
-	cancel   func()
-	runID    int
-	chatID   string          // saved chat id ("" until saved)
-	created  time.Time       // first message of the chat
-	label    string          // model label of the chat (saved chats)
-	pageSent map[string]bool // hashes of the page contents sent in this chat
+	mu             sync.Mutex
+	chat           []*chatItem
+	ver            int
+	running        bool
+	touchedPrivate bool // true once any turn in this chat ran from a private tab
+	usage          assistant.Usage
+	conv           *assistant.Conversation
+	session        string
+	cancel         func()
+	runID          int
+	chatID         string          // saved chat id ("" until saved)
+	created        time.Time       // first message of the chat
+	label          string          // model label of the chat (saved chats)
+	pageSent       map[string]bool // hashes of the page contents sent in this chat
 	// streamBuf holds the text of streamItem, the answer being streamed
 	// (assistEvent; under mu)
 	streamBuf  strings.Builder
@@ -177,7 +178,7 @@ type linkRect struct {
 
 // assistW is the panel width (0 when closed or fullscreen).
 func (b *Browser) assistW() float64 {
-	if !b.as.open || b.fullscreen {
+	if b.as == nil || !b.as.open || b.fullscreen {
 		return 0
 	}
 	if b.phoneLayout() {
@@ -281,9 +282,12 @@ func (b *Browser) assistLayout(p *painter) assistLayout {
 
 // local converts a window event position (device px) to panel chrome px.
 func (b *Browser) assistLocal(x, y int) (geom.Point, bool) {
+	if b.as == nil || !b.as.open {
+		return geom.Point{}, false
+	}
 	r := b.assistRect()
 	pt := geom.Pt(float64(x)/b.scale, float64(y)/b.scale)
-	if !b.as.open || r.W() <= 0 || !r.Contains(pt) {
+	if r.W() <= 0 || !r.Contains(pt) {
 		return geom.Point{}, false
 	}
 	return geom.Pt(pt.X-r.Min.X, pt.Y-r.Min.Y), true
@@ -303,12 +307,13 @@ func (b *Browser) paintAssistButton(p *painter) {
 	if !b.assistButtonShown() { // toolbar_layout.go
 		return
 	}
+	open := b.as != nil && b.as.open
 	r := b.assistButtonRect()
-	if b.hoverBtn == "assistant" || b.as.open {
+	if b.hoverBtn == "assistant" || open {
 		p.round(r.Inset(1, 1, 1, 1), 14, colHover)
 	}
 	col := colIcon
-	if b.as.open {
+	if open {
 		col = colFocus
 	}
 	// a speech bubble with a fin (assistant_icon.go)
@@ -320,6 +325,9 @@ func (b *Browser) paintAssistButton(p *painter) {
 // Opening and closing
 
 func (b *Browser) assistApp() *assistApp {
+	if b.as == nil {
+		return nil
+	}
 	if b.as.x == nil && b.app != nil {
 		prof := b.app.prof
 		if prof == nil {
@@ -332,6 +340,7 @@ func (b *Browser) assistApp() *assistApp {
 
 // toggleAssistant opens (and focuses) or closes the panel.
 func (b *Browser) toggleAssistant() {
+	b.syncAssistSession()
 	if b.as.open && b.as.focus {
 		b.setAssistOpen(false)
 		return
@@ -344,6 +353,7 @@ func (b *Browser) toggleAssistant() {
 }
 
 func (b *Browser) setAssistOpen(open bool) {
+	b.syncAssistSession()
 	if b.as.open == open {
 		return
 	}
@@ -372,15 +382,26 @@ func (b *Browser) assistEnabled() (bool, string) {
 	return ok, why
 }
 
+// assistEnabledFor reports whether the assistant can run for tab t.
+func (b *Browser) assistEnabledFor(t *tab) (bool, string) {
+	ok, why, _ := b.assistStatusFor(t)
+	return ok, why
+}
+
 // assistStatus is assistEnabled plus whether the fix is in Settings (the
 // panel then shows an "Open settings" button).
 func (b *Browser) assistStatus() (ok bool, why string, inSettings bool) {
+	return b.assistStatusFor(b.cur())
+}
+
+// assistStatusFor is assistStatus evaluated for tab t.
+func (b *Browser) assistStatusFor(t *tab) (ok bool, why string, inSettings bool) {
 	x := b.assistApp()
 	if x == nil {
 		return false, i18n.T("assistant_panel.unavailable", "The assistant is not available in this window."), false
 	}
 	s := x.settings()
-	if b.curPrivate() && !s.PrivateWindows {
+	if b.isTabPrivate(t) && !s.PrivateWindows {
 		return false, i18n.T("assistant_panel.off_private", "The AI assistant is off in private windows. You can allow it in Settings, section AI assistant."), true
 	}
 	if !x.configured(s) {
@@ -412,7 +433,7 @@ func (b *Browser) currentChoice() (modelChoice, bool) {
 
 // assistMouse handles pointer events over the panel (true if consumed).
 func (b *Browser) assistMouse(e platform.MouseEvent) bool {
-	if !b.as.open {
+	if b.as == nil || !b.as.open {
 		return false
 	}
 	if b.as.resizing { // dragging the edge: the pointer may be over the page
@@ -575,7 +596,7 @@ func (b *Browser) assistHit(l assistLayout, pt geom.Point) string {
 	}
 	if l.content.Contains(pt) {
 		cp := geom.Pt(pt.X, pt.Y-l.content.Min.Y+b.as.scroll)
-		if b.as.history {
+		if b.as.history && b.assistHistoryOffered() {
 			hp := geom.Pt(pt.X, pt.Y-l.content.Min.Y+b.as.histScroll)
 			for i, r := range b.as.histRows {
 				if r.del.Contains(hp) {
@@ -655,7 +676,12 @@ func (b *Browser) assistClick(l assistLayout, hit string, pt geom.Point) {
 		if i >= 0 && i < len(b.as.links) {
 			u := b.as.links[i].url
 			if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
-				t := b.newTab("")
+				var t *tab
+				if b.curPrivate() {
+					b.withPrivateTab(func() { t = b.newTab("") })
+				} else {
+					t = b.newTab("")
+				}
 				if t != nil {
 					b.setAddrOptimistic(t, displayURL(u))
 					b.userAction(t).Navigate(u)
@@ -700,7 +726,7 @@ func (b *Browser) assistWheel(e platform.WheelEvent) bool {
 
 // assistKey handles keys while the panel has focus (true if consumed).
 func (b *Browser) assistKey(e platform.KeyEvent) bool {
-	if !b.as.open || b.fx.menu != nil { // an open list menu takes the keys (browse.go)
+	if b.as == nil || !b.as.open || b.fx.menu != nil { // an open list menu takes the keys (browse.go)
 		return false
 	}
 	if b.assistModeKey(e) { // the YOLO dialog (assistant_mode.go)
@@ -783,7 +809,7 @@ func (b *Browser) assistKey(e platform.KeyEvent) bool {
 
 // assistTick repaints while output streams or the caret blinks.
 func (b *Browser) assistTick() {
-	if !b.as.open {
+	if b.as == nil || !b.as.open {
 		return
 	}
 	b.as.mu.Lock()
@@ -805,6 +831,12 @@ func (b *Browser) assistTick() {
 // ---------------------------------------------------------------------------
 // Chat state
 
+func (as *assistWin) hasTouchedPrivate() bool {
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	return as.touchedPrivate
+}
+
 func (b *Browser) assistNewChat() {
 	b.assistStop()
 	b.as.mu.Lock()
@@ -813,6 +845,7 @@ func (b *Browser) assistNewChat() {
 	b.as.session = ""
 	b.as.usage = assistant.Usage{}
 	b.as.chatID, b.as.created, b.as.label = "", time.Time{}, ""
+	b.as.touchedPrivate = false
 	b.as.pageSent = nil
 	b.as.streamItem, b.as.streamBuf = nil, strings.Builder{}
 	b.as.ver++
@@ -846,7 +879,7 @@ func (as *assistWin) addLocked(it *chatItem) {
 
 // assistDev is the panel's window rectangle (device px).
 func (b *Browser) assistDev() image.Rectangle {
-	if !b.as.open || b.assistW() <= 0 {
+	if b.as == nil || !b.as.open || b.assistW() <= 0 {
 		return image.Rectangle{}
 	}
 	return image.Rect(b.w-b.assistDevW(), b.ch, b.w, b.h)
@@ -985,12 +1018,13 @@ func (b *Browser) paintAssistPanel(img *image.RGBA) {
 	p.rect(geom.RectXYWH(1, assistHeadH-1, l.w, 1), colBorder)
 
 	// content
+	showHistory := b.as.history && b.assistHistoryOffered()
 	p.c.Save()
 	p.c.ClipRect(l.content)
 	switch {
-	case !ok && !b.as.history:
+	case !ok && !showHistory:
 		b.paintAssistOff(p, l, why, inSettings)
-	case b.as.history:
+	case showHistory:
 		b.paintAssistHistory(p, l)
 	default:
 		b.paintChat(p, l)

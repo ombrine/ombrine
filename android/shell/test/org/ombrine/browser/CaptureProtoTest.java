@@ -97,6 +97,50 @@ public final class CaptureProtoTest {
         } catch (IllegalArgumentException e) { rejected = true; }
         check(rejected, "short Y buffer rejected");
 
+        // 7. Camera ID resolution: empty -> default front/first; malformed non-empty -> null
+        String[] camIds = {"0", "1"};
+        boolean[] camFront = {false, true};
+        check("1".equals(CaptureProto.resolveCameraId(camIds, camFront, "")), "empty picks front camera");
+        check("1".equals(CaptureProto.resolveCameraId(camIds, camFront, null)), "null picks front camera");
+        check("0".equals(CaptureProto.resolveCameraId(camIds, new boolean[]{false, false}, "")), "no front picks first");
+        check("0".equals(CaptureProto.resolveCameraId(camIds, camFront, "android:cam:0")), "exact id match");
+        check(CaptureProto.resolveCameraId(camIds, camFront, "android:cam:99") == null, "unknown id returns null");
+        check(CaptureProto.resolveCameraId(camIds, camFront, "android:cam:") == null, "empty suffix returns null");
+        check(CaptureProto.resolveCameraId(camIds, camFront, "bogus-id") == null, "malformed non-empty id returns null");
+        check(CaptureProto.resolveCameraId(new String[0], new boolean[0], "") == null, "no cameras returns null");
+
+        // 8. CAP_VIDEO_ACK framing validation
+        byte[] goodAck = new byte[CaptureProto.HEADER];
+        ByteBuffer.wrap(goodAck).order(ByteOrder.LITTLE_ENDIAN).putInt(CaptureProto.CAP_VIDEO_ACK).putInt(0);
+        check(CaptureProto.isValidVideoAck(goodAck), "valid video ack accepted");
+        byte[] badTypeAck = new byte[CaptureProto.HEADER];
+        ByteBuffer.wrap(badTypeAck).order(ByteOrder.LITTLE_ENDIAN).putInt(CaptureProto.CAP_AUDIO_DATA).putInt(0);
+        check(!CaptureProto.isValidVideoAck(badTypeAck), "wrong ack type rejected");
+        byte[] badLenAck = new byte[CaptureProto.HEADER];
+        ByteBuffer.wrap(badLenAck).order(ByteOrder.LITTLE_ENDIAN).putInt(CaptureProto.CAP_VIDEO_ACK).putInt(4);
+        check(!CaptureProto.isValidVideoAck(badLenAck), "non-zero ack length rejected");
+        check(!CaptureProto.isValidVideoAck(new byte[4]), "short ack header rejected");
+
+        // 9. Overflow-safe plane stride bounds check: (cw-1)*pixStride = 4*0x40000001
+        //    wraps to 4 in 32-bit int, which would bypass int bounds check and throw IOOBE.
+        rejected = false;
+        try {
+            byte[] ovFrame = new byte[CaptureProto.HEADER + CaptureProto.VIDEO_HEADER + CaptureProto.i420Size(10, 2)];
+            CaptureProto.packYUV420ToI420(10, 2,
+                    ByteBuffer.wrap(new byte[32]), 10, 1,
+                    ByteBuffer.wrap(new byte[32]), 32, 0x40000001,
+                    ByteBuffer.wrap(new byte[32]), 5, 1, ovFrame, off);
+        } catch (IllegalArgumentException e) { rejected = true; }
+        check(rejected, "overflowing U pixStride rejected with IllegalArgumentException");
+        rejected = false;
+        try {
+            byte[] ovFrame = new byte[CaptureProto.HEADER + CaptureProto.VIDEO_HEADER + CaptureProto.i420Size(4, 6)];
+            CaptureProto.packYUV420ToI420(4, 6,
+                    ByteBuffer.wrap(new byte[32]), 0x40000001, 1,
+                    ByteBuffer.wrap(new byte[32]), 4, 1, ByteBuffer.wrap(new byte[32]), 4, 1, ovFrame, off);
+        } catch (IllegalArgumentException e) { rejected = true; }
+        check(rejected, "overflowing Y rowStride rejected");
+
         if (failures > 0) {
             System.out.println(failures + " failure(s)");
             System.exit(1);

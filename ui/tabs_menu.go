@@ -69,10 +69,10 @@ func (b *Browser) tabMenuEntries(t *tab) []menuEntry {
 		es = append(es, menuEntry{label: i18n.T("tabs_menu.pin", "Pin"), act: func() { b.setPinned(t, true) }})
 	}
 	if site := t.siteKey(); site != "" {
-		if b.siteMuted(site) {
-			es = append(es, menuEntry{label: i18n.T("tabs_menu.unmute_site", "Unmute site"), act: func() { b.setSiteMuted(site, false) }})
+		if b.tabSiteMuted(t, site) {
+			es = append(es, menuEntry{label: i18n.T("tabs_menu.unmute_site", "Unmute site"), act: func() { b.setTabSiteMuted(t, site, false) }})
 		} else {
-			es = append(es, menuEntry{label: i18n.T("tabs_menu.mute_site", "Mute site"), act: func() { b.setSiteMuted(site, true) }})
+			es = append(es, menuEntry{label: i18n.T("tabs_menu.mute_site", "Mute site"), act: func() { b.setTabSiteMuted(t, site, true) }})
 		}
 	}
 	es = append(es,
@@ -118,7 +118,12 @@ func (b *Browser) groupSubmenu(t *tab) []menuEntry {
 
 // newTabRightOf opens a new tab right of t (in t's group).
 func (b *Browser) newTabRightOf(t *tab) {
-	nt := b.newTab("")
+	var nt *tab
+	if t != nil && t.priv {
+		b.withPrivateTab(func() { nt = b.newTab("") })
+	} else {
+		nt = b.newTab("")
+	}
 	if nt == nil {
 		return
 	}
@@ -134,7 +139,12 @@ func (b *Browser) duplicateTab(t *tab) {
 	if t.x.disc != nil {
 		u = t.x.disc.url
 	}
-	nt := b.newTabIn("", t.ctr.id) // containers.go: same container
+	var nt *tab
+	if t.priv {
+		b.withPrivateTab(func() { nt = b.newTab("") })
+	} else {
+		nt = b.newTabIn("", t.ctr.id) // containers.go: same container
+	}
 	if nt == nil {
 		return
 	}
@@ -191,7 +201,11 @@ func (b *Browser) tabShortcut(e platform.KeyEvent) bool {
 	case ctrl && !shift && !alt && key == "n":
 		_, _ = b.openNewWindow() // alwaysprivate.go: private while "Always open private windows" is on
 	case ctrl && shift && !alt && key == "n":
-		_, _ = b.openPrivateWindow() // windows.go
+		if b.canOpenPrivateTabs() {
+			b.openNewPrivateTab()
+		} else {
+			_, _ = b.openPrivateWindow() // windows.go
+		}
 	case (ctrl && !shift && !alt || altTabDigits(e)) && len(e.Key) == 1 && e.Key[0] >= '1' && e.Key[0] <= '9':
 		// Ctrl+1..8: tab n; Ctrl+9: last tab (also Alt+1..9 on Linux)
 		if len(b.tabs) == 0 {

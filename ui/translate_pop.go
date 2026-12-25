@@ -48,7 +48,7 @@ func (b *Browser) xlMenuEntry(t *tab, m engine.ContextMenu, es []menuEntry) []me
 	if sel == "" || t == nil || !assistPageAllowed(m.PageURL) || !assistPageAllowed(m.FrameURL) {
 		return es
 	}
-	if ok, _ := b.assistEnabled(); !ok {
+	if ok, _ := b.assistEnabledFor(t); !ok {
 		return es
 	}
 	frame := m.FrameURL
@@ -63,6 +63,9 @@ func (b *Browser) xlMenuEntry(t *tab, m engine.ContextMenu, es []menuEntry) []me
 // xlTranslateSelection starts the translation of sel (selected in the
 // document at frame) and opens the popup.
 func (b *Browser) xlTranslateSelection(t *tab, frame, sel string, at geom.Point) {
+	if ok, _ := b.assistEnabledFor(t); !ok {
+		return
+	}
 	c, have := b.currentChoice()
 	if !have {
 		return

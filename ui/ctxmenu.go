@@ -160,7 +160,12 @@ func (b *Browser) openSearchTab(q string) {
 		q = clipText(q, 2048)
 	}
 	u := b.searchFor(q)
-	t := b.newTab("")
+	var t *tab
+	if b.curPrivate() {
+		b.withPrivateTab(func() { t = b.newTab("") })
+	} else {
+		t = b.newTab("")
+	}
 	if t == nil {
 		return
 	}
@@ -216,7 +221,12 @@ func (b *Browser) viewSource(t *tab) {
 		return
 	}
 	u := "view-source:" + t.url
-	nt := b.newTab("")
+	var nt *tab
+	if t.priv {
+		b.withPrivateTab(func() { nt = b.newTab("") })
+	} else {
+		nt = b.newTab("")
+	}
 	if nt == nil {
 		return
 	}

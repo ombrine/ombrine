@@ -49,7 +49,11 @@ func (b *Browser) searchResults() []*tab {
 	s := b.tx.search
 	q := strings.ToLower(strings.TrimSpace(string(s.text)))
 	var out []*tab
+	curPriv := b.curPrivate()
 	for _, t := range b.tabs {
+		if b.isTabPrivate(t) != curPriv {
+			continue
+		}
 		u := t.url
 		if t.x.disc != nil {
 			u = t.x.disc.url

@@ -798,7 +798,7 @@ func (b *Browser) devRect(r geom.Rect) image.Rectangle {
 // paintTab): a violet line along its top and a dot on its icon.
 func (b *Browser) paintAgentTabMark(p *painter, t *tab, r geom.Rect) {
 	aa := b.ag.aa
-	if aa == nil || !b.ag.v.live || !aa.ownedTab(t) {
+	if aa == nil || !b.ag.v.live || b.isTabPrivate(t) || !aa.ownedTab(t) {
 		return
 	}
 	p.rect(geom.RectXYWH(r.Min.X+6, r.Min.Y, r.W()-12, 2.5), colAgent)

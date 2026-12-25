@@ -899,6 +899,9 @@ func (b *Browser) assistAXText(it *chatItem, k int, width float64, bounds geom.R
 // assistAXSel returns the chat selection as document positions in the
 // rows' text leaves (ok false: none, or not among the exposed rows).
 func (b *Browser) assistAXSel() (a11y.Position, a11y.Position, bool) {
+	if b.as == nil {
+		return a11y.Position{}, a11y.Position{}, false
+	}
 	s := &b.as.sel
 	if s.empty() || !b.as.open || b.as.history {
 		return a11y.Position{}, a11y.Position{}, false

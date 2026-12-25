@@ -96,8 +96,12 @@ func (b *Browser) openFindBar() {
 	f := b.findOf(t)
 	if !f.open {
 		f.open = true
-		if f.field.text() == "" && b.fx.lastFind != "" {
-			f.field.set(b.fx.lastFind)
+		last := b.fx.lastFind
+		if b.isTabPrivate(t) {
+			last = b.privTabs.lastFind
+		}
+		if f.field.text() == "" && last != "" {
+			f.field.set(last)
 		}
 		f.query = ""
 		b.runFind(t, f, false, false)
@@ -135,7 +139,11 @@ func (b *Browser) closeFindBar(selectActive bool) {
 func (b *Browser) runFind(t *tab, f *findState, findNext, backward bool) {
 	q := f.field.text()
 	if q != "" {
-		b.fx.lastFind = q
+		if b.isTabPrivate(t) {
+			b.privTabs.lastFind = q
+		} else {
+			b.fx.lastFind = q
+		}
 	}
 	if q != f.query {
 		f.query = q

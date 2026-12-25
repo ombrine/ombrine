@@ -368,7 +368,7 @@ func (b *Browser) assistButtonAX(btn func(id a11y.NodeID, item, name string, ena
 	n := btn(axAssistBtn, "assistant", i18n.T("toolbar_custom.assistant", "AI assistant"), true, b.assistButtonRect())
 	n.Role = a11y.RoleToggleButton
 	n.States |= a11y.StatePressable
-	if b.as.open {
+	if b.as != nil && b.as.open {
 		n.States |= a11y.StatePressed
 	}
 	n.KeyShortcuts = assistShortcut()

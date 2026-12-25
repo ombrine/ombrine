@@ -122,7 +122,7 @@ func (b *Browser) xlBarState(t *tab) (string, []xlBtn) {
 	} else {
 		bs = append(bs, xlBtn{id: "orig", label: i18n.T("translate_bar.show_original", "Show original")})
 	}
-	if !b.xlPrivate() {
+	if !b.xlPrivate(t) {
 		var s assistant.Settings
 		if x := b.assistApp(); x != nil {
 			s = x.settings()
@@ -132,8 +132,8 @@ func (b *Browser) xlBarState(t *tab) (string, []xlBtn) {
 		} else if from != xlLangName("") {
 			bs = append(bs, xlBtn{id: "always", label: i18n.T("translate_bar.always_lang", "Always translate {lang}", "lang", from)})
 		}
+		bs = append(bs, xlBtn{id: "never", label: i18n.T("translate_bar.never_site", "Never translate this site")})
 	}
-	bs = append(bs, xlBtn{id: "never", label: i18n.T("translate_bar.never_site", "Never translate this site")})
 	return msg, bs
 }
 
@@ -260,7 +260,7 @@ func (b *Browser) xlBarDo(t *tab, name string) {
 		b.xlRetry(t)
 	case "always":
 		x := b.assistApp()
-		if x == nil || b.xlPrivate() {
+		if x == nil || b.xlPrivate(t) {
 			return
 		}
 		s := x.settings()
@@ -273,7 +273,7 @@ func (b *Browser) xlBarDo(t *tab, name string) {
 		}
 	case "confirm":
 		x := b.assistApp()
-		if x == nil || b.xlPrivate() || b.xl.confirm != t {
+		if x == nil || b.xlPrivate(t) || b.xl.confirm != t {
 			return
 		}
 		s := x.settings()
@@ -285,7 +285,7 @@ func (b *Browser) xlBarDo(t *tab, name string) {
 		b.xl.confirm = nil
 	case "never":
 		x := b.assistApp()
-		if x == nil {
+		if x == nil || b.xlPrivate(t) {
 			return
 		}
 		s := x.settings()
@@ -513,16 +513,18 @@ func (b *Browser) xlLangMenu(t *tab, keyboard bool) {
 		}
 		return out
 	}})
-	es = append(es, menuEntry{sep: true})
-	from := xlLangName(run.lang)
-	if !b.xlPrivate() && assistant.LanguageName(run.lang) != "" {
-		var s assistant.Settings
-		if x := b.assistApp(); x != nil {
-			s = x.settings()
+	if !b.xlPrivate(t) {
+		es = append(es, menuEntry{sep: true})
+		from := xlLangName(run.lang)
+		if assistant.LanguageName(run.lang) != "" {
+			var s assistant.Settings
+			if x := b.assistApp(); x != nil {
+				s = x.settings()
+			}
+			es = append(es, menuEntry{label: i18n.T("translate_bar.always_lang", "Always translate {lang}", "lang", from), hint: check(s.AlwaysTranslates(run.lang) && s.TranslateAutoOK),
+				act: func() { b.xlBarDo(t, "always") }})
 		}
-		es = append(es, menuEntry{label: i18n.T("translate_bar.always_lang", "Always translate {lang}", "lang", from), hint: check(s.AlwaysTranslates(run.lang) && s.TranslateAutoOK),
-			act: func() { b.xlBarDo(t, "always") }})
+		es = append(es, menuEntry{label: i18n.T("translate_bar.never_site", "Never translate this site"), act: func() { b.xlBarDo(t, "never") }})
 	}
-	es = append(es, menuEntry{label: i18n.T("translate_bar.never_site", "Never translate this site"), act: func() { b.xlBarDo(t, "never") }})
 	b.openMenu(es, anchor, false, keyboard)
 }

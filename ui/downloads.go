@@ -55,9 +55,10 @@ const (
 
 // dlShared is the download manager of one profile and its windows.
 type dlShared struct {
-	m    *download.Manager
-	mu   sync.Mutex
-	wins []*Browser
+	m      *download.Manager
+	dlStop func() // stops publishDownloads goroutine
+	mu     sync.Mutex
+	wins   []*Browser
 }
 
 var dlReg struct {
@@ -104,34 +105,39 @@ type dlPrompt struct {
 
 // downloadsUI is the window's downloads state (Browser.dl).
 type downloadsUI struct {
-	s       *dlShared
-	m       *download.Manager
-	session map[int64]bool // downloads started in this run
-	items   []download.Item
-	open    bool
-	auto    bool // opened by a download start: closes by itself
-	opened  time.Time
-	over    bool   // the pointer is over the bubble
-	focus   string // keyboard-focused bubble control id ("" when unfocused)
-	hover   string
-	press   string
-	prompts []dlPrompt
-	waiting []dlPrompt // prompts of background tabs, shown with their tab
-	confirm int64      // "open anyway?" asked for this download
-	msg     string
-	unseen  bool // a download finished since the bubble was last open
-	dirty   bool
-	shown   image.Rectangle
-	save    *saveDialog
-	saveQ   []saveQueued // waiting file dialogs (filedialogs.go)
-	native  bool         // a system file dialog is open (filedialogs.go)
-	eatUp   bool
+	s        *dlShared
+	m        *download.Manager
+	session  map[int64]bool           // downloads started in this run
+	states   map[int64]download.State // last seen states of regular downloads
+	lastPriv bool                     // whether items/bubble currently show the private session
+	items    []download.Item
+	open     bool
+	auto     bool // opened by a download start: closes by itself
+	opened   time.Time
+	over     bool   // the pointer is over the bubble
+	focus    string // keyboard-focused bubble control id ("" when unfocused)
+	hover    string
+	press    string
+	prompts  []dlPrompt
+	waiting  []dlPrompt // prompts of background tabs, shown with their tab
+	confirm  int64      // "open anyway?" asked for this download
+	msg      string
+	unseen   bool // a download finished since the bubble was last open
+	dirty    bool
+	shown    image.Rectangle
+	save     *saveDialog
+	saveQ    []saveQueued // waiting file dialogs (filedialogs.go)
+	native   bool         // a system file dialog is open (filedialogs.go)
+	eatUp    bool
 }
 
 func init() {
 	menuDownloads = func(b *Browser) { b.openInternal("about:downloads") }
-	printSaved = func(b *Browser, path string, size int64) {
-		if m := b.tabDownloads(b.cur()); m != nil {
+	printSaved = func(b *Browser, t *tab, path string, size int64) {
+		if t != nil && t.priv && !b.hasTab(t) {
+			return // private tab closed while save was in flight: never write to regular history
+		}
+		if m := b.tabDownloads(t); m != nil {
 			m.AddFile(path, size, "")
 		}
 	}
@@ -190,8 +196,8 @@ func (b *Browser) initDownloads() {
 				s.each(func(w *Browser) { w.downloadStarted(it, w == s.window()) }, true)
 			},
 		})
-		s.m.Subscribe(func() { s.each(func(w *Browser) { w.downloadsChanged() }, false) })
-		publishDownloads(s.m) // mobile.go: Android's shared Downloads
+		s.m.Subscribe(func() { s.each(func(w *Browser) { w.downloadsChanged(false) }, false) })
+		s.dlStop = publishDownloads(s.m) // mobile.go: Android's shared Downloads
 		dlReg.byProf[prof] = s
 	}
 	s.mu.Lock()
@@ -235,6 +241,10 @@ func (b *Browser) closeDownloads() {
 	}
 	dlReg.mu.Unlock()
 	if last {
+		if s.dlStop != nil {
+			s.dlStop()
+			s.dlStop = nil
+		}
 		s.m.Close()
 	}
 }
@@ -245,38 +255,142 @@ func (b *Browser) downloadStarted(it download.Item, main bool) {
 		return
 	}
 	b.dl.session[it.ID] = true
-	b.refreshDownloads()
-	if main && b.chromeShown() && b.dl.save == nil {
+	if b.dl.states == nil {
+		b.dl.states = map[int64]download.State{}
+	}
+	if _, ok := b.dl.states[it.ID]; !ok {
+		b.dl.states[it.ID] = it.State
+	}
+	if !b.curTabPrivate() {
+		b.refreshDownloads()
+	}
+	if main && !b.curPrivate() && b.chromeShown() && b.dl.save == nil {
 		b.openDownloadsBubble(true)
 	}
 	b.dirtyCh = true
 }
 
-// downloadsChanged refreshes the snapshot after a manager change.
-func (b *Browser) downloadsChanged() {
-	before := map[int64]download.State{}
-	for _, it := range b.dl.items {
-		before[it.ID] = it.State
+// privateDownloadStarted tracks an in-window private tab download and
+// shows the button/bubble while a private tab is active.
+func (b *Browser) privateDownloadStarted(it download.Item) {
+	if b.privTabs.dl == nil {
+		return
+	}
+	if b.privTabs.dlSession == nil {
+		b.privTabs.dlSession = map[int64]bool{}
+	}
+	b.privTabs.dlSession[it.ID] = true
+	if b.privTabs.dlStates == nil {
+		b.privTabs.dlStates = map[int64]download.State{}
+	}
+	if _, ok := b.privTabs.dlStates[it.ID]; !ok {
+		b.privTabs.dlStates[it.ID] = it.State
+	}
+	if b.curTabPrivate() {
+		b.refreshDownloads()
+	}
+	if b.curPrivate() && b.chromeShown() && b.dl.save == nil {
+		b.openDownloadsBubble(true)
+	}
+	b.dirtyCh = true
+}
+
+// curTabPrivate reports whether the currently active tab is an in-window
+// private tab (distinct from a private window).
+func (b *Browser) curTabPrivate() bool {
+	t := b.cur()
+	return t != nil && t.priv
+}
+
+func (b *Browser) dlUnseen() bool {
+	if b.curTabPrivate() {
+		return b.privTabs.dlUnseen
+	}
+	return b.dl.unseen
+}
+
+func (b *Browser) setDLUnseen(v bool) {
+	if b.curTabPrivate() {
+		b.privTabs.dlUnseen = v
+		return
+	}
+	b.dl.unseen = v
+}
+
+// activeDownloadManager returns the download manager and session ID set
+// for the currently shown tab (never lazily creating the private manager).
+func (b *Browser) activeDownloadManager() (*download.Manager, map[int64]bool) {
+	if b.curTabPrivate() {
+		return b.privTabs.dl, b.privTabs.dlSession
+	}
+	return b.dl.m, b.dl.session
+}
+
+// syncDownloadsSession aligns the downloads bubble, items and prompts
+// with the currently active tab's session (regular vs in-window private).
+func (b *Browser) syncDownloadsSession() {
+	priv := b.curTabPrivate()
+	if priv != b.dl.lastPriv {
+		b.dl.lastPriv = priv
+		b.closeDownloadsBubble()
+		b.refreshDownloads()
+	}
+	b.syncDownloadPrompts()
+}
+
+// downloadsChanged refreshes the snapshot after a manager change for the
+// regular (priv=false) or in-window private (priv=true) session.
+func (b *Browser) downloadsChanged(priv bool) {
+	var m *download.Manager
+	var sess map[int64]bool
+	var states *map[int64]download.State
+	if priv {
+		m, sess, states = b.privTabs.dl, b.privTabs.dlSession, &b.privTabs.dlStates
+	} else {
+		m, sess, states = b.dl.m, b.dl.session, &b.dl.states
+	}
+	if m == nil {
+		return
+	}
+	if *states == nil {
+		*states = map[int64]download.State{}
+	}
+	active := priv == b.curTabPrivate()
+	nextStates := make(map[int64]download.State, len(*states))
+	for _, it := range m.List() {
+		if !sess[it.ID] && !it.State.Active() {
+			continue
+		}
+		if prev, ok := (*states)[it.ID]; ok && prev != it.State && it.State == download.StateComplete && !(b.dl.open && active) {
+			if priv {
+				b.privTabs.dlUnseen = true
+			} else {
+				b.dl.unseen = true
+			}
+		}
+		nextStates[it.ID] = it.State
+	}
+	*states = nextStates
+	if !active {
+		return
 	}
 	b.refreshDownloads()
-	for _, it := range b.dl.items {
-		if s, ok := before[it.ID]; ok && s != it.State && it.State == download.StateComplete && !b.dl.open {
-			b.dl.unseen = true
-		}
-	}
 	b.dirtyCh = true
 	b.dl.dirty = true
 }
 
-// refreshDownloads takes the snapshot of this run's downloads.
+// refreshDownloads takes the snapshot of this run's downloads for the
+// active tab's session (regular or in-window private).
 func (b *Browser) refreshDownloads() {
-	if b.dl.m == nil {
+	b.dl.lastPriv = b.curTabPrivate()
+	m, sess := b.activeDownloadManager()
+	b.dl.items = b.dl.items[:0]
+	if m == nil {
 		return
 	}
-	all := b.dl.m.List()
-	b.dl.items = b.dl.items[:0]
+	all := m.List()
 	for _, it := range all {
-		if b.dl.session[it.ID] || it.State.Active() {
+		if sess[it.ID] || it.State.Active() {
 			b.dl.items = append(b.dl.items, it)
 		}
 	}
@@ -389,7 +503,7 @@ func (b *Browser) paintDownloadsButton(p *painter) {
 		p.c.Fill(&dot, gfx.NonZero, colWarn)
 		p.line(bx, by-3, bx, by+0.5, 1.6, colOnBadge)
 		p.line(bx, by+2.2, bx, by+2.8, 1.6, colOnBadge)
-	} else if !active && b.dl.unseen {
+	} else if !active && b.dlUnseen() {
 		var dot gfx.Path
 		dot.Arc(r.Max.X-7, r.Min.Y+7, 3.5, 0, 2*math.Pi, false)
 		p.c.Fill(&dot, gfx.NonZero, colFocus)
@@ -430,14 +544,14 @@ func (b *Browser) openDownloadsBubble(auto bool) {
 	if b.addrFocus && !auto {
 		b.blurAddress()
 	}
-	if b.dl.m != nil {
-		go b.dl.m.Refresh()
+	if m, _ := b.activeDownloadManager(); m != nil {
+		go m.Refresh()
 	}
 	b.refreshDownloads()
 	b.dl.open, b.dl.auto, b.dl.opened = true, auto, time.Now()
 	b.dl.confirm, b.dl.msg, b.dl.focus = 0, "", ""
 	if !auto {
-		b.dl.unseen = false
+		b.setDLUnseen(false)
 		b.acc.kfocus = ""
 		b.dlFocusFirst()
 	}
@@ -1150,7 +1264,7 @@ func (b *Browser) downloadsAction(hit string) {
 	if b.dlActionEarly(hit) {
 		return
 	}
-	m := b.dl.m
+	m, _ := b.activeDownloadManager()
 	b.dl.dirty, b.dirtyCh = true, true
 	switch {
 	case hit == "close":
@@ -1236,6 +1350,7 @@ func (b *Browser) downloadShell(fn func() error) {
 // silent console warning.
 func (b *Browser) showInFolder(m *download.Manager, id int64) {
 	b.dl.msg = ""
+	priv := m != nil && m == b.privTabs.dl
 	go func() {
 		err := m.ShowInFolder(id)
 		if err == nil {
@@ -1250,7 +1365,13 @@ func (b *Browser) showInFolder(m *download.Manager, id int64) {
 			}
 			dir := filepath.Dir(it.Path)
 			b.closeDownloadsBubble() // it would cover the notice
-			if t := b.newTab(""); t != nil {
+			var t *tab
+			if priv {
+				b.withPrivateTab(func() { t = b.newTab("") })
+			} else {
+				t = b.newTab("")
+			}
+			if t != nil {
 				u := netload.FilePathToURL(dir)
 				b.addrFocus = false
 				b.setAddrOptimistic(t, u)
@@ -2051,11 +2172,13 @@ func saveFieldIndex(p *painter, field []rune, tx, x float64) int {
 // dlConfigure gives a tab's engine page the download manager.
 func (b *Browser) dlConfigure(t *tab, cfg *engine.Config) {
 	if t != nil && t.priv {
-		if pm := b.privateTabDownloads(); pm != nil {
-			cfg.Downloads = pm
-			if b.prof != nil {
-				cfg.RegularDownloads = func() (*download.Manager, func()) { return lendDownloads(b.prof) }
-			}
+		pm := b.privateTabDownloads()
+		if pm == nil {
+			return // never fall back to regular downloads for a private tab
+		}
+		cfg.Downloads = pm
+		if b.prof != nil {
+			cfg.RegularDownloads = func() (*download.Manager, func()) { return lendDownloads(b.prof) }
 		}
 	}
 	if cfg.Downloads == nil {
@@ -2098,7 +2221,7 @@ func (b *Browser) dlTabClosed(t *tab) {
 	for _, pr := range drop {
 		pr.decide(false, false)
 	}
-	if m := b.tabDownloads(t); m != nil && t.page != nil {
+	if m := b.existingTabDownloads(t); m != nil && t.page != nil {
 		m.ForgetTab(t.page)
 	}
 }

@@ -119,7 +119,8 @@ type jsView struct {
 
 func (b *Browser) jsViewOf(t *tab) jsView {
 	var v jsView
-	if t == nil || b.prof == nil {
+	prof := b.tabProfile(t)
+	if t == nil || prof == nil {
 		return v
 	}
 	u, err := url.Parse(t.url)
@@ -131,7 +132,7 @@ func (b *Browser) jsViewOf(t *tab) jsView {
 		return v
 	}
 	v.usable = true
-	ps := b.prof.Prefs()
+	ps := prof.Prefs()
 	v.saved = ps.For(u).JSTier
 	if ss, ok := ps.Site(v.key); ok && v.key != "file:" {
 		v.remembered = ss.JavaScript != profile.ToggleDefault

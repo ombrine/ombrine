@@ -164,6 +164,12 @@ func alwaysPrivateAction(c *engine.SettingsContext, f url.Values) string {
 // then opens a private window too).
 func (b *Browser) newWindowItems() []popItem {
 	if !b.canOpenWindows() {
+		if b.canOpenPrivateTabs() {
+			return []popItem{{kind: itemAction, id: "newprivate", label: i18n.T("phone_layout.new_private_tab", "New private tab"), hint: accelLabel(true, "N"), act: func() {
+				b.closePopup()
+				b.openNewPrivateTab()
+			}}}
+		}
 		return nil
 	}
 	private := popItem{kind: itemAction, id: "newprivate", label: i18n.T("alwaysprivate.new_private", "New private window"), hint: accelLabel(true, "N"), act: func() {

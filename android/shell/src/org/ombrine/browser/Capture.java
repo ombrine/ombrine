@@ -41,8 +41,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -64,8 +69,13 @@ final class Capture {
 
     private final Shell shell;
     private final Context app;
+    private final ExecutorService devsExec = newSingleDaemonExecutor("ombrine-cap-devs");
+    private final ExecutorService audioExec = newSingleDaemonExecutor("ombrine-mic-open");
+    private final ExecutorService videoExec = newSingleDaemonExecutor("ombrine-cam-open");
     private final List<AudioSession> audioSessions = new ArrayList<>();
     private final List<VideoSession> videoSessions = new ArrayList<>();
+    private final Map<String, VideoSession> lastVideoByCam = new HashMap<>();
+    private VideoSession pendingVideo;
     private boolean stopped; // true while Activity is stopped (background)
     private int closeGen;    // bumped on every closeAll() to catch concurrent opens
 
@@ -74,10 +84,20 @@ final class Capture {
         this.app = app;
     }
 
+    private static ExecutorService newSingleDaemonExecutor(final String name) {
+        return Executors.newSingleThreadExecutor(new ThreadFactory() {
+            @Override public Thread newThread(Runnable r) {
+                Thread t = new Thread(r, name);
+                t.setDaemon(true);
+                return t;
+            }
+        });
+    }
+
     // ---- device enumeration (no runtime permission needed) ------------------
 
     void listDevices(final int req) {
-        new Thread(new Runnable() { public void run() {
+        devsExec.execute(new Runnable() { public void run() {
             List<String> items = new ArrayList<>();
             int count = 0;
 
@@ -161,7 +181,7 @@ final class Capture {
                 }
             }
             shell.reply(req, Wire.OK, items.toArray(new String[0]));
-        }}, "ombrine-cap-devs").start();
+        }});
     }
 
     // ---- runtime permissions ------------------------------------------------
@@ -208,15 +228,18 @@ final class Capture {
     void closeAll() {
         List<AudioSession> as;
         List<VideoSession> vs;
+        VideoSession pending;
         synchronized (this) {
             closeGen++;
             as = new ArrayList<>(audioSessions);
             audioSessions.clear();
             vs = new ArrayList<>(videoSessions);
             videoSessions.clear();
+            pending = pendingVideo;
         }
         for (AudioSession s : as) s.close();
         for (VideoSession s : vs) s.close();
+        if (pending != null) pending.close();
     }
 
     // ---- audio capture (AudioRecord) ----------------------------------------
@@ -227,7 +250,7 @@ final class Capture {
             shell.replyError(req, Wire.CANCELLED, "microphone permission not granted");
             return;
         }
-        int rate, ch, frames;
+        final int rate, ch, frames;
         try {
             if (items.length != 4) throw new IllegalArgumentException("bad audio capture request");
             rate = Integer.parseInt(items[1]);
@@ -242,21 +265,34 @@ final class Capture {
             return;
         }
         final boolean voice = (flags & CaptureProto.FLAG_VOICE) != 0;
+        audioExec.execute(new Runnable() { public void run() {
+            openAudioAsync(req, rate, ch, frames, voice, fd);
+        }});
+    }
+
+    private void openAudioAsync(int req, int rate, int ch, int frames, boolean voice, FileDescriptor fd) {
         final int myGen;
+        int rejectStatus = 0;
+        String rejectMsg = null;
         synchronized (this) {
             if (stopped) {
-                Wire.closeQuietly(fd);
-                shell.replyError(req, Wire.CANCELLED, "app in background");
-                return;
+                rejectStatus = Wire.CANCELLED;
+                rejectMsg = "app in background";
+                myGen = 0;
+            } else if (audioSessions.size() >= MAX_AUDIO_STREAMS) {
+                rejectStatus = Wire.ERROR;
+                rejectMsg = "too many audio capture streams";
+                myGen = 0;
+            } else {
+                myGen = closeGen;
             }
-            if (audioSessions.size() >= MAX_AUDIO_STREAMS) {
-                Wire.closeQuietly(fd);
-                shell.replyError(req, Wire.ERROR, "too many audio capture streams");
-                return;
-            }
-            myGen = closeGen;
         }
-        AudioSession s;
+        if (rejectMsg != null) {
+            Wire.closeQuietly(fd);
+            shell.replyError(req, rejectStatus, rejectMsg);
+            return;
+        }
+        final AudioSession s;
         try {
             s = new AudioSession(fd, rate, ch, frames, voice);
         } catch (Exception e) {
@@ -265,22 +301,43 @@ final class Capture {
             shell.replyError(req, Wire.ERROR, e.getMessage() != null ? e.getMessage() : e.toString());
             return;
         }
+        boolean cancelled = false;
         synchronized (this) {
             if (stopped || closeGen != myGen) {
-                s.close();
-                s.releaseResources();
-                shell.replyError(req, Wire.CANCELLED, "app in background");
-                return;
+                cancelled = true;
+            } else {
+                audioSessions.add(s);
             }
-            audioSessions.add(s);
+        }
+        if (cancelled) {
+            s.close();
+            s.releaseResources();
+            shell.replyError(req, Wire.CANCELLED, "app in background");
+            return;
         }
         shell.reply(req, Wire.OK, new String[]{Integer.toString(s.rate), Integer.toString(s.procFlags)});
+        s.fdRefs.incrementAndGet(); // reference held by watchPeerClose()
         Thread eof = new Thread(new Runnable() { public void run() { s.watchPeerClose(); } }, "ombrine-mic-eof");
         eof.setDaemon(true);
-        eof.start();
+        try {
+            eof.start();
+        } catch (Throwable t) {
+            s.releaseFd();
+            s.close();
+            synchronized (this) { audioSessions.remove(s); }
+            s.releaseResources();
+            return;
+        }
         Thread t = new Thread(s, "ombrine-mic");
+        t.setDaemon(true);
         t.setPriority(Thread.MAX_PRIORITY);
-        t.start();
+        try {
+            t.start();
+        } catch (Throwable err) {
+            s.close();
+            synchronized (this) { audioSessions.remove(s); }
+            s.releaseResources();
+        }
     }
 
     private final class AudioSession implements Runnable {
@@ -293,6 +350,7 @@ final class Capture {
         final AutomaticGainControl agc;
         final AtomicBoolean closed = new AtomicBoolean(false);
         final AtomicBoolean released = new AtomicBoolean(false);
+        final AtomicInteger fdRefs = new AtomicInteger(1); // owner/run + optional eof watcher
 
         AudioSession(FileDescriptor fd, int rate, int ch, int frames, boolean voice) {
             this.fd = fd;
@@ -313,48 +371,63 @@ final class Capture {
                             .build())
                     .setBufferSizeInBytes(bufBytes)
                     .build();
-            if (r.getState() != AudioRecord.STATE_INITIALIZED) {
-                r.release();
-                throw new IllegalStateException("AudioRecord failed to initialize");
-            }
             int pf = 0;
             AcousticEchoCanceler a = null;
             NoiseSuppressor n = null;
             AutomaticGainControl g = null;
-            if (voice) {
-                int sid = r.getAudioSessionId();
-                try {
-                    if (AcousticEchoCanceler.isAvailable()) {
-                        a = AcousticEchoCanceler.create(sid);
-                        if (a != null) { a.setEnabled(true); if (a.getEnabled()) pf |= CaptureProto.PROC_AEC; }
-                    }
-                } catch (Exception ignored) { }
-                try {
-                    if (NoiseSuppressor.isAvailable()) {
-                        n = NoiseSuppressor.create(sid);
-                        if (n != null) { n.setEnabled(true); if (n.getEnabled()) pf |= CaptureProto.PROC_NS; }
-                    }
-                } catch (Exception ignored) { }
-                try {
-                    if (AutomaticGainControl.isAvailable()) {
-                        g = AutomaticGainControl.create(sid);
-                        if (g != null) { g.setEnabled(true); if (g.getEnabled()) pf |= CaptureProto.PROC_AGC; }
-                    }
-                } catch (Exception ignored) { }
+            FileOutputStream outStream;
+            try {
+                if (r.getState() != AudioRecord.STATE_INITIALIZED) {
+                    throw new IllegalStateException("AudioRecord failed to initialize");
+                }
+                if (voice) {
+                    int sid = r.getAudioSessionId();
+                    try {
+                        if (AcousticEchoCanceler.isAvailable()) {
+                            a = AcousticEchoCanceler.create(sid);
+                            if (a != null) { a.setEnabled(true); if (a.getEnabled()) pf |= CaptureProto.PROC_AEC; }
+                        }
+                    } catch (Exception ignored) { }
+                    try {
+                        if (NoiseSuppressor.isAvailable()) {
+                            n = NoiseSuppressor.create(sid);
+                            if (n != null) { n.setEnabled(true); if (n.getEnabled()) pf |= CaptureProto.PROC_NS; }
+                        }
+                    } catch (Exception ignored) { }
+                    try {
+                        if (AutomaticGainControl.isAvailable()) {
+                            g = AutomaticGainControl.create(sid);
+                            if (g != null) { g.setEnabled(true); if (g.getEnabled()) pf |= CaptureProto.PROC_AGC; }
+                        }
+                    } catch (Exception ignored) { }
+                }
+                outStream = new FileOutputStream(fd);
+                r.startRecording();
+            } catch (RuntimeException e) {
+                try { if (a != null) a.release(); } catch (Exception ignored) { }
+                try { if (n != null) n.release(); } catch (Exception ignored) { }
+                try { if (g != null) g.release(); } catch (Exception ignored) { }
+                try { r.release(); } catch (Exception ignored) { }
+                throw e;
             }
             this.rec = r;
             this.aec = a;
             this.ns = n;
             this.agc = g;
             this.procFlags = pf;
-            this.out = new FileOutputStream(fd);
-            this.rec.startRecording();
+            this.out = outStream;
         }
 
         void close() {
             if (!closed.compareAndSet(false, true)) return;
             try { rec.stop(); } catch (Exception ignored) { }
             try { Os.shutdown(fd, OsConstants.SHUT_RDWR); } catch (Exception ignored) { }
+        }
+
+        void releaseFd() {
+            if (fdRefs.decrementAndGet() == 0) {
+                Wire.closeQuietly(fd);
+            }
         }
 
         void releaseResources() {
@@ -364,20 +437,21 @@ final class Capture {
             try { if (ns != null) ns.release(); } catch (Exception ignored) { }
             try { if (agc != null) agc.release(); } catch (Exception ignored) { }
             try { rec.release(); } catch (Exception ignored) { }
-            Wire.closeQuietly(fd);
+            releaseFd();
         }
 
         /** Watches for Go closing the stream socket so AudioRecord stops immediately. */
         void watchPeerClose() {
-            InputStream in = new FileInputStream(fd);
-            byte[] b = new byte[16];
             try {
+                InputStream in = new FileInputStream(fd);
+                byte[] b = new byte[16];
                 while (!closed.get()) {
                     if (in.read(b) < 0) break;
                 }
             } catch (IOException ignored) {
             } finally {
                 close();
+                releaseFd();
             }
         }
 
@@ -436,9 +510,9 @@ final class Capture {
             shell.replyError(req, Wire.ERROR, e.getMessage());
             return;
         }
-        new Thread(new Runnable() { public void run() {
+        videoExec.execute(new Runnable() { public void run() {
             openVideoAsync(req, devId, wantW, wantH, wantFPS, fd);
-        }}, "ombrine-cam-open").start();
+        }});
     }
 
     private void openVideoAsync(int req, String devId, int wantW, int wantH, int wantFPS, FileDescriptor fd) {
@@ -495,41 +569,86 @@ final class Capture {
             Integer lens = cc.get(CameraCharacteristics.LENS_FACING);
             boolean front = lens != null && lens == CameraCharacteristics.LENS_FACING_FRONT;
 
-            // Close any existing session on the same camera first, and enforce cap.
+            // Close any existing or still-closing session on the same camera
+            // and wait for CameraDevice.close() before reopening it.
             final int myGen;
             List<VideoSession> toClose = new ArrayList<>();
+            VideoSession prevCam = null;
+            int rejectStatus = 0;
+            String rejectMsg = null;
             synchronized (this) {
                 if (stopped) {
-                    Wire.closeQuietly(fd);
-                    shell.replyError(req, Wire.CANCELLED, "app in background");
-                    return;
+                    rejectStatus = Wire.CANCELLED;
+                    rejectMsg = "app in background";
+                    myGen = 0;
+                } else {
+                    for (VideoSession cur : videoSessions) {
+                        if (camId.equals(cur.camId)) toClose.add(cur);
+                    }
+                    if (videoSessions.size() - toClose.size() >= MAX_VIDEO_STREAMS) {
+                        rejectStatus = Wire.ERROR;
+                        rejectMsg = "too many camera streams";
+                        myGen = 0;
+                    } else {
+                        videoSessions.removeAll(toClose);
+                        prevCam = lastVideoByCam.get(camId);
+                        myGen = closeGen;
+                    }
                 }
-                for (VideoSession cur : videoSessions) {
-                    if (camId.equals(cur.camId)) toClose.add(cur);
-                }
-                if (videoSessions.size() - toClose.size() >= MAX_VIDEO_STREAMS) {
-                    Wire.closeQuietly(fd);
-                    shell.replyError(req, Wire.ERROR, "too many camera streams");
-                    return;
-                }
-                videoSessions.removeAll(toClose);
-                myGen = closeGen;
             }
-            for (VideoSession cur : toClose) cur.close();
+            if (rejectMsg != null) {
+                Wire.closeQuietly(fd);
+                shell.replyError(req, rejectStatus, rejectMsg);
+                return;
+            }
+            for (VideoSession cur : toClose) {
+                cur.close();
+                cur.awaitClosed(3000);
+            }
+            if (prevCam != null && !toClose.contains(prevCam)) {
+                prevCam.close();
+                prevCam.awaitClosed(3000);
+            }
 
             vs = new VideoSession(cm, camId, best[0], best[1], actualFPS, fpsRange, sensorOrient, front, fd);
-            if (!vs.start()) {
+            boolean cancelled = false;
+            synchronized (this) {
+                if (stopped || closeGen != myGen) {
+                    cancelled = true;
+                } else {
+                    pendingVideo = vs;
+                    lastVideoByCam.put(camId, vs);
+                }
+            }
+            if (cancelled) {
+                vs.close();
+                shell.replyError(req, Wire.CANCELLED, "app in background");
+                return;
+            }
+            boolean started;
+            try {
+                started = vs.start();
+            } finally {
+                synchronized (this) {
+                    if (pendingVideo == vs) pendingVideo = null;
+                }
+            }
+            if (!started) {
                 vs.close();
                 shell.replyError(req, Wire.ERROR, "camera failed to start");
                 return;
             }
             synchronized (this) {
                 if (stopped || closeGen != myGen) {
-                    vs.close();
-                    shell.replyError(req, Wire.CANCELLED, "app in background");
-                    return;
+                    cancelled = true;
+                } else {
+                    videoSessions.add(vs);
                 }
-                videoSessions.add(vs);
+            }
+            if (cancelled) {
+                vs.close();
+                shell.replyError(req, Wire.CANCELLED, "app in background");
+                return;
             }
             shell.reply(req, Wire.OK, new String[]{
                     Integer.toString(vs.width),
@@ -551,19 +670,14 @@ final class Capture {
     private static String resolveCameraId(CameraManager cm, String devId) throws CameraAccessException {
         String[] ids = cm.getCameraIdList();
         if (ids.length == 0) return null;
-        if (devId != null && devId.startsWith("android:cam:")) {
-            String want = devId.substring("android:cam:".length());
-            for (String id : ids) {
-                if (id.equals(want)) return id;
+        boolean[] isFront = new boolean[ids.length];
+        if (devId == null || devId.isEmpty()) {
+            for (int i = 0; i < ids.length; i++) {
+                Integer lens = cm.getCameraCharacteristics(ids[i]).get(CameraCharacteristics.LENS_FACING);
+                isFront[i] = lens != null && lens == CameraCharacteristics.LENS_FACING_FRONT;
             }
-            return null;
         }
-        // Empty id: default to front camera if available, else first camera.
-        for (String id : ids) {
-            Integer lens = cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
-            if (lens != null && lens == CameraCharacteristics.LENS_FACING_FRONT) return id;
-        }
-        return ids[0];
+        return CaptureProto.resolveCameraId(ids, isFront, devId);
     }
 
     @SuppressWarnings("deprecation")
@@ -598,12 +712,19 @@ final class Capture {
         final Handler handler;
         final AtomicBoolean closed = new AtomicBoolean(false);
         final AtomicInteger inFlight = new AtomicInteger(0);
+        final AtomicInteger fdRefs = new AtomicInteger(1); // teardown on handler + optional ack reader
         final CountDownLatch ready = new CountDownLatch(1);
+        final CountDownLatch closedLatch = new CountDownLatch(1);
         volatile boolean startedOK;
+        volatile Throwable startErr;
 
-        volatile ImageReader reader;
-        volatile CameraDevice device;
-        volatile CameraCaptureSession session;
+        // Owned by handler thread:
+        ImageReader reader;
+        CameraDevice device;
+        CameraCaptureSession session;
+        boolean openPending;
+        boolean teardownRan;
+        boolean finished;
 
         VideoSession(CameraManager cm, String camId, int w, int h, int fps, Range<Integer> fpsRange, int sensorOrient, boolean front, FileDescriptor fd) {
             this.cm = cm;
@@ -618,46 +739,84 @@ final class Capture {
             this.out = new FileOutputStream(fd);
             this.frameBuf = new byte[CaptureProto.HEADER + CaptureProto.VIDEO_HEADER + CaptureProto.i420Size(w, h)];
             this.thread = new HandlerThread("ombrine-cam-" + camId);
+            this.thread.setDaemon(true);
             this.thread.start();
             this.handler = new Handler(this.thread.getLooper());
         }
 
         boolean start() throws CameraAccessException, InterruptedException {
-            reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 3);
-            reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
-                @Override public void onImageAvailable(ImageReader r) { onImage(r); }
-            }, handler);
+            if (closed.get()) return false;
 
             // Start ACK / EOF reader thread so closing the socket on Go side
             // stops and releases the camera immediately.
+            fdRefs.incrementAndGet(); // reference held by readAcks()
             Thread ackThread = new Thread(new Runnable() { public void run() { readAcks(); } }, "ombrine-cam-ack");
             ackThread.setDaemon(true);
-            ackThread.start();
+            try {
+                ackThread.start();
+            } catch (Throwable t) {
+                releaseFd();
+                throw t;
+            }
 
-            cm.openCamera(camId, new CameraDevice.StateCallback() {
-                @Override public void onOpened(CameraDevice cam) {
-                    if (closed.get()) {
-                        cam.close();
-                        ready.countDown();
-                        return;
-                    }
-                    device = cam;
-                    startSession(cam);
+            boolean posted = handler.post(new Runnable() { public void run() {
+                if (closed.get()) {
+                    ready.countDown();
+                    return;
                 }
-                @Override public void onDisconnected(CameraDevice cam) {
-                    cam.close();
+                try {
+                    reader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 3);
+                    reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+                        @Override public void onImageAvailable(ImageReader r) { onImage(r); }
+                    }, handler);
+                    openPending = true;
+                    cm.openCamera(camId, new CameraDevice.StateCallback() {
+                        @Override public void onOpened(CameraDevice cam) {
+                            openPending = false;
+                            if (closed.get()) {
+                                try { cam.close(); } catch (Exception ignored) { }
+                                ready.countDown();
+                                if (teardownRan) finishTeardown();
+                                return;
+                            }
+                            device = cam;
+                            startSession(cam);
+                        }
+                        @Override public void onDisconnected(CameraDevice cam) {
+                            openPending = false;
+                            try { cam.close(); } catch (Exception ignored) { }
+                            ready.countDown();
+                            close();
+                            if (teardownRan) finishTeardown();
+                        }
+                        @Override public void onError(CameraDevice cam, int error) {
+                            Log.w(TAG, "camera " + camId + " error " + error);
+                            openPending = false;
+                            try { cam.close(); } catch (Exception ignored) { }
+                            ready.countDown();
+                            close();
+                            if (teardownRan) finishTeardown();
+                        }
+                    }, handler);
+                } catch (Throwable t) {
+                    openPending = false;
+                    startErr = t;
                     ready.countDown();
                     close();
                 }
-                @Override public void onError(CameraDevice cam, int error) {
-                    Log.w(TAG, "camera " + camId + " error " + error);
-                    cam.close();
-                    ready.countDown();
-                    close();
-                }
-            }, handler);
+            }});
+            if (!posted) {
+                ready.countDown();
+                return false;
+            }
 
             ready.await(8, TimeUnit.SECONDS);
+            Throwable err = startErr;
+            if (err != null) {
+                if (err instanceof CameraAccessException) throw (CameraAccessException) err;
+                if (err instanceof RuntimeException) throw (RuntimeException) err;
+                throw new RuntimeException(err);
+            }
             return startedOK && !closed.get();
         }
 
@@ -729,10 +888,16 @@ final class Capture {
             }
         }
 
+        private void releaseFd() {
+            if (fdRefs.decrementAndGet() == 0) {
+                Wire.closeQuietly(fd);
+            }
+        }
+
         private void readAcks() {
-            InputStream in = new FileInputStream(fd);
-            byte[] hdr = new byte[CaptureProto.HEADER];
             try {
+                InputStream in = new FileInputStream(fd);
+                byte[] hdr = new byte[CaptureProto.HEADER];
                 while (!closed.get()) {
                     int off = 0;
                     while (off < hdr.length) {
@@ -740,14 +905,39 @@ final class Capture {
                         if (n < 0) throw new EOFException();
                         off += n;
                     }
+                    if (!CaptureProto.isValidVideoAck(hdr)) {
+                        throw new IOException("bad video ack frame");
+                    }
                     int cur = inFlight.decrementAndGet();
                     if (cur < 0) inFlight.set(0);
                 }
             } catch (IOException ignored) {
-                // EOF or shutdown: Go closed the camera stream.
+                // EOF, shutdown, or malformed ack: Go closed the camera stream.
             } finally {
                 close();
+                releaseFd();
             }
+        }
+
+        void awaitClosed(long timeoutMs) {
+            try {
+                closedLatch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        /** Runs on handler thread (or fallback when handler is gone). */
+        private void finishTeardown() {
+            if (finished) return;
+            finished = true;
+            closedLatch.countDown();
+            synchronized (Capture.this) {
+                if (lastVideoByCam.get(camId) == VideoSession.this) {
+                    lastVideoByCam.remove(camId);
+                }
+            }
+            thread.quitSafely();
         }
 
         void close() {
@@ -755,16 +945,37 @@ final class Capture {
             synchronized (Capture.this) { videoSessions.remove(this); }
             ready.countDown();
             try { Os.shutdown(fd, OsConstants.SHUT_RDWR); } catch (Exception ignored) { }
-            handler.post(new Runnable() { public void run() {
-                CameraCaptureSession s = session; session = null;
-                if (s != null) try { s.close(); } catch (Exception ignored) { }
-                CameraDevice d = device; device = null;
-                if (d != null) try { d.close(); } catch (Exception ignored) { }
-                ImageReader r = reader; reader = null;
-                if (r != null) try { r.close(); } catch (Exception ignored) { }
-                Wire.closeQuietly(fd);
-                thread.quitSafely();
+            boolean posted = handler.post(new Runnable() { public void run() {
+                teardownRan = true;
+                try {
+                    CameraCaptureSession s = session; session = null;
+                    if (s != null) try { s.close(); } catch (Exception ignored) { }
+                    CameraDevice d = device; device = null;
+                    if (d != null) try { d.close(); } catch (Exception ignored) { }
+                    ImageReader r = reader; reader = null;
+                    if (r != null) try { r.close(); } catch (Exception ignored) { }
+                } finally {
+                    releaseFd();
+                    if (!openPending) {
+                        finishTeardown();
+                    } else {
+                        // Wait briefly for in-flight openCamera() callback so
+                        // a late CameraDevice is closed rather than dropped.
+                        handler.postDelayed(new Runnable() { public void run() {
+                            finishTeardown();
+                        }}, 3000);
+                    }
+                }
             }});
+            if (!posted) {
+                releaseFd();
+                closedLatch.countDown();
+                synchronized (Capture.this) {
+                    if (lastVideoByCam.get(camId) == VideoSession.this) {
+                        lastVideoByCam.remove(camId);
+                    }
+                }
+            }
         }
     }
 }

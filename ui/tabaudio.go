@@ -88,7 +88,7 @@ func (b *Browser) tabMuted(t *tab) bool {
 		return true
 	}
 	site := t.siteKey()
-	return site != "" && b.siteMuted(site)
+	return site != "" && b.tabSiteMuted(t, site)
 }
 
 // siteKey is muteSiteKey(t.url), cached.
@@ -104,8 +104,8 @@ func (t *tab) siteKey() string {
 func (b *Browser) toggleTabMute(t *tab) {
 	if b.tabMuted(t) {
 		t.x.muted = false
-		if site := t.siteKey(); site != "" && b.siteMuted(site) {
-			b.setSiteMuted(site, false)
+		if site := t.siteKey(); site != "" && b.tabSiteMuted(t, site) {
+			b.setTabSiteMuted(t, site, false)
 		}
 	} else {
 		t.x.muted = true
@@ -187,9 +187,51 @@ func (b *Browser) siteMuted(site string) bool {
 	return m.sites[site]
 }
 
+// tabSiteMuted reports whether site is muted for tab t: in-window private
+// tabs keep their own in-memory muted-site set isolated from regular tabs.
+func (b *Browser) tabSiteMuted(t *tab, site string) bool {
+	if t != nil && t.priv {
+		return b.privTabs.muted[site]
+	}
+	return b.siteMuted(site)
+}
+
+// setTabSiteMuted mutes or unmutes site for tab t's session.
+func (b *Browser) setTabSiteMuted(t *tab, site string, on bool) {
+	if site == "" {
+		return
+	}
+	if t != nil && t.priv {
+		if on {
+			if b.privTabs.muted == nil {
+				b.privTabs.muted = map[string]bool{}
+			}
+			if len(b.privTabs.muted) < maxMutedSites || b.privTabs.muted[site] {
+				b.privTabs.muted[site] = true
+			}
+		} else {
+			delete(b.privTabs.muted, site)
+			for _, x := range b.tabs {
+				if x.priv && x.siteKey() == site {
+					x.x.muted = false
+				}
+			}
+		}
+		b.syncAllMute()
+		b.dirtyCh = true
+		return
+	}
+	b.setSiteMuted(site, on)
+}
+
 // setSiteMuted mutes or unmutes every tab of site (all windows) and saves
-// the list.
+// the list. When the active tab is an in-window private tab, the mute stays
+// in-memory on the private tab session and never touches regular state.
 func (b *Browser) setSiteMuted(site string, on bool) {
+	if cur := b.cur(); cur != nil && cur.priv {
+		b.setTabSiteMuted(cur, site, on)
+		return
+	}
 	if b.app == nil || site == "" {
 		return
 	}
@@ -210,12 +252,12 @@ func (b *Browser) setSiteMuted(site string, on bool) {
 	}
 	m.mu.Unlock()
 	sort.Strings(list)
-	if raw, err := json.Marshal(list); err == nil && b.app.prof != nil && !b.privateWindow() { // a private window writes nothing
+	if raw, err := json.Marshal(list); err == nil && b.app.prof != nil && !b.privateWindow() && !b.curPrivate() { // a private window or tab writes nothing
 		_ = b.app.prof.Prefs().SetExtra(mutedSitesKey, raw)
 	}
 	if !on {
 		for _, t := range b.tabs {
-			if t.siteKey() == site {
+			if !t.priv && t.siteKey() == site {
 				t.x.muted = false
 			}
 		}

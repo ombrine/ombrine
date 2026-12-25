@@ -5,6 +5,7 @@ import (
 	"image"
 	"net/url"
 	"os"
+	"sync"
 
 	"browser/download"
 	"browser/internal/androidenv"
@@ -98,8 +99,17 @@ func (b *Browser) handleOpenURL(e platform.OpenURLEvent) {
 	if u == "" {
 		return
 	}
-	if t := b.newTab(u); t == nil { // the tab limit: use the current tab
-		if t = b.cur(); t != nil {
+	if t := b.newTab(u); t == nil { // the tab limit: use a regular tab if one exists
+		t = b.cur()
+		if t != nil && t.priv {
+			for _, x := range b.tabs {
+				if !x.priv {
+					t = x
+					break
+				}
+			}
+		}
+		if t != nil {
 			b.navigateInput(t, u)
 		}
 	}
@@ -185,9 +195,14 @@ func (b *Browser) hideTextInput() {
 // this the Files app and other apps would never see a download). The
 // browser keeps its copy, which the downloads list opens. Called once per
 // download manager.
-func publishDownloads(m *download.Manager) {
-	if m == nil || !platform.HasSharedDownloads() {
-		return
+var (
+	hasSharedDownloads = platform.HasSharedDownloads
+	publishDownloadFn  = platform.PublishDownload
+)
+
+func publishDownloads(m *download.Manager) (stop func()) {
+	if m == nil || !hasSharedDownloads() {
+		return func() {}
 	}
 	done := map[int64]bool{} // published or tried; only touched by the goroutine
 	for _, it := range m.List() {
@@ -196,25 +211,43 @@ func publishDownloads(m *download.Manager) {
 		}
 	}
 	kick := make(chan struct{}, 1)
-	m.Subscribe(func() {
+	quit := make(chan struct{})
+	unsub := m.Subscribe(func() {
 		select {
 		case kick <- struct{}{}:
 		default:
 		}
 	})
 	go func() {
-		for range kick {
+		for {
+			select {
+			case <-quit:
+				return
+			case <-kick:
+			}
 			for _, it := range m.List() {
+				select {
+				case <-quit:
+					return
+				default:
+				}
 				if it.State != download.StateComplete || done[it.ID] || it.Missing || it.Path == "" {
 					continue
 				}
 				done[it.ID] = true
-				if err := platform.PublishDownload(it.Path, it.Name, it.MIME); err != nil {
+				if err := publishDownloadFn(it.Path, it.Name, it.MIME); err != nil {
 					fmt.Fprintf(os.Stderr, "downloads: publishing %s: %v\n", it.Name, err)
 				}
 			}
 		}
 	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			unsub()
+			close(quit)
+		})
+	}
 }
 
 // longPressKeyboard: a long press selected a word in a page field, and,

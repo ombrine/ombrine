@@ -200,9 +200,9 @@ func (b *Browser) tabLoader(t *tab) *netload.Loader {
 	return b.loader
 }
 
-// tabContainer returns t's container (ok false: none or removed).
+// tabContainer returns t's container (ok false: none, private, or removed).
 func (b *Browser) tabContainer(t *tab) (profile.Container, bool) {
-	if t == nil || t.ctr.id == "" {
+	if t == nil || b.isTabPrivate(t) || t.ctr.id == "" {
 		return profile.Container{}, false
 	}
 	cs := b.containers()
@@ -309,6 +309,9 @@ func (b *Browser) openNewContainerTab(id string) {
 // reopenInContainer reopens t's page in a new tab in container id (""
 // none), right of t, and closes t (Firefox's "Reopen in Container").
 func (b *Browser) reopenInContainer(t *tab, id string) {
+	if b.isTabPrivate(t) {
+		return
+	}
 	u := t.url
 	if t.x.disc != nil {
 		u = t.x.disc.url
@@ -357,7 +360,7 @@ func (b *Browser) containerEntries(none bool, skip string, act func(id string)) 
 // linkContainerEntry is the link context menu's "Open link in container
 // ▸" row (nil: not offered).
 func (b *Browser) linkContainerEntry(t *tab, link, initiator string) []menuEntry {
-	if b.containers() == nil {
+	if b.isTabPrivate(t) || b.containers() == nil {
 		return nil
 	}
 	u, err := url.Parse(link)
@@ -395,6 +398,9 @@ func (b *Browser) newTabContainerEntry() []menuEntry {
 // containerTabMenuEntries are the tab context menu's container rows:
 // "Reopen in container ▸" and "Always open this site in ▸".
 func (b *Browser) containerTabMenuEntries(t *tab) []menuEntry {
+	if b.isTabPrivate(t) {
+		return nil
+	}
 	cs := b.containers()
 	if cs == nil {
 		return nil

@@ -125,7 +125,7 @@ func (b *Browser) touchPageAt(x, y float64) *tab {
 	if b.touchOverChrome(x, y) { // phone_chrome.go: find bar, bubbles, infobars
 		return nil
 	}
-	if b.as.open {
+	if b.as != nil && b.as.open {
 		if _, in := b.assistLocal(ix, iy); in {
 			return nil
 		}

@@ -226,7 +226,13 @@ func (b *Browser) pwConfigure(t *tab, cfg *engine.Config) {
 		if u != "about:passwords" && u != "about:addresses" {
 			return
 		}
-		t.postUser(func(b *Browser) { b.newTab(u) })
+		t.postUser(func(b *Browser) {
+			if t.priv {
+				b.withPrivateTab(func() { b.newTab(u) })
+			} else {
+				b.newTab(u)
+			}
+		})
 	}
 }
 
@@ -613,8 +619,13 @@ func (b *Browser) pwAccept() {
 	case pwBubbleConsent:
 		b.pwSetupRun(bb, v.UsePlaintext)
 	case pwBubbleLocked:
+		priv := bb.tab != nil && bb.tab.priv
 		b.pwCloseBubble()
-		b.newTab("about:passwords")
+		if priv {
+			b.withPrivateTab(func() { b.newTab("about:passwords") })
+		} else {
+			b.newTab("about:passwords")
+		}
 	default:
 		b.pwCloseBubble()
 	}
@@ -768,8 +779,13 @@ func (b *Browser) pwDecline() {
 		b.pwDropOffer(bb.tab)
 		b.pwCloseBubble()
 	case pwBubbleManage:
+		priv := bb.tab != nil && bb.tab.priv
 		b.pwCloseBubble()
-		b.newTab("about:passwords")
+		if priv {
+			b.withPrivateTab(func() { b.newTab("about:passwords") })
+		} else {
+			b.newTab("about:passwords")
+		}
 	case pwBubbleSetup:
 		if bb.busy {
 			return

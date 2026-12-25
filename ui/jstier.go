@@ -211,7 +211,7 @@ func (b *Browser) jsFromOpener(opener *tab, fn func()) {
 // jsInherit gives a new tab its opener's temporary tiers (openTabFromPage).
 func (b *Browser) jsInherit(t *tab) {
 	o := b.jsui.opener
-	if o == nil || o == t || t == nil || o.ctr.id != t.ctr.id || !b.hasTab(o) {
+	if o == nil || o == t || t == nil || o.priv != t.priv || o.ctr.id != t.ctr.id || !b.hasTab(o) {
 		return
 	}
 	o.js.mu.Lock()

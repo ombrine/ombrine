@@ -209,6 +209,16 @@ func (b *Browser) updateTextInputRect() {
 	}
 	var r image.Rectangle
 	if cr, ok := b.assistCaretDev(); ok { // assistant_a11y.go
+		if ts, ok := b.textInput.(platform.TextInputStater); ok && b.curPrivate() {
+			ts.SetTextInputState(platform.TextInputState{
+				Kind:       platform.TextInputText,
+				NoLearning: true,
+				Rect:       cr,
+				CompStart:  -1,
+				CompEnd:    -1,
+			})
+			return
+		}
 		b.textInput.SetTextInputRect(cr)
 		return
 	}
@@ -431,7 +441,11 @@ func (b *Browser) openInternal(u string) {
 	}
 	t := b.cur()
 	if t == nil || (!isNewTabURL(t.url) && !strings.HasPrefix(t.url, "about:")) {
-		t = b.newTab("")
+		if b.curPrivate() {
+			b.withPrivateTab(func() { t = b.newTab("") })
+		} else {
+			t = b.newTab("")
+		}
 		if t == nil {
 			return
 		}

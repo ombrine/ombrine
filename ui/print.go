@@ -94,9 +94,9 @@ type printBackend interface {
 // printBackendFor returns the print backend of a tab (tests replace it).
 var printBackendFor = func(t *tab) printBackend { return t.page }
 
-// printSaved, if set (downloads list), is told about every PDF the
-// print preview saved.
-var printSaved func(b *Browser, path string, size int64)
+// printSaved, if set (downloads list), is told about every PDF or saved
+// page written for tab t.
+var printSaved func(b *Browser, t *tab, path string, size int64)
 
 const (
 	printDestPDF        = "pdf"
@@ -902,7 +902,7 @@ func (b *Browser) printSave(t *tab) {
 				return
 			}
 			if printSaved != nil {
-				printSaved(b, path, int64(len(data)))
+				printSaved(b, t, path, int64(len(data)))
 			}
 			b.showPrintToast(i18n.T("print.saved_path", "Saved {path}", "path", path))
 		})

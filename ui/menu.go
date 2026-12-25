@@ -293,9 +293,10 @@ func (b *Browser) menuItems() []popItem {
 // already showing the settings, else in the current tab if it is blank,
 // else in a new tab.
 func (b *Browser) openSettings(u string) {
+	priv := b.curPrivate()
 	var t *tab
 	for i, x := range b.tabs {
-		if strings.HasPrefix(x.url, "about:settings") {
+		if strings.HasPrefix(x.url, "about:settings") && b.isTabPrivate(x) == priv {
 			b.switchTab(i)
 			t = x
 			break
@@ -304,8 +305,15 @@ func (b *Browser) openSettings(u string) {
 	if t == nil {
 		if c := b.cur(); c != nil && isNewTabURL(c.url) && !c.loading {
 			t = c
-		} else if t = b.newTab(""); t == nil {
-			return
+		} else {
+			if priv {
+				b.withPrivateTab(func() { t = b.newTab("") })
+			} else {
+				t = b.newTab("")
+			}
+			if t == nil {
+				return
+			}
 		}
 	} else if t.url == u {
 		return

@@ -32,6 +32,17 @@ func (b *Browser) contentBlocker() *contentblock.Service {
 	return s
 }
 
+// tabContentBlocker returns the content blocker of tab t (the private
+// session's blocker for an in-window private tab, else the window's).
+func (b *Browser) tabContentBlocker(t *tab) *contentblock.Service {
+	l := b.tabLoader(t)
+	if l == nil {
+		return nil
+	}
+	s, _ := l.Blocker.(*contentblock.Service)
+	return s
+}
+
 // testListFetch, set by tests, gives test windows (Config.Window) the
 // profile's content blocker, downloading lists with it.
 var testListFetch contentblock.FetchFunc
@@ -195,7 +206,7 @@ func (b *Browser) shieldItems() []popItem {
 		}
 		if !g.ContentBlocking && !eff.ContentBlocking {
 			hint = i18n.T("shield.off_settings", "Off in settings")
-		} else if svc := b.contentBlocker(); svc != nil {
+		} else if svc := b.tabContentBlocker(b.pop.tab); svc != nil {
 			if p, _ := svc.Paused(); p {
 				hint = i18n.T("shield.paused", "Paused everywhere")
 				if blocked > 0 { // this page was filtered before the pause
@@ -224,7 +235,12 @@ func (b *Browser) shieldItems() []popItem {
 			popItem{kind: itemAction, id: "cblog", label: i18n.T("shield.log", "Request log (details)"), act: func() {
 				b.closePopup()
 				if id := t.page.ContentBlockLogID(); id != 0 {
-					b.newTab("about:blocked?page=" + strconv.FormatUint(id, 10))
+					u := "about:blocked?page=" + strconv.FormatUint(id, 10)
+					if t.priv {
+						b.withPrivateTab(func() { b.newTab(u) })
+					} else {
+						b.newTab(u)
+					}
 				}
 			}})
 	}

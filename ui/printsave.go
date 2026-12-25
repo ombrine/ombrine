@@ -74,7 +74,7 @@ func (b *Browser) askPrintPath(t *tab, pp *printPreview, dir, name string, data 
 				b.savePrintOptions(pp.opts)
 				b.closePrint(t)
 				if printSaved != nil {
-					printSaved(b, path, int64(len(data)))
+					printSaved(b, t, path, int64(len(data)))
 				}
 				b.showPrintToast(i18n.T("print.saved_path", "Saved {path}", "path", path))
 			})

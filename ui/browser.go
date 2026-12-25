@@ -241,7 +241,8 @@ type Browser struct {
 
 	ag agentWin // AI agent control: prompts, indicator bar (agent_ui.go, agent_ctl.go)
 
-	as assistWin // AI assistant side panel (assistant_panel.go)
+	as    *assistWin // active AI assistant panel state (&asReg or privTabs.as; assistant_panel.go)
+	asReg assistWin  // regular-tab (or private-window) assistant panel state
 
 	perm permUI      // permission prompt, screen picker, capture indicators (permission.go)
 	sbar *sessionBar // session infobar (sessionbar.go)
@@ -304,6 +305,7 @@ func run(cfg Config, started func(*Browser)) error {
 		ui:     make(chan func(), 4096),
 		wake:   make(chan struct{}, 1),
 	}
+	b.as = &b.asReg
 	b.app = newApp(b, cfg)           // windows.go
 	b.devStart()                     // devhooks.go
 	defer b.setupContentBlocking()() // shield.go: before any page uses the loader
@@ -749,6 +751,7 @@ func (b *Browser) switchTab(i int) {
 	// the caret and anchor belong to the previous tab's text: keep them
 	// inside the new text (slicing b.addr[:b.caret] must never panic)
 	b.anchor, b.caret = len(b.addr), len(b.addr)
+	b.syncAssistSession()
 	pw, ph := b.pageSize()
 	t.page.SendInput(platform.ResizeEvent{W: pw, H: ph})
 	b.dirtyCh, b.dirtyPg = true, true
@@ -756,6 +759,14 @@ func (b *Browser) switchTab(i int) {
 	b.caretOK = false
 	b.syncVideoLayers()
 	b.syncSecureWindow()
+	b.syncDownloadsSession()
+	if b.curPrivate() && b.as != nil && b.as.history {
+		b.as.history = false
+		b.as.dirty = true
+	}
+	if (old != nil && old.priv) != (t != nil && t.priv) && b.as != nil {
+		b.as.dirty = true
+	}
 }
 
 func displayURL(s string) string {
@@ -787,8 +798,8 @@ func (b *Browser) navigateInput(t *tab, text string) {
 	seq := b.navSeq
 	b.setAddrOptimistic(t, c.Text)
 	resolver := b.cfg.Resolver
-	if resolver == nil && b.prof != nil {
-		resolver = netload.HostLookup{State: b.prof.NetworkState()} // the profile's secure DNS policy
+	if tp := b.tabProfile(t); resolver == nil && tp != nil {
+		resolver = netload.HostLookup{State: tp.NetworkState()} // the profile's secure DNS policy
 	}
 	engine.FirstRunUserNavigated() // the user's input opens a new profile's network gate (firstrun.go)
 	go func() {
@@ -915,7 +926,7 @@ func (b *Browser) overlayDirty() bool {
 	// (the panel's flag is also set while it is closed, by a language
 	// change, and only painting the panel clears it: without the test
 	// the loop rendered at every tick from then on)
-	return b.as.dirty && !b.assistDev().Empty() ||
+	return b.as != nil && b.as.dirty && !b.assistDev().Empty() ||
 		b.dl.dirty && (b.dl.save != nil || b.dl.open) ||
 		b.pop.dirty && b.popupOpen() ||
 		b.vt.dirty && !b.vtabsDev().Empty()
@@ -1724,7 +1735,10 @@ func (b *Browser) render() {
 	}
 	if t := b.cur(); t != nil {
 		title := b.windowTitleSuffix()[len(" — "):] // private.go
-		if t.title == "New Tab" {                   // the placeholder of a fresh tab (tabstrip.go)
+		if singleWindowPlatform() && b.curPrivate() {
+			// Android puts SetTitle into Recent Apps TaskDescription, which
+			// FLAG_SECURE does not hide: omit the private page title.
+		} else if t.title == "New Tab" { // the placeholder of a fresh tab (tabstrip.go)
 			title = newTabTitle() + b.windowTitleSuffix()
 		} else if t.title != "" {
 			title = t.title + b.windowTitleSuffix()
@@ -1748,7 +1762,10 @@ func (b *Browser) i18nTick() {
 	b.i18nGen = g
 	b.dirtyCh = true
 	b.lastTitle = "" // set again by render
-	b.vt.dirty, b.as.dirty, b.dl.dirty = true, true, true
+	b.vt.dirty, b.asReg.dirty, b.dl.dirty = true, true, true
+	if b.privTabs.as != nil {
+		b.privTabs.as.dirty = true
+	}
 	if b.popupOpen() {
 		b.pop.dirty = true
 	}

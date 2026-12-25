@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -67,12 +66,8 @@ func TestParseVideoFrameValidation(t *testing.T) {
 }
 
 func TestCaptureSessionRoundTrip(t *testing.T) {
-	exitAfterLoss = 0
-	defer hostsvc.Set(nil)
-	dir, err := os.MkdirTemp("", "omb-cap")
-	if err != nil {
-		t.Fatal(err)
-	}
+	exitAfterLoss.Store(0)
+	dir := t.TempDir()
 	path := filepath.Join(dir, "s.sock")
 	token := "00112233445566778899aabbccddeeff"
 	pr, pw := io.Pipe()
@@ -98,7 +93,11 @@ func TestCaptureSessionRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh := <-shc
-	defer sh.c.Close()
+	t.Cleanup(func() {
+		sh.c.Close()
+		<-w.runDone
+		hostsvc.Set(nil)
+	})
 	bm := sh.recv(gBuffers)
 	closeFDs(bm.fds)
 

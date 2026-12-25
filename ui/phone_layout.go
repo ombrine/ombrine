@@ -92,6 +92,7 @@ func (b *Browser) phoneSync() {
 		if !on {
 			b.closeTabSwitcher()
 		}
+		b.syncSecureWindow()
 		b.dirtyCh, b.dirtyPg = true, true
 	}
 }

@@ -105,31 +105,31 @@ final class CaptureProto {
     }
 
     private static void copyPlane(ByteBuffer src, int w, int h, int rowStride, int pixStride, byte[] dst, int dstOff) {
-        if (rowStride <= 0 || pixStride <= 0) {
-            throw new IllegalArgumentException("bad plane stride");
+        if (w <= 0 || h <= 0 || rowStride <= 0 || pixStride <= 0) {
+            throw new IllegalArgumentException("bad plane geometry or stride");
         }
         ByteBuffer dup = src.duplicate();
-        int lim = dup.limit();
+        long lim = dup.limit();
         if (pixStride == 1) {
             for (int y = 0; y < h; y++) {
-                int rowPos = y * rowStride;
-                if (rowPos + w > lim) {
+                long rowPos = (long) y * rowStride;
+                if (rowPos < 0 || rowPos + w > lim) {
                     throw new IllegalArgumentException("plane buffer short at row " + y);
                 }
-                dup.position(rowPos);
+                dup.position((int) rowPos);
                 dup.get(dst, dstOff + y * w, w);
             }
             return;
         }
         for (int y = 0; y < h; y++) {
-            int rowBase = y * rowStride;
+            long rowBase = (long) y * rowStride;
             int outBase = dstOff + y * w;
-            int lastIdx = rowBase + (w - 1) * pixStride;
-            if (lastIdx >= lim) {
+            long lastIdx = rowBase + (long) (w - 1) * pixStride;
+            if (rowBase < 0 || lastIdx < 0 || lastIdx >= lim) {
                 throw new IllegalArgumentException("plane buffer short at row " + y);
             }
             for (int x = 0; x < w; x++) {
-                dst[outBase + x] = dup.get(rowBase + x * pixStride);
+                dst[outBase + x] = dup.get((int) (rowBase + (long) x * pixStride));
             }
         }
     }
@@ -196,5 +196,41 @@ final class CaptureProto {
             }
         }
         return best;
+    }
+
+    /**
+     * Resolves a browser camera device ID ("android:cam:<id>", or empty for
+     * default front-then-first) against the available Camera2 IDs. Any
+     * non-empty ID that does not match an available "android:cam:<id>"
+     * returns null (Wire.NOT_FOUND) rather than silently falling back.
+     */
+    static String resolveCameraId(String[] ids, boolean[] isFront, String devId) {
+        if (ids == null || ids.length == 0) return null;
+        if (devId != null && !devId.isEmpty()) {
+            if (!devId.startsWith("android:cam:")) return null;
+            String want = devId.substring("android:cam:".length());
+            if (want.isEmpty()) return null;
+            for (String id : ids) {
+                if (want.equals(id)) return id;
+            }
+            return null;
+        }
+        if (isFront != null) {
+            int n = Math.min(ids.length, isFront.length);
+            for (int i = 0; i < n; i++) {
+                if (isFront[i]) return ids[i];
+            }
+        }
+        return ids[0];
+    }
+
+    /**
+     * Validates an 8-byte little-endian CAP_VIDEO_ACK header from the
+     * browser (type == CAP_VIDEO_ACK && payloadLen == 0).
+     */
+    static boolean isValidVideoAck(byte[] hdr) {
+        if (hdr == null || hdr.length < HEADER) return false;
+        ByteBuffer b = ByteBuffer.wrap(hdr, 0, HEADER).order(ByteOrder.LITTLE_ENDIAN);
+        return b.getInt() == CAP_VIDEO_ACK && b.getInt() == 0;
     }
 }

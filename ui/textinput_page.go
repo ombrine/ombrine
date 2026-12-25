@@ -100,7 +100,7 @@ func (b *Browser) handleTextEdit(e platform.TextEditEvent) {
 	if b.chromeFieldTextEdit(e) { // phone_chrome.go: find bar, bookmark editor
 		return
 	}
-	if b.as.open && b.as.focus && b.as.kf == "" && !b.addrFocus {
+	if b.as != nil && b.as.open && b.as.focus && b.as.kf == "" && !b.addrFocus {
 		// the assistant's input (assistant_a11y.go) takes keys only
 		if e.Kind == platform.TextEditDelete {
 			b.synthKeys("Backspace", e.Before)

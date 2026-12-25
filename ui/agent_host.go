@@ -78,7 +78,7 @@ func (h *uiHost) tabInfo(w *Browser, t *tab, active bool) agent.Tab {
 }
 
 // Tabs lists the tabs of every regular window (display order, the last
-// used window first).
+// used window first). In-window private tabs are excluded.
 func (h *uiHost) Tabs() []agent.Tab {
 	var out []agent.Tab
 	for _, w := range h.windows() {
@@ -86,6 +86,9 @@ func (h *uiHost) Tabs() []agent.Tab {
 		var ts []agent.Tab
 		if onWindow(context.Background(), w, func() {
 			for i, t := range w.tabs {
+				if w.isTabPrivate(t) {
+					continue
+				}
 				ts = append(ts, h.tabInfo(w, t, i == w.active))
 			}
 		}) == nil {
@@ -150,7 +153,7 @@ func (h *uiHost) findTab(id string, fn func(w *Browser, i int)) error {
 		w := w
 		found := false
 		if err := onWindow(context.Background(), w, func() {
-			if i := w.tabIndex(target); i >= 0 {
+			if i := w.tabIndex(target); i >= 0 && !w.isTabPrivate(target) {
 				found = true
 				fn(w, i)
 			}

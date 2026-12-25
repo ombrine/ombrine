@@ -34,4 +34,11 @@ func (b *Browser) forgetTab(t *tab) {
 	if b.xl.confirm == t {
 		b.xl.confirm = nil
 	}
+	if b.xl.pop != nil && b.xl.pop.tab == t {
+		b.xlClosePop()
+	}
+	if t.xl != nil && t.xl.run != nil {
+		t.xl.run.cancel()
+		t.xl.run = nil
+	}
 }

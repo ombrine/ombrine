@@ -51,6 +51,7 @@ type Window struct {
 	evMu     sync.Mutex
 	events   chan ptypes.Event
 	evClosed bool
+	runDone  chan struct{}
 
 	gest *gestures
 	ime  imeState // connection goroutine only
@@ -102,7 +103,9 @@ const eventQueue = 4096
 // exitAfterLoss is how long the process may live once the shell is gone
 // (the ui saves the session on CloseEvent); an orphaned browser would
 // only drain the battery. 0 disables it (tests).
-var exitAfterLoss = 10 * time.Second
+var exitAfterLoss atomic.Int64
+
+func init() { exitAfterLoss.Store(int64(10 * time.Second)) }
 
 // Open connects to the shell (the socket path is in
 // $OMBRINE_ANDROID_SOCK, the authentication token on stdin) and waits for
@@ -129,6 +132,7 @@ func openAt(path string, stdin io.Reader) (*Window, error) {
 		c:        c,
 		sdk:      h.sdk,
 		events:   make(chan ptypes.Event, eventQueue),
+		runDone:  make(chan struct{}),
 		haveCfg:  make(chan struct{}),
 		visible:  true,
 		notifEvs: map[uint32]func(int){},
@@ -150,6 +154,7 @@ func openAt(path string, stdin io.Reader) (*Window, error) {
 }
 
 func (w *Window) run() {
+	defer close(w.runDone)
 	err := w.c.readLoop(w.handle)
 	hostsvc.Set(nil)
 	w.gest.stop()
@@ -159,8 +164,8 @@ func (w *Window) run() {
 	w.evClosed = true
 	close(w.events)
 	w.evMu.Unlock()
-	if exitAfterLoss > 0 {
-		time.AfterFunc(exitAfterLoss, func() { os.Exit(0) })
+	if d := time.Duration(exitAfterLoss.Load()); d > 0 {
+		time.AfterFunc(d, func() { os.Exit(0) })
 	}
 }
 

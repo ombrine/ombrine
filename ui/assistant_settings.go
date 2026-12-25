@@ -557,7 +557,7 @@ func (x *assistApp) changed() {
 		return
 	}
 	x.a.eachWindow(func(w *Browser) {
-		if w.as.open {
+		if w.as != nil && w.as.open {
 			w.as.dirty = true
 		}
 	})

@@ -52,10 +52,18 @@ func (b *Browser) syncAssistMode() {
 	b.as.md.live.Store(v)
 }
 
-// assistLiveMode is assistant.Config.Mode (run goroutine).
-func (b *Browser) assistLiveMode() (ask, yolo bool) {
-	v := b.as.md.live.Load()
+// liveMode is assistant.Config.Mode (run goroutine).
+func (as *assistWin) liveMode() (ask, yolo bool) {
+	v := as.md.live.Load()
 	return v == 1, v == 2
+}
+
+// assistLiveMode is assistant.Config.Mode for the active chat.
+func (b *Browser) assistLiveMode() (ask, yolo bool) {
+	if b.as == nil {
+		return true, false
+	}
+	return b.as.liveMode()
 }
 
 type yoloDialog struct {
@@ -96,7 +104,7 @@ func (b *Browser) assistYolo() bool { return b.assistModeNow() == "yolo" }
 // assistYoloActing: YOLO mode and a message running (the agent bar turns
 // red).
 func (b *Browser) assistYoloActing() bool {
-	if !b.as.open && b.as.md.mode == "" {
+	if b.as == nil || (!b.as.open && b.as.md.mode == "") {
 		return false
 	}
 	b.as.mu.Lock()
@@ -1068,7 +1076,7 @@ func (b *Browser) paintModelPicker(p *painter, l assistLayout) {
 // Stop stops the loads the run started
 
 // assistNoteNav records the tab a navigation call acts on (run goroutine).
-func (b *Browser) assistNoteNav(host *assistHost, e assistant.LoopEvent) {
+func (b *Browser) assistNoteNav(as *assistWin, host *assistHost, e assistant.LoopEvent) {
 	switch e.Action.Tool {
 	case "browser_navigate", "browser_tabs", "browser_click", "browser_history", "browser_press_key", "browser_type":
 	default:
@@ -1079,6 +1087,9 @@ func (b *Browser) assistNoteNav(host *assistHost, e assistant.LoopEvent) {
 		id = d[4:]
 	}
 	b.post(func() {
+		if as == nil {
+			return
+		}
 		var t *tab
 		if id != "" && b.ag.aa != nil {
 			aa := b.ag.aa
@@ -1093,25 +1104,31 @@ func (b *Browser) assistNoteNav(host *assistHost, e assistant.LoopEvent) {
 		if t == nil {
 			t = b.cur()
 		}
-		if t == nil {
+		if t == nil || (host != nil && b.isTabPrivate(t) != host.private) {
 			return
 		}
-		if b.as.md.navTabs == nil {
-			b.as.md.navTabs = map[*tab]bool{}
+		if as.md.navTabs == nil {
+			as.md.navTabs = map[*tab]bool{}
 		}
-		if len(b.as.md.navTabs) < 64 {
-			b.as.md.navTabs[t] = true
+		if len(as.md.navTabs) < 64 {
+			as.md.navTabs[t] = true
 		}
 	})
 }
 
-// assistStopLoads stops the loads of the tabs the run navigated (UI
+// assistStopLoads stops the loads of the tabs the active run navigated (UI
 // goroutine).
-func (b *Browser) assistStopLoads() {
-	for t := range b.as.md.navTabs {
+func (b *Browser) assistStopLoads() { b.assistStopLoadsIn(b.as) }
+
+// assistStopLoadsIn stops the loads of the tabs the run in as navigated.
+func (b *Browser) assistStopLoadsIn(as *assistWin) {
+	if as == nil {
+		return
+	}
+	for t := range as.md.navTabs {
 		if b.tabIndex(t) >= 0 && t.loading {
 			b.userAction(t).Stop()
 		}
 	}
-	b.as.md.navTabs = nil
+	as.md.navTabs = nil
 }

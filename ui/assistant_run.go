@@ -139,32 +139,45 @@ func (b *Browser) assistRetry() {
 	}
 }
 
-// assistStop cancels the running message.
-func (b *Browser) assistStop() {
-	b.as.mu.Lock()
-	cancel := b.as.cancel
-	b.as.mu.Unlock()
+// assistStop cancels the active chat's running message.
+func (b *Browser) assistStop() { b.stopAssistWin(b.as) }
+
+// stopAssistWin cancels the running message and pending confirmation of as.
+func (b *Browser) stopAssistWin(as *assistWin) {
+	if as == nil {
+		return
+	}
+	as.mu.Lock()
+	cancel := as.cancel
+	as.mu.Unlock()
 	if cancel != nil {
 		cancel()
-		b.assistStopLoads() // assistant_mode.go: the pages it was opening
+		b.assistStopLoadsIn(as) // assistant_mode.go: the pages it was opening
 	}
-	if c := b.as.confirm; c != nil {
-		b.answerConfirmNow(false)
+	if c := as.confirm; c != nil {
+		b.answerConfirmIn(as, false)
 	}
 }
 
-// closeAssist stops the window's run (the window is closing).
-func (b *Browser) closeAssist() { b.assistStop() }
+// closeAssist stops every assistant run of the window (the window is closing).
+func (b *Browser) closeAssist() {
+	b.stopAssistWin(&b.asReg)
+	b.stopAssistWin(b.privTabs.as)
+}
 
 func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistant.ProviderConfig, c modelChoice, req assistReq) {
 	model := c.model
 	ctx, cancel := context.WithCancel(context.Background())
-	as := &b.as
+	as := b.as
+	privTurn := b.curPrivate()
 	as.mu.Lock()
 	as.running = true
 	as.cancel = cancel
 	as.runID++
 	runID := as.runID
+	if privTurn {
+		as.touchedPrivate = true
+	}
 	if as.conv == nil {
 		as.conv = &assistant.Conversation{}
 	}
@@ -193,19 +206,23 @@ func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistan
 	b.syncAssistMode()
 	yolo := b.assistYolo()
 	ask := b.assistModeNow() == "ask"
-	b.as.md.navTabs = nil
+	as.md.navTabs = nil
 	as.dirty = true
 
 	host := newAssistHost(b)
 	aa := b.ag.aa
+	if privTurn || (host != nil && host.private) {
+		// Private runs never record URLs or sessions on the regular agentApp.
+		aa = nil
+	}
 	name := pc.DisplayName()
 	label := i18n.T("assistant_run.session_label", "AI assistant: {name} · {model}", "name", name, "model", model)
 	if b.assistYolo() {
 		label = i18n.T("assistant_run.session_label_yolo", "AI assistant (YOLO): {name} · {model}", "name", name, "model", model)
 	}
-	save := b.assistSaveAllowed(s)
+	save := !privTurn && b.assistSaveAllowed(s)
 	go func() {
-		err := b.assistRun(ctx, runParams{x: x, s: s, pc: pc, model: model, req: req, conv: conv, session: session, host: host, label: label, cancel: cancel, aa: aa, yolo: yolo, ask: ask})
+		err := b.assistRun(ctx, runParams{as: as, x: x, s: s, pc: pc, model: model, req: req, conv: conv, session: session, host: host, label: label, cancel: cancel, aa: aa, yolo: yolo, ask: ask})
 		as.mu.Lock()
 		if as.runID == runID {
 			as.running = false
@@ -236,18 +253,19 @@ func (b *Browser) startAssistRun(x *assistApp, s assistant.Settings, pc assistan
 		as.mu.Unlock()
 		cancel()
 		if save {
-			b.assistSaveChat(x)
+			b.assistSaveChat(x, as)
 		}
 		b.postUser(func() {
-			if c := b.as.confirm; c != nil {
-				b.answerConfirmNow(false)
+			if c := as.confirm; c != nil {
+				b.answerConfirmIn(as, false)
 			}
-			b.as.dirty = true
+			as.dirty = true
 		})
 	}()
 }
 
 type runParams struct {
+	as      *assistWin
 	x       *assistApp
 	s       assistant.Settings
 	pc      assistant.ProviderConfig
@@ -264,7 +282,7 @@ type runParams struct {
 }
 
 func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
-	as := &b.as
+	as := rp.as
 	key := rp.x.key(rp.pc.ID)
 	prov, err := assistant.NewProviderSession(rp.x.withHeaders(rp.pc), key, rp.model, rp.session)
 	if err != nil {
@@ -376,15 +394,15 @@ func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
 		MaxIterations:   rp.s.MaxSteps,
 		AskBeforeActing: rp.ask,
 		Yolo:            rp.yolo,
-		Mode:            b.assistLiveMode, // assistant_mode.go
-		Confirm:         b.assistConfirm,
+		Mode:            as.liveMode, // assistant_mode.go
+		Confirm:         func(ctx context.Context, a assistant.Action) bool { return b.assistConfirm(ctx, as, a) },
 		OnActing: func() {
 			if br != nil && rp.aa != nil && !acting {
 				acting = true
 				rp.aa.addSession(br.Session, cleanAgentText(rp.label, 60), "assistant")
 			}
 		},
-		OnEvent: func(e assistant.LoopEvent) { b.assistEvent(rp.host, e) },
+		OnEvent: func(e assistant.LoopEvent) { b.assistEventIn(as, rp.host, e) },
 	}
 	if rp.yolo {
 		cfg.MaxSteps = assistYoloSteps
@@ -395,13 +413,17 @@ func (b *Browser) assistRun(ctx context.Context, rp runParams) error {
 	return assistant.Run(ctx, cfg, rp.conv, msg)
 }
 
-// assistEvent applies a loop event to the chat (run goroutine).
+// assistEvent applies a loop event to the active chat.
 func (b *Browser) assistEvent(host *assistHost, e assistant.LoopEvent) {
-	as := &b.as
+	b.assistEventIn(b.as, host, e)
+}
+
+// assistEventIn applies a loop event to as (run goroutine).
+func (b *Browser) assistEventIn(as *assistWin, host *assistHost, e assistant.LoopEvent) {
 	var tabLabel string
 	if e.Kind == assistant.LoopToolRun && host != nil && strings.HasPrefix(e.Action.Tool, "browser_") {
 		tabLabel = host.tabLabel(e.Action.Detail)
-		b.assistNoteNav(host, e) // assistant_mode.go: Stop stops its loads
+		b.assistNoteNav(as, host, e) // assistant_mode.go: Stop stops its loads
 	}
 	as.mu.Lock()
 	switch e.Kind {
@@ -467,7 +489,7 @@ func (b *Browser) assistEvent(host *assistHost, e assistant.LoopEvent) {
 		as.usage = e.Usage
 	}
 	as.mu.Unlock()
-	b.post(func() { b.as.dirty = true })
+	b.post(func() { as.dirty = true })
 }
 
 // tabLabel names the tab a browser tool acts on: detail ends with
@@ -493,7 +515,7 @@ func (h *assistHost) tabLabel(detail string) string {
 
 // assistConfirm asks the user to allow an action (run goroutine; blocks
 // until answered or ctx ends).
-func (b *Browser) assistConfirm(ctx context.Context, a assistant.Action) bool {
+func (b *Browser) assistConfirm(ctx context.Context, as *assistWin, a assistant.Action) bool {
 	assistTranslateAction(&a) // assistant_text.go: shown in the UI language
 	a.Title, a.Detail, a.Reason = cleanAgentText(a.Title, 300), cleanAgentText(a.Detail, 200), cleanAgentText(a.Reason, 40)
 	// page-influenced text (field names, link targets): no control or
@@ -508,32 +530,36 @@ func (b *Browser) assistConfirm(ctx context.Context, a assistant.Action) bool {
 	}
 	c := &assistConfirm{act: a, ch: make(chan bool, 1)}
 	b.postUser(func() {
-		if old := b.as.confirm; old != nil {
-			b.answerConfirmNow(false)
+		if old := as.confirm; old != nil {
+			b.answerConfirmIn(as, false)
 		}
 		c.shown = time.Now()
-		b.as.confirm = c
-		if !b.as.open {
-			b.setAssistOpen(true)
+		as.confirm = c
+		// Only auto-open/focus the panel if as is the active mode's panel
+		// so a background private run never surfaces over a regular tab.
+		if b.as == as {
+			if !as.open {
+				b.setAssistOpen(true)
+			}
+			// the keyboard goes to Deny (Tab reaches Allow; Enter on Allow
+			// within assistConfirmGuard is ignored like a click), unless the
+			// user is typing in the address bar
+			if !b.addrFocus {
+				b.acc.kfocus = ""
+				as.focus, as.kf, as.kfRing = true, "deny", true
+				as.picker = false
+			}
 		}
-		// the keyboard goes to Deny (Tab reaches Allow; Enter on Allow
-		// within assistConfirmGuard is ignored like a click), unless the
-		// user is typing in the address bar
-		if !b.addrFocus {
-			b.acc.kfocus = ""
-			b.as.focus, b.as.kf, b.as.kfRing = true, "deny", true
-			b.as.picker = false
-		}
-		b.as.dirty = true
+		as.dirty = true
 	})
 	select {
 	case v := <-c.ch:
 		return v
 	case <-ctx.Done():
 		b.postUser(func() {
-			if b.as.confirm == c {
-				b.as.confirm = nil
-				b.as.dirty = true
+			if as.confirm == c {
+				as.confirm = nil
+				as.dirty = true
 			}
 		})
 		return false
@@ -543,6 +569,9 @@ func (b *Browser) assistConfirm(ctx context.Context, a assistant.Action) bool {
 // answerConfirm answers the shown confirmation; Allow is ignored right
 // after it appears (a click meant for something else).
 func (b *Browser) answerConfirm(allow bool) {
+	if b.as == nil {
+		return
+	}
 	c := b.as.confirm
 	if c == nil {
 		return
@@ -550,17 +579,24 @@ func (b *Browser) answerConfirm(allow bool) {
 	if allow && time.Since(c.shown) < assistConfirmGuard {
 		return
 	}
-	b.answerConfirmNow(allow)
+	b.answerConfirmIn(b.as, allow)
 }
 
 func (b *Browser) answerConfirmNow(allow bool) {
-	c := b.as.confirm
+	b.answerConfirmIn(b.as, allow)
+}
+
+func (b *Browser) answerConfirmIn(as *assistWin, allow bool) {
+	if as == nil {
+		return
+	}
+	c := as.confirm
 	if c == nil {
 		return
 	}
-	b.as.confirm = nil
-	if b.as.kf == "allow" || b.as.kf == "deny" {
-		b.as.kf, b.as.kfRing = "", false // back to the input
+	as.confirm = nil
+	if as.kf == "allow" || as.kf == "deny" {
+		as.kf, as.kfRing = "", false // back to the input
 	}
 	if !c.done {
 		c.done = true
@@ -569,7 +605,7 @@ func (b *Browser) answerConfirmNow(allow bool) {
 		default:
 		}
 	}
-	b.as.dirty = true
+	as.dirty = true
 }
 
 // assistErrText is the chat text of a failed message (keys never appear:

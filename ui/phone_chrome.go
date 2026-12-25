@@ -163,7 +163,7 @@ func (b *Browser) backCloseOverlay() bool {
 		b.fxDirty()
 	case t != nil && (t.dialog != nil || t.print != nil):
 		esc() // cancels the dialog, closes print preview
-	case b.as.open && b.phoneLayout(): // the assistant's full-width sheet
+	case b.as != nil && b.as.open && b.phoneLayout(): // the assistant's full-width sheet
 		b.toggleAssistant()
 	case b.findShown():
 		b.closeFindBar(true)

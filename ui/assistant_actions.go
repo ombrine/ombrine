@@ -136,8 +136,8 @@ func (b *Browser) assistQuickAction(name string) {
 // assistExplain sends "Explain selection" for text selected on tab t
 // (whose URL was u when the selection was read).
 func (b *Browser) assistExplain(t *tab, u, sel, q string) {
-	if b.tabIndex(t) < 0 || t.url != u {
-		return // the tab closed or navigated meanwhile
+	if b.tabIndex(t) < 0 || t.url != u || b.cur() != t {
+		return // the tab closed, navigated or became inactive meanwhile
 	}
 	if strings.TrimSpace(sel) == "" {
 		b.as.addItem(&chatItem{kind: chatError, text: i18n.T("assistant_actions.select_first", "Select some text on the page first, then press Explain selection.")})
@@ -159,12 +159,12 @@ func (b *Browser) assistMenuEntry(t *tab, m engine.ContextMenu, es []menuEntry) 
 	if strings.TrimSpace(sel) == "" || t == nil || !assistPageAllowed(m.PageURL) || !assistPageAllowed(m.FrameURL) {
 		return es
 	}
-	if ok, _ := b.assistEnabled(); !ok {
+	if ok, _ := b.assistEnabledFor(t); !ok {
 		return es
 	}
 	frame := m.FrameURL
 	return append(es, menuEntry{sep: true}, menuEntry{label: i18n.T("assistant_actions.ask_selection", "Ask assistant about selection"), act: func() {
-		if b.tabIndex(t) < 0 {
+		if b.tabIndex(t) < 0 || b.cur() != t {
 			return
 		}
 		b.setAssistOpen(true)

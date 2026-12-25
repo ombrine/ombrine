@@ -641,6 +641,9 @@ func (b *Browser) paintTab(p *painter, i int, r geom.Rect) {
 	if g := t.x.group; g != nil && i != b.active {
 		p.rect(geom.RectXYWH(r.Min.X, tabH-2.5, r.W()+2, 2.5), groupColor(g.color))
 	}
+	if t.priv {
+		p.round(geom.RectXYWH(r.Min.X+4, r.Min.Y, r.W()-8, 3), 1.5, themePrivate.Focus)
+	}
 	b.paintTabContainer(p, t, r) // containers.go: colour stripe
 	showClose := b.tabShowsClose(i, r)
 	// icon (a narrow active tab shows only its close button, as in
@@ -704,6 +707,8 @@ func (b *Browser) paintTabIcon(p *painter, t *tab, ix, iy float64, disc bool) {
 	switch {
 	case t.loading && !disc:
 		b.spinner(p, ix+6, iy+8, t.loadStart)
+	case t.priv:
+		paintPrivateGlyph(p, ix+8, iy+8, themePrivate.Focus)
 	case t.icon != nil:
 		ib := t.icon.Bounds()
 		p.c.DrawImage(t.icon, geom.RectXYWH(float64(ib.Min.X), float64(ib.Min.Y), float64(ib.Dx()), float64(ib.Dy())),

@@ -293,10 +293,49 @@ func (b *Browser) stopSpell() {
 	releaseSpell(b.prof)
 }
 
+// privateTabSpell returns the in-memory spell manager for in-window
+// private tabs, isolated from the regular profile's ignored/personal words
+// and on-disk dictionary directory.
+func (b *Browser) privateTabSpell() *spell.Manager {
+	if b.privTabs.spell != nil {
+		return b.privTabs.spell
+	}
+	if b.cfg.app != nil {
+		return nil
+	}
+	p, _, ok := b.privateTabProfile()
+	if !ok {
+		return nil
+	}
+	m := acquireSpell(p, b.cfg.Window != nil)
+	if m == nil {
+		return nil
+	}
+	b.privTabs.spell = m
+	b.privTabs.spellUnsub = m.Subscribe(func() {
+		b.post(func() {
+			for _, t := range b.tabs {
+				if t.priv && t.page != nil {
+					t.page.RecheckSpelling()
+				}
+			}
+		})
+	})
+	return m
+}
+
+// tabSpellManager returns the spell manager for tab t.
+func (b *Browser) tabSpellManager(t *tab) *spell.Manager {
+	if t != nil && t.priv {
+		return b.privateTabSpell()
+	}
+	return b.spellManager()
+}
+
 // spellConfigure gives a tab's page the spell checker and the context
 // menu.
 func (b *Browser) spellConfigure(t *tab, cfg *engine.Config) {
-	if m := b.spellManager(); m != nil {
+	if m := b.tabSpellManager(t); m != nil {
 		cfg.Spell = spellField{Manager: m, t: t}
 	}
 	cfg.OnContextMenu = func(m engine.ContextMenu) {
@@ -392,7 +431,7 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 		}
 	}
 	cmd := func(c, arg string) func() { return func() { t.page.ContextCommand(m.ID, c, arg) } }
-	sm := b.spell.m
+	sm := b.tabSpellManager(t)
 	if m.Misspelled != "" {
 		if len(m.Suggestions) == 0 {
 			es = append(es, menuEntry{label: i18n.T("spellcheck.no_suggestions", "No spelling suggestions"), disabled: true})

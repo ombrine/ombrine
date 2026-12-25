@@ -139,8 +139,8 @@ func (b *Browser) xlRefresh(t *tab) {
 	if t == nil || t.page == nil {
 		return
 	}
-	if ok, _ := b.assistEnabled(); !ok && t.xl == nil {
-		return // the assistant is off: nothing to show
+	if ok, _ := b.assistEnabledFor(t); !ok && t.xl == nil {
+		return // the assistant is off for this tab: nothing to show
 	}
 	page := t.page
 	page.TranslateInfo(func(info engine.TranslatePageInfo) {
@@ -225,17 +225,18 @@ func xlSite(u string) string {
 	return assistant.TranslateSite(p.Host)
 }
 
-// xlPrivate: a private window (never automatic translation).
-func (b *Browser) xlPrivate() bool { return b.curPrivate() }
+// xlPrivate reports whether tab t is in a private browsing session
+// (never automatic translation, never persists site exclusions).
+func (b *Browser) xlPrivate(t *tab) bool { return b.isTabPrivate(t) }
 
 // xlAutoOK reports whether t's page is translated without a click: the
 // user chose "Always translate" its language (and acknowledged what it
-// sends), not in a private window, not a site they excluded.
+// sends), not in a private window or tab, not a site they excluded.
 func (b *Browser) xlAutoOK(t *tab) bool {
-	if b.xlPrivate() || !b.xlForeign(t) {
+	if b.xlPrivate(t) || !b.xlForeign(t) {
 		return false
 	}
-	if ok, _ := b.assistEnabled(); !ok {
+	if ok, _ := b.assistEnabledFor(t); !ok {
 		return false
 	}
 	s := b.assistApp().settings()
@@ -295,7 +296,10 @@ func (b *Browser) xlStart(t *tab, auto bool, after *xlRun, prep func()) {
 	if st == nil || st.run != nil || !st.info.Allowed || t.page == nil {
 		return
 	}
-	if ok, _ := b.assistEnabled(); !ok {
+	if auto && b.xlPrivate(t) {
+		return
+	}
+	if ok, _ := b.assistEnabledFor(t); !ok {
 		return
 	}
 	c, have := b.currentChoice()
