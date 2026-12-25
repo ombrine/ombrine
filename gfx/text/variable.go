@@ -183,7 +183,7 @@ func (vs *varShared) newInstance(user, norm []float64) *sfntFace {
 		f: r.f, id: faceIDs.Add(1), family: r.family, weight: r.weight, style: r.style, stretch: r.stretch,
 		metrics: r.metrics, upem: r.upem, ppem: r.ppem, cover: r.cover,
 		runeMap: map[rune]int32{}, advances: map[GlyphID]float64{}, paths: map[GlyphID]*gfx.Path{}, kerns: map[uint32]float64{},
-		ligs: r.ligs, data: r.data, index: r.index, adj: r.adj, lazy: r.lazy,
+		data: r.data, index: r.index, adj: r.adj, lazy: r.lazy,
 		vsh: vs, vi: &varInst{user: append([]float64(nil), user...), norm: norm},
 	}
 	r.dirMu.Lock()

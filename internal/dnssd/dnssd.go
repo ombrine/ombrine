@@ -61,7 +61,7 @@ const (
 	maxTimeout       = 5 * time.Second
 	defaultServices  = 32
 	maxServicesCap   = 64
-	maxPackets       = 512 // valid replies processed per browse
+	maxPackets       = 512  // valid replies processed per browse
 	maxDatagrams     = 8192 // datagrams looked at per browse (invalid ones included)
 	maxAddrsPerHost  = 8
 	maxFollowPackets = 8 // follow-up query packets per round
@@ -267,10 +267,12 @@ func (b *browser) followUps() [][]byte {
 	return out
 }
 
+var cloudMetadataAddr = netip.MustParseAddr("169.254.169.254")
+
 // usable reports whether a is an address we read from or return.
 func usable(a netip.Addr) bool {
 	a = a.Unmap()
-	if !a.IsValid() || a.IsUnspecified() || a.IsMulticast() {
+	if !a.IsValid() || a.IsUnspecified() || a.IsMulticast() || a == cloudMetadataAddr {
 		return false
 	}
 	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast()
@@ -327,6 +329,10 @@ func (b *browser) handle(pkt []byte, from netip.AddrPort) bool {
 			}
 			a = a.Unmap()
 			if !usable(a) {
+				continue
+			}
+			// A remote peer must not steer probes to our own loopback interface.
+			if a.IsLoopback() && !from.Addr().Unmap().IsLoopback() {
 				continue
 			}
 			if a.Is6() && a.IsLinkLocalUnicast() {

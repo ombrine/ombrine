@@ -245,6 +245,10 @@ func (b *Buffer) moveTo(i int) bool {
 	if b.idx < n {
 		// grow Info at the front
 		grow := n - b.idx
+		if len(b.Info)+grow > b.maxLen || !b.spend(len(b.Info)-b.idx) {
+			b.failed = true
+			return false
+		}
 		b.Info = append(b.Info, make([]GlyphInfo, grow)...)
 		copy(b.Info[b.idx+grow:], b.Info[b.idx:len(b.Info)-grow])
 		b.idx += grow

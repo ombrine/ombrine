@@ -511,23 +511,23 @@ func (p *psProg) run(stack []float64, n int) int {
 }
 
 func rotate(s []float64, j int) {
-	if j == 0 || len(s) == 0 {
+	if j == 0 || len(s) == 0 || len(s) > psStackMax {
 		return
 	}
-	tmp := make([]float64, len(s))
+	var tmp [psStackMax]float64
 	for i := range s {
 		tmp[(i+j)%len(s)] = s[i]
 	}
-	copy(s, tmp)
+	copy(s, tmp[:len(s)])
 }
 
 func rotateB(s []bool, j int) {
-	if j == 0 || len(s) == 0 {
+	if j == 0 || len(s) == 0 || len(s) > psStackMax {
 		return
 	}
-	tmp := make([]bool, len(s))
+	var tmp [psStackMax]bool
 	for i := range s {
 		tmp[(i+j)%len(s)] = s[i]
 	}
-	copy(s, tmp)
+	copy(s, tmp[:len(s)])
 }

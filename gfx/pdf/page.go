@@ -125,15 +125,9 @@ func (p *Page) Canvas() *gfx.Canvas {
 		w := int(math.Ceil(p.wPx))
 		h := int(math.Ceil(p.hPx))
 		// The canvas needs a target for its bounds (clip, culling); in
-		// vector mode nothing is drawn into it. Huge pages get a target
-		// whose rows all alias one row (stride 0): its bounds are right
-		// and stray pixel accesses stay in range.
-		var img *image.RGBA
-		if w*h <= maxTargetPixels {
-			img = image.NewRGBA(image.Rect(0, 0, w, h))
-		} else {
-			img = &image.RGBA{Pix: make([]uint8, 4*w), Stride: 0, Rect: image.Rect(0, 0, w, h)}
-		}
+		// vector mode nothing is drawn into it, so always use a 1-row
+		// stride-0 buffer rather than allocating a full page RGBA bitmap.
+		img := &image.RGBA{Pix: make([]uint8, 4*max(w, 1)), Stride: 0, Rect: image.Rect(0, 0, w, h)}
 		c := gfx.NewCanvas(img)
 		c.SetVectorSink(p)
 		p.canvas = c
@@ -539,7 +533,7 @@ func (p *Page) Fill(path *gfx.Path, rule gfx.FillRule, paint gfx.Paint, st *gfx.
 	}
 	p.op(st, func(s *stream) {
 		if st.Shadow.Color != nil && shadowActive(st.Shadow) {
-			p.shadow(s, st, func(c *gfx.Canvas) { c.Fill(path, rule, paint) })
+			p.shadow(s, st, st.CTM.TransformRect(path.Bounds()), func(c *gfx.Canvas) { c.Fill(path, rule, paint) })
 		}
 		p.fillPath(s, path, st.CTM, rule, paint, st)
 	})
@@ -631,7 +625,12 @@ func (p *Page) Stroke(path *gfx.Path, ss gfx.StrokeStyle, paint gfx.Paint, st *g
 	}
 	p.op(st, func(s *stream) {
 		if shadowActive(st.Shadow) {
-			p.shadow(s, st, func(c *gfx.Canvas) { c.Stroke(path, ss, paint) })
+			pad := ss.Width * math.Max(1, ss.MiterLimit)
+			if !ss.NonScaling {
+				pad *= math.Max(math.Hypot(st.CTM.A, st.CTM.B), math.Hypot(st.CTM.C, st.CTM.D))
+			}
+			sb := st.CTM.TransformRect(path.Bounds()).Inset(-pad, -pad, -pad, -pad)
+			p.shadow(s, st, sb, func(c *gfx.Canvas) { c.Stroke(path, ss, paint) })
 		}
 		c, solid := solidColor(paint)
 		if !solid {
@@ -784,7 +783,7 @@ func (p *Page) Image(src image.Image, srcRect, dstRect geom.Rect, f gfx.Filter, 
 	}
 	p.op(st, func(s *stream) {
 		if shadowActive(st.Shadow) {
-			p.shadow(s, st, func(c *gfx.Canvas) { c.DrawImageFilter(src, srcRect, dstRect, f) })
+			p.shadow(s, st, st.CTM.TransformRect(dstRect), func(c *gfx.Canvas) { c.DrawImageFilter(src, srcRect, dstRect, f) })
 		}
 		b := src.Bounds()
 		if b.Empty() {

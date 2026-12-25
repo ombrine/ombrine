@@ -545,7 +545,7 @@ func (pf *pdfForm) push(el *dom.Node) {
 		}
 	case "URI":
 		if href := safeLinkURI(w.Action.URI); href != "" {
-			v.ds.navigateNamed("", navRequest{url: href}) // as the link layer's links
+			v.ds.navigateNamed("", navRequest{url: href, refPolicy: "no-referrer"}) // as the link layer's links
 		}
 	case "Named":
 		cur := v.currentPage()
@@ -559,9 +559,7 @@ func (pf *pdfForm) push(el *dom.Node) {
 		case "LastPage":
 			v.goToPage(len(v.geom)-1, math.NaN(), math.NaN())
 		case "Print":
-			if v.ds.p.cfg.OnPrint != nil {
-				v.ds.p.cfg.OnPrint()
-			}
+			v.ds.windowPrint()
 		}
 	}
 }

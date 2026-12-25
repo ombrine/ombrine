@@ -120,6 +120,9 @@ func (d *decoder) symbolDictSeg(s *segment) error {
 	exported, eerr := sd.export(int(numEx))
 	s.symbols = exported
 	if ctxRetained {
+		if err := d.chargeBytes(int64(len(sd.gb) + len(sd.tc.c.gr))); err != nil {
+			return err
+		}
 		s.gbStats, s.gbTempl = sd.gb, template
 		s.grStats, s.grTempl = sd.tc.c.gr, rtemplate
 	}

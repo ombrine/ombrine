@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"net/url"
 	"time"
@@ -13,23 +14,26 @@ import (
 
 // printPDF lays out the document for print and renders the selected
 // pages as PDF (vector output: gfx/pdf).
-func (p *Page) printPDF(ds *docState, s PrintSettings) ([]byte, PrintInfo, error) {
+func (p *Page) printPDF(ctx context.Context, ds *docState, s PrintSettings) ([]byte, PrintInfo, error) {
 	job, err := p.layoutForPrint(ds, s)
 	if err != nil {
 		return nil, PrintInfo{}, err
 	}
-	return p.renderPDF(ds, job)
+	return p.renderPDF(ctx, ds, job)
 }
 
 // printPreviewedPDF renders the job of the session's last preview (named
 // by s.PreviewJob) as PDF: what is printed is what was previewed, even if
 // the page changed its document since.
-func (p *Page) printPreviewedPDF(ds *docState, s PrintSettings) ([]byte, PrintInfo, error) {
+func (p *Page) printPreviewedPDF(ctx context.Context, ds *docState, s PrintSettings) ([]byte, PrintInfo, error) {
 	if p.printDoc != nil && ds != p.printDoc {
 		return nil, PrintInfo{}, ErrPrintDocumentChanged
 	}
+	if ds == nil || p.printDoc == nil {
+		return nil, PrintInfo{}, ErrPrintPreviewStale
+	}
 	pj := ds.printPrev
-	if ds == nil || p.printDoc == nil || pj == nil || pj.id != s.PreviewJob || pj.s != previewKey(s) {
+	if pj == nil || pj.id != s.PreviewJob || pj.s != previewKey(s) {
 		return nil, PrintInfo{}, ErrPrintPreviewStale
 	}
 	if ds.printMedia == nil {
@@ -37,11 +41,11 @@ func (p *Page) printPreviewedPDF(ds *docState, s PrintSettings) ([]byte, PrintIn
 		ds.printMedia = &pj.job.env
 		defer func() { ds.printMedia = nil }()
 	}
-	return p.renderPDF(ds, pj.job)
+	return p.renderPDF(ctx, ds, pj.job)
 }
 
 // renderPDF renders the selected pages of a laid-out job as PDF.
-func (p *Page) renderPDF(ds *docState, job *printJob) ([]byte, PrintInfo, error) {
+func (p *Page) renderPDF(ctx context.Context, ds *docState, job *printJob) ([]byte, PrintInfo, error) {
 	var buf bytes.Buffer
 	ua := ""
 	if p.cfg.UserAgent != "" {
@@ -64,6 +68,9 @@ func (p *Page) renderPDF(ds *docState, job *printJob) ([]byte, PrintInfo, error)
 	base := ds.url
 	dests := map[string]bool{}
 	for k, i := range job.selected {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, job.info(), ctx.Err()
+		}
 		pg := doc.BeginPage(job.paperW*0.75, job.paperH*0.75)
 		c := pg.Canvas()
 		ds.framesPainted = map[*dom.Node]bool{}

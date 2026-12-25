@@ -36,7 +36,8 @@ type cidRange struct {
 
 type bfRange struct {
 	lo, hi uint32
-	dst    []uint16   // UTF-16 of lo (incremented in the last unit)
+	dstOff uint32     // offset added to dst's last UTF-16 code unit at lo
+	dst    []uint16   // UTF-16 base (incremented in the last unit by dstOff + (code - lo))
 	arr    [][]uint16 // explicit array form
 }
 
@@ -46,9 +47,11 @@ type cmap struct {
 	spaces   []codespace
 	cids     []cidRange // sorted by lo after finish
 	bf       []bfRange
+	bfFast   bool // bf is sorted by lo with non-overlapping ranges
 	identity bool // Identity-H/V (2-byte, CID = code)
 	unicode  bool // predefined Unicode CMap: code is UTF-16BE (CID unknown)
 	entries  int
+	bytes    int64 // retained slice bytes (dst/arr)
 }
 
 // predefinedCMap returns a predefined CMap by name.
@@ -130,26 +133,53 @@ func (c *cmap) cid(code uint32, n int) uint32 {
 
 // toUnicode maps a code through bf mappings.
 func (c *cmap) toUnicode(code uint32) (string, bool) {
+	if c.bfFast {
+		i := sort.Search(len(c.bf), func(i int) bool { return c.bf[i].lo > code }) - 1
+		if i < 0 {
+			return "", false
+		}
+		return bfLookup(&c.bf[i], code)
+	}
 	for i := len(c.bf) - 1; i >= 0; i-- {
-		r := &c.bf[i]
-		if code < r.lo || code > r.hi {
-			continue
+		if s, ok := bfLookup(&c.bf[i], code); ok {
+			return s, true
 		}
-		off := code - r.lo
-		if r.arr != nil {
-			if int(off) < len(r.arr) {
-				return string(utf16.Decode(r.arr[off])), true
-			}
-			return "", false
-		}
-		if len(r.dst) == 0 {
-			return "", false
-		}
-		u := append([]uint16(nil), r.dst...)
-		u[len(u)-1] += uint16(off)
-		return string(utf16.Decode(u)), true
 	}
 	return "", false
+}
+
+func bfLookup(r *bfRange, code uint32) (string, bool) {
+	if code < r.lo || code > r.hi {
+		return "", false
+	}
+	off := code - r.lo
+	if r.arr != nil {
+		if int(off) < len(r.arr) {
+			return string(utf16.Decode(r.arr[off])), true
+		}
+		return "", false
+	}
+	if len(r.dst) == 0 {
+		return "", false
+	}
+	off += r.dstOff
+	if len(r.dst) == 1 {
+		ch := r.dst[0] + uint16(off)
+		if ch < 0xd800 || ch > 0xdfff {
+			return string(rune(ch)), true
+		}
+		return "\uFFFD", true
+	}
+	var stack [16]uint16
+	var u []uint16
+	if len(r.dst) <= len(stack) {
+		u = stack[:len(r.dst)]
+		copy(u, r.dst)
+	} else {
+		u = append([]uint16(nil), r.dst...)
+	}
+	u[len(u)-1] += uint16(off)
+	return string(utf16.Decode(u)), true
 }
 
 // parseCMap parses an embedded CMap stream (CID or ToUnicode).
@@ -197,12 +227,18 @@ func (r *Renderer) parseCMap(data []byte, depth int) *cmap {
 		}
 		switch string(op) {
 		case "usecmap":
+			c.entries++
 			if len(args) > 0 && depth < maxUseCMap {
 				if n, ok := args[len(args)-1].Obj.(pdfread.Name); ok {
 					if base := predefinedCMap(string(n)); base != nil {
 						c.identity = c.identity || base.identity
 						c.unicode = c.unicode || base.unicode
-						c.spaces = append(c.spaces, base.spaces...)
+						for _, sp := range base.spaces {
+							if len(c.spaces) >= maxCodespaces {
+								break
+							}
+							c.spaces = append(c.spaces, sp)
+						}
 					}
 				}
 			}
@@ -236,7 +272,7 @@ func (r *Renderer) parseCMap(data []byte, depth int) *cmap {
 				c.entries++
 			}
 		case "endcidrange", "endnotdefrange":
-			for i := 0; i+2 < len(args); i += 3 {
+			for i := 0; i+2 < len(args) && c.entries < maxCMapEntries; i += 3 {
 				lo, n, ok1 := codeOf(args[i].Obj)
 				hi, _, ok2 := codeOf(args[i+1].Obj)
 				if !ok1 || !ok2 || !args[i+2].IsNum || hi < lo {
@@ -246,7 +282,7 @@ func (r *Renderer) parseCMap(data []byte, depth int) *cmap {
 				c.entries++
 			}
 		case "endcidchar", "endnotdefchar":
-			for i := 0; i+1 < len(args); i += 2 {
+			for i := 0; i+1 < len(args) && c.entries < maxCMapEntries; i += 2 {
 				lo, n, ok := codeOf(args[i].Obj)
 				if !ok || !args[i+1].IsNum {
 					continue
@@ -255,16 +291,18 @@ func (r *Renderer) parseCMap(data []byte, depth int) *cmap {
 				c.entries++
 			}
 		case "endbfchar":
-			for i := 0; i+1 < len(args); i += 2 {
+			for i := 0; i+1 < len(args) && c.entries < maxCMapEntries; i += 2 {
 				lo, _, ok := codeOf(args[i].Obj)
 				if !ok {
 					continue
 				}
-				c.bf = append(c.bf, bfRange{lo: lo, hi: lo, dst: utf(args[i+1].Obj)})
+				u := utf(args[i+1].Obj)
+				c.bf = append(c.bf, bfRange{lo: lo, hi: lo, dst: u})
+				c.bytes += 2 * int64(len(u))
 				c.entries++
 			}
 		case "endbfrange":
-			for i := 0; i+2 < len(args); i += 3 {
+			for i := 0; i+2 < len(args) && c.entries < maxCMapEntries; i += 3 {
 				lo, _, ok1 := codeOf(args[i].Obj)
 				hi, _, ok2 := codeOf(args[i+1].Obj)
 				if !ok1 || !ok2 || hi < lo {
@@ -273,20 +311,159 @@ func (r *Renderer) parseCMap(data []byte, depth int) *cmap {
 				br := bfRange{lo: lo, hi: hi}
 				if a, ok := args[i+2].Obj.(pdfread.Array); ok {
 					for k, e := range a {
-						if k > 65536 {
+						if k > 65536 || c.entries >= maxCMapEntries {
 							break
 						}
-						br.arr = append(br.arr, utf(e))
+						u := utf(e)
+						br.arr = append(br.arr, u)
+						c.bytes += 24 + 2*int64(len(u))
+						c.entries++
+					}
+					if len(br.arr) > 0 {
+						c.bf = append(c.bf, br)
 					}
 				} else {
 					br.dst = utf(args[i+2].Obj)
+					c.bytes += 2 * int64(len(br.dst))
+					c.bf = append(c.bf, br)
+					c.entries++
 				}
-				c.bf = append(c.bf, br)
-				c.entries++
 			}
 		}
 	}
 	_ = pending
 	sort.SliceStable(c.cids, func(i, j int) bool { return c.cids[i].lo < c.cids[j].lo })
+	if len(c.bf) > 0 {
+		c.bf = resolveBFRanges(c.bf)
+		c.bfFast = true
+	}
 	return c
+}
+
+// resolveBFRanges normalizes and resolves overlapping bf ranges into a sorted,
+// strictly disjoint slice with last-wins semantics so toUnicode is always O(log N).
+func resolveBFRanges(raw []bfRange) []bfRange {
+	valid := raw[:0]
+	for _, r := range raw {
+		if r.arr != nil {
+			if len(r.arr) == 0 {
+				continue
+			}
+			if maxHi := uint64(r.lo) + uint64(len(r.arr)) - 1; maxHi < uint64(r.hi) {
+				r.hi = uint32(maxHi)
+			}
+		} else if len(r.dst) == 0 {
+			continue
+		}
+		valid = append(valid, r)
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	sorted := append([]bfRange(nil), valid...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].lo < sorted[j].lo })
+	overlap := false
+	for i := 1; i < len(sorted); i++ {
+		if sorted[i].lo <= sorted[i-1].hi {
+			overlap = true
+			break
+		}
+	}
+	if !overlap {
+		return sorted
+	}
+
+	type bfEvent struct {
+		pos uint64
+		idx int // index in valid; higher index wins on overlap
+		end bool
+	}
+	events := make([]bfEvent, 0, len(valid)*2)
+	for i, r := range valid {
+		events = append(events,
+			bfEvent{pos: uint64(r.lo), idx: i, end: false},
+			bfEvent{pos: uint64(r.hi) + 1, idx: i, end: true},
+		)
+	}
+	sort.Slice(events, func(i, j int) bool { return events[i].pos < events[j].pos })
+
+	dead := make([]bool, len(valid))
+	var heap []int
+	pushHeap := func(v int) {
+		heap = append(heap, v)
+		for k := len(heap) - 1; k > 0; {
+			p := (k - 1) / 2
+			if heap[p] >= heap[k] {
+				break
+			}
+			heap[p], heap[k] = heap[k], heap[p]
+			k = p
+		}
+	}
+	popHeap := func() int {
+		top := heap[0]
+		last := heap[len(heap)-1]
+		heap = heap[:len(heap)-1]
+		if len(heap) > 0 {
+			heap[0] = last
+			for k := 0; ; {
+				l, r := 2*k+1, 2*k+2
+				big := k
+				if l < len(heap) && heap[l] > heap[big] {
+					big = l
+				}
+				if r < len(heap) && heap[r] > heap[big] {
+					big = r
+				}
+				if big == k {
+					break
+				}
+				heap[k], heap[big] = heap[big], heap[k]
+				k = big
+			}
+		}
+		return top
+	}
+
+	out := make([]bfRange, 0, len(valid))
+	curW := -1
+	curStart := uint64(0)
+	for i := 0; i < len(events); {
+		pos := events[i].pos
+		for i < len(events) && events[i].pos == pos {
+			ev := events[i]
+			if ev.end {
+				dead[ev.idx] = true
+			} else {
+				pushHeap(ev.idx)
+			}
+			i++
+		}
+		for len(heap) > 0 && dead[heap[0]] {
+			popHeap()
+		}
+		newW := -1
+		if len(heap) > 0 {
+			newW = heap[0]
+		}
+		if newW != curW {
+			if curW >= 0 && curStart < pos {
+				out = append(out, sliceBFRange(&valid[curW], uint32(curStart), uint32(pos-1)))
+			}
+			curW = newW
+			curStart = pos
+		}
+	}
+	return out
+}
+
+func sliceBFRange(r *bfRange, lo, hi uint32) bfRange {
+	if lo == r.lo && hi == r.hi {
+		return *r
+	}
+	off := lo - r.lo
+	if r.arr != nil {
+		return bfRange{lo: lo, hi: hi, arr: r.arr[off : off+(hi-lo)+1]}
+	}
+	return bfRange{lo: lo, hi: hi, dst: r.dst, dstOff: r.dstOff + off}
 }

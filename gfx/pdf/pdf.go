@@ -95,14 +95,15 @@ type Document struct {
 	pageSize [][2]float64 // points
 	cur      *Page
 
-	fonts     map[fontKey]*font
-	fontList  []*font
-	images    map[imageKey]ref
-	imageMem  int64
-	gstates   map[string]ref
-	dests     map[string]dest
-	destOrder []string
-	outline   []OutlineItem // SetOutline (outline.go)
+	fonts        map[fontKey]*font
+	fontList     []*font
+	images       map[imageKey]ref
+	imageMem     int64
+	rasterPixels int64 // cumulative raster fallback pixels allocated (raster.go)
+	gstates      map[string]ref
+	dests        map[string]dest
+	destOrder    []string
+	outline      []OutlineItem // SetOutline (outline.go)
 
 	closed bool
 }

@@ -56,16 +56,23 @@ func TestGSUBLigatures(t *testing.T) {
 }
 
 func TestGSUBRealFont(t *testing.T) {
-	data, err := os.ReadFile("/usr/share/fonts/truetype/lato/Lato-Regular.ttf")
+	var data []byte
+	var err error
+	for _, p := range []string{
+		"/usr/share/fonts/truetype/lato/Lato-Regular.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+	} {
+		data, err = os.ReadFile(p)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
-		t.Skip("Lato not installed")
+		t.Skip("neither Lato nor DejaVu Sans installed")
 	}
 	f, err := newSFNTFace(data, 0, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(f.ligs) == 0 {
-		t.Skip("font without liga lookups")
 	}
 	if g := Shape(f, 16, "fi", ShapeOptions{}); len(g) != 1 {
 		t.Errorf("fi: %d glyphs, want 1 (ligature)", len(g))

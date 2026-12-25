@@ -129,7 +129,8 @@ func (t *COLR) Layers(gid uint16) (out []Layer) {
 			if int(first)+int(num) > t.numLayers || num == 0 {
 				return nil
 			}
-			out = make([]Layer, num)
+			nLayers := min(int(num), 1024)
+			out = make([]Layer, nLayers)
 			for i := range out {
 				o := 4 * (int(first) + i)
 				out[i].Glyph, _ = u16(t.layerRecs, o)

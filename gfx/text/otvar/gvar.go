@@ -235,6 +235,10 @@ func (g *gvarTable) deltas(gid int, coords []float64, orig []Point, ends []int, 
 		if err != nil {
 			return err
 		}
+		*budget -= len(sharedPts) + 1
+		if *budget < 0 {
+			return errBudget
+		}
 	}
 	ac := g.axisCount
 	peakBuf := make([]float64, ac)
@@ -246,6 +250,10 @@ func (g *gvarTable) deltas(gid int, coords []float64, orig []Point, ends []int, 
 	var rx, ry []float64
 	hp := 4
 	for t := 0; t < count; t++ {
+		*budget -= ac + 1
+		if *budget < 0 {
+			return errBudget
+		}
 		if !has(gd, hp, 4) {
 			return errBad
 		}

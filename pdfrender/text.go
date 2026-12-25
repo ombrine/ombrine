@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"browser/gfx"
 	"browser/internal/geom"
@@ -266,11 +267,13 @@ type TextRun struct {
 }
 
 type textCollector struct {
-	runs  []TextRun
-	cur   *TextRun
-	space bool // a word gap was seen since the last glyph
-	max   int
-	n     int
+	runs    []TextRun
+	cur     *TextRun
+	curBuf  strings.Builder
+	lastSpc bool
+	space   bool // a word gap was seen since the last glyph
+	max     int
+	n       int
 }
 
 const maxTextGlyphs = 1 << 20
@@ -318,6 +321,13 @@ func (tc *textCollector) add(in *interp, f *pdfFont, g *glyph, trm geom.Matrix, 
 		}
 		return r
 	}, txt)
+	nRunes := utf8.RuneCountInString(txt)
+	if nRunes > 1 {
+		if tc.n+nRunes-1 > tc.max {
+			return
+		}
+		tc.n += nRunes - 1
+	}
 	asc, desc := f.ascent*hSize, -f.descent*hSize
 	if asc <= 0 {
 		asc = 0.8 * hSize
@@ -335,25 +345,22 @@ func (tc *textCollector) add(in *interp, f *pdfFont, g *glyph, trm geom.Matrix, 
 			math.Abs(hSize-c.Size) < 0.4*c.Size
 		if sameLine && along > -0.6*hSize && along < 2.5*hSize {
 			gap := along > 0.2*hSize || (tc.space && along > 0.05*hSize)
-			if gap && !strings.HasSuffix(c.Text, " ") && !strings.HasPrefix(txt, " ") {
-				c.Text += " "
+			if gap && !tc.lastSpc && !strings.HasPrefix(txt, " ") {
+				tc.curBuf.WriteByte(' ')
+				tc.lastSpc = true
 				c.Offsets = append(c.Offsets, c.Width+math.Max(0, along))
 			}
 			pos := c.Width + math.Max(along, 0)
 			if along < 0 {
 				pos = c.Width + along
 			}
-			for _, r := range txt {
-				_ = r
-				c.Offsets = append(c.Offsets, pos)
-			}
-			// the last offset of each glyph's runes is its end
-			if n := len([]rune(txt)); n > 0 {
-				for k := 0; k < n; k++ {
-					c.Offsets[len(c.Offsets)-n+k] = pos + adv2*float64(k+1)/float64(n)
+			if nRunes > 0 {
+				for k := 0; k < nRunes; k++ {
+					c.Offsets = append(c.Offsets, pos+adv2*float64(k+1)/float64(nRunes))
 				}
+				tc.curBuf.WriteString(txt)
+				tc.lastSpc = strings.HasSuffix(txt, " ")
 			}
-			c.Text += txt
 			c.Width = pos + adv2
 			c.Ascent = math.Max(c.Ascent, asc)
 			c.Descent = math.Max(c.Descent, desc)
@@ -362,13 +369,16 @@ func (tc *textCollector) add(in *interp, f *pdfFont, g *glyph, trm geom.Matrix, 
 		}
 		tc.flush()
 	}
-	run := TextRun{Text: txt, X: o.X, Y: o.Y, Width: adv2, Size: hSize, Angle: angle, Ascent: asc, Descent: desc}
+	run := TextRun{X: o.X, Y: o.Y, Width: adv2, Size: hSize, Angle: angle, Ascent: asc, Descent: desc}
 	run.Offsets = append(run.Offsets, 0)
-	if n := len([]rune(txt)); n > 0 {
-		for k := 0; k < n; k++ {
-			run.Offsets = append(run.Offsets, adv2*float64(k+1)/float64(n))
+	if nRunes > 0 {
+		for k := 0; k < nRunes; k++ {
+			run.Offsets = append(run.Offsets, adv2*float64(k+1)/float64(nRunes))
 		}
 	}
+	tc.curBuf.Reset()
+	tc.curBuf.WriteString(txt)
+	tc.lastSpc = strings.HasSuffix(txt, " ")
 	tc.cur = &run
 	tc.space = false
 }
@@ -376,7 +386,9 @@ func (tc *textCollector) add(in *interp, f *pdfFont, g *glyph, trm geom.Matrix, 
 func (tc *textCollector) flush() {
 	if tc.cur != nil {
 		c := tc.cur
-		c.Text = strings.TrimRightFunc(c.Text, unicode.IsSpace)
+		c.Text = strings.TrimRightFunc(tc.curBuf.String(), unicode.IsSpace)
+		tc.curBuf.Reset()
+		tc.lastSpc = false
 		if c.Text != "" && len(tc.runs) < 1<<18 {
 			// keep Offsets consistent with the trimmed text
 			if n := len([]rune(c.Text)) + 1; n < len(c.Offsets) {

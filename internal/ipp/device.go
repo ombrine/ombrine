@@ -30,11 +30,15 @@ type Device struct {
 // link-local or loopback IP address.
 var ErrNotLocal = errors.New("ipp: printer address is not on the local network")
 
+var cloudMetadataAddr = netip.MustParseAddr("169.254.169.254")
+
 // LocalAddr reports whether a is an address a Device may connect to.
 func LocalAddr(a netip.Addr) bool {
 	a = a.Unmap()
-	return a.IsValid() && !a.IsUnspecified() && !a.IsMulticast() &&
-		(a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast())
+	if !a.IsValid() || a.IsUnspecified() || a.IsMulticast() || a == cloudMetadataAddr {
+		return false
+	}
+	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast()
 }
 
 // DeviceURI builds the ipp:// URI of a printer at addr:port with the

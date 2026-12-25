@@ -130,7 +130,7 @@ func (r *renderer) applyClip(cx *ctx, n *dom.Node, e effects, bbox func() geom.R
 		return nil, true
 	}
 	bounds := deviceBounds(c)
-	a := r.clipMask(cx, el, bbox, bounds)
+	a := r.clipMaskKids(cx, el, bbox, kids, bounds)
 	if a == nil {
 		return nil, false
 	}
@@ -148,22 +148,40 @@ func (r *renderer) refClipOf(cs *css.ComputedStyle) *dom.Node {
 
 // clipMask rasterizes clipPath el into a coverage mask over bounds.
 func (r *renderer) clipMask(cx *ctx, el *dom.Node, bbox func() geom.Rect, bounds image.Rectangle) *image.Alpha {
-	if bounds.Empty() || !r.chargePixels(bounds) {
+	if bounds.Empty() {
 		return nil
 	}
 	kids, _, ok := r.clipChildren(cx, el, bbox)
 	if !ok {
 		return nil
 	}
+	return r.clipMaskKids(cx, el, bbox, kids, bounds)
+}
+
+func (r *renderer) clipMaskKids(cx *ctx, el *dom.Node, bbox func() geom.Rect, kids []clipChild, bounds image.Rectangle) *image.Alpha {
+	if bounds.Empty() || !r.chargePixels(bounds) {
+		return nil
+	}
 	out := image.NewAlpha(bounds)
 	for _, k := range kids {
-		a := gfx.RasterizeMask(k.path, k.m, k.rule, bounds)
+		if !r.charge(1) {
+			break
+		}
+		kb := k.m.TransformRect(k.path.Bounds())
+		krc := image.Rect(int(floorF(kb.Min.X))-1, int(floorF(kb.Min.Y))-1, int(ceilF(kb.Max.X))+1, int(ceilF(kb.Max.Y))+1).Intersect(bounds)
+		if krc.Empty() {
+			continue
+		}
+		if !r.chargePixels(krc) {
+			break
+		}
+		a := gfx.RasterizeMask(k.path, k.m, k.rule, krc)
 		if k.clip != nil {
 			if r.enter(k.clip) {
 				sub := *cx
 				sub.ctm = k.ctm
-				kb := k.bbox
-				na := r.clipMask(&sub, k.clip, func() geom.Rect { return kb }, bounds)
+				kbb := k.bbox
+				na := r.clipMask(&sub, k.clip, func() geom.Rect { return kbb }, krc)
 				r.leave(k.clip)
 				if na == nil {
 					continue
@@ -173,9 +191,14 @@ func (r *renderer) clipMask(cx *ctx, el *dom.Node, bbox func() geom.Rect, bounds
 				continue
 			}
 		}
-		for i, v := range a.Pix {
-			if v > out.Pix[i] {
-				out.Pix[i] = v
+		for y := krc.Min.Y; y < krc.Max.Y; y++ {
+			so := (y - krc.Min.Y) * a.Stride
+			do := (y-bounds.Min.Y)*out.Stride + (krc.Min.X - bounds.Min.X)
+			w := krc.Dx()
+			for x := 0; x < w; x++ {
+				if v := a.Pix[so+x]; v > out.Pix[do+x] {
+					out.Pix[do+x] = v
+				}
 			}
 		}
 	}

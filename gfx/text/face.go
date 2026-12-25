@@ -112,8 +112,6 @@ type sfntFace struct {
 	bounds   map[GlyphID]glyphBounds // GlyphPath bounds (glyphbounds.go)
 	kerns    map[uint32]float64
 
-	ligs ligatureTable // GSUB standard ligatures (read-only after load)
-
 	// adj holds @font-face size-adjust, metric overrides and feature/
 	// variation descriptors (webfont.go); nil for other faces
 	adj *faceAdjust
@@ -248,7 +246,6 @@ func newSFNTFace(data []byte, idx int, meta *fontMeta) (face *sfntFace, err erro
 	}
 	fc.data, fc.index = data, idx
 	fc.metrics = fc.computeMetrics(meta)
-	fc.ligs = loadLigatures(data, idx)
 	return fc, nil
 }
 

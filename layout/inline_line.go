@@ -732,6 +732,28 @@ func bidiOrder(parts []part, items []inlineItem, rtl bool) []int {
 	if rtl {
 		baseLevel = 1
 	}
+	// Precompute nearest non-neutral levels to the right and left in O(N).
+	nextLv := make([]uint8, n)
+	curR := baseLevel
+	for k := n - 1; k >= 0; k-- {
+		jt := &items[parts[k].it]
+		if jt.kind == itText || jt.kind == itAtomic {
+			curR = jt.level
+		}
+		nextLv[k] = curR
+	}
+	prevLv := make([]uint8, n)
+	hasPrev := make([]bool, n)
+	curL, seenL := baseLevel, false
+	for k := 0; k < n; k++ {
+		prevLv[k] = curL
+		hasPrev[k] = seenL
+		jt := &items[parts[k].it]
+		if jt.kind == itText || jt.kind == itAtomic {
+			curL = jt.level
+			seenL = true
+		}
+	}
 	maxL, minOdd := uint8(0), uint8(255)
 	for k := range parts {
 		order[k] = k
@@ -739,22 +761,9 @@ func bidiOrder(parts []part, items []inlineItem, rtl bool) []int {
 		lv := it.level
 		if it.kind == itOpen || it.kind == itClose || it.kind == itFloat || it.kind == itAbs || it.kind == itBR {
 			// neutral zero-width parts take the level of a neighbour
-			lv = baseLevel
-			for j := k + 1; j < n; j++ {
-				jt := &items[parts[j].it]
-				if jt.kind == itText || jt.kind == itAtomic {
-					lv = jt.level
-					break
-				}
-			}
-			if it.kind == itClose {
-				for j := k - 1; j >= 0; j-- {
-					jt := &items[parts[j].it]
-					if jt.kind == itText || jt.kind == itAtomic {
-						lv = jt.level
-						break
-					}
-				}
+			lv = nextLv[k]
+			if it.kind == itClose && hasPrev[k] {
+				lv = prevLv[k]
 			}
 		}
 		levels[k] = lv
@@ -970,11 +979,29 @@ func ceilLU(w float64) float64 {
 
 // applyTabs sets the advances of the tab glyphs of a sliced run.
 func applyTabs(g text.Glyphs, it *inlineItem, tabs []tabStop) {
-	for _, t := range tabs {
-		for i := range g {
-			if it.start+g[i].Cluster == t.pos {
+	rtl := it.level%2 == 1 || (len(g) > 1 && g[0].Cluster > g[len(g)-1].Cluster)
+	if rtl {
+		// RTL glyph slices are reversed into visual order (non-increasing
+		// Cluster) while tabs are populated in ascending byte order.
+		i := len(g) - 1
+		for _, t := range tabs {
+			for i >= 0 && it.start+g[i].Cluster < t.pos {
+				i--
+			}
+			if i >= 0 && it.start+g[i].Cluster == t.pos {
 				g[i].Advance = t.w
-				break
+				i--
+			}
+		}
+	} else {
+		i := 0
+		for _, t := range tabs {
+			for i < len(g) && it.start+g[i].Cluster < t.pos {
+				i++
+			}
+			if i < len(g) && it.start+g[i].Cluster == t.pos {
+				g[i].Advance = t.w
+				i++
 			}
 		}
 	}

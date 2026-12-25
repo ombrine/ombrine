@@ -240,6 +240,10 @@ const maxTableLines = 1 << 16
 
 // parseTable parses a code table segment (7.4.13).
 func parseTable(data []byte) (*huffTable, error) {
+	return parseTableBudget(data, nil)
+}
+
+func parseTableBudget(data []byte, d *decoder) (*huffTable, error) {
 	if len(data) < 9 {
 		return nil, fmt.Errorf("%w: short table segment", ErrFormat)
 	}
@@ -254,9 +258,16 @@ func parseTable(data []byte) (*huffTable, error) {
 	}
 	r := &bitReader{data: data[9:]}
 	var lines []huffLine
+	charged := 0
 	for cur := low; cur < high; {
 		if len(lines) >= maxTableLines {
 			return nil, fmt.Errorf("%w: table too large", ErrFormat)
+		}
+		if d != nil && len(lines)-charged >= 256 {
+			if err := d.chargeBytes(256 * 32); err != nil {
+				return nil, err
+			}
+			charged += 256
 		}
 		pl, err := r.bits(htps)
 		if err != nil {
@@ -289,5 +300,19 @@ func parseTable(data []byte) (*huffTable, error) {
 		}
 		lines = append(lines, huffLine{prefLen: int(pl), kind: lineOOB})
 	}
-	return newHuffTable(lines)
+	if d != nil && len(lines) > charged {
+		if err := d.chargeBytes(int64(len(lines)-charged) * 32); err != nil {
+			return nil, err
+		}
+	}
+	t, err := newHuffTable(lines)
+	if err != nil {
+		return nil, err
+	}
+	if d != nil {
+		if err := d.chargeBytes(int64(len(t.nodes)) * 8); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 )
 
 // Errors returned by Open and object access.
@@ -37,7 +38,9 @@ type Document struct {
 	mu          sync.Mutex
 	xref        map[int]xrefEntry
 	trailer     Dict
+	trailerSnap atomic.Pointer[Dict]
 	cache       map[int]Object
+	cacheBytes  int64
 	objStms     map[int]*objStm // nil value: being parsed or failed
 	objStmLRU   *list.List      // decoded object streams, most recently used first (values: stream numbers)
 	objStmBytes int             // decoded bytes held by objStms
@@ -80,6 +83,7 @@ type xrefEntry struct {
 type objStm struct {
 	data []byte
 	offs map[int]int // object number -> offset in data
+	mem  int         // data + map overhead accounted in objStmBytes
 	err  error
 	elem *list.Element
 }
@@ -95,6 +99,7 @@ const (
 	// document's life, after which further object streams fail.
 	maxObjStmBytes      = 16 << 20
 	maxObjStmCacheBytes = 64 << 20
+	maxObjCacheBytes    = 64 << 20
 	maxXrefStmBytes     = 64 << 20
 	maxStructDecoded    = 512 << 20
 
@@ -149,6 +154,7 @@ func Open(data []byte, opts Options) (doc *Document, err error) {
 		}
 		d.mu.Lock()
 		d.cache = map[int]Object{}
+		d.cacheBytes = 0
 		d.resetObjStmsLocked()
 		var err error
 		if d.recovered {
@@ -177,8 +183,26 @@ func (d *Document) Warnings() []string {
 	return append([]string(nil), d.warnings...)
 }
 
-// Trailer returns the (merged) trailer dictionary.
-func (d *Document) Trailer() Dict { return d.trailer }
+// Trailer returns the (merged) trailer dictionary (immutable snapshot).
+func (d *Document) Trailer() Dict {
+	if p := d.trailerSnap.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (d *Document) publishTrailerLocked(tr Dict) {
+	d.trailer = tr
+	if tr == nil {
+		d.trailerSnap.Store(nil)
+		return
+	}
+	cp := make(Dict, len(tr))
+	for k, v := range tr {
+		cp[k] = v
+	}
+	d.trailerSnap.Store(&cp)
+}
 
 // Data returns the file bytes.
 func (d *Document) Data() []byte { return d.data }
@@ -255,6 +279,7 @@ func (d *Document) readXref() error {
 			queue = append(queue, p)
 		}
 	}
+	d.publishTrailerLocked(d.trailer)
 	return nil
 }
 
@@ -447,6 +472,7 @@ func (d *Document) recoverLocked() error {
 	data := d.data
 	d.xref = map[int]xrefEntry{}
 	d.cache = map[int]Object{}
+	d.cacheBytes = 0
 	d.resetObjStmsLocked()
 	trailer := Dict{}
 	var stmNums []int
@@ -506,39 +532,55 @@ func (d *Document) recoverLocked() error {
 		if i < 0 {
 			break
 		}
-		p := newParser(data, pos+i+7)
-		pos += i + 7
-		if o, err := p.object(); err == nil {
+		start := pos + i + 7
+		p := newParser(data, start)
+		o, err := p.object()
+		if err == nil {
 			if t, ok := o.(Dict); ok {
 				for k, v := range t {
 					trailer[k] = v
 				}
 			}
 		}
+		if p.lex.pos > start {
+			pos = p.lex.pos
+		} else {
+			pos = start
+		}
 	}
-	d.trailer = trailer
 	// xref streams also carry trailer keys
 	if trailer["Root"] == nil {
+		scanBudget := max(len(data)*4, 1<<20)
 		for _, num := range sortedKeys(d.xref) {
+			if scanBudget <= 0 {
+				break
+			}
 			e := d.xref[num]
 			p := newParser(data, e.off)
 			p.nextTok()
 			p.nextTok()
 			p.nextTok()
+			p.lex.skipWhite()
+			if p.lex.pos+1 >= len(data) || data[p.lex.pos] != '<' || data[p.lex.pos+1] != '<' {
+				scanBudget -= max(64, p.lex.pos-e.off)
+				continue
+			}
 			o, _ := p.object()
+			scanBudget -= max(64, p.lex.pos-e.off)
 			if dict, ok := o.(Dict); ok {
 				if dict.Name("Type") == "XRef" {
 					for _, k := range []Name{"Root", "Info", "Encrypt", "ID"} {
 						if v, ok := dict[k]; ok {
-							d.trailer[k] = v
+							trailer[k] = v
 						}
 					}
 				}
 			}
 		}
 	}
+	d.publishTrailerLocked(trailer)
 	d.pendingStms = stmNums
-	if d.trailer["Encrypt"] != nil && d.crypt == nil {
+	if trailer["Encrypt"] != nil && d.crypt == nil {
 		// object streams are encrypted: Open registers them once the
 		// security handler is set up
 		return nil
@@ -551,8 +593,38 @@ func (d *Document) recoverLocked() error {
 func (d *Document) finishRecoveryLocked() error {
 	stmNums := d.pendingStms
 	d.pendingStms = nil
+	stmBudget := max(len(d.data)*4, 1<<20)
+	seenStm := make(map[int]bool, len(stmNums))
 	for _, num := range stmNums {
-		st, ok := d.loadLocked(Ref{num, d.xref[num].gen}).(*Stream)
+		if stmBudget <= 0 {
+			break
+		}
+		if seenStm[num] {
+			continue
+		}
+		seenStm[num] = true
+		e, exists := d.xref[num]
+		if !exists || e.kind != 1 {
+			continue
+		}
+		p := newParser(d.data, e.off)
+		a, b, c := p.nextTok(), p.nextTok(), p.nextTok()
+		p.lex.skipWhite()
+		if a.kind != tokInt || a.i != num || b.kind != tokInt || c.kind != tokKeyword || string(c.b) != "obj" ||
+			p.lex.pos+1 >= len(d.data) || d.data[p.lex.pos] != '<' || d.data[p.lex.pos+1] != '<' {
+			stmBudget -= max(64, p.lex.pos-e.off)
+			continue
+		}
+		o, _ := p.object()
+		stmBudget -= max(64, p.lex.pos-e.off)
+		dt, isDict := o.(Dict)
+		if !isDict || dt.Name("Type") != "ObjStm" {
+			continue
+		}
+		if t := p.peekTok(0); t.kind != tokKeyword || string(t.b) != "stream" {
+			continue
+		}
+		st, ok := d.loadLocked(Ref{num, e.gen}).(*Stream)
 		if !ok || st.Dict.Name("Type") != "ObjStm" {
 			continue
 		}
@@ -568,9 +640,64 @@ func (d *Document) finishRecoveryLocked() error {
 	}
 	if d.trailer["Root"] == nil || !d.catalogOK(d.trailer["Root"]) {
 		// find a catalog by its type
+		scanBudget := max(len(d.data)*4, 1<<20)
 		for _, num := range sortedKeys(d.xref) {
-			if dict, ok := d.loadLocked(Ref{num, d.xref[num].gen}).(Dict); ok && dict.Name("Type") == "Catalog" && dict["Pages"] != nil {
-				d.trailer["Root"] = Ref{num, d.xref[num].gen}
+			if scanBudget <= 0 {
+				break
+			}
+			e := d.xref[num]
+			var dict Dict
+			var ok bool
+			if e.kind == 1 {
+				// Parse dictionary candidates directly and charge actual lexed
+				// bytes so unclosed strings or comments stay linear.
+				p := newParser(d.data, e.off)
+				a, b, c := p.nextTok(), p.nextTok(), p.nextTok()
+				p.lex.skipWhite()
+				if a.kind != tokInt || a.i != num || b.kind != tokInt || c.kind != tokKeyword || string(c.b) != "obj" ||
+					p.lex.pos+1 >= len(d.data) || d.data[p.lex.pos] != '<' || d.data[p.lex.pos+1] != '<' {
+					scanBudget -= max(64, p.lex.pos-e.off)
+					continue
+				}
+				o, _ := p.object()
+				scanBudget -= max(64, p.lex.pos-e.off)
+				if dt, isDict := o.(Dict); isDict {
+					if t := p.peekTok(0); t.kind != tokKeyword || string(t.b) != "stream" {
+						dict, ok = dt, true
+					}
+				}
+			} else if e.kind == 2 {
+				os := d.objStmLocked(e.off)
+				if os == nil {
+					scanBudget -= 64
+					continue
+				}
+				off, has := os.offs[num]
+				if !has {
+					scanBudget -= 64
+					continue
+				}
+				p := newParser(os.data, off)
+				p.lex.skipWhite()
+				if p.lex.pos+1 >= len(os.data) || os.data[p.lex.pos] != '<' || os.data[p.lex.pos+1] != '<' {
+					scanBudget -= max(64, p.lex.pos-off)
+					continue
+				}
+				o, _ := p.object()
+				scanBudget -= max(64, p.lex.pos-off)
+				if dt, isDict := o.(Dict); isDict {
+					dict, ok = dt, true
+				}
+			} else {
+				scanBudget -= 64
+			}
+			if ok && dict.Name("Type") == "Catalog" && dict["Pages"] != nil {
+				tr := make(Dict, len(d.trailer)+1)
+				for k, v := range d.trailer {
+					tr[k] = v
+				}
+				tr["Root"] = Ref{num, e.gen}
+				d.publishTrailerLocked(tr)
 				break
 			}
 		}
@@ -640,11 +767,16 @@ func (d *Document) load(r Ref) Object {
 		id := d.trailer["ID"]
 		info := d.trailer["Info"]
 		if d.recoverLocked() == nil {
+			tr := make(Dict, len(d.trailer)+4)
+			for k, v := range d.trailer {
+				tr[k] = v
+			}
 			for k, v := range map[Name]Object{"Root": root, "Encrypt": enc, "ID": id, "Info": info} {
-				if v != nil && d.trailer[k] == nil {
-					d.trailer[k] = v
+				if v != nil && tr[k] == nil {
+					tr[k] = v
 				}
 			}
+			d.publishTrailerLocked(tr)
 			o = d.loadLocked(r)
 		}
 	}
@@ -683,12 +815,81 @@ func (d *Document) loadLocked(r Ref) Object {
 		}
 	}
 	if o != nil || e.kind == 2 {
-		if len(d.cache) > 1<<20 {
-			d.cache = map[int]Object{} // bounded: start over
+		cost := approxObjBytes(o, maxObjCacheBytes/2)
+		if cost <= maxObjCacheBytes/2 {
+			if len(d.cache) > 1<<20 || d.cacheBytes+cost > maxObjCacheBytes {
+				d.cache = map[int]Object{} // bounded: start over
+				d.cacheBytes = 0
+			}
+			d.cache[r.Num] = o
+			d.cacheBytes += cost
 		}
-		d.cache[r.Num] = o
 	}
 	return o
+}
+
+const maxObjCostNodes = 1 << 20
+
+// approxObjBytes estimates the live heap bytes retained by a cached object.
+// It walks the full parsed tree up to maxNesting+2 and stops early once the
+// estimate exceeds limit; if depth or node limits are exceeded it returns
+// maxObjCacheBytes conservatively so oversized objects are never cached
+// uncharged.
+func approxObjBytes(o Object, limit int64) int64 {
+	nodes := maxObjCostNodes
+	const base = 64 // d.cache map entry overhead
+	if base > limit {
+		return base
+	}
+	return base + approxObjBytesWalk(o, 0, limit-base, &nodes)
+}
+
+func approxObjBytesWalk(o Object, depth int, limit int64, nodes *int) int64 {
+	if depth > maxNesting+2 || *nodes <= 0 {
+		return maxObjCacheBytes
+	}
+	*nodes--
+	switch v := o.(type) {
+	case nil, bool:
+		return 0
+	case String:
+		return 32 + int64(len(v))
+	case Name:
+		return 32 + int64(len(v))
+	case keyword:
+		return 32 + int64(len(v))
+	case Array:
+		n := int64(64) + 16*int64(cap(v))
+		if n > limit {
+			return n
+		}
+		for _, elem := range v {
+			n += approxObjBytesWalk(elem, depth+1, limit-n, nodes)
+			if n > limit {
+				return n
+			}
+		}
+		return n
+	case Dict:
+		n := int64(96) + 64*int64(len(v))
+		if n > limit {
+			return n
+		}
+		for k, val := range v {
+			n += int64(len(k)) + approxObjBytesWalk(val, depth+1, limit-n, nodes)
+			if n > limit {
+				return n
+			}
+		}
+		return n
+	case *Stream:
+		n := int64(128)
+		if n > limit {
+			return n
+		}
+		return n + approxObjBytesWalk(v.Dict, depth+1, limit-n, nodes)
+	}
+	return 16
 }
 
 // parseIndirect parses "num gen obj ... endobj" at off.
@@ -865,6 +1066,11 @@ func (d *Document) objStmLocked(num int) *objStm {
 	if !ok {
 		return nil
 	}
+	n, _ := Int(s.Dict["N"])
+	first, _ := Int(s.Dict["First"])
+	if n < 0 || first < 0 || first > maxObjStmBytes || (n > 0 && n > first/3+1) {
+		return nil
+	}
 	data, err := d.decodeStructural(s, maxObjStmBytes)
 	if err != nil && len(data) == 0 {
 		if errors.Is(err, ErrBudget) {
@@ -872,12 +1078,10 @@ func (d *Document) objStmLocked(num int) *objStm {
 		}
 		return nil
 	}
-	n, _ := Int(s.Dict["N"])
-	first, _ := Int(s.Dict["First"])
-	if n < 0 || first < 0 || first > len(data) || n > len(data)/2+1 {
+	if first > len(data) {
 		return nil
 	}
-	os := &objStm{data: data, offs: make(map[int]int, n)}
+	os := &objStm{data: data, offs: make(map[int]int, min(n, 4096))}
 	lx := lexer{data: data[:first]}
 	for i := 0; i < n; i++ {
 		a, b := lx.next(), lx.next()
@@ -890,9 +1094,10 @@ func (d *Document) objStmLocked(num int) *objStm {
 			}
 		}
 	}
+	os.mem = len(data) + len(os.offs)*24
 	d.objStms[num] = os
 	os.elem = d.objStmLRU.PushFront(num)
-	d.objStmBytes += len(data)
+	d.objStmBytes += os.mem
 	// evict the least recently used streams over the budget (not this
 	// one): they are decoded again if one of their objects is needed
 	// and not cached
@@ -901,7 +1106,7 @@ func (d *Document) objStmLocked(num int) *objStm {
 		old := el.Value.(int)
 		d.objStmLRU.Remove(el)
 		if o := d.objStms[old]; o != nil {
-			d.objStmBytes -= len(o.data)
+			d.objStmBytes -= o.mem
 		}
 		delete(d.objStms, old)
 	}

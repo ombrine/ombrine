@@ -2,6 +2,7 @@ package svg
 
 import (
 	"math"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -29,11 +30,112 @@ type textElem struct {
 	path   *textPathInfo
 }
 
+type textPathPt struct {
+	p   geom.Point
+	cum float64
+	brk bool // starts a new subpath (do not interpolate from previous point)
+}
+
 type textPathInfo struct {
 	path        *gfx.Path
+	pts         []textPathPt
 	length      float64
 	startOffset float64
 	closed      bool
+}
+
+const maxTextPathPoints = 65536
+
+func buildTextPathPts(p *gfx.Path) ([]textPathPt, float64) {
+	polys, closed := p.Flatten(0.1)
+	var pts []textPathPt
+	var fallback geom.Point
+	hasFallback := false
+	cum := 0.0
+	for pi, pl := range polys {
+		if len(pl) == 0 {
+			continue
+		}
+		if !hasFallback {
+			fallback = pl[0]
+			hasFallback = true
+		}
+		// Need room for at least the subpath start and one endpoint.
+		if len(pts)+1 >= maxTextPathPoints {
+			break
+		}
+		started := false
+		last := pl[0]
+		addSeg := func(next geom.Point) bool {
+			d := next.Sub(last).Len()
+			if !finite(d) || !(d > 0) {
+				return true
+			}
+			newCum := cum + d
+			if !finite(newCum) || !(newCum > cum) {
+				return true
+			}
+			if !started {
+				if len(pts)+1 >= maxTextPathPoints {
+					return false
+				}
+				pts = append(pts, textPathPt{p: last, cum: cum, brk: true})
+				started = true
+			}
+			if len(pts) >= maxTextPathPoints {
+				return false
+			}
+			cum = newCum
+			pts = append(pts, textPathPt{p: next, cum: cum})
+			last = next
+			return true
+		}
+		for i := 1; i < len(pl); i++ {
+			if !addSeg(pl[i]) {
+				break
+			}
+		}
+		if pi < len(closed) && closed[pi] && len(pl) > 1 {
+			addSeg(pl[0])
+		}
+	}
+	if len(pts) == 0 && hasFallback {
+		pts = []textPathPt{{p: fallback, cum: 0, brk: true}}
+	}
+	return pts, cum
+}
+
+func (tp *textPathInfo) pointAtLength(dist float64) (geom.Point, float64, bool) {
+	if len(tp.pts) == 0 || !(dist >= 0) || dist > tp.length {
+		return geom.Point{}, 0, false
+	}
+	if len(tp.pts) == 1 {
+		return tp.pts[0].p, 0, true
+	}
+	// Binary search for the first point with cum >= dist.
+	// buildTextPathPts omits zero-length segments and empty subpaths, so
+	// every brk point is followed immediately by a non-brk point with
+	// strictly larger cum (no linear scan needed).
+	i := sort.Search(len(tp.pts), func(i int) bool { return tp.pts[i].cum >= dist })
+	if i >= len(tp.pts) {
+		i = len(tp.pts) - 1
+	}
+	if i == 0 || tp.pts[i].brk {
+		if i+1 < len(tp.pts) && !tp.pts[i+1].brk {
+			a, b := tp.pts[i], tp.pts[i+1]
+			ang := math.Atan2(b.p.Y-a.p.Y, b.p.X-a.p.X)
+			return a.p, ang, true
+		}
+		return tp.pts[i].p, 0, true
+	}
+	a, b := tp.pts[i-1], tp.pts[i]
+	dl := b.cum - a.cum
+	ang := math.Atan2(b.p.Y-a.p.Y, b.p.X-a.p.X)
+	if dl <= 0 {
+		return a.p, ang, true
+	}
+	t := (dist - a.cum) / dl
+	return geom.Pt(a.p.X+(b.p.X-a.p.X)*t, a.p.Y+(b.p.Y-a.p.Y)*t), ang, true
 }
 
 // tchar is an addressable character.
@@ -517,7 +619,7 @@ func (r *renderer) doLayoutText(cx *ctx, n *dom.Node, cs *css.ComputedStyle) *te
 			g.hidden = true
 			continue
 		}
-		pt, ang, ok := tp.path.PointAtLength(mid, 0)
+		pt, ang, ok := tp.pointAtLength(mid)
 		if !ok {
 			g.hidden = true
 			continue
@@ -772,7 +874,8 @@ func (r *renderer) textPathGeometry(cx *ctx, tp *dom.Node, cs *css.ComputedStyle
 	if p == nil || p.Empty() {
 		return nil
 	}
-	info := &textPathInfo{path: p, length: p.Length(0)}
+	pts, length := buildTextPathPts(p)
+	info := &textPathInfo{path: p, pts: pts, length: length}
 	vs := p.Verbs()
 	info.closed = len(vs) > 0 && vs[len(vs)-1] == gfx.VerbClose && p.SubpathCount() == 1
 	if s, ok := r.getAttr(tp, "startOffset"); ok {

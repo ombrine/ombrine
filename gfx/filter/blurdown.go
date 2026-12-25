@@ -120,6 +120,8 @@ func blurDown(src *image.RGBA, r image.Rectangle, sdx, sdy float64, px, py blurP
 	}
 	tx, ty := taps(r.Min.X, r.Max.X, s.Min.X, fx), taps(r.Min.Y, r.Max.Y, s.Min.Y, fy)
 	sr := image.Rect(tx[0].i, ty[0].i, tx[len(tx)-1].i+2, ty[len(ty)-1].i+2)
+	sdx = math.Min(sdx, MaxStdDev)
+	sdy = math.Min(sdy, MaxStdDev)
 	sb := gaussianBlur(small, sr, makePlan(sdx/float64(fx)), makePlan(sdy/float64(fy)), edge)
 	if sb.Rect != sr {
 		return nil // (too large: the full-resolution path decides)

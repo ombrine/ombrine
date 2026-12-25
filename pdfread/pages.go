@@ -23,10 +23,10 @@ const maxTreeVisits = 4 * MaxPages
 const maxDupEntries = 1 << 20
 
 // Catalog returns the document catalog.
-func (d *Document) Catalog() Dict { return d.Dict(d.trailer["Root"]) }
+func (d *Document) Catalog() Dict { return d.Dict(d.Trailer()["Root"]) }
 
 // Info returns the document information dictionary (may be nil).
-func (d *Document) Info() Dict { return d.Dict(d.trailer["Info"]) }
+func (d *Document) Info() Dict { return d.Dict(d.Trailer()["Info"]) }
 
 // Title returns the document title from the info dictionary.
 func (d *Document) Title() string {
@@ -463,6 +463,9 @@ func (d *Document) ResolveAction(o Object) (Action, bool) {
 		// a base URI from the catalog's /URI dictionary
 		if base := d.Dict(d.Catalog()["URI"]); base != nil {
 			if b, ok := d.Resolve(base["Base"]).(String); ok && !hasScheme(uri) {
+				if len(b)+len(uri) > 8192 {
+					return Action{}, false
+				}
 				uri = string(b) + uri
 			}
 		}
@@ -672,7 +675,7 @@ func (d *Document) PageLabel(i int) string {
 			return
 		}
 		nums := d.Array(node["Nums"])
-		for k := 0; k+1 < len(nums); k += 2 {
+		for k := 0; k+1 < len(nums) && n <= 10000; k += 2 {
 			n++
 			s, ok := d.Int(nums[k])
 			if !ok || s > i {
@@ -683,6 +686,10 @@ func (d *Document) PageLabel(i int) string {
 			}
 		}
 		for _, kid := range d.Array(node["Kids"]) {
+			if n > 10000 {
+				break
+			}
+			n++
 			walk(kid, depth+1)
 		}
 	}

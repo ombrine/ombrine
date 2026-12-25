@@ -941,8 +941,12 @@ func (h *host) CSSFontFaces() []webapi.FontFaceHandle {
 // NewFontFace implements webapi.FontHost.
 func (h *host) NewFontFace(rule *css.FontFaceRule, data []byte, hasData bool) webapi.FontFaceHandle {
 	df := h.ds.webFonts()
-	df.scripts++
 	f := &webFace{df: df, rule: rule}
+	if df.scripts >= maxDocFontFaces {
+		f.status, f.errName = webapi.FontFaceError, "NetworkError"
+		return f
+	}
+	df.scripts++
 	switch {
 	case hasData:
 		raw, err := decodeFontBudgeted(h.ds, data, true)

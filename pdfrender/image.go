@@ -53,6 +53,10 @@ func (in *interp) drawImage(s *pdfread.Stream, inline bool) {
 	if !(devW > 0) || !(devH > 0) || math.IsInf(devW, 0) || math.IsInf(devH, 0) {
 		return
 	}
+	unit := geom.RectXYWH(0, 0, 1, 1)
+	if !in.chargePaint(&unit, ctm, 1) {
+		return
+	}
 	fx := max(1, int(float64(w)/math.Max(1, devW*2)))
 	fy := max(1, int(float64(h)/math.Max(1, devH*2)))
 	isMask := truthy(d.Resolve(dict["ImageMask"]))
@@ -78,6 +82,10 @@ func (in *interp) drawImage(s *pdfread.Stream, inline bool) {
 	}
 	src := di.img
 	if di.mask != nil {
+		if err := in.b.ChargePixels(int64(di.w) * int64(di.h)); err != nil {
+			in.fail(err)
+			return
+		}
 		src = in.colorizeMask(di.mask)
 		if src == nil {
 			return
@@ -132,6 +140,9 @@ func (r *Renderer) decodeImage(s *pdfread.Stream, res pdfread.Dict, b *pdfread.B
 	dict := s.Dict
 	w, _ := d.Int(dict["Width"])
 	h, _ := d.Int(dict["Height"])
+	if w <= 0 || h <= 0 || w > 1<<16 || h > 1<<16 || int64(w)*int64(h) > MaxImagePixels {
+		return nil, errors.New("pdf: bad image size")
+	}
 	if err := b.ChargePixels(int64(w) * int64(h)); err != nil {
 		return nil, err
 	}
@@ -184,7 +195,10 @@ func (r *Renderer) decodeImage(s *pdfread.Stream, res pdfread.Dict, b *pdfread.B
 		cs = r.jpxColorSpace(dict, res, b, jcomps)
 		ncomp = cs.nComps()
 		samples = sampleSource{data: jdata, bpc: 8, ncomp: jcomps, w: w, h: h}
-		di := r.convertSamples(samples, cs, ncomp, nil, fx, fy, nil)
+		di, err := r.convertSamples(samples, cs, ncomp, nil, fx, fy, nil, b)
+		if err != nil {
+			return nil, err
+		}
 		if alpha != nil && truthy(d.Resolve(dict["SMaskInData"])) {
 			applyAlpha(di.img, alpha, w, h)
 		}
@@ -226,7 +240,10 @@ func (r *Renderer) decodeImage(s *pdfread.Stream, res pdfread.Dict, b *pdfread.B
 			colorKey = append(colorKey, v)
 		}
 	}
-	di := r.convertSamples(samples, cs, ncomp, decode, fx, fy, colorKey)
+	di, err := r.convertSamples(samples, cs, ncomp, decode, fx, fy, colorKey, b)
+	if err != nil {
+		return nil, err
+	}
 	di.smooth = smooth || bpc > 1
 	r.applyMasks(di, dict, res, b, w, h)
 	return di, nil
@@ -241,7 +258,7 @@ type sampleSource struct {
 // convertSamples converts raw samples to a premultiplied RGBA image,
 // box-reduced by (fx, fy). colorKey (raw sample ranges) makes matching
 // pixels transparent.
-func (r *Renderer) convertSamples(s sampleSource, cs colorSpace, ncomp int, decode []float64, fx, fy int, colorKey []int) *decodedImage {
+func (r *Renderer) convertSamples(s sampleSource, cs colorSpace, ncomp int, decode []float64, fx, fy int, colorKey []int, b *pdfread.Budget) (*decodedImage, error) {
 	w, h := s.w, s.h
 	ow, oh := (w+fx-1)/fx, (h+fy-1)/fy
 	out := image.NewRGBA(image.Rect(0, 0, ow, oh))
@@ -290,7 +307,13 @@ func (r *Renderer) convertSamples(s sampleSource, cs colorSpace, ncomp int, deco
 	// small cache for multi-component generic conversions
 	type ck struct{ a, b, c, d uint16 }
 	cache := map[ck]color.NRGBA{}
+	genericCalls := 0
 	for y := 0; y < h; y++ {
+		if b != nil && y&7 == 0 {
+			if err := b.Err(); err != nil {
+				return nil, err
+			}
+		}
 		off := y * stride
 		var line []byte
 		if off < len(s.data) {
@@ -348,12 +371,28 @@ func (r *Renderer) convertSamples(s sampleSource, cs colorSpace, ncomp int, deco
 						c = v
 						break
 					}
+					if b != nil {
+						genericCalls++
+						if genericCalls&63 == 0 {
+							if err := b.ChargeOps(64); err != nil {
+								return nil, err
+							}
+						}
+					}
 					rr, gg, bb := cs.toRGB(comps)
 					c = color.NRGBA{uint8(rr*255 + 0.5), uint8(gg*255 + 0.5), uint8(bb*255 + 0.5), 255}
 					if len(cache) < 1<<16 {
 						cache[key] = c
 					}
 				} else {
+					if b != nil {
+						genericCalls++
+						if genericCalls&63 == 0 {
+							if err := b.ChargeOps(64); err != nil {
+								return nil, err
+							}
+						}
+					}
 					rr, gg, bb := cs.toRGB(comps)
 					c = color.NRGBA{uint8(rr*255 + 0.5), uint8(gg*255 + 0.5), uint8(bb*255 + 0.5), 255}
 				}
@@ -401,7 +440,7 @@ func (r *Renderer) convertSamples(s sampleSource, cs colorSpace, ncomp int, deco
 			clear(cnts)
 		}
 	}
-	return &decodedImage{img: out, w: ow, h: oh, byteLen: len(out.Pix)}
+	return &decodedImage{img: out, w: ow, h: oh, byteLen: len(out.Pix)}, nil
 }
 
 // unpackMask decodes a 1-bit stencil mask (sample 0 paints unless
@@ -468,7 +507,7 @@ func (r *Renderer) decodeGrayMask(s *pdfread.Stream, res pdfread.Dict, b *pdfrea
 	d := r.doc
 	mw, _ := d.Int(s.Dict["Width"])
 	mh, _ := d.Int(s.Dict["Height"])
-	if mw <= 0 || mh <= 0 || int64(mw)*int64(mh) > MaxImagePixels {
+	if mw <= 0 || mh <= 0 || mw > 1<<16 || mh > 1<<16 || int64(mw)*int64(mh) > MaxImagePixels {
 		return nil
 	}
 	fx := max(1, mw/max(1, w))
@@ -693,5 +732,6 @@ func (r *Renderer) Flush() {
 	r.mu.Lock()
 	r.flushFontsLocked()
 	r.formFonts = nil
+	r.formFontBytes = 0
 	r.mu.Unlock()
 }

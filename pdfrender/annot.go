@@ -84,7 +84,7 @@ func (in *interp) drawAppearance(s *pdfread.Stream, rect pdfread.Rect, flags int
 		m = mm
 	}
 	tb := m.TransformRect(geom.Rect{Min: geom.Pt(bbox.X0, bbox.Y0), Max: geom.Pt(bbox.X1, bbox.Y1)})
-	if tb.W() <= 0 || tb.H() <= 0 || math.IsNaN(tb.W()) {
+	if !(tb.W() > 0) || !(tb.H() > 0) || math.IsInf(tb.W(), 0) || math.IsInf(tb.H(), 0) || math.IsInf(tb.Min.X, 0) || math.IsInf(tb.Min.Y, 0) {
 		return nil
 	}
 	// A maps the transformed box onto the annotation rectangle

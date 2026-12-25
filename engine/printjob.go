@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -822,7 +823,7 @@ func previewKey(s PrintSettings) PrintSettings {
 	return k
 }
 
-func (p *Page) printImages(ds *docState, s PrintSettings, scale float64, maxPages int) ([]*image.RGBA, PrintInfo, error) {
+func (p *Page) printImages(ctx context.Context, ds *docState, s PrintSettings, scale float64, maxPages int) ([]*image.RGBA, PrintInfo, error) {
 	job, err := p.layoutForPrint(ds, s)
 	if err != nil {
 		return nil, PrintInfo{}, err
@@ -843,6 +844,9 @@ func (p *Page) printImages(ds *docState, s PrintSettings, scale float64, maxPage
 	var out []*image.RGBA
 	total := 0
 	for k, i := range job.selected {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, info, ctx.Err()
+		}
 		if maxPages > 0 && k >= maxPages {
 			break
 		}

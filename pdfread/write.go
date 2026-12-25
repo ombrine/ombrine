@@ -124,8 +124,9 @@ func (d *Document) WriteUpdate(objs map[Ref]Object) ([]byte, error) {
 	}
 	d.mu.Unlock()
 	tr := Dict{}
+	curTr := d.Trailer()
 	for _, k := range []Name{"Root", "Info", "ID", "Encrypt"} {
-		if v, ok := d.trailer[k]; ok {
+		if v, ok := curTr[k]; ok {
 			tr[k] = v
 		}
 	}

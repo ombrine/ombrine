@@ -12,7 +12,10 @@ import (
 // radial gradients, blurred shadows, ...) is rasterized for the operation
 // concerned only, into an image XObject placed in device space.
 
-const maxRasterPixels = 4096 * 4096
+const (
+	maxRasterPixels    = 4096 * 4096
+	maxDocRasterPixels = 1 << 26 // 64 Mpx (256 MiB) total raster fallback work per PDF
+)
 
 // rasterScale returns the raster pixels per CSS px for a w×h px area.
 func (p *Page) rasterScale(w, h float64) float64 {
@@ -45,9 +48,13 @@ func (p *Page) rasterK(s *stream, bounds geom.Rect, st *gfx.VectorState, k float
 	}
 	w := int(math.Ceil(bounds.W() * k))
 	h := int(math.Ceil(bounds.H() * k))
-	if w <= 0 || h <= 0 || w*h > maxRasterPixels {
+	if w <= 0 || h <= 0 || int64(w)*int64(h) > maxRasterPixels {
 		return
 	}
+	if p.d.imageMem >= maxImageBytes || p.d.rasterPixels+int64(w)*int64(h) > maxDocRasterPixels {
+		return
+	}
+	p.d.rasterPixels += int64(w) * int64(h)
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	c := gfx.NewCanvas(img)
 	c.SetTransform(geom.Scale(float64(w)/bounds.W(), float64(h)/bounds.H()).Mul(geom.Translate(-bounds.Min.X, -bounds.Min.Y)))
@@ -82,13 +89,28 @@ func transparent(img *image.RGBA) bool {
 // st's shadow), rasterized: the shape is drawn far outside the raster
 // and the shadow offset brings the shadow back, so only the shadow lands.
 // The shape itself is then drawn as vectors by the caller.
-func (p *Page) shadow(s *stream, st *gfx.VectorState, draw func(c *gfx.Canvas)) {
+// shapeBounds is the shape's device-space bounding box (empty: fall back
+// to the clip bounds).
+func (p *Page) shadow(s *stream, st *gfx.VectorState, shapeBounds geom.Rect, draw func(c *gfx.Canvas)) {
 	sh := st.Shadow
 	if !finite(sh.Blur) || !finite(sh.OffsetX) || !finite(sh.OffsetY) || math.Abs(sh.OffsetX) > 1e5 || math.Abs(sh.OffsetY) > 1e5 || sh.Blur > 1e4 {
 		return
 	}
-	// the shadow can land anywhere the clip allows
+	// the shadow can land anywhere the clip allows, restricted to the
+	// shifted and blur-expanded shape bounds when known
 	bounds := clipBounds(st.Clip, p).Intersect(geom.Rect{Max: geom.Pt(p.wPx, p.hPx)})
+	if !shapeBounds.Empty() && finiteRect(shapeBounds) {
+		pad := 3*math.Max(sh.Blur, 0) + 2
+		sb := geom.Rect{
+			Min: geom.Pt(shapeBounds.Min.X+sh.OffsetX-pad, shapeBounds.Min.Y+sh.OffsetY-pad),
+			Max: geom.Pt(shapeBounds.Max.X+sh.OffsetX+pad, shapeBounds.Max.Y+sh.OffsetY+pad),
+		}
+		clipped := bounds.Intersect(sb)
+		if clipped.Empty() {
+			return // shadow falls completely off-page / outside clip
+		}
+		bounds = clipped
+	}
 	if bounds.Empty() {
 		return
 	}
@@ -98,7 +120,11 @@ func (p *Page) shadow(s *stream, st *gfx.VectorState, draw func(c *gfx.Canvas)) 
 	st2.Alpha = 1
 	p.rasterK(s, bounds, &st2, k, func(c *gfx.Canvas) {
 		base := c.Transform()
-		shift := (bounds.W() + 4*sh.Blur + 1000) // device px
+		right := bounds.Max.X
+		if !shapeBounds.Empty() && finiteRect(shapeBounds) && shapeBounds.Max.X > right {
+			right = shapeBounds.Max.X
+		}
+		shift := (right - bounds.Min.X) + 4*math.Max(sh.Blur, 0) + 1000 // device px
 		c.SetTransform(base.Mul(geom.Translate(-shift, 0)).Mul(st.CTM))
 		c.SetGlobalAlpha(st.Alpha)
 		c.SetShadow(gfx.Shadow{OffsetX: (sh.OffsetX + shift) * base.A, OffsetY: sh.OffsetY * base.D, Blur: sh.Blur * base.A, Color: sh.Color})

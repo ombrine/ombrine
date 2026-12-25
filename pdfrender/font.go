@@ -1,9 +1,9 @@
 package pdfrender
 
 import (
+	"container/list"
 	"errors"
 	"math"
-	"container/list"
 	"strings"
 	"sync"
 
@@ -83,6 +83,7 @@ type pdfFont struct {
 	key        pdfread.Object
 	cost       int64 // charged for the font itself
 	glyphBytes int64 // charged for cached glyphs
+	noCache    bool  // refused by cacheFontLocked; do not cache glyphs uncharged
 
 	mu     sync.Mutex
 	glyphs map[uint32]*glyph
@@ -448,7 +449,12 @@ func (r *Renderer) parseType0(f *pdfFont, dict pdfread.Dict, b *pdfread.Budget) 
 			f.cmap = r.parseCMap(data, 0)
 			if u, ok := d.Resolve(e.Dict["UseCMap"]).(pdfread.Name); ok {
 				if base := predefinedCMap(string(u)); base != nil {
-					f.cmap.spaces = append(f.cmap.spaces, base.spaces...)
+					for _, sp := range base.spaces {
+						if len(f.cmap.spaces) >= maxCodespaces {
+							break
+						}
+						f.cmap.spaces = append(f.cmap.spaces, sp)
+					}
 					f.cmap.identity = f.cmap.identity || base.identity && len(f.cmap.cids) == 0
 				}
 			}
@@ -475,20 +481,24 @@ func (r *Renderer) parseType0(f *pdfFont, dict pdfread.Dict, b *pdfread.Budget) 
 	}
 	// W: [c [w...]] or [c1 c2 w]
 	wa := d.Array(cf["W"])
-	for i := 0; i < len(wa) && len(f.cidWidths) < maxCMapEntries; {
+	totalW := 0
+	for i := 0; i < len(wa) && len(f.cidWidths) < maxCMapEntries && totalW < maxCMapEntries; {
+		if b != nil && i&63 == 0 && b.Err() != nil {
+			break
+		}
 		c1, ok := d.Int(wa[i])
 		if !ok || i+1 >= len(wa) {
 			break
 		}
 		if arr := d.Array(wa[i+1]); arr != nil {
-			ws := make([]float64, 0, len(arr))
-			for k, e := range arr {
-				if k > 65536 {
-					break
-				}
-				v, _ := d.Num(e)
+			rem := maxCMapEntries - totalW
+			n := min(len(arr), min(65536, rem))
+			ws := make([]float64, 0, n)
+			for k := 0; k < n; k++ {
+				v, _ := d.Num(arr[k])
 				ws = append(ws, v)
 			}
+			totalW += len(ws)
 			if c1 >= 0 && len(ws) > 0 {
 				f.cidWidths = append(f.cidWidths, cidW{lo: uint32(c1), hi: uint32(c1 + len(ws) - 1), w: ws})
 			}
@@ -502,6 +512,7 @@ func (r *Renderer) parseType0(f *pdfFont, dict pdfread.Dict, b *pdfread.Budget) 
 		v, _ := d.Num(wa[i+2])
 		if c1 >= 0 && c2 >= c1 {
 			f.cidWidths = append(f.cidWidths, cidW{lo: uint32(c1), hi: uint32(c2), w: []float64{v}})
+			totalW++
 		}
 		i += 3
 	}
@@ -515,7 +526,7 @@ func (r *Renderer) parseType0(f *pdfFont, dict pdfread.Dict, b *pdfread.Budget) 
 			break
 		}
 		if arr := numArray(d, w2[i+1]); arr != nil {
-			for k := 0; k+2 < len(arr); k += 3 {
+			for k := 0; k+2 < len(arr) && len(f.w2) < maxCMapEntries; k += 3 {
 				c := uint32(c1 + k/3)
 				f.w2 = append(f.w2, cidW2{lo: c, hi: c, w1: arr[k], vx: arr[k+1], vy: arr[k+2]})
 			}

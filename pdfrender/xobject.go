@@ -71,6 +71,9 @@ func (in *interp) drawForm(s *pdfread.Stream, parentRes pdfread.Dict) {
 	group := d.Dict(s.Dict["Group"])
 	isGroup := group != nil && d.Name(group["S"]) == "Transparency"
 	if isGroup && in.c != nil && (gs.fillAlpha < 1 || gs.blend != gfx.SourceOver || truthy(d.Resolve(group["K"]))) {
+		if !in.chargePaint(nil, geom.Identity, 0) {
+			return
+		}
 		in.c.PushLayerWith(gfx.LayerOptions{Opacity: gs.fillAlpha, Op: gs.blend})
 		gs.layers++
 		gs.fillAlpha, gs.strokeAlpha, gs.blend = 1, 1, gfx.SourceOver

@@ -18,6 +18,7 @@ import (
 type fimg struct {
 	img    *image.RGBA
 	linear bool
+	alt    *image.RGBA // cached conversion to the opposite color space
 }
 
 // fspace maps filter user space to filter pixel space: an axis-aligned
@@ -161,7 +162,10 @@ func (r *renderer) drawFiltered(cx *ctx, n *dom.Node, cs *css.ComputedStyle, fil
 	draw(&sub)
 
 	cur := &fimg{img: src}
-	for _, f := range filters {
+	for i, f := range filters {
+		if i >= 32 {
+			break
+		}
 		if f.Kind == css.FilterURL {
 			el := r.refElement(f.URL)
 			if el == nil {
@@ -173,6 +177,9 @@ func (r *renderer) drawFiltered(cx *ctx, n *dom.Node, cs *css.ComputedStyle, fil
 			}
 			cur = res
 		} else {
+			if !r.charge(10) || !r.chargePixels(R) {
+				break
+			}
 			cur = applyFilterFunc(f, sp, R, cur)
 		}
 		if cur == nil || cur.img == nil {
@@ -295,6 +302,7 @@ type fctx struct {
 	lastRect image.Rectangle
 	backdrop func(image.Rectangle) *image.RGBA
 	bg       *fimg
+	bgAlpha  *fimg
 	paints   [2]*fimg
 }
 
@@ -308,12 +316,14 @@ func (fc *fctx) paintInput(stroke bool) *fimg {
 	if fc.paints[k] != nil {
 		return fc.paints[k]
 	}
+	if fc.cs == nil || !fc.r.chargePixels(fc.region) {
+		out := &fimg{img: image.NewRGBA(image.Rectangle{})}
+		fc.paints[k] = out
+		return out
+	}
 	img := image.NewRGBA(fc.region)
 	out := &fimg{img: img}
 	fc.paints[k] = out
-	if fc.cs == nil || !fc.r.chargePixels(fc.region) {
-		return out
-	}
 	p, op := fc.cs.Fill, fc.cs.FillOpacity
 	if stroke {
 		p, op = fc.cs.Stroke, fc.cs.StrokeOpacity
@@ -357,7 +367,14 @@ func (fc *fctx) getInput(name string) *fimg {
 			fc.bg = &fimg{img: img}
 		}
 		if strings.TrimSpace(name) == "BackgroundAlpha" {
-			return &fimg{img: alphaOnly(fc.bg.img)}
+			if fc.bgAlpha == nil {
+				if fc.r.chargePixels(fc.bg.img.Bounds()) {
+					fc.bgAlpha = &fimg{img: alphaOnly(fc.bg.img)}
+				} else {
+					fc.bgAlpha = &fimg{img: image.NewRGBA(image.Rectangle{})}
+				}
+			}
+			return fc.bgAlpha
 		}
 		return fc.bg
 	case "FillPaint", "StrokePaint":
@@ -380,7 +397,7 @@ func alphaOnly(src *image.RGBA) *image.RGBA {
 	return out
 }
 
-// toSpace returns in converted to the requested color space (copying).
+// toSpace returns in converted to the requested color space (cached on in).
 func toSpace(in *fimg, linear bool) *image.RGBA {
 	if in == nil || in.img == nil {
 		return nil
@@ -388,12 +405,16 @@ func toSpace(in *fimg, linear bool) *image.RGBA {
 	if in.linear == linear {
 		return in.img
 	}
+	if in.alt != nil {
+		return in.alt
+	}
 	c := filter.Copy(in.img, in.img.Bounds())
 	if linear {
 		filter.ToLinearRGB(c)
 	} else {
 		filter.ToSRGB(c)
 	}
+	in.alt = c
 	return c
 }
 
@@ -542,9 +563,14 @@ func (fc *fctx) subregion(c *dom.Node, pcs *css.ComputedStyle) (image.Rectangle,
 			}
 		}
 		if c.LocalName == "feMerge" {
+			nNodes := 0
 			for m := c.FirstChild; m != nil; m = m.NextSibling {
 				if !isSVG(m, "feMergeNode") {
 					continue
+				}
+				nNodes++
+				if nNodes > 64 || !fc.r.charge(1) {
+					break
 				}
 				v, _ := fc.r.getAttr(m, "in")
 				v = strings.TrimSpace(v)
@@ -788,11 +814,20 @@ func (fc *fctx) primitive(c *dom.Node, pcs *css.ComputedStyle, sub image.Rectang
 			if !isSVG(m, "feMergeNode") {
 				continue
 			}
+			if len(layers) >= 64 || !fc.r.charge(1) {
+				break
+			}
 			v, ok := fc.r.getAttr(m, "in")
 			if !ok {
 				v = ""
 			}
-			layers = append(layers, toSpace(fc.getInput(v), linear))
+			inImg := fc.getInput(v)
+			if inImg != nil && inImg.img != nil && inImg.linear != linear && inImg.alt == nil {
+				if !fc.r.chargePixels(inImg.img.Bounds()) {
+					break
+				}
+			}
+			layers = append(layers, toSpace(inImg, linear))
 		}
 		return out(filter.Merge(sub, layers...))
 	case "feBlend":

@@ -137,6 +137,9 @@ func (c *cmapSub) lookup(code uint32) int {
 			return d.u16(20 + 2*int(code-first))
 		}
 	case 12, 13:
+		if len(d) < 16 {
+			return 0
+		}
 		n := min(d.u32i(12), (len(d)-16)/12)
 		i := sort.Search(n, func(i int) bool { return d.u32(16+12*i+4) >= code })
 		if i < n {

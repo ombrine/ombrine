@@ -625,11 +625,19 @@ func (in *interp) isNonePaint(ps *paintSource) bool {
 func (in *interp) chargePaint(r *geom.Rect, m geom.Matrix, pad float64) bool {
 	dev := in.c.ClipBounds()
 	if r != nil {
-		dev = dev.Intersect(m.TransformRect(*r).Inset(-pad, -pad, -pad, -pad))
+		tr := m.TransformRect(*r).Inset(-pad, -pad, -pad, -pad)
+		if !math.IsNaN(tr.Min.X) && !math.IsNaN(tr.Min.Y) && !math.IsNaN(tr.Max.X) && !math.IsNaN(tr.Max.Y) &&
+			!math.IsInf(tr.Min.X, 0) && !math.IsInf(tr.Min.Y, 0) && !math.IsInf(tr.Max.X, 0) && !math.IsInf(tr.Max.Y, 0) {
+			dev = dev.Intersect(tr)
+		}
 	}
 	area := int64(1)
-	if w, h := dev.W(), dev.H(); w > 0 && h > 0 {
-		area += int64(w * h)
+	if w, h := dev.W(), dev.H(); w > 0 && h > 0 && !math.IsInf(w, 0) && !math.IsInf(h, 0) {
+		if p := w * h; !math.IsInf(p, 0) && p < float64(1<<50) {
+			area += int64(p)
+		} else {
+			area = 1 << 50
+		}
 	}
 	if in.gs.blend != gfx.SourceOver || in.gs.softMask {
 		area *= 4

@@ -56,7 +56,21 @@ func (f *Form) Appearance(ref pdfread.Ref) (s *pdfread.Stream) {
 	s = f.appearance(w, val, changed)
 	f.mu.Lock()
 	if f.gen == gen {
-		f.aps[w] = s
+		var cost int64
+		if s != nil {
+			cost = int64(len(s.Raw()))
+		}
+		if f.apsBytes+cost > maxAPCacheBytes {
+			clear(f.aps)
+			f.apsBytes = 0
+		}
+		if cost <= maxAPCacheBytes {
+			if old, ok := f.aps[w]; ok && old != nil {
+				f.apsBytes -= int64(len(old.Raw()))
+			}
+			f.aps[w] = s
+			f.apsBytes += cost
+		}
 	}
 	f.mu.Unlock()
 	return s

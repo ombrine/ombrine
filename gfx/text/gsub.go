@@ -8,7 +8,6 @@ package text
 // ligature feature applies. Parsing is bounded and recovers from panics.
 
 import (
-	"bytes"
 	"encoding/binary"
 	"sort"
 )
@@ -24,40 +23,14 @@ type Ligature struct {
 type ligatureTable map[GlyphID][]Ligature
 
 const (
-	maxGSUBBytes   = 16 << 20
 	maxGSUBLookups = 2048
-	maxLigatures   = 200000
+	maxLigatures   = 32768
 	maxLigComps    = 32
 )
 
 // ligaturer is implemented by faces with GSUB ligatures.
 type ligaturer interface {
 	ligatures(g GlyphID) []Ligature
-}
-
-func (f *sfntFace) ligatures(g GlyphID) []Ligature {
-	if f.ligs == nil {
-		return nil
-	}
-	return f.ligs[g]
-}
-
-// loadLigatures reads the GSUB ligature lookups of font idx in data.
-func loadLigatures(data []byte, idx int) (t ligatureTable) {
-	defer func() {
-		if recover() != nil {
-			t = nil
-		}
-	}()
-	d, err := openDir(bytes.NewReader(data), int64(len(data)), idx)
-	if err != nil {
-		return nil
-	}
-	b, err := d.table("GSUB", maxGSUBBytes)
-	if err != nil || len(b) < 10 {
-		return nil
-	}
-	return parseGSUBLigatures(b)
 }
 
 type rd []byte
@@ -216,7 +189,7 @@ func parseLigatureSubst(st rd, t ligatureTable, total int) int {
 			}
 			first := cov[i]
 			t[first] = append(t[first], Ligature{Comps: comps, Glyph: GlyphID(g)})
-			total++
+			total += nc
 			if total >= maxLigatures {
 				return total
 			}

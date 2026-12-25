@@ -311,13 +311,18 @@ func decodeWOFF2(j *job, data []byte) ([]byte, error) {
 			done[gi], done[li] = true, true
 			xMins = mins
 			if hd := find(tagHead); hd >= 0 && done[hd] && len(out[hd].data) >= 54 {
-				h := append([]byte(nil), out[hd].data...)
 				v := uint16(0)
 				if longLoca {
 					v = 1
 				}
-				binary.BigEndian.PutUint16(h[50:], v)
-				out[hd].data = h
+				if binary.BigEndian.Uint16(out[hd].data[50:]) != v {
+					if err := j.charge(int64(len(out[hd].data))); err != nil {
+						return nil, err
+					}
+					h := append([]byte(nil), out[hd].data...)
+					binary.BigEndian.PutUint16(h[50:], v)
+					out[hd].data = h
+				}
 			}
 		}
 		if hi >= 0 && ents[hi].transformed && !done[hi] {

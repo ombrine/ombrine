@@ -333,11 +333,12 @@ func parseCodestream(data []byte) (*codestream, error) {
 		var ppmPart []byte
 		if cs.ppm {
 			if ppmPos+4 <= len(ppmData) {
-				n := int(be32(ppmData[ppmPos:]))
+				n64 := int64(be32(ppmData[ppmPos:]))
 				ppmPos += 4
-				if n > len(ppmData)-ppmPos {
-					n = len(ppmData) - ppmPos
+				if rem := int64(len(ppmData) - ppmPos); n64 > rem {
+					n64 = rem
 				}
+				n := int(n64)
 				ppmPart = ppmData[ppmPos : ppmPos+n]
 				ppmPos += n
 			}

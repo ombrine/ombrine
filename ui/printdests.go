@@ -37,29 +37,69 @@ const (
 	printMaxSources = 32
 )
 
+// destPriority ranks printer sources so a trusted local queue (CUPS/Win32)
+// replaces an earlier-arriving unauthenticated LAN mDNS ("net:") entry
+// advertising the same device UUID.
+func destPriority(id string) int {
+	if strings.HasPrefix(id, "net:") {
+		return 1
+	}
+	return 2
+}
+
 // addPrintDests adds printers to the destination menu, skipping invalid
 // entries and duplicates (same ID, or same device UUID), and selects
 // the remembered destination when it appears.
 func (b *Browser) addPrintDests(t *tab, pp *printPreview, ds []PrintDestination) {
 	changed := false
 	for _, d := range ds {
-		if len(pp.dests) >= printMaxDests {
-			break
-		}
 		if d.Send == nil || d.ID == "" || d.ID == printDestPDF || len(d.ID) > 512 {
 			continue
 		}
-		dup := false
-		for _, e := range pp.dests {
+		d = sanitizeDest(d)
+		dupIdx := -1
+		for i, e := range pp.dests {
 			if e.ID == d.ID || d.UUID != "" && strings.EqualFold(e.UUID, d.UUID) {
-				dup = true
+				dupIdx = i
 				break
 			}
 		}
-		if dup {
+		if dupIdx >= 0 {
+			if dupIdx > 0 && destPriority(d.ID) > destPriority(pp.dests[dupIdx].ID) {
+				oldPaper := pp.curPaper()
+				pp.dests[dupIdx] = d
+				changed = true
+				if pp.destIdx == dupIdx {
+					b.applyPrintDestCaps(t, pp, oldPaper)
+					pp.protectPrint(time.Now())
+				} else if d.ID == pp.opts.Dest && pp.destIdx == 0 {
+					b.selectPrintDest(t, pp, dupIdx)
+					pp.protectPrint(time.Now())
+				}
+			}
 			continue
 		}
-		d = sanitizeDest(d)
+		if len(pp.dests) >= printMaxDests {
+			// Allow a higher-priority source (e.g. local CUPS) to evict an
+			// unselected lower-priority mDNS entry when the list is full.
+			evictIdx := -1
+			for i := len(pp.dests) - 1; i > 0; i-- {
+				if i != pp.destIdx && destPriority(d.ID) > destPriority(pp.dests[i].ID) {
+					evictIdx = i
+					break
+				}
+			}
+			if evictIdx < 0 {
+				continue
+			}
+			pp.dests[evictIdx] = d
+			changed = true
+			if d.ID == pp.opts.Dest && pp.destIdx == 0 {
+				b.selectPrintDest(t, pp, evictIdx)
+				pp.protectPrint(time.Now())
+			}
+			continue
+		}
 		pp.dests = append(pp.dests, d)
 		changed = true
 		if d.ID == pp.opts.Dest && pp.destIdx == 0 {
@@ -212,6 +252,12 @@ func (b *Browser) selectPrintDest(t *tab, pp *printPreview, i int) {
 	}
 	old := pp.curPaper()
 	pp.destIdx = i
+	b.applyPrintDestCaps(t, pp, old)
+}
+
+// applyPrintDestCaps clamps the panel options to the currently selected
+// destination's capabilities and re-renders if the paper dimensions changed.
+func (b *Browser) applyPrintDestCaps(t *tab, pp *printPreview, old paperSize) {
 	ps := pp.papers()
 	j := closestPaper(ps, pp.opts.Paper)
 	if j < 0 {

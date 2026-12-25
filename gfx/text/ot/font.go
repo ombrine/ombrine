@@ -414,18 +414,28 @@ func (lt *layoutTable) featureLookups(ls data, tag Tag, coords []float64) ([]int
 	nf := fl.u16(0)
 	var out []int
 	found := false
+	seenFeat := map[int]struct{}{}
+	seenLookup := map[int]struct{}{}
 	add := func(fi int) {
 		if fi >= nf {
 			return
 		}
+		if _, dup := seenFeat[fi]; dup {
+			return
+		}
+		seenFeat[fi] = struct{}{}
 		if fl.tag(2+6*fi) != tag {
 			return
 		}
 		ft := lt.featureTable(fi, coords)
 		found = true
 		n := ft.u16(2)
-		for k := 0; k < n && k < maxLookups; k++ {
-			out = append(out, ft.u16(4+2*k))
+		for k := 0; k < n && k < maxLookups && len(out) < maxLookups; k++ {
+			li := ft.u16(4 + 2*k)
+			if _, dup := seenLookup[li]; !dup {
+				seenLookup[li] = struct{}{}
+				out = append(out, li)
+			}
 		}
 	}
 	if req := ls.u16(2); req != 0xFFFF {

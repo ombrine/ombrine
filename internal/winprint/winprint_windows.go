@@ -238,11 +238,11 @@ func (h hprinter) mergeDevmode(name *uint16, in devmode) devmode {
 // deviceCap calls DeviceCapabilitiesW for a capability whose output is
 // elem bytes per entry (0: a plain value).
 func deviceCap(name, port *uint16, capability int, elem int) (int, []byte) {
-	call := func(out uintptr) int {
-		r, _, _ := procDeviceCapabilitiesW.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(port)), uintptr(capability), out, 0)
+	call := func(out unsafe.Pointer) int {
+		r, _, _ := procDeviceCapabilitiesW.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(port)), uintptr(capability), uintptr(out), 0)
 		return int(int32(r))
 	}
-	n := call(0)
+	n := call(nil)
 	if elem == 0 || n <= 0 {
 		return n, nil
 	}
@@ -250,7 +250,8 @@ func deviceCap(name, port *uint16, capability int, elem int) (int, []byte) {
 		return -1, nil
 	}
 	buf := alignedBytes(n * elem)
-	m := call(uintptr(unsafe.Pointer(&buf[0])))
+	m := call(unsafe.Pointer(&buf[0]))
+	runtime.KeepAlive(buf)
 	if m <= 0 {
 		return m, nil
 	}

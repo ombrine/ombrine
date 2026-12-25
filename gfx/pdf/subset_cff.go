@@ -223,7 +223,7 @@ func parsePrivate(cff []byte, pe dictEntry) (cffPrivate, error) {
 	var p cffPrivate
 	size, ok1 := pe.offset(0)
 	off, ok2 := pe.offset(1)
-	if !ok1 || !ok2 || off+size > len(cff) {
+	if !ok1 || !ok2 || off > len(cff) || size > len(cff)-off {
 		return p, errSubset
 	}
 	es, err := parseCFFDict(cff[off : off+size])
@@ -412,18 +412,27 @@ func SubsetCFF(cff []byte, used map[uint16]bool) ([]byte, error) {
 	csData := writeCFFIndex(cs)
 	// private dicts (Subrs right after each)
 	privData := make([][]byte, len(privs))
+	totalPriv := 0
 	for i, pv := range privs {
 		var b []byte
 		for _, e := range pv.dict {
 			if e.op != 19 {
-				b = append(b, e.bytes()...)
+				eb := e.bytes()
+				if totalPriv+len(b)+len(eb) > maxFontProgram {
+					return nil, errSubset
+				}
+				b = append(b, eb...)
 			}
 		}
 		if pv.raw != nil {
+			if totalPriv+len(b)+6+len(pv.raw) > maxFontProgram {
+				return nil, errSubset
+			}
 			b = append(b, dictInt(len(b)+6)...)
 			b = append(b, 19)
 			b = append(b, pv.raw...)
 		}
+		totalPriv += len(b)
 		privData[i] = b
 	}
 	privDictSize := func(i int) int {

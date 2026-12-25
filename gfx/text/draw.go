@@ -14,9 +14,10 @@ import (
 // synthetic flags). Other transforms render glyph outlines as paths.
 
 const (
-	subpixelSteps   = 4
-	maxMaskGlyphPx  = 256 // larger device sizes use path rendering
-	maxMaskCacheLen = 8192
+	subpixelSteps     = 4
+	maxMaskGlyphPx    = 256 // larger device sizes use path rendering
+	maxMaskCacheLen   = 8192
+	maxMaskCacheBytes = 32 << 20
 )
 
 type maskKey struct {
@@ -30,8 +31,9 @@ type maskKey struct {
 }
 
 type maskCache struct {
-	mu sync.Mutex
-	m  map[maskKey]*image.Alpha
+	mu    sync.Mutex
+	m     map[maskKey]*image.Alpha
+	bytes int64
 }
 
 var glyphMasks = &maskCache{m: map[maskKey]*image.Alpha{}}
@@ -74,11 +76,19 @@ func glyphMask(f Face, g GlyphID, devSize float64, sub int) *image.Alpha {
 			}
 		}
 	}
+	maskCost := int64(len(mask.Pix)) + 64
 	glyphMasks.mu.Lock()
-	if len(glyphMasks.m) >= maxMaskCacheLen {
+	if len(glyphMasks.m) >= maxMaskCacheLen || glyphMasks.bytes+maskCost > maxMaskCacheBytes {
 		clear(glyphMasks.m)
+		glyphMasks.bytes = 0
 	}
-	glyphMasks.m[key] = mask
+	if maskCost <= maxMaskCacheBytes {
+		if old, ok := glyphMasks.m[key]; ok && old != nil {
+			glyphMasks.bytes -= int64(len(old.Pix)) + 64
+		}
+		glyphMasks.m[key] = mask
+		glyphMasks.bytes += maskCost
+	}
 	glyphMasks.mu.Unlock()
 	return mask
 }

@@ -357,8 +357,9 @@ type printPreview struct {
 	loading bool
 	want    int // pages asked of the engine
 
-	saving bool
-	msg    string // error shown above the buttons
+	saving     bool
+	saveCancel context.CancelFunc
+	msg        string // error shown above the buttons
 }
 
 // printUI is the print state of the browser shared by its tabs.
@@ -478,6 +479,10 @@ func (b *Browser) closePrint(t *tab) {
 	}
 	if pp.cancel != nil {
 		pp.cancel()
+	}
+	if pp.saveCancel != nil {
+		pp.saveCancel()
+		pp.saveCancel = nil
 	}
 	pp.pages = nil
 	printBackendFor(t).EndPrint()
@@ -847,22 +852,26 @@ func (b *Browser) printSave(t *tab) {
 		// page at the printer's resolution
 		timeout = printSendTimeout
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	pp.saveCancel = cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var path string
 		data, _, err := page.PrintToPDF(ctx, s)
 		if err == nil {
-			if dest.Send != nil {
-				err = dest.Send(ctx, data, job)
-			} else if !printAskWhere {
-				path, err = writeUniqueFile(dir, name, data)
+			if err = ctx.Err(); err == nil {
+				if dest.Send != nil {
+					err = dest.Send(ctx, data, job)
+				} else if !printAskWhere {
+					path, err = writeUniqueFile(dir, name, data)
+				}
 			}
 		}
 		b.postUser(func() {
 			if t.print != pp {
 				return
 			}
+			pp.saveCancel = nil
 			if err == nil && dest.Send == nil && printAskWhere {
 				// Save as PDF asks where to save, as Chromium and
 				// Firefox do (printsave.go); the preview stays open

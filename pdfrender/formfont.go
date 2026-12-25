@@ -17,18 +17,28 @@ import (
 // of the document can show.
 
 const (
-	maxFormFonts    = 64
-	maxOutlineRunes = 4096
-	maxOutlineBytes = 1 << 20
+	maxFormFonts     = 64
+	maxFormFontBytes = 32 << 20
+	maxOutlineRunes  = 4096
+	maxOutlineBytes  = 1 << 20
 )
 
 // formFont is a font prepared for encoding: its reverse map from text to
 // character codes.
 type formFont struct {
 	f      *pdfFont
-	rev    map[rune][]byte
+	rev    map[rune]uint16
+	cost   int64
 	twoB   bool // Type 0 font with two-byte codes
 	usable bool
+}
+
+func (fm *formFont) memCost() int64 {
+	n := int64(256) + 16*int64(len(fm.rev))
+	if fm.f != nil {
+		n += fm.f.fontCost()
+	}
+	return n
 }
 
 // FormFonts returns a pdfform.Fonts implementation over the renderer's
@@ -64,21 +74,37 @@ func (ff *FormFonts) font(o pdfread.Object) *formFont {
 	if fm.f != nil {
 		fm.build(r)
 	}
+	fm.cost = fm.memCost()
+	if (fm.f != nil && fm.f.noCache) || fm.cost > maxFormFontBytes/2 {
+		return fm
+	}
 	r.mu.Lock()
-	if len(r.formFonts) >= maxFormFonts {
-		for k := range r.formFonts {
+	if r.formFonts == nil {
+		r.formFonts = map[string]*formFont{}
+	}
+	if existing, ok := r.formFonts[key]; ok {
+		r.mu.Unlock()
+		return existing
+	}
+	for (len(r.formFonts) >= maxFormFonts || r.formFontBytes+fm.cost > maxFormFontBytes) && len(r.formFonts) > 0 {
+		for k, old := range r.formFonts {
 			delete(r.formFonts, k)
+			r.formFontBytes -= old.cost
 			break
 		}
 	}
+	if r.formFontBytes < 0 {
+		r.formFontBytes = 0
+	}
 	r.formFonts[key] = fm
+	r.formFontBytes += fm.cost
 	r.mu.Unlock()
 	return fm
 }
 
 func (fm *formFont) build(r *Renderer) {
 	f := fm.f
-	fm.rev = map[rune][]byte{}
+	fm.rev = map[rune]uint16{}
 	switch f.kind {
 	case fontType3:
 		return
@@ -93,17 +119,39 @@ func (fm *formFont) build(r *Renderer) {
 			return
 		}
 		fm.twoB = true
-		for c := 0xffff; c >= 1; c-- {
-			s := f.unicode(uint32(c), 2)
-			if rs := []rune(s); len(rs) == 1 {
-				fm.rev[rs[0]] = []byte{byte(c >> 8), byte(c)}
+		if f.toUnicode != nil && f.toUnicode.bfFast && !f.toUnicode.unicode && !f.cmap.unicode {
+			// Walk disjoint sorted bf ranges in reverse so smaller codes win.
+			for i := len(f.toUnicode.bf) - 1; i >= 0; i-- {
+				br := &f.toUnicode.bf[i]
+				if br.hi < 1 || br.lo > 0xffff {
+					continue
+				}
+				hi := min(br.hi, uint32(0xffff))
+				lo := max(br.lo, uint32(1))
+				for c := hi; ; c-- {
+					if s, ok := bfLookup(br, c); ok {
+						if rs := []rune(s); len(rs) == 1 {
+							fm.rev[rs[0]] = uint16(c)
+						}
+					}
+					if c == lo {
+						break
+					}
+				}
+			}
+		} else {
+			for c := 0xffff; c >= 1; c-- {
+				s := f.unicode(uint32(c), 2)
+				if rs := []rune(s); len(rs) == 1 {
+					fm.rev[rs[0]] = uint16(c)
+				}
 			}
 		}
 	default:
 		for c := 255; c >= 1; c-- {
 			s := f.unicode(uint32(c), 1)
 			if rs := []rune(s); len(rs) == 1 {
-				fm.rev[rs[0]] = []byte{byte(c)}
+				fm.rev[rs[0]] = uint16(c)
 			}
 		}
 	}
@@ -134,16 +182,18 @@ func (ff *FormFonts) Encode(o pdfread.Object, s string) (codes []byte, width flo
 			ok = false
 			continue
 		}
-		codes = append(codes, c...)
-		var code uint32
+		var clen int
 		if fm.twoB {
-			code = uint32(c[0])<<8 | uint32(c[1])
+			codes = append(codes, byte(c>>8), byte(c))
+			clen = 2
 		} else {
-			code = uint32(c[0])
+			codes = append(codes, byte(c))
+			clen = 1
 		}
+		code := uint32(c)
 		w := fm.f.width(code, nil)
 		if w == 0 && !fm.twoB {
-			g := fm.f.glyphFor(ff.r, code, len(c))
+			g := fm.f.glyphFor(ff.r, code, clen)
 			w = fm.f.width(code, g)
 		}
 		if w > 0 && w < 1e5 {

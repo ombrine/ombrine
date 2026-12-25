@@ -30,14 +30,18 @@ import (
 
 // Limits on what is read from a document.
 const (
-	MaxFields      = 20000
-	MaxWidgets     = 50000
-	maxTreeDepth   = 32
-	maxTreeNodes   = 100000
-	MaxOptions     = 5000
-	MaxValueBytes  = 64 << 10 // a text value (bytes of UTF-8)
-	maxOptionBytes = 1 << 10
-	maxPageScan    = 200000 // annotation references scanned to map widgets to pages
+	MaxFields         = 20000
+	MaxWidgets        = 50000
+	maxTreeDepth      = 32
+	maxTreeNodes      = 100000
+	MaxOptions        = 5000
+	maxTotalOptions   = 50000
+	maxTotalFormBytes = 16 << 20
+	maxAPCacheBytes   = 16 << 20
+	MaxValueBytes     = 64 << 10 // a text value (bytes of UTF-8)
+	maxOptionBytes    = 1 << 10
+	maxDABytes        = 4096   // matches parseDA cap
+	maxPageScan       = 200000 // annotation references scanned to map widgets to pages
 )
 
 // Kind is a field type.
@@ -195,9 +199,10 @@ type Form struct {
 	q       int
 	dr      pdfread.Dict
 
-	mu  sync.Mutex
-	aps map[*Widget]*pdfread.Stream // generated appearances (nil entry: none)
-	gen uint64                      // bumped by every value change
+	mu       sync.Mutex
+	aps      map[*Widget]*pdfread.Stream // generated appearances (nil entry: none)
+	apsBytes int64
+	gen      uint64 // bumped by every value change
 }
 
 // Load reads the document's interactive form. It returns nil when the
@@ -222,7 +227,7 @@ func Load(doc *pdfread.Document, fonts Fonts) (f *Form) {
 	f = &Form{doc: doc, fonts: fonts, acro: acro, byRef: map[pdfread.Ref]*Widget{}, byPage: map[int][]*Widget{},
 		aps: map[*Widget]*pdfread.Stream{}}
 	f.acroRef, _ = cat["AcroForm"].(pdfread.Ref)
-	f.da = textOf(doc, acro["DA"])
+	f.da = clip(textOf(doc, acro["DA"]), maxDABytes)
 	f.q, _ = doc.Int(acro["Q"])
 	f.dr = doc.Dict(acro["DR"])
 	if b, ok := doc.Resolve(acro["NeedAppearances"]).(bool); ok {
@@ -232,9 +237,9 @@ func Load(doc *pdfread.Document, fonts Fonts) (f *Form) {
 		f.XFA = true
 	}
 	pages := f.annotPages()
-	w := &walker{f: f, seen: map[pdfread.Ref]bool{}, pages: pages}
+	w := &walker{f: f, seen: map[pdfread.Ref]bool{}, pages: pages, strCache: map[strKey]string{}, totalBytes: int64(len(f.da))}
 	for _, o := range doc.Array(acro["Fields"]) {
-		if len(f.Fields) >= MaxFields || w.nodes >= maxTreeNodes {
+		if len(f.Fields) >= MaxFields || w.nodes >= maxTreeNodes || w.totalBytes >= maxTotalFormBytes {
 			break
 		}
 		w.walk(o, inherited{q: f.q, da: f.da}, "", 0)
@@ -360,16 +365,63 @@ type inherited struct {
 	ti     int
 }
 
+type strKey struct {
+	ref       pdfread.Ref
+	max       int
+	allowName bool
+}
+
 type walker struct {
-	f     *Form
-	seen  map[pdfread.Ref]bool
-	nodes int
-	pages map[pdfread.Ref]int
+	f          *Form
+	seen       map[pdfread.Ref]bool
+	strCache   map[strKey]string
+	nodes      int
+	totalOpts  int
+	totalBytes int64
+	pages      map[pdfread.Ref]int
+}
+
+func (w *walker) textClip(o pdfread.Object, maxBytes int) string {
+	if r, ok := o.(pdfread.Ref); ok {
+		k := strKey{ref: r, max: maxBytes, allowName: true}
+		if s, hit := w.strCache[k]; hit {
+			return s
+		}
+		s := clip(textOf(w.f.doc, o), maxBytes)
+		if len(w.strCache) < 4096 {
+			w.strCache[k] = s
+		}
+		return s
+	}
+	return clip(textOf(w.f.doc, o), maxBytes)
+}
+
+func (w *walker) pdfTextClip(o pdfread.Object, maxBytes int) (string, bool) {
+	if r, ok := o.(pdfread.Ref); ok {
+		k := strKey{ref: r, max: maxBytes}
+		if s, hit := w.strCache[k]; hit {
+			return s, true
+		}
+		v, ok := w.f.doc.Resolve(o).(pdfread.String)
+		if !ok {
+			return "", false
+		}
+		s := clip(pdfread.TextString(v), maxBytes)
+		if len(w.strCache) < 4096 {
+			w.strCache[k] = s
+		}
+		return s, true
+	}
+	v, ok := w.f.doc.Resolve(o).(pdfread.String)
+	if !ok {
+		return "", false
+	}
+	return clip(pdfread.TextString(v), maxBytes), true
 }
 
 func (w *walker) walk(o pdfread.Object, inh inherited, prefix string, depth int) {
 	f, d := w.f, w.f.doc
-	if depth > maxTreeDepth || w.nodes >= maxTreeNodes || len(f.Fields) >= MaxFields {
+	if depth > maxTreeDepth || w.nodes >= maxTreeNodes || len(f.Fields) >= MaxFields || w.totalBytes >= maxTotalFormBytes {
 		return
 	}
 	w.nodes++
@@ -385,8 +437,7 @@ func (w *walker) walk(o pdfread.Object, inh inherited, prefix string, depth int)
 		return
 	}
 	name := prefix
-	if t, ok := d.Resolve(node["T"]).(pdfread.String); ok {
-		part := clip(pdfread.TextString(t), 512)
+	if part, ok := w.pdfTextClip(node["T"], 512); ok {
 		if name != "" {
 			name += "." + part
 		} else {
@@ -406,7 +457,7 @@ func (w *walker) walk(o pdfread.Object, inh inherited, prefix string, depth int)
 		inh.dv = v
 	}
 	if _, ok := node["DA"]; ok {
-		inh.da = textOf(d, node["DA"])
+		inh.da = w.textClip(node["DA"], maxDABytes)
 	}
 	if v, ok := d.Int(node["Q"]); ok {
 		inh.q = v
@@ -423,7 +474,7 @@ func (w *walker) walk(o pdfread.Object, inh inherited, prefix string, depth int)
 	kids := d.Array(node["Kids"])
 	var widgetKids []pdfread.Object
 	for i, k := range kids {
-		if i >= MaxWidgets {
+		if i >= MaxWidgets || w.totalBytes >= maxTotalFormBytes {
 			break
 		}
 		kd := d.Dict(k)
@@ -441,23 +492,28 @@ func (w *walker) walk(o pdfread.Object, inh inherited, prefix string, depth int)
 	if len(kids) > 0 && len(widgetKids) == 0 {
 		return // a non-terminal field
 	}
+	merged := false
 	if len(kids) == 0 {
 		if d.Name(node["Subtype"]) != "Widget" && node["Rect"] == nil {
 			return // a terminal field without widget
 		}
 		widgetKids = []pdfread.Object{o}
+		merged = true
 	}
-	w.terminal(ref, isRef, node, name, inh, widgetKids)
+	w.terminal(ref, isRef, node, name, inh, widgetKids, merged)
 }
 
-func (w *walker) terminal(ref pdfread.Ref, isRef bool, node pdfread.Dict, name string, inh inherited, kids []pdfread.Object) {
+func (w *walker) terminal(ref pdfread.Ref, isRef bool, node pdfread.Dict, name string, inh inherited, kids []pdfread.Object, merged bool) {
 	f, d := w.f, w.f.doc
+	if w.totalBytes >= maxTotalFormBytes {
+		return
+	}
 	fd := &Field{Name: name, Flags: inh.ff, MaxLen: max(0, min(inh.maxLen, MaxValueBytes)), Q: inh.q, DA: inh.da, dict: node, idx: len(f.Fields)}
 	if isRef {
 		fd.ref = ref
 	}
-	if tu, ok := d.Resolve(node["TU"]).(pdfread.String); ok {
-		fd.Label = clip(pdfread.TextString(tu), 1024)
+	if label, ok := w.pdfTextClip(node["TU"], 1024); ok {
+		fd.Label = label
 	}
 	if fd.Q < 0 || fd.Q > 2 {
 		fd.Q = 0
@@ -487,35 +543,58 @@ func (w *walker) terminal(ref pdfread.Ref, isRef bool, node pdfread.Dict, name s
 	default:
 		return
 	}
+	fieldCost := int64(256) + int64(len(fd.Name)) + int64(len(fd.Label)) + int64(len(fd.DA))
+	if w.totalBytes+fieldCost > maxTotalFormBytes {
+		w.totalBytes = maxTotalFormBytes
+		return
+	}
+	w.totalBytes += fieldCost
 	if fd.Kind == Combo || fd.Kind == List {
 		for i, o := range inh.opt {
-			if i >= MaxOptions {
+			if i >= MaxOptions || w.totalOpts >= maxTotalOptions || w.totalBytes >= maxTotalFormBytes {
 				break
 			}
 			var op Option
 			switch v := d.Resolve(o).(type) {
 			case pdfread.String:
-				op.Export = clip(pdfread.TextString(v), maxOptionBytes)
+				op.Export, _ = w.pdfTextClip(o, maxOptionBytes)
 				op.Label = op.Export
 			case pdfread.Array:
 				if len(v) >= 2 {
-					op.Export = clip(textOf(d, v[0]), maxOptionBytes)
-					op.Label = clip(textOf(d, v[1]), maxOptionBytes)
+					op.Export = w.textClip(v[0], maxOptionBytes)
+					op.Label = w.textClip(v[1], maxOptionBytes)
 				} else if len(v) == 1 {
-					op.Export = clip(textOf(d, v[0]), maxOptionBytes)
+					op.Export = w.textClip(v[0], maxOptionBytes)
 					op.Label = op.Export
 				}
 			default:
 				continue
 			}
+			optCost := int64(len(op.Export)+len(op.Label)) + 32
+			if w.totalBytes+optCost > maxTotalFormBytes {
+				w.totalBytes = maxTotalFormBytes
+				break
+			}
+			w.totalOpts++
+			w.totalBytes += optCost
 			fd.Options = append(fd.Options, op)
 		}
 		fd.TopIdx = max(0, min(inh.ti, len(fd.Options)-1))
 	}
-	fd.orig = valueOf(d, fd.Kind, inh.v)
-	fd.def = valueOf(d, fd.Kind, inh.dv)
+	if rem := maxTotalFormBytes - w.totalBytes; rem > 32 {
+		fd.orig = valueOf(d, fd.Kind, inh.v, rem)
+		for _, s := range fd.orig {
+			w.totalBytes += int64(len(s)) + 32
+		}
+	}
+	if rem := maxTotalFormBytes - w.totalBytes; rem > 16 {
+		fd.def = valueOf(d, fd.Kind, inh.dv, rem)
+		for _, s := range fd.def {
+			w.totalBytes += int64(len(s)) + 16
+		}
+	}
 	for _, k := range kids {
-		if len(f.widgets) >= MaxWidgets {
+		if len(f.widgets) >= MaxWidgets || w.totalBytes >= maxTotalFormBytes {
 			break
 		}
 		wr, wIsRef := k.(pdfread.Ref)
@@ -545,8 +624,13 @@ func (w *walker) terminal(ref pdfread.Ref, isRef bool, node pdfread.Dict, name s
 			}
 		}
 		wg.Flags, _ = d.Int(wd["F"])
-		if _, ok := wd["DA"]; ok {
-			wg.DA = textOf(d, wd["DA"])
+		sameDict := merged || (wIsRef && isRef && wr == ref)
+		var ownDACost int64
+		if !sameDict {
+			if _, ok := wd["DA"]; ok {
+				wg.DA = w.textClip(wd["DA"], maxDABytes)
+				ownDACost = int64(len(wg.DA))
+			}
 		}
 		if q, ok := d.Int(wd["Q"]); ok && q >= 0 && q <= 2 {
 			wg.Q = q
@@ -581,14 +665,20 @@ func (w *walker) terminal(ref pdfread.Ref, isRef bool, node pdfread.Dict, name s
 				wg.OnState = fmt.Sprintf("%d", len(fd.Widgets))
 			}
 			if oa := inh.opt; len(fd.Widgets) < len(oa) {
-				if s := textOf(d, oa[len(fd.Widgets)]); s != "" {
-					wg.OnState = clip(s, 127)
+				if s := w.textClip(oa[len(fd.Widgets)], 127); s != "" {
+					wg.OnState = s
 				}
 			}
 		}
 		if fd.Kind == Push {
 			wg.Action = readAction(d, wd["A"])
 		}
+		wCost := int64(256) + ownDACost + int64(len(wg.Caption)) + int64(len(wg.OnState)) + int64(len(wg.Action.URI))
+		if w.totalBytes+wCost > maxTotalFormBytes {
+			w.totalBytes = maxTotalFormBytes
+			break
+		}
+		w.totalBytes += wCost
 		if wg.Ref.Num != 0 {
 			f.byRef[wg.Ref] = wg
 		}
@@ -611,6 +701,7 @@ func (w *walker) terminal(ref pdfread.Ref, isRef bool, node pdfread.Dict, name s
 			for _, wg := range fd.Widgets {
 				if as := string(d.Name(wg.dict["AS"])); as != "" && as != "Off" {
 					fd.orig = []string{as}
+					w.totalBytes += int64(len(as)) + 32
 					break
 				}
 			}
@@ -627,8 +718,8 @@ func (w *walker) readMK(wg *Widget) {
 	if mk != nil {
 		wg.BG = colorOf(d, mk["BG"])
 		wg.BC = colorOf(d, mk["BC"])
-		if ca, ok := d.Resolve(mk["CA"]).(pdfread.String); ok {
-			wg.Caption = clip(pdfread.TextString(ca), 1024)
+		if caption, ok := w.pdfTextClip(mk["CA"], 1024); ok {
+			wg.Caption = caption
 		}
 		if r, ok := d.Int(mk["R"]); ok {
 			wg.Rotate = ((r%360 + 360) % 360) / 90 * 90
@@ -672,30 +763,39 @@ func readAction(d *pdfread.Document, o pdfread.Object) Action {
 	return Action{}
 }
 
-// valueOf converts a /V or /DV value.
-func valueOf(d *pdfread.Document, k Kind, o pdfread.Object) []string {
+// valueOf converts a /V or /DV value within maxBytes.
+func valueOf(d *pdfread.Document, k Kind, o pdfread.Object, maxBytes int64) []string {
+	if maxBytes <= 0 {
+		return nil
+	}
 	switch v := d.Resolve(o).(type) {
 	case pdfread.String:
-		return []string{clip(pdfread.TextString(v), MaxValueBytes)}
+		return []string{clip(pdfread.TextString(v), min(MaxValueBytes, int(maxBytes)))}
 	case pdfread.Name:
 		if k == Check || k == Radio {
 			if v == "Off" || v == "" {
 				return nil
 			}
-			return []string{clip(string(v), 127)}
+			return []string{clip(string(v), min(127, int(maxBytes)))}
 		}
-		return []string{clip(string(v), MaxValueBytes)}
+		return []string{clip(string(v), min(MaxValueBytes, int(maxBytes)))}
 	case pdfread.Array:
 		if k != List && k != Combo {
 			return nil
 		}
 		var out []string
+		var used int64
 		for i, e := range v {
-			if i >= MaxOptions {
+			if i >= MaxOptions || used >= maxBytes {
 				break
 			}
 			if s := textOf(d, e); s != "" {
-				out = append(out, clip(s, maxOptionBytes))
+				s = clip(s, maxOptionBytes)
+				if used+int64(len(s))+16 > maxBytes {
+					break
+				}
+				used += int64(len(s)) + 16
+				out = append(out, s)
 			}
 		}
 		return out
@@ -731,10 +831,13 @@ func colorOf(d *pdfread.Document, o pdfread.Object) []float64 {
 	return out
 }
 
-// clip shortens s to at most n bytes on a rune boundary.
 // clip cuts s to at most n bytes without splitting a UTF-8 sequence at
 // the end (invalid bytes elsewhere are left as they are, as in a short s).
+// When truncated it clones the prefix so callers do not pin a huge backing buffer.
 func clip(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	if len(s) <= n {
 		return s
 	}
@@ -747,7 +850,7 @@ func clip(s string, n int) string {
 	if j >= 0 && utf8.RuneStart(s[j]) && !utf8.FullRuneInString(s[j:]) {
 		s = s[:j]
 	}
-	return s
+	return strings.Clone(s)
 }
 
 // ---- values ----
@@ -873,7 +976,12 @@ func (f *Form) set(fd *Field, v []string) bool {
 	}
 	fd.value = append([]string(nil), v...)
 	for _, w := range fd.Widgets {
-		delete(f.aps, w)
+		if old, ok := f.aps[w]; ok {
+			if old != nil {
+				f.apsBytes -= int64(len(old.Raw()))
+			}
+			delete(f.aps, w)
+		}
 	}
 	f.gen++
 	return true

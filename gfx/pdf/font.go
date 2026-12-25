@@ -188,7 +188,30 @@ func (p *Page) DrawGlyphs(run text.ShapedRun, src string, origin geom.Point, pai
 	ok := true
 	p.op(st, func(s *stream) {
 		if shadowActive(st.Shadow) {
-			p.shadow(s, st, func(c *gfx.Canvas) {
+			var tb geom.Rect
+			if len(run) > 0 {
+				minX, minY, maxX, maxY := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+				for _, g := range run {
+					sz := g.Size
+					if !(sz > 0) {
+						continue
+					}
+					x0 := origin.X + g.X - sz
+					x1 := origin.X + g.X + math.Max(g.Advance, sz) + sz
+					y0 := origin.Y + g.Y - 2*sz
+					y1 := origin.Y + g.Y + sz
+					minX, minY = math.Min(minX, x0), math.Min(minY, y0)
+					maxX, maxY = math.Max(maxX, x1), math.Max(maxY, y1)
+				}
+				if finite(minX) && finite(maxX) {
+					if stroke != nil {
+						pad := stroke.Width * math.Max(1, stroke.MiterLimit)
+						minX, minY, maxX, maxY = minX-pad, minY-pad, maxX+pad, maxY+pad
+					}
+					tb = st.CTM.TransformRect(geom.Rect{Min: geom.Pt(minX, minY), Max: geom.Pt(maxX, maxY)})
+				}
+			}
+			p.shadow(s, st, tb, func(c *gfx.Canvas) {
 				if stroke != nil {
 					text.StrokeText(c, run, origin, *stroke, paint)
 				} else {
@@ -346,7 +369,7 @@ func (p *Page) drawText(s *stream, run text.ShapedRun, src string, origin geom.P
 		var cur textSeg
 		curMode := -1
 		curBoldSize := -1.0 // size whose emboldening width w is set
-		var pen float64 // expected x of the next glyph in the current TJ
+		var pen float64     // expected x of the next glyph in the current TJ
 		inTJ := false
 		closeTJ := func() {
 			if inTJ {

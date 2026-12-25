@@ -181,7 +181,9 @@ type pdfViewer struct {
 	jobsCond  *sync.Cond // signalled on new jobs and on close (jobsMu)
 	workers   int
 	closed    atomic.Bool
+	done      chan struct{}
 	textQ     chan int
+	textStop  chan struct{}
 	textGen   atomic.Int64 // bumped when text layers are rebuilt (rotation): older workers stop
 	needPW    bool
 	// page image budget (imagebudget.go): bitmaps are charged to the
@@ -337,6 +339,9 @@ func (v *pdfViewer) open(password string) (string, bool) {
 func (v *pdfViewer) close() {
 	if v == nil || v.closed.Swap(true) {
 		return
+	}
+	if v.done != nil {
+		close(v.done)
 	}
 	v.sbDrag = nil
 	pdfTopViewers.CompareAndDelete(v.ds.p, v)
@@ -962,11 +967,13 @@ func (v *pdfViewer) requestJob(i int, scale float64, thumb bool, src *image.RGBA
 
 func (v *pdfViewer) startWorkers() {
 	v.workers = max(1, min(runtime.NumCPU()/2, 2))
+	v.done = make(chan struct{})
 	v.textQ = make(chan int, len(v.geom))
+	v.textStop = make(chan struct{})
 	for i := 0; i < v.workers; i++ {
 		go v.worker()
 	}
-	go v.textWorker(v.textQ, v.rotate, v.textGen.Load())
+	go v.textWorker(v.textQ, v.textStop, v.rotate, v.textGen.Load())
 }
 
 // nextJob waits for the most recent job; nil once the viewer is closed.
@@ -1203,23 +1210,28 @@ func (v *pdfViewer) queueText(cur int) {
 	}
 	v.textQueued = true
 	q := v.textQ
+	stop := v.textStop
 	order := make([]int, len(v.geom))
 	for i := range order {
 		order[i] = i
 	}
 	sort.SliceStable(order, func(a, b int) bool { return iabs(order[a]-cur) < iabs(order[b]-cur) })
 	go func() {
+		defer close(q)
 		for _, i := range order {
 			if v.closed.Load() {
 				return
 			}
 			select {
 			case q <- i:
+			case <-stop:
+				return
+			case <-v.done:
+				return
 			default:
 				return
 			}
 		}
-		close(q)
 	}()
 }
 
@@ -1240,11 +1252,23 @@ type pdfLink struct {
 	href       string
 }
 
-func (v *pdfViewer) textWorker(q chan int, rot int, gen int64) {
+func (v *pdfViewer) textWorker(q chan int, stop <-chan struct{}, rot int, gen int64) {
 	defer func() { recover() }()
 	total := 0
 	stale := func() bool { return v.closed.Load() || v.textGen.Load() != gen }
-	for i := range q {
+	for {
+		var i int
+		var ok bool
+		select {
+		case i, ok = <-q:
+			if !ok {
+				return
+			}
+		case <-stop:
+			return
+		case <-v.done:
+			return
+		}
 		if stale() || total >= pdfMaxRunsTotal {
 			return
 		}
@@ -1759,7 +1783,9 @@ func (v *pdfViewer) onClick(target *dom.Node) bool {
 	case "download":
 		v.download()
 	case "print":
-		if v.ds.p.cfg.OnPrint != nil {
+		if v.ds.parent != nil {
+			v.ds.windowPrint()
+		} else if v.ds.p.cfg.OnPrint != nil {
 			v.ds.p.cfg.OnPrint()
 		}
 	case "submit-password":
@@ -1868,6 +1894,7 @@ func (v *pdfViewer) setRotation(rot int) {
 	}
 	v.bitmaps = map[int]*pdfBitmap{}
 	v.thumbs = map[int]*pdfBitmap{}
+	v.releaseBitmapBytes(v.cacheUse)
 	v.cacheUse = 0
 	sbW := v.sidebarWidth()
 	for i, box := range v.thumbBoxes {
@@ -1896,10 +1923,14 @@ func (v *pdfViewer) setRotation(rot int) {
 	v.setZoom(z, v.fit, false)
 	v.goToPage(cur, math.NaN(), math.NaN())
 	// text layers again, for the new rotation
+	if v.textStop != nil {
+		close(v.textStop)
+	}
 	v.textQueued = false
 	v.textGen.Add(1)
 	v.textQ = make(chan int, len(v.geom))
-	go v.textWorker(v.textQ, v.rotate, v.textGen.Load())
+	v.textStop = make(chan struct{})
+	go v.textWorker(v.textQ, v.textStop, v.rotate, v.textGen.Load())
 	v.queueText(cur)
 }
 

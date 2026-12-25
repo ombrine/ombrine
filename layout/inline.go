@@ -764,14 +764,17 @@ func (l *lctx) finishItem(it *inlineItem, para string) {
 		}
 		extra := math.Max(0, ts-1) * it.font.space
 		add := 0.0
+		gi := 0
 		for i := 0; i <= n; i++ {
 			it.cum[i] += add
 			if i < n && s[i] == '\t' {
 				add += extra
-				for gi := range it.glyphs {
-					if it.glyphs[gi].Cluster == i {
-						it.glyphs[gi].Advance += extra
-					}
+				for gi < len(it.glyphs) && it.glyphs[gi].Cluster < i {
+					gi++
+				}
+				for gi < len(it.glyphs) && it.glyphs[gi].Cluster == i {
+					it.glyphs[gi].Advance += extra
+					gi++
 				}
 			}
 		}

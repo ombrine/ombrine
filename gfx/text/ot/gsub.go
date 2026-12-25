@@ -286,6 +286,9 @@ func (c *applyCtx) contextApply(st data) bool {
 		rs := st.sub16(6 + 2*idx)
 		n := rs.u16(0)
 		for i := 0; i < n && i < 4096; i++ {
+			if !b.spend(1) {
+				return false
+			}
 			r := rs.sub16(2 + 2*i)
 			gc, lc := r.u16(0), r.u16(2)
 			if gc == 0 || !r.has(4, 2*(gc-1)+4*lc) {
@@ -308,6 +311,9 @@ func (c *applyCtx) contextApply(st data) bool {
 		rs := st.sub16(8 + 2*cls)
 		n := rs.u16(0)
 		for i := 0; i < n && i < 4096; i++ {
+			if !b.spend(1) {
+				return false
+			}
 			r := rs.sub16(2 + 2*i)
 			gc, lc := r.u16(0), r.u16(2)
 			if gc == 0 || !r.has(4, 2*(gc-1)+4*lc) {
@@ -344,6 +350,9 @@ func (c *applyCtx) chainContextApply(st data) bool {
 		rs := st.sub16(6 + 2*idx)
 		n := rs.u16(0)
 		for i := 0; i < n && i < 4096; i++ {
+			if !b.spend(1) {
+				return false
+			}
 			r := rs.sub16(2 + 2*i)
 			if c.chainRule(r, 1, nil, nil, nil, nil) {
 				return true
@@ -361,6 +370,9 @@ func (c *applyCtx) chainContextApply(st data) bool {
 		rs := st.sub16(12 + 2*cls)
 		n := rs.u16(0)
 		for i := 0; i < n && i < 4096; i++ {
+			if !b.spend(1) {
+				return false
+			}
 			r := rs.sub16(2 + 2*i)
 			if c.chainRule(r, 2, bcd, icd, lcd, nil) {
 				return true

@@ -62,11 +62,18 @@ func PaintForeignObject(c *gfx.Canvas, fo *dom.Node, r *style.Resolver, res reso
 	if c == nil || !foreignArgsOK(fo, r, box) {
 		return
 	}
-	if foreignDepth.Add(1) > maxForeignDepth {
-		foreignDepth.Add(-1)
+	fc := foreignCacheOf(fo)
+	d := fc.depth.Add(1)
+	if d > maxForeignDepth {
+		fc.depth.Add(-1)
 		return
 	}
-	defer foreignDepth.Add(-1)
+	defer fc.depth.Add(-1)
+	if d == 1 {
+		fc.nestedCalls.Store(0)
+	} else if fc.nestedCalls.Add(1) > maxForeignNestedCalls {
+		return
+	}
 	defer func() { _ = recover() }()
 	e := acquireForeign(fo, r, res, box)
 	if e == nil {
@@ -100,11 +107,18 @@ func HitTestForeignObject(fo *dom.Node, r *style.Resolver, res resource.Provider
 	if !foreignArgsOK(fo, r, box) || !finite(p.X) || !finite(p.Y) {
 		return nil
 	}
-	if foreignDepth.Add(1) > maxForeignDepth {
-		foreignDepth.Add(-1)
+	fc := foreignCacheOf(fo)
+	d := fc.depth.Add(1)
+	if d > maxForeignDepth {
+		fc.depth.Add(-1)
 		return nil
 	}
-	defer foreignDepth.Add(-1)
+	defer fc.depth.Add(-1)
+	if d == 1 {
+		fc.nestedCalls.Store(0)
+	} else if fc.nestedCalls.Add(1) > maxForeignNestedCalls {
+		return nil
+	}
 	defer func() {
 		if recover() != nil {
 			hit = nil
@@ -144,6 +158,11 @@ func foreignArgsOK(fo *dom.Node, r *style.Resolver, box geom.Rect) bool {
 // rendering (each level recurses on the Go stack).
 const maxForeignDepth = 8
 
+// maxForeignNestedCalls caps total nested (depth > 1) foreignObject
+// visits within one top-level foreignObject paint/hit-test, stopping
+// exponential fan-out via <foreignObject><svg><use .../></svg></foreignObject>.
+const maxForeignNestedCalls = 256
+
 // foreignCacheMax bounds the number of cached foreignObject trees per
 // document. Chat apps wrap every avatar and server icon in a
 // foreignObject (often over a hundred on screen): a smaller cache would
@@ -153,16 +172,15 @@ const foreignCacheMax = 256
 // maxPendingImages bounds the images re-checked per cache validation.
 const maxPendingImages = 64
 
-var foreignDepth atomic.Int32
-
-// foreignCacheT holds the cached foreignObject trees of one document
-// (dom.Document.Attached). A process-wide cache keyed by node kept up to
-// foreignCacheMax closed pages alive (each entry references its document,
-// resolver and resources).
+// foreignCacheT holds the cached foreignObject trees and recursion budgets
+// of one document (dom.Document.Attached). Per-document budgets prevent
+// concurrent tabs from colliding on depth or nested-call limits.
 type foreignCacheT struct {
-	mu   sync.Mutex
-	m    map[*dom.Node]*foreignEntry
-	tick uint64
+	mu          sync.Mutex
+	m           map[*dom.Node]*foreignEntry
+	tick        uint64
+	depth       atomic.Int32
+	nestedCalls atomic.Int64
 }
 
 type foreignCacheID struct{}

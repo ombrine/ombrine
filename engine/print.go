@@ -113,7 +113,7 @@ func (p *Page) PrintToPDF(ctx context.Context, s PrintSettings) ([]byte, PrintIn
 	)
 	if s.PreviewJob != 0 {
 		// print the previewed job: no new layout, no waiting
-		if !p.do(ctx, "rendering", func(d *Doc) { out, info, err = p.printPreviewedPDF(d.ds, s) }) {
+		if !p.do(ctx, "rendering", func(d *Doc) { out, info, err = p.printPreviewedPDF(ctx, d.ds, s) }) {
 			return nil, info, context.Canceled
 		}
 		return out, info, err
@@ -124,7 +124,7 @@ func (p *Page) PrintToPDF(ctx context.Context, s PrintSettings) ([]byte, PrintIn
 			err = ErrPrintDocumentChanged
 			return
 		}
-		out, info, err = p.printPDF(d.ds, s)
+		out, info, err = p.printPDF(ctx, d.ds, s)
 	}) {
 		return nil, info, context.Canceled
 	}
@@ -146,7 +146,7 @@ func (p *Page) PrintPreview(ctx context.Context, s PrintSettings, scale float64,
 			err = ErrPrintDocumentChanged
 			return
 		}
-		out, info, err = p.printImages(d.ds, s, scale, maxPages)
+		out, info, err = p.printImages(ctx, d.ds, s, scale, maxPages)
 	}) {
 		return nil, info, context.Canceled
 	}

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf16"
+
+	"browser/gfx/text/sfnt"
 )
 
 // This file contains a tiny, bounds-checked reader for the sfnt table
@@ -225,6 +227,7 @@ func parseNames(b []byte, m *fontMeta) {
 		val   string
 	}
 	best := map[uint16]cand{}
+	attempts := map[uint16]int{}
 	for i := 0; i < count; i++ {
 		r := 6 + 12*i
 		if r+12 > len(b) {
@@ -236,24 +239,22 @@ func parseNames(b []byte, m *fontMeta) {
 			continue
 		}
 		s := strOff + o
-		if s < 0 || s+l > len(b) {
+		if s < 0 || s+l > len(b) || l == 0 {
 			continue
 		}
-		raw := b[s : s+l]
-		var val string
 		score := 0
+		isUTF16 := false
 		switch {
 		case pid == 3 && (eid == 1 || eid == 10 || eid == 0):
-			val = decodeUTF16BE(raw)
+			isUTF16 = true
 			score = 2
 			if lang == 0x409 {
 				score = 4
 			}
 		case pid == 0:
-			val = decodeUTF16BE(raw)
+			isUTF16 = true
 			score = 3
 		case pid == 1 && eid == 0:
-			val = macRoman(raw)
 			score = 1
 			if lang == 0 {
 				score = 2
@@ -261,13 +262,31 @@ func parseNames(b []byte, m *fontMeta) {
 		default:
 			continue
 		}
+		if c, ok := best[nid]; ok && score <= c.score {
+			continue
+		}
+		if attempts[nid] >= 8 {
+			continue
+		}
+		attempts[nid]++
+		if l > sfnt.MaxNameLen {
+			l = sfnt.MaxNameLen
+			if isUTF16 {
+				l &^= 1
+			}
+		}
+		raw := b[s : s+l]
+		var val string
+		if isUTF16 {
+			val = decodeUTF16BE(raw)
+		} else {
+			val = macRoman(raw)
+		}
 		val = strings.TrimSpace(val)
 		if val == "" {
 			continue
 		}
-		if c, ok := best[nid]; !ok || score > c.score {
-			best[nid] = cand{score, val}
-		}
+		best[nid] = cand{score, val}
 	}
 	m.Family = best[1].val
 	m.Subfamily = best[2].val

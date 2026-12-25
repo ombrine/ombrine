@@ -54,7 +54,7 @@ func (f *pdfFont) fontCost() int64 {
 	}
 	for _, c := range []*cmap{f.toUnicode, f.cmap} {
 		if c != nil {
-			n += 64 + 48*int64(c.entries+len(c.cids)+len(c.bf)) + 16*int64(len(c.spaces))
+			n += 64 + 48*int64(c.entries+len(c.cids)) + 64*int64(len(c.bf)) + 16*int64(len(c.spaces)) + c.bytes
 		}
 	}
 	for _, w := range f.cidWidths {
@@ -80,6 +80,7 @@ func (r *Renderer) cacheFontLocked(key pdfread.Object, f *pdfFont) bool {
 	}
 	cost := f.fontCost()
 	if cost > maxFontCacheBytes/2 {
+		f.noCache = true
 		return false
 	}
 	for r.fontBytes+cost > maxFontCacheBytes && r.fontLRU.Len() > 0 {
@@ -87,6 +88,7 @@ func (r *Renderer) cacheFontLocked(key pdfread.Object, f *pdfFont) bool {
 	}
 	for r.opts.Memory != nil && !r.opts.Memory.Reserve(cost) {
 		if r.fontLRU.Len() == 0 {
+			f.noCache = true
 			return false
 		}
 		r.evictFontLocked(r.fontLRU.Back().Value.(*pdfFont))
@@ -123,7 +125,7 @@ func (r *Renderer) chargeGlyph(f *pdfFont, g *glyph) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if f.elem == nil {
-		return f.cost == 0 // uncached fonts (direct font dictionaries, the default font) keep a bounded glyph map
+		return !f.noCache && f.cost == 0 // uncached fonts (direct font dictionaries, the default font) keep a bounded glyph map
 	}
 	if r.fontBytes+n > maxFontCacheBytes {
 		return false
@@ -174,4 +176,3 @@ func (r *Renderer) shareProgram(k progKey, p *fontProgram) {
 	}
 	r.progs[k] = weak.Make(p)
 }
-

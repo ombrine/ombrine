@@ -568,14 +568,21 @@ func (sc *shapeCtx) fallbackMarkPosition() {
 	baseExt := false // the extents of base are known (looked up at its first mark)
 	var bx0, by0, bx1, by1 float64
 	var top, bottom float64
+	pen := 0.0
 	for i := range info {
 		if !info[i].isMark() || !info[i].isUnicodeMark() {
 			if ok := !info[i].isMark(); ok {
 				base, baseExt = i, false
+				pen = pos[i].XAdvance
+			} else if base >= 0 {
+				pen += pos[i].XAdvance
 			}
 			continue
 		}
 		if base < 0 || info[i].ccc == 0 {
+			if base >= 0 {
+				pen += pos[i].XAdvance
+			}
 			continue
 		}
 		if !baseExt {
@@ -590,18 +597,13 @@ func (sc *shapeCtx) fallbackMarkPosition() {
 		}
 		mx0, my0, mx1, my1, ok := sc.ext.Extents(info[i].Glyph)
 		if !ok {
+			pen += pos[i].XAdvance
 			continue
 		}
-		// pen at the mark relative to the base origin
-		pen := 0.0
-		for k := base; k < i; k++ {
-			pen += pos[k].XAdvance
-		}
+		// pen at the mark relative to the base origin (maintained in O(1))
+		markPen := pen
 		if buf.rtl {
-			pen = 0
-			for k := base + 1; k <= i; k++ {
-				pen -= pos[k].XAdvance
-			}
+			markPen = -(pen - pos[base].XAdvance + pos[i].XAdvance)
 		}
 		cx := (bx0+bx1)/2 - (mx0+mx1)/2
 		gap := (by1 - by0) * 0.05
@@ -610,19 +612,20 @@ func (sc *shapeCtx) fallbackMarkPosition() {
 		}
 		switch c := info[i].ccc; {
 		case c == 230 || c == 232 || c == 228 || c == 234 || c == 233 || c == 214 || (c >= 27 && c <= 35 && c != 33) || c == 36:
-			pos[i].XOffset = cx - pen
+			pos[i].XOffset = cx - markPen
 			pos[i].YOffset = top + gap - my0
 			if pos[i].YOffset < 0 {
 				pos[i].YOffset = 0
 			}
 			top += gap + (my1 - my0)
 		case c == 220 || c == 218 || c == 222 || c == 202 || c == 233-1 || c == 26:
-			pos[i].XOffset = cx - pen
+			pos[i].XOffset = cx - markPen
 			pos[i].YOffset = bottom - gap - my1
 			if pos[i].YOffset > 0 {
 				pos[i].YOffset = 0
 			}
 			bottom -= gap + (my1 - my0)
 		}
+		pen += pos[i].XAdvance
 	}
 }

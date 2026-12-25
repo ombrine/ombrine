@@ -80,13 +80,28 @@ func (in *interp) tilePaint(s *pdfread.Stream, pd pdfread.Dict, toDev geom.Matri
 	// device size of one step
 	sx := math.Hypot(toDev.A, toDev.B) * xs
 	sy := math.Hypot(toDev.C, toDev.D) * ys
-	if !(sx > 0) || !(sy > 0) {
+	if !(sx > 0) || !(sy > 0) || math.IsInf(sx, 0) || math.IsInf(sy, 0) {
 		return nil
 	}
-	tw, th := int(math.Ceil(sx)), int(math.Ceil(sy))
-	tw, th = max(tw, 1), max(th, 1)
-	// keep the tile bounded: larger cells are rendered at a lower
-	// resolution and scaled up
+	// keep the tile bounded in float64 before converting to int so huge
+	// steps or transforms cannot overflow int64(tw)*int64(th)
+	if prod := sx * sy; math.IsInf(prod, 0) || prod > float64(maxTilePixels) {
+		if math.IsInf(prod, 0) {
+			return nil
+		}
+		sc := math.Sqrt(float64(maxTilePixels) / prod)
+		sx *= sc
+		sy *= sc
+	}
+	if sx > float64(maxTilePixels) {
+		sy *= float64(maxTilePixels) / sx
+		sx = float64(maxTilePixels)
+	}
+	if sy > float64(maxTilePixels) {
+		sx *= float64(maxTilePixels) / sy
+		sy = float64(maxTilePixels)
+	}
+	tw, th := max(1, min(maxTilePixels, int(math.Ceil(sx)))), max(1, min(maxTilePixels, int(math.Ceil(sy))))
 	scale := 1.0
 	for int64(tw)*int64(th) > maxTilePixels {
 		scale /= 2

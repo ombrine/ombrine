@@ -58,6 +58,9 @@ func newMotionPath(v aval) *motionPath {
 	}
 	k := 0
 	for _, c := range v.cmds {
+		if len(mp.pts) >= maxMotionPoints {
+			break
+		}
 		n := pathArgCount(c)
 		if k+n > len(v.nums) {
 			break

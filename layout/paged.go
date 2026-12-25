@@ -66,9 +66,11 @@ type Page struct {
 
 // Pagination is the result of Paginate.
 type Pagination struct {
-	Pages   []Page
-	repeats []pageRepeat
-	opts    PageOptions
+	Pages         []Page
+	repeats       []pageRepeat
+	repeatsByPage map[int][]pageRepeat
+	repeatSel     map[*Box][]bool
+	opts          PageOptions
 }
 
 // pageRepeat is a table header or footer group painted again on a page
@@ -242,19 +244,32 @@ func (t *Tree) PaintPage(c *gfx.Canvas, pg *Pagination, i int, w float64) {
 	t.Paint(c, dirty)
 	c.Restore()
 	// repeated table headers and footers
-	for _, r := range pg.repeats {
-		if r.page != i {
-			continue
+	if len(pg.repeats) > 0 && pg.repeatsByPage == nil {
+		pg.repeatsByPage = make(map[int][]pageRepeat, len(pg.Pages))
+		for _, r := range pg.repeats {
+			pg.repeatsByPage[r.page] = append(pg.repeatsByPage[r.page], r)
 		}
-		sel := make([]bool, len(t.dl.items))
-		anyItem := false
-		for k := range t.dl.items {
-			if b := t.dl.items[k].box; b != nil && (b == r.box || isDescendant(b, r.box)) {
-				sel[k] = true
-				anyItem = true
+	}
+	for _, r := range pg.repeatsByPage[i] {
+		if pg.repeatSel == nil {
+			pg.repeatSel = map[*Box][]bool{}
+		}
+		sel, ok := pg.repeatSel[r.box]
+		if !ok {
+			sel = make([]bool, len(t.dl.items))
+			anyItem := false
+			for k := range t.dl.items {
+				if b := t.dl.items[k].box; b != nil && (b == r.box || isDescendant(b, r.box)) {
+					sel[k] = true
+					anyItem = true
+				}
 			}
+			if !anyItem {
+				sel = nil
+			}
+			pg.repeatSel[r.box] = sel
 		}
-		if !anyItem {
+		if sel == nil {
 			continue
 		}
 		c.Save()

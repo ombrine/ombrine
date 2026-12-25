@@ -59,16 +59,27 @@ func (d *Document) ccittDecode(data []byte, parms Dict, maxOut, imgH int) ([]byt
 // jbig2GlobalsCache holds decoded JBIG2Globals streams: scanned books
 // often share one large symbol dictionary across all pages.
 type jbig2GlobalsCache struct {
-	mu sync.Mutex
-	m  map[Ref]*jbig2.Globals
+	mu    sync.Mutex
+	m     map[Ref]*jbig2.Globals
+	bytes int64
 }
 
-const maxJBIG2Globals = 32
+const (
+	maxJBIG2Globals      = 32
+	maxJBIG2GlobalsBytes = 32 << 20
+)
 
 func (d *Document) jbig2Globals(parms Dict, b *Budget, o jbig2.Options) (*jbig2.Globals, error) {
 	gs := d.Stream(parms["JBIG2Globals"])
 	if gs == nil {
 		return nil, nil
+	}
+	// A JBIG2Globals stream carries raw/compressed JBIG2 segments, never
+	// another JBIG2Decode filter (prevents cyclic /JBIG2Globals recursion).
+	for _, f := range filterList(d, gs.Dict) {
+		if f.name == "JBIG2Decode" {
+			return nil, fmt.Errorf("%w: recursive JBIG2Globals", ErrFormat)
+		}
 	}
 	ref := gs.Ref()
 	c := &d.jbig2G
@@ -89,12 +100,17 @@ func (d *Document) jbig2Globals(parms Dict, b *Budget, o jbig2.Options) (*jbig2.
 	}
 	g, _ := jbig2.DecodeGlobals(data, o)
 	if g != nil && ref != (Ref{}) {
-		c.mu.Lock()
-		if c.m == nil || len(c.m) >= maxJBIG2Globals {
-			c.m = map[Ref]*jbig2.Globals{}
+		cost := g.Bytes()
+		if cost <= maxJBIG2GlobalsBytes {
+			c.mu.Lock()
+			if c.m == nil || len(c.m) >= maxJBIG2Globals || c.bytes+cost > maxJBIG2GlobalsBytes {
+				c.m = map[Ref]*jbig2.Globals{}
+				c.bytes = 0
+			}
+			c.m[ref] = g
+			c.bytes += cost
+			c.mu.Unlock()
 		}
-		c.m[ref] = g
-		c.mu.Unlock()
 	}
 	return g, nil
 }
@@ -117,7 +133,9 @@ func (d *Document) jbig2Decode(data []byte, parms Dict, maxOut int, b *Budget, i
 	// (only ever lowers the cap: a 1x1 image under a small budget used to
 	// raise it to 16M pixels)
 	if imgW > 0 && imgH > 0 {
-		maxPix = min(maxPix, max(int64(imgW)*int64(imgH), 16<<20))
+		if int64(imgW) <= maxPix/int64(imgH) {
+			maxPix = min(maxPix, max(int64(imgW)*int64(imgH), 16<<20))
+		}
 	}
 	o := jbig2.Options{MaxPixels: maxPix}
 	g, err := d.jbig2Globals(parms, b, o)

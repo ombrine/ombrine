@@ -131,10 +131,12 @@ func ParseTrueType(data []byte) (f *TrueType, err error) {
 			// Damaged sfnt wrapper: load the CFF table on its own.
 			f.cff, sf = c, c.sf
 		case tables["glyf"] != nil && tables["loca"] != nil:
-			sf, err = rebuildGlyf(tables)
+			var rebuiltSize int
+			sf, rebuiltSize, err = rebuildGlyf(tables)
 			if err != nil {
 				return nil, err
 			}
+			f.size += rebuiltSize
 		default:
 			if _, err := sfnt.ParseIndex(data, 0); err == sfnt.ErrUnsupported {
 				return nil, ErrUnsupported
@@ -256,10 +258,10 @@ func locaConsistent(tables map[string]rd) bool {
 
 // rebuildGlyf builds a minimal sfnt (head, hhea, maxp, loca, glyf) around
 // the glyf data of a damaged font.
-func rebuildGlyf(tables map[string]rd) (*sfnt.Font, error) {
+func rebuildGlyf(tables map[string]rd) (*sfnt.Font, int, error) {
 	long, n := chooseLoca(tables)
 	if n <= 0 {
-		return nil, ErrFormat
+		return nil, 0, ErrFormat
 	}
 	upem := 1000
 	if h := tables["head"]; len(h) >= 20 {
@@ -267,18 +269,26 @@ func rebuildGlyf(tables map[string]rd) (*sfnt.Font, error) {
 			upem = u
 		}
 	}
+	entrySize := 2
+	if long {
+		entrySize = 4
+	}
+	loca := tables["loca"]
+	if need := (n + 1) * entrySize; len(loca) > need {
+		loca = loca[:need]
+	}
 	data := buildSFNT(0x00010000, []sfntTable{
 		{"head", synthHead(upem, long)},
 		{"hhea", synthHhea(0)},
 		{"maxp", synthMaxp(n)},
-		{"loca", tables["loca"]},
+		{"loca", loca},
 		{"glyf", tables["glyf"]},
 	})
 	sf, err := sfnt.Parse(data)
 	if err != nil {
-		return nil, ErrFormat
+		return nil, 0, ErrFormat
 	}
-	return sf, nil
+	return sf, len(data), nil
 }
 
 // NumGlyphs returns the number of glyphs.

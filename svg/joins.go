@@ -336,14 +336,30 @@ func (r *renderer) strokeArcs(cx *ctx, pd *pathData, st gfx.StrokeStyle, paint g
 	}
 	mask := gfx.RasterizeMask(gfx.StrokeToPath(pd.path, bevel, tol), cx.ctm, gfx.NonZero, rc)
 	for _, j := range joinsOf(pd.segs) {
+		if !r.charge(1) {
+			break
+		}
 		jp := arcsJoinPath(j, st.Width/2, st.MiterLimit)
 		if jp == nil {
 			continue
 		}
-		jm := gfx.RasterizeMask(jp, cx.ctm, gfx.NonZero, rc)
-		for i, v := range jm.Pix {
-			if v > mask.Pix[i] {
-				mask.Pix[i] = v
+		jb := cx.ctm.TransformRect(jp.Bounds())
+		jrc := image.Rect(int(floorF(jb.Min.X))-1, int(floorF(jb.Min.Y))-1, int(ceilF(jb.Max.X))+1, int(ceilF(jb.Max.Y))+1).Intersect(rc)
+		if jrc.Empty() {
+			continue
+		}
+		if !r.chargePixels(jrc) {
+			break
+		}
+		jm := gfx.RasterizeMask(jp, cx.ctm, gfx.NonZero, jrc)
+		for y := jrc.Min.Y; y < jrc.Max.Y; y++ {
+			so := (y - jrc.Min.Y) * jm.Stride
+			do := (y-rc.Min.Y)*mask.Stride + (jrc.Min.X - rc.Min.X)
+			w := jrc.Dx()
+			for x := 0; x < w; x++ {
+				if v := jm.Pix[so+x]; v > mask.Pix[do+x] {
+					mask.Pix[do+x] = v
+				}
 			}
 		}
 	}

@@ -67,7 +67,8 @@ type Renderer struct {
 	fdb    *text.FontDB
 	imgs   *imageCache
 
-	formFonts map[string]*formFont // fonts prepared for form appearances (formfont.go)
+	formFonts     map[string]*formFont // fonts prepared for form appearances (formfont.go)
+	formFontBytes int64
 }
 
 // New returns a renderer for doc.
@@ -223,6 +224,8 @@ func (r *Renderer) renderPage(c *gfx.Canvas, p *pdfread.Page, m geom.Matrix, o R
 	}
 	in := newInterp(r, c, b, m, tc)
 	if c != nil {
+		c.SetInterrupt(func() bool { return b.Err() != nil })
+		defer c.SetInterrupt(nil)
 		c.Save()
 		// clip to the crop box
 		cb := p.CropBox

@@ -130,8 +130,17 @@ func Decode(data, globals []byte, o Options) (width, height int, bits []byte, er
 // Globals is a decoded JBIG2Globals stream. It is immutable and may be
 // shared by concurrent DecodeWithGlobals calls.
 type Globals struct {
-	segs map[uint32]*segment
-	err  error
+	segs  map[uint32]*segment
+	bytes int64
+	err   error
+}
+
+// Bytes returns the estimated retained memory of g in bytes.
+func (g *Globals) Bytes() int64 {
+	if g == nil {
+		return 0
+	}
+	return g.bytes
 }
 
 // DecodeGlobals decodes the shared segments of a JBIG2Globals stream (with
@@ -150,7 +159,49 @@ func DecodeGlobals(globals []byte, o Options) (g *Globals, err error) {
 		}
 	}()
 	d.run(globals)
-	return &Globals{segs: d.segs, err: d.firstErr}, d.firstErr
+	return &Globals{segs: d.segs, bytes: d.retainedBytes(), err: d.firstErr}, d.firstErr
+}
+
+func (d *decoder) retainedBytes() int64 {
+	var total int64 = 128
+	for _, s := range d.segs {
+		total += 128 + int64(len(s.gbStats)+len(s.grStats))
+		for _, bm := range s.symbols {
+			if bm != nil {
+				total += 64 + int64(len(bm.data))
+			}
+		}
+		for _, bm := range s.patterns {
+			if bm != nil {
+				total += 64 + int64(len(bm.data))
+			}
+		}
+		if s.region != nil {
+			total += 64 + int64(len(s.region.data))
+		}
+		if s.table != nil {
+			total += 64 + int64(len(s.table.lines))*32 + int64(len(s.table.nodes))*8
+		}
+	}
+	return total
+}
+
+// chargeBytes accounts non-bitmap retained memory (code tables, retained
+// arithmetic contexts) against the pixel and work budgets.
+func (d *decoder) chargeBytes(n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	// 8 pixels per byte of 1-bpp bitmap; clamp against overflow.
+	px := n * 8
+	if px < n {
+		px = d.pixLeft + 1
+	}
+	if px > d.pixLeft {
+		return fmt.Errorf("%w: decoder memory budget exhausted", ErrTooLarge)
+	}
+	d.pixLeft -= px
+	return d.charge(n)
 }
 
 // DecodeWithGlobals is Decode with pre-decoded globals (g may be nil).
@@ -469,7 +520,7 @@ func (d *decoder) process(s *segment) {
 	case segEndOfFile:
 		d.stop = true
 	case segTables:
-		s.table, err = parseTable(s.data)
+		s.table, err = parseTableBudget(s.data, d)
 	default:
 		// Profiles, extensions and unknown segments are skipped.
 	}

@@ -108,6 +108,9 @@ func (p *scanner) number() (float64, bool) {
 // clampCoord keeps coordinates in a range where float math stays finite.
 func clampCoord(v float64) float64 {
 	const big = 1e9
+	if math.IsNaN(v) {
+		return 0
+	}
 	if v > big {
 		return big
 	}

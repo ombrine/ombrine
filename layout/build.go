@@ -22,6 +22,7 @@ type builder struct {
 	counters counterState
 	quotes   int
 	nboxes   int
+	domDepth int
 	genBytes int
 	// body and bodyStyle: the body element whose overflow was propagated
 	// to the viewport, and its style with overflow: visible (buildTree)
@@ -331,9 +332,12 @@ func (bd *builder) addNode(b *Box, c *dom.Node) {
 			if _, repl := bd.replacedKind(c, cs); repl {
 				return // display: contents on replaced elements behaves as none
 			}
+			bd.nboxes++
+			bd.domDepth++
+			defer func() { bd.domDepth-- }()
 			bd.counters.enter(c, cs, bd)
 			bd.addPseudo(b, c, css.PseudoBefore)
-			if b.depth >= maxBoxDepth {
+			if b.depth >= maxBoxDepth || bd.domDepth >= maxBoxDepth {
 				bd.flattenChildren(b, c)
 			} else {
 				bd.addChildren(b, c)

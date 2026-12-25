@@ -259,6 +259,12 @@ func (in *interp) paintFunctionShading(sh *shading, m geom.Matrix, clip geom.Rec
 	img := image.NewNRGBA(image.Rect(0, 0, gw, gh))
 	sx, sy := float64(rb.Dx())/float64(gw), float64(rb.Dy())/float64(gh)
 	for y := 0; y < gh; y++ {
+		if in.b != nil {
+			if err := in.b.ChargeOps(int64(gw)); err != nil {
+				in.fail(err)
+				return
+			}
+		}
 		for x := 0; x < gw; x++ {
 			p := inv.Apply(geom.Pt(float64(rb.Min.X)+(float64(x)+0.5)*sx, float64(rb.Min.Y)+(float64(y)+0.5)*sy))
 			if p.X < math.Min(dm[0], dm[1]) || p.X > math.Max(dm[0], dm[1]) || p.Y < math.Min(dm[2], dm[3]) || p.Y > math.Max(dm[2], dm[3]) {
@@ -356,6 +362,14 @@ func (r *Renderer) decodeMesh(sh *shading, dict pdfread.Dict, data []byte, b *pd
 			return fl, v, ok
 		}
 		for n := 0; n < maxMeshVertices; n++ {
+			if b != nil && n&255 == 0 {
+				if err := b.ChargeOps(256); err != nil {
+					return err
+				}
+				if err := b.ChargeGeometry(256); err != nil {
+					return err
+				}
+			}
 			fl, v, ok := next()
 			if !ok {
 				break

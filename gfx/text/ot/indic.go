@@ -2,7 +2,10 @@
 
 package ot
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // Indic shaper (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil,
 // Telugu, Kannada, Malayalam), following HarfBuzz hb-ot-shaper-indic and
@@ -301,7 +304,7 @@ var indicFeatureGlobal = [ifCount]bool{ifNukt: true, ifAkhn: true, ifRkrf: true,
 type indicData struct {
 	cfg         indicCfg
 	oldSpec     bool
-	viramaGlyph uint16
+	viramaGlyph atomic.Uint32
 	masks       [ifCount]uint32
 	lookups     [ifCount][]int
 	consPos     sync.Map // glyph -> uint8 position
@@ -385,7 +388,7 @@ func (d *indicData) consonantPosition(f *Font, g uint16) uint8 {
 		return v.(uint8)
 	}
 	pos := uint8(posBaseC)
-	if v := d.viramaGlyph; v != 0 {
+	if v := uint16(d.viramaGlyph.Load()); v != 0 {
 		switch {
 		case f.wouldSubstitute(d.lookups[ifBlwf], v, g) || f.wouldSubstitute(d.lookups[ifBlwf], g, v) ||
 			f.wouldSubstitute(d.lookups[ifVatu], v, g) || f.wouldSubstitute(d.lookups[ifVatu], g, v):
@@ -621,9 +624,9 @@ func (p *indicParser) syllable(i int) (int, int) {
 func indicSetupMasks(sc *shapeCtx) {
 	buf := sc.buf
 	d := sc.plan.shaperData.(*indicData)
-	if d.viramaGlyph == 0 && d.cfg.virama != 0 {
+	if d.viramaGlyph.Load() == 0 && d.cfg.virama != 0 {
 		if g, ok := sc.ff.NominalGlyph(d.cfg.virama); ok {
-			d.viramaGlyph = g
+			d.viramaGlyph.Store(uint32(g))
 		}
 	}
 	for i := range buf.Info {
@@ -666,6 +669,9 @@ func findSyllables(sc *shapeCtx, next func(p *indicParser, i int) (int, int), br
 		end, typ := next(p, i)
 		if end <= i {
 			end = i + 1
+		}
+		if end-i > 128 {
+			end = i + 128
 		}
 		syl := serial<<4 | uint8(typ)
 		if typ == brokenType && hasDC && !inserted {
@@ -1020,10 +1026,10 @@ func indicFinalReordering(sc *shapeCtx) {
 	d := sc.plan.shaperData.(*indicData)
 	buf := sc.buf
 	// restore halant category lost through ligation+multiplication
-	if d.viramaGlyph != 0 {
+	if vg := uint16(d.viramaGlyph.Load()); vg != 0 {
 		for i := range buf.Info {
 			g := &buf.Info[i]
-			if g.Glyph == d.viramaGlyph && g.isLigated() && g.isMultiplied() {
+			if g.Glyph == vg && g.isLigated() && g.isMultiplied() {
 				g.cat = icH
 				g.props &^= gpLigated | gpMultiplied
 			}

@@ -134,8 +134,10 @@ func (st *styler) sharedBase(n *dom.Node, parent *css.ComputedStyle) *sharedStyl
 	ss.mu.Lock()
 	e := ss.m[sharedKey{weak.Make(n), parent}]
 	var fresh bool
+	var cachedRS *css.ComputedStyle
 	if e != nil {
 		fresh = e.lg == st.lg && e.pg == st.pg
+		cachedRS = e.rs
 	}
 	ss.mu.Unlock()
 	if e == nil || e.sg != st.gen || !slices.Equal(e.attrs, n.Attrs) {
@@ -145,7 +147,7 @@ func (st *styler) sharedBase(n *dom.Node, parent *css.ComputedStyle) *sharedStyl
 		ss.mu.Lock()
 		ss.hits++
 		ss.mu.Unlock()
-		if e.rs == nil && takeResolverStyle(n) {
+		if cachedRS == nil && takeResolverStyle(n) {
 			// reused once: worth the resolver's style, which keeps the
 			// entry valid across style changes elsewhere
 			rs := st.r.Style(n)
@@ -155,7 +157,7 @@ func (st *styler) sharedBase(n *dom.Node, parent *css.ComputedStyle) *sharedStyl
 		}
 		return e
 	}
-	if e.rs == nil || st.r.Style(n) != e.rs {
+	if cachedRS == nil || st.r.Style(n) != cachedRS {
 		return nil
 	}
 	ss.mu.Lock()

@@ -670,15 +670,8 @@ func (d *decoder) run() error {
 		if len(d.out)+mlen > d.maxSize {
 			return ErrTooLarge
 		}
-		// Reserve the meta-block up front (the size is known and within
-		// maxSize): doubling growth capped at maxSize keeps the total
-		// allocated across reallocations under 2× the output instead of
-		// append's ~5× with its 1.25× steps for large slices.
-		if need := len(d.out) + mlen; need > cap(d.out) {
-			d.out = append(make([]byte, 0, min(max(2*cap(d.out), need), d.maxSize)), d.out...)
-		}
 		if !isLast && br.read(1) == 1 {
-			// Uncompressed block.
+			// Uncompressed block: validate input length before allocating.
 			if !br.alignZero() {
 				return ErrFormat
 			}
@@ -688,6 +681,9 @@ func (d *decoder) run() error {
 			p := br.bitPos() / 8
 			if p+mlen > len(br.src) {
 				return ErrTruncated
+			}
+			if need := len(d.out) + mlen; need > cap(d.out) {
+				d.out = append(make([]byte, 0, min(max(2*cap(d.out), need), d.maxSize)), d.out...)
 			}
 			d.out = append(d.out, br.src[p:p+mlen]...)
 			br.seekByte(p + mlen)
@@ -753,6 +749,15 @@ func (d *decoder) compressedBlock(mlen int) error {
 			return err
 		}
 	}
+	// Defer and cap speculative pre-allocation until prefix codes are decoded
+	// so tiny truncated/hostile streams cannot trigger multi-MiB upfront allocs.
+	blockEnd := len(d.out) + mlen
+	if blockEnd > cap(d.out) {
+		capHint := min(blockEnd, len(d.out)+max(64<<10, len(br.src)*16))
+		if target := min(max(2*cap(d.out), capHint), d.maxSize); target > cap(d.out) {
+			d.out = append(make([]byte, 0, target), d.out...)
+		}
+	}
 
 	remaining := mlen
 	for ncmd := 1; remaining > 0; ncmd++ {
@@ -803,6 +808,9 @@ func (d *decoder) compressedBlock(mlen int) error {
 			lit := litTrees[cmapL[bl.cur<<6+int(ctx)]].decode(br)
 			if lit < 0 {
 				return ErrFormat
+			}
+			if len(d.out) == cap(d.out) {
+				d.growOut(1, blockEnd)
 			}
 			d.out = append(d.out, byte(lit))
 			if k&1023 == 1023 && br.overrun() {
@@ -860,6 +868,9 @@ func (d *decoder) compressedBlock(mlen int) error {
 		}
 		if distance > maxDist {
 			// Static dictionary reference.
+			if br.overrun() {
+				return ErrTruncated
+			}
 			if copyLen < 4 || copyLen > 24 {
 				return ErrFormat
 			}
@@ -872,6 +883,7 @@ func (d *decoder) compressedBlock(mlen int) error {
 			}
 			off := dictOffsets[copyLen] + idx*copyLen
 			word := dictionary[off : off+copyLen]
+			d.growOut(copyLen+32, blockEnd)
 			before := len(d.out)
 			d.out = applyTransform(d.out, word, &transforms[tid])
 			n := len(d.out) - before
@@ -884,12 +896,16 @@ func (d *decoder) compressedBlock(mlen int) error {
 			remaining -= n
 			continue
 		}
+		if br.overrun() {
+			return ErrTruncated
+		}
 		if dcode != 0 {
 			d.dist[3], d.dist[2], d.dist[1], d.dist[0] = d.dist[2], d.dist[1], d.dist[0], distance
 		}
 		if copyLen > remaining {
 			return ErrFormat
 		}
+		d.growOut(copyLen, blockEnd)
 		start := len(d.out) - distance
 		if distance >= copyLen {
 			d.out = append(d.out, d.out[start:start+copyLen]...)
@@ -904,6 +920,24 @@ func (d *decoder) compressedBlock(mlen int) error {
 		return ErrTruncated
 	}
 	return nil
+}
+
+// growOut expands d.out by doubling (capped at blockEnd/maxSize) so valid
+// compressed blocks avoid Go append's ~1.25x growth churn (~5x allocations).
+func (d *decoder) growOut(add, blockEnd int) {
+	need := len(d.out) + add
+	if need <= cap(d.out) {
+		return
+	}
+	target := cap(d.out) * 2
+	if target < need {
+		target = need
+	}
+	limit := min(blockEnd, d.maxSize)
+	if target > limit {
+		target = max(need, limit)
+	}
+	d.out = append(make([]byte, 0, target), d.out...)
 }
 
 func toUpper(p []byte) int {
