@@ -5,6 +5,7 @@ import (
 	"weak"
 
 	"browser/internal/gctune"
+	"browser/layout"
 )
 
 // Background tabs: what a hidden page (SetVisible(false)) still does and
@@ -103,6 +104,7 @@ func (p *Page) trimHidden() {
 	for _, d := range p.allDocs() {
 		for i := 0; i < paintCacheEntries && d.pcache.evictLRU(d, ^uint64(0)); i++ {
 		}
+		layout.TrimPaintCache(d.doc, -1)
 		d.evictDecoded()
 	}
 	p.bfTrimImages()

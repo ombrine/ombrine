@@ -3,6 +3,7 @@ package filter
 import (
 	"image"
 	"math"
+	"math/bits"
 )
 
 // Large blurs at a reduced resolution.
@@ -63,37 +64,63 @@ func blurDown(src *image.RGBA, r image.Rectangle, sdx, sdy float64, px, py blurP
 	}
 	dw, dh := (s.Dx()+fx-1)/fx, (s.Dy()+fy-1)/fy
 	small := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	shiftX := uint(bits.TrailingZeros(uint(fx)))
+	shiftDiv := uint(bits.TrailingZeros(uint(fx * fy)))
+	halfDiv := uint32(1) << (shiftDiv - 1)
 	// average fx×fy blocks of s (premultiplied: averages stay so); outside
 	// the input is transparent (EdgeNone: whole blocks are divided by) or
 	// the edge repeated (EdgeDuplicate: the pixels present are averaged)
 	down := func(j0, j1 int) {
 		acc := make([]uint32, 4*dw)
-		cnt := make([]uint32, dw)
+		var cnt []uint32
+		if edge != EdgeNone {
+			cnt = make([]uint32, dw)
+		}
+		sw := s.Dx()
 		for j := j0; j < j1; j++ {
 			clear(acc)
-			clear(cnt)
+			if cnt != nil {
+				clear(cnt)
+			}
 			y0, y1 := s.Min.Y+j*fy, min(s.Min.Y+(j+1)*fy, s.Max.Y)
 			for y := y0; y < y1; y++ {
 				row := src.Pix[src.PixOffset(s.Min.X, y):src.PixOffset(s.Max.X, y)]
-				for x := 0; x < s.Dx(); x++ {
-					i := x / fx
-					p := row[4*x : 4*x+4 : 4*x+4]
-					a := acc[4*i : 4*i+4 : 4*i+4]
-					a[0] += uint32(p[0])
-					a[1] += uint32(p[1])
-					a[2] += uint32(p[2])
-					a[3] += uint32(p[3])
-					cnt[i]++
+				if cnt == nil {
+					for x := 0; x < sw; x++ {
+						i := (x >> shiftX) * 4
+						p := row[4*x : 4*x+4 : 4*x+4]
+						acc[i] += uint32(p[0])
+						acc[i+1] += uint32(p[1])
+						acc[i+2] += uint32(p[2])
+						acc[i+3] += uint32(p[3])
+					}
+				} else {
+					for x := 0; x < sw; x++ {
+						i := x >> shiftX
+						p := row[4*x : 4*x+4 : 4*x+4]
+						a := acc[4*i : 4*i+4 : 4*i+4]
+						a[0] += uint32(p[0])
+						a[1] += uint32(p[1])
+						a[2] += uint32(p[2])
+						a[3] += uint32(p[3])
+						cnt[i]++
+					}
 				}
 			}
 			out := small.Pix[j*small.Stride : j*small.Stride+4*dw]
-			for i := 0; i < dw; i++ {
-				div := uint32(fx * fy)
-				if edge != EdgeNone {
-					div = max(cnt[i], 1)
+			if cnt == nil {
+				for i := 0; i < 4*dw; i++ {
+					out[i] = uint8((acc[i] + halfDiv) >> shiftDiv)
 				}
-				for c := 0; c < 4; c++ {
-					out[4*i+c] = uint8((acc[4*i+c] + div/2) / div)
+			} else {
+				for i := 0; i < dw; i++ {
+					div := max(cnt[i], 1)
+					h := div / 2
+					o := 4 * i
+					out[o] = uint8((acc[o] + h) / div)
+					out[o+1] = uint8((acc[o+1] + h) / div)
+					out[o+2] = uint8((acc[o+2] + h) / div)
+					out[o+3] = uint8((acc[o+3] + h) / div)
 				}
 			}
 		}

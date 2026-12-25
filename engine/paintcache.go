@@ -3,9 +3,11 @@ package engine
 import (
 	"image"
 	"strconv"
+	"weak"
 
 	"browser/dom"
 	"browser/gfx"
+	"browser/layout"
 	"browser/svg"
 )
 
@@ -357,6 +359,24 @@ func (pc *paintCache) dropSource(ds *docState, src *image.RGBA) {
 	}
 }
 
+// docPaintBudget charges layout's per-document paint cache (shadow masks,
+// filtered layers, backdrops) to the page and process image budgets.
+// Holds a weak pointer so the cache cleanup never keeps a closed document alive.
+type docPaintBudget struct{ ds weak.Pointer[docState] }
+
+func (b docPaintBudget) ReservePaintBytes(n int64) bool {
+	if ds := b.ds.Value(); ds != nil {
+		return ds.reserveImageBytes(n)
+	}
+	return false
+}
+
+func (b docPaintBudget) ReleasePaintBytes(n int64) {
+	if ds := b.ds.Value(); ds != nil {
+		ds.releaseImageBytes(n)
+	}
+}
+
 // trimPaintCaches drops cached paint of the documents of p, least recently
 // used first, until need bytes fit the page budget (even entries used in
 // the current paint pass: a decoded bitmap matters more). It reports
@@ -365,10 +385,16 @@ func (p *Page) trimPaintCaches(need int64) bool {
 	freed := false
 	for _, d := range p.allDocs() {
 		for p.mem.imgBytes.Load()+need > pageImageBudget.Load() || procImageBytes.Load()+need > procImageBudget.Load() {
-			if !d.pcache.evictLRU(d, ^uint64(0)) {
-				break
+			if d.pcache.evictLRU(d, ^uint64(0)) {
+				freed = true
+				continue
 			}
-			freed = true
+			over := max(need, p.mem.imgBytes.Load()+need-pageImageBudget.Load(), procImageBytes.Load()+need-procImageBudget.Load())
+			if over > 0 && layout.TrimPaintCache(d.doc, over) > 0 {
+				freed = true
+				continue
+			}
+			break
 		}
 	}
 	return freed

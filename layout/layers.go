@@ -222,7 +222,7 @@ func (t *Tree) LayerBackdrops(l PaintLayer, base geom.Matrix) []*Backdrop {
 	var out []*Backdrop
 	for _, i := range p.bds[l.Index] {
 		if i >= 0 && i < len(t.dl.items) {
-			out = append(out, newBackdrop(&t.dl.items[i], base, gen))
+			out = append(out, newBackdrop(&t.dl.items[i], base, gen, t.doc))
 		}
 	}
 	return out

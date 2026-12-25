@@ -799,6 +799,9 @@ func (p *Page) bfTrimImages() bool {
 	freed := false
 	for _, be := range p.bf.entries {
 		for _, d := range bfTree(be.ds) {
+			if layout.TrimPaintCache(d.doc, -1) > 0 {
+				freed = true
+			}
 			for _, e := range d.images {
 				if e.raster != nil && e.rasterCost > 0 {
 					d.releaseImageBytes(e.rasterCost)

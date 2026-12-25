@@ -420,7 +420,7 @@ func (t *Tree) PaintExcluding(c *gfx.Canvas, dirty geom.Rect, exclude map[*dom.N
 			t.err = fmt.Errorf("paint excluding panic: %v\n%s", r, debug.Stack())
 		}
 	}()
-	p := &painter{t: t, c: c, base: c.Transform(), gen: t.nextGen(), dirty: dirty}
+	p := &painter{t: t, c: c, base: c.Transform(), gen: t.nextGen(), dirty: dirty, excluding: true}
 	if s := t.Selection; s != nil {
 		p.sel = t.resolveRange(s.StartNode, s.StartOffset, s.EndNode, s.EndOffset)
 	}

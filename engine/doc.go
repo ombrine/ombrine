@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"browser/css"
 	"browser/dom"
@@ -404,6 +405,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	doc.ReadyState = "loading"
 	doc.SetBudget(p.domBudget) // the page's DOM budget (membudget.go)
 	ds.doc = doc
+	layout.BindPaintBudget(doc, docPaintBudget{weak.Make(ds)})
 	if creator == nil {
 		creator = parent
 	}
@@ -681,6 +683,7 @@ func (ds *docState) destroy() {
 	}
 	ds.smilDestroy()
 	ds.cbDestroy() // contentblock_proc.go
+	layout.UnbindPaintBudget(ds.doc)
 	ds.releaseMemBudgets()
 	ds.p.safely("window close", ds.win.Close)
 	ds.win = nullWindow{doc: ds.doc}

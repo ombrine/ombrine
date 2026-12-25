@@ -60,3 +60,12 @@ func getU16(n int) []uint16 { return u16Pool.Get(n) }
 
 // putU16 returns a getU16 buffer (nothing may use it after).
 func putU16(b []uint16) { u16Pool.Put(b) }
+
+// u8Pool recycles uint8 work buffers (drop-shadow alpha masks).
+var u8Pool = scratch.New[uint8](32<<20, 8)
+
+// getU8 returns a zeroed buffer of length n.
+func getU8(n int) []uint8 { return u8Pool.Get(n) }
+
+// putU8 returns a getU8 buffer (nothing may use it after).
+func putU8(b []uint8) { u8Pool.Put(b) }

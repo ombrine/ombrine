@@ -647,6 +647,33 @@ func blendGeneric(op CompositeOp, dst []uint8, solid premul, src []uint8, m []ui
 // semantics: s' = s·cov, r = op(s', d), out = lerp(d, r, clip). cov/clip nil
 // mean full coverage.
 func blendUnbounded(op CompositeOp, dst []uint8, solid premul, src []uint8, cov, clip []uint8, n int) {
+	if op == Copy && src != nil && cov == nil && n > 0 {
+		if clip == nil {
+			copy(dst[:4*n], src[:4*n])
+			return
+		}
+		_ = clip[n-1]
+		_ = src[4*n-1]
+		_ = dst[4*n-1]
+		for i := 0; i < n; i++ {
+			c := clip[i]
+			if c == 0 {
+				continue
+			}
+			o := 4 * i
+			if c == 255 {
+				dst[o], dst[o+1], dst[o+2], dst[o+3] = src[o], src[o+1], src[o+2], src[o+3]
+				continue
+			}
+			ic := uint32(255 - c)
+			cu := uint32(c)
+			dst[o] = uint8(div255(uint32(src[o])*cu + uint32(dst[o])*ic))
+			dst[o+1] = uint8(div255(uint32(src[o+1])*cu + uint32(dst[o+1])*ic))
+			dst[o+2] = uint8(div255(uint32(src[o+2])*cu + uint32(dst[o+2])*ic))
+			dst[o+3] = uint8(div255(uint32(src[o+3])*cu + uint32(dst[o+3])*ic))
+		}
+		return
+	}
 	sp0 := loadPix(solid[:])
 	for i := 0; i < n; i++ {
 		cl := float32(1)

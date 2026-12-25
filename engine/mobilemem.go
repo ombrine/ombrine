@@ -5,6 +5,7 @@ import (
 
 	"browser/internal/gctune"
 	"browser/js"
+	"browser/layout"
 )
 
 // Memory on phones. Android has no swap and kills large processes, so
@@ -38,6 +39,7 @@ func scaleBudgets(f float64) {
 	// covers about six phone viewports, tilefling.go)
 	lowBudget = int(scale(int64(lowBudget), 4<<20))
 	paintCacheMax = scale(paintCacheMax, 8<<20)
+	layout.SetPaintCacheBudgets(int(scale(32<<20, 8<<20)), scale(96<<20, 24<<20))
 	// (from the base the phone policy was tuned with, not the desktop
 	// budget, and without the desktop's halving after memory pressure:
 	// bfbudget.go)
@@ -99,6 +101,7 @@ func (p *Page) TrimMemory(images bool) {
 		for _, d := range p.allDocs() {
 			for i := 0; i < paintCacheEntries && d.pcache.evictLRU(d, ^uint64(0)); i++ {
 			}
+			layout.TrimPaintCache(d.doc, -1)
 		}
 		p.bfFlush("cache-limit")
 		if !images || !p.hidden {

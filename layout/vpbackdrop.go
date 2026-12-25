@@ -1,11 +1,14 @@
 package layout
 
 import (
+	"hash/maphash"
 	"image"
 	"math"
 	"slices"
+	"weak"
 
 	"browser/css"
+	"browser/dom"
 	"browser/gfx"
 	"browser/gfx/filter"
 	"browser/internal/geom"
@@ -35,6 +38,7 @@ type Backdrop struct {
 	m       geom.Matrix // canvas transform of the group's space
 	filters []css.FilterFunc
 	opacity float64
+	cache   weak.Pointer[paintCacheT] // document paint cache (thread-safe, no tree ref)
 }
 
 type clipStep struct {
@@ -114,7 +118,7 @@ func (t *Tree) ViewportSegments(base geom.Matrix) []ViewportSegment {
 		case dPush:
 			if depth == 0 && itemBackdrop(it) {
 				segs[len(segs)-1].hi = i
-				segs = append(segs, ViewportSegment{lo: i, hi: n, Backdrop: newBackdrop(it, base, gen)})
+				segs = append(segs, ViewportSegment{lo: i, hi: n, Backdrop: newBackdrop(it, base, gen, t.doc)})
 			}
 			depth++
 		case dPop:
@@ -126,9 +130,10 @@ func (t *Tree) ViewportSegments(base geom.Matrix) []ViewportSegment {
 
 // newBackdrop returns the backdrop of backdrop group item it for canvas
 // transform base.
-func newBackdrop(it *ditem, base geom.Matrix, gen int) *Backdrop {
+func newBackdrop(it *ditem, base geom.Matrix, gen int, doc *dom.Document) *Backdrop {
 	b := &Backdrop{box: it.rect, m: base.Mul(it.sp.worldMatrix(gen)), opacity: it.opacity,
-		filters: slices.Clone(it.box.Style.BackdropFilter), radii: borderRadii(it.box.Style, it.rect.W(), it.rect.H())}
+		filters: slices.Clone(it.box.Style.BackdropFilter), radii: borderRadii(it.box.Style, it.rect.W(), it.rect.H()),
+		cache: weak.Make(paintCacheOf(doc))}
 	var chain []*clipNode
 	for c := it.clip; c != nil && len(chain) <= 256; c = c.parent {
 		chain = append(chain, c)
@@ -184,6 +189,66 @@ func ApplyBackdrop(c *gfx.Canvas, b *Backdrop) {
 	c.Restore()
 }
 
+var (
+	backdropSeed1      = maphash.MakeSeed()
+	backdropSeed2      = maphash.MakeSeed()
+	backdropCacheMinPx = 4096
+)
+
+type backdropKey struct {
+	filterSig uint64
+	irW, irH  int
+	outRel    image.Rectangle
+	inRel     image.Rectangle
+	pixH1     uint64
+	pixH2     uint64
+}
+
+func hashFilterStages(stages []filterStage) (sig uint64, hasSpread bool) {
+	var h hasher
+	h.reset()
+	for _, st := range stages {
+		h.wb(byte(st.kind))
+		switch st.kind {
+		case stageColorMatrix:
+			for _, v := range st.mat {
+				writeF(&h, v)
+			}
+		case stageBlur:
+			hasSpread = true
+			writeF(&h, st.sigma)
+		case stageDropShadow:
+			hasSpread = true
+			writeF(&h, st.dx)
+			writeF(&h, st.dy)
+			writeF(&h, st.sigma)
+			h.wb(st.col.R)
+			h.wb(st.col.G)
+			h.wb(st.col.B)
+			h.wb(st.col.A)
+		}
+	}
+	return h.Sum64(), hasSpread
+}
+
+func hashRGBA128(img *image.RGBA, r image.Rectangle) (uint64, uint64) {
+	in := r.Intersect(img.Rect)
+	if in.Empty() {
+		return 0, 0
+	}
+	var h1, h2 maphash.Hash
+	h1.SetSeed(backdropSeed1)
+	h2.SetSeed(backdropSeed2)
+	n := in.Dx() * 4
+	for y := in.Min.Y; y < in.Max.Y; y++ {
+		off := img.PixOffset(in.Min.X, y)
+		row := img.Pix[off : off+n]
+		h1.Write(row)
+		h2.Write(row)
+	}
+	return h1.Sum64(), h2.Sum64()
+}
+
 // applyBackdrop filters c's target under b's border box (the clip chain
 // already applied) and draws the result there, clipped to the box.
 func applyBackdrop(c *gfx.Canvas, b *Backdrop) {
@@ -191,8 +256,13 @@ func applyBackdrop(c *gfx.Canvas, b *Backdrop) {
 		return
 	}
 	m := b.m
+	cb := c.ClipBounds()
 	dev := m.TransformRect(b.box)
-	if !finiteRect(dev) || !rectsIntersect(dev, c.ClipBounds()) {
+	if !finiteRect(dev) || !rectsIntersect(dev, cb) {
+		return
+	}
+	stages := buildFilterStages(b.filters, m)
+	if len(stages) == 0 {
 		return
 	}
 	img := c.Target()
@@ -203,10 +273,62 @@ func applyBackdrop(c *gfx.Canvas, b *Backdrop) {
 	if ir.Empty() || ir.Dx()*ir.Dy() > maxBackdropPixels {
 		return
 	}
-	src := img.SubImage(ir).(*image.RGBA)
-	out := runFilters(src, ir, b.filters, m, filter.EdgeDuplicate)
-	if out == nil || out == src {
+	// Damage clipping: only filter the portion of the backdrop intersecting
+	// the current canvas clip bounds (with stage-0 input reach preserved).
+	outR := ir
+	if finiteRect(cb) {
+		cbI := image.Rect(
+			max(ir.Min.X, int(math.Floor(math.Max(cb.Min.X, float64(ir.Min.X))))),
+			max(ir.Min.Y, int(math.Floor(math.Max(cb.Min.Y, float64(ir.Min.Y))))),
+			min(ir.Max.X, int(math.Ceil(math.Min(cb.Max.X, float64(ir.Max.X))))),
+			min(ir.Max.Y, int(math.Ceil(math.Min(cb.Max.Y, float64(ir.Max.Y))))),
+		)
+		outR = ir.Intersect(cbI)
+	}
+	if outR.Empty() {
 		return
+	}
+	src := img.SubImage(ir).(*image.RGBA)
+	var out *image.RGBA
+	var pc *paintCacheT
+	if useFilterCache {
+		pc = b.cache.Value()
+	}
+	var bk backdropKey
+	canCache := false
+	if pc != nil {
+		fsig, hasSpread := hashFilterStages(stages)
+		area := outR.Dx() * outR.Dy()
+		if (hasSpread && area >= 256) || area >= backdropCacheMinPx {
+			need := stageRects(stages, outR, ir, filter.EdgeDuplicate)
+			inR := stageInputRect(stages[0], need[0], ir, true)
+			h1, h2 := hashRGBA128(src, inR)
+			bk = backdropKey{
+				filterSig: fsig,
+				irW:       ir.Dx(),
+				irH:       ir.Dy(),
+				outRel:    outR.Sub(ir.Min),
+				inRel:     inR.Sub(ir.Min),
+				pixH1:     h1,
+				pixH2:     h2,
+			}
+			canCache = true
+			if cached, _ := pc.get(bk).(*image.RGBA); cached != nil && cached.Rect == bk.outRel {
+				out = &image.RGBA{Pix: cached.Pix, Stride: cached.Stride, Rect: outR}
+			}
+		}
+	}
+	if out == nil {
+		out = runFilterStages(src, outR, stages, filter.EdgeDuplicate, false)
+		if out == nil || out == src {
+			return
+		}
+		if canCache && out.Rect == outR {
+			if n := len(out.Pix); n <= docPaintCacheBudget()/2 {
+				stored := &image.RGBA{Pix: out.Pix, Stride: out.Stride, Rect: bk.outRel}
+				pc.put(bk, stored, n)
+			}
+		}
 	}
 	c.Save()
 	c.SetTransform(m)
@@ -224,7 +346,7 @@ func applyBackdrop(c *gfx.Canvas, b *Backdrop) {
 	} else {
 		c.SetCompositeOp(gfx.Copy)
 	}
-	r := geom.Rect{Min: geom.Pt(float64(ir.Min.X), float64(ir.Min.Y)), Max: geom.Pt(float64(ir.Max.X), float64(ir.Max.Y))}
+	r := geom.Rect{Min: geom.Pt(float64(outR.Min.X), float64(outR.Min.Y)), Max: geom.Pt(float64(outR.Max.X), float64(outR.Max.Y))}
 	c.DrawImage(out, r, r, false)
 	c.Restore()
 }

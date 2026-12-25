@@ -34,6 +34,11 @@ import (
 // Only axis-aligned transforms with positive scales use the cache; anything
 // else, and masks over shadowMaskMaxPx, take the uncached path.
 
+const (
+	defaultPaintCacheBudget     = 32 << 20
+	defaultPaintCacheProcBudget = 96 << 20
+)
+
 var (
 	// useShadowCache turns the cache off (tests compare both paths).
 	useShadowCache = true
@@ -41,13 +46,14 @@ var (
 	shadowMaskMaxPx = 6 << 20
 	// paintCacheBudget bounds the shadow masks and filtered layers cached
 	// per document (bytes).
-	paintCacheBudget = 32 << 20
+	paintCacheBudget = defaultPaintCacheBudget
 	// paintCacheProcBudget bounds them in all documents of the process
-	// together: a page may have up to 64 frames, each with its own cache,
-	// and none of it is charged to the engine's image budgets. When it is
-	// reached a document evicts its own entries, then those of the
+	// together: a page may have up to 64 frames, each with its own cache.
+	// Documents with a bound PaintBudget (BindPaintBudget) are also charged
+	// to the embedder's page and process image budgets. When this ceiling
+	// is reached a document evicts its own entries, then those of the
 	// document holding the most.
-	paintCacheProcBudget int64 = 96 << 20
+	paintCacheProcBudget int64 = defaultPaintCacheProcBudget
 	// paintCacheMaxEntries bounds the entries of one document's cache.
 	paintCacheMaxEntries = 4096
 )
@@ -71,20 +77,162 @@ type paintCacheEntry struct {
 	n   int // bytes
 }
 
+// PaintBudget charges a document's layout paint cache (shadow masks,
+// filtered layers, backdrops) to the embedder's page/process paint budget.
+// Implementations must be safe for concurrent use from any goroutine.
+type PaintBudget interface {
+	ReservePaintBytes(n int64) bool
+	ReleasePaintBytes(n int64)
+}
+
+type budgetState struct {
+	b       PaintBudget
+	acct    atomic.Int64
+	cleanup runtime.Cleanup
+}
+
 // paintCacheT is a per-document LRU of paint results (shadow masks,
-// filtered layers) bounded by paintCacheBudget. Values are immutable once
+// filtered layers, backdrops) bounded by paintCacheBudget (and charged to
+// budget when bound via BindPaintBudget). Values are immutable once
 // stored. It also remembers shadow keys seen once whose mask would mostly
 // lie outside the clip (a huge shadowed box painted through a small clip):
 // those are cached on their second use only.
 type paintCacheT struct {
-	mu    sync.Mutex
-	lru   list.List // of *paintCacheEntry, most recent first
-	m     map[any]*list.Element
-	bytes int
-	seen  map[shadowKey]struct{}
+	mu     sync.Mutex
+	lru    list.List // of *paintCacheEntry, most recent first
+	m      map[any]*list.Element
+	bytes  int
+	seen   map[shadowKey]struct{}
+	budget *budgetState // optional embedder paint budget (BindPaintBudget)
 
 	reg  sync.Once
 	acct *atomic.Int64 // bytes, mirrored for the process total (register)
+}
+
+// BindPaintBudget attaches an embedder PaintBudget to document d's paint
+// cache so cached shadow masks and filtered layers are charged to the
+// page's paint/image budget. b must not hold a strong reference to d (so
+// the cleanup cannot keep d alive); call UnbindPaintBudget when d is
+// destroyed.
+func BindPaintBudget(d *dom.Document, b PaintBudget) {
+	if d == nil || b == nil {
+		return
+	}
+	c := paintCacheOf(d)
+	c.mu.Lock()
+	if c.budget != nil {
+		c.mu.Unlock()
+		return
+	}
+	st := &budgetState{b: b}
+	c.budget = st
+	// Drop any pre-existing uncharged entries so accounting stays exact.
+	for c.lru.Len() > 0 {
+		c.evictOldest()
+	}
+	st.cleanup = runtime.AddCleanup(c, func(st *budgetState) {
+		if rem := st.acct.Swap(0); rem > 0 {
+			st.b.ReleasePaintBytes(rem)
+		}
+	}, st)
+	c.mu.Unlock()
+}
+
+// UnbindPaintBudget evicts all entries from d's paint cache, releases
+// their reserved bytes from the bound PaintBudget, and detaches it.
+func UnbindPaintBudget(d *dom.Document) {
+	if d == nil {
+		return
+	}
+	c := paintCacheOf(d)
+	c.mu.Lock()
+	st := c.budget
+	c.budget = nil
+	var freed int64
+	for c.lru.Len() > 0 {
+		freed += int64(c.evictOldest())
+	}
+	if st != nil {
+		st.cleanup.Stop()
+		rem := st.acct.Swap(0)
+		if rem > freed {
+			freed = rem
+		}
+	}
+	c.mu.Unlock()
+	if st != nil && freed > 0 {
+		st.b.ReleasePaintBytes(freed)
+	}
+}
+
+// TrimPaintCache evicts least-recently-used entries from document d's
+// paint cache until at least need bytes are freed (or all entries when
+// need < 0). Returns the number of bytes freed.
+func TrimPaintCache(d *dom.Document, need int64) int64 {
+	if d == nil {
+		return 0
+	}
+	c := paintCacheOf(d)
+	c.mu.Lock()
+	var freed int64
+	st := c.budget
+	for c.lru.Len() > 0 && (need < 0 || freed < need) {
+		freed += int64(c.evictOldest())
+	}
+	if st != nil && freed > 0 {
+		st.acct.Add(-freed)
+	}
+	c.mu.Unlock()
+	if st != nil && freed > 0 {
+		st.b.ReleasePaintBytes(freed)
+	}
+	return freed
+}
+
+// Atomic overrides set by SetPaintCacheBudgets so concurrent painters and
+// compositor goroutines never race with budget scaling (0 = use package var).
+var (
+	paintCacheBudgetOverride     atomic.Int64
+	paintCacheProcBudgetOverride atomic.Int64
+)
+
+func docPaintCacheBudget() int {
+	if v := paintCacheBudgetOverride.Load(); v > 0 {
+		return int(v)
+	}
+	return paintCacheBudget
+}
+
+func procPaintCacheBudget() int64 {
+	if v := paintCacheProcBudgetOverride.Load(); v > 0 {
+		return v
+	}
+	return paintCacheProcBudget
+}
+
+// PaintCacheBudgets returns the current per-document and process-wide paint
+// cache byte limits. Safe from any goroutine.
+func PaintCacheBudgets() (docBytes int, procBytes int64) {
+	return docPaintCacheBudget(), procPaintCacheBudget()
+}
+
+// SetPaintCacheBudgets updates the per-document and process-wide paint
+// cache byte limits (used by mobile budget scaling). Safe from any goroutine.
+func SetPaintCacheBudgets(docBytes int, procBytes int64) {
+	if docBytes > 0 {
+		if docBytes == defaultPaintCacheBudget {
+			paintCacheBudgetOverride.Store(0)
+		} else {
+			paintCacheBudgetOverride.Store(int64(docBytes))
+		}
+	}
+	if procBytes > 0 {
+		if procBytes == defaultPaintCacheProcBudget {
+			paintCacheProcBudgetOverride.Store(0)
+		} else {
+			paintCacheProcBudgetOverride.Store(procBytes)
+		}
+	}
 }
 
 type paintCacheID struct{}
@@ -137,20 +285,27 @@ func (c *paintCacheT) addBytes(n int) {
 	paintCaches.bytes.Add(int64(n))
 }
 
-// evictOldest drops c's least recently used entry (c.mu held).
-func (c *paintCacheT) evictOldest() {
+// evictOldest drops c's least recently used entry (c.mu held) and returns
+// the bytes evicted.
+func (c *paintCacheT) evictOldest() int {
 	e := c.lru.Back()
 	old := c.lru.Remove(e).(*paintCacheEntry)
 	delete(c.m, old.key)
 	c.addBytes(-old.n)
+	return old.n
 }
 
 // trimOthers evicts entries of the other caches, the biggest first, until
 // n more bytes fit in paintCacheProcBudget.
 func trimOthers(self *paintCacheT, n int) {
+	type release struct {
+		b PaintBudget
+		n int64
+	}
+	var rels []release
+	procBudget := procPaintCacheBudget()
 	paintCaches.mu.Lock()
-	defer paintCaches.mu.Unlock()
-	for paintCaches.bytes.Load()+int64(n) > paintCacheProcBudget {
+	for paintCaches.bytes.Load()+int64(n) > procBudget {
 		var big *paintCacheT
 		var most int64
 		for _, w := range paintCaches.all {
@@ -159,14 +314,23 @@ func trimOthers(self *paintCacheT, n int) {
 			}
 		}
 		if big == nil {
-			return
+			break
 		}
 		big.mu.Lock()
+		var freed int64
 		// down to half its size, so that one trim makes room for a while
-		for big.lru.Len() > 0 && (int64(big.bytes) > most/2 || paintCaches.bytes.Load()+int64(n) > paintCacheProcBudget) {
-			big.evictOldest()
+		for big.lru.Len() > 0 && (int64(big.bytes) > most/2 || paintCaches.bytes.Load()+int64(n) > procBudget) {
+			freed += int64(big.evictOldest())
+		}
+		if st := big.budget; st != nil && freed > 0 {
+			st.acct.Add(-freed)
+			rels = append(rels, release{st.b, freed})
 		}
 		big.mu.Unlock()
+	}
+	paintCaches.mu.Unlock()
+	for _, r := range rels {
+		r.b.ReleasePaintBytes(r.n)
 	}
 }
 
@@ -200,31 +364,82 @@ func (c *paintCacheT) seenBefore(k shadowKey) bool {
 // stored.
 func (c *paintCacheT) put(k, v any, n int) {
 	n += paintCacheEntryOverhead
+	docBudget := docPaintCacheBudget()
+	procBudget := procPaintCacheBudget()
 	// k != k: a key holding a NaN could never be found or evicted
-	if n > paintCacheBudget/2 || int64(n) > paintCacheProcBudget/4 || k != k {
+	if n > docBudget/2 || int64(n) > procBudget/4 || k != k {
 		return
 	}
 	c.register()
-	if paintCaches.bytes.Load()+int64(n) > paintCacheProcBudget {
+	if paintCaches.bytes.Load()+int64(n) > procBudget {
 		trimOthers(c, n)
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.m == nil {
 		c.m = map[any]*list.Element{}
 	}
 	if _, ok := c.m[k]; ok {
+		c.mu.Unlock()
 		return
 	}
-	for (c.bytes+n > paintCacheBudget || c.lru.Len() >= paintCacheMaxEntries ||
-		paintCaches.bytes.Load()+int64(n) > paintCacheProcBudget) && c.lru.Len() > 0 {
-		c.evictOldest()
+	st := c.budget
+	var evicted int64
+	for (c.bytes+n > docBudget || c.lru.Len() >= paintCacheMaxEntries ||
+		paintCaches.bytes.Load()+int64(n) > procBudget) && c.lru.Len() > 0 {
+		evicted += int64(c.evictOldest())
 	}
-	if paintCaches.bytes.Load()+int64(n) > paintCacheProcBudget {
+	if st != nil && evicted > 0 {
+		st.acct.Add(-evicted)
+	}
+	if st == nil {
+		if paintCaches.bytes.Load()+int64(n) <= procBudget {
+			c.m[k] = c.lru.PushFront(&paintCacheEntry{key: k, val: v, n: n})
+			c.addBytes(n)
+		}
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Unlock()
+	if evicted > 0 {
+		st.b.ReleasePaintBytes(evicted)
+	}
+	// Reserve from embedder budget without holding any cache locks.
+	if !st.b.ReservePaintBytes(int64(n)) {
+		// Evict more of our own LRU entries to make room in the page budget.
+		c.mu.Lock()
+		if c.budget != st {
+			c.mu.Unlock()
+			return
+		}
+		var freed int64
+		for c.lru.Len() > 0 && freed < int64(n) {
+			freed += int64(c.evictOldest())
+		}
+		if freed > 0 {
+			st.acct.Add(-freed)
+		}
+		c.mu.Unlock()
+		if freed > 0 {
+			st.b.ReleasePaintBytes(freed)
+		}
+		if freed == 0 || !st.b.ReservePaintBytes(int64(n)) {
+			return
+		}
+	}
+	c.mu.Lock()
+	if c.m == nil {
+		c.m = map[any]*list.Element{}
+	}
+	if _, ok := c.m[k]; ok || c.budget != st || c.bytes+n > docBudget ||
+		c.lru.Len() >= paintCacheMaxEntries || paintCaches.bytes.Load()+int64(n) > procBudget {
+		c.mu.Unlock()
+		st.b.ReleasePaintBytes(int64(n))
 		return
 	}
 	c.m[k] = c.lru.PushFront(&paintCacheEntry{key: k, val: v, n: n})
 	c.addBytes(n)
+	st.acct.Add(int64(n))
+	c.mu.Unlock()
 }
 
 // blurredRRect fills the rounded rectangle r (user space) blurred by sigma

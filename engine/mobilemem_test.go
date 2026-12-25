@@ -1,17 +1,23 @@
 package engine
 
-import "testing"
+import (
+	"testing"
+
+	"browser/layout"
+)
 
 func TestScaleBudgets(t *testing.T) {
 	bfSaveState(t) // bfbudget_test.go
 	tb, lb, pc, bf := tileBudget, lowBudget, paintCacheMax, bfProcBudget
 	pi, pr, pf, prf := pageImageBudget.Load(), procImageBudget.Load(), pageFontBudget.Load(), procFontBudget.Load()
+	lpcDoc, lpcProc := layout.PaintCacheBudgets()
 	t.Cleanup(func() {
 		tileBudget, lowBudget, paintCacheMax, bfProcBudget = tb, lb, pc, bf
 		pageImageBudget.Store(pi)
 		procImageBudget.Store(pr)
 		pageFontBudget.Store(pf)
 		procFontBudget.Store(prf)
+		layout.SetPaintCacheBudgets(lpcDoc, lpcProc)
 	})
 	scaleBudgets(1) // desktops: unchanged
 	if tileBudget != tb || pageImageBudget.Load() != pi {

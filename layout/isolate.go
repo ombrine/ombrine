@@ -332,63 +332,23 @@ type isoKey struct {
 	sel      selRange
 	hl       *hlIndex
 	filtered bool
-	// img is the one still <img> bitmap the group paints (stillImage),
-	// with its pixel buffer: part of the key, and kept alive by it
-	img *image.RGBA
-	pix *uint8
+	// imgs holds up to maxStillImgs still raster bitmaps painted by the
+	// group (<img> and CSS url() backgrounds), with their pixel buffers:
+	// part of the key, and kept alive by it.
+	imgs [maxStillImgs]stillImgRef
 }
 
 // isoKeyFor returns the cache key of isolated group p.items[idx]
-// (ending at end) painted into dev, or false when it must not be cached
-// (what filterKeyFor excludes: content read outside the tree).
+// (ending at end) painted into dev, or false when it must not be cached.
 func (p *painter) isoKeyFor(it *ditem, idx, end int, dev image.Rectangle) (isoKey, image.Point, bool) {
-	if !useFilterCache || dev.Dx()*dev.Dy() < filterCacheMinPx || end-idx > filterCacheMaxItems {
+	if !useFilterCache || p.relStop != nil || p.clipStop != nil || p.excluding || dev.Dx()*dev.Dy() < filterCacheSpreadMinPx || end-idx > filterCacheMaxItems {
 		return isoKey{}, image.Point{}, false
 	}
-	t := p.t
-	if t.styleHashes == nil {
-		t.styleHashes = map[*css.ComputedStyle]uint64{}
-	}
-	var h, ih hasher
+	var h hasher
 	h.reset()
-	var still *image.RGBA
-	for k := idx; k <= end && k < len(p.items); k++ {
-		x := &p.items[k]
-		var img *image.RGBA
-		if b := x.box; b != nil && b.repl != nil {
-			if img = p.stillImage(b); img == nil || still != nil && img != still {
-				return isoKey{}, image.Point{}, false
-			}
-		}
-		switch x.kind {
-		case dHit:
-			continue
-		case dCanvas, dScrollbars:
-			return isoKey{}, image.Point{}, false
-		case dReplaced:
-			if img == nil {
-				return isoKey{}, image.Point{}, false
-			}
-		case dPush:
-			if x.mask {
-				return isoKey{}, image.Point{}, false
-			}
-		}
-		if img != nil {
-			still = img // (a blurred <img> thumbnail: YouTube's player background)
-		}
-		if b := x.box; b != nil && usesURLImage(b.Style) {
-			return isoKey{}, image.Point{}, false
-		}
-		if bg := x.bgBox(); bg != nil && usesURLImage(bg.Style) {
-			return isoKey{}, image.Point{}, false
-		}
-		if x.fr != nil && x.fr.style != nil && usesURLImage(x.fr.style) {
-			return isoKey{}, image.Point{}, false
-		}
-		ih.reset()
-		t.hashItem(&ih, x, p.gen)
-		h.wu(ih.Sum64())
+	refs, ok := p.collectFilterDeps(idx, end, &h)
+	if !ok {
+		return isoKey{}, image.Point{}, false
 	}
 	b := p.base
 	ex, ey := math.Floor(b.E), math.Floor(b.F)
@@ -397,32 +357,8 @@ func (p *painter) isoKeyFor(it *ditem, idx, end int, dev image.Rectangle) (isoKe
 	}
 	off := image.Pt(int(ex), int(ey))
 	k := isoKey{sig: h.Sum64(), lin: [4]float64{b.A, b.B, b.C, b.D}, fx: b.E - ex, fy: b.F - ey,
-		rel: dev.Sub(off), sel: p.sel, hl: p.hl, filtered: true}
-	if still != nil {
-		k.img, k.pix = still, &still.Pix[0]
-	}
+		rel: dev.Sub(off), sel: p.sel, hl: p.hl, filtered: true, imgs: refs}
 	return k, off, true
-}
-
-// stillImage returns the bitmap of <img> box b when it is a still image
-// whose pixels the embedder never changes in place (its paint cache
-// accepts derived reductions of it: not an animation's display buffer,
-// not evicted), else nil.
-func (p *painter) stillImage(b *Box) *image.RGBA {
-	r := b.repl
-	if r == nil || r.kind != replImage || r.svgDoc != nil {
-		return nil
-	}
-	img, ok := r.img.(*image.RGBA)
-	mc := p.c.MipCache()
-	if !ok || mc == nil || len(img.Pix) == 0 || img.Rect.Empty() {
-		return nil
-	}
-	px := image.Rect(img.Rect.Min.X, img.Rect.Min.Y, img.Rect.Min.X+1, img.Rect.Min.Y+1)
-	if _, cacheable := mc.LoadMip(gfx.MipKey{Src: img, Pix: &img.Pix[0], Rect: px, Level: 1}); !cacheable {
-		return nil
-	}
-	return img
 }
 
 // isoImage paints isolated group p.items[idx] (its items up to end,
@@ -467,11 +403,11 @@ func (p *painter) isoImage(it *ditem, idx, end int, dev image.Rectangle, ext geo
 	for len(sub.effects) > 1 {
 		sub.pop()
 	}
-	if cur := runFilters(img, img.Rect, it.filters, p.world(it.sp), filter.EdgeNone); cur != nil && cur != img {
+	if cur := runFiltersOpt(img, img.Rect, it.filters, p.world(it.sp), filter.EdgeNone, true); cur != nil && cur != img {
 		copyInto(img, cur)
 	}
 	if cacheable {
-		if n := 4 * dev.Dx() * dev.Dy(); n <= paintCacheBudget/2 {
+		if n := 4 * dev.Dx() * dev.Dy(); n <= docPaintCacheBudget()/2 {
 			stored := &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: key.rel}
 			paintCacheOf(p.t.doc).put(key, stored, n)
 		}

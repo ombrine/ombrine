@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"browser/layout"
 )
 
 // TestTrimMemoryFlushesBFCache: when the system is short of memory the
@@ -43,6 +45,7 @@ func TestMobileBFCacheBounds(t *testing.T) {
 	tb, lb, pc, bf, sq := tileBudget, lowBudget, paintCacheMax, bfProcBudget, scratchQuiet
 	pi, pr, pf, prf := pageImageBudget.Load(), procImageBudget.Load(), pageFontBudget.Load(), procFontBudget.Load()
 	me, mt := bfMaxEntries, bfTimeout
+	lpcDoc, lpcProc := layout.PaintCacheBudgets()
 	t.Cleanup(func() {
 		tileBudget, lowBudget, paintCacheMax, bfProcBudget, scratchQuiet = tb, lb, pc, bf, sq
 		pageImageBudget.Store(pi)
@@ -50,6 +53,7 @@ func TestMobileBFCacheBounds(t *testing.T) {
 		pageFontBudget.Store(pf)
 		procFontBudget.Store(prf)
 		bfMaxEntries, bfTimeout = me, mt
+		layout.SetPaintCacheBudgets(lpcDoc, lpcProc)
 	})
 	bfMaxEntries, bfTimeout = 6, 10*time.Minute
 	scaleBudgets(1) // desktops: unchanged

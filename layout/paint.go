@@ -40,9 +40,11 @@ type painter struct {
 	lo int // index of items[0] in the tree's display list
 
 	// relative sprite painting (companim.go): spatial nodes stop at relStop
-	// (identity there) and clip chains stop at clipStop.
-	relStop  *spatial
-	clipStop *clipNode
+	// (identity there) and clip chains stop at clipStop; excluding skips
+	// subtrees during compositor backdrop capture (must not hit/poison cache).
+	relStop   *spatial
+	clipStop  *clipNode
+	excluding bool
 
 	isoMemo map[int]*image.RGBA // isolated group images by item index, across occluded passes
 }
@@ -51,11 +53,11 @@ type effect struct {
 	it      *ditem
 	pushed  bool
 	clipped bool
-	// filtered layer cache (filtercache.go): hit means the layer holds
-	// the cached result and the group's items are skipped; store keeps
-	// the result under fkey at pop
-	hit, store bool
-	fkey       filterKey
+	// filtered layer cache (filtercache.go): store keeps the result under
+	// fkey (shifted by foff) at pop
+	store bool
+	fkey  filterKey
+	foff  image.Point
 }
 
 // Paint paints the part of the document intersecting dirty (document
@@ -337,19 +339,21 @@ func (p *painter) push(it *ditem, idx int) {
 	if itemBackdrop(it) {
 		p.applyBackdrop(it) // backdrop.go
 	}
+	var preClip, layerR geom.Rect
 	if bounded {
 		// The layer covers the current clip region: shrink it to the
 		// group's ink (grown for its filters), pixel-aligned so that
 		// ClipRect stays mask-free. Outside it the layer would be
 		// transparent and compositing it a no-op.
-		cb := p.c.ClipBounds()
+		preClip = p.c.ClipBounds()
 		r := geom.Rect{
-			Min: geom.Pt(math.Max(cb.Min.X, math.Floor(ink.Min.X)-1), math.Max(cb.Min.Y, math.Floor(ink.Min.Y)-1)),
-			Max: geom.Pt(math.Min(cb.Max.X, math.Ceil(ink.Max.X)+1), math.Min(cb.Max.Y, math.Ceil(ink.Max.Y)+1)),
+			Min: geom.Pt(math.Max(preClip.Min.X, math.Floor(ink.Min.X)-1), math.Max(preClip.Min.Y, math.Floor(ink.Min.Y)-1)),
+			Max: geom.Pt(math.Min(preClip.Max.X, math.Ceil(ink.Max.X)+1), math.Min(preClip.Max.Y, math.Ceil(ink.Max.Y)+1)),
 		}
 		if r.Max.X <= r.Min.X || r.Max.Y <= r.Min.Y {
-			r = geom.Rect{Min: cb.Min, Max: cb.Min}
+			r = geom.Rect{Min: preClip.Min, Max: preClip.Min}
 		}
+		layerR = r
 		p.c.SetTransform(geom.Identity)
 		p.c.ClipRect(r)
 	}
@@ -378,29 +382,53 @@ func (p *painter) push(it *ditem, idx int) {
 			isoDev, isoExt, isolate = p.isoDevRect(idx)
 		}
 	}
-	var fk filterKey
+	drawCached := func(img *image.RGBA) {
+		r := geom.Rect{Min: geom.Pt(float64(img.Rect.Min.X), float64(img.Rect.Min.Y)),
+			Max: geom.Pt(float64(img.Rect.Max.X), float64(img.Rect.Max.Y))}
+		if mask == nil {
+			// Composite directly onto the canvas without pushing a layer or
+			// flushing deferred parallel rasterization.
+			p.c.SetTransform(geom.Identity)
+			p.c.SetGlobalAlpha(it.opacity)
+			p.c.SetCompositeOp(gfx.CompositeOp(it.blend))
+			p.c.DrawImage(img, r, r, false)
+			p.skipping = 1
+			p.effects = append(p.effects, e)
+			return
+		}
+		p.c.PushLayerWith(gfx.LayerOptions{Opacity: it.opacity, Op: gfx.CompositeOp(it.blend), Mask: mask})
+		e.pushed = true
+		p.c.SetTransform(geom.Identity)
+		p.c.SetGlobalAlpha(1)
+		p.c.SetCompositeOp(gfx.Copy)
+		p.c.DrawImage(img, r, r, false)
+		p.skipping = 1
+		p.effects = append(p.effects, e)
+	}
+	if isolate {
+		if img := p.isoImage(it, idx, isoEnd, isoDev, isoExt); img != nil {
+			drawCached(img)
+			return
+		}
+	}
+	var fp filterPlan
 	cacheable := false
-	if bounded && len(it.filters) > 0 && !isolate {
-		fk, cacheable = p.filterKeyFor(it, idx)
+	if bounded && len(it.filters) > 0 && !isolate && p.c.VectorSink() == nil && len(buildFilterStages(it.filters, p.world(it.sp))) > 0 {
+		fp, cacheable = p.filterPlanFor(it, idx, ink, preClip, layerR)
+	}
+	if cacheable {
+		if img := p.filterCacheLookup(fp); img != nil {
+			drawCached(img)
+			return
+		}
+		if fp.storeFull {
+			e.store, e.fkey, e.foff = true, fp.fullKey, fp.off
+		} else if fp.useClip {
+			e.store, e.fkey, e.foff = true, fp.clipKey, fp.off
+		}
 	}
 	p.c.PushLayerWith(gfx.LayerOptions{Opacity: it.opacity, Op: gfx.CompositeOp(it.blend), Mask: mask})
 	e.pushed = true
-	if isolate {
-		if img := p.isoImage(it, idx, isoEnd, isoDev, isoExt); img != nil {
-			// the layer holds the filtered group (as a cache hit)
-			copyInto(p.c.Target(), img)
-			e.hit = true
-			p.skipping = 1
-		}
-	}
-	if cacheable {
-		if p.filterCacheHit(fk) {
-			e.hit = true
-			p.skipping = 1
-		} else {
-			e.store, e.fkey = true, fk
-		}
-	}
 	p.effects = append(p.effects, e)
 }
 
@@ -572,12 +600,11 @@ func (p *painter) pop() {
 		if n := len(p.effects); n > 0 {
 			e := p.effects[n-1]
 			p.effects = p.effects[:n-1]
-			if e.hit {
-				// the layer holds the cached filtered result
+			if e.pushed {
 				p.c.PopLayer()
-				if e.clipped {
-					p.c.Restore()
-				}
+			}
+			if e.clipped {
+				p.c.Restore()
 			}
 		}
 		return
@@ -593,7 +620,7 @@ func (p *painter) pop() {
 		if len(e.it.filters) > 0 {
 			p.applyFilters(e.it)
 			if e.store {
-				p.filterCacheStore(e.fkey)
+				p.filterCacheStore(e.fkey, e.foff)
 			}
 		}
 		p.c.PopLayer()
@@ -605,11 +632,19 @@ func (p *painter) pop() {
 
 // applyFilters applies CSS filter functions to the current layer image.
 func (p *painter) applyFilters(it *ditem) {
+	if p.c.VectorSink() != nil {
+		return
+	}
+	m := p.world(it.sp)
+	stages := buildFilterStages(it.filters, m)
+	if len(stages) == 0 {
+		return
+	}
 	img := p.c.Target()
 	if img == nil || img.Rect.Empty() {
 		return
 	}
-	cur := runFilters(img, img.Rect, it.filters, p.world(it.sp), filter.EdgeNone)
+	cur := runFilterStages(img, img.Rect, stages, filter.EdgeNone, true)
 	if cur != nil && cur != img {
 		copyInto(img, cur)
 	}
