@@ -3,20 +3,13 @@
 Status: proposed, for
 [issue 4](https://github.com/ombrine/ombrine/issues/4).
 
-`wasmdemo` and `wsproxy` only serve plain HTTP. On a home network, other
-devices can read the relay token as it passes. The
-[iPhone and iPad guide](../ios.md) is held back until that is fixed. Safari
-also hides `navigator.clipboard` from pages served over plain HTTP, so text
-copied in Ombrine can't leave it.
+`wasmdemo` and `wsproxy` don't serve HTTPS. First, the docs will explain how
+to serve them with Tailscale or Caddy. Built-in HTTPS follows.
 
-We will build two parts. Part 1 comes first because it works with today's
-flags. Neither part adds a dependency or a self-made certificate.
+## Tailscale or Caddy
 
-## Part 1: the user's own HTTPS server
-
-Tailscale or Caddy holds the certificate and passes requests on. Both
-programs stay on 127.0.0.1. One name serves both: `/dial` goes to
-`wsproxy`, everything else to `wasmdemo`.
+Both programs stay on 127.0.0.1. One name serves both: `/dial` goes to
+`wsproxy`, and everything else goes to `wasmdemo`.
 
 ```sh
 wsproxy -token SECRET -origin https://NAME
@@ -24,53 +17,35 @@ wasmdemo -wasm browser.wasm.gz -host NAME \
     -proxy wss://NAME/dial -token SECRET
 ```
 
-Behind a small Go HTTPS proxy, this loaded `https://example.com/` in
-Chromium and in Safari in the iOS 27.0 Simulator. We have not tried a real
-iPhone, Tailscale or Caddy.
+If the relay address is `ws://` on an HTTPS page, Ombrine exits in Chromium
+and times out in Safari, so `platform/web` will show an error that names the
+problem.
 
-Part 1 needs two changes:
+## Who may connect
 
-- `docs/ios.md` gets a Tailscale setup and a Caddy example. It also covers
-  `-roots`: our Mac's system bundle lacked the root certificate for
-  `example.com`, so we passed a newer bundle.
-- `platform/web` names the problem when the browser refuses a `ws://` relay
-  address on an HTTPS page. Today the whole module exits in Chromium. In
-  Safari, the tab stays blank and then reports a timeout: Safari sent an
-  `error` event but not the `close` event that `wsconn.go` waits for.
+Anyone who can open the page can read the relay token and open connections
+through your computer. The server must decide who gets that far:
 
-## Part 2: HTTPS in both programs
+- **Tailscale.** It admits only devices you allow, so client certificates
+  add nothing. Don't use Funnel, which makes the page public.
+- **Caddy or built-in HTTPS.** Every request needs a client certificate,
+  including `/dial`. In Caddy, `client_auth` does this. The guide will show
+  how to make the certificate and install it on an iPhone.
 
-Both programs get `-cert FILE` and `-key FILE`, served with `crypto/tls`.
-Without them, nothing changes.
+Home network setups therefore don't wait for pairing, which can make setup
+easier later.
 
-- The user supplies a certificate that Safari already trusts. It needs a
-  domain name, because public authorities don't issue certificates for home
-  network addresses.
-- Certificates expire, often after 90 days. The programs load the files
-  again when they change. If the new pair is broken, they log it and keep
-  the old one.
+## Built-in HTTPS
 
-A prototype loaded the same page in Chromium and in the simulator's
-Safari. It picked up a replaced certificate without a restart.
+Both programs get three flags:
 
-## What HTTPS does not solve
-
-HTTPS hides the token from listeners. It doesn't decide who may connect:
-any device that can open the page can read the token from `/config.json`
-and use the relay. `-origin` only stops other web pages. Tailscale limits
-access to devices the user has allowed. On an open home network, that is
-the job of pairing, which is a separate design.
+- `-cert FILE` and `-key FILE` name the server certificate, which you
+  supply. The programs reload it when it is renewed.
+- `-client-ca FILE` names the authority that signs your client certificates.
+  With `-cert` but without `-client-ca`, the programs refuse to start.
 
 ## Tests
 
-- Go tests run each program's handler over HTTPS: right and wrong host
-  names, right and wrong origins, a `wss://` connection, and a certificate
-  replaced while running.
-- Before the guide is published, we follow it on a real iPhone or iPad.
-
-## Order of work
-
-1. Part 1, with the Tailscale guide. It doesn't wait for pairing, because
-   Tailscale already limits who can connect.
-2. Part 2, for people who don't want to run a separate HTTPS server. Its
-   guide for home networks waits for pairing.
+In the iOS 27.0 Simulator, Safari and a Home Screen web app sent the client
+certificate for the page and for `/dial`. We have not tested a real iPhone,
+Tailscale, Caddy, or `-client-ca`, which isn't written yet.
