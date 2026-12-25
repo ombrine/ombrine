@@ -189,6 +189,8 @@ func (v *VideoDecoder) Reset() {
 		v.vs.refs[i] = refSlot{}
 	}
 	v.vs.fsCache = nil
+	v.d.pipe = nil
+	v.d.workers = nil
 	v.keySeen = false
 }
 

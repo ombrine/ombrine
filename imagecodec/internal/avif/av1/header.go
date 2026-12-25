@@ -266,7 +266,9 @@ func (d *decoder) parseFrameHeader(b *bitReader) error {
 		}
 	}
 	if f.FrameIsIntra {
-		d.frameSize(b)
+		if err := d.frameSize(b); err != nil {
+			return err
+		}
 		d.renderSize(b)
 		if f.allow_screen_content_tools && f.UpscaledWidth == f.FrameWidth {
 			f.allow_intrabc = b.flag()
@@ -318,14 +320,18 @@ func (d *decoder) parseFrameHeader(b *bitReader) error {
 				}
 			}
 			if !found {
-				d.frameSize(b)
+				if err := d.frameSize(b); err != nil {
+					return err
+				}
 				d.renderSize(b)
 			} else {
 				d.superresParams(b)
 				d.computeImageSize()
 			}
 		} else {
-			d.frameSize(b)
+			if err := d.frameSize(b); err != nil {
+				return err
+			}
 			d.renderSize(b)
 		}
 		if f.force_integer_mv {
@@ -628,18 +634,27 @@ func readDeltaQ(b *bitReader) int {
 }
 
 // frameSize implements frame_size() (5.9.5).
-func (d *decoder) frameSize(b *bitReader) {
+func (d *decoder) frameSize(b *bitReader) error {
 	s := d.seq
 	f := &d.fh
 	if f.frame_size_override_flag {
 		f.FrameWidth = b.f(s.frame_width_bits_minus_1+1) + 1
 		f.FrameHeight = b.f(s.frame_height_bits_minus_1+1) + 1
+		// Real encoders (e.g. SVT-AV1 with superres) may round frame_size up
+		// to an 8-pixel multiple of max_frame_width/height.
+		maxW := (s.max_frame_width_minus_1 + 1 + 7) &^ 7
+		maxH := (s.max_frame_height_minus_1 + 1 + 7) &^ 7
+		if f.FrameWidth > maxW || f.FrameHeight > maxH {
+			return errFormat("frame size %dx%d exceeds sequence maximum %dx%d",
+				f.FrameWidth, f.FrameHeight, s.max_frame_width_minus_1+1, s.max_frame_height_minus_1+1)
+		}
 	} else {
 		f.FrameWidth = s.max_frame_width_minus_1 + 1
 		f.FrameHeight = s.max_frame_height_minus_1 + 1
 	}
 	d.superresParams(b)
 	d.computeImageSize()
+	return nil
 }
 
 // superresParams implements superres_params() (5.9.8).
@@ -1043,7 +1058,7 @@ func (d *decoder) parseFilmGrainParams(b *bitReader) {
 	}
 	g.GrainSeed = b.f(16)
 	updateGrain := true
-	if f.frame_type == INTER_FRAME {
+	if f.frame_type == INTER_FRAME || f.frame_type == SWITCH_FRAME {
 		updateGrain = b.flag()
 	}
 	if !updateGrain {

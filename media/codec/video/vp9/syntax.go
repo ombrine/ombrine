@@ -140,7 +140,7 @@ func Frames(dst [][]byte, data []byte) ([][]byte, error) {
 	}
 	off := 0
 	for _, sz := range sizes {
-		if sz > len(data)-off {
+		if sz < 0 || sz > len(data)-off {
 			return dst, video.Corruptf("vp9: invalid frame size in superframe index")
 		}
 		if sz == 0 {
@@ -265,11 +265,12 @@ func checkTiles(h *frameHeader, data []byte) error {
 				if len(data)-pos < 4 {
 					return video.Corruptf("vp9: truncated packet or corrupt tile length")
 				}
-				size = int(uint32(data[pos])<<24 | uint32(data[pos+1])<<16 | uint32(data[pos+2])<<8 | uint32(data[pos+3]))
+				u := uint32(data[pos])<<24 | uint32(data[pos+1])<<16 | uint32(data[pos+2])<<8 | uint32(data[pos+3])
 				pos += 4
-				if size > len(data)-pos {
+				if uint64(u) > uint64(len(data)-pos) {
 					return video.Corruptf("vp9: truncated packet or corrupt tile size")
 				}
+				size = int(u)
 			} else {
 				size = len(data) - pos
 			}

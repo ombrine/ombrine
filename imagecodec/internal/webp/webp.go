@@ -327,7 +327,7 @@ func unfilter(a []byte, w, h int, filter byte) {
 // decodeImage decodes one still image / frame bitstream. The result is
 // *image.NRGBA for VP8L or VP8+alpha, *image.RGBA for opaque VP8. A partial
 // image may accompany an error wrapping ErrTruncated.
-func decodeImage(fp frameParts, o common.Options) (image.Image, error) {
+func decodeImage(fp frameParts, o common.Options, wantW, wantH int) (image.Image, error) {
 	if !fp.found {
 		return nil, common.Errorf(common.ErrTruncated, "webp: missing image data")
 	}
@@ -336,11 +336,29 @@ func decodeImage(fp frameParts, o common.Options) (image.Image, error) {
 		trunc = common.Errorf(common.ErrTruncated, "webp: image chunk truncated")
 	}
 	if fp.lossless {
+		if wantW > 0 && wantH > 0 {
+			w, h, _, err := vp8l.DecodeHeader(fp.img)
+			if err != nil {
+				return nil, firstErr(err, trunc)
+			}
+			if w != wantW || h != wantH {
+				return nil, common.Errorf(common.ErrFormat, "webp: image size %dx%d differs from expected %dx%d", w, h, wantW, wantH)
+			}
+		}
 		m, err := vp8l.Decode(fp.img, o.Limits)
 		if m == nil {
 			return nil, firstErr(err, trunc)
 		}
 		return m, firstErr(err, trunc)
+	}
+	if wantW > 0 && wantH > 0 {
+		h, err := vp8.DecodeHeader(fp.img)
+		if err != nil {
+			return nil, firstErr(err, trunc)
+		}
+		if h.Width != wantW || h.Height != wantH {
+			return nil, common.Errorf(common.ErrFormat, "webp: image size %dx%d differs from expected %dx%d", h.Width, h.Height, wantW, wantH)
+		}
 	}
 	f, err := vp8.Decode(fp.img, o.Limits)
 	if f == nil {
@@ -400,7 +418,11 @@ func Decode(data []byte, o common.Options) (image.Image, error) {
 	if !fp.found && !trunc && !c.truncated {
 		return nil, common.Errorf(common.ErrFormat, "webp: no image data")
 	}
-	m, err := decodeImage(fp, o)
+	wantW, wantH := 0, 0
+	if in.vp8x {
+		wantW, wantH = in.width, in.height
+	}
+	m, err := decodeImage(fp, o, wantW, wantH)
 	if m == nil {
 		return nil, err
 	}
@@ -442,6 +464,9 @@ func DecodeAll(data []byte, o common.Options) (*common.Animation, error) {
 		return nil, err
 	}
 	if !in.animated {
+		if int64(in.width)*int64(in.height) > o.Limits.MaxTotalFramePixels {
+			return nil, common.Errorf(common.ErrLimit, "webp: total frame pixels exceed %d", o.Limits.MaxTotalFramePixels)
+		}
 		m, err := Decode(data, o)
 		if m == nil {
 			return nil, err
@@ -534,7 +559,7 @@ func decodeAnimation(c *container, in info, o common.Options, firstOnly bool) (*
 				return false
 			}
 		}
-		m, ferr := decodeImage(fp, o)
+		m, ferr := decodeImage(fp, o, fw, fh)
 		if m == nil {
 			if ferr == nil {
 				ferr = common.Errorf(common.ErrFormat, "webp: frame decode failed")

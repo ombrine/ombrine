@@ -308,6 +308,7 @@ func (d *decoder) tileAlphaGrid(g *gridInfo) *gridInfo {
 	m := d.f.meta
 	ag := *g
 	ag.tiles = make([]*item, len(g.tiles))
+	seen := make(map[uint32]bool, len(g.tiles))
 	var c0 *av1Config
 	for i, t := range g.tiles {
 		as := d.alphaFor(t.id)
@@ -315,6 +316,10 @@ func (d *decoder) tileAlphaGrid(g *gridInfo) *gridInfo {
 			return nil
 		}
 		a := as[0]
+		if seen[a.id] {
+			return nil
+		}
+		seen[a.id] = true
 		if a.typ != "av01" || d.checkItem(a) != nil {
 			return nil
 		}
@@ -499,17 +504,26 @@ func (d *decoder) decodeFrame(data []byte, cfg *av1Config, w, h int) (*planar, e
 		}
 	}
 	// The frame may be somewhat larger than the item's declared size
-	// (it is cropped), but not arbitrarily so.
+	// (it is cropped), but not arbitrarily so, and never past the remaining
+	// pixel budget.
 	l := d.l
 	l.MaxWidth = min(l.MaxWidth, w+frameSlack)
 	l.MaxHeight = min(l.MaxHeight, h+frameSlack)
-	l.MaxPixels = min(l.MaxPixels, int64(w+frameSlack)*int64(h+frameSlack))
+	l.MaxPixels = min(l.MaxPixels, int64(w+frameSlack)*int64(h+frameSlack), d.pixBudget+charge)
 	fr, err := decodeAV1(data, av1.Options{Limits: l, Stop: d.o.Stop})
 	if err != nil {
 		return nil, err
 	}
 	if fr == nil {
 		return nil, common.Errorf(common.ErrFormat, "avif: AV1 decoder returned no frame")
+	}
+	if actual := int64(fr.Width) * int64(fr.Height); actual > charge {
+		extra := actual - charge
+		if extra > d.pixBudget {
+			fr.Release()
+			return nil, common.Errorf(common.ErrLimit, "avif: decoded pixels exceed budget")
+		}
+		d.pixBudget -= extra
 	}
 	p := &planar{
 		w: fr.Width, h: fr.Height, depth: fr.BitDepth, mono: fr.Mono, subX: fr.SubX, subY: fr.SubY,

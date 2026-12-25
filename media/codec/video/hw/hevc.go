@@ -158,8 +158,8 @@ func (st *hevcState) parse(data []byte) (*hevcInfo, error) {
 	if !info.picture {
 		return info, nil
 	}
-	if sps.ChromaFormatIDC != 1 || sps.BitDepthLuma > 10 || sps.SeparateColourPlane {
-		return nil, fmt.Errorf("%w: HEVC chroma format %d, %d-bit", video.ErrUnsupported, sps.ChromaFormatIDC, sps.BitDepthLuma)
+	if sps.ChromaFormatIDC != 1 || sps.BitDepthLuma > 10 || sps.BitDepthChroma > 10 || sps.SeparateColourPlane {
+		return nil, fmt.Errorf("%w: HEVC chroma format %d, %d/%d-bit", video.ErrUnsupported, sps.ChromaFormatIDC, sps.BitDepthLuma, sps.BitDepthChroma)
 	}
 	if !info.irap && (st.active == nil || st.active.Raw == nil || string(st.active.Raw) != string(sps.Raw)) {
 		return nil, video.ErrNeedKeyFrame

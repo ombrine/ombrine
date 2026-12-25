@@ -105,6 +105,14 @@ func validType(typ []byte) bool {
 // input (IDAT/fdAT payloads are concatenated). It stops at IEND, at the
 // end of input, or on a hard error.
 func scan(data []byte, o *common.Options, stopAtIDAT bool) *file {
+	maxFrames := 0
+	if !stopAtIDAT {
+		maxFrames = o.Limits.MaxFrames + 1
+	}
+	return scanFrames(data, o, stopAtIDAT, maxFrames)
+}
+
+func scanFrames(data []byte, o *common.Options, stopAtIDAT bool, maxFrames int) *file {
 	f := &file{stopAtIDAT: stopAtIDAT, numPlays: 0}
 	if len(data) < len(signature) {
 		if string(data) == signature[:len(data)] {
@@ -297,7 +305,11 @@ func scan(data []byte, o *common.Options, stopAtIDAT bool) *file {
 			f.numFrames = int(nf)
 			f.numPlays = int(np)
 		case "fcTL":
-			if !f.hasACTL || n != 26 {
+			if !f.hasACTL || n != 26 || maxFrames <= 0 {
+				continue
+			}
+			if len(f.frames) >= maxFrames {
+				cur = nil
 				continue
 			}
 			s := int(u32(body))
@@ -320,7 +332,8 @@ func scan(data []byte, o *common.Options, stopAtIDAT bool) *file {
 				blend:    int(body[25]),
 			}
 			hw, hh := int64(f.hdr.w), int64(f.hdr.h)
-			if fc.w <= 0 || fc.h <= 0 || int64(fc.x)+int64(fc.w) > hw || int64(fc.y)+int64(fc.h) > hh ||
+			if fc.w <= 0 || fc.h <= 0 || fc.x < 0 || fc.y < 0 ||
+				int64(fc.x)+int64(fc.w) > hw || int64(fc.y)+int64(fc.h) > hh ||
 				fc.dispose > 2 || fc.blend > 1 {
 				f.hasACTL = len(f.frames) > 0
 				f.numFrames = len(f.frames)
@@ -494,7 +507,7 @@ func Orientation(data []byte) int {
 // Decode decodes the default image (IDAT).
 func Decode(data []byte, o common.Options) (image.Image, error) {
 	o = o.Norm()
-	f := scan(data, &o, false)
+	f := scanFrames(data, &o, false, 0)
 	if f.err != nil && !f.sawIDAT {
 		return nil, f.err
 	}
@@ -532,6 +545,9 @@ func DecodeAll(data []byte, o common.Options) (*common.Animation, error) {
 		return nil, err
 	}
 	if !f.hasACTL || len(f.frames) == 0 {
+		if int64(f.hdr.w)*int64(f.hdr.h) > o.Limits.MaxTotalFramePixels {
+			return nil, common.Errorf(common.ErrLimit, "png: total frame pixels exceed %d", o.Limits.MaxTotalFramePixels)
+		}
 		m, err := Decode(data, o)
 		if m == nil {
 			return nil, err
@@ -541,7 +557,7 @@ func DecodeAll(data []byte, o common.Options) (*common.Animation, error) {
 	W, H := f.hdr.w, f.hdr.h
 	budget := common.NewFrameBudget(o.Limits)
 	anim := &common.Animation{Width: W, Height: H, LoopCount: f.numPlays}
-	canvas := image.NewRGBA(image.Rect(0, 0, W, H))
+	var canvas *image.RGBA
 	var prev *image.RGBA
 	var retErr error
 	nframes := len(f.frames)
@@ -562,6 +578,9 @@ func DecodeAll(data []byte, o common.Options) (*common.Animation, error) {
 		if err := budget.Take(W, H); err != nil {
 			retErr = err
 			break
+		}
+		if canvas == nil {
+			canvas = image.NewRGBA(image.Rect(0, 0, W, H))
 		}
 		m, err := decodeImage(&f.hdr, f, fc.data, fc.w, fc.h, fc.truncated, &o)
 		if m == nil {

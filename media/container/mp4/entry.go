@@ -56,6 +56,15 @@ func parseSampleEntry(tr *track, typ uint32, b []byte, qt bool) error {
 	return nil
 }
 
+const maxCodecConfig = 1 << 20
+
+func cloneConfig(b []byte) ([]byte, error) {
+	if len(b) > maxCodecConfig {
+		return nil, errTooLarge("codec configuration of %d bytes", len(b))
+	}
+	return clone(b), nil
+}
+
 func parseVideoEntry(tr *track, typ uint32, b []byte) error {
 	r := reader{b: b}
 	r.skip(6 + 2 + 16)
@@ -93,7 +102,10 @@ func parseVideoEntry(tr *track, typ uint32, b []byte) error {
 		if !ok || len(cfg) < 4 {
 			return errInvalid("avc sample entry without avcC")
 		}
-		tr.t.Config = clone(cfg)
+		var err error
+		if tr.t.Config, err = cloneConfig(cfg); err != nil {
+			return err
+		}
 		tr.t.CodecString = fmt.Sprintf("%s.%02X%02X%02X", fcc, cfg[1], cfg[2], cfg[3])
 	case fourcc("hvc1"), fourcc("hev1"):
 		tr.t.Codec = media.CodecHEVC
@@ -101,13 +113,19 @@ func parseVideoEntry(tr *track, typ uint32, b []byte) error {
 		if !ok || len(cfg) < 23 {
 			return errInvalid("hevc sample entry without hvcC")
 		}
-		tr.t.Config = clone(cfg)
+		var err error
+		if tr.t.Config, err = cloneConfig(cfg); err != nil {
+			return err
+		}
 		tr.t.CodecString = hevcCodecString(fcc, cfg)
 	case fourcc("vp09"):
 		tr.t.Codec = media.CodecVP9
 		tr.t.CodecString = "vp09.00.10.08"
 		if cfg, ok := child(kids, fourcc("vpcC")); ok {
-			tr.t.Config = clone(cfg)
+			var err error
+			if tr.t.Config, err = cloneConfig(cfg); err != nil {
+				return err
+			}
 			if s, c, ok := parseVpcC(cfg); ok {
 				tr.t.CodecString = s
 				if !colrSet {
@@ -119,7 +137,10 @@ func parseVideoEntry(tr *track, typ uint32, b []byte) error {
 		tr.t.Codec = media.CodecVP8
 		tr.t.CodecString = "vp8"
 		if cfg, ok := child(kids, fourcc("vpcC")); ok {
-			tr.t.Config = clone(cfg)
+			var err error
+			if tr.t.Config, err = cloneConfig(cfg); err != nil {
+				return err
+			}
 		}
 	case fourcc("av01"):
 		tr.t.Codec = media.CodecAV1
@@ -128,7 +149,10 @@ func parseVideoEntry(tr *track, typ uint32, b []byte) error {
 		// decoder takes the sequence header from the first key frame.
 		tr.t.CodecString = "av01"
 		if cfg, ok := child(kids, fourcc("av1C")); ok && len(cfg) >= 4 && cfg[0]&0x80 != 0 {
-			tr.t.Config = clone(cfg)
+			var err error
+			if tr.t.Config, err = cloneConfig(cfg); err != nil {
+				return err
+			}
 			tr.t.CodecString = av1CodecString(cfg)
 		}
 	default:
@@ -513,6 +537,9 @@ func applyEsds(tr *track, b []byte) error {
 		tr.t.Codec = media.CodecAAC
 		if len(dsi) < 2 {
 			return errInvalid("aac without AudioSpecificConfig")
+		}
+		if len(dsi) > maxCodecConfig {
+			return errTooLarge("codec configuration of %d bytes", len(dsi))
 		}
 		tr.t.Config = clone(dsi)
 		if oti != 0x40 {

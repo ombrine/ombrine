@@ -89,13 +89,53 @@ func parseICO(data []byte) ([]icoEntry, error) {
 
 func isPNG(b []byte) bool { return len(b) >= 8 && string(b[:8]) == "\x89PNG\r\n\x1a\n" }
 
+// pngHasIDAT reports whether a complete PNG payload contains an IDAT chunk
+// before IEND (walking chunk headers only, without decompression).
+func pngHasIDAT(b []byte) bool {
+	if !isPNG(b) {
+		return false
+	}
+	pos := 8
+	for pos+12 <= len(b) {
+		n := uint32(b[pos])<<24 | uint32(b[pos+1])<<16 | uint32(b[pos+2])<<8 | uint32(b[pos+3])
+		typ := string(b[pos+4 : pos+8])
+		if typ == "IDAT" {
+			return true
+		}
+		if typ == "IEND" {
+			return false
+		}
+		if uint64(n) > uint64(len(b)-(pos+12)) {
+			return false
+		}
+		pos += 12 + int(n)
+	}
+	return false
+}
+
 // DecodeICOConfig returns the configuration of the entry DecodeICO picks.
+// For streaming callers (DecodeConfigOptions), a truncated preferred entry
+// returns ErrTruncated so more bytes are read before deciding.
 func DecodeICOConfig(data []byte, o common.Options) (image.Config, error) {
+	return decodeICOConfig(data, o, false)
+}
+
+// DecodeICOConfigComplete is DecodeICOConfig for a complete buffer (EOF or
+// in-memory DecodeInfo): when no more bytes will arrive, a preferred entry
+// with oversized dwBytesInRes falls back to a complete entry if one exists,
+// or is tolerated if its header and image data (IDAT / DIB pixels) are present.
+func DecodeICOConfigComplete(data []byte, o common.Options) (image.Config, error) {
+	return decodeICOConfig(data, o, true)
+}
+
+func decodeICOConfig(data []byte, o common.Options, complete bool) (image.Config, error) {
 	o = o.Norm()
 	es, err := parseICO(data)
 	if err != nil {
 		return image.Config{}, err
 	}
+	var partial image.Config
+	havePartial := false
 	var last error
 	for i, e := range es {
 		if i >= maxICOAttempts {
@@ -105,26 +145,85 @@ func DecodeICOConfig(data []byte, o common.Options) (image.Config, error) {
 		var err error
 		if isPNG(e.payload) {
 			c, err = png.DecodeConfig(e.payload, o)
+			if err == nil && !pngHasIDAT(e.payload) {
+				if e.trunc {
+					err = common.Errorf(common.ErrTruncated, "ico: entry truncated")
+				} else {
+					err = common.Errorf(common.ErrFormat, "ico: png entry has no IDAT")
+				}
+			} else if err == nil && e.trunc && !complete {
+				err = common.Errorf(common.ErrTruncated, "ico: entry truncated")
+			}
 		} else if len(e.payload) < 8 && e.trunc {
 			err = common.Errorf(common.ErrTruncated, "ico: entry data not available")
 		} else {
 			var d *dib
 			d, err = parseDIB(e.payload, 0, -1, true, o.Limits)
+			if err == nil && d.pixStart >= len(e.payload) {
+				if e.trunc {
+					err = common.Errorf(common.ErrTruncated, "ico: entry truncated")
+				} else {
+					err = common.Errorf(common.ErrFormat, "ico: bmp entry has no pixel data")
+				}
+			} else if err == nil && e.trunc && !complete {
+				err = common.Errorf(common.ErrTruncated, "ico: entry truncated")
+			}
 			if err == nil {
 				c = image.Config{ColorModel: color.NRGBAModel, Width: d.w, Height: d.h}
 			}
 		}
 		if err == nil {
+			if e.trunc {
+				if !havePartial {
+					partial, havePartial = c, true
+				}
+				continue
+			}
 			return c, nil
 		}
 		if errors.Is(err, common.ErrTruncated) || errors.Is(err, common.ErrLimit) {
+			if complete && errors.Is(err, common.ErrTruncated) {
+				last = err
+				continue
+			}
+			if havePartial {
+				return partial, nil
+			}
 			// Need more data for the preferred entry (the caller may
 			// retry with more input), or the preferred entry is too big.
 			return image.Config{}, err
 		}
 		last = err
 	}
+	if havePartial {
+		return partial, nil
+	}
 	return image.Config{}, last
+}
+
+// ICOConfigs returns the header configurations of all candidate entries up to
+// maxICOAttempts so DecodeInfo can estimate the worst-case working memory if
+// DecodeICO falls back past a corrupt entry.
+func ICOConfigs(data []byte, o common.Options) []image.Config {
+	o = o.Norm()
+	es, err := parseICO(data)
+	if err != nil {
+		return nil
+	}
+	var out []image.Config
+	for i, e := range es {
+		if i >= maxICOAttempts {
+			break
+		}
+		if isPNG(e.payload) {
+			if c, err := png.DecodeConfig(e.payload, o); err == nil {
+				out = append(out, c)
+			}
+		} else if d, err := parseDIB(e.payload, 0, -1, true, o.Limits); err == nil {
+			out = append(out, image.Config{ColorModel: color.NRGBAModel, Width: d.w, Height: d.h})
+		}
+	}
+	return out
 }
 
 // DecodeICO decodes the best entry of an ICO/CUR file, falling back to the

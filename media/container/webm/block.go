@@ -82,6 +82,9 @@ func splitLaces(b []byte, lacing int) ([][]byte, error) {
 				}
 				v := int(b[off])
 				off++
+				if s > len(b)-total-v {
+					return nil, errLace
+				}
 				s += v
 				if v != 255 {
 					break

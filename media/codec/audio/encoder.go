@@ -6,6 +6,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"browser/media"
 )
 
 // EncoderConfig configures an audio encoder (WebRTC send side).
@@ -32,6 +34,9 @@ func (c EncoderConfig) Frames() int {
 	d := c.FrameDuration
 	if d <= 0 {
 		d = 20 * time.Millisecond
+	}
+	if c.SampleRate <= 0 || c.SampleRate > media.MaxSampleRate || d > time.Second {
+		return 0
 	}
 	return int(int64(c.SampleRate) * int64(d) / int64(time.Second))
 }

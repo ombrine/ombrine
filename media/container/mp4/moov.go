@@ -1,6 +1,8 @@
 package mp4
 
 import (
+	"errors"
+
 	"browser/media"
 )
 
@@ -94,6 +96,11 @@ func parseMoov(b []byte, qt bool) (*movie, error) {
 				continue
 			}
 			tr, err := parseTrak(it.data, qt)
+			if err != nil {
+				if errors.Is(err, media.ErrTooLarge) {
+					return nil, err
+				}
+			}
 			if err != nil || tr == nil {
 				// skip unusable tracks, remembering their IDs
 				if tk, ok := child(it.data, fourcc("tkhd")); ok && len(mv.ignored) < media.MaxTracks {
@@ -158,9 +165,11 @@ func parseMoov(b []byte, qt bool) (*movie, error) {
 	}
 	for _, tr := range mv.tracks {
 		if tr.emptyEdit > 0 && mv.timescale > 0 {
-			d := int64(tr.emptyEdit * uint64(tr.timescale) / uint64(mv.timescale))
-			if tr.emptyEdit*uint64(tr.timescale)/uint64(tr.timescale) == tr.emptyEdit && d < 1<<56 {
-				tr.editOffset -= d
+			prod := tr.emptyEdit * uint64(tr.timescale)
+			if prod/uint64(tr.timescale) == tr.emptyEdit {
+				if u := prod / uint64(mv.timescale); u < 1<<56 {
+					tr.editOffset -= int64(u)
+				}
 			}
 		}
 		for i, id := range trexIDs {

@@ -94,6 +94,9 @@ func (a *Audio) CopySize(o AudioCopyOptions) (int, error) {
 	if dst == SampleNone {
 		dst = a.Format
 	}
+	if o.Plane < 0 {
+		return 0, errRange("plane index %d is out of range.", o.Plane)
+	}
 	if dst.Planar() {
 		if o.Plane >= a.Channels {
 			return 0, errRange("plane index %d is out of range.", o.Plane)
@@ -101,7 +104,7 @@ func (a *Audio) CopySize(o AudioCopyOptions) (int, error) {
 	} else if o.Plane > 0 {
 		return 0, errRange("plane index %d is out of range for an interleaved format.", o.Plane)
 	}
-	if o.FrameOffset >= a.Frames {
+	if o.FrameOffset < 0 || o.FrameOffset >= a.Frames {
 		return 0, errRange("frameOffset %d is out of range.", o.FrameOffset)
 	}
 	count := a.Frames - o.FrameOffset

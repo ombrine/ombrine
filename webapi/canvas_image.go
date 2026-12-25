@@ -620,6 +620,10 @@ func (w *Window) createImageBitmap(c *Call) js.Value {
 						err = DOMErr("InvalidStateError", "The source image could not be decoded.")
 						return
 					}
+					if bitmapOutPixels(img.Bounds(), rect, opts) > int64(maxBitmapSide)*int64(maxBitmapSide) {
+						err = errBitmapAlloc
+						return
+					}
 					bmp, err = makeBitmap(img, rect, opts)
 				}()
 				if wctx.Err() != nil {

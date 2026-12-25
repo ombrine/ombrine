@@ -214,12 +214,26 @@ func (r *Resampler) Reset() {
 func (r *Resampler) Rates() (in, out int) { return r.inRate, r.outRate }
 
 // OutputFrames returns an upper bound on the frames Process will produce
-// for n more input frames.
+// for n more input frames (saturated at math.MaxInt on overflow).
 func (r *Resampler) OutputFrames(n int) int {
+	if n <= 0 {
+		return 0
+	}
 	if r.passthrough {
 		return n
 	}
-	return int((int64(n)+int64(r.half)+1)*int64(r.den)/int64(r.step)) + 1
+	if int64(n) > math.MaxInt64-int64(r.half)-1 {
+		return math.MaxInt
+	}
+	num := int64(n) + int64(r.half) + 1
+	if num > (math.MaxInt64-int64(r.step))/int64(r.den) {
+		return math.MaxInt
+	}
+	out := num*int64(r.den)/int64(r.step) + 1
+	if out > math.MaxInt {
+		return math.MaxInt
+	}
+	return int(out)
 }
 
 // Process resamples interleaved src (len a multiple of the channel
@@ -284,12 +298,20 @@ func (r *Resampler) runUntil(dst []float32, limit int) []float32 {
 		return dst
 	}
 	base := len(dst)
-	if cap(dst)-base < count*ch {
-		nd := make([]float32, base, base+count*ch+count*ch/4)
+	if count > (math.MaxInt-base)/ch {
+		return dst
+	}
+	need := count * ch
+	if cap(dst)-base < need {
+		extra := need / 4
+		if extra > math.MaxInt-base-need {
+			extra = 0
+		}
+		nd := make([]float32, base, base+need+extra)
 		copy(nd, dst)
 		dst = nd
 	}
-	dst = dst[:base+count*ch]
+	dst = dst[:base+need]
 	for c := 0; c < ch; c++ {
 		b := r.buf[c]
 		pos, frac = r.pos, r.frac

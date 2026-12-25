@@ -94,6 +94,9 @@ func (d *AudioDecoder) Decode(s media.Sample) (b *audio.Buffer, err error) {
 	if !d.inited {
 		d.Configure(nil, 0, 0)
 	}
+	if len(s.Data) > media.MaxSampleSize {
+		return nil, media.ErrTooLarge
+	}
 	if len(s.Data) == 0 {
 		return nil, nil
 	}

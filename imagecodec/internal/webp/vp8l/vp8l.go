@@ -143,6 +143,12 @@ func (b *bitReader) readSym(h *huffTree) int {
 // have exactly one used symbol (decoded with zero bits) or be complete.
 // budget, if non-nil, is decremented by the table size and must stay >= 0.
 func buildTree(lengths []uint8, budget *int) (huffTree, error) {
+	return buildTreeOpt(lengths, budget, false)
+}
+
+// buildTreeOpt is buildTree; when skipTable is true, only Kraft completeness
+// is checked without allocating lookup tables (for unreferenced meta-prefix groups).
+func buildTreeOpt(lengths []uint8, budget *int, skipTable bool) (huffTree, error) {
 	var count [maxAllowedCode + 1]int
 	nz, last, maxLen := 0, 0, 0
 	for s, l := range lengths {
@@ -169,6 +175,9 @@ func buildTree(lengths []uint8, budget *int) (huffTree, error) {
 				return huffTree{}, common.Errorf(common.ErrLimit, "vp8l: Huffman tables too large")
 			}
 		}
+		if skipTable {
+			return huffTree{}, nil
+		}
 		return huffTree{t: []hentry{{val: uint16(last)}}}, nil
 	}
 	left := 1
@@ -181,6 +190,15 @@ func buildTree(lengths []uint8, budget *int) (huffTree, error) {
 	}
 	if left != 0 {
 		return huffTree{}, common.Errorf(common.ErrFormat, "vp8l: incomplete Huffman code")
+	}
+	if skipTable {
+		if budget != nil {
+			*budget -= nz
+			if *budget < 0 {
+				return huffTree{}, common.Errorf(common.ErrLimit, "vp8l: Huffman tables too large")
+			}
+		}
+		return huffTree{}, nil
 	}
 	rb := maxLen
 	if rb > rootBits {
@@ -262,7 +280,7 @@ func reverse(c, n int) int {
 }
 
 // readCode reads one prefix code over an alphabet of the given size.
-func (d *decoder) readCode(alphabet int, lengths []uint8, budget *int) (huffTree, error) {
+func (d *decoder) readCode(alphabet int, lengths []uint8, budget *int, skipTable bool) (huffTree, error) {
 	br := &d.br
 	lengths = lengths[:alphabet]
 	for i := range lengths {
@@ -345,7 +363,7 @@ func (d *decoder) readCode(alphabet int, lengths []uint8, budget *int) (huffTree
 	if br.overrun() {
 		return huffTree{}, common.Errorf(common.ErrTruncated, "vp8l: prefix code")
 	}
-	return buildTree(lengths, budget)
+	return buildTreeOpt(lengths, budget, skipTable)
 }
 
 // group is the set of five prefix codes used for a region.
@@ -671,7 +689,6 @@ func (d *decoder) decodeImageStream(xsize, ysize int, level0 bool) ([]uint32, in
 	if cacheBits > 0 {
 		alphabets[0] += 1 << cacheBits
 	}
-	scratch := 1 << 20
 	for gi := 0; gi < numGroups; gi++ {
 		var dst *group
 		if mapping == nil {
@@ -680,12 +697,7 @@ func (d *decoder) decodeImageStream(xsize, ysize int, level0 bool) ([]uint32, in
 			dst = &groups[m]
 		}
 		for j := 0; j < 5; j++ {
-			budget := &d.budget
-			if dst == nil {
-				scratch = 1 << 20
-				budget = &scratch
-			}
-			t, err := d.readCode(alphabets[j], d.lengths, budget)
+			t, err := d.readCode(alphabets[j], d.lengths, &d.budget, dst == nil)
 			if err != nil {
 				return nil, 0, err
 			}

@@ -24,7 +24,7 @@ const (
 	maxCuePoints      = 1 << 20
 	maxBlockGroupSize = media.MaxSampleSize + 1<<20
 	maxEncodings      = 4
-	maxCodecPrivate   = 16 << 20
+	maxCodecPrivate   = 1 << 20
 	// Compression limits (decompression bombs): zlib is accepted only for
 	// text tracks (its only real use in Matroska) and header-stripping
 	// prefixes are a few bytes in practice.
@@ -286,7 +286,7 @@ func parseTrackEntry(b []byte, zlibBudget *int) (*trackInfo, error) {
 			if len(d) > maxCodecPrivate {
 				return nil, errors.Join(media.ErrTooLarge, errors.New("webm: CodecPrivate too large"))
 			}
-			e.private = d
+			e.private = append([]byte(nil), d...)
 		case idCodecDelay:
 			e.codecDelay, _ = uintIn(d, uint64(time.Minute))
 		case idSeekPreRoll:
@@ -452,7 +452,7 @@ func parseEncodings(b []byte, e *entry) {
 			case 0:
 				o.enc.zlib = true
 			case 3:
-				o.enc.strip = settings
+				o.enc.strip = append([]byte(nil), settings...)
 			default: // bzlib, lzo1x: not supported
 				e.badEncoding = true
 				return

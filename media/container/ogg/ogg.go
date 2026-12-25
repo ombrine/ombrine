@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"browser/media"
@@ -333,7 +334,7 @@ func (d *Demuxer) headerPacket(st *stream, pk []byte) {
 	if st.codec == codecUnknown {
 		return
 	}
-	st.hdrSize += len(pk)
+	st.hdrSize += len(pk) + 64
 	if st.hdrSize > media.MaxSampleSize {
 		st.codec = codecUnknown
 		return
@@ -353,7 +354,13 @@ func (d *Demuxer) headerPacket(st *stream, pk []byte) {
 			st.needHdr = 1 // last metadata block
 		}
 		if len(st.headers) > 0 {
-			pk = nil // only the mapping packet is kept
+			if st.needHdr > 0 {
+				st.needHdr--
+			}
+			if st.needHdr == 0 {
+				d.streamReady(st)
+			}
+			return
 		}
 	case codecOpus:
 		if len(st.headers) == 1 {
@@ -495,7 +502,21 @@ func (st *stream) toTime(g int64) time.Duration {
 	v := min(max(g-st.delay, -maxGranule), 2*maxGranule)
 	sec := v / int64(st.rate)
 	rem := v % int64(st.rate)
-	return st.offset + time.Duration(sec)*time.Second + time.Duration(rem)*time.Second/time.Duration(st.rate)
+	const maxSec = math.MaxInt64 / int64(time.Second)
+	if sec >= maxSec {
+		return math.MaxInt64
+	}
+	if sec <= -maxSec {
+		return math.MinInt64
+	}
+	d := time.Duration(sec)*time.Second + time.Duration(rem)*time.Second/time.Duration(st.rate)
+	if st.offset > 0 && d > math.MaxInt64-st.offset {
+		return math.MaxInt64
+	}
+	if st.offset < 0 && d < math.MinInt64-st.offset {
+		return math.MinInt64
+	}
+	return st.offset + d
 }
 
 // emit timestamps the data packets completed on a page and queues them.

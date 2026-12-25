@@ -38,6 +38,28 @@ type waBudgetEntry struct {
 	w     *waAcct
 }
 
+// waCurveCharge tracks one AudioParam's live setValueCurveAtTime storage
+// without exempting curves smaller than waTrackMin (a single AudioParam can
+// retain up to 65,536 curves from one small Float32Array) and refunds bytes
+// when curves are cancelled or pruned.
+type waCurveCharge struct {
+	wp     weak.Pointer[webaudio.Param]
+	w      *waAcct
+	n      int64
+	inList bool
+}
+
+// waNodeCharge tracks a replaceable or clearable allocation owned by an
+// AudioNode (AudioBufferSourceNode snapshot or WaveShaperNode curve) so its
+// charge can be updated or refunded immediately while still being reclaimed if
+// the node is garbage-collected.
+type waNodeCharge struct {
+	wp     weak.Pointer[webaudio.Node]
+	w      *waAcct
+	n      int64
+	inList bool
+}
+
 // waAcct is one window's share (kept apart from Window so that entries
 // do not keep a closed window reachable).
 type waAcct struct{ live int64 }
@@ -45,6 +67,8 @@ type waAcct struct{ live int64 }
 var (
 	waBudgetMu   sync.Mutex
 	waBudgetList []waBudgetEntry
+	waCurveList  []*waCurveCharge
+	waNodeList   []*waNodeCharge
 	waBudgetLive int64
 	waAccts      = map[*Window]*waAcct{}
 	waDecodeSem  = make(chan struct{}, waDecodeConcurrency)
@@ -67,7 +91,8 @@ func (w *Window) waAccount() *waAcct {
 	return a
 }
 
-// waPruneLocked drops the entries whose object was collected.
+// waPruneLocked drops the entries whose object was collected and reconciles
+// live AudioParam curve charges against pruned or collected params.
 func waPruneLocked() {
 	out := waBudgetList[:0]
 	for _, e := range waBudgetList {
@@ -80,12 +105,65 @@ func waPruneLocked() {
 	}
 	clear(waBudgetList[len(out):])
 	waBudgetList = out
+
+	outC := waCurveList[:0]
+	for _, cc := range waCurveList {
+		p := cc.wp.Value()
+		if p == nil {
+			cc.w.live -= cc.n
+			waBudgetLive -= cc.n
+			cc.n = 0
+			cc.inList = false
+			continue
+		}
+		cur := p.CurveBytes()
+		if cur != cc.n {
+			delta := cur - cc.n
+			cc.w.live += delta
+			waBudgetLive += delta
+			cc.n = cur
+		}
+		if cc.n == 0 {
+			cc.inList = false
+			continue
+		}
+		outC = append(outC, cc)
+	}
+	clear(waCurveList[len(outC):])
+	waCurveList = outC
+
+	outN := waNodeList[:0]
+	for _, nc := range waNodeList {
+		if nc.wp.Value() == nil {
+			nc.w.live -= nc.n
+			waBudgetLive -= nc.n
+			nc.n = 0
+			nc.inList = false
+			continue
+		}
+		if nc.n == 0 {
+			nc.inList = false
+			continue
+		}
+		outN = append(outN, nc)
+	}
+	clear(waNodeList[len(outN):])
+	waNodeList = outN
 }
 
 // waFits reports whether n more bytes fit the window's and the process
 // budget, collecting garbage once before giving up.
 func (w *Window) waFits(n int64) bool {
 	if n < waTrackMin {
+		return true
+	}
+	return w.waFitsAll(n)
+}
+
+// waFitsAll is waFits without the waTrackMin exemption (for allocations like
+// AudioParam curves where many small slices can accumulate on one host object).
+func (w *Window) waFitsAll(n int64) bool {
+	if n <= 0 {
 		return true
 	}
 	if n > waWindowBudget {
@@ -112,6 +190,66 @@ func (w *Window) waFits(n int64) bool {
 	defer waBudgetMu.Unlock()
 	waPruneLocked()
 	return fits()
+}
+
+// waSyncParamCurves updates the window/process budget charge to match h.p's
+// current retained curve bytes (charging additions and refunding cancellations).
+func (w *Window) waSyncParamCurves(h *audioParamHost) {
+	waBudgetMu.Lock()
+	defer waBudgetMu.Unlock()
+	cur := h.p.CurveBytes()
+	if h.curveCharge == nil {
+		if cur == 0 {
+			return
+		}
+		h.curveCharge = &waCurveCharge{wp: weak.Make(h.p), w: w.waAccount()}
+	}
+	cc := h.curveCharge
+	if delta := cur - cc.n; delta != 0 {
+		cc.n = cur
+		cc.w.live += delta
+		waBudgetLive += delta
+	}
+	if cur > 0 && !cc.inList {
+		cc.inList = true
+		waCurveList = append(waCurveList, cc)
+	}
+}
+
+// waNodeCharged returns the currently charged byte count of nc.
+func (w *Window) waNodeCharged(nc *waNodeCharge) int64 {
+	if nc == nil {
+		return 0
+	}
+	waBudgetMu.Lock()
+	defer waBudgetMu.Unlock()
+	return nc.n
+}
+
+// waSetNodeCharge updates or clears a mutable charge owned by node n.
+func (w *Window) waSetNodeCharge(slot **waNodeCharge, n *webaudio.Node, bytes int64) {
+	if bytes < waTrackMin {
+		bytes = 0
+	}
+	waBudgetMu.Lock()
+	defer waBudgetMu.Unlock()
+	nc := *slot
+	if nc == nil {
+		if bytes == 0 {
+			return
+		}
+		nc = &waNodeCharge{wp: weak.Make(n), w: w.waAccount()}
+		*slot = nc
+	}
+	if delta := bytes - nc.n; delta != 0 {
+		nc.n = bytes
+		nc.w.live += delta
+		waBudgetLive += delta
+	}
+	if bytes > 0 && !nc.inList {
+		nc.inList = true
+		waNodeList = append(waNodeList, nc)
+	}
 }
 
 // waCharge records n bytes held by the object alive reports on.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"sort"
+	"sync/atomic"
 )
 
 // AutomationRate of an AudioParam.
@@ -75,6 +76,28 @@ type Param struct {
 	// do not depend on it (the intrinsic value covers it); it only feeds
 	// sampleAccurate, as that event stays in Chromium's timeline.
 	implicitAt float64
+	// curveBytes tracks the total byte size of all scheduled evSetCurve
+	// slices retained in events (atomic so budget pruning can read it
+	// without taking the context lock).
+	curveBytes atomic.Int64
+}
+
+// CurveBytes returns the total byte size of scheduled value-curve slices
+// currently retained by p.
+func (p *Param) CurveBytes() int64 { return p.curveBytes.Load() }
+
+// dropTail clears and discards events[i:] so cancelled curve slices can be
+// collected immediately, and updates curveBytes.
+func (p *Param) dropTail(i int) {
+	var dropped int64
+	for k := i; k < len(p.events); k++ {
+		dropped += int64(len(p.events[k].curve)) * 4
+	}
+	clear(p.events[i:])
+	p.events = p.events[:i]
+	if dropped > 0 {
+		p.curveBytes.Add(-dropped)
+	}
 }
 
 func newParam(ctx *Context, name string, def, lo, hi float64, rate AutomationRate) *Param {
@@ -267,7 +290,11 @@ func (p *Param) SetValueCurveAtTime(curve []float32, t, dur float64) error {
 		return ErrRange
 	}
 	c := append([]float32(nil), curve...)
-	return p.insert(paramEvent{kind: evSetCurve, time: t, value: float64(c[len(c)-1]), curve: c, dur: dur})
+	if err := p.insert(paramEvent{kind: evSetCurve, time: t, value: float64(c[len(c)-1]), curve: c, dur: dur}); err != nil {
+		return err
+	}
+	p.curveBytes.Add(int64(len(c)) * 4)
+	return nil
 }
 
 // CancelScheduledValues removes events at or after t.
@@ -280,7 +307,7 @@ func (p *Param) CancelScheduledValues(t float64) error {
 	if i > 0 && p.events[i-1].kind == evSetCurve && p.events[i-1].end() > t {
 		i--
 	}
-	p.events = p.events[:i]
+	p.dropTail(i)
 	if p.implicitAt >= t {
 		p.implicitAt = -1
 	}
@@ -299,10 +326,10 @@ func (p *Param) CancelAndHoldAtTime(t float64) error {
 		e := &p.events[i-1]
 		e.cut = t
 		e.value = v
-		p.events = p.events[:i]
+		p.dropTail(i)
 		return nil
 	}
-	p.events = p.events[:i]
+	p.dropTail(i)
 	return p.insert(paramEvent{kind: evSetValue, time: t, value: v})
 }
 
@@ -450,12 +477,23 @@ func (p *Param) prune(t float64) {
 		return // its start value depends on the event before; rare, keep
 	}
 	te, ve := p.endOfShallow(j - 1)
-	if p.events[j].kind == evSetValue {
-		p.events = append(p.events[:0], p.events[j:]...)
-		return
+	var dropped int64
+	for k := 0; k < j; k++ {
+		dropped += int64(len(p.events[k].curve)) * 4
 	}
-	p.events[j-1] = paramEvent{kind: evSetValue, time: te, value: ve}
-	if j > 1 {
-		p.events = append(p.events[:0], p.events[j-1:]...)
+	if p.events[j].kind == evSetValue {
+		n := copy(p.events, p.events[j:])
+		clear(p.events[n:])
+		p.events = p.events[:n]
+	} else {
+		p.events[j-1] = paramEvent{kind: evSetValue, time: te, value: ve}
+		if j > 1 {
+			n := copy(p.events, p.events[j-1:])
+			clear(p.events[n:])
+			p.events = p.events[:n]
+		}
+	}
+	if dropped > 0 {
+		p.curveBytes.Add(-dropped)
 	}
 }

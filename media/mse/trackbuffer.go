@@ -44,7 +44,8 @@ type TrackBuffer struct {
 	mu     sync.Mutex
 	kind   media.TrackKind
 	cfg    *media.Track
-	frames []codedFrame // decode order (DTS ascending)
+	cfgs   map[*media.Track]int // refcount of pinned configs (tb.cfg + stored frames)
+	frames []codedFrame         // decode order (DTS ascending)
 	bytes  int
 	maxDur time.Duration // largest frame duration seen (gap tolerance)
 
@@ -80,7 +81,73 @@ type TrackBuffer struct {
 }
 
 func newTrackBuffer(t *media.Track) *TrackBuffer {
-	return &TrackBuffer{kind: t.Kind, cfg: t, needRAP: true}
+	tb := &TrackBuffer{kind: t.Kind, cfg: t, cfgs: map[*media.Track]int{}, needRAP: true}
+	tb.pinCfgLocked(t)
+	return tb
+}
+
+func (tb *TrackBuffer) pinCfgLocked(c *media.Track) {
+	if c == nil {
+		return
+	}
+	if tb.cfgs == nil {
+		tb.cfgs = map[*media.Track]int{}
+	}
+	if tb.cfgs[c] == 0 {
+		tb.bytes += len(c.Config)
+	}
+	tb.cfgs[c]++
+}
+
+func (tb *TrackBuffer) unpinCfgLocked(c *media.Track) {
+	if c == nil || tb.cfgs == nil {
+		return
+	}
+	n := tb.cfgs[c] - 1
+	if n <= 0 {
+		if tb.cfgs[c] > 0 {
+			tb.bytes -= len(c.Config)
+		}
+		delete(tb.cfgs, c)
+		return
+	}
+	tb.cfgs[c] = n
+}
+
+func (tb *TrackBuffer) setCfg(c *media.Track) int {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+	before := tb.bytes
+	tb.unpinCfgLocked(tb.cfg)
+	tb.cfg = c
+	tb.pinCfgLocked(c)
+	return tb.bytes - before
+}
+
+func (tb *TrackBuffer) shrinkFramesLocked() {
+	if len(tb.frames) == 0 {
+		tb.frames = nil
+		return
+	}
+	if cap(tb.frames) > 4*len(tb.frames)+4096 {
+		shrunk := make([]codedFrame, len(tb.frames))
+		copy(shrunk, tb.frames)
+		tb.frames = shrunk
+	}
+}
+
+func (tb *TrackBuffer) release() {
+	tb.mu.Lock()
+	tb.frames = nil
+	tb.rng = nil
+	tb.rngGen = 0
+	tb.cfg = nil
+	tb.cfgs = nil
+	tb.bytes = 0
+	tb.gen++
+	tb.recomputeBoundsLocked()
+	tb.mu.Unlock()
+	tb.wake()
 }
 
 // Kind returns the track kind.
@@ -198,6 +265,7 @@ func (tb *TrackBuffer) insertLocked(f codedFrame) {
 		tb.work += n - i
 	}
 	tb.bytes += f.cost()
+	tb.pinCfgLocked(f.cfg)
 	if f.Duration > tb.maxDur && f.Duration < 10*time.Second {
 		tb.maxDur = f.Duration
 	}
@@ -206,7 +274,7 @@ func (tb *TrackBuffer) insertLocked(f codedFrame) {
 
 // widenLocked extends the bounds to cover f (first: the buffer was empty).
 func (tb *TrackBuffer) widenLocked(f *codedFrame, first bool) {
-	off := f.PTS - f.DTS
+	off := satSub(f.PTS, f.DTS)
 	if first {
 		tb.minPTS, tb.maxPTS, tb.maxEnd = f.PTS, f.PTS, f.end()
 		tb.maxFrameDur = f.Duration
@@ -264,6 +332,7 @@ func (tb *TrackBuffer) removeSpanLocked(i0, i1 int, drop func(f *codedFrame) boo
 		if i < i1 && drop(f) {
 			depRemoved = true
 			tb.bytes -= f.cost()
+			tb.unpinCfgLocked(f.cfg)
 			continue
 		}
 		if depRemoved {
@@ -271,6 +340,7 @@ func (tb *TrackBuffer) removeSpanLocked(i0, i1 int, drop func(f *codedFrame) boo
 				depRemoved = false
 			} else {
 				tb.bytes -= f.cost()
+				tb.unpinCfgLocked(f.cfg)
 				continue
 			}
 		}
@@ -289,6 +359,7 @@ func (tb *TrackBuffer) removeSpanLocked(i0, i1 int, drop func(f *codedFrame) boo
 		fs[k] = codedFrame{} // drop references
 	}
 	tb.frames = out
+	tb.shrinkFramesLocked()
 	tb.gen++
 	// (the bounds stay conservative: removal never needs them narrower)
 	return true
@@ -416,6 +487,7 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 		}
 		for k := cut; k < j; k++ {
 			tb.bytes -= tb.frames[k].cost()
+			tb.unpinCfgLocked(tb.frames[k].cfg)
 		}
 		cut = j
 	}
@@ -438,6 +510,7 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 		}
 		for k := j; k < len(tb.frames); k++ {
 			tb.bytes -= tb.frames[k].cost()
+			tb.unpinCfgLocked(tb.frames[k].cfg)
 			tb.frames[k] = codedFrame{}
 		}
 		tb.frames = tb.frames[:j]
@@ -447,6 +520,7 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 	}
 	freed := before - tb.bytes
 	if freed > 0 {
+		tb.shrinkFramesLocked()
 		tb.recomputeBoundsLocked()
 	}
 	tb.mu.Unlock()
@@ -604,7 +678,7 @@ func (r *Reader) Next() (media.Sample, *media.Track, ReadStatus) {
 	// B-frames the next frame in decode order is often presented several
 	// frames later (H.264 I0 P4 B2 B1 B3): only a jump in decode time
 	// too is a gap (Chromium detects discontinuities on DTS).
-	if tol := tb.tolerance(); f.PTS > r.lastEnd+tol && f.DTS > r.lastDTS+tol {
+	if tol := tb.tolerance(); f.PTS > satAdd(r.lastEnd, tol) && f.DTS > satAdd(r.lastDTS, tol) {
 		if tb.eos {
 			return media.Sample{}, nil, ReadEOF
 		}

@@ -12,7 +12,20 @@ const maxParamSetSize = 64 << 10
 
 // syntax returns the h264syntax limits matching l.
 func (l Limits) syntax() sx.Limits {
-	return sx.Limits{MaxNALSize: l.MaxNALSize, MaxNALsPerAU: l.MaxNALs, MaxParamSetSize: maxParamSetSize, MaxSlicesPerPicture: l.MaxSlices}
+	// Allow one macroblock (or two for interlaced field coding) of padding
+	// above the visible limits so cropped streams still parse, while rejecting
+	// huge coded grids cropped down to a tiny visible window.
+	maxDim := max(l.MaxWidth, l.MaxHeight)
+	maxDimMBs := (maxDim + 31) / 16
+	maxFrameMBs := int((int64(l.MaxPixels) + int64(l.MaxWidth)*32 + int64(l.MaxHeight)*16 + 255) / 256)
+	return sx.Limits{
+		MaxNALSize:          l.MaxNALSize,
+		MaxNALsPerAU:        l.MaxNALs,
+		MaxParamSetSize:     maxParamSetSize,
+		MaxSlicesPerPicture: l.MaxSlices,
+		MaxDimensionMBs:     maxDimMBs,
+		MaxFrameMBs:         maxFrameMBs,
+	}
 }
 
 // Limits bounds what a Validator accepts. Zero fields mean the defaults.

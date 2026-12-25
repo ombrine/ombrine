@@ -295,8 +295,12 @@ func (d *Decoder) parseUncompressedHeader(data []byte, h *frameHeader) error {
 			if !hasValid {
 				return video.Corruptf("vp9: referenced frames have invalid sizes")
 			}
-			// Colour format: libvpx keeps cm->bit_depth / subsampling from
-			// the last intra frame; all references must match it.
+			// Colour format and profile: libvpx keeps cm->bit_depth / subsampling
+			// from the last intra frame; inter frames must match the profile and
+			// colour format of their references.
+			if h.profile != d.profile {
+				return video.Corruptf("vp9: inter frame profile %d differs from active profile %d", h.profile, d.profile)
+			}
 			h.bitDepth, h.ssx, h.ssy = d.bitDepth, d.ssx, d.ssy
 			h.colorSpace, h.colorRange = d.colorSpace, d.colorRange
 			for i := 0; i < 3; i++ {
@@ -321,7 +325,8 @@ func (d *Decoder) parseUncompressedHeader(data []byte, h *frameHeader) error {
 		return err
 	}
 	if h.isIntra() {
-		// libvpx carries the colour config of intra frames forward.
+		// libvpx carries the profile and colour config of intra frames forward.
+		d.profile = h.profile
 		d.bitDepth, d.ssx, d.ssy = h.bitDepth, h.ssx, h.ssy
 		d.colorSpace, d.colorRange = h.colorSpace, h.colorRange
 	}

@@ -111,21 +111,26 @@ func (r *reader) get(off int64, n int) ([]byte, error) {
 // readPage parses the page at off. Errors: media.ErrNeedMore, io.EOF (no
 // complete page before the end of a complete source) or errBadPage.
 func (r *reader) readPage(off int64) (page, error) {
+	p, _, err := r.readPageBudget(off)
+	return p, err
+}
+
+func (r *reader) readPageBudget(off int64) (page, int, error) {
 	var p page
 	h, err := r.get(off, headerSize)
 	if err != nil {
 		if len(h) >= 4 && string(h[:4]) != "OggS" {
-			return p, errBadPage
+			return p, 0, errBadPage
 		}
-		return p, err
+		return p, 0, err
 	}
 	if string(h[:4]) != "OggS" || h[4] != 0 {
-		return p, errBadPage
+		return p, 0, errBadPage
 	}
 	nseg := int(h[26])
 	h, err = r.get(off, headerSize+nseg)
 	if err != nil {
-		return p, err
+		return p, 0, err
 	}
 	body := 0
 	for _, s := range h[headerSize:] {
@@ -134,10 +139,10 @@ func (r *reader) readPage(off int64) (page, error) {
 	total := headerSize + nseg + body
 	b, err := r.get(off, total)
 	if err != nil {
-		return p, err
+		return p, 0, err
 	}
 	if binary.LittleEndian.Uint32(b[22:]) != pageCRC(b) {
-		return p, errBadPage
+		return p, total, errBadPage
 	}
 	p = page{
 		off:     off,
@@ -149,8 +154,13 @@ func (r *reader) readPage(off int64) (page, error) {
 		segs:    b[headerSize : headerSize+nseg],
 		body:    b[headerSize+nseg:],
 	}
-	return p, nil
+	return p, total, nil
 }
+
+// maxResyncCRC bounds total bytes hashed across failed CRC checks in one
+// nextPage call so repeated false "OggS\x00" capture patterns cannot cause
+// quadratic CRC-32 CPU exhaustion.
+const maxResyncCRC = 4 << 20
 
 // scanChunk is how much nextPage examines per read while resyncing.
 const scanChunk = 64 << 10
@@ -161,6 +171,7 @@ const scanChunk = 64 << 10
 // position in *resume) and errBadPage when limit was reached.
 func (r *reader) nextPage(off, limit int64, resume *int64) (page, error) {
 	end := off + limit
+	crcSpent := int64(0)
 	for off < end {
 		b, err := r.get(off, scanChunk)
 		if len(b) < 4 {
@@ -183,11 +194,17 @@ func (r *reader) nextPage(off, limit int64, resume *int64) (page, error) {
 			}
 			continue
 		}
-		p, perr := r.readPage(off + int64(i))
+		p, hashed, perr := r.readPageBudget(off + int64(i))
 		switch {
 		case perr == nil:
 			return p, nil
 		case errors.Is(perr, errBadPage), errors.Is(perr, io.EOF):
+			if hashed > 0 {
+				crcSpent += int64(hashed)
+				if crcSpent >= maxResyncCRC {
+					return page{}, errBadPage
+				}
+			}
 			// Not a page, or a false capture pattern claiming bytes past
 			// the end of the resource: keep scanning.
 			off += int64(i) + 1

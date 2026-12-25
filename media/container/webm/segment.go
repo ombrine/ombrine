@@ -43,6 +43,10 @@ func NewSegmentParser() *SegmentParser {
 	return &SegmentParser{pend: header{maxSizeLen: 8, tsScale: defaultTSScale}}
 }
 
+// BufferedBytes reports the parser's retained buffer capacity for MSE
+// budget accounting.
+func (p *SegmentParser) BufferedBytes() int { return cap(p.buf) }
+
 // Reset drops partially parsed data; the track table of the last
 // initialization segment stays.
 func (p *SegmentParser) Reset() {
@@ -72,6 +76,10 @@ func (p *SegmentParser) Append(b []byte, hd media.SegmentHandler) (err error) {
 	}
 	p.buf = append(p.buf, b...)
 	perr := p.parse(hd)
+	// Shrink/free consumed buffer bytes before delivering samples so
+	// BufferedBytes() does not double-count already-parsed clusters against
+	// the MSE append budget (clusterChild already cloned every block body).
+	p.shrink()
 	if len(p.out) > 0 {
 		out := p.out
 		p.out = nil
@@ -79,22 +87,26 @@ func (p *SegmentParser) Append(b []byte, hd media.SegmentHandler) (err error) {
 			perr = err
 		}
 	}
-	// Keep the buffer small: the remainder is less than one element.
-	rest := len(p.buf) - p.off
-	switch {
-	case rest == 0:
-		p.buf, p.off = p.buf[:0], 0
-		if cap(p.buf) > 1<<20 {
-			p.buf = nil
-		}
-	case cap(p.buf) > 4*rest+1<<20:
-		p.buf, p.off = slices.Clone(p.buf[p.off:]), 0
-	}
 	if perr != nil {
 		p.failed = perr
 		p.out = nil
 	}
 	return perr
+}
+
+// shrink drops consumed bytes from p.buf when empty or when more than 64 KiB
+// of consumed/slack capacity would stay pinned.
+func (p *SegmentParser) shrink() {
+	rest := len(p.buf) - p.off
+	switch {
+	case rest == 0:
+		p.buf, p.off = p.buf[:0], 0
+		if cap(p.buf) > 64<<10 {
+			p.buf = nil
+		}
+	case p.off > 0 && cap(p.buf) > rest+64<<10:
+		p.buf, p.off = slices.Clone(p.buf[p.off:]), 0
+	}
 }
 
 // consume drops k buffered bytes, accounting for the enclosing cluster.
@@ -208,7 +220,11 @@ func (p *SegmentParser) parse(hd media.SegmentHandler) error {
 				if err := parseTracks(body, nh); err != nil {
 					return err
 				}
+				p.consume(n + int(size))
 				if len(p.out) > 0 {
+					// Release consumed prefix before flushing samples so
+					// BufferedBytes() only counts unconsumed bytes.
+					p.shrink()
 					out := p.out
 					p.out = nil
 					if err := hd.Samples(out); err != nil {
@@ -219,6 +235,7 @@ func (p *SegmentParser) parse(hd media.SegmentHandler) error {
 					return err
 				}
 				p.h = nh
+				continue
 			}
 			p.consume(n + int(size))
 		case idSegment:

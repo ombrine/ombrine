@@ -156,10 +156,22 @@ func NewFrame(w, h int, pts time.Duration) (*video.Frame, error) {
 // FrameFromNV12 copies a semi-planar 4:2:0 picture (NV12: Y plane, then
 // interleaved UV) into a new I420 frame. Strides and plane lengths are
 // checked; a short plane is an error, never an out-of-range read.
+func planeCovers(n, stride, rowBytes, rows int) bool {
+	if stride < rowBytes || rowBytes <= 0 || rows <= 0 || int64(n) < int64(rowBytes) {
+		return false
+	}
+	if rows == 1 {
+		return true
+	}
+	return int64(stride) <= (int64(n)-int64(rowBytes))/int64(rows-1)
+}
+
 func FrameFromNV12(y []byte, yStride int, uv []byte, uvStride int, w, h int, pts time.Duration) (*video.Frame, error) {
+	if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
+		return nil, fmt.Errorf("%w: NV12 planes too small for %dx%d", video.ErrCorrupt, w, h)
+	}
 	cw, ch := (w+1)/2, (h+1)/2
-	if w <= 0 || h <= 0 || yStride < w || uvStride < 2*cw ||
-		len(y) < (h-1)*yStride+w || len(uv) < (ch-1)*uvStride+2*cw {
+	if !planeCovers(len(y), yStride, w, h) || !planeCovers(len(uv), uvStride, 2*cw, ch) {
 		return nil, fmt.Errorf("%w: NV12 planes too small for %dx%d", video.ErrCorrupt, w, h)
 	}
 	f, err := NewFrame(w, h, pts)
@@ -183,9 +195,11 @@ func FrameFromNV12(y []byte, yStride int, uv []byte, uvStride int, w, h int, pts
 
 // FrameFromI420 copies a planar 4:2:0 picture into a new frame.
 func FrameFromI420(y []byte, yStride int, u, v []byte, uvStride int, w, h int, pts time.Duration) (*video.Frame, error) {
+	if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
+		return nil, fmt.Errorf("%w: I420 planes too small for %dx%d", video.ErrCorrupt, w, h)
+	}
 	cw, ch := (w+1)/2, (h+1)/2
-	if w <= 0 || h <= 0 || yStride < w || uvStride < cw ||
-		len(y) < (h-1)*yStride+w || len(u) < (ch-1)*uvStride+cw || len(v) < (ch-1)*uvStride+cw {
+	if !planeCovers(len(y), yStride, w, h) || !planeCovers(len(u), uvStride, cw, ch) || !planeCovers(len(v), uvStride, cw, ch) {
 		return nil, fmt.Errorf("%w: I420 planes too small for %dx%d", video.ErrCorrupt, w, h)
 	}
 	f, err := NewFrame(w, h, pts)
@@ -262,9 +276,11 @@ func NewFrame16(w, h, bitDepth int, pts time.Duration) (*video.Frame, error) {
 // plane, then interleaved U,V) into a new 10-bit frame. Strides are in
 // bytes. Lengths are checked like FrameFromNV12.
 func FrameFromP010(y []byte, yStride int, uv []byte, uvStride int, w, h int, pts time.Duration) (*video.Frame, error) {
+	if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
+		return nil, fmt.Errorf("%w: P010 planes too small for %dx%d", video.ErrCorrupt, w, h)
+	}
 	cw, ch := (w+1)/2, (h+1)/2
-	if w <= 0 || h <= 0 || yStride < 2*w || uvStride < 4*cw ||
-		len(y) < (h-1)*yStride+2*w || len(uv) < (ch-1)*uvStride+4*cw {
+	if !planeCovers(len(y), yStride, 2*w, h) || !planeCovers(len(uv), uvStride, 4*cw, ch) {
 		return nil, fmt.Errorf("%w: P010 planes too small for %dx%d", video.ErrCorrupt, w, h)
 	}
 	f, err := NewFrame16(w, h, 10, pts)

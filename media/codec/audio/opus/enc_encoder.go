@@ -783,7 +783,9 @@ func (st *StreamEncoder) encodeNative(pcm []float32, frameSize int, data []byte,
 		readSubframeBak = st.analysis.readSubframe
 		st.analysis.run(pcm, analysisFrameSize, frameSize, ch, st.fs, lsbDepth, &analysisInfo)
 		if !isSilence && analysisInfo.ActivityProbability > dtxActivityThres {
-			st.peakSignalEnergy = max32(0.999*st.peakSignalEnergy, computeFrameEnergy(pcm, frameSize, ch))
+			if fe := computeFrameEnergy(pcm, frameSize, ch); !math.IsNaN(float64(fe)) && !math.IsInf(float64(fe), 0) {
+				st.peakSignalEnergy = max32(0.999*st.peakSignalEnergy, fe)
+			}
 		}
 	} else if st.analysis.initialized {
 		st.analysis.reset()

@@ -156,9 +156,10 @@ func buildTable(tr *track, budget *int, fileLimit int64) ([]sampleInfo, error) {
 	if n > *budget {
 		return nil, errTooLarge("sample tables exceed %d samples", MaxSamples)
 	}
-	out := make([]sampleInfo, n)
-	si := 0
-	for i := 0; i < nStsc && si < n; i++ {
+	// Pre-count the samples actually mapped by stsc so a tiny stsz with a huge
+	// declared count and a 1-chunk stsc cannot allocate a 128 MiB backing array.
+	mapped := 0
+	for i := 0; i < nStsc && mapped < n; i++ {
 		first := int64(binary.BigEndian.Uint32(stsc[12*i:]))
 		spc := int64(binary.BigEndian.Uint32(stsc[12*i+4:]))
 		next := int64(nChunks) + 1
@@ -171,12 +172,36 @@ func buildTable(tr *track, budget *int, fileLimit int64) ([]sampleInfo, error) {
 		if next > int64(nChunks)+1 {
 			next = int64(nChunks) + 1
 		}
-		for ch := first; ch < next && si < n; ch++ {
+		if chunks := next - first; chunks > 0 && spc > 0 {
+			rem := int64(n - mapped)
+			if chunks > rem/spc {
+				mapped = n
+			} else {
+				mapped += int(chunks * spc)
+			}
+		}
+	}
+	if mapped > *budget {
+		return nil, errTooLarge("sample tables exceed %d samples", MaxSamples)
+	}
+	out := make([]sampleInfo, mapped)
+	si := 0
+	for i := 0; i < nStsc && si < mapped; i++ {
+		first := int64(binary.BigEndian.Uint32(stsc[12*i:]))
+		spc := int64(binary.BigEndian.Uint32(stsc[12*i+4:]))
+		next := int64(nChunks) + 1
+		if i+1 < nStsc {
+			next = int64(binary.BigEndian.Uint32(stsc[12*(i+1):]))
+		}
+		if next > int64(nChunks)+1 {
+			next = int64(nChunks) + 1
+		}
+		for ch := first; ch < next && si < mapped; ch++ {
 			off := chunkOff(int(ch - 1))
 			if off < 0 {
 				return nil, errInvalid("chunk offset out of range")
 			}
-			for k := int64(0); k < spc && si < n; k++ {
+			for k := int64(0); k < spc && si < mapped; k++ {
 				sz := sizeAt(si)
 				out[si].off = off
 				out[si].size = sz

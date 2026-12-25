@@ -465,7 +465,7 @@ func clampSample(v float32) float32 {
 // done on the script thread with the result.
 func (ctx *Context) StartRendering(done func(*Buffer, error)) error {
 	ctx.mu.Lock()
-	if !ctx.offline || ctx.rendering {
+	if !ctx.offline || ctx.rendering || ctx.state == StateClosed {
 		ctx.mu.Unlock()
 		return ErrInvalidState
 	}

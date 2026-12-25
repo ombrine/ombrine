@@ -133,6 +133,37 @@ type Frame struct {
 	PTS, Dur time.Duration
 	Surface  bool
 	yuv      *video.Frame // decoded frame, owned while shown
+	yuvBusy  int          // readers converting yuv outside p.mu
+	yuvRel   bool         // release yuv when yuvBusy reaches 0
+}
+
+func releaseShownLocked(old *Frame) {
+	if old == nil || old.yuv == nil {
+		return
+	}
+	if old.yuvBusy > 0 {
+		old.yuvRel = true
+		return
+	}
+	old.yuv.Release()
+	old.yuv = nil
+}
+
+func acquireYUVLocked(s *Frame) *video.Frame {
+	if s == nil || s.yuv == nil || s.yuvRel {
+		return nil
+	}
+	s.yuvBusy++
+	return s.yuv
+}
+
+func releaseYUVLocked(s *Frame, y *video.Frame) {
+	s.yuvBusy--
+	if s.yuvBusy == 0 && s.yuvRel {
+		y.Release()
+		s.yuv = nil
+		s.yuvRel = false
+	}
 }
 
 type vframe struct {
@@ -632,7 +663,7 @@ func (p *Player) Seek(t time.Duration) uint64 {
 	return gen
 }
 
-// SetRate sets the playback rate (0 < rate; the element rejects others).
+// SetRate sets the playback rate (0, or clamped to [0.0625, 16]).
 func (p *Player) SetRate(r float64) {
 	p.mu.Lock()
 	now := p.cfg.Now()
@@ -640,6 +671,8 @@ func (p *Player) SetRate(r float64) {
 	p.stopClockLocked(now)
 	if r <= 0 || math.IsNaN(r) || math.IsInf(r, 0) {
 		r = 0
+	} else {
+		r = max(0.0625, min(16, r))
 	}
 	p.rate = r
 	if running {
@@ -704,17 +737,21 @@ func (p *Player) SetFrozen(f bool) {
 func (p *Player) CurrentFrame() *Frame {
 	p.mu.Lock()
 	s := p.shown
-	if s == nil || s.Img != nil || s.yuv == nil {
+	if s == nil || s.Img != nil {
 		p.mu.Unlock()
 		return s
 	}
-	y := s.yuv
+	y := acquireYUVLocked(s)
 	p.mu.Unlock()
+	if y == nil {
+		return s
+	}
 	img := convert(y)
 	p.mu.Lock()
 	if s.Img == nil {
 		s.Img = img
 	}
+	releaseYUVLocked(s, y)
 	p.mu.Unlock()
 	return s
 }
@@ -803,7 +840,7 @@ func (p *Player) CurrentFrameScaled(w, h int) *image.RGBA {
 		p.mu.Unlock()
 		return nil
 	}
-	if s.yuv == nil {
+	if s.yuv == nil || s.yuvRel {
 		img := s.Img
 		p.mu.Unlock()
 		return img
@@ -821,8 +858,12 @@ func (p *Player) CurrentFrameScaled(w, h int) *image.RGBA {
 		p.mu.Unlock()
 		return img
 	}
-	img, y := p.scImgs[p.scNext], s.yuv
+	img := p.scImgs[p.scNext]
+	y := acquireYUVLocked(s)
 	p.mu.Unlock()
+	if y == nil {
+		return nil
+	}
 	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
 		img = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
@@ -833,6 +874,7 @@ func (p *Player) CurrentFrameScaled(w, h int) *image.RGBA {
 		p.scNext = (p.scNext + 1) % liveFrameBuffers
 		p.sc, p.scOf = img, s
 	}
+	releaseYUVLocked(s, y)
 	p.mu.Unlock()
 	return img
 }
@@ -980,10 +1022,7 @@ func (p *Player) advanceSurfaceLocked(t time.Duration) (acts []surfAction, first
 		w, h := displaySize(f.yuv)
 		acts = append(acts, surfAction{yuv: f.yuv, render: true, delay: surfDelay})
 		f.yuv = nil
-		if old := p.shown; old != nil && old.yuv != nil {
-			old.yuv.Release()
-			old.yuv = nil
-		}
+		releaseShownLocked(p.shown)
 		wasActive := v.surfaceActive
 		p.shown = &Frame{PTS: f.pts, Dur: f.dur, Surface: true}
 		v.surfaceActive = v.curLayer != 0
@@ -1159,10 +1198,7 @@ func (p *Player) Update() State {
 			}
 			// the frame keeps its planes while shown (converted on
 			// demand, CurrentFrame); the one it replaces gives them back
-			if old := p.shown; old != nil && old.yuv != nil {
-				old.yuv.Release()
-				old.yuv = nil
-			}
+			releaseShownLocked(p.shown)
 			p.shown = &Frame{Img: f.img, PTS: f.pts, Dur: f.dur, yuv: f.yuv}
 			f.yuv = nil
 			v.surfaceActive = false

@@ -141,7 +141,7 @@ func (v *Validator) Parse(data []byte, f Format) (*AccessUnit, error) {
 			if err != nil {
 				return nil, err
 			}
-			if old := v.sps[s.ID]; old != nil && old == v.active && !old.Equal(s) && len(au.Slices) > 0 {
+			if old := v.sps[s.ID]; old != nil && (old == v.active || old == au.SPS) && !old.Equal(s) && len(au.Slices) > 0 {
 				return nil, invalidf("active SPS replaced inside a picture")
 			}
 			v.sps[s.ID] = s
@@ -182,18 +182,31 @@ func (v *Validator) Parse(data []byte, f Format) (*AccessUnit, error) {
 				if err := v.checkSPS(s); err != nil {
 					return nil, err
 				}
+				if p.NumSliceGroups > 1 && !v.lim.AllowFMO {
+					return nil, fmt.Errorf("%w: flexible macroblock ordering (slice groups)", ErrUnsupported)
+				}
 			} else {
 				f0 := &au.Slices[fieldStart]
-				// All slices of a picture share these (7.4.3).
-				if h.PPSID != f0.PPSID || h.FrameNum != f0.FrameNum || h.IDR != f0.IDR ||
+				// All slices of a picture share these (7.4.1.2.4 / 7.4.3), and
+				// a second slice cannot restart at macroblock 0.
+				if h.FirstMbInSlice == 0 || h.PPSID != f0.PPSID || h.FrameNum != f0.FrameNum || h.IDR != f0.IDR ||
 					h.FieldPic != f0.FieldPic || h.BottomField != f0.BottomField ||
 					(h.IDR && h.IDRPicID != f0.IDRPicID) || h.PicOrderCntLsb != f0.PicOrderCntLsb ||
+					h.DeltaPicOrderCntBottom != f0.DeltaPicOrderCntBottom || h.DeltaPicOrderCnt != f0.DeltaPicOrderCnt ||
+					h.ColourPlaneID != f0.ColourPlaneID ||
 					(h.NALRefIdc == 0) != (f0.NALRefIdc == 0) {
 					// A container sample (MP4, Matroska) holds both fields
-					// of a frame: accept one complementary second field.
+					// of a frame: accept one complementary second field, using
+					// the same validated SPS and respecting FMO limits.
 					if fieldStart != 0 || !h.FieldPic || !f0.FieldPic || h.BottomField == f0.BottomField ||
-						h.FrameNum != f0.FrameNum || (h.IDR && !f0.IDR) {
+						h.FrameNum != f0.FrameNum || (h.IDR && !f0.IDR) || !s.Equal(au.SPS) {
 						return nil, invalidf("slices of more than one picture in an access unit")
+					}
+					if err := v.checkSPS(s); err != nil {
+						return nil, err
+					}
+					if p.NumSliceGroups > 1 && !v.lim.AllowFMO {
+						return nil, fmt.Errorf("%w: flexible macroblock ordering (slice groups)", ErrUnsupported)
 					}
 					fieldStart = len(au.Slices) - 1
 					au.SPS, au.PPS = s, p

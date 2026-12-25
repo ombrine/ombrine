@@ -111,6 +111,9 @@ func (d *Decoder) Decode(s media.Sample) (b *audio.Buffer, err error) {
 	if d.rate == 0 {
 		d.Configure(nil, 0, 0)
 	}
+	if len(s.Data) > media.MaxSampleSize {
+		return nil, media.ErrTooLarge
+	}
 	n := len(s.Data) / d.ch * d.ch
 	if n == 0 {
 		return nil, nil

@@ -678,8 +678,33 @@ func (s *Session) fillFrameNumGap(h *SliceHeader) error {
 			f.unmark(3, refShort)
 		}
 		s.removeUnused()
+		// Fast-forward POC state across the skipped non-existing frames in O(1)
+		// instead of looping up to 65535 times calling POC type 1's cycle sum.
+		if sps.PicOrderCntType != 0 {
+			// Step i=0 to check/apply any wrap from prevFrameNum to start.
+			in0 := pocInput{refIdc: 1, frameNum: start}
+			res0, err := s.poc.compute(sps, in0)
+			if err != nil {
+				return err
+			}
+			s.poc.update(sps, in0, res0, false, 0)
+			if skip > 1 {
+				// Over i=1..skip-1, frameNum advances consecutively by 1 mod maxFN,
+				// so it wraps from maxFN-1 to 0 at most once iff start+skip-1 >= maxFN.
+				if start+skip-1 >= maxFN {
+					s.poc.prevFrameNumOffset += int64(maxFN)
+				}
+				lastSkipped := (start + skip - 1) % maxFN
+				s.poc.prevFrameNum = lastSkipped
+				// Validate POC at the end of the skipped run so overflows still fail.
+				if _, err := s.poc.compute(sps, pocInput{refIdc: 1, frameNum: lastSkipped}); err != nil {
+					return err
+				}
+			}
+		}
+		s.prevRefFrameNum = (start + skip - 1) % maxFN
 	}
-	for i := 0; i < gap; i++ {
+	for i := skip; i < gap; i++ {
 		fn := (start + i) % maxFN
 		in := pocInput{refIdc: 1, frameNum: fn}
 		var res pocResult
@@ -689,22 +714,20 @@ func (s *Session) fillFrameNumGap(h *SliceHeader) error {
 				return err
 			}
 		}
-		if i >= skip {
-			s.slidingWindow(fn)
-			s.removeUnused()
-			for len(s.dpb) >= s.dpbCap() {
-				if !s.bump() && !s.evictForSpace(fn) {
-					break
-				}
+		s.slidingWindow(fn)
+		s.removeUnused()
+		for len(s.dpb) >= s.dpbCap() {
+			if !s.bump() && !s.evictForSpace(fn) {
+				break
 			}
-			// The check is defensive: a full DPB always has a reference to evict.
-			if len(s.dpb) < s.dpbCap() {
-				s.dpb = append(s.dpb, &frameStore{
-					id: id, nonExisting: true, frameNum: fn,
-					ref: [2]uint8{refShort, refShort}, has: [2]bool{true, true},
-					poc: [2]int32{res.top, res.bottom},
-				})
-			}
+		}
+		// The check is defensive: a full DPB always has a reference to evict.
+		if len(s.dpb) < s.dpbCap() {
+			s.dpb = append(s.dpb, &frameStore{
+				id: id, nonExisting: true, frameNum: fn,
+				ref: [2]uint8{refShort, refShort}, has: [2]bool{true, true},
+				poc: [2]int32{res.top, res.bottom},
+			})
 		}
 		if sps.PicOrderCntType != 0 {
 			s.poc.update(sps, in, res, false, 0)

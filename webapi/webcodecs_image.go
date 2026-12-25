@@ -16,7 +16,9 @@ package webapi
 import (
 	"errors"
 	"math"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"browser/imagecodec"
@@ -97,9 +99,44 @@ type imageDecoderHost struct {
 	snapN                      int // bytes the cached state was decoded from (-1 none)
 	snapComplete               bool
 	anim                       *imagecodec.Animation
+	animCharge                 *wcAnimCharge
 	animErr                    error
 	orient                     int
 	infoOK                     bool
+}
+
+type wcAnimCharge struct {
+	b *wcBudget
+	n atomic.Int64
+}
+
+func (c *wcAnimCharge) release() {
+	if c == nil {
+		return
+	}
+	if n := c.n.Swap(0); n > 0 && c.b != nil {
+		c.b.release(n)
+	}
+}
+
+func animBytes(a *imagecodec.Animation) int64 {
+	if a == nil {
+		return 0
+	}
+	var total int64
+	for _, fr := range a.Frames {
+		if fr != nil {
+			total += int64(len(fr.Pix))
+		}
+	}
+	return total
+}
+
+func (h *imageDecoderHost) releaseAnim() {
+	h.anim = nil
+	if h.animCharge != nil {
+		h.animCharge.release()
+	}
 }
 
 type imageTrackListHost struct{ d *imageDecoderHost }
@@ -382,7 +419,7 @@ func (h *imageDecoderHost) fail(err error) {
 	}
 	h.closed = true
 	h.gen++
-	h.anim = nil
+	h.releaseAnim()
 	v := h.w.ErrorValue(err)
 	for _, r := range h.pending {
 		r.reject(v)
@@ -455,22 +492,31 @@ func (h *imageDecoderHost) work() {
 		if wctx.Err() != nil {
 			return
 		}
-		info, ierr := imagecodec.DecodeInfo(snap, imagecodec.Options{})
+		var info imagecodec.Info
+		var ierr error
 		var anim *imagecodec.Animation
 		var aerr error
 		orient := 1
-		if ierr == nil {
-			anim, _, aerr = imagecodec.DecodeAllBytes(snap, imagecodec.Options{})
-			if !complete && aerr != nil && info.Format == imagecodec.FormatGIF {
-				// a stream cut between GIF frames: with a trailer the
-				// frames so far decode cleanly (all complete)
-				t := append(snap[:len(snap):len(snap)], 0x3b)
-				if a2, _, err := imagecodec.DecodeAllBytes(t, imagecodec.Options{}); err == nil && a2 != nil {
-					anim, aerr = a2, errGIFOpen
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					ierr = errors.New("image decode panic")
 				}
+			}()
+			info, ierr = imagecodec.DecodeInfo(snap, imagecodec.Options{})
+			if ierr == nil {
+				anim, _, aerr = imagecodec.DecodeAllBytes(snap, imagecodec.Options{})
+				if !complete && aerr != nil && info.Format == imagecodec.FormatGIF {
+					// a stream cut between GIF frames: with a trailer the
+					// frames so far decode cleanly (all complete)
+					t := append(snap[:len(snap):len(snap)], 0x3b)
+					if a2, _, err := imagecodec.DecodeAllBytes(t, imagecodec.Options{}); err == nil && a2 != nil {
+						anim, aerr = a2, errGIFOpen
+					}
+				}
+				orient = imagecodec.Orientation(snap)
 			}
-			orient = imagecodec.Orientation(snap)
-		}
+		}()
 		if wctx.Err() != nil {
 			return
 		}
@@ -500,6 +546,19 @@ func (h *imageDecoderHost) apply(n int, complete bool, info imagecodec.Info, ier
 	if info.Format != h.format {
 		h.fail(DOMErr("EncodingError", "The image data does not match the type "+h.mime+"."))
 		return
+	}
+	h.releaseAnim()
+	if n := animBytes(anim); n > 0 {
+		b := h.w.wcBudget()
+		if !b.charge(n) {
+			h.fail(DOMErr("EncodingError", "Failed to decode the image: not enough memory."))
+			return
+		}
+		if h.animCharge == nil {
+			h.animCharge = &wcAnimCharge{b: b}
+			runtime.AddCleanup(h, (*wcAnimCharge).release, h.animCharge)
+		}
+		h.animCharge.n.Store(n)
 	}
 	h.anim, h.animErr, h.orient, h.infoOK = anim, aerr, orient, true
 	if h.track == nil {

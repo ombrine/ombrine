@@ -120,6 +120,9 @@ func (c *Context2D) GetImageData(sx, sy, sw, sh int) (*ImageData, error) {
 	}
 	x0, y0 := int64(sx), int64(sy)
 	w, h := int64(sw), int64(sh)
+	if w == math.MinInt64 || h == math.MinInt64 {
+		return nil, newErr(ErrRange, "ImageData too large")
+	}
 	if w < 0 {
 		x0 += w
 		w = -w
@@ -128,7 +131,7 @@ func (c *Context2D) GetImageData(sx, sy, sw, sh int) (*ImageData, error) {
 		y0 += h
 		h = -h
 	}
-	if w*h > MaxPixels || w > math.MaxInt32 || h > math.MaxInt32 {
+	if w > math.MaxInt32 || h > math.MaxInt32 || w*h > MaxPixels {
 		return nil, newErr(ErrRange, "ImageData too large")
 	}
 	id, err := NewImageData(int(w), int(h))
@@ -179,37 +182,54 @@ func (c *Context2D) PutImageDataDirty(id *ImageData, dx, dy, dirtyX, dirtyY, dir
 		return newErr(ErrInvalidState, "detached or malformed ImageData")
 	}
 	X, Y, W, H := int64(dirtyX), int64(dirtyY), int64(dirtyW), int64(dirtyH)
+	iw, ih := int64(id.Width), int64(id.Height)
 	if W < 0 {
+		if W == math.MinInt64 || X < math.MinInt64-W {
+			return nil
+		}
 		X += W
 		W = -W
 	}
 	if H < 0 {
+		if H == math.MinInt64 || Y < math.MinInt64-H {
+			return nil
+		}
 		Y += H
 		H = -H
 	}
 	if X < 0 {
+		if W <= -X {
+			return nil
+		}
 		W += X
 		X = 0
 	}
 	if Y < 0 {
+		if H <= -Y {
+			return nil
+		}
 		H += Y
 		Y = 0
 	}
-	if X+W > int64(id.Width) {
-		W = int64(id.Width) - X
-	}
-	if Y+H > int64(id.Height) {
-		H = int64(id.Height) - Y
-	}
-	if W <= 0 || H <= 0 {
+	if X >= iw || Y >= ih || W <= 0 || H <= 0 {
 		return nil
+	}
+	if W > iw-X {
+		W = iw - X
+	}
+	if H > ih-Y {
+		H = ih - Y
 	}
 	b := c.img.Rect
 	DX, DY := int64(dx), int64(dy)
+	// Avoid overflow in DX+X / DX+X+W: X, W are in [0, iw] (<= MaxInt32).
+	if DX > int64(b.Max.X) || DY > int64(b.Max.Y) || DX < int64(b.Min.X)-iw || DY < int64(b.Min.Y)-ih {
+		return nil
+	}
 	// destination rectangle (dx+X .. dx+X+W) clipped to the bitmap
 	x0, y0 := max(DX+X, int64(b.Min.X)), max(DY+Y, int64(b.Min.Y))
 	x1, y1 := min(DX+X+W, int64(b.Max.X)), min(DY+Y+H, int64(b.Max.Y))
-	if x1 <= x0 {
+	if x1 <= x0 || y1 <= y0 {
 		return nil
 	}
 	opaque := !c.opts.Alpha

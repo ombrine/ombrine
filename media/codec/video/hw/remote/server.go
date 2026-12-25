@@ -132,10 +132,12 @@ type request struct {
 }
 
 type session struct {
-	id  uint32
-	q   chan request
-	dec video.Decoder
-	enc video.Encoder
+	id      uint32
+	q       chan request
+	done    chan struct{}
+	qClosed bool
+	dec     video.Decoder
+	enc     video.Encoder
 	// pending frames of the last decode that did not fit the channel.
 	pending []*video.Frame
 	encBuf  []byte
@@ -155,18 +157,19 @@ func (s *server) reply(w *writer) {
 
 func (s *server) hello(h Header, r *reader) {
 	ver := r.u32()
-	ch := int(r.u32())
-	size := int(r.u64())
-	arenaSize := int(r.u64())
+	ch := r.u32()
+	size := r.u64()
+	arenaSize := r.u64()
 	if r.done() != nil || ver != Version || ch < 1 || ch > maxChannels || size < minChannel || size > maxChannel ||
-		arenaSize < 0 || arenaSize > maxArena || arenaSize%arenaAlign != 0 || ch*size+arenaSize > len(s.shm) || s.chanSize != 0 {
+		arenaSize > maxArena || arenaSize%arenaAlign != 0 ||
+		uint64(ch)*size+arenaSize > uint64(len(s.shm)) || s.chanSize != 0 {
 		s.reply(newReply(h, StatusProtocol, "bad hello"))
 		return
 	}
-	s.channels, s.chanSize = ch, size
+	s.channels, s.chanSize = int(ch), int(size)
 	if arenaSize > 0 {
-		off := ch * size
-		s.arena = newArena(s.shm[off : off+arenaSize : off+arenaSize])
+		off := int(ch) * int(size)
+		s.arena = newArena(s.shm[off : off+int(arenaSize) : off+int(arenaSize)])
 		if s.opts.ZeroCopy {
 			hw.SetFrameAllocator(s.arena)
 		}
@@ -255,7 +258,7 @@ func (s *server) dispatch(h Header, r *reader) bool {
 		full := len(s.sessions) >= maxSessions
 		var ss *session
 		if !dup && !full && h.Session != 0 {
-			ss = &session{id: h.Session, q: make(chan request, 8)}
+			ss = &session{id: h.Session, q: make(chan request, 8), done: make(chan struct{})}
 			s.sessions[h.Session] = ss
 		}
 		s.mu.Unlock()
@@ -268,20 +271,28 @@ func (s *server) dispatch(h Header, r *reader) bool {
 	default:
 		s.mu.Lock()
 		ss := s.sessions[h.Session]
-		if ss != nil && h.Op == OpClose {
+		closing := ss != nil && h.Op == OpClose
+		if closing {
 			delete(s.sessions, h.Session)
 		}
+		alreadyClosed := ss != nil && ss.qClosed
+		if closing && !alreadyClosed {
+			ss.qClosed = true
+		}
 		s.mu.Unlock()
-		if ss == nil {
+		if ss == nil || alreadyClosed {
 			s.reply(newReply(h, StatusClosed, "no such session"))
 			return false
 		}
 		select {
 		case ss.q <- request{h, ownReader(r)}:
+		case <-ss.done:
+			s.reply(newReply(h, StatusClosed, "no such session"))
+			return false
 		default:
 			s.reply(newReply(h, StatusProtocol, "session queue full"))
 		}
-		if h.Op == OpClose {
+		if closing {
 			close(ss.q)
 		}
 	}
@@ -298,10 +309,22 @@ func ownReader(r *reader) *reader {
 
 // loop runs one session's requests in order.
 func (s *server) loop(ss *session) {
+	defer func() {
+		close(ss.done)
+		ss.close()
+	}()
 	for req := range ss.q {
-		s.run(ss, req, func() { s.handle(ss, req) })
+		drop := false
+		s.run(ss, req, func() { drop = s.handle(ss, req) })
+		if drop {
+			s.mu.Lock()
+			if s.sessions[ss.id] == ss {
+				delete(s.sessions, ss.id)
+			}
+			s.mu.Unlock()
+			return
+		}
 	}
-	ss.close()
 }
 
 // run executes fn; a panic is a helper crash (the browser restarts it):
@@ -351,13 +374,22 @@ func (s *server) shutdown() {
 	s.mu.Lock()
 	list := s.sessions
 	s.sessions = map[uint32]*session{}
-	s.mu.Unlock()
+	var toClose []*session
 	for _, ss := range list {
+		if !ss.qClosed {
+			ss.qClosed = true
+			toClose = append(toClose, ss)
+		}
+	}
+	s.mu.Unlock()
+	for _, ss := range toClose {
 		close(ss.q)
 	}
 }
 
-func (s *server) handle(ss *session, req request) {
+// handle executes one request and reports whether the session failed to
+// open and must be removed immediately.
+func (s *server) handle(ss *session, req request) (drop bool) {
 	h, r := req.h, req.r
 	fail := func(st Status, msg string) { s.reply(newReply(h, st, msg)) }
 	switch h.Op {
@@ -365,7 +397,7 @@ func (s *server) handle(ss *session, req request) {
 		o := readOpenDecoder(r)
 		if r.done() != nil {
 			fail(StatusProtocol, "open decoder")
-			return
+			return true
 		}
 		d, err := hw.NewDecoder(o.Codec, hw.DecoderOptions{Options: o.Opts, LowLatency: o.Low, Backend: o.Backend, Accel: o.Accel})
 		if err == nil {
@@ -375,10 +407,11 @@ func (s *server) handle(ss *session, req request) {
 		}
 		if err != nil {
 			fail(statusFor(err), err.Error())
-			return
+			return true
 		}
 		ss.dec = d
 		fail(StatusOK, "")
+		return false
 	case OpDecode:
 		sm := readSample(r, s.chanSize)
 		ch := s.channel(h)
@@ -437,10 +470,11 @@ func (s *server) handle(ss *session, req request) {
 		o := readOpenEncoder(r)
 		if r.done() != nil {
 			fail(StatusProtocol, "open encoder")
-			return
+			return true
 		}
 		ss.enc = hw.NewEncoderFor(o.Codec, o.Backend, o.Accel)
 		fail(StatusOK, "")
+		return false
 	case OpEncConfigure:
 		c := readEncoderConfig(r)
 		if r.done() != nil || ss.enc == nil {
@@ -518,6 +552,7 @@ func (s *server) handle(ss *session, req request) {
 	default:
 		fail(StatusProtocol, "unexpected op "+h.Op.String())
 	}
+	return false
 }
 
 // sendFrames packs as many pending frames as fit into the channel and

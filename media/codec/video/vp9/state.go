@@ -253,11 +253,12 @@ func (d *Decoder) setupFrame(fs *frameState, data []byte) error {
 				if len(data)-pos < 4 {
 					return video.Corruptf("vp9: truncated packet or corrupt tile length")
 				}
-				size = int(uint32(data[pos])<<24 | uint32(data[pos+1])<<16 | uint32(data[pos+2])<<8 | uint32(data[pos+3]))
+				u := uint32(data[pos])<<24 | uint32(data[pos+1])<<16 | uint32(data[pos+2])<<8 | uint32(data[pos+3])
 				pos += 4
-				if size > len(data)-pos {
+				if uint64(u) > uint64(len(data)-pos) {
 					return video.Corruptf("vp9: truncated packet or corrupt tile size")
 				}
+				size = int(u)
 			} else {
 				size = len(data) - pos
 			}

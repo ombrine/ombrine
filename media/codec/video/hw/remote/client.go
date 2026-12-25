@@ -186,7 +186,7 @@ func (l *link) queueRelease(off int) {
 	}
 	l.relMu.Unlock()
 	if n >= maxRelease {
-		l.flushReleases()
+		go l.flushReleases()
 	}
 }
 
@@ -452,7 +452,7 @@ func (l *link) wrapSurfaceFrame(sess uint32, f surfaceFrameDesc) *video.Frame {
 	}
 	vf.SetPresenter(st.present)
 	vf.SetRelease(func() { st.present(false, 0) })
-	runtime.AddCleanup(vf, func(s *surfaceFrameState) { s.present(false, 0) }, st)
+	runtime.AddCleanup(vf, func(s *surfaceFrameState) { go s.present(false, 0) }, st)
 	return vf
 }
 
@@ -534,9 +534,11 @@ func (l *link) wrapFrame(f frameDesc) (*video.Frame, error) {
 		return nil, err
 	}
 	l.users.Add(1)
-	sf := &sharedFrame{l: l, off: f.Offset, refund: refund}
 	if l.isDead() {
-		sf.release()
+		refund()
+		l.users.Add(-1)
+		l.touch()
+		l.maybeRelease()
 		return nil, ErrLost
 	}
 	b := l.arena[f.Offset : f.Offset+n : f.Offset+n]
@@ -550,11 +552,16 @@ func (l *link) wrapFrame(f frameDesc) (*video.Frame, error) {
 	} else {
 		b16 := u16View(b)
 		if b16 == nil {
-			sf.release()
+			// Do not queueRelease here: frames() releases fr.Frames[i:] on error.
+			refund()
+			l.users.Add(-1)
+			l.touch()
+			l.maybeRelease()
 			return nil, fmt.Errorf("%w: misaligned frame", video.ErrCorrupt)
 		}
 		vf.Y16, vf.U16, vf.V16 = b16[:ys:ys], b16[ys:ys+cs:ys+cs], b16[ys+cs:ys+2*cs:ys+2*cs]
 	}
+	sf := &sharedFrame{l: l, off: f.Offset, refund: refund}
 	vf.SetRelease(sf.release)
 	runtime.AddCleanup(vf, func(s *sharedFrame) { s.release() }, sf)
 	return vf, nil
@@ -1019,6 +1026,12 @@ func (d *remoteDecoder) Decode(au *hw.AccessUnit) ([]*video.Frame, error) {
 // frames runs a call that answers with frames, following More, and copies
 // every frame out of shared memory (or wraps metadata-only Surface frames).
 func (d *remoteDecoder) frames(l *link, h Header, w *writer, ch []byte) ([]*video.Frame, error) {
+	maxW, maxH, maxPix := d.open.Opts.Limits()
+	dimsOK := func(fw, fh, dw, dh int) bool {
+		return fw >= 1 && fh >= 1 && fw <= maxW && fh <= maxH &&
+			int64(fw)*int64(fh) <= int64(maxPix) &&
+			dw >= 0 && dh >= 0 && dw <= 4*maxW && dh <= 4*maxH
+	}
 	var out []*video.Frame
 	for round := 0; ; round++ {
 		rh, r, err := l.callHeader(h, w, d.c.o.CallTimeout)
@@ -1035,10 +1048,18 @@ func (d *remoteDecoder) frames(l *link, h Header, w *writer, ch []byte) ([]*vide
 			if d.open.SurfaceID == 0 {
 				r.fail()
 			}
+			for _, f := range sfr.Frames {
+				if !dimsOK(f.Width, f.Height, f.DispW, f.DispH) {
+					r.fail()
+				}
+			}
 			if r.done() != nil {
 				l.fail("bad surface frames reply")
 				d.alive()
-				return out, ErrLost
+				for _, o := range out {
+					o.Release()
+				}
+				return nil, ErrLost
 			}
 			for _, f := range sfr.Frames {
 				out = append(out, l.wrapSurfaceFrame(d.id, f))
@@ -1046,12 +1067,20 @@ func (d *remoteDecoder) frames(l *link, h Header, w *writer, ch []byte) ([]*vide
 			more = sfr.More
 		} else {
 			fr := readFrames(r, len(ch), len(l.arena))
+			for _, f := range fr.Frames {
+				if !dimsOK(f.Width, f.Height, f.DispW, f.DispH) {
+					r.fail()
+				}
+			}
 			if r.done() != nil {
 				l.fail("bad frames reply")
 				d.alive()
-				return out, ErrLost
+				for _, o := range out {
+					o.Release()
+				}
+				return nil, ErrLost
 			}
-			for _, f := range fr.Frames {
+			for i, f := range fr.Frames {
 				var vf *video.Frame
 				if f.Shared {
 					vf, err = l.wrapFrame(f)
@@ -1059,6 +1088,11 @@ func (d *remoteDecoder) frames(l *link, h Header, w *writer, ch []byte) ([]*vide
 					vf, err = copyFrame(ch, f)
 				}
 				if err != nil {
+					for _, rem := range fr.Frames[i:] {
+						if rem.Shared {
+							l.queueRelease(rem.Offset)
+						}
+					}
 					for _, o := range out {
 						o.Release()
 					}

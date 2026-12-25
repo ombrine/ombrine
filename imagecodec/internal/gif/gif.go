@@ -442,7 +442,7 @@ func DecodeAll(data []byte, o common.Options) (*common.Animation, error) {
 	if s.loopCount > 0 {
 		anim.LoopCount = s.loopCount + 1 // NETSCAPE counts repeats
 	}
-	canvas := image.NewRGBA(image.Rect(0, 0, W, H))
+	var canvas *image.RGBA
 	var saved *image.RGBA
 	var retErr error
 	prevDisposal := 0
@@ -455,6 +455,9 @@ func DecodeAll(data []byte, o common.Options) (*common.Animation, error) {
 		if err := checkFrame(f, o.Limits); err != nil {
 			retErr = err
 			break
+		}
+		if canvas == nil {
+			canvas = image.NewRGBA(image.Rect(0, 0, W, H))
 		}
 		// Apply the previous frame's disposal.
 		switch prevDisposal {

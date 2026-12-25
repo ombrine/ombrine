@@ -175,7 +175,7 @@ func (st *Stepper) Next() (*image.RGBA, time.Duration, error) {
 		if err := st.budget.Take(in.width, in.height); err != nil {
 			return st.finish(err, trunc)
 		}
-		m, ferr := decodeImage(fp, st.o)
+		m, ferr := decodeImage(fp, st.o, fw, fh)
 		if m == nil {
 			if ferr == nil {
 				ferr = common.Errorf(common.ErrFormat, "webp: frame decode failed")

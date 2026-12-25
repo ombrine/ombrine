@@ -119,16 +119,28 @@ func (b *Budget) add(n int64) {
 	procUsed.Add(n)
 }
 
-// tryAdd charges n bytes if they fit.
+// tryAdd charges n bytes if they fit. Uses a CAS loop on procUsed so
+// concurrent reservations across pages cannot race past procLimit.
 func (b *Budget) tryAdd(n int64) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.fitsLocked(n) {
+	if n < 0 {
 		return false
 	}
-	b.used += n
-	procUsed.Add(n)
-	return true
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.used+n > b.limitLocked() {
+		return false
+	}
+	plim := procLimit.Load()
+	for {
+		cur := procUsed.Load()
+		if cur+n > plim {
+			return false
+		}
+		if procUsed.CompareAndSwap(cur, cur+n) {
+			b.used += n
+			return true
+		}
+	}
 }
 
 // collect runs a rate-limited forced garbage collection (process-wide
@@ -241,12 +253,14 @@ func (sb *SourceBuffer) CancelAppend(n int) {
 func (sb *SourceBuffer) Release() {
 	for _, id := range sb.order {
 		if tb := sb.buffers[id]; tb != nil {
-			tb.removeRange(0, Infinity)
+			tb.release()
 		}
 	}
 	if sb.parser != nil {
 		sb.parser.Reset()
+		sb.parser = nil
 	}
+	sb.tracks = nil
 	sb.held = nil
 	sb.reserved = 0
 	sb.syncCharge()

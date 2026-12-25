@@ -634,7 +634,7 @@ func readSurfaceFrames(r *reader) surfaceFramesReply {
 		f.PTS = r.dur()
 		f.Dur = r.dur()
 		f.FrameID = r.u64()
-		if r.err == nil && f.FrameID == 0 {
+		if r.err == nil && (f.FrameID == 0 || int64(f.Width)*int64(f.Height) > media.MaxVideoPixels) {
 			r.fail()
 		}
 		fr.Frames = append(fr.Frames, f)
@@ -696,7 +696,7 @@ type frameDesc struct {
 // frameBytes is the packed size of a frame; ok is false for impossible
 // sizes.
 func frameBytes(w, h, depth int) (n int, ok bool) {
-	if w <= 0 || h <= 0 || w > maxDim || h > maxDim {
+	if w <= 0 || h <= 0 || w > maxDim || h > maxDim || int64(w)*int64(h) > media.MaxVideoPixels {
 		return 0, false
 	}
 	es := 1

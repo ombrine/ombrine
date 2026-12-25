@@ -1,6 +1,8 @@
 package opus
 
 import (
+	"time"
+
 	"browser/media"
 	"browser/media/codec/audio"
 )
@@ -19,6 +21,9 @@ type AudioEncoder struct {
 
 // Configure (re)creates the encoder for c.
 func (a *AudioEncoder) Configure(c audio.EncoderConfig) error {
+	if c.FrameDuration > 120*time.Millisecond {
+		return ErrBadArg
+	}
 	frame := c.Frames()
 	if c.SampleRate <= 0 || frameSizeSelect(frame, c.SampleRate) <= 0 {
 		return ErrBadArg
@@ -66,7 +71,8 @@ func (a *AudioEncoder) Configure(c audio.EncoderConfig) error {
 }
 
 // Encode encodes one frame; a result of 2 bytes or less is a DTX frame.
-func (a *AudioEncoder) Encode(pcm []float32, dst []byte) (int, error) {
+func (a *AudioEncoder) Encode(pcm []float32, dst []byte) (n int, err error) {
+	defer audio.Guard(&err, nil)
 	if a.st == nil {
 		return 0, ErrBadArg
 	}

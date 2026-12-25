@@ -39,7 +39,10 @@ func (s *av1State) configure(cfg []byte) error {
 		return fmt.Errorf("%w: %v", video.ErrCorrupt, err)
 	}
 	if len(rec.ConfigOBUs) > 0 {
-		_ = s.p.SetSequenceHeader(rec.ConfigOBUs) // as the Go decoder: metadata-only configOBUs are fine
+		if err := s.p.SetSequenceHeader(rec.ConfigOBUs); err != nil &&
+			(errors.Is(err, av1video.ErrLimit) || errors.Is(err, av1video.ErrUnsupported)) {
+			return av1Err(err)
+		}
 	}
 	return nil
 }
@@ -69,19 +72,17 @@ func (d *decoder) av1Sample(s media.Sample) (au AccessUnit, w, h, profile, depth
 	key := false
 	for i := range tu.Frames {
 		fh := &tu.Frames[i].Header
+		if fh.UpscaledWidth > w {
+			w = fh.UpscaledWidth
+		}
+		if fh.FrameHeight > h {
+			h = fh.FrameHeight
+		}
 		if fh.ShowExistingFrame {
-			if w == 0 {
-				w, h = fh.UpscaledWidth, fh.FrameHeight
-			}
 			continue
 		}
 		if fh.FrameType == 0 { // KEY_FRAME
-			if !key {
-				w, h = fh.UpscaledWidth, fh.FrameHeight
-			}
 			key = true
-		} else if !key {
-			w, h = fh.UpscaledWidth, fh.FrameHeight
 		}
 	}
 	if seq := tu.Seq; seq != nil {

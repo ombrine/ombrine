@@ -176,6 +176,9 @@ func computeLayout(r Rect, f PixelFormat, layout []PlaneLayout) ([]computedPlane
 			sourceWidthBytes: (r.W + sx - 1) / sx * sb,
 		}
 		if layout != nil {
+			if layout[p].Offset < 0 {
+				return nil, 0, typeErrf("Invalid layout: plane %d offset %d is negative.", p, layout[p].Offset)
+			}
 			if layout[p].Stride < c.sourceWidthBytes {
 				return nil, 0, typeErrf("Invalid layout: plane %d stride %d is below the minimum %d.", p, layout[p].Stride, c.sourceWidthBytes)
 			}

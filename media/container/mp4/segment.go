@@ -54,6 +54,12 @@ func (p *SegmentParser) Reset() {
 	p.out = nil
 }
 
+// BufferedBytes reports the memory currently held by the parser's internal
+// buffers so MSE SourceBuffers can charge it against the page budget.
+func (p *SegmentParser) BufferedBytes() int {
+	return cap(p.buf) + cap(p.cur) + cap(p.pending)*40
+}
+
 // Append implements media.SegmentParser.
 func (p *SegmentParser) Append(b []byte, h media.SegmentHandler) (err error) {
 	defer func() {
@@ -71,6 +77,11 @@ func (p *SegmentParser) Append(b []byte, h media.SegmentHandler) (err error) {
 			n, err = p.header(b, h)
 		case stBuffer:
 			n = min(len(b), p.bufN-len(p.buf))
+			if need := len(p.buf) + n; need > cap(p.buf) {
+				grown := make([]byte, len(p.buf), min(p.bufN, max(need, 2*cap(p.buf), 4<<10)))
+				copy(grown, p.buf)
+				p.buf = grown
+			}
 			p.buf = append(p.buf, b[:n]...)
 			p.pos += int64(n)
 			if len(p.buf) == p.bufN {
@@ -230,7 +241,8 @@ func (p *SegmentParser) mdat(b []byte) (int, error) {
 			return used, nil
 		}
 		if p.next >= len(p.pending) {
-			// Nothing more to extract: skip the rest of the mdat.
+			// Nothing more to extract: drop the pending table and skip the rest.
+			p.pending, p.next = nil, 0
 			p.state = stSkip
 			return used, nil
 		}
@@ -277,5 +289,8 @@ func (p *SegmentParser) mdat(b []byte) (int, error) {
 		p.out = append(p.out, p.mv.sample(s, p.cur))
 		p.cur, p.curN = nil, 0
 		p.next++
+		if p.next >= len(p.pending) {
+			p.pending, p.next = nil, 0
+		}
 	}
 }

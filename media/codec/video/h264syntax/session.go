@@ -180,12 +180,17 @@ func (s *Session) PPSByID(id int) *PPS {
 func (s *Session) PushAccessUnit(annexB []byte, endAU bool) (evs []Event, err error) {
 	defer recoverErr(&err)
 	var all []Event
+	nals := 0
 	for {
 		nal, rest, ok := NextAnnexB(annexB)
 		if !ok {
 			break
 		}
 		annexB = rest
+		nals++
+		if nals > s.lim.MaxNALsPerAU {
+			return all, unsupportedf("more than %d NAL units in access unit", s.lim.MaxNALsPerAU)
+		}
 		if len(nal) > s.lim.MaxNALSize {
 			return all, unsupportedf("NAL unit of %d bytes exceeds limit %d", len(nal), s.lim.MaxNALSize)
 		}

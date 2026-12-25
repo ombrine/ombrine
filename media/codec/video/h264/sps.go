@@ -192,11 +192,20 @@ func (s *SPS) validate(lim Limits) error {
 		return fmt.Errorf("%w: profile_idc %d", ErrUnsupported, s.ProfileIdc)
 	}
 	l, t, w, h := s.SPS.CropRect()
-	if l < 0 || t < 0 || w <= 0 || h <= 0 || l+w > s.Width() || t+h > s.Height() {
+	cw, ch := s.Width(), s.Height()
+	if l < 0 || t < 0 || w <= 0 || h <= 0 || l+w > cw || t+h > ch {
 		return invalidf("cropping window outside the picture")
 	}
-	if w > lim.MaxWidth || h > lim.MaxHeight || w*h > lim.MaxPixels {
+	if w > lim.MaxWidth || h > lim.MaxHeight || int64(w)*int64(h) > int64(lim.MaxPixels) {
 		return limitf("picture %dx%d", w, h)
+	}
+	// Bound coded dimensions (not only the cropped visible rectangle) so a
+	// huge coded macroblock grid cannot bypass surface allocation limits.
+	maxCW := (lim.MaxWidth + 15) &^ 15
+	maxCH := (lim.MaxHeight + 31) &^ 31
+	maxCPix := int64(lim.MaxPixels) + int64(maxCW)*32 + int64(maxCH)*16
+	if cw > maxCW || ch > maxCH || int64(cw)*int64(ch) > maxCPix {
+		return limitf("coded picture %dx%d", cw, ch)
 	}
 	if s.MaxNumRefFrames > lim.MaxRefFrames {
 		return limitf("max_num_ref_frames %d", s.MaxNumRefFrames)

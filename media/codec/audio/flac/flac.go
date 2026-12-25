@@ -371,6 +371,9 @@ func (d *Decoder) Decode(smp media.Sample) (b *audio.Buffer, err error) {
 	if !d.configured {
 		return nil, audio.ErrNotConfigured
 	}
+	if len(smp.Data) > media.MaxSampleSize {
+		return nil, media.ErrTooLarge
+	}
 	if len(smp.Data) == 0 {
 		return nil, nil
 	}

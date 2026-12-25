@@ -3,6 +3,7 @@ package webcodecs
 import (
 	"encoding/binary"
 	"fmt"
+	"sync"
 	"time"
 
 	"browser/media"
@@ -140,9 +141,10 @@ type AudioEncoderConfig struct {
 
 // EncodedAudio is one output of an AudioEncoder.
 type EncodedAudio struct {
-	Data      []byte
-	Timestamp int64
-	Duration  int64
+	Data        []byte
+	Timestamp   int64
+	Duration    int64
+	Description []byte
 }
 
 // AudioEncoder encodes AudioData into Opus packets: input is resampled to
@@ -151,16 +153,17 @@ type EncodedAudio struct {
 // as the largest frame size that divides them), and timestamps follow the
 // first input's timestamp plus the samples consumed.
 type AudioEncoder struct {
-	enc      audio.Encoder
-	cfg      AudioEncoderConfig
-	rs       *resample.Resampler
-	buf      []float32 // interleaved 48 kHz samples waiting for a frame
-	frame    int       // samples per channel per Encode
-	start    int64     // timestamp of buf[0] (µs)
-	started  bool
-	out      []byte
-	head     []byte
-	sentHead bool
+	enc     audio.Encoder
+	cfg     AudioEncoderConfig
+	rs      *resample.Resampler
+	buf     []float32 // interleaved 48 kHz samples waiting for a frame
+	frame   int       // samples per channel per Encode
+	start   int64     // timestamp of buf[0] (µs)
+	started bool
+	out     []byte
+	mu      sync.Mutex
+	head    []byte
+	sent    bool
 }
 
 // OpusRate is the rate Opus is encoded at.
@@ -203,8 +206,11 @@ func (e *AudioEncoder) Configure(c AudioEncoderConfig) error {
 		}
 	}
 	e.out = make([]byte, 4000)
-	e.head = opusHead(c.Channels, c.SampleRate, enc.Lookahead())
-	e.sentHead = false
+	head := opusHead(c.Channels, c.SampleRate, enc.Lookahead())
+	e.mu.Lock()
+	e.head = head
+	e.sent = false
+	e.mu.Unlock()
 	return nil
 }
 
@@ -220,13 +226,15 @@ func opusHead(channels, inputRate, preSkip int) []byte {
 }
 
 // Description returns the OpusHead record for the decoderConfig metadata
-// once (first output); nil afterwards.
+// once (first output); nil afterwards. Safe for concurrent calls with Configure.
 func (e *AudioEncoder) Description() []byte {
-	if e.sentHead {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.sent {
 		return nil
 	}
-	e.sentHead = true
-	return e.head
+	e.sent = true
+	return append([]byte(nil), e.head...)
 }
 
 // Encode buffers data and returns the packets completed.
@@ -236,6 +244,16 @@ func (e *AudioEncoder) Encode(a *Audio, ts int64) ([]EncodedAudio, error) {
 	}
 	if a.Channels != e.cfg.Channels || int(a.SampleRate) != e.cfg.SampleRate {
 		return nil, fmt.Errorf("%w: AudioData does not match the configuration", ErrDecode)
+	}
+	// Check the buffered-audio limit BEFORE Float32 conversion and upsampling
+	// so a huge low-rate AudioData cannot force a multi-GB transient allocation.
+	outFrames := int64(a.Frames)
+	if e.rs != nil {
+		outFrames = int64(e.rs.OutputFrames(a.Frames))
+	}
+	maxBuf := int64(60 * OpusRate * e.cfg.Channels)
+	if outFrames < 0 || outFrames > maxBuf/int64(e.cfg.Channels) || int64(len(e.buf))+outFrames*int64(e.cfg.Channels) > maxBuf {
+		return nil, fmt.Errorf("%w: too much buffered audio", ErrDecode)
 	}
 	pcmIn := a.Float32()
 	if e.rs != nil {
@@ -269,7 +287,7 @@ func (e *AudioEncoder) drain(pad bool) ([]EncodedAudio, error) {
 		}
 		dur := int64(e.frame) * 1e6 / OpusRate
 		if k > 2 || !e.cfg.DTX {
-			out = append(out, EncodedAudio{Data: append([]byte(nil), e.out[:k]...), Timestamp: e.start, Duration: dur})
+			out = append(out, EncodedAudio{Data: append([]byte(nil), e.out[:k]...), Timestamp: e.start, Duration: dur, Description: e.Description()})
 		}
 		e.start += dur
 		e.buf = append(e.buf[:0], e.buf[n:]...)

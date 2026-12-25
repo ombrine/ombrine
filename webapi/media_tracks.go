@@ -325,6 +325,9 @@ func (t *textTrack) startLoad(gen int) {
 	sr := secfetch.Request{URL: u, Dest: netload.DestEmpty, Mode: secfetch.SameOrigin, Origin: org,
 		Initiator: w.docURL(), TopLevel: w.topDocURL(), InitiatorAddressSpace: w.addrSpace(),
 		MaxBodySize: webvtt.MaxFileSize, CrossSiteAncestor: w.crossSiteAncestor(), ReferrerPolicy: w.docReferrerPolicy()}
+	if l := w.CSPList(); !l.Empty() {
+		cspSecfetch(&sr, l, csp.Request{Directive: csp.MediaSrc}, w.cspPostReport) // each redirect, before it is followed
+	}
 	if p := n.Parent; p != nil && isMediaNode(p) {
 		if co, ok := p.GetAttribute("crossorigin"); ok {
 			sr.Mode = secfetch.CORS

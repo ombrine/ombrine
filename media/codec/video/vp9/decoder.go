@@ -48,6 +48,7 @@ type Decoder struct {
 	// Colour config carried from the last intra frame (libvpx cm->...).
 	bitDepth, ssx, ssy     int
 	colorSpace, colorRange int
+	profile                int // VP9 profile of the active sequence (from intra frames)
 
 	// State of the previous decoded frame (libvpx last_*).
 	lastFrameType int
@@ -241,13 +242,19 @@ func parseSuperframeIndex(data []byte) ([]int, error) {
 	}
 	sizes := make([]int, frames)
 	p := n - idx + 1
+	avail := uint64(n - idx)
+	var sum uint64
 	for i := 0; i < frames; i++ {
-		v := 0
+		var v uint32
 		for j := 0; j < mag; j++ {
-			v |= int(data[p]) << (8 * uint(j))
+			v |= uint32(data[p]) << (8 * uint(j))
 			p++
 		}
-		sizes[i] = v
+		if uint64(v) > avail-sum {
+			return nil, video.Corruptf("vp9: invalid frame size in superframe index")
+		}
+		sum += uint64(v)
+		sizes[i] = int(v)
 	}
 	return sizes, nil
 }

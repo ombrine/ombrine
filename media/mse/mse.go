@@ -96,6 +96,7 @@ type SourceBuffer struct {
 	// one append may be charged (payload + per-frame overhead, which
 	// PrepareAppend's byte count does not see) and the first error.
 	appendCharge, appendLimit int
+	appendParserBytes         int
 	appendErr                 error
 
 	// page budget (budget.go): the charge (nil without a budget) and
@@ -145,6 +146,7 @@ func (sb *SourceBuffer) ChangeType(mimeType string, codecs []string, format *med
 		sb.Mode = ModeSequence
 	}
 	sb.pendingInit = true
+	sb.syncCharge()
 }
 
 // SetMode applies the mode setter's state change ("sequence" sets the
@@ -228,13 +230,29 @@ func (sb *SourceBuffer) HighestEnd() time.Duration {
 	return e
 }
 
-// Bytes returns the coded bytes held.
-func (sb *SourceBuffer) Bytes() int {
+type bufferedParser interface {
+	BufferedBytes() int
+}
+
+func (sb *SourceBuffer) tbBytes() int {
 	n := 0
 	for _, tb := range sb.buffers {
 		n += tb.Bytes()
 	}
 	return n
+}
+
+func (sb *SourceBuffer) parserBytes() int {
+	if bp, ok := sb.parser.(bufferedParser); ok {
+		return bp.BufferedBytes()
+	}
+	return 0
+}
+
+// Bytes returns the coded bytes held, including pinned track configs and
+// any partial segment bytes buffered by the parser.
+func (sb *SourceBuffer) Bytes() int {
+	return sb.tbBytes() + sb.parserBytes()
 }
 
 func (sb *SourceBuffer) quota() int {
@@ -257,7 +275,7 @@ func (sb *SourceBuffer) quota() int {
 // a page budget (SetBudget) the n bytes are also reserved in it until
 // the append ran (Append) or was cancelled (CancelAppend).
 func (sb *SourceBuffer) PrepareAppend(n int) error {
-	if n > MaxAppendSize {
+	if n < 0 || n > MaxAppendSize {
 		return ErrQuota
 	}
 	q := sb.quota()
@@ -319,6 +337,7 @@ func (sb *SourceBuffer) ResetParserState() {
 	for _, tb := range sb.buffers {
 		tb.resetProcessing()
 	}
+	sb.syncCharge()
 }
 
 // SetEOS propagates the MediaSource ended state to the track buffers.
@@ -350,8 +369,9 @@ func (sb *SourceBuffer) Append(data []byte) (err error) {
 	// (payload + frameOverhead per frame, which PrepareAppend's byte
 	// count does not see) to the quota plus the append's size and some
 	// slack, no further: tiny frames cost far more than their payload
-	base := sb.Bytes()
-	sb.appendCharge, sb.appendLimit, sb.appendErr = base, max(sb.quota(), base)+len(data)+1<<20, nil
+	tbBase := sb.tbBytes()
+	base := tbBase + sb.parserBytes()
+	sb.appendCharge, sb.appendLimit, sb.appendParserBytes, sb.appendErr = tbBase, max(sb.quota(), base)+len(data)+1<<20, 0, nil
 	if room, ok := sb.budgetRoom(); ok {
 		// and no further than the page budget allows (budget.go)
 		sb.appendLimit = max(1, min(sb.appendLimit, base+room))
@@ -405,6 +425,7 @@ func (h *handler) Samples(s []media.Sample) error {
 		h.err = ErrMediaBeforeInit
 		return h.err
 	}
+	sb.appendParserBytes = sb.parserBytes()
 	for i := range s {
 		sb.feed(s[i])
 		if sb.appendErr != nil {
@@ -509,12 +530,20 @@ func (sb *SourceBuffer) initSegment(tracks []media.Track, duration time.Duration
 				return ErrUnsupportedCodec
 			}
 		}
+		var added int
+		for _, t := range ts {
+			added += len(t.Config)
+		}
+		if sb.appendLimit > 0 && sb.appendCharge+added > sb.appendLimit {
+			return ErrQuota
+		}
 		sb.tracks = ts
 		sb.order = sb.order[:0]
 		for _, t := range ts {
 			sb.buffers[t.ID] = newTrackBuffer(t)
 			sb.order = append(sb.order, t.ID)
 		}
+		sb.appendCharge += added
 		sb.firstInit = true
 		sb.pendingInit = false
 		if sb.OnInit != nil {
@@ -559,13 +588,21 @@ func (sb *SourceBuffer) initSegment(tracks []media.Track, duration time.Duration
 		if !CodecSupported(t) {
 			return ErrUnsupportedCodec
 		}
+	}
+	var added int
+	for _, t := range ts {
+		added += len(t.Config)
+	}
+	if sb.appendLimit > 0 && sb.appendCharge+added > sb.appendLimit {
+		return ErrQuota
+	}
+	for _, t := range ts {
 		bid := remap[t.ID]
 		tb := sb.buffers[bid]
 		nt := *t
 		nt.ID = bid
-		tb.mu.Lock()
-		tb.cfg = &nt
-		tb.mu.Unlock()
+		delta := tb.setCfg(&nt)
+		sb.appendCharge += delta
 		tb.needRAP = true
 	}
 	sb.idmap = remap
@@ -620,7 +657,7 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 	for loops := 0; loops < 3; loops++ {
 		pts, dts := s.PTS, s.DTS
 		if sb.Mode == ModeSequence && sb.groupStartSet {
-			sb.TimestampOffset = sb.groupStart - pts
+			sb.TimestampOffset = satSub(sb.groupStart, pts)
 			sb.groupEnd = sb.groupStart
 			for _, b := range sb.buffers {
 				b.needRAP = true
@@ -631,7 +668,7 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 			pts = satAdd(pts, sb.TimestampOffset)
 			dts = satAdd(dts, sb.TimestampOffset)
 		}
-		if tb.lastDTSSet && (dts < tb.lastDTS || dts-tb.lastDTS > satAdd(tb.lastDur, tb.lastDur)) {
+		if tb.lastDTSSet && (dts < tb.lastDTS || satSub(dts, tb.lastDTS) > satAdd(tb.lastDur, tb.lastDur)) {
 			if sb.Mode == ModeSegments {
 				sb.groupEnd = pts
 			} else {
@@ -653,9 +690,9 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 			s.Duration -= trim
 			pts, dts = sb.AppendWindowStart, max(dts, sb.AppendWindowStart)
 		}
-		// (a frame ending at the int64 limit has no representable range:
-		// dropped like one outside the window)
-		if pts < sb.AppendWindowStart || frameEnd > sb.AppendWindowEnd || frameEnd >= Infinity-time.Second {
+		// (a frame ending or decoded at the int64 limit has no representable
+		// range or gap comparison: dropped like one outside the window)
+		if pts < sb.AppendWindowStart || frameEnd > sb.AppendWindowEnd || frameEnd >= Infinity-time.Second || dts >= Infinity-time.Second {
 			tb.needRAP = true
 			return
 		}
@@ -670,7 +707,7 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 		}
 		s.PTS, s.DTS = pts, dts
 		cf := codedFrame{Sample: s, cfg: tb.cfgSnapshot()}
-		if sb.appendLimit > 0 && sb.appendCharge+cf.cost() > sb.appendLimit {
+		if sb.appendLimit > 0 && sb.appendCharge+sb.appendParserBytes+cf.cost() > sb.appendLimit {
 			sb.appendErr = ErrQuota
 			return
 		}
@@ -707,6 +744,16 @@ func satAdd(a, b time.Duration) time.Duration {
 		return -Infinity
 	}
 	return c
+}
+
+func satSub(a, b time.Duration) time.Duration {
+	if b == math.MinInt64 {
+		if a < 0 {
+			return a - b
+		}
+		return Infinity
+	}
+	return satAdd(a, -b)
 }
 
 // CodecSupported reports whether a decoder exists for the track.

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"browser/media"
@@ -681,13 +682,20 @@ func (p *Player) rebaseWallLocked() {
 // stretch resamples interleaved audio by 1/rate (linear interpolation);
 // rate 1 returns the input.
 func stretch(in []float32, ch int, rate float64) []float32 {
-	if rate == 1 || rate <= 0 || ch <= 0 {
+	if rate == 1 || rate <= 0 || ch <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return in
 	}
+	rate = max(0.0625, min(16, rate))
 	n := len(in) / ch
+	if n <= 0 {
+		return nil
+	}
 	m := int(float64(n) / rate)
 	if m <= 0 {
 		return nil
+	}
+	if m > 16*n {
+		m = 16 * n
 	}
 	out := make([]float32, m*ch)
 	for i := 0; i < m; i++ {

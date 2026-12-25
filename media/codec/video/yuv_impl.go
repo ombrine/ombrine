@@ -316,10 +316,14 @@ func rgbaOK(dst *image.RGBA) bool {
 		return false
 	}
 	w, h := dst.Rect.Dx(), dst.Rect.Dy()
-	if w <= 0 || h <= 0 || dst.Stride < 4*w {
+	if w <= 0 || h <= 0 || w > math.MaxInt/4 || dst.Stride < 4*w {
 		return false
 	}
-	return int64(len(dst.Pix)) >= int64(h-1)*int64(dst.Stride)+int64(4*w)
+	rowBytes := int64(w) * 4
+	if h > 1 && int64(dst.Stride) > (math.MaxInt64-rowBytes)/int64(h-1) {
+		return false
+	}
+	return int64(len(dst.Pix)) >= int64(h-1)*int64(dst.Stride)+rowBytes
 }
 
 // ---- buffers ----

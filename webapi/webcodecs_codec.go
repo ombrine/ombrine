@@ -1375,8 +1375,8 @@ func (c *wcCodec) aeEmit(out []webcodecs.EncodedAudio, err error, cfg *wcAEncCon
 			dc.Set(w.rt, "codec", Str(cfg.codec))
 			dc.Set(w.rt, "sampleRate", Int(cfg.rate))
 			dc.Set(w.rt, "numberOfChannels", Int(cfg.channels))
-			if desc := c.aeDescription(); len(desc) > 0 {
-				dc.Set(w.rt, "description", w.rt.NewArrayBuffer(desc).Value())
+			if len(e.Description) > 0 {
+				dc.Set(w.rt, "description", w.rt.NewArrayBuffer(e.Description).Value())
 			}
 			meta.Set(w.rt, "decoderConfig", dc.Value())
 		}
@@ -1387,14 +1387,4 @@ func (c *wcCodec) aeEmit(out []webcodecs.EncodedAudio, err error, cfg *wcAEncCon
 	if err != nil && c.state == wcConfigured {
 		c.fail(err)
 	}
-}
-
-// aeDescription is the OpusHead of the active encoder (read on the JS
-// thread: Description only reads fields set by Configure, which
-// happened-before this completion through Post).
-func (c *wcCodec) aeDescription() []byte {
-	if c.aenc == nil {
-		return nil
-	}
-	return append([]byte{}, c.aenc.Description()...)
 }

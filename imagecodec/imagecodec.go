@@ -197,12 +197,19 @@ func DecodeConfigOptions(r io.Reader, o Options) (cfg image.Config, format strin
 		// Read the next chunk.
 		if !eof {
 			want := chunk
-			if int64(len(buf)+want) > max {
+			if int64(len(buf))+int64(want) > max {
 				want = int(max - int64(len(buf)))
 			}
 			if want > 0 {
 				if cap(buf)-len(buf) < want {
-					nb := make([]byte, len(buf), len(buf)+want)
+					ncap := cap(buf) * 2
+					if ncap < len(buf)+want {
+						ncap = len(buf) + want
+					}
+					if int64(ncap) > max {
+						ncap = int(max)
+					}
+					nb := make([]byte, len(buf), ncap)
 					copy(nb, buf)
 					buf = nb
 				}
@@ -215,7 +222,16 @@ func DecodeConfigOptions(r io.Reader, o Options) (cfg image.Config, format strin
 					}
 				}
 			} else {
+				// Probe one byte past max to report ErrLimit on oversize inputs.
+				var probe [1]byte
+				n, e := r.Read(probe[:])
+				if n > 0 {
+					return image.Config{}, "", common.Errorf(ErrLimit, "input larger than %d bytes", max)
+				}
 				eof = true
+				if e != nil && e != io.EOF {
+					readErr = e
+				}
 			}
 		}
 		format = Sniff(buf)
@@ -229,11 +245,18 @@ func DecodeConfigOptions(r io.Reader, o Options) (cfg image.Config, format strin
 		if err == nil {
 			return cfg, format, nil
 		}
+		if eof && format == FormatICO && errors.Is(err, ErrTruncated) {
+			if c2, e2 := bmp.DecodeICOConfigComplete(buf, o); e2 == nil {
+				return c2, format, nil
+			}
+		}
 		if !errors.Is(err, ErrTruncated) || eof {
 			return image.Config{}, format, withReadErr(err, readErr)
 		}
-		if chunk < 1<<24 {
+		if int64(chunk) < max/2 {
 			chunk *= 2
+		} else {
+			chunk = int(max)
 		}
 	}
 }
@@ -255,12 +278,25 @@ type Info struct {
 func DecodeInfo(data []byte, o Options) (info Info, err error) {
 	defer guard(&err)
 	o = o.Norm()
-	cfg, format, err := DecodeConfigOptions(bytes.NewReader(data), o)
+	if int64(len(data)) > o.Limits.MaxInputBytes {
+		return Info{}, common.Errorf(ErrLimit, "input larger than %d bytes", o.Limits.MaxInputBytes)
+	}
+	format := Sniff(data)
+	if format == "" {
+		return Info{}, unknownFormat(data)
+	}
+	var cfg image.Config
+	if format == FormatICO {
+		cfg, err = bmp.DecodeICOConfigComplete(data, o)
+	} else {
+		cfg, err = codecs[format].config(data, o)
+	}
 	if err != nil {
 		return Info{Format: format}, err
 	}
 	info = Info{Config: cfg, Format: format, WorkingBytes: plainWorkingBytes(cfg, format)}
-	if format == FormatAVIF {
+	switch format {
+	case FormatAVIF:
 		// AV1 planes are padded 16-bit samples, grids and alpha planes
 		// add canvases: the container knows.
 		ws, err := avif.WorkingSet(data, o)
@@ -268,6 +304,14 @@ func DecodeInfo(data []byte, o Options) (info Info, err error) {
 			return Info{Format: format}, err
 		}
 		info.WorkingBytes = ws
+	case FormatICO:
+		// DecodeICO may fall back past a corrupt preferred entry; account for
+		// the worst-case candidate entry's working memory.
+		for _, ec := range bmp.ICOConfigs(data, o) {
+			if ws := plainWorkingBytes(ec, FormatICO); ws > info.WorkingBytes {
+				info.WorkingBytes = ws
+			}
+		}
 	}
 	return info, nil
 }
@@ -363,6 +407,14 @@ func DecodeAllBytes(data []byte, o Options) (a *Animation, format string, err er
 	format = Sniff(data)
 	if format == "" {
 		return nil, "", unknownFormat(data)
+	}
+	// Cap single-frame pixels to MaxTotalFramePixels for still-only formats so
+	// oversize stills are rejected from headers before allocating pixels.
+	// Animated formats (GIF, PNG, WebP) enforce MaxTotalFramePixels lazily
+	// before allocating their canvas.
+	if format != FormatGIF && format != FormatPNG && format != FormatWebP &&
+		o.Limits.MaxPixels > o.Limits.MaxTotalFramePixels {
+		o.Limits.MaxPixels = o.Limits.MaxTotalFramePixels
 	}
 	a, err = codecs[format].all(data, o)
 	if a != nil {

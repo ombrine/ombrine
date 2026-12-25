@@ -143,7 +143,7 @@ func CheckI420(f *Frame, w, h int) error {
 		return fmt.Errorf("%w: encoder needs 8-bit 4:2:0", ErrUnsupported)
 	}
 	cw, ch := (w+1)>>1, (h+1)>>1
-	if w <= 0 || h <= 0 || w > media.MaxVideoWidth || h > media.MaxVideoHeight ||
+	if w <= 0 || h <= 0 || w > media.MaxVideoWidth || h > media.MaxVideoHeight || int64(w)*int64(h) > media.MaxVideoPixels ||
 		!planeFits(len(f.Y), f.YStride, w, h) || !planeFits(len(f.U), f.UVStride, cw, ch) || !planeFits(len(f.V), f.UVStride, cw, ch) {
 		return fmt.Errorf("%w: planes too small for %dx%d", ErrCorrupt, w, h)
 	}

@@ -44,11 +44,21 @@ func invalidf(f string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(f, a...))
 }
 
-// NALType returns nal_unit_type of a NAL unit (header included).
-func NALType(nal []byte) int { return int(nal[0]>>1) & 63 }
+// NALType returns nal_unit_type of a NAL unit (header included), or -1 if empty.
+func NALType(nal []byte) int {
+	if len(nal) < 1 {
+		return -1
+	}
+	return int(nal[0]>>1) & 63
+}
 
-// LayerID returns nuh_layer_id.
-func LayerID(nal []byte) int { return int(nal[0]&1)<<5 | int(nal[1]>>3) }
+// LayerID returns nuh_layer_id, or -1 if nal is shorter than 2 bytes.
+func LayerID(nal []byte) int {
+	if len(nal) < 2 {
+		return -1
+	}
+	return int(nal[0]&1)<<5 | int(nal[1]>>3)
+}
 
 // IsVCL reports a coded slice segment type.
 func IsVCL(t int) bool { return t < 32 }
@@ -124,7 +134,7 @@ func profileTierLevel(r *bitReader, s *SPS, maxSub int) {
 // ParseSPS parses the leading part of an SPS NAL unit (escaped, 2-byte
 // header included). maxW/maxH/maxPixels bound the picture size.
 func ParseSPS(nal []byte, maxW, maxH, maxPixels int) (*SPS, error) {
-	if len(nal) < 4 || NALType(nal) != NALSPS {
+	if len(nal) < 4 || nal[0]&0x80 != 0 || nal[1]&0x07 == 0 || NALType(nal) != NALSPS {
 		return nil, invalidf("not an SPS")
 	}
 	if len(nal) > 64<<10 {
@@ -199,8 +209,17 @@ func ParseSPS(nal []byte, maxW, maxH, maxPixels int) (*SPS, error) {
 	if vw <= 0 || vh <= 0 {
 		return nil, invalidf("conformance window outside the picture")
 	}
-	if vw > maxW || vh > maxH || vw*vh > maxPixels {
+	if vw > maxW || vh > maxH || int64(vw)*int64(vh) > int64(maxPixels) {
 		return nil, fmt.Errorf("%w: picture %dx%d", ErrLimit, vw, vh)
+	}
+	// Bound coded dimensions (allowing up to one 64x64 CTB of alignment
+	// padding) so a huge coded picture cropped to a tiny window cannot
+	// force oversized decoder surface allocations.
+	maxCW := (maxW + 63) &^ 63
+	maxCH := (maxH + 63) &^ 63
+	maxCPix := int64(maxPixels) + int64(maxCW)*64 + int64(maxCH)*64
+	if s.Width > maxCW || s.Height > maxCH || int64(s.Width)*int64(s.Height) > maxCPix {
+		return nil, fmt.Errorf("%w: coded picture %dx%d", ErrLimit, s.Width, s.Height)
 	}
 	s.Raw = append([]byte(nil), nal...)
 	return s, nil

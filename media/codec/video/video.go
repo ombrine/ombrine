@@ -105,7 +105,9 @@ func (f *Frame) Present(render bool, delay time.Duration) {
 
 // ChromaSize returns the size of the U/V planes.
 func (f *Frame) ChromaSize() (w, h int) {
-	return (f.Width + (1<<f.ChromaShiftX - 1)) >> f.ChromaShiftX, (f.Height + (1<<f.ChromaShiftY - 1)) >> f.ChromaShiftY
+	sx := max(0, min(f.ChromaShiftX, 4))
+	sy := max(0, min(f.ChromaShiftY, 4))
+	return (f.Width + (1<<uint(sx) - 1)) >> uint(sx), (f.Height + (1<<uint(sy) - 1)) >> uint(sy)
 }
 
 // Bytes is the approximate memory held by the frame (for budgets).

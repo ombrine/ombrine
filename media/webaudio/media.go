@@ -313,18 +313,23 @@ func DecodeAudioData(data []byte, rate float64) (buf *Buffer, err error) {
 			if mixer == nil {
 				mixer = mix.New(b.Channels, b.LayoutOf(), srcCh, srcL)
 			}
-			if mixer != nil {
-				tmp = mixer.Mix(tmp[:0], data)
-				data = tmp
+			if mixer == nil {
+				continue
 			}
+			tmp = mixer.Mix(tmp[:0], data)
+			data = tmp
 		}
 		if b.SampleRate != srcRate {
 			if conv == nil || convRate != b.SampleRate {
 				conv, convRate = resample.New(srcCh, b.SampleRate, srcRate), b.SampleRate
 			}
-			if conv != nil {
-				data = conv.Process(nil, data)
+			if conv == nil {
+				return nil, ErrEncoding
 			}
+			if est := int64(conv.OutputFrames(len(data)/srcCh)) * int64(srcCh); est < 0 || int64(len(pcm))+est > MaxBufferSamples {
+				return nil, ErrBufferTooLarge
+			}
+			data = conv.Process(nil, data)
 		}
 		if int64(len(pcm))+int64(len(data)) > MaxBufferSamples {
 			return nil, ErrBufferTooLarge

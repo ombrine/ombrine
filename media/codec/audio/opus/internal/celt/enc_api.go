@@ -315,13 +315,18 @@ func transientAnalysis(in []float32, length, c int, tfEstimate *float32, tfChan 
 		mean = float32(math.Sqrt(float64(mean*maxE) * .5 * float64(len2)))
 		norm := float32(len2) / (epsilon + mean)
 		unmask := 0
-		if tmp[0] != tmp[0] || norm != norm {
-			// NaN input: libopus asserts; treat as no transient.
+		if tmp[0] != tmp[0] || norm != norm || norm == 0 || math.IsInf(float64(norm), 0) {
+			// NaN/Inf input: libopus asserts; treat as no transient.
 			continue
 		}
 		for i := 12; i < len2-5; i += 4 {
 			v := math.Floor(float64(64 * norm * (tmp[i] + epsilon)))
-			id := int(math.Max(0, math.Min(127, v)))
+			id := 0
+			if v >= 127 {
+				id = 127
+			} else if v > 0 {
+				id = int(v)
+			}
 			unmask += int(invTable[id])
 		}
 		unmask = 64 * unmask * 4 / (6 * (len2 - 17))
@@ -1105,8 +1110,8 @@ func (e *Encoder) Encode(pcm []float32, frameSize int, compressed []byte, nbComp
 	effEnd := min(end, effEBands)
 
 	in := e.in[:cc*(n+overlap)]
-	sampleMax := max(e.s.overlapMax, celtMaxabs16(pcm[:c*(n-overlap)/e.upsample]))
-	e.s.overlapMax = celtMaxabs16(pcm[c*(n-overlap)/e.upsample : c*(n-overlap)/e.upsample+c*overlap/e.upsample])
+	sampleMax := max(e.s.overlapMax, celtMaxabs16(pcm[:cc*(n-overlap)/e.upsample]))
+	e.s.overlapMax = celtMaxabs16(pcm[cc*(n-overlap)/e.upsample : cc*n/e.upsample])
 	sampleMax = max(sampleMax, e.s.overlapMax)
 	silence := sampleMax <= float32(1)/float32(int32(1)<<uint(e.lsbDepth))
 	if tell == 1 {
@@ -1126,7 +1131,7 @@ func (e *Encoder) Encode(pcm []float32, frameSize int, compressed []byte, nbComp
 		enc.AddBits(int(tell) - enc.Tell())
 	}
 	for ch := 0; ch < cc; ch++ {
-		needClip := e.clip && sampleMax > 65536
+		needClip := e.clip && (sampleMax > 2 || sampleMax != sampleMax)
 		preemphasis(pcm, ch, in[ch*(n+overlap)+overlap:], n, cc, e.upsample, &e.s.preemphMemE[ch], needClip)
 	}
 

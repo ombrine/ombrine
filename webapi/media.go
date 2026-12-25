@@ -294,7 +294,11 @@ func (m *mediaEl) load() {
 		}
 		m.videoW, m.videoH = 0, 0
 	}
-	m.rate = m.defRate
+	if !(m.defRate > 0) {
+		m.rate = 0
+	} else {
+		m.rate = max(0.0625, min(16, m.defRate))
+	}
 	m.err, m.errObj = nil, js.Undefined
 	m.canAutoplay = true
 	m.firedData = false

@@ -133,20 +133,25 @@ type audioCtxHost struct {
 
 type audioNodeHost struct {
 	Target
-	w      *Window
-	ch     *audioCtxHost
-	n      *webaudio.Node
-	params map[string]*js.Object
-	buffer js.Value // AudioBufferSourceNode.buffer
-	media  js.Value // MediaElementAudioSourceNode.mediaElement
-	curve  js.Value // WaveShaperNode.curve (a private copy) or null
-	ended  bool
-	wk     *workletNodeState // AudioWorkletNode (webaudio_worklet.go)
+	w           *Window
+	ch          *audioCtxHost
+	n           *webaudio.Node
+	params      map[string]*js.Object
+	buffer      js.Value // AudioBufferSourceNode.buffer
+	bufferSet   bool     // AudioBufferSourceNode [[buffer set]] internal slot
+	started     bool     // AudioScheduledSourceNode start() succeeded
+	media       js.Value // MediaElementAudioSourceNode.mediaElement
+	curve       js.Value // WaveShaperNode.curve (a private copy) or null
+	ended       bool
+	wk          *workletNodeState // AudioWorkletNode (webaudio_worklet.go)
+	snapCharge  *waNodeCharge     // AudioBufferSourceNode snapshot budget charge
+	curveCharge *waNodeCharge     // WaveShaperNode curve budget charge
 }
 
 type audioParamHost struct {
-	p  *webaudio.Param
-	ch *audioCtxHost
+	p           *webaudio.Param
+	ch          *audioCtxHost
+	curveCharge *waCurveCharge
 }
 
 type audioBufferHost struct {
@@ -194,6 +199,18 @@ func (h *audioBufferHost) array(w *Window, c int) *js.Object {
 		h.arrays[c] = w.rt.NewTypedArray(js.TypedFloat32, b)
 	}
 	return h.arrays[c]
+}
+
+// snapshotBytes returns the newly allocated byte size that snapshot() will
+// create (only exposed channels are copied; unexposed channels are shared).
+func (h *audioBufferHost) snapshotBytes() int64 {
+	exposed := 0
+	for _, a := range h.arrays {
+		if a != nil {
+			exposed++
+		}
+	}
+	return waBufferBytes(exposed, h.length)
 }
 
 // snapshot returns the buffer contents for playback ("acquire the
@@ -359,6 +376,21 @@ func (w *Window) installWebAudio() {
 		}
 		success, failure := c.Func(1), c.Func(2)
 		p, resolve, reject := w.NewPromise()
+		if len(data) > 256<<20 {
+			if b, ok := o.DetachArrayBuffer(); ok {
+				_ = b
+			}
+			w.Post("webaudio", func() {
+				ev := w.ErrorValue(DOMErr("EncodingError", "Unable to decode audio data"))
+				if failure != nil {
+					if _, err := w.rt.Call(failure.Value(), js.Undefined, ev); err != nil {
+						w.reportException(err)
+					}
+				}
+				reject(ev)
+			})
+			return p.Value()
+		}
 		select {
 		case waDecodePending <- struct{}{}:
 		default:
@@ -391,8 +423,17 @@ func (w *Window) installWebAudio() {
 			case <-wctx.Done():
 				return
 			}
-			buf, err := webaudio.DecodeAudioData(cp, rate)
-			<-waDecodeSem
+			var buf *webaudio.Buffer
+			var err error
+			func() {
+				defer func() {
+					<-waDecodeSem
+					if r := recover(); r != nil {
+						buf, err = nil, webaudio.ErrEncoding
+					}
+				}()
+				buf, err = webaudio.DecodeAudioData(cp, rate)
+			}()
 			if wctx.Err() != nil {
 				return
 			}
@@ -798,18 +839,40 @@ func (w *Window) installWebAudio() {
 		v, t, k := float64(float32(finite(c, 0))), finite(c, 1), float64(float32(finite(c, 2)))
 		return func(p *webaudio.Param) error { return p.SetTargetAtTime(v, t, k) }
 	})
-	automation("setValueCurveAtTime", 3, func(c *Call) func(p *webaudio.Param) error {
+	ap.Method("setValueCurveAtTime", 3, func(c *Call) js.Value {
+		h := paramOf(c)
+		c.Need(3)
 		curve := c.floatSeq(c.Arg(0), "setValueCurveAtTime", 1<<20)
 		t, d := finite(c, 1), finite(c, 2)
-		return func(p *webaudio.Param) error { return p.SetValueCurveAtTime(curve, t, d) }
+		bytes := int64(len(curve)) * 4
+		if !w.waFitsAll(bytes) {
+			c.Throw(DOMErr("NotSupportedError", "Failed to execute 'setValueCurveAtTime' on 'AudioParam': not enough memory for the curve."))
+		}
+		var err error
+		h.ch.ctx.Do(func() { err = h.p.SetValueCurveAtTime(curve, t, d) })
+		c.Check(waErr(err))
+		w.waSyncParamCurves(h)
+		return c.This
 	})
-	automation("cancelScheduledValues", 1, func(c *Call) func(p *webaudio.Param) error {
+	ap.Method("cancelScheduledValues", 1, func(c *Call) js.Value {
+		h := paramOf(c)
+		c.Need(1)
 		t := finite(c, 0)
-		return func(p *webaudio.Param) error { return p.CancelScheduledValues(t) }
+		var err error
+		h.ch.ctx.Do(func() { err = h.p.CancelScheduledValues(t) })
+		c.Check(waErr(err))
+		w.waSyncParamCurves(h)
+		return c.This
 	})
-	automation("cancelAndHoldAtTime", 1, func(c *Call) func(p *webaudio.Param) error {
+	ap.Method("cancelAndHoldAtTime", 1, func(c *Call) js.Value {
+		h := paramOf(c)
+		c.Need(1)
 		t := finite(c, 0)
-		return func(p *webaudio.Param) error { return p.CancelAndHoldAtTime(t) }
+		var err error
+		h.ch.ctx.Do(func() { err = h.p.CancelAndHoldAtTime(t) })
+		c.Check(waErr(err))
+		w.waSyncParamCurves(h)
+		return c.This
 	})
 
 	// -- AudioScheduledSourceNode --
@@ -841,11 +904,13 @@ func (w *Window) installWebAudio() {
 			if offset < 0 {
 				c.RangeError("Failed to execute 'start' on 'AudioBufferSourceNode': The offset provided (%g) is less than the minimum bound (0).", offset)
 			}
-			if bh, ok := h.buffer.Object().Host().(*audioBufferHost); ok && h.buffer.IsObject() {
-				webaudio.SetBuffer(h.n, nil)
-				webaudio.SetBuffer(h.n, bh.snapshot())
+			if !h.started && h.buffer.IsObject() {
+				if bh, ok := h.buffer.Object().Host().(*audioBufferHost); ok {
+					w.waSetBufferSnapshot(c, h, bh, true, "execute 'start'")
+				}
 			}
 			c.Check(waErr(webaudio.StartBuffer(h.n, when, offset, dur)))
+			h.started = true
 			return js.Undefined
 		}
 		c.Check(waErr(webaudio.Start(h.n, when)))
@@ -945,17 +1010,20 @@ func (w *Window) installWebAudio() {
 		h := nodeOf(c)
 		if v.IsNull() {
 			h.buffer = js.Null
+			webaudio.SetBuffer(h.n, nil)
+			w.waSetNodeCharge(&h.snapCharge, h.n, 0)
 			return
 		}
 		bh, ok := v.Object().Host().(*audioBufferHost)
 		if !v.IsObject() || !ok {
 			c.TypeError("Failed to set the 'buffer' property on 'AudioBufferSourceNode': The provided value is not of type 'AudioBuffer'.")
 		}
-		if h.buffer.IsObject() {
+		if h.bufferSet {
 			c.DOMError("InvalidStateError", "Cannot set buffer to non-null after it has been already been set to a non-null buffer")
 		}
+		w.waSetBufferSnapshot(c, h, bh, false, "set the 'buffer' property")
 		h.buffer = v
-		c.Check(waErr(webaudio.SetBuffer(h.n, bh.snapshot())))
+		h.bufferSet = true
 	})
 	loopProp := func(name string, get func(l bool, s, e float64) js.Value, set func(c *Call, h *audioNodeHost, v js.Value)) {
 		abs.Prop(name, func(c *Call) js.Value {
@@ -1430,8 +1498,9 @@ func (w *Window) waApplyOptions(c *Call, h *audioNodeHost, opts js.Value) {
 	case "AudioBufferSourceNode":
 		if v := c.Get(o, "buffer"); v.IsObject() {
 			if bh, ok := v.Object().Host().(*audioBufferHost); ok {
+				w.waSetBufferSnapshot(c, h, bh, false, "construct")
 				h.buffer = v
-				webaudio.SetBuffer(h.n, bh.snapshot())
+				h.bufferSet = true
 			}
 		}
 		l, s, e := h.loopState()
@@ -1493,21 +1562,51 @@ func (w *Window) waNewBuffer(c *Call, ch, length int, rate float64) js.Value {
 	return w.rt.NewHostObject(w.classes["AudioBuffer"].JS, newAudioBufferHost(b)).Value()
 }
 
+// waSetBufferSnapshot checks the Web Audio memory budget, allocates a snapshot
+// of bh for AudioBufferSourceNode h, installs it on h.n, and updates h's
+// snapshot charge. When replace is true (start() refresh), h.n's existing
+// buffer is preserved if the budget check throws.
+func (w *Window) waSetBufferSnapshot(c *Call, h *audioNodeHost, bh *audioBufferHost, replace bool, op string) {
+	target := bh.snapshotBytes()
+	if target < waTrackMin {
+		target = 0
+	}
+	prev := w.waNodeCharged(h.snapCharge)
+	if delta := target - prev; delta > 0 && !w.waFitsAll(delta) {
+		c.Throw(DOMErr("NotSupportedError", fmt.Sprintf("Failed to %s on 'AudioBufferSourceNode': not enough memory for the buffer.", op)))
+	}
+	snap := bh.snapshot()
+	if replace {
+		webaudio.SetBuffer(h.n, nil)
+	}
+	c.Check(waErr(webaudio.SetBuffer(h.n, snap)))
+	if snap == bh.data {
+		target = 0
+	}
+	w.waSetNodeCharge(&h.snapCharge, h.n, target)
+}
+
 // waSetCurve implements the WaveShaperNode.curve setter (a Float32Array
 // or sequence copied once, or null).
 func (w *Window) waSetCurve(c *Call, h *audioNodeHost, v js.Value) {
 	if v.IsNull() {
 		webaudio.SetWaveShaperCurve(h.n, nil)
 		h.curve = js.Null
+		w.waSetNodeCharge(&h.curveCharge, h.n, 0)
 		return
 	}
 	if h.curve.IsObject() {
 		c.DOMError("InvalidStateError", "Failed to set the 'curve' property on 'WaveShaperNode': The curve can only be set once.")
 	}
 	curve := c.floatSeq(v, "WaveShaperNode.curve", 1<<22)
+	bytes := int64(len(curve)) * 4
+	if !w.waFits(bytes) {
+		c.Throw(DOMErr("NotSupportedError", "Failed to set the 'curve' property on 'WaveShaperNode': not enough memory for the curve."))
+	}
 	if err := webaudio.SetWaveShaperCurve(h.n, curve); err != nil {
 		c.DOMError("InvalidStateError", fmt.Sprintf("Failed to set the 'curve' property on 'WaveShaperNode': The curve length provided (%d) is less than the minimum bound (2).", len(curve)))
 	}
+	w.waSetNodeCharge(&h.curveCharge, h.n, bytes)
 	b := make([]byte, 4*len(curve))
 	for i, f := range curve {
 		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))

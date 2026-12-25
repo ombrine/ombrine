@@ -677,6 +677,9 @@ func (s *convSrc) yccChroma(j, r0, r1 int, u, v []byte) {
 // declared frame size and the payload length) and converts the result.
 func convertMJPEG(dst *Frame, src *RawImage, rot int) error {
 	data := src.Planes[0]
+	if len(data) > media.MaxSampleSize {
+		return ErrTooLarge
+	}
 	if len(data) < 4 || data[0] != 0xff || data[1] != 0xd8 {
 		return Corruptf("convert: MJPEG frame does not start with a JPEG SOI marker")
 	}

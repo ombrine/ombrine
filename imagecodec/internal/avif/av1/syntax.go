@@ -386,6 +386,17 @@ func (p *HeaderParser) Parse(tu []byte) (res *TemporalUnit, err error) {
 				int64(f.UpscaledWidth)*int64(f.FrameHeight) > limits.MaxPixels {
 				return false, common.Errorf(common.ErrLimit, "av1: frame %dx%d exceeds the limits", f.UpscaledWidth, f.FrameHeight)
 			}
+			// Validate film grain parameters before exporting them to hardware
+			// decoders (point counts, strictly increasing point values, 4:2:0 rule).
+			if f.grainParams.ApplyGrain {
+				if err := f.grainParams.Validate(); err != nil {
+					return false, errFormat("invalid film grain parameters")
+				}
+				if d.seq != nil && !d.seq.mono_chrome && d.seq.subsampling_x == 1 && d.seq.subsampling_y == 1 &&
+					(f.grainParams.NumCbPoints == 0) != (f.grainParams.NumCrPoints == 0) {
+					return false, errFormat("invalid 4:2:0 film grain chroma points")
+				}
+			}
 			p.frames = append(p.frames, ParsedFrame{Header: p.export()})
 			ranges = append(ranges, tileRange{first: len(p.tiles)})
 			seenFrameHeader = true

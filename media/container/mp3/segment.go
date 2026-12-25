@@ -2,6 +2,7 @@ package mp3
 
 import (
 	"errors"
+	"slices"
 
 	"browser/media"
 	mp3dec "browser/media/codec/audio/mp3"
@@ -32,9 +33,13 @@ type SegmentParser struct {
 // NewSegmentParser returns a parser for an audio/mpeg SourceBuffer.
 func NewSegmentParser() *SegmentParser { return &SegmentParser{} }
 
+// BufferedBytes reports the parser's retained buffer capacity for MSE
+// budget accounting.
+func (p *SegmentParser) BufferedBytes() int { return cap(p.buf) }
+
 // Reset discards partially received data.
 func (p *SegmentParser) Reset() {
-	p.buf = p.buf[:0]
+	p.buf = nil
 	p.skip = 0
 }
 
@@ -89,22 +94,47 @@ func (p *SegmentParser) Append(b []byte, h media.SegmentHandler) error {
 			break
 		}
 		if !p.haveInit || !mp3dec.Compatible(p.hdr0[:], buf) || hd.Channels != p.h0.Channels {
-			if err := p.flush(h); err != nil {
-				return err
+			if len(p.out) > 0 {
+				buf = p.compact(buf)
+				if err := p.flush(h); err != nil {
+					return err
+				}
 			}
 			if err := p.init(buf, hd, h); err != nil {
+				p.compact(buf)
 				return err
 			}
 		}
 		p.emit(buf[:hd.FrameSize], hd)
 		buf = buf[hd.FrameSize:]
 	}
-	n := copy(p.buf, buf)
-	p.buf = p.buf[:n]
+	p.compact(buf)
 	if len(p.buf) > maxPending {
 		return errors.Join(media.ErrInvalid, errors.New("mp3: no frame in buffered data"))
 	}
 	return p.flush(h)
+}
+
+// compact drops the consumed prefix before rem and shrinks p.buf when more
+// than 64 KiB of consumed/slack capacity would stay pinned.
+func (p *SegmentParser) compact(rem []byte) []byte {
+	consumed := len(p.buf) - len(rem)
+	if len(rem) == 0 {
+		p.buf = p.buf[:0]
+		if cap(p.buf) > 64<<10 {
+			p.buf = nil
+		}
+		return p.buf
+	}
+	if consumed > 0 && cap(p.buf) > len(rem)+64<<10 {
+		p.buf = slices.Clone(rem)
+		return p.buf
+	}
+	if consumed > 0 {
+		n := copy(p.buf, rem)
+		p.buf = p.buf[:n]
+	}
+	return p.buf
 }
 
 func (p *SegmentParser) init(b []byte, hd mp3dec.Header, h media.SegmentHandler) error {

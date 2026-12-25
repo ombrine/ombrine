@@ -313,6 +313,9 @@ func max32(a, b float32) float32 {
 func isDigitalSilence(pcm []float32, lsbDepth int) bool {
 	var m float32
 	for _, v := range pcm {
+		if v != v {
+			return false
+		}
 		// celt_maxabs16 in float: MAX(max, x) and MIN(min, x).
 		if v > m {
 			m = v
@@ -356,6 +359,11 @@ func (t *tonalityAnalysis) analyze(x []float32, length, offset, c, lsbDepth int)
 		offset = 3 * offset / 2
 	}
 	t.hpEnerAccum += t.downmixAndResample(x, t.inmem[t.memFill:], min(length, anBufSize-t.memFill), offset, c)
+	if math.IsNaN(float64(t.hpEnerAccum)) || math.IsInf(float64(t.hpEnerAccum), 0) ||
+		math.IsNaN(float64(t.downmixState[0])) || math.IsInf(float64(t.downmixState[0]), 0) {
+		t.reset()
+		return
+	}
 	if t.memFill+length < anBufSize {
 		t.memFill += length
 		return
@@ -392,7 +400,10 @@ func (t *tonalityAnalysis) analyze(x []float32, length, offset, c, lsbDepth int)
 	celt.FFT480(in, out)
 	re := func(i int) float32 { return out[2*i] }
 	im := func(i int) float32 { return out[2*i+1] }
-	if out[0] != out[0] {
+	if out[0] != out[0] || math.IsInf(float64(out[0]), 0) || math.IsNaN(float64(t.hpEnerAccum)) || math.IsInf(float64(t.hpEnerAccum), 0) {
+		// Reset analyzer state so a single NaN/Inf frame does not permanently
+		// poison inmem, downmixState, or hpEnerAccum for subsequent clean audio.
+		t.reset()
 		info.Valid = false
 		return
 	}

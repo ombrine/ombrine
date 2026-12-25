@@ -215,6 +215,7 @@ const maxDurationScan = 4096
 // kept for seeking.
 func (d *Demuxer) scanDuration() {
 	var end time.Duration
+	totalSamples := 0
 	for i := 0; i < maxDurationScan; i++ {
 		moofOff, size, payload, err := d.scanMoof(d.idxOff)
 		if err != nil {
@@ -225,6 +226,10 @@ func (d *Demuxer) scanDuration() {
 		samples, err := parseMoof(payload, moofOff, d.mv, false)
 		if err != nil {
 			continue
+		}
+		totalSamples += len(samples)
+		if totalSamples > MaxSamples {
+			break
 		}
 		d.noteFragment(moofOff, samples)
 		for j := range samples {
@@ -373,7 +378,7 @@ func (d *Demuxer) sample(ti int, off int64, size uint32, dts int64, cto int32, d
 
 // scanMoof finds the next moof box at or after off and reads it.
 func (d *Demuxer) scanMoof(off int64) (moofOff, size int64, payload []byte, err error) {
-	for {
+	for boxes := 0; boxes < maxTopLevelBoxes; boxes++ {
 		typ, size, hdr, err := d.header(off)
 		if err != nil {
 			return 0, 0, nil, err
@@ -399,6 +404,7 @@ func (d *Demuxer) scanMoof(off int64) (moofOff, size int64, payload []byte, err 
 		}
 		off += size
 	}
+	return 0, 0, nil, io.EOF
 }
 
 // nextFragment loads the next moof after scanOff into cur.
@@ -464,6 +470,16 @@ func (d *Demuxer) setFrag(off int64, start time.Duration) {
 	d.frags[i] = fragRef{off: off, start: start}
 }
 
+func satSubDur(a, b time.Duration) time.Duration {
+	if b < 0 && a > math.MaxInt64+b {
+		return math.MaxInt64
+	}
+	if b > 0 && a < math.MinInt64+b {
+		return math.MinInt64
+	}
+	return a - b
+}
+
 // addSidx seeds the fragment index from a segment index box.
 func (d *Demuxer) addSidx(b []byte, end int64) {
 	r := reader{b: b}
@@ -501,7 +517,8 @@ func (d *Demuxer) addSidx(b []byte, end int64) {
 		if ref>>31 != 0 {
 			return // hierarchical sidx: not used
 		}
-		d.setFrag(off, ticksToDur(int64(t), ts)-editDur)
+		pts := ticksToDur(int64(t), ts)
+		d.setFrag(off, satSubDur(pts, editDur))
 		off += int64(ref & 0x7fffffff)
 		t += uint64(dur)
 	}
@@ -552,7 +569,8 @@ func (d *Demuxer) Seek(t time.Duration) (err error) {
 		d.pos[i] = len(d.tabs[i])
 	}
 	d.inFrags = true
-	for !d.idxEnd && (len(d.frags) == 0 || d.frags[len(d.frags)-1].start <= t) {
+	const maxSeekFrags = 1 << 16
+	for !d.idxEnd && len(d.frags) < maxSeekFrags && (len(d.frags) == 0 || d.frags[len(d.frags)-1].start <= t) {
 		moofOff, size, payload, err := d.scanMoof(d.idxOff)
 		if err == media.ErrNeedMore {
 			return err
