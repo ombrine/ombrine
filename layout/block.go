@@ -655,13 +655,23 @@ func markerLeftAligned(cs *css.ComputedStyle) bool {
 // firstBaseline returns the y of the first line box baseline in b (b's
 // border-box coordinates), searching in-flow block descendants.
 func firstBaseline(b *Box) (float64, bool) {
+	return firstBaselineMode(b, false)
+}
+
+func firstBaselineMode(b *Box, central bool) (float64, bool) {
 	y := 0.0
 	for depth := 0; b != nil && depth < 1000; depth++ {
 		if len(b.lines) > 0 {
 			for _, ln := range b.lines {
 				if ln.hasContent {
+					if central {
+						return y + ln.y + ln.h/2, true
+					}
 					return y + ln.baseline, true
 				}
+			}
+			if central {
+				return y + b.lines[0].y + b.lines[0].h/2, true
 			}
 			return y + b.lines[0].baseline, true
 		}
@@ -689,10 +699,18 @@ func firstBaseline(b *Box) (float64, bool) {
 
 // lastBaseline returns the last line box baseline of block container b.
 func lastBaseline(b *Box) (float64, bool) {
+	return lastBaselineMode(b, false)
+}
+
+func lastBaselineMode(b *Box, central bool) (float64, bool) {
 	y := 0.0
 	for depth := 0; b != nil && depth < 1000; depth++ {
 		if len(b.lines) > 0 {
-			return y + b.lines[len(b.lines)-1].baseline, true
+			ln := b.lines[len(b.lines)-1]
+			if central {
+				return y + ln.y + ln.h/2, true
+			}
+			return y + ln.baseline, true
 		}
 		if b.kind == kindFlex || b.kind == kindGrid || b.kind == kindTableWrapper {
 			if b.hasBase {

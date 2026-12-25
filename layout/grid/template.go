@@ -188,7 +188,8 @@ func namesAt(e css.GridTrackEntry, i int) []string {
 }
 
 // repeatSize is the size used for a track when computing auto-repeat
-// counts: its max sizing function if definite, else its min sizing
+// counts: its max sizing function if definite (floored by its min sizing
+// function if both are definite, CSS Grid §7.2.3.2), else its min sizing
 // function if definite.
 func repeatSize(ts css.TrackSize, base float64) (float64, bool) {
 	if ts.Kind == css.TrackFitContent {
@@ -197,13 +198,20 @@ func repeatSize(ts css.TrackSize, base float64) (float64, bool) {
 		}
 		return 0, false
 	}
-	if v, ok := fc.Length(ts.Max, base); ok {
-		return math.Max(v, 0), true
-	}
+	maxV, maxOK := fc.Length(ts.Max, base)
+	minV, minOK := 0.0, false
 	if ts.Kind == css.TrackMinMax {
-		if v, ok := fc.Length(ts.Min, base); ok {
-			return math.Max(v, 0), true
+		minV, minOK = fc.Length(ts.Min, base)
+	}
+	if maxOK {
+		v := math.Max(maxV, 0)
+		if minOK && minV > v {
+			v = minV
 		}
+		return v, true
+	}
+	if minOK {
+		return math.Max(minV, 0), true
 	}
 	return 0, false
 }

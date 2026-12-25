@@ -126,13 +126,13 @@ func (s *styleDecl) usedValue(name string) (string, bool) {
 	case "margin-left":
 		return u.margin(sideLeft)
 	case "padding-top":
-		return u.padding(cs.PaddingTop)
+		return u.padding(sideTop)
 	case "padding-right":
-		return u.padding(cs.PaddingRight)
+		return u.padding(sideRight)
 	case "padding-bottom":
-		return u.padding(cs.PaddingBottom)
+		return u.padding(sideBottom)
 	case "padding-left":
-		return u.padding(cs.PaddingLeft)
+		return u.padding(sideLeft)
 	case "top":
 		return u.offset(sideTop)
 	case "right":
@@ -468,16 +468,44 @@ func (u *usedBox) containingBlock() cbInfo {
 	return u.cb
 }
 
+func (u *usedBox) isGridChild() bool {
+	p := u.b.Parent
+	return p != nil && p.Style != nil && p.Style.Display.IsGridContainer()
+}
+
+func (u *usedBox) paddingLength(sd boxSide) css.Length {
+	switch sd {
+	case sideTop:
+		return u.cs.PaddingTop
+	case sideRight:
+		return u.cs.PaddingRight
+	case sideBottom:
+		return u.cs.PaddingBottom
+	}
+	return u.cs.PaddingLeft
+}
+
 func (u *usedBox) size(width bool) (string, bool) {
 	if !u.isBox() {
 		return "", false
 	}
 	cs := u.cs
+	var v float64
+	if u.isGridChild() && cs.BoxSizing != css.BoxSizingBorderBox &&
+		(cs.PaddingLeft.HasPercent() || cs.PaddingRight.HasPercent() || cs.PaddingTop.HasPercent() || cs.PaddingBottom.HasPercent()) {
+		if _, bo, pad, ok := u.t.BoxEdges(u.el); ok {
+			if width {
+				v = u.bb.W() - bo[sideLeft] - bo[sideRight] - pad[sideLeft] - pad[sideRight]
+			} else {
+				v = u.bb.H() - bo[sideTop] - bo[sideBottom] - pad[sideTop] - pad[sideBottom]
+			}
+			return pxValue(math.Max(0, v)), true
+		}
+	}
 	cbw := 0.0
 	if cs.PaddingLeft.HasPercent() || cs.PaddingRight.HasPercent() || cs.PaddingTop.HasPercent() || cs.PaddingBottom.HasPercent() {
 		cbw = u.containingBlock().r.W()
 	}
-	var v float64
 	if width {
 		v = u.bb.W()
 		if cs.BoxSizing != css.BoxSizingBorderBox {
@@ -492,9 +520,15 @@ func (u *usedBox) size(width bool) (string, bool) {
 	return pxValue(math.Max(0, v)), true
 }
 
-func (u *usedBox) padding(l css.Length) (string, bool) {
+func (u *usedBox) padding(sd boxSide) (string, bool) {
+	l := u.paddingLength(sd)
 	if l.Unit == css.UnitPx {
 		return "", false
+	}
+	if u.isGridChild() {
+		if _, _, pad, ok := u.t.BoxEdges(u.el); ok {
+			return pxValue(math.Max(0, pad[sd])), true
+		}
 	}
 	return pxValue(math.Max(0, l.ResolvePx(u.containingBlock().r.W()))), true
 }
@@ -527,6 +561,11 @@ func (u *usedBox) offsetLength(sd boxSide) css.Length {
 func (u *usedBox) usedMargin(sd boxSide) float64 {
 	l := u.marginLength(sd)
 	if !l.IsAuto() {
+		if u.isGridChild() {
+			if mar, _, _, ok := u.t.BoxEdges(u.el); ok {
+				return mar[sd]
+			}
+		}
 		return l.ResolvePx(u.containingBlock().r.W())
 	}
 	cb := u.containingBlock()

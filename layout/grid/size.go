@@ -108,8 +108,10 @@ type axItem struct {
 	prefFixed  bool    // preferred size is a fixed length
 	bpm        float64 // margins + border + padding
 
-	flex    bool // spans a flexible track
-	minimum float64
+	flex       bool // spans a flexible track
+	minimum    float64
+	limMaxC    float64 // limited max-content contribution (§11.5)
+	hasMaxCMin bool    // spans a track with max-content min sizing function
 }
 
 type sizer struct {
@@ -195,6 +197,7 @@ func (s *sizer) prepItems() {
 	for k := range s.items {
 		a := &s.items[k]
 		a.flex = false
+		a.hasMaxCMin = false
 		autoMin, allFixed := false, true
 		fixedSum := 0.0
 		for i := a.s; i < a.e; i++ {
@@ -204,6 +207,9 @@ func (s *sizer) prepItems() {
 			}
 			if t.minK == kAuto {
 				autoMin = true
+			}
+			if t.minK == kMaxContent {
+				a.hasMaxCMin = true
 			}
 			switch t.maxK {
 			case kFixed:
@@ -226,6 +232,11 @@ func (s *sizer) prepItems() {
 			a.minimum = math.Max(v, a.bpm)
 		default:
 			a.minimum = a.bpm
+		}
+		if allFixed && !a.hasMaxCMin {
+			a.limMaxC = math.Max(a.minimum, math.Min(a.maxC, fixedSum+g))
+		} else {
+			a.limMaxC = a.maxC
 		}
 	}
 }
@@ -304,6 +315,10 @@ func (s *sizer) resolveIntrinsic() {
 	minimum := func(a *axItem) float64 { return s.contribMinimum(a) }
 	minContent := func(a *axItem) float64 { return a.minC }
 	maxContent := func(a *axItem) float64 { return a.maxC }
+	maxContentForMin := maxContent
+	if s.constraint == cMaxContent {
+		maxContentForMin = func(a *axItem) float64 { return a.limMaxC }
+	}
 	for start := 0; start < len(multi); {
 		span := s.items[multi[start]].e - s.items[multi[start]].s
 		end := start
@@ -313,7 +328,7 @@ func (s *sizer) resolveIntrinsic() {
 		grp := multi[start:end]
 		s.distribute(grp, isIntrinsicMin, minimum, false, false, isIntrinsicMax)
 		s.distribute(grp, minOrMaxContentMin, minContent, false, false, isIntrinsicMax)
-		s.distribute(grp, maxContentMin, maxContent, false, false, isMaxContentMax)
+		s.distribute(grp, maxContentMin, maxContentForMin, false, false, isMaxContentMax)
 		for i := range s.tr {
 			if s.tr[i].limit < s.tr[i].base {
 				s.tr[i].limit = s.tr[i].base
@@ -368,10 +383,6 @@ func (s *sizer) distribute(grp []int, filter func(*track) bool, contrib func(*ax
 		for i := a.s; i < a.e; i++ {
 			sum += aff(&s.tr[i])
 		}
-		extra := contrib(a) - sum
-		if !(extra > 1e-9) {
-			continue
-		}
 		s.idx = s.idx[:0]
 		for i := a.s; i < a.e; i++ {
 			t := &s.tr[i]
@@ -380,6 +391,20 @@ func (s *sizer) distribute(grp []int, filter func(*track) bool, contrib func(*ax
 			}
 		}
 		if len(s.idx) == 0 {
+			continue
+		}
+		extra := contrib(a) - sum
+		if !(extra > 1e-9) {
+			if limits {
+				// Even with zero extra space, an affected track with an
+				// infinite growth limit is updated to base + 0 (§11.5.1).
+				for _, i := range s.idx {
+					if math.IsInf(s.tr[i].limit, 1) {
+						s.tr[i].touched = true
+						any = true
+					}
+				}
+			}
 			continue
 		}
 		m := len(s.idx)
@@ -564,8 +589,6 @@ func (s *sizer) maximize() {
 	if s.constraint == cLayout {
 		if f, ok := s.definiteFree(false); ok {
 			free = f
-		} else if s.maxAvail >= 0 && !math.IsInf(s.maxAvail, 1) {
-			free = s.maxAvail - s.sumBase() - s.totalGaps()
 		}
 	}
 	if !(free > 0) {

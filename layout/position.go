@@ -107,6 +107,9 @@ func (l *lctx) cbRect(cb *Box) (x, y, w, h float64) {
 	if cb == nil {
 		return 0, 0, l.vp.W, l.vp.H
 	}
+	if cb == l.vertCB {
+		return -l.vertPad.Left, -l.vertPad.Top, cb.W + l.vertPad.H(), cb.H + l.vertPad.V()
+	}
 	if cb.kind == kindInline {
 		var g geom4
 		root := cb.ifcRoot
@@ -158,7 +161,7 @@ func (l *lctx) layoutAbsBox(c *Box, cb *Box, ap *anchorPlace) {
 		}
 	}()
 	rx, ry, cbW, cbH := l.cbRect(cb)
-	prx, pry := rx, ry // the padding box origin
+	prx, pry, pcbW := rx, ry, cbW // the padding box origin and width
 	if cb != nil && cb.kind == kindGrid && cb.gridAbs() != nil {
 		// the grid area named by the box's placement is its containing
 		// block, also for descendants that are not grid items (CSS Grid
@@ -191,10 +194,13 @@ func (l *lctx) layoutAbsBox(c *Box, cb *Box, ap *anchorPlace) {
 	sx := px + stx - rx // static position relative to the CB padding box
 	sy := py + sty - ry
 	// an abspos child of a grid container has its static position in its
-	// grid area (the containing block), aligned by justify-self and
-	// align-self (CSS Grid §9.4, as in Blink and Gecko)
-	gridStatic := cb != nil && cb.kind == kindGrid && c.Parent == cb && cb.gridAbs() != nil
-	if gridStatic {
+	// grid area when the grid container is its containing block, or in
+	// the grid container's content box otherwise, aligned by justify-self
+	// and align-self (CSS Grid §9.4, as in Blink and Gecko)
+	gridStaticCB := cb != nil && cb.kind == kindGrid && c.Parent == cb && cb.gridAbs() != nil
+	gridStaticParent := c.Parent != nil && c.Parent.kind == kindGrid && c.Parent != cb
+	gridStatic := gridStaticCB || gridStaticParent
+	if gridStaticCB {
 		sx, sy = 0, 0
 	}
 	cs := c.Style
@@ -396,15 +402,26 @@ func (l *lctx) layoutAbsBox(c *Box, cb *Box, ap *anchorPlace) {
 		left = keep(left, c.W+c.margin.H(), imX0, imX1, acX, acLoX, acHiX, ocx0-rx, ocx1-rx, ap.alignX.unsafe)
 	}
 	fax, fay, fcStatic := flexStaticAlign(c)
-	var srw, srh float64 // static position rectangle (flex container content box)
+	var jSafe, aSafe bool
+	var srw, srh float64 // static position rectangle
 	if gridStatic {
-		fax, fay = gridStaticAlign(c)
+		fax, fay, jSafe, aSafe = gridStaticAlign(c)
 		fcStatic = true
-		srw, srh = cbW, cbH
+		if gridStaticCB {
+			srw, srh = cbW, cbH
+		} else {
+			srw, srh = c.Parent.contentW(), c.Parent.contentH()
+		}
 		if !okL && !okR {
 			left = sx + fax*(srw-c.W-mh)
-			if c.Style.JustifySelf.Safe && rx+left < prx {
-				left = prx - rx // safe: do not overflow the padding box start
+			if jSafe {
+				if rtl {
+					if rx+left+c.W+mh > prx+pcbW {
+						left = prx + pcbW - rx - c.W - mh
+					}
+				} else if rx+left < prx {
+					left = prx - rx // safe: do not overflow the padding box start
+				}
 			}
 		}
 	} else if fcStatic {
@@ -463,7 +480,7 @@ func (l *lctx) layoutAbsBox(c *Box, cb *Box, ap *anchorPlace) {
 		if fcStatic {
 			top = sy + fay*(srh-h-mv)
 		}
-		if gridStatic && c.Style.AlignSelf.Safe && ry+top < pry {
+		if gridStatic && aSafe && ry+top < pry {
 			top = pry - ry
 		}
 	case !okT:
@@ -581,22 +598,114 @@ func flexStaticAlign(c *Box) (ax, ay float64, ok bool) {
 }
 
 // gridStaticAlign returns where the static position of abspos box c, a
-// child of a grid container, lies in its grid area, as fractions of the
-// free space on each physical axis, from justify-self and align-self
-// (normal and stretch align to the start).
-func gridStaticAlign(c *Box) (ax, ay float64) {
+// child of a grid container, lies in its static-position rectangle, as
+// fractions of the free space on each physical axis, from justify-self
+// and align-self (normal and stretch align to the start), along with
+// their safe overflow flags.
+func gridStaticAlign(c *Box) (ax, ay float64, jSafe, aSafe bool) {
 	ps := c.Parent.Style
+	j := c.Style.JustifySelf
+	if j.Keyword == css.AlignKeywordAuto {
+		j = ps.JustifyItems
+		if j.Keyword == css.AlignKeywordLegacy || j.Keyword == css.AlignKeywordAuto {
+			j.Keyword = css.AlignKeywordNormal
+		}
+	}
+	a := c.Style.AlignSelf
+	if a.Keyword == css.AlignKeywordAuto {
+		a = ps.AlignItems
+	}
+	if vk := vertKind(ps.WritingMode); vk != vertNone {
+		// Physical coordinates for an escaping abspos child of a vertical
+		// grid container: align-* maps to physical X (block axis) and
+		// justify-* maps to physical Y (inline axis).
+		bStart := 0.0
+		if vk == vertRL {
+			bStart = 1
+		}
+		// Child's start along physical X (block axis for vertical, inline for horizontal).
+		cBlockX := 0.0
+		switch vertKind(c.Style.WritingMode) {
+		case vertRL:
+			cBlockX = 1
+		case vertNone:
+			if c.Style.Direction == css.DirectionRtl {
+				cBlockX = 1
+			}
+		}
+		switch a.Keyword {
+		case css.AlignKeywordEnd, css.AlignKeywordFlexEnd, css.AlignKeywordLastBaseline:
+			ax = 1 - bStart
+		case css.AlignKeywordSelfStart:
+			ax = cBlockX
+		case css.AlignKeywordSelfEnd:
+			ax = 1 - cBlockX
+		case css.AlignKeywordCenter, css.AlignKeywordAnchorCenter:
+			ax = 0.5
+		case css.AlignKeywordLeft:
+			ax = 0
+		case css.AlignKeywordRight:
+			ax = 1
+		default:
+			ax = bStart
+		}
+		iStart := 0.0
+		if (vk == vertSLR) != (ps.Direction == css.DirectionRtl) {
+			iStart = 1
+		}
+		lineLeft := 0.0
+		if vk == vertSLR {
+			lineLeft = 1
+		}
+		cInlineY := 0.0
+		switch vertKind(c.Style.WritingMode) {
+		case vertRL, vertLR:
+			if c.Style.Direction == css.DirectionRtl {
+				cInlineY = 1
+			}
+		case vertSLR:
+			if c.Style.Direction != css.DirectionRtl {
+				cInlineY = 1
+			}
+		}
+		switch j.Keyword {
+		case css.AlignKeywordEnd, css.AlignKeywordFlexEnd, css.AlignKeywordLastBaseline:
+			ay = 1 - iStart
+		case css.AlignKeywordSelfStart:
+			ay = cInlineY
+		case css.AlignKeywordSelfEnd:
+			ay = 1 - cInlineY
+		case css.AlignKeywordCenter, css.AlignKeywordAnchorCenter:
+			ay = 0.5
+		case css.AlignKeywordLeft:
+			ay = lineLeft
+		case css.AlignKeywordRight:
+			ay = 1 - lineLeft
+		default:
+			ay = iStart
+		}
+		return ax, ay, a.Safe, j.Safe
+	}
 	start := 0.0
 	if ps.Direction == css.DirectionRtl {
 		start = 1
 	}
-	j := c.Style.JustifySelf
-	if j.Keyword == css.AlignKeywordAuto {
-		j = ps.JustifyItems
-	}
+	jSafe = j.Safe
 	switch j.Keyword {
-	case css.AlignKeywordEnd, css.AlignKeywordFlexEnd, css.AlignKeywordSelfEnd:
+	case css.AlignKeywordEnd, css.AlignKeywordFlexEnd, css.AlignKeywordLastBaseline:
 		ax = 1 - start
+	case css.AlignKeywordSelfStart:
+		if c.Style.Direction != ps.Direction {
+			ax = 1 - start
+		} else {
+			ax = start
+		}
+	case css.AlignKeywordSelfEnd:
+		if c.Style.Direction != ps.Direction {
+			ax = start
+		} else {
+			ax = 1 - start
+		}
 	case css.AlignKeywordCenter, css.AlignKeywordAnchorCenter:
 		ax = 0.5
 	case css.AlignKeywordLeft:
@@ -606,17 +715,14 @@ func gridStaticAlign(c *Box) (ax, ay float64) {
 	default:
 		ax = start
 	}
-	a := c.Style.AlignSelf
-	if a.Keyword == css.AlignKeywordAuto {
-		a = ps.AlignItems
-	}
+	aSafe = a.Safe
 	switch a.Keyword {
 	case css.AlignKeywordEnd, css.AlignKeywordFlexEnd, css.AlignKeywordSelfEnd, css.AlignKeywordLastBaseline:
 		ay = 1
 	case css.AlignKeywordCenter, css.AlignKeywordAnchorCenter:
 		ay = 0.5
 	}
-	return ax, ay
+	return ax, ay, jSafe, aSafe
 }
 
 // processInlineCBs lays out abspos boxes whose containing block is an

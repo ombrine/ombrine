@@ -239,6 +239,9 @@ func firstLineDerived(s, fl, bs *css.ComputedStyle) *css.ComputedStyle {
 	if fl.FontSize != bs.FontSize {
 		d.FontSize = fl.FontSize
 	}
+	if fl.LineHeight != bs.LineHeight {
+		d.LineHeight = fl.LineHeight
+	}
 	if fl.FontWeight != bs.FontWeight {
 		d.FontWeight = fl.FontWeight
 	}
@@ -289,7 +292,7 @@ func sameStrings(a, b []string) bool {
 // firstLineChangesMetrics reports whether the derived first-line styles
 // can change line breaking (otherwise only paint properties change).
 func firstLineChangesMetrics(fl, bs *css.ComputedStyle) bool {
-	return fl.FontSize != bs.FontSize || fl.FontWeight != bs.FontWeight || fl.FontStyle != bs.FontStyle ||
+	return fl.FontSize != bs.FontSize || fl.LineHeight != bs.LineHeight || fl.FontWeight != bs.FontWeight || fl.FontStyle != bs.FontStyle ||
 		fl.FontStretch != bs.FontStretch || fl.FontVariantCaps != bs.FontVariantCaps || !sameStrings(fl.FontFamily, bs.FontFamily) ||
 		fl.LetterSpacing != bs.LetterSpacing || fl.WordSpacing != bs.WordSpacing
 }

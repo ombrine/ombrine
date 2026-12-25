@@ -159,6 +159,11 @@ type Container struct {
 	// Tracks (grid containers), when set, meters the tracks of the grid
 	// containers being laid out at once (nested in each other's items).
 	Tracks *TrackMeter
+
+	// CentralBaseline reports whether the container uses a central baseline
+	// (vertical-rl / vertical-lr without text-orientation: sideways), so
+	// synthesized item baselines lie at the border-box center (h/2).
+	CentralBaseline bool
 }
 
 // TrackMeter bounds the tracks of the grid containers whose layouts are in
@@ -305,6 +310,9 @@ type ContainerResult struct {
 	// track lists to each line of Columns / Rows (len(tracks)+1 entries;
 	// nil when no line has a name).
 	ColumnNames, RowNames [][]string
+	// GridW / GridH (grid containers) are the inline / block extent of
+	// the grid tracks in content-box coordinates (for scrollable overflow).
+	GridW, GridH float64
 }
 
 // AbsArea is the containing block of an absolutely positioned grid child

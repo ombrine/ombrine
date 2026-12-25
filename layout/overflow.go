@@ -235,6 +235,23 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 			content = content.union(geom4{ln.x, ln.y, ln.ellX1, ln.y + ln.h})
 		}
 	}
+	if b.kind == kindGrid && (b.isScrollContainer() || b.clipsOverflow()) {
+		if g := b.grid(); g != nil && (g.gridW > 0 || g.gridH > 0) {
+			// The grid itself (all tracks and gutters) contributes to the
+			// grid container's scrollable overflow area (CSS Grid §6.1).
+			if b.vert == vertLR {
+				// vertLR mirrors logical y into [cw-y1, cw-y0] before vmat.
+				cw := b.contentW()
+				content = content.union(geom4{0, cw - g.gridH, g.gridW, cw})
+			} else {
+				cx, cy := b.contentX(), b.contentY()
+				if b.vert != vertNone {
+					cx, cy = 0, 0
+				}
+				content = content.union(geom4{cx, cy, cx + g.gridW, cy + g.gridH})
+			}
+		}
+	}
 	if b.vert != vertNone && !content.empty() {
 		r := b.vmat().TransformRect(geom.Rect{Min: geom.Pt(content.x0, content.y0), Max: geom.Pt(content.x1, content.y1)})
 		content = geom4{r.Min.X, r.Min.Y, r.Max.X, r.Max.Y}

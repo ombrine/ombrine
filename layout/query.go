@@ -364,10 +364,20 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 	return pb.Node, geom.RectXYWH(x-pb.ax-pb.border.Left, y-pb.ay-pb.border.Top, w, h)
 }
 
+// spatialParent returns the ancestor whose coordinate space b is placed in:
+// for an abspos box this is its containing block (skipping intermediate
+// vertical roots it escapes), otherwise its parent box.
+func spatialParent(b *Box) *Box {
+	if b.abspos {
+		return absCB(b)
+	}
+	return b.Parent
+}
+
 // inVerticalRoot reports whether b lies inside the content of a vertical
 // writing-mode root (vertical.go).
 func inVerticalRoot(b *Box) bool {
-	for a, n := b.Parent, 0; a != nil && n < 100000; a, n = a.Parent, n+1 {
+	for a, n := spatialParent(b), 0; a != nil && n < 100000; a, n = spatialParent(a), n+1 {
 		if a.vert != vertNone {
 			return true
 		}
@@ -378,7 +388,7 @@ func inVerticalRoot(b *Box) bool {
 // verticalToPhysical maps rect r of box b from the layout coordinates of
 // its enclosing vertical roots to physical document coordinates.
 func verticalToPhysical(b *Box, r geom.Rect) geom.Rect {
-	for a, n := b.Parent, 0; a != nil && n < 100000; a, n = a.Parent, n+1 {
+	for a, n := spatialParent(b), 0; a != nil && n < 100000; a, n = spatialParent(a), n+1 {
 		if a.vert != vertNone {
 			m := geom.Translate(a.ax, a.ay).Mul(a.vmat()).Mul(geom.Translate(-a.ax, -a.ay))
 			r = m.TransformRect(r)
@@ -707,6 +717,36 @@ func (t *Tree) BoxEdges(n *dom.Node) (margin, border, padding [4]float64, ok boo
 	default:
 		p.Right = math.Max(0, p.Right-b.sbW())
 		p.Bottom = math.Max(0, p.Bottom-b.sbH())
+	}
+	// Boxes logicalized inside a vertical writing-mode root store their
+	// margins, borders and paddings in logical coordinates; rotate them
+	// back to physical sides (inverse of logicalStyle in vertical.go).
+	if b.vert == vertNone && b.Style != nil && b.Style.WritingMode == css.WritingModeHorizontalTb && t.r != nil {
+		if orig := t.r.Style(n); orig != nil {
+			if vk := vertKind(orig.WritingMode); vk != vertNone {
+				for anc, steps := b.Parent, 0; anc != nil && steps < 100000; anc, steps = anc.Parent, steps+1 {
+					if anc.vert == vertNone {
+						continue
+					}
+					if anc.vert == vk || (anc.vert == vertRL && vk == vertLR) || (anc.vert == vertLR && vk == vertRL) {
+						ak := anc.vert
+						unrot := func(e fc.Edges) fc.Edges {
+							switch ak {
+							case vertRL:
+								return fc.Edges{Top: e.Left, Right: e.Top, Bottom: e.Right, Left: e.Bottom}
+							case vertLR:
+								return fc.Edges{Top: e.Left, Right: e.Bottom, Bottom: e.Right, Left: e.Top}
+							case vertSLR:
+								return fc.Edges{Top: e.Right, Right: e.Bottom, Bottom: e.Left, Left: e.Top}
+							}
+							return e
+						}
+						m, bo, p = unrot(m), unrot(bo), unrot(p)
+					}
+					break
+				}
+			}
+		}
 	}
 	return arr(m), arr(bo), arr(p), true
 }

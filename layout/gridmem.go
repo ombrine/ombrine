@@ -98,6 +98,7 @@ func (l *lctx) setGridResult(b *Box, res fc.ContainerResult) {
 	l.t.gridBytes -= gridResBytes(b)
 	if g := b.grid(); g != nil {
 		g.abs, g.cols, g.rows, g.colNames, g.rowNames = nil, nil, nil, nil, nil
+		g.gridW, g.gridH = 0, 0
 	}
 	nb := gridTrackBytes(res.Columns, res.Rows, res.ColumnNames, res.RowNames)
 	if !l.gridRoom(nb) {
@@ -108,6 +109,7 @@ func (l *lctx) setGridResult(b *Box, res fc.ContainerResult) {
 	g.abs = res.AbsArea
 	g.cols, g.rows = res.Columns, res.Rows
 	g.colNames, g.rowNames = res.ColumnNames, res.RowNames
+	g.gridW, g.gridH = res.GridW, res.GridH
 }
 
 // setSubgrid stores the subgrid tracks s of b and reports whether they

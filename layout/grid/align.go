@@ -103,8 +103,10 @@ func alignOffset(k alignKind, free float64, safe, autoStart, autoEnd bool) float
 			case autoStart:
 				return free
 			}
-			return 0
 		}
+		// Auto margins absorb positive free space and resolve to zero on
+		// overflow, ignoring justify-self / align-self (CSS Grid §10.2).
+		return 0
 	}
 	var off float64
 	switch k {

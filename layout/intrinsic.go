@@ -89,6 +89,14 @@ func (l *lctx) contentWidthsH(b *Box, cbW, cbH float64) (float64, float64) {
 func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, float64) {
 	l.depth++
 	defer func() { l.depth-- }()
+	if basisH >= 0 {
+		l.work++
+		l.t.tick()
+		if l.overBudget() {
+			l.degraded++
+			return 0, 0
+		}
+	}
 	if l.depth > maxLayoutDepth {
 		l.degraded++
 		return 0, 0
@@ -170,6 +178,23 @@ func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, floa
 		if b.kind == kindFlex {
 			mn, mx = flex.IntrinsicWidths(c, items)
 		} else {
+			bpV := fc.Border(b.Style).V() + fc.Padding(b.Style, 0).V()
+			lo, hi := fc.MinMaxHeight(b.Style, basisH, bpV)
+			if basisH < 0 && b.Style.MinHeight.HasPercent() {
+				lo = bpV
+			}
+			if basisH < 0 && b.Style.MaxHeight.HasPercent() {
+				hi = math.Inf(1)
+			}
+			if !b.Style.Height.IsAuto() {
+				if h, ok := fc.Height(b.Style, basisH, bpV); ok {
+					c.ContentH = math.Max(0, fc.ClampSize(h, lo, hi)-bpV)
+				}
+			}
+			c.MinH = math.Max(0, lo-bpV)
+			if !math.IsInf(hi, 1) {
+				c.MaxH = math.Max(0, hi-bpV)
+			}
 			mn, mx = grid.IntrinsicWidths(c, items)
 		}
 	case kindTableWrapper:

@@ -91,7 +91,7 @@ parsing directories of the css rows below it, and "dom (all)" includes the dom r
 | css/css-color-hdr | 25 | 0 | 7 | 0 | 0 | 406 | 406 | 100.0% | 18 | 18 | 100.0% |
 | css/CSS2 | 6324 | 0 | 77 | 0 | 0 | 2575 | 1732 | 67.3% | 6247 | 5444 | 87.1% |
 | css/css-flexbox | 1450 | 0 | 393 | 0 | 0 | 4940 | 3277 | 66.3% | 1057 | 554 | 52.4% |
-| css/css-grid | 2723 | 0 | 780 | 0 | 6 | 16052 | 13070 | 81.4% | 1943 | 791 | 40.7% |
+| css/css-grid | 2723 | 0 | 780 | 0 | 6 | 16052 | 13538 | 84.3% | 1943 | 896 | 46.1% |
 | css/css-backgrounds | 674 | 0 | 65 | 0 | 0 | 3434 | 2325 | 67.7% | 609 | 377 | 61.9% |
 | css/css-box | 96 | 0 | 53 | 0 | 0 | 982 | 573 | 58.4% | 43 | 0 | 0.0% |
 | css/css-text | 2081 | 0 | 379 | 10 | 0 | 4875 | 3411 | 70.0% | 1692 | 729 | 43.1% |
@@ -114,10 +114,12 @@ Totals:
   (The re-measured rows above replace their part of the full run; WebCryptoAPI was
   re-measured after the Web Crypto fixes, 44139 to 61430; url after the URL parser
   work, 10766 to 13180, and urlpattern joined apis with 1635 of 1639.)
-- **layout + acid:** 40268 of 57793 subtests pass, and 8475 of 12678 reftests pass.
-  The combined rate is 69.2%. (css/css-grid re-measured on 2026-12-23 after the grid
-  fixes: subtests 7886 to 11805, reftests 513 to 746; then (lab) after subgrid:
-  subtests 13070, reftests 791; css/CSS2 and svg re-measured
+- **layout + acid:** 40736 of 57793 subtests pass, and 8580 of 12678 reftests pass.
+  The combined rate is 70.0%. (css/css-grid re-measured on 2026-12-23 after the grid
+  fixes: subtests 7886 to 11805, reftests 513 to 746; then after subgrid:
+  subtests 13070, reftests 791; then on 2026-12-25 after grid conformance fixes:
+  subtests 13538, reftests 896 — excluding out-of-scope grid-lanes/, L1/L2 is 12076/13220
+  subtests and 771/895 reftests; css/CSS2 and svg re-measured
   after the XML document work: CSS2 reftests 2888 to 5444; the rest is from the full
   run.)
 - **encoding:** 1151431 of 1151630 subtests pass. About 766k of them are generated

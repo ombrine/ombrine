@@ -15,8 +15,11 @@ var layoutHook func(b *Box, hit bool)
 
 // item adapts a Box to fc.Item.
 type item struct {
-	l *lctx
-	b *Box
+	l       *lctx
+	b       *Box
+	lastCBW float64
+	lastCBH float64
+	hasLast bool
 }
 
 func (it *item) Style() *css.ComputedStyle { return it.b.Style }
@@ -33,6 +36,7 @@ func (it *item) ContentWidthsH(cbW, cbH float64) (float64, float64) {
 func (it *item) CompressedMinContent() (float64, bool) { return compressedMin(it.b) }
 
 func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
+	it.lastCBW, it.lastCBH, it.hasLast = cbW, cbH, true
 	l, b := it.l, it.b
 	if l.mmHOK {
 		// a measurement inside intrinsic sizing: its own layout does not
@@ -284,26 +288,64 @@ func (it *item) IsReplaced() bool {
 	return true
 }
 
+// useCentralBaseline reports whether b is inside a vertical-rl / vertical-lr
+// formatting context using a central baseline (text-orientation != sideways).
+func useCentralBaseline(b *Box) bool {
+	if b.Style != nil && b.Style.TextOrientation == css.TextOrientationSideways {
+		return false
+	}
+	for p, n := b.Parent, 0; p != nil && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
+		if p.vert == vertRL || p.vert == vertLR {
+			return true
+		}
+		if p.vert != vertNone {
+			return false
+		}
+	}
+	return false
+}
+
+func clampScrollBaseline(b *Box, v float64) float64 {
+	if b.isScrollContainer() && !lineClampBox(b.Style) {
+		return math.Max(0, math.Min(b.H, v))
+	}
+	return v
+}
+
 func boxFirstBaseline(b *Box) (float64, bool) {
+	var v float64
+	var ok bool
 	switch b.kind {
 	case kindFlex, kindGrid, kindTableWrapper:
-		return b.baseline, b.hasBase
+		v, ok = b.baseline, b.hasBase
 	case kindReplaced:
 		return 0, false
+	default:
+		v, ok = firstBaselineMode(b, useCentralBaseline(b))
 	}
-	return firstBaseline(b)
+	if !ok {
+		return 0, false
+	}
+	return clampScrollBaseline(b, v), true
 }
 
 func boxLastBaseline(b *Box) (float64, bool) {
+	var v float64
+	var ok bool
 	switch b.kind {
 	case kindFlex, kindGrid:
-		return b.baseline + b.lastOff, b.hasBase
+		v, ok = b.baseline+b.lastOff, b.hasBase
 	case kindTableWrapper:
-		return b.baseline, b.hasBase
+		v, ok = b.baseline, b.hasBase
 	case kindReplaced:
 		return 0, false
+	default:
+		v, ok = lastBaselineMode(b, useCentralBaseline(b))
 	}
-	return lastBaseline(b)
+	if !ok {
+		return 0, false
+	}
+	return clampScrollBaseline(b, v), true
 }
 
 // fcItems returns the in-flow children of a flex/grid container as items.
@@ -322,8 +364,10 @@ func (l *lctx) container(b *Box, cbH, forcedH float64) fc.Container {
 	defH, has := l.definiteContentH(b, cbH, forcedH)
 	bp := b.border.V() + b.padding.V()
 	lo, hi := l.minMaxH(b, cbH)
+	centralBase := (b.vert == vertRL || b.vert == vertLR || useCentralBaseline(b)) &&
+		(b.Style == nil || b.Style.TextOrientation != css.TextOrientationSideways)
 	c := fc.Container{Style: b.Style, ContentW: b.contentW(), ContentH: -1, MinH: math.Max(0, lo-bp), MaxH: hi - bp,
-		OffsetX: b.contentX(), OffsetY: b.contentY(), Tracks: l.gridMeter()}
+		OffsetX: b.contentX(), OffsetY: b.contentY(), Tracks: l.gridMeter(), CentralBaseline: centralBase}
 	if has {
 		c.ContentH = defH
 	}
@@ -342,7 +386,7 @@ func (l *lctx) layoutFlex(b *Box, cbH, forcedH float64) {
 		}
 	}
 	res := flex.Layout(c, l.fcItems(b))
-	l.finishFC(b, res, cbH, forcedH)
+	l.finishFC(b, res, cbH, forcedH, true)
 }
 
 func (l *lctx) layoutGrid(b *Box, cbH, forcedH float64) {
@@ -356,12 +400,47 @@ func (l *lctx) layoutGrid(b *Box, cbH, forcedH float64) {
 	if b.Parent != nil && b.Parent.kind == kindGrid && !b.abspos {
 		c.Subgrid = b.subgridOf()
 	}
-	res := grid.Layout(c, l.fcItems(b))
+	// Automatic content-based minimum height with aspect-ratio (CSS Sizing 4
+	// §5.1): when height and min-height are auto and overflow is visible,
+	// ratioBorderH acts as a floor rather than capping content height below
+	// the rows (so align-content aligns against max(ratioH, sumRows)).
+	if forcedH < 0 && b.Style.Height.IsAuto() && b.Style.MinHeight.IsAuto() &&
+		!b.isScrollContainer() && b.Style.OverflowY != css.OverflowClip {
+		if hh, ok := ratioBorderH(b); ok {
+			bp := b.border.V() + b.padding.V()
+			lo, hi := l.minMaxH(b, cbH)
+			rh := math.Max(0, fc.ClampSize(hh, lo, hi)-bp)
+			c.ContentH = fc.Indefinite
+			c.MinH = math.Max(c.MinH, rh)
+		}
+	}
+	items := l.fcItems(b)
+	res := grid.Layout(c, items)
 	l.setGridResult(b, res) // gridmem.go
-	l.finishFC(b, res, cbH, forcedH)
+	l.finishFC(b, res, cbH, forcedH, false)
+	// Relative offsets of grid items resolve against their grid area
+	// (passed as cbW/cbH to item.Layout), not the grid container's box.
+	cw := b.contentW()
+	ch := b.contentH()
+	if h, ok := l.definiteContentH(b, cbH, forcedH); ok {
+		ch = h
+	}
+	for _, raw := range items {
+		it := raw.(*item)
+		aw, ah := cw, ch
+		if it.hasLast {
+			if it.lastCBW >= 0 {
+				aw = it.lastCBW
+			}
+			if it.lastCBH >= 0 {
+				ah = it.lastCBH
+			}
+		}
+		l.applyRelative(it.b, aw, ah)
+	}
 }
 
-func (l *lctx) finishFC(b *Box, res fc.ContainerResult, cbH, forcedH float64) {
+func (l *lctx) finishFC(b *Box, res fc.ContainerResult, cbH, forcedH float64, applyRel bool) {
 	b.H = l.usedHeight(b, res.ContentH, cbH, forcedH)
 	if !math.IsNaN(res.Baseline) {
 		b.baseline = b.contentY() + res.Baseline
@@ -370,6 +449,13 @@ func (l *lctx) finishFC(b *Box, res fc.ContainerResult, cbH, forcedH float64) {
 		if !math.IsNaN(res.LastBaseline) {
 			b.lastOff = res.LastBaseline - res.Baseline
 		}
+	} else if !math.IsNaN(res.LastBaseline) {
+		b.baseline = b.contentY() + res.LastBaseline
+		b.hasBase = true
+		b.lastOff = 0
+	}
+	if !applyRel {
+		return
 	}
 	cw := b.contentW()
 	ch := -1.0

@@ -57,6 +57,11 @@ func isVerticalRoot(b *Box) bool {
 func logicalStyle(cs *css.ComputedStyle, k uint8) *css.ComputedStyle {
 	s := cs.Clone()
 	s.WritingMode = css.WritingModeHorizontalTb
+	// sideways-rl uses an alphabetic baseline (CSS Writing Modes §4.2),
+	// unlike vertical-rl/lr which use a central baseline unless sideways.
+	if cs.WritingMode == css.WritingModeSidewaysRl {
+		s.TextOrientation = css.TextOrientationSideways
+	}
 	// text-emphasis marks: the physical side becomes the logical one
 	s.TextEmphasisPosition = 0
 	if !cs.TextEmphasisOver() {
@@ -89,6 +94,29 @@ func logicalStyle(cs *css.ComputedStyle, k uint8) *css.ComputedStyle {
 	s.Width, s.Height = cs.Height, cs.Width
 	s.MinWidth, s.MinHeight = cs.MinHeight, cs.MinWidth
 	s.MaxWidth, s.MaxHeight = cs.MaxHeight, cs.MaxWidth
+	// In vertical writing modes, align-* runs horizontally (left/right
+	// map to logical start/end). justify-* runs vertically along the inline
+	// axis where left/right mean line-left/line-right, so justify-* stays.
+	rotAlign := func(a css.Alignment) css.Alignment {
+		switch a.Keyword {
+		case css.AlignKeywordLeft:
+			if k == vertRL {
+				a.Keyword = css.AlignKeywordEnd
+			} else {
+				a.Keyword = css.AlignKeywordStart
+			}
+		case css.AlignKeywordRight:
+			if k == vertRL {
+				a.Keyword = css.AlignKeywordStart
+			} else {
+				a.Keyword = css.AlignKeywordEnd
+			}
+		}
+		return a
+	}
+	s.AlignSelf = rotAlign(cs.AlignSelf)
+	s.AlignItems = rotAlign(cs.AlignItems)
+	s.AlignContent = rotAlign(cs.AlignContent)
 	// corners: logical corner (a, b) is the physical corner of the
 	// physical sides mapped from logical top/bottom and left/right
 	r := map[[2]int]css.Radius{{0, 3}: cs.BorderTopLeftRadius, {0, 1}: cs.BorderTopRightRadius, {2, 1}: cs.BorderBottomRightRadius, {2, 3}: cs.BorderBottomLeftRadius}
@@ -114,37 +142,85 @@ func (t *Tree) logicalizeVertical(root *Box) {
 		return
 	}
 	cache := map[*css.ComputedStyle]*css.ComputedStyle{}
-	type item struct {
-		b *Box
-		k uint8 // writing mode of the enclosing vertical root (0: none)
+	type oppKey struct {
+		s  *css.ComputedStyle
+		pa css.Alignment
 	}
-	stack := []item{{root, 0}}
+	oppCache := map[oppKey]*css.ComputedStyle{}
+	type item struct {
+		b     *Box
+		k     uint8 // writing mode of the enclosing vertical root (0: none)
+		vroot *Box  // enclosing vertical root (nil when k == vertNone)
+	}
+	stack := []item{{root, 0, nil}}
 	for n := 0; len(stack) > 0 && n < 4_000_000; n++ {
 		it := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		b, k := it.b, it.k
+		b, k, vroot := it.b, it.k, it.vroot
 		if k == vertNone && t.keptTree(b) && b.nsub > 0 && b.sflags&subVert == 0 {
 			continue // an unchanged subtree without vertical writing modes
 		}
-		kidK := k
+		// An abspos box whose containing block escapes outside the vertical
+		// root is laid out and painted in that outer CB's space (without
+		// vroot's vmat), so it must not be logicalized into vroot's space.
+		if k != vertNone && b.abspos && !insideRoot(absCB(b), vroot) {
+			k, vroot = vertNone, nil
+		}
+		kidK, kidRoot := k, vroot
 		if k == vertNone {
 			if isVerticalRoot(b) {
 				kidK = vertKind(b.Style.WritingMode)
 				b.vert = kidK
+				kidRoot = b
 			}
-		} else if b.Style != nil && vertKind(b.Style.WritingMode) == k {
-			ls := cache[b.Style]
-			if ls == nil {
-				ls = logicalStyle(b.Style, k)
-				cache[b.Style] = ls
+		} else if b.Style != nil {
+			bk := vertKind(b.Style.WritingMode)
+			if bk == k {
+				ls := cache[b.Style]
+				if ls == nil {
+					ls = logicalStyle(b.Style, k)
+					cache[b.Style] = ls
+				}
+				b.Style = ls
+			} else if (k == vertRL && bk == vertLR) || (k == vertLR && bk == vertRL) {
+				// Parallel vertical writing mode with opposite block-flow
+				// direction: logicalize dimensions into k's space and flip
+				// self-start/self-end and first/last baseline alignment.
+				var pa css.Alignment
+				if b.Style.AlignSelf.Keyword == css.AlignKeywordAuto && b.Parent != nil && b.Parent.Style != nil {
+					if pk := b.Parent.Style.AlignItems.Keyword; pk == css.AlignKeywordBaseline || pk == css.AlignKeywordLastBaseline {
+						pa = b.Parent.Style.AlignItems
+					}
+				}
+				ok := oppKey{b.Style, pa}
+				ls := oppCache[ok]
+				if ls == nil {
+					ls = logicalStyle(b.Style, k)
+					a := ls.AlignSelf
+					if a.Keyword == css.AlignKeywordAuto && pa.Keyword != 0 {
+						a = pa
+					}
+					switch a.Keyword {
+					case css.AlignKeywordSelfStart:
+						a.Keyword = css.AlignKeywordEnd
+					case css.AlignKeywordSelfEnd:
+						a.Keyword = css.AlignKeywordStart
+					case css.AlignKeywordBaseline:
+						a.Keyword = css.AlignKeywordLastBaseline
+					case css.AlignKeywordLastBaseline:
+						a.Keyword = css.AlignKeywordBaseline
+					}
+					ls.AlignSelf = a
+					oppCache[ok] = ls
+				}
+				b.Style = ls
 			}
-			b.Style = ls
 		}
 		for i := len(b.Kids) - 1; i >= 0; i-- {
-			stack = append(stack, item{b.Kids[i], kidK})
+			stack = append(stack, item{b.Kids[i], kidK, kidRoot})
 		}
 		if b.marker() != nil {
-			stack = append(stack, item{b.marker(), kidK})
+			stack = append(stack, item{b.marker(), kidK, kidRoot})
 		}
 	}
 }
@@ -195,40 +271,108 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 	}
 	b.W = inline
 	f := &bfc{}
-	if b.kind == kindGrid {
-		// a vertical grid container: its rows run along the physical x
-		// axis; a specified physical width is its definite block size
-		forced := -1.0
-		if w, ok := l.specW(b, b.lastCBW); ok && !phys.Width.IsAuto() {
-			lo, hi := l.minMaxW(b, b.lastCBW)
+	isIntrinsicKW := func(u css.Unit) bool {
+		return u == css.UnitMinContent || u == css.UnitMaxContent || u == css.UnitFitContent
+	}
+	// A vertical root's block axis is physical width; if specified as a
+	// definite size, pass it as forcedH to the logical layout so rows and
+	// children with percentage block sizes resolve against it.
+	// (b.Style is currently ls with auto width, so read phys directly;
+	// subtract any content-box scrollbar gutter just like specW does.)
+	forced := -1.0
+	if !phys.Width.IsAuto() && !isIntrinsicKW(phys.Width.Unit) {
+		bpW := bpH - b.contentBoxGutterW()
+		if w, ok := fc.Width(phys, b.lastCBW, bpW); ok {
+			lo, hi := fc.MinMaxWidth(phys, b.lastCBW, bpW)
 			forced = math.Max(0, fc.ClampSize(w, lo, hi)-bpH)
 		}
+	}
+	if b.kind == kindGrid {
 		l.layoutGrid(b, -1, forced)
 	} else {
-		l.layoutBlockContainer(b, f, 0, 0, -1, -1)
+		l.layoutBlockContainer(b, f, 0, 0, -1, forced)
 	}
 	logicalH := b.H
 	if fb := f.bottom(css.ClearBoth); fb > logicalH && !math.IsInf(fb, 0) {
 		logicalH = fb
 	}
 	b.Style, b.border, b.padding = phys, saveB, saveP
+	if b.kind == kindGrid {
+		// Escaping abspos children (whose CB is outside b) had their static
+		// position recorded while b.border/padding were zeroed; update it
+		// to b's physical content-box origin.
+		for _, kc := range b.Kids {
+			if kc.abspos && absCB(kc) != b {
+				kc.setStatic(b.contentX(), b.contentY())
+			}
+		}
+	}
 
 	// physical width = logical block size, unless specified
 	cw := logicalH
-	if w, ok := l.specW(b, b.lastCBW); ok && !phys.Width.IsAuto() {
-		lo, hi := l.minMaxW(b, b.lastCBW)
-		cw = math.Max(0, fc.ClampSize(w, lo, hi)-bpH)
-	} else if w, ok := absInsetWidth(b, phys); ok {
-		// abspos with auto width and both left and right: the inset-
-		// modified containing block decides the width (CSS 2.1 §10.3.7)
-		lo, hi := l.minMaxW(b, b.lastCBW)
-		cw = math.Max(0, fc.ClampSize(math.Max(w, bpH), lo, hi)-bpH)
+	if !phys.Width.IsAuto() && !isIntrinsicKW(phys.Width.Unit) {
+		if w, ok := l.specW(b, b.lastCBW); ok {
+			lo, hi := l.minMaxW(b, b.lastCBW)
+			cw = math.Max(0, fc.ClampSize(w, lo, hi)-bpH)
+		}
+	} else if phys.Width.IsAuto() {
+		if w, ok := absInsetWidth(b, phys); ok {
+			// abspos with auto width and both left and right: the inset-
+			// modified containing block decides the width (CSS 2.1 §10.3.7)
+			lo, hi := l.minMaxW(b, b.lastCBW)
+			cw = math.Max(0, fc.ClampSize(math.Max(w, bpH), lo, hi)-bpH)
+		} else {
+			lo, hi := l.minMaxW(b, b.lastCBW)
+			cw = math.Max(0, fc.ClampSize(cw+bpH, lo, hi)-bpH)
+		}
 	} else {
-		lo, hi := l.minMaxW(b, b.lastCBW)
+		// width: min-content / max-content / fit-content on a vertical root
+		// uses its block-axis size (logicalH), not inline contentWidths.
+		lo, hi := fc.MinMaxWidth(phys, b.lastCBW, bpH)
 		cw = math.Max(0, fc.ClampSize(cw+bpH, lo, hi)-bpH)
 	}
+	// For vertical grids, lay out non-anchored abspos boxes whose containing
+	// block is b while b is in logical coordinates, so grid areas, cbRect
+	// and vertLR mirroring operate in the same logical space as in-flow
+	// items. Anchored boxes stay queued for block.go after mirroring
+	// (anchor.go expects mirrored anchors).
+	if b.kind == kindGrid && l.isAbsCB(b) {
+		var anchored []*Box
+		if q := l.absq[b]; len(q) > 0 {
+			rest := q[:0]
+			for _, c := range q {
+				if anchorRelevant(c.Style) {
+					anchored = append(anchored, c)
+				} else {
+					rest = append(rest, c)
+				}
+			}
+			l.absq[b] = rest
+		}
+		if len(l.absq[b]) > 0 {
+			b.Style = ls
+			b.border, b.padding = fc.Edges{}, fc.Edges{}
+			b.W, b.H = inline, cw
+			prevCB, prevPad := l.vertCB, l.vertPad
+			l.vertCB = b
+			switch k {
+			case vertRL:
+				l.vertPad = fc.Edges{Top: saveP.Right, Right: saveP.Bottom, Bottom: saveP.Left, Left: saveP.Top}
+			case vertLR:
+				l.vertPad = fc.Edges{Top: saveP.Left, Right: saveP.Bottom, Bottom: saveP.Right, Left: saveP.Top}
+			case vertSLR:
+				l.vertPad = fc.Edges{Top: saveP.Left, Right: saveP.Top, Bottom: saveP.Right, Left: saveP.Bottom}
+			}
+			l.layoutAbsFor(b)
+			l.vertCB, l.vertPad = prevCB, prevPad
+			b.Style, b.border, b.padding = phys, saveB, saveP
+		}
+		if len(anchored) > 0 {
+			l.absq[b] = append(l.absq[b], anchored...)
+		}
+	}
 	if k == vertLR {
-		mirrorBlockAxis(b, cw, 0)
+		mirrorBlockAxis(b, b, cw, 0)
 	}
 	b.W = clampf(cw + bpH)
 	b.H = clampf(inline + bpV)
@@ -262,7 +406,10 @@ func absInsetWidth(b *Box, cs *css.ComputedStyle) (float64, bool) {
 
 // mirrorBlockAxis flips the logical y positions of b's content within a
 // block size of h (recursively, so that every level is reversed).
-func mirrorBlockAxis(b *Box, h float64, depth int) {
+// root is the vertLR root being mirrored; abspos boxes whose containing
+// block lies within root are mirrored with their containing coordinate
+// space, while abspos boxes escaping above root are left untouched.
+func mirrorBlockAxis(root, b *Box, h float64, depth int) {
 	if depth > maxLayoutDepth || (depth > 0 && b.mirrored) {
 		return // cached boxes keep their mirrored content
 	}
@@ -284,10 +431,19 @@ func mirrorBlockAxis(b *Box, h float64, depth int) {
 		if c.kind == kindText || c.kind == kindInline || (c.inline && len(b.lines) > 0) {
 			continue
 		}
-		if c.abspos {
+		if c.abspos && (root.kind != kindGrid || anchorRelevant(c.Style) || !insideRoot(absCB(c), root)) {
 			continue
 		}
 		c.Y = h - c.Y - c.H
-		mirrorBlockAxis(c, c.H, depth+1)
+		mirrorBlockAxis(root, c, c.H, depth+1)
 	}
+}
+
+func insideRoot(cb, root *Box) bool {
+	for p, n := cb, 0; p != nil && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
+		if p == root {
+			return true
+		}
+	}
+	return false
 }

@@ -462,6 +462,7 @@ type gridData struct {
 	cols, rows         []float64                              // used track sizes (GridTracks)
 	colNames, rowNames [][]string                             // line names (GridLineNames)
 	subgrid            *fc.Subgrid                            // parent tracks when a subgrid (fcglue.go SetSubgrid)
+	gridW, gridH       float64                                // track extent in content-box coords (overflow.go)
 }
 
 // gridAbs returns the grid-area function of grid container b, nil when

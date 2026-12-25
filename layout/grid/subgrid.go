@@ -270,7 +270,7 @@ func (g *grid) nestedGrid(it *gItem, contentW float64, cols *fc.SubgridAxis, row
 	if rows && it.subRows {
 		sg.Rows = &fc.SubgridAxis{Names: g.subNames(it, false), Gap: g.rowGap}
 	}
-	c := fc.Container{Style: it.cs, ContentW: math.Max(0, contentW), ContentH: fc.Indefinite, MaxH: inf, Subgrid: sg}
+	c := fc.Container{Style: it.cs, ContentW: math.Max(0, contentW), ContentH: fc.Indefinite, MaxH: inf, Subgrid: sg, CentralBaseline: g.c.CentralBaseline}
 	return newGrid(c, it.subItems, contentW < 0)
 }
 

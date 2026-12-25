@@ -16,6 +16,7 @@ import (
 	"browser/css"
 	"browser/dom"
 	"browser/gfx/text"
+	"browser/layout/fc"
 	"browser/resource"
 	"browser/style"
 )
@@ -182,6 +183,12 @@ type lctx struct {
 	clamp *clampState // active -webkit-line-clamp context (lineclamp.go)
 
 	anchors *anchorIndex // anchor names and tree order of this pass (anchor.go; built on first use)
+
+	// vertCB, when set during layoutVertical, is the vertical root
+	// currently laying out its abspos descendants in logical space, and
+	// vertPad is its logical padding.
+	vertCB  *Box
+	vertPad fc.Edges
 
 	// mmH is the percentage-resolution height (containing block content
 	// height) of the box whose intrinsic widths are being computed, when
