@@ -182,7 +182,7 @@ func (rc *reconfigState) respond(seq, result uint32) {
 	rc.resps = append(rc.resps, reconfigResp{seq, result})
 }
 
-func (rc *reconfigState) onChunk(now time.Time, v []byte) {
+func (rc *reconfigState) onChunk(now time.Time, v []byte, seenReq *bool) {
 	ps, _ := parseParams(v)
 	if len(ps) > 2 {
 		ps = ps[:2]
@@ -190,9 +190,10 @@ func (rc *reconfigState) onChunk(now time.Time, v []byte) {
 	for _, p := range ps {
 		switch p.typ {
 		case ptOutgoingReset:
-			if len(p.value) < 12 {
+			if *seenReq || len(p.value) < 12 {
 				continue
 			}
+			*seenReq = true
 			seq := binary.BigEndian.Uint32(p.value)
 			lastTSN := binary.BigEndian.Uint32(p.value[8:])
 			var streams []uint16
@@ -201,9 +202,10 @@ func (rc *reconfigState) onChunk(now time.Time, v []byte) {
 			}
 			rc.onPeerReset(seq, lastTSN, streams)
 		case ptIncomingReset, ptSSNTSNReset, ptAddOutgoingStreams, ptAddIncomingStreams:
-			if len(p.value) < 4 {
+			if *seenReq || len(p.value) < 4 {
 				continue
 			}
+			*seenReq = true
 			seq := binary.BigEndian.Uint32(p.value)
 			switch {
 			case seq == rc.peerSeq:
@@ -237,7 +239,15 @@ func (rc *reconfigState) onPeerReset(seq, lastTSN uint32, streams []uint16) {
 		rc.respond(seq, reconfigErrBadSeq)
 		return
 	}
+	if len(rc.resps) >= maxRespQueue || len(a.events) >= maxEventsQueued || a.eventBytes >= a.lim.MaxReassembly {
+		return
+	}
 	rc.peerSeq++
+	if len(streams) > int(a.numIn) {
+		rc.lastResult = reconfigDenied
+		rc.respond(seq, reconfigDenied)
+		return
+	}
 	// Keep only valid stream ids, deduplicated; an empty list means all.
 	valid := streams[:0]
 	for _, s := range streams {

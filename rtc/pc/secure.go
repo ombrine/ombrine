@@ -138,6 +138,15 @@ func (st *secureTransport) syncICE() {
 }
 
 func firstTransport(s *sdp.Session) sdp.Transport {
+	// Per RFC 8843, the BUNDLE-tag is the first non-rejected mid listed in
+	// a=group:BUNDLE, even when it is not m-line 0.
+	for _, g := range s.Groups("BUNDLE") {
+		for _, mid := range g {
+			if m := s.MediaByMid(mid); m != nil && !m.Rejected() {
+				return s.TransportOf(m)
+			}
+		}
+	}
 	for _, m := range s.Media {
 		if !m.Rejected() {
 			return s.TransportOf(m)

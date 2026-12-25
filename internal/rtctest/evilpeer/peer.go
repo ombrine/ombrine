@@ -299,7 +299,10 @@ func (p *Peer) handle(pkt []byte, from netip.AddrPort) {
 		if p.srtp == nil && p.dtls.State() == dtls.StateConnected && p.dtls.SRTPProfile() != 0 {
 			lk, ls, rk, rs, err := p.dtls.SRTPKeyingMaterial()
 			if err == nil {
-				p.srtp, _ = srtp.NewSession(p.dtls.SRTPProfile(), lk, ls, rk, rs, srtp.Limits{})
+				// Hostile tests flood tens of thousands of distinct SSRCs; raise
+				// the peer's own TX table ceiling instead of weakening rtc/srtp's
+				// no-eviction AEAD nonce-reuse guard.
+				p.srtp, _ = srtp.NewSession(p.dtls.SRTPProfile(), lk, ls, rk, rs, srtp.Limits{MaxSSRCs: 1 << 16})
 			}
 		}
 		for _, a := range app {

@@ -70,6 +70,12 @@ type generation struct {
 	pendingTriggers   []pendingTrigger // requests that arrived before the remote credentials
 	everPaired        bool
 	droppedCandidates int
+	mdnsPending       int // pending mDNS candidates counted against MaxRemoteCandidates
+}
+
+type mdnsPendingCand struct {
+	gen  int
+	cand Candidate
 }
 
 type pendingTrigger struct {
@@ -219,7 +225,7 @@ type Agent struct {
 	resolved   map[string][]netip.Addr
 	mdnsQueue  []string
 	mdnsActive int
-	mdnsWait   map[string][]Candidate // name -> candidates waiting for it
+	mdnsWait   map[string][]mdnsPendingCand // name -> candidates waiting for it
 	mdnsNames  int
 
 	txs       map[[12]byte]txRef
@@ -272,7 +278,7 @@ func NewAgent(c Config) (*Agent, error) {
 		dials:       make(map[int]any),
 		resolving:   make(map[string]bool),
 		resolved:    make(map[string][]netip.Addr),
-		mdnsWait:    make(map[string][]Candidate),
+		mdnsWait:    make(map[string][]mdnsPendingCand),
 		txs:         make(map[[12]byte]txRef),
 		byKey:       make(map[pairKey]*pair),
 		rng:         rand.New(rand.NewPCG(binary.BigEndian.Uint64(seed[8:]), 0x1ce)),
@@ -281,11 +287,17 @@ func NewAgent(c Config) (*Agent, error) {
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.in.wake = c.Wake
 	a.cur = &generation{local: creds{c.Ufrag, c.Pwd}, localSet: true}
-	for i, s := range c.Servers {
+	a.loadServers(c.Servers)
+	return a, nil
+}
+
+func (a *Agent) loadServers(servers []Server) {
+	a.urls = a.urls[:0]
+	for i, s := range servers {
 		for _, raw := range s.URLs {
 			if len(a.urls) >= a.lim.MaxICEServerURLs {
 				a.warn("ice: more than %d server URLs; the rest are ignored", a.lim.MaxICEServerURLs)
-				break
+				return
 			}
 			u, err := parseURL(raw)
 			if err != nil {
@@ -302,7 +314,22 @@ func NewAgent(c Config) (*Agent, error) {
 			a.urls = append(a.urls, u)
 		}
 	}
-	return a, nil
+}
+
+// UpdateConfig updates the ICE server list and network policy for
+// subsequent gathering and restarts (SetConfiguration / dynamic policy).
+func (a *Agent) UpdateConfig(servers []Server, pol rtc.Policy) {
+	if a.closed {
+		return
+	}
+	a.cfg.Servers = servers
+	a.cfg.Policy = pol
+	a.loadServers(servers)
+	if pol.IPHandling == rtc.ProxiedOnly {
+		for _, s := range a.sortedSocks() {
+			a.closeSock(s)
+		}
+	}
 }
 
 func validCreds(ufrag, pwd string) bool {
@@ -664,6 +691,9 @@ func (a *Agent) Close() {
 	a.recvQ = nil
 	for _, it := range a.in.take(nil) {
 		it.buf.Release()
+		if it.conn != nil {
+			it.conn.Close()
+		}
 	}
 	a.state = StateClosed
 	a.events = append(a.events, Event{Kind: EventConnectionState, Connection: StateClosed})
@@ -912,7 +942,7 @@ func (a *Agent) regather() {
 			l.release()
 		}
 	}
-	a.startSTUN(now)
+	a.startServers(now)
 	for _, r := range a.relays {
 		if r.cand != nil && r.client.State() == turn.StateAllocated {
 			a.publish(r.cand)
@@ -935,6 +965,10 @@ func (a *Agent) closeSock(s *udpSock) {
 			if l.release != nil {
 				l.release()
 				l.release = nil
+				if a.mdnsNames > 0 {
+					a.mdnsNames--
+					a.cfg.Budget.Release(rtc.ResMDNSNames, 1)
+				}
 			}
 			a.failPairsOf(l)
 			continue
@@ -1001,9 +1035,19 @@ func (a *Agent) startServers(now time.Time) {
 			a.warn("ice: %s server refused: %s", kind, why)
 			continue
 		}
-		if _, err := netip.ParseAddr(u.host); err != nil && !a.resolving[u.host] && a.resolved[u.host] == nil {
-			a.resolving[u.host] = true
-			a.resolve(u.host)
+		if _, err := netip.ParseAddr(u.host); err != nil {
+			// In ProxiedOnly mode, if Net supports hostname-based proxy tunnels,
+			// skip local DNS resolution to avoid leaking TURN server hostnames
+			// to the local resolver.
+			if proxied && u.isTURN() && u.relayProto() != "udp" {
+				if _, ok := a.cfg.Net.(rtc.ProxyHostDialer); ok {
+					continue
+				}
+			}
+			if !a.resolving[u.host] && a.resolved[u.host] == nil {
+				a.resolving[u.host] = true
+				a.resolve(u.host)
+			}
 		}
 	}
 	if proxied && usable == 0 {
@@ -1110,6 +1154,9 @@ func (a *Agent) startTURN(now time.Time) {
 		if proxied && proto == "udp" {
 			continue
 		}
+		if serverRefused(&a.cfg.Policy, u.host, netip.Addr{}, u.port, "turn") != "" {
+			continue
+		}
 		started := false
 		for _, r := range a.relays {
 			started = started || r.url.raw == u.raw
@@ -1128,12 +1175,26 @@ func (a *Agent) startTURN(now time.Time) {
 			sock = socks[0]
 			local = sock.base.Addr()
 		}
-		srv, pending := a.serverAddr(u, local)
-		if pending {
-			continue
+		var srv netip.AddrPort
+		var proxyHostDial rtc.ProxyHostDialer
+		useProxyHost := false
+		if proxied && proto != "udp" {
+			if _, err := netip.ParseAddr(u.host); err != nil {
+				if phd, ok := a.cfg.Net.(rtc.ProxyHostDialer); ok {
+					proxyHostDial = phd
+					useProxyHost = true
+				}
+			}
 		}
-		if !srv.IsValid() {
-			continue
+		if !useProxyHost {
+			var pending bool
+			srv, pending = a.serverAddr(u, local)
+			if pending {
+				continue
+			}
+			if !srv.IsValid() {
+				continue
+			}
 		}
 		if len(a.relays) >= a.lim.MaxTURNAllocations || !a.charge(rtc.ResTURNAllocations) {
 			a.warn("ice: TURN allocation budget exhausted")
@@ -1160,7 +1221,11 @@ func (a *Agent) startTURN(now time.Time) {
 			a.sockets++
 			r.dialID = a.id()
 			a.dials[r.dialID] = r
-			a.dial(r.dialID, tr == turn.TLS, srv, u.host)
+			if useProxyHost {
+				a.dialProxiedHost(r.dialID, proxyHostDial, tr == turn.TLS, u.host, u.port)
+			} else {
+				a.dial(r.dialID, tr == turn.TLS, srv, u.host)
+			}
 		}
 	}
 }
@@ -1251,6 +1316,15 @@ func (a *Agent) relayStateChanged(now time.Time, r *relay) {
 			return
 		}
 		relayed, _ := r.client.Relayed()
+		if relayed.IsValid() {
+			relayed = netip.AddrPortFrom(relayed.Addr().Unmap(), relayed.Port())
+		}
+		if !relayed.IsValid() || relayed.Port() == 0 || addrRefused(&a.cfg.Policy, relayed.Addr()) != "" ||
+			a.cfg.Policy.Blocked(relayed.Addr().String(), relayed.Port(), "candidate") {
+			a.failRelay(r, "relayed address refused by policy")
+			a.checkGatherDone()
+			return
+		}
 		mapped, _ := r.client.Mapped()
 		pref := prefRelayUDP
 		switch r.url.relayProto() {
@@ -1299,7 +1373,15 @@ func (a *Agent) relayStateChanged(now time.Time, r *relay) {
 }
 
 func (a *Agent) addSrflx(s *udpSock, mapped netip.AddrPort, u serverURL) {
-	if mapped == s.base || !mapped.IsValid() {
+	if !mapped.IsValid() {
+		return
+	}
+	mapped = netip.AddrPortFrom(mapped.Addr().Unmap(), mapped.Port())
+	if mapped == s.base || mapped.Port() == 0 || mapped.Addr().Is4() != s.base.Addr().Is4() {
+		return
+	}
+	if addrRefused(&a.cfg.Policy, mapped.Addr()) != "" ||
+		a.cfg.Policy.Blocked(mapped.Addr().String(), mapped.Port(), "candidate") {
 		return
 	}
 	for _, l := range a.published {
@@ -1379,13 +1461,20 @@ func (a *Agent) AddRemoteCandidate(c Candidate) error {
 	if c.Protocol == "tcp" && c.TCPType == "active" {
 		return nil // we never listen
 	}
-	if len(g.remotes)+g.droppedCandidates >= a.lim.MaxRemoteCandidates {
+	if len(g.remotes)+g.mdnsPending+g.droppedCandidates >= a.lim.MaxRemoteCandidates {
 		g.droppedCandidates++
 		a.warn("ice: more than %d remote candidates in this ICE generation; the rest are dropped", a.lim.MaxRemoteCandidates)
 		return fmt.Errorf("ice: remote candidate cap: %w", rtc.ErrBudget)
 	}
 	g.lastRemoteAdd = a.cfg.Clock.Now()
 	if c.Host != "" {
+		// Under ProxiedOnly or RelayOnly, never trigger LAN UDP mDNS queries.
+		if a.cfg.Policy.IPHandling == rtc.ProxiedOnly || a.cfg.Policy.RelayOnly {
+			return fmt.Errorf("ice: mDNS candidate refused by policy: %w", rtc.ErrPolicy)
+		}
+		if c.Addr.Port() == 0 || (c.Protocol == "tcp" && IsBadPort(c.Addr.Port())) {
+			return fmt.Errorf("ice: remote mDNS candidate port refused: %w", rtc.ErrPolicy)
+		}
 		name := strings.ToLower(c.Host)
 		if !IsMDNSName(name) {
 			return fmt.Errorf("ice: remote candidate host name: %w", rtc.ErrPolicy)
@@ -1410,7 +1499,8 @@ func (a *Agent) AddRemoteCandidate(c Candidate) error {
 			}
 			a.mdnsQueue = append(a.mdnsQueue, name)
 		}
-		a.mdnsWait[name] = append(a.mdnsWait[name], c)
+		g.mdnsPending++
+		a.mdnsWait[name] = append(a.mdnsWait[name], mdnsPendingCand{gen: g.n, cand: c})
 		a.startMDNS()
 		return nil
 	}
@@ -1427,6 +1517,10 @@ func (a *Agent) startMDNS() {
 }
 
 func (a *Agent) addRemote(g *generation, c Candidate) error {
+	if len(g.remotes) >= a.lim.MaxRemoteCandidates {
+		g.droppedCandidates++
+		return fmt.Errorf("ice: remote candidate cap: %w", rtc.ErrBudget)
+	}
 	c.Addr = netip.AddrPortFrom(c.Addr.Addr().Unmap(), c.Addr.Port())
 	if why := remoteRefused(&a.cfg.Policy, c.Addr, c.Protocol); why != "" {
 		return fmt.Errorf("ice: remote candidate refused (%s): %w", why, rtc.ErrPolicy)

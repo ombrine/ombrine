@@ -48,7 +48,7 @@ func (a *ackRate) update(at time.Duration, bytes int, inALR bool) {
 	if sample < 0 {
 		return
 	}
-	if a.estimate < 0 {
+	if a.estimate <= 0 {
 		a.estimate = sample
 		return
 	}
@@ -57,13 +57,20 @@ func (a *ackRate) update(at time.Duration, bytes int, inALR bool) {
 		scale = ackUncertaintyALR
 	}
 	unc := scale * math.Abs(a.estimate-sample) / a.estimate
+	if unc > 1e6 {
+		unc = 1e6
+	}
 	sv := unc * unc
 	pv := a.variance + 5
-	a.estimate = (sv*a.estimate + pv*sample) / (sv + pv)
-	if a.estimate < 0 {
-		a.estimate = 0
+	next := (sv*a.estimate + pv*sample) / (sv + pv)
+	if math.IsNaN(next) || math.IsInf(next, 0) || next < 0 {
+		next = 0
 	}
-	a.variance = sv * pv / (sv + pv)
+	a.estimate = next
+	nextVar := sv * pv / (sv + pv)
+	if !math.IsNaN(nextVar) && !math.IsInf(nextVar, 0) {
+		a.variance = nextVar
+	}
 }
 
 func (a *ackRate) updateWindow(now time.Duration, bytes int, window time.Duration) float64 {
@@ -130,8 +137,11 @@ func (l *lossBased) upper() float64 {
 }
 
 func (l *lossBased) setTarget(bps float64) {
+	if math.IsNaN(bps) || math.IsInf(bps, 0) {
+		bps = l.minBps
+	}
 	bps = math.Min(bps, l.upper())
-	if bps < l.minBps {
+	if bps < l.minBps || math.IsNaN(bps) {
 		bps = l.minBps
 	}
 	l.current = bps

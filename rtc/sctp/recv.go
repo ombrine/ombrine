@@ -13,6 +13,9 @@ const (
 	// chunkOverhead is charged per buffered fragment on top of its bytes,
 	// so floods of tiny fragments are bounded by the reassembly cap too.
 	chunkOverhead = 64
+	// imsgOverhead accounts for the per-message struct and map allocated in
+	// I-DATA mode so 1-byte multi-MID floods cannot amplify real heap usage.
+	imsgOverhead = 320
 	// maxTSNAhead bounds how far beyond the cumulative TSN a DATA chunk
 	// or FORWARD-TSN may reach.
 	maxTSNAhead = 1 << 20
@@ -120,7 +123,7 @@ func (r *receiver) init(a *Association) {
 }
 
 func (r *receiver) start(cum uint32) {
-	if r.started {
+	if r.started && r.a.st >= stEstablished {
 		return
 	}
 	r.started = true
@@ -213,6 +216,12 @@ func (r *receiver) onData(now time.Time, d *dataChunk) {
 		return
 	}
 	cost := len(d.data) + chunkOverhead
+	if a.useIData && !(d.begin() && d.end()) {
+		k := imsgKey{stream: d.stream, unordered: d.unordered(), mid: d.mid}
+		if r.imsgs[k] == nil {
+			cost += imsgOverhead
+		}
+	}
 	total := r.bytes + a.eventBytes
 	switch {
 	case total+cost > a.lim.MaxReassembly:
@@ -404,6 +413,7 @@ func (r *receiver) insertI(d *dataChunk) {
 		}
 		m = &imsg{frags: map[uint32][]byte{}}
 		r.imsgs[k] = m
+		r.bytes += imsgOverhead
 	}
 	if _, dup := m.frags[d.fsn]; dup {
 		return
@@ -446,7 +456,7 @@ func (r *receiver) insertI(d *dataChunk) {
 }
 
 func (r *receiver) dropIMsg(k imsgKey, m *imsg) {
-	r.bytes -= m.bytes + len(m.frags)*chunkOverhead
+	r.bytes -= m.bytes + len(m.frags)*chunkOverhead + imsgOverhead
 	delete(r.imsgs, k)
 }
 
@@ -582,15 +592,35 @@ func (r *receiver) deferReset(streams []uint16, lastTSN uint32) {
 // performReset resets incoming streams (nil: all) and replays the chunks
 // held back for them. It returns the streams reset.
 func (r *receiver) performReset(streams []uint16) []uint16 {
-	if len(streams) == 0 {
+	all := len(streams) == 0
+	if all {
 		for id := range r.streams {
 			streams = append(streams, id)
 		}
 		slices.Sort(streams)
 	}
+	// Single pass over runStart and imsgs so resetting many streams is
+	// O(|streams| + |frags|) instead of O(|streams| * |frags|).
+	resetSet := make(map[uint16]bool, len(streams))
+	for _, id := range streams {
+		resetSet[id] = true
+	}
+	for _, ru := range r.runStart {
+		if all || resetSet[ru.stream] {
+			r.dropRun(ru)
+		}
+	}
+	for k, m := range r.imsgs {
+		if all || resetSet[k.stream] {
+			r.dropIMsg(k, m)
+		}
+	}
 	for _, id := range streams {
 		st := r.stream(id)
-		r.clearStream(id, st)
+		for k, m := range st.ready {
+			r.bytes -= len(m.data) + chunkOverhead
+			delete(st.ready, k)
+		}
 		st.expected = 0
 		st.broken = false
 	}

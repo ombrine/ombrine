@@ -384,11 +384,11 @@ func (a *aimd) setEstimate(bps float64, now time.Time) {
 }
 
 func (a *aimd) clamp(bps float64) float64 {
-	if bps < a.minBps {
-		bps = a.minBps
+	if math.IsNaN(bps) || math.IsInf(bps, -1) || bps < a.minBps {
+		return a.minBps
 	}
-	if bps > a.maxBps {
-		bps = a.maxBps
+	if math.IsInf(bps, 1) || bps > a.maxBps {
+		return a.maxBps
 	}
 	return bps
 }

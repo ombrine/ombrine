@@ -253,14 +253,17 @@ const (
 )
 
 // PasswordAlgorithms decodes PASSWORD-ALGORITHMS into algorithm ids (at
-// most 16; parameters are skipped).
+// most 16 entries and at most 256 bytes; trailing bytes are rejected).
 func (m *Message) PasswordAlgorithms() ([]uint16, bool) {
 	v, ok := m.Get(AttrPasswordAlgorithms)
-	if !ok {
+	if !ok || len(v) == 0 || len(v) > 256 {
 		return nil, false
 	}
 	var out []uint16
-	for len(v) >= 4 && len(out) < 16 {
+	for len(v) > 0 {
+		if len(v) < 4 || len(out) >= 16 {
+			return nil, false
+		}
 		alg := binary.BigEndian.Uint16(v)
 		pl := int(binary.BigEndian.Uint16(v[2:]))
 		pl = (pl + 3) &^ 3

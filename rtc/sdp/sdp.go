@@ -127,6 +127,9 @@ func Parse(text string, l rtc.Limits) (*Session, error) {
 			line, text = text, ""
 		}
 		line = strings.TrimSuffix(line, "\r")
+		if strings.ContainsAny(line, "\r\x00") {
+			return nil, &ParseError{Line: lineNo, Msg: "invalid control character"}
+		}
 		if len(line) > l.MaxSDPLineBytes {
 			return nil, &ParseError{Line: lineNo, Msg: "too long line"}
 		}
@@ -331,6 +334,9 @@ func parseMediaLine(v string) (*Media, error) {
 func (s *Session) Marshal() string {
 	var b strings.Builder
 	line := func(t byte, v string) {
+		if strings.ContainsAny(v, "\r\n\x00") {
+			v = strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(v)
+		}
 		b.WriteByte(t)
 		b.WriteByte('=')
 		b.WriteString(v)

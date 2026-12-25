@@ -1,6 +1,7 @@
 package pc
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -207,9 +208,10 @@ var ErrProxyRequired = errors.New("rtc: a proxy is required and none applies to 
 const maxProxyHead = 8 << 10
 
 func (n systemNet) dialStream(ctx context.Context, remote netip.AddrPort) (net.Conn, error) {
-	if !remote.IsValid() {
+	if !remote.IsValid() || remote.Port() == 0 || remote.Addr().Zone() != "" {
 		return nil, errors.New("rtc: invalid address")
 	}
+	remote = netip.AddrPortFrom(remote.Addr().Unmap(), remote.Port())
 	proxy, dial := n.proxy, n.dial
 	if proxy == nil {
 		proxy = envProxy
@@ -227,7 +229,69 @@ func (n systemNet) dialStream(ctx context.Context, remote netip.AddrPort) (net.C
 		}
 		return dial(ctx, "tcp", remote.String())
 	}
-	return connectTunnel(ctx, dial, pu, remote, n.roots)
+	return connectTunnel(ctx, dial, pu, remote.String(), n.roots)
+}
+
+// validProxyHost restricts hostnames sent in an HTTP CONNECT request line to
+// printable non-control ASCII excluding ':' and URI delimiters.
+func validProxyHost(host string) bool {
+	if host == "" || len(host) > 255 {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if c <= 0x20 || c >= 0x7f {
+			return false
+		}
+		switch c {
+		case ':', '/', '@', '?', '#', '[', ']', '\\':
+			return false
+		}
+	}
+	return true
+}
+
+// DialProxiedHost implements rtc.ProxyHostDialer: opens an HTTP CONNECT tunnel
+// directly to host:port through the user's proxy without performing a local
+// DNS lookup (preventing DNS leaks in ProxiedOnly mode), and wraps TLS when
+// useTLS is true.
+func (n systemNet) DialProxiedHost(ctx context.Context, host string, port uint16, useTLS bool) (net.Conn, error) {
+	if port == 0 || !validProxyHost(host) {
+		return nil, errors.New("rtc: invalid host")
+	}
+	dial := n.dial
+	if dial == nil {
+		dial = netload.DialContext
+	}
+	target := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	var pu *url.URL
+	var err error
+	if n.proxy != nil {
+		// Test proxy override expects an AddrPort; pass an unspecified AddrPort
+		// when no IP was resolved so test hooks still apply.
+		pu, err = n.proxy(netip.AddrPortFrom(netip.IPv4Unspecified(), port))
+	} else {
+		pu, err = http.ProxyFromEnvironment(&http.Request{URL: &url.URL{Scheme: "https", Host: target}})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("rtc: proxy: %w", err)
+	}
+	if pu == nil {
+		return nil, ErrProxyRequired
+	}
+	c, err := connectTunnel(ctx, dial, pu, target, n.roots)
+	if err != nil {
+		return nil, err
+	}
+	if !useTLS {
+		return c, nil
+	}
+	tc := tls.Client(c, browserTLS(host, n.roots))
+	if err := tc.HandshakeContext(ctx); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return tc, nil
 }
 
 // envProxy is the user's proxy for remote: the environment's, for an
@@ -236,11 +300,11 @@ func envProxy(remote netip.AddrPort) (*url.URL, error) {
 	return http.ProxyFromEnvironment(&http.Request{URL: &url.URL{Scheme: "https", Host: remote.String()}})
 }
 
-// connectTunnel opens an HTTP CONNECT tunnel to remote through the
+// connectTunnel opens an HTTP CONNECT tunnel to target through the
 // proxy pu (http or https; netload's WebSocket tunnel does the same).
 // The response head is read byte by byte (bounded), so nothing of the
 // tunnelled stream is consumed.
-func connectTunnel(ctx context.Context, dial netload.DialFunc, pu *url.URL, remote netip.AddrPort, roots *x509.CertPool) (net.Conn, error) {
+func connectTunnel(ctx context.Context, dial netload.DialFunc, pu *url.URL, target string, roots *x509.CertPool) (net.Conn, error) {
 	scheme := strings.ToLower(pu.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return nil, fmt.Errorf("rtc: unsupported proxy scheme %q", pu.Scheme)
@@ -272,7 +336,6 @@ func connectTunnel(ctx context.Context, dial netload.DialFunc, pu *url.URL, remo
 		}
 		c = tc
 	}
-	target := remote.String()
 	req := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n"
 	if pu.User != nil {
 		pw, _ := pu.User.Password()
@@ -283,7 +346,8 @@ func connectTunnel(ctx context.Context, dial netload.DialFunc, pu *url.URL, remo
 	}
 	head := make([]byte, 0, 256)
 	var b [1]byte
-	for !strings.HasSuffix(string(head), "\r\n\r\n") {
+	endMark := []byte("\r\n\r\n")
+	for !bytes.HasSuffix(head, endMark) {
 		if len(head) >= maxProxyHead {
 			return nil, errors.New("rtc: proxy: CONNECT response too long")
 		}
@@ -293,11 +357,17 @@ func connectTunnel(ctx context.Context, dial netload.DialFunc, pu *url.URL, remo
 		head = append(head, b[0])
 	}
 	line, _, _ := strings.Cut(string(head), "\r\n")
-	f := strings.Fields(line)
-	if len(f) < 2 || !strings.HasPrefix(f[0], "HTTP/1.") || len(f[1]) != 3 || f[1][0] != '2' {
+	proto, rest, hasSP := strings.Cut(line, " ")
+	code, _, _ := strings.Cut(rest, " ")
+	if !hasSP || (proto != "HTTP/1.1" && proto != "HTTP/1.0") ||
+		len(code) != 3 || code[0] != '2' ||
+		code[1] < '0' || code[1] > '9' || code[2] < '0' || code[2] > '9' {
 		return nil, fmt.Errorf("rtc: proxy refused the tunnel: %.64q", line)
 	}
 	_ = c.SetDeadline(time.Time{})
+	if !stop() {
+		return nil, ctx.Err()
+	}
 	ok = true
 	return c, nil
 }

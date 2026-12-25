@@ -38,6 +38,9 @@ func ParseCandidate(attr string) (Candidate, error) {
 	if len(attr) > MaxCandidateLen {
 		return c, fmt.Errorf("ice: candidate longer than %d bytes: %w", MaxCandidateLen, rtc.ErrTooLarge)
 	}
+	if strings.ContainsAny(attr, "\r\n\x00") {
+		return c, badCand("control character")
+	}
 	attr = strings.TrimSpace(attr)
 	attr = strings.TrimPrefix(attr, "a=")
 	if len(attr) >= 10 && strings.EqualFold(attr[:10], "candidate:") {

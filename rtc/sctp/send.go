@@ -69,6 +69,7 @@ type sender struct {
 	cumAck  uint32       // highest TSN cumulatively acked by the peer
 	q       []*sentChunk // q[qHead+i] has TSN cumAck+1+i
 	qHead   int
+	qBytes  int64 // payload bytes of un-cum-acked chunks in q
 
 	flight   int // bytes of chunks in flight
 	cwnd     int
@@ -139,7 +140,7 @@ func (s *sender) send(id uint16, ppid uint32, data []byte, o SendOptions) error 
 		return fmt.Errorf("sctp: stream %d is being reset: %w", id, rtc.ErrClosed)
 	}
 	n := int64(len(data))
-	if st.buffered+n > a.lim.MaxSendBuffered || s.total+n > a.lim.MaxTotalSendBuffered {
+	if st.buffered+n > a.lim.MaxSendBuffered || s.total+s.qBytes+n > a.lim.MaxTotalSendBuffered {
 		return ErrWouldBlock
 	}
 	m := &outMsg{s: st, ppid: ppid, data: append([]byte(nil), data...), unordered: o.Unordered, maxRtx: o.MaxRetransmits}
@@ -177,6 +178,7 @@ func (s *sender) shutdown() {
 	s.total = 0
 	s.q = nil
 	s.qHead = 0
+	s.qBytes = 0
 	s.flight = 0
 	s.t3 = time.Time{}
 	s.rtxCount = 0
@@ -379,6 +381,7 @@ func (s *sender) onSack(now time.Time, k *sackChunk) {
 	for s.cumAck != k.cumTSN {
 		c := s.q[s.qHead]
 		ack(c)
+		s.qBytes -= int64(len(c.data))
 		s.q[s.qHead] = nil
 		s.qHead++
 		s.cumAck++
@@ -413,7 +416,9 @@ func (s *sender) onSack(now time.Time, k *sackChunk) {
 		}
 		highestGap = s.cumAck + uint32(hi) + 1
 	}
-	if bytesAcked > 0 {
+	// RFC 9260 8.1: reset the error counter only when the cumulative TSN
+	// actually advances, not on gap-only SACKs.
+	if cumAdvanced && bytesAcked > 0 {
 		a.errorCount = 0
 	}
 	if !rttFrom.IsZero() {
@@ -709,6 +714,7 @@ func (s *sender) cut(m *outMsg, n int) *sentChunk {
 		}
 	}
 	s.q = append(s.q, c)
+	s.qBytes += int64(len(c.data))
 	s.consumed(st, int64(n))
 	return c
 }

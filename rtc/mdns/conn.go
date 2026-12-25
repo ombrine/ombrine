@@ -499,8 +499,22 @@ func (c *Conn) learnLocked(m *message) {
 		}
 		e := c.cache[a.name]
 		q := c.pending[a.name]
-		if e == nil {
+		// Validate record payload before allocating/evicting cache entries so
+		// invalid or unsolicited LAN responses cannot thrash legitimate entries.
+		switch a.rtype {
+		case typeA, typeAAAA:
+			if a.ttl > 0 && (!usableAddr(a.addr) || a.addr.Is4() != (a.rtype == typeA)) {
+				continue
+			}
+		case typeNSEC:
 			if a.ttl == 0 {
+				continue
+			}
+		default:
+			continue
+		}
+		if e == nil {
+			if a.ttl == 0 || q == nil {
 				continue
 			}
 			e = c.newCacheEntryLocked(a.name, now)
@@ -517,18 +531,12 @@ func (c *Conn) learnLocked(m *message) {
 				*f = famState{}
 				continue
 			}
-			if !usableAddr(a.addr) || a.addr.Is4() != (a.rtype == typeA) {
-				continue
-			}
 			*f = famState{addr: a.addr, exp: exp}
 		case typeNSEC:
-			if a.ttl == 0 {
-				continue
-			}
-			if !a.has4 && !e.v4.addr.IsValid() {
+			if !a.has4 && !(e.v4.addr.IsValid() && now.Before(e.v4.exp)) {
 				e.v4 = famState{neg: true, exp: exp}
 			}
-			if !a.has6 && !e.v6.addr.IsValid() {
+			if !a.has6 && !(e.v6.addr.IsValid() && now.Before(e.v6.exp)) {
 				e.v6 = famState{neg: true, exp: exp}
 			}
 		}

@@ -8,6 +8,7 @@ type table[T any] struct {
 	m          map[uint32]*entry[T]
 	head, tail *entry[T] // head = most recently used
 	max        int
+	noEvict    bool      // refuse new entries when full (prevents TX nonce reuse)
 	last       *entry[T] // one-entry cache for the common single-stream case
 }
 
@@ -73,13 +74,20 @@ func (t *table[T]) pushFront(e *entry[T]) {
 }
 
 // add inserts ssrc (which must be absent) and returns its zero state and
-// whether an older entry was evicted to make room.
+// whether an older entry was evicted to make room. When noEvict is set and
+// the table is full, it returns (nil, false).
 func (t *table[T]) add(ssrc uint32) (v *T, evicted bool) {
-	if len(t.m) >= t.max && t.tail != nil {
-		old := t.tail
-		t.unlink(old)
-		delete(t.m, old.ssrc)
-		if t.last == old {
+	if len(t.m) >= t.max {
+		if t.noEvict {
+			return nil, false
+		}
+		victim := t.tail
+		if victim == nil {
+			return nil, false
+		}
+		t.unlink(victim)
+		delete(t.m, victim.ssrc)
+		if t.last == victim {
 			t.last = nil
 		}
 		evicted = true

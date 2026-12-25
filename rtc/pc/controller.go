@@ -32,20 +32,21 @@ type transportController struct {
 	pollAt   time.Time
 
 	// Media (media.go).
-	sends      map[*Sender]*sendStream
-	rx         map[*Transceiver]*rxState
-	bySSRC     map[uint32]*rxState
-	signalled  map[uint32]*rxState  // the bySSRC entries the remote description signals (media.go)
-	streamMem  map[uint32]streamMem // numbering of stopped send streams, by SSRC (media.go)
-	twccSeq    uint16
-	rtcpSSRC   uint32
-	rtcpStop   func() bool
-	unknownRTP uint64
-	cc         ccState                          // congestion control (cc.go)
-	layerSSRC  map[*Sender]map[string][2]uint32 // simulcast layer SSRCs (media.go)
-	pacer      *cc.Pacer                        // created with the first transport-cc stream (pace.go)
-	paceStop   func() bool
-	paceAt     time.Time
+	sends       map[*Sender]*sendStream
+	rx          map[*Transceiver]*rxState
+	bySSRC      map[uint32]*rxState
+	signalled   map[uint32]*rxState  // the bySSRC entries the remote description signals (media.go)
+	unsignalled []uint32             // FIFO of unsignalled SSRCs in bySSRC (capped at MaxUnsignalledSSRCs)
+	streamMem   map[uint32]streamMem // numbering of stopped send streams, by SSRC (media.go)
+	twccSeq     uint16
+	rtcpSSRC    uint32
+	rtcpStop    func() bool
+	unknownRTP  uint64
+	cc          ccState                          // congestion control (cc.go)
+	layerSSRC   map[*Sender]map[string][2]uint32 // simulcast layer SSRCs (media.go)
+	pacer       *cc.Pacer                        // created with the first transport-cc stream (pace.go)
+	paceStop    func() bool
+	paceAt      time.Time
 
 	sec *secureTransport // production transport (nil with Env.NewTransport)
 }
@@ -317,8 +318,8 @@ func (tc *transportController) poll() {
 		for _, pkt := range out {
 			_ = tc.tr.WriteSCTP(pkt)
 		}
-		tc.handleSCTPEvents()
-		if len(out) == 0 {
+		more := tc.handleSCTPEvents()
+		if len(out) == 0 && !more {
 			tc.schedule(next)
 			break
 		}
@@ -358,16 +359,18 @@ func (tc *transportController) handleSCTP(b []byte) {
 // handleSCTPEvents drains association events, at most 256 message
 // events per call (design b'): undrained messages stay in SCTP and count
 // against its receive window, throttling a flooding peer.
-func (tc *transportController) handleSCTPEvents() {
+func (tc *transportController) handleSCTPEvents() bool {
 	if tc.assoc == nil || tc.dcm == nil {
-		return
+		return false
 	}
-	for _, ev := range tc.assoc.NextEvents(256) {
+	evs := tc.assoc.NextEvents(256)
+	for _, ev := range evs {
 		for _, de := range tc.dcm.Handle(ev) {
 			tc.dataEvent(de)
 		}
 	}
 	tc.takeDataEvents()
+	return len(evs) == 256
 }
 
 func (tc *transportController) dataEvent(ev datachannel.Event) {
@@ -382,15 +385,22 @@ func (tc *transportController) dataEvent(ev datachannel.Event) {
 				p.mu.Unlock()
 				return
 			}
+			p.pruneClosedDataChannelsLocked()
+			if len(p.dataChannels) >= p.limits.MaxDataChannels || !p.budget.Charge(rtc.ResDataChannels, 1) {
+				p.mu.Unlock()
+				ev.Channel.Close()
+				return
+			}
 			c := ev.Channel
 			d = newDataChannel(p, datachannel.Init{Label: c.Label(), Protocol: c.Protocol(), Ordered: c.Ordered(),
 				MaxRetransmits: c.MaxRetransmits(), MaxPacketLifeTime: c.MaxPacketLifeTime(), Negotiated: c.Negotiated()}, false)
 			d.ch = ev.Channel
+			d.budgetCharged = true
 			p.dataChannels = append(p.dataChannels, d)
 			p.mu.Unlock()
 			tc.channels[ev.Channel] = d
 			d.mu.Lock()
-			d.state, d.id = "open", ev.Channel.ID()
+			d.state, d.id, d.everOpened = "open", ev.Channel.ID(), true
 			d.mu.Unlock()
 			p.emit([]event{func(o Observer) { o.OnDataChannel(d) }})
 			d.fire(func(o DataChannelObserver) { o.OnOpen() })
@@ -452,6 +462,14 @@ func (tc *transportController) maybeStartSCTP() {
 // restartICE starts an ICE restart with new local credentials (mu held).
 func (tc *transportController) restartICE(ufrag, pwd string) {
 	if tc.sec != nil && tc.sec.agent != nil {
+		var pol rtc.Policy
+		if tc.p.env.Policy != nil {
+			pol = tc.p.env.Policy()
+		}
+		if tc.p.config.ICETransportPolicy == "relay" {
+			pol.RelayOnly = true
+		}
+		tc.sec.agent.UpdateConfig(tc.p.config.ICEServers, pol)
 		tc.sec.agent.Restart(ufrag, pwd)
 	}
 }

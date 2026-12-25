@@ -51,7 +51,8 @@ func parseTransportCC(b []byte) (Packet, error) { return parseTransportCCLimit(b
 // parseTransportCCLimit parses one feedback of at most limit statuses
 // (the compound packet's remaining budget).
 func parseTransportCCLimit(b []byte, limit int) (Packet, error) {
-	if len(b) < 16 {
+	// Need the 16-byte header plus at least one 2-byte status chunk.
+	if len(b) < 18 {
 		return nil, errShort
 	}
 	p := &TransportCC{
@@ -69,12 +70,12 @@ func parseTransportCCLimit(b []byte, limit int) (Packet, error) {
 	if count > MaxTCCPackets || count > limit {
 		return nil, errMalform
 	}
-	// Each chunk covers at least 7 statuses (or a run), so the chunk bytes
-	// bound the allocation together with count.
-	p.Received = make([]TransportCCPacket, 0, min(count, 14*(len(b)-16)/2+8191))
 	o := 16
 	seq := p.BaseSeq
-	statuses := make([]uint8, 0, count)
+	// Grow statuses lazily and defer allocating p.Received until chunks and
+	// required receive-delta bytes are validated against len(b).
+	statuses := make([]uint8, 0, min(count, 64))
+	needDelta := 0
 	for len(statuses) < count {
 		if o+2 > len(b) {
 			return nil, errShort
@@ -94,12 +95,27 @@ func parseTransportCCLimit(b []byte, limit int) (Packet, error) {
 			if run > rem {
 				run = rem
 			}
+			if sym == tccSmallDelta {
+				needDelta += run
+			} else if sym == tccLargeDelta {
+				needDelta += 2 * run
+			}
+			if o+needDelta > len(b) {
+				return nil, errShort
+			}
 			for i := 0; i < run; i++ {
 				statuses = append(statuses, sym)
 			}
 		} else if c&0x4000 == 0 { // 14 one-bit symbols
 			for i := 0; i < 14 && len(statuses) < count; i++ {
-				statuses = append(statuses, uint8(c>>(13-uint(i))&1))
+				s := uint8(c >> (13 - uint(i)) & 1)
+				if s == tccSmallDelta {
+					needDelta++
+				}
+				statuses = append(statuses, s)
+			}
+			if o+needDelta > len(b) {
+				return nil, errShort
 			}
 		} else { // 7 two-bit symbols
 			for i := 0; i < 7 && len(statuses) < count; i++ {
@@ -107,10 +123,19 @@ func parseTransportCCLimit(b []byte, limit int) (Packet, error) {
 				if s == 3 {
 					return nil, errMalform
 				}
+				if s == tccSmallDelta {
+					needDelta++
+				} else if s == tccLargeDelta {
+					needDelta += 2
+				}
 				statuses = append(statuses, s)
+			}
+			if o+needDelta > len(b) {
+				return nil, errShort
 			}
 		}
 	}
+	p.Received = make([]TransportCCPacket, 0, count)
 	for _, s := range statuses {
 		pk := TransportCCPacket{Seq: seq}
 		seq++

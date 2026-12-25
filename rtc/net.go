@@ -32,6 +32,13 @@ type Net interface {
 	Resolve(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
+// ProxyHostDialer is an optional interface implemented by an rtc.Net that can
+// open proxied TCP/TLS tunnels by hostname without local DNS resolution
+// (preventing DNS leaks in ProxiedOnly mode).
+type ProxyHostDialer interface {
+	DialProxiedHost(ctx context.Context, host string, port uint16, useTLS bool) (net.Conn, error)
+}
+
 type proxyRequiredKey struct{}
 
 // WithProxyRequired marks the dials made with ctx as ones that must go

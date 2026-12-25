@@ -365,15 +365,35 @@ func (m *Message) Marshal(dst []byte, key []byte, fingerprint bool) []byte {
 }
 
 // MarshalWith is Marshal with a choice of integrity algorithm. Attributes
-// that do not fit the 16-bit length are a programming error and are
-// truncated to 0xFFFF bytes.
+// that would overflow the 16-bit STUN body length (0xFFFC including any
+// trailing MESSAGE-INTEGRITY and FINGERPRINT) are omitted rather than
+// wrapping the header length field.
 func (m *Message) MarshalWith(dst []byte, in Integrity, fingerprint bool) []byte {
 	start := len(dst)
 	dst = binary.BigEndian.AppendUint16(dst, uint16(m.Type)&0x3fff)
 	dst = append(dst, 0, 0)
 	dst = binary.BigEndian.AppendUint32(dst, MagicCookie)
 	dst = append(dst, m.TransactionID[:]...)
+	trailer := 0
+	if in.Key != nil {
+		if in.SHA256 {
+			trailer += 4 + 32
+		} else {
+			trailer += 4 + 20
+		}
+	}
+	if fingerprint {
+		trailer += 8
+	}
+	maxAttrsBody := 0xfffc - trailer
 	for _, a := range m.Attrs {
+		if len(a.Value) > 0xffff {
+			continue
+		}
+		need := 4 + (len(a.Value)+3)&^3
+		if (len(dst)-start-HeaderSize)+need > maxAttrsBody {
+			break
+		}
 		dst = appendAttr(dst, a.Type, a.Value)
 	}
 	setLen := func(extra int) {

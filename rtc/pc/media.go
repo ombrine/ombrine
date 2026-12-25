@@ -14,6 +14,7 @@ import (
 	"browser/media/codec/audio"
 	"browser/media/codec/video"
 	"browser/media/mstream"
+	"browser/rtc"
 	"browser/rtc/cc"
 	"browser/rtc/neteq"
 	"browser/rtc/rtcp"
@@ -102,12 +103,13 @@ type sendStream struct {
 
 	// Simulcast: rid of this layer ("" without simulcast), its encoding
 	// index; the first layer (in tc.sends) holds the others in layers.
-	rid     string
-	encIdx  int
-	layered bool   // one of several simulcast layers (rid or SSRC simulcast)
-	key     string // layer configuration (updateMedia restarts on change)
-	layers  []*sendStream
-	dead    bool // removed from the transport (frames still in flight are dropped)
+	rid       string
+	encIdx    int
+	layered   bool   // one of several simulcast layers (rid or SSRC simulcast)
+	key       string // layer configuration (updateMedia restarts on change)
+	layers    []*sendStream
+	dead      bool        // removed from the transport (frames still in flight are dropped)
+	encBudget *rtc.Budget // charged ResEncoderTracks when non-nil (root video sendStream)
 
 	// Dependency descriptor (ddCodec streams with the extension
 	// negotiated): the next frame number, and whether a structure went
@@ -126,6 +128,10 @@ func (ss *sendStream) all() []*sendStream {
 
 // stop stops the stream and its layers.
 func (ss *sendStream) stop() {
+	if ss.encBudget != nil {
+		ss.encBudget.Release(rtc.ResEncoderTracks, 1)
+		ss.encBudget = nil
+	}
 	for _, l := range ss.all() {
 		l.dead = true
 		l.pipe.stop()
@@ -257,6 +263,9 @@ type rxState struct {
 	dec      *decodeWorker
 	pollStop func() bool
 	pollAt   time.Time
+
+	lastSSRCChange  time.Time // rate-limits stream resets on alternating SSRCs
+	lastCodecChange time.Time // rate-limits video decoder respawns on alternating codecs
 
 	stats  rxStats
 	lastPT uint8
@@ -528,6 +537,13 @@ func (tc *transportController) updateMedia() {
 			if ss == nil {
 				continue
 			}
+			if w.t.kind == mstream.Video {
+				if !tc.p.budget.Charge(rtc.ResEncoderTracks, 1) {
+					ss.stop()
+					continue
+				}
+				ss.encBudget = tc.p.budget
+			}
 			tc.sends[s] = ss
 		}
 		if cur != nil {
@@ -708,14 +724,48 @@ func (tc *transportController) bindSignalled(ss uint32, rx *rxState) {
 		return
 	}
 	old, bound := tc.bySSRC[ss]
-	if !bound && len(tc.bySSRC) >= maxRxPerPC*2 {
-		return
+	maxTotal := tc.p.limits.MaxSSRCs
+	if maxTotal <= 0 {
+		maxTotal = maxRxPerPC * 2
+	}
+	if !bound && len(tc.bySSRC) >= maxTotal {
+		// Evict an unsignalled SSRC first so an unsignalled flood cannot block
+		// newly signalled streams.
+		if !tc.evictUnsignalled() {
+			return
+		}
 	}
 	if old != nil && old != rx {
 		old.lose(tc, ss)
 	}
+	tc.removeUnsignalled(ss)
 	tc.signalled[ss] = rx
 	tc.bySSRC[ss] = rx
+}
+
+func (tc *transportController) removeUnsignalled(ss uint32) {
+	for i, u := range tc.unsignalled {
+		if u == ss {
+			copy(tc.unsignalled[i:], tc.unsignalled[i+1:])
+			tc.unsignalled = tc.unsignalled[:len(tc.unsignalled)-1]
+			return
+		}
+	}
+}
+
+func (tc *transportController) evictUnsignalled() bool {
+	for len(tc.unsignalled) > 0 {
+		u := tc.unsignalled[0]
+		tc.unsignalled = tc.unsignalled[1:]
+		if _, sig := tc.signalled[u]; sig {
+			continue
+		}
+		if _, ok := tc.bySSRC[u]; ok {
+			delete(tc.bySSRC, u)
+			return true
+		}
+	}
+	return false
 }
 
 // lose detaches an SSRC that moved to another receiver: the receiver
@@ -1049,10 +1099,16 @@ func (tc *transportController) handleRTP(b []byte) {
 	if len(rx.sim) > 1 && !tc.simAccept(rx, &h, now) {
 		return
 	}
+	var c negCodec
 	rtx := false
 	if h.SSRC == rx.rtxSSRC && rx.rtxSSRC != 0 || rx.rtxApt[h.PayloadType] != 0 {
 		apt := rx.rtxApt[h.PayloadType]
 		if apt == 0 {
+			return
+		}
+		var ok bool
+		c, ok = rx.codecs[apt]
+		if !ok {
 			return
 		}
 		osn, orig, err := rtp.ParseRTX(payload)
@@ -1066,16 +1122,34 @@ func (tc *transportController) handleRTP(b []byte) {
 		if rx.ssrc != 0 {
 			h.SSRC = rx.ssrc
 		}
-	} else if rx.ssrc != h.SSRC {
-		if rx.ssrc != 0 {
-			// SSRC change (new sender): start over.
-			rx.vjb, rx.neteq, rx.stats = nil, nil, rxStats{}
+	} else {
+		var ok bool
+		c, ok = rx.codecs[h.PayloadType]
+		if !ok {
+			return
 		}
-		rx.ssrc = h.SSRC
+		if rx.ssrc != h.SSRC {
+			if rx.ssrc != 0 {
+				// Rate-limit SSRC switches per receiver (audio and video) so
+				// alternating SSRCs at packet rate cannot cause neteq
+				// allocation storms or decodeWorker goroutine storms.
+				if !rx.lastSSRCChange.IsZero() && now.Sub(rx.lastSSRCChange) < 250*time.Millisecond {
+					return
+				}
+				rx.lastSSRCChange = now
+				// SSRC change (new sender): start over.
+				rx.vjb, rx.neteq, rx.stats = nil, nil, rxStats{}
+			}
+			rx.ssrc = h.SSRC
+		}
 	}
-	c, ok := rx.codecs[h.PayloadType]
-	if !ok {
-		return
+	if rx.kind == mstream.Video && rx.vjb != nil && rx.vjbCodec != c.desc.Name {
+		// Rate-limit mid-stream video codec switches so alternating payload
+		// types on the same SSRC cannot respawn decodeWorker on every packet.
+		if !rx.lastCodecChange.IsZero() && now.Sub(rx.lastCodecChange) < 250*time.Millisecond {
+			return
+		}
+		rx.lastCodecChange = now
 	}
 	if !rtx {
 		rx.stats.update(h.SequenceNumber, h.Timestamp, c.desc.ClockRate, now, len(payload))
@@ -1120,8 +1194,9 @@ func (tc *transportController) handleRTP(b []byte) {
 // bindSSRC associates an unknown SSRC with a receiver: by the MID header
 // extension, else by payload type when exactly one receiver can take it.
 func (tc *transportController) bindSSRC(h *rtp.Header) *rxState {
-	if len(tc.bySSRC) >= maxRxPerPC*2 {
-		return nil
+	maxUnsig := tc.p.limits.MaxUnsignalledSSRCs
+	if maxUnsig <= 0 {
+		maxUnsig = 32
 	}
 	var found *rxState
 	for _, rx := range tc.rx {
@@ -1149,7 +1224,29 @@ func (tc *transportController) bindSSRC(h *rtp.Header) *rxState {
 			return nil
 		}
 	}
+	if len(tc.unsignalled) >= maxUnsig {
+		// Once at the unsignalled cap, do not evict existing entries for a
+		// receiver that is already in its SSRC-switch cooldown (stops SSRC
+		// flood eviction storms while allowing <=maxUnsig SSRCs for TWCC/simulcast).
+		if len(found.sim) <= 1 && found.ssrc != 0 && found.rtxApt[h.PayloadType] == 0 &&
+			!found.lastSSRCChange.IsZero() && tc.p.env.now().Sub(found.lastSSRCChange) < 250*time.Millisecond {
+			return nil
+		}
+		for len(tc.unsignalled) >= maxUnsig {
+			if !tc.evictUnsignalled() {
+				break
+			}
+		}
+	}
+	maxTotal := tc.p.limits.MaxSSRCs
+	if maxTotal <= 0 {
+		maxTotal = maxRxPerPC * 2
+	}
+	if len(tc.bySSRC) >= maxTotal && !tc.evictUnsignalled() {
+		return nil
+	}
 	tc.bySSRC[h.SSRC] = found
+	tc.unsignalled = append(tc.unsignalled, h.SSRC)
 	return found
 }
 
@@ -1770,6 +1867,13 @@ func (v *videoPipeline) OnFrame(f *video.Frame, captured time.Time) {
 
 func (v *videoPipeline) run() {
 	defer close(v.done)
+	defer func() {
+		_ = recover()
+		if v.enc != nil {
+			v.enc.Close()
+			v.enc = nil
+		}
+	}()
 	for range v.wake {
 		v.mu.Lock()
 		f, at, stopped := v.pending, v.pendAt, v.stopped
@@ -2000,6 +2104,8 @@ type decodeWorker struct {
 
 	// Decoder state (worker goroutine, or the loop when inline).
 	dec        video.Decoder
+	decCharged bool
+	pxCharged  int64
 	needKey    bool
 	retry      encRetry // decoder set-up backoff and software fallback, as the encoder's
 	noPlatform bool     // dec excludes hardware/OS decoders
@@ -2070,11 +2176,20 @@ func (d *decodeWorker) closeDecoder() {
 		d.dec.Close()
 		d.dec = nil
 	}
+	if d.decCharged {
+		d.tc.p.budget.Release(rtc.ResDecoders, 1)
+		d.decCharged = false
+	}
+	if d.pxCharged > 0 {
+		d.tc.p.budget.Release(rtc.ResDecodePixelRate, d.pxCharged)
+		d.pxCharged = 0
+	}
 }
 
 func (d *decodeWorker) run() {
 	defer close(d.done)
 	defer d.closeDecoder()
+	defer func() { _ = recover() }()
 	clk := d.tc.p.env.Clock
 	t := time.NewTimer(time.Hour)
 	defer t.Stop()
@@ -2150,9 +2265,33 @@ func (d *decodeWorker) step() time.Duration {
 	return time.Millisecond
 }
 
+// videoDimsAllowed checks RTC video dimension and pixel caps before
+// configuring a decoder or publishing a decoded frame.
+func videoDimsAllowed(l rtc.Limits, w, h int) bool {
+	if w < 0 || h < 0 {
+		return false
+	}
+	if l.MaxVideoWidth > 0 && w > l.MaxVideoWidth {
+		return false
+	}
+	if l.MaxVideoHeight > 0 && h > l.MaxVideoHeight {
+		return false
+	}
+	if l.MaxVideoPixels > 0 && int64(w)*int64(h) > int64(l.MaxVideoPixels) {
+		return false
+	}
+	return true
+}
+
 // decodeSample decodes one frame and publishes the pictures; false when
 // no decoder could be set up (worker goroutine, or the loop when inline).
 func (d *decodeWorker) decodeSample(s media.Sample, w, h int, render time.Time) bool {
+	lim := d.tc.p.limits
+	if !videoDimsAllowed(lim, w, h) {
+		d.jb.RequestKeyFrame()
+		d.needKey = true
+		return true
+	}
 	src := d.rx.t.receiver.source
 	if d.dec == nil {
 		env := d.tc.p.env
@@ -2160,6 +2299,20 @@ func (d *decodeWorker) decodeSample(s media.Sample, w, h int, render time.Time) 
 		if d.failed || !d.retry.due(now) {
 			d.needKey = true
 			return false // no decoder (yet): the frame is dropped
+		}
+		if !d.tc.p.budget.Charge(rtc.ResDecoders, 1) {
+			d.needKey = true
+			return false
+		}
+		d.decCharged = true
+		pxRate := int64(w) * int64(h) * 30
+		if pxRate > 0 {
+			if !d.tc.p.budget.Charge(rtc.ResDecodePixelRate, pxRate) {
+				d.closeDecoder()
+				d.needKey = true
+				return false
+			}
+			d.pxCharged = pxRate
 		}
 		// Real-time: OS/hardware decoders in low-latency mode, no
 		// frames held for reordering the stream cannot have.
@@ -2202,10 +2355,26 @@ func (d *decodeWorker) decodeSample(s media.Sample, w, h int, render time.Time) 
 		noteImpl(&d.impl, d.dec, "go-"+strings.ToLower(d.codec.desc.Name)) // the backend is chosen at key frames
 	}
 	for _, vf := range frames {
-		d.framesDecoded.Add(1)
-		if vf != nil {
-			d.lastSize.Store(uint64(vf.Width)<<32 | uint64(uint32(vf.Height)))
+		if vf == nil {
+			continue
 		}
+		if !videoDimsAllowed(lim, vf.Width, vf.Height) {
+			d.closeDecoder()
+			d.jb.RequestKeyFrame()
+			d.needKey = true
+			return true
+		}
+		if need := int64(vf.Width) * int64(vf.Height) * 30; need > d.pxCharged {
+			if !d.tc.p.budget.Charge(rtc.ResDecodePixelRate, need-d.pxCharged) {
+				d.closeDecoder()
+				d.jb.RequestKeyFrame()
+				d.needKey = true
+				return true
+			}
+			d.pxCharged = need
+		}
+		d.framesDecoded.Add(1)
+		d.lastSize.Store(uint64(vf.Width)<<32 | uint64(uint32(vf.Height)))
 		src.publishVideo(vf, render)
 	}
 	return true

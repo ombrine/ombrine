@@ -34,8 +34,8 @@ func (p *PeerConnection) collectStats(selector any) Report {
 	}
 	if selector == nil {
 		dcs := map[string]any{
-			"dataChannelsOpened": countDC(p.dataChannels, "open") + countDC(p.dataChannels, "closing") + countDC(p.dataChannels, "closed"),
-			"dataChannelsClosed": countDC(p.dataChannels, "closed"),
+			"dataChannelsOpened": int(p.dcOpened) + countDC(p.dataChannels, "open") + countDC(p.dataChannels, "closing") + countDC(p.dataChannels, "closed"),
+			"dataChannelsClosed": int(p.dcClosed) + countDC(p.dataChannels, "closed"),
 		}
 		b.add("P", "peer-connection", dcs)
 	}

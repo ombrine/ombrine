@@ -44,6 +44,7 @@ type inItem struct {
 
 const (
 	maxInbox       = 2048
+	maxInboxBytes  = 4 << 20 // 4 MiB byte cap on queued stream/datagram payloads
 	maxRecvQueue   = 1024
 	streamQueueLen = 256
 	maxStreamMsg   = 0xffff
@@ -54,19 +55,49 @@ const (
 type inbox struct {
 	mu      sync.Mutex
 	items   []inItem
+	bytes   int
 	wake    func()
 	dropped uint64
 }
 
+func itemBytes(it *inItem) int {
+	n := len(it.data)
+	if it.buf != nil {
+		n += len(it.buf.Bytes())
+	}
+	return n
+}
+
 func (q *inbox) push(it inItem) {
+	n := itemBytes(&it)
 	q.mu.Lock()
-	if len(q.items) >= maxInbox && (it.kind == itemDatagram || it.kind == itemStream) {
+	if (it.kind == itemDatagram || it.kind == itemStream) &&
+		(len(q.items) >= maxInbox || q.bytes+n > maxInboxBytes) {
 		q.dropped++
 		q.mu.Unlock()
 		it.buf.Release()
 		return
 	}
 	q.items = append(q.items, it)
+	q.bytes += n
+	q.mu.Unlock()
+	if q.wake != nil {
+		q.wake()
+	}
+}
+
+// pushStream copies msg only if the inbox has room (avoids allocating
+// 64 KiB slices at wire speed when the inbox is full).
+func (q *inbox) pushStream(id int, msg []byte) {
+	q.mu.Lock()
+	if len(q.items) >= maxInbox || q.bytes+len(msg) > maxInboxBytes {
+		q.dropped++
+		q.mu.Unlock()
+		return
+	}
+	cp := append([]byte(nil), msg...)
+	q.items = append(q.items, inItem{kind: itemStream, id: id, data: cp})
+	q.bytes += len(cp)
 	q.mu.Unlock()
 	if q.wake != nil {
 		q.wake()
@@ -78,6 +109,7 @@ func (q *inbox) take(dst []inItem) []inItem {
 	dst = append(dst, q.items...)
 	clear(q.items)
 	q.items = q.items[:0]
+	q.bytes = 0
 	q.mu.Unlock()
 	return dst
 }
@@ -179,12 +211,12 @@ func (a *Agent) startStream(st *streamConn) {
 							if !ok {
 								break
 							}
-							a.in.push(inItem{kind: itemStream, id: st.id, data: append([]byte(nil), msg...)})
+							a.in.pushStream(st.id, msg)
 						}
 					}
 				} else {
 					ferr = rf.push(buf[:n], func(msg []byte) {
-						a.in.push(inItem{kind: itemStream, id: st.id, data: append([]byte(nil), msg...)})
+						a.in.pushStream(st.id, msg)
 					})
 				}
 				if ferr != nil {
@@ -262,11 +294,32 @@ func (f *rfc4571Framer) push(b []byte, emit func([]byte)) error {
 	return nil
 }
 
-func frame4571(b []byte) []byte {
+func frame4571(b []byte) ([]byte, bool) {
+	if len(b) > maxStreamMsg {
+		return nil, false
+	}
 	out := make([]byte, 2+len(b))
 	binary.BigEndian.PutUint16(out, uint16(len(b)))
 	copy(out[2:], b)
-	return out
+	return out, true
+}
+
+// dialProxiedHost opens a proxied TCP/TLS tunnel to host:port via
+// rtc.ProxyHostDialer without performing a local DNS lookup.
+func (a *Agent) dialProxiedHost(id int, d rtc.ProxyHostDialer, useTLS bool, host string, port uint16) {
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		ctx, cancel := context.WithTimeout(a.ctx, dialTimeout)
+		defer cancel()
+		ctx = rtc.WithProxyRequired(ctx)
+		c, err := d.DialProxiedHost(ctx, host, port, useTLS)
+		if err == nil && a.ctx.Err() != nil {
+			c.Close()
+			c, err = nil, rtc.ErrClosed
+		}
+		a.in.push(inItem{kind: itemDialed, id: id, conn: c, err: err})
+	}()
 }
 
 // dial starts a TCP or TLS dial on a goroutine; the result arrives as

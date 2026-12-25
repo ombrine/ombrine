@@ -71,6 +71,9 @@ func (s *Session) ProtectRTP(dst, pkt []byte) ([]byte, error) {
 	if st == nil {
 		var ev bool
 		st, ev = s.txS.add(ssrc)
+		if st == nil {
+			return nil, ErrExhausted
+		}
 		if ev {
 			s.txStats.Evictions++
 		}
@@ -200,6 +203,9 @@ func (s *Session) ProtectRTCP(dst, pkt []byte) ([]byte, error) {
 	if st == nil {
 		var ev bool
 		st, ev = s.txC.add(ssrc)
+		if st == nil {
+			return nil, ErrExhausted
+		}
 		if ev {
 			s.txStats.Evictions++
 		}

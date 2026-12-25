@@ -131,13 +131,14 @@ type Conn struct {
 	hsDone      bool
 
 	// timers
-	now         time.Time
-	started     bool
-	deadline    time.Time // handshake deadline
-	rtxAt       time.Time // next retransmission (zero: none)
-	rto         time.Duration
-	lastFlight  time.Time
-	awaitDeadln time.Time
+	now          time.Time
+	started      bool
+	deadline     time.Time // handshake deadline
+	rtxAt        time.Time // next retransmission (zero: none)
+	rto          time.Duration
+	lastFlight   time.Time
+	flightDeadln time.Time // server: drop retained final flight after this time
+	awaitDeadln  time.Time
 
 	out     [][]byte
 	early   [][]byte // application data parked until the peer is verified
@@ -277,6 +278,12 @@ func (c *Conn) HandlePacket(now time.Time, datagram []byte) (appData [][]byte, e
 	defer c.guard(&err)
 	c.now = now
 	if !c.started {
+		if c.isClient {
+			// A DTLS client must only start via Start() so client_random is
+			// populated and ClientHello is emitted.
+			c.stats.RecordsDropped++
+			return nil, nil
+		}
 		c.begin(now)
 	}
 	c.appOut = c.appOut[:0]
@@ -296,6 +303,10 @@ func (c *Conn) HandlePacket(now time.Time, datagram []byte) (appData [][]byte, e
 		c.stats.RecordsReceived++
 		c.handleRecord(h, body, false)
 		c.drainPending()
+	}
+	if c.hsDone && len(c.flight) > 0 && !c.flightDeadln.IsZero() && !now.Before(c.flightDeadln) {
+		c.flight = nil
+		c.flightDeadln = time.Time{}
 	}
 	if c.peerRetx && c.live() && len(c.flight) > 0 && now.Sub(c.lastFlight) >= c.lim.RetransmitMin/4 {
 		c.stats.Retransmits++
@@ -329,6 +340,7 @@ func (c *Conn) guard(err *error) {
 func (c *Conn) drainPending() {
 	for c.read1 != nil && len(c.pending) > 0 && c.live() {
 		rec := c.pending[0]
+		c.pending[0] = nil
 		c.pending = c.pending[1:]
 		c.pendingSz -= len(rec)
 		h, body, _, ok := parseRecordHeader(rec)
@@ -336,16 +348,17 @@ func (c *Conn) drainPending() {
 			c.handleRecord(h, body, true)
 		}
 	}
+	if len(c.pending) == 0 {
+		c.pending = nil
+	}
 }
 
 func (c *Conn) handleRecord(h recordHeader, body []byte, fromPending bool) {
 	switch h.epoch {
 	case 0:
-		if !c.window[0].check(h.seq) {
-			c.stats.Replays++
-			return
-		}
-		c.window[0].accept(h.seq)
+		// Do not gate or advance an unauthenticated replay window on epoch 0:
+		// a single spoofed high-seq record would brick the handshake. Epoch-0
+		// handshake messages are ordered and deduplicated by message_seq.
 		switch h.typ {
 		case ctHandshake:
 			c.handleHandshake(0, body)
@@ -395,6 +408,13 @@ func (c *Conn) handleRecord(h recordHeader, body []byte, fromPending bool) {
 		case ctAlert:
 			c.handleAlert(pt)
 		case ctApplicationData:
+			if !c.isClient && c.hsDone && len(c.flight) > 0 {
+				// Peer sent authenticated epoch-1 application data, proving it
+				// received our Finished flight; drop the retained flight so
+				// spoofed epoch-0 packets cannot trigger retransmissions.
+				c.flight = nil
+				c.flightDeadln = time.Time{}
+			}
 			c.deliver(pt, fromPending)
 		default:
 			c.stats.RecordsDropped++
@@ -487,14 +507,24 @@ func (c *Conn) handleFragment(epoch uint16, typ uint8, length int, seq uint16, o
 		c.recvSeq = seq
 		c.sendSeq = seq
 	}
+	if c.hsDone {
+		if epoch == 1 && ((!c.isClient && typ == typeClientHello) || (c.isClient && typ == typeHelloRequest)) {
+			c.refuseRenegotiation()
+			return
+		}
+		if seq < c.recvSeq && len(c.flight) > 0 {
+			c.peerRetx = true
+		}
+		return
+	}
 	if seq < c.recvSeq {
 		c.peerRetx = true // an earlier flight again: our answer was lost
 		return
 	}
-	if c.hsDone {
-		if epoch == 1 && ((!c.isClient && typ == typeClientHello) || (c.isClient && typ == typeHelloRequest)) {
-			c.refuseRenegotiation()
-		}
+	if epoch == 0 && (c.step == stepCWaitFinished || c.step == stepSWaitFinished) {
+		// Only epoch-1 Finished is valid in these states; ignore unauthenticated
+		// epoch-0 handshake fragments rather than buffering or failing.
+		c.stats.RecordsDropped++
 		return
 	}
 	if int(seq) >= int(c.recvSeq)+maxAhead {
@@ -1135,6 +1165,11 @@ func (c *Conn) handshakeDone() {
 	c.step = stepDone
 	c.rtxAt = time.Time{}
 	c.ecdhKey = nil
+	if !c.isClient && len(c.flight) > 0 {
+		// Bound how long a media-only server retains its final flight when no
+		// epoch-1 application data arrives.
+		c.flightDeadln = c.now.Add(c.lim.HandshakeTimeout)
+	}
 	switch c.verified {
 	case verifyOK:
 		c.state = StateConnected
@@ -1234,6 +1269,9 @@ func (c *Conn) emitFlight() {
 // appendRecord appends one record of the given epoch to b.
 func (c *Conn) appendRecord(b []byte, typ uint8, epoch uint16, payload []byte) []byte {
 	seq := c.writeSeq[epoch]
+	if seq > maxSeq {
+		return b
+	}
 	c.writeSeq[epoch]++
 	if epoch == 0 {
 		b = appendRecordHeader(b, typ, 0, seq, len(payload))
@@ -1262,12 +1300,14 @@ func (c *Conn) fail(desc uint8, err error) {
 	c.clearTimers()
 	clear(c.preMaster)
 	c.preMaster = nil
+	clear(c.master[:])
 	c.early, c.earlySz = nil, 0
 }
 
 func (c *Conn) clearTimers() {
 	c.rtxAt = time.Time{}
 	c.awaitDeadln = time.Time{}
+	c.flightDeadln = time.Time{}
 	c.flight = nil
 }
 
@@ -1291,6 +1331,10 @@ func (c *Conn) Poll(now time.Time) (out [][]byte, next time.Time) {
 	if c.verified == verifyDeferred && !c.awaitDeadln.IsZero() && !now.Before(c.awaitDeadln) && c.live() {
 		c.fail(alertCertificateUnknown, fmt.Errorf("dtls: remote fingerprint not supplied within %v: %w", c.lim.AwaitingFingerprintTimeout, rtc.ErrClosed))
 	}
+	if c.hsDone && len(c.flight) > 0 && !c.flightDeadln.IsZero() && !now.Before(c.flightDeadln) {
+		c.flight = nil
+		c.flightDeadln = time.Time{}
+	}
 	if c.live() && !c.rtxAt.IsZero() && !now.Before(c.rtxAt) && len(c.flight) > 0 {
 		c.stats.Retransmits++
 		c.emitFlight()
@@ -1302,6 +1346,9 @@ func (c *Conn) Poll(now time.Time) (out [][]byte, next time.Time) {
 		next = earliest(next, c.rtxAt)
 		if !c.hsDone && c.state == StateHandshaking {
 			next = earliest(next, c.deadline)
+		}
+		if c.hsDone && len(c.flight) > 0 && !c.flightDeadln.IsZero() {
+			next = earliest(next, c.flightDeadln)
 		}
 		if c.verified == verifyDeferred {
 			next = earliest(next, c.awaitDeadln)
@@ -1393,5 +1440,9 @@ func (c *Conn) Close() (alert []byte) {
 	}
 	c.state = StateClosed
 	c.clearTimers()
+	clear(c.preMaster)
+	c.preMaster = nil
+	clear(c.master[:])
+	c.early, c.earlySz = nil, 0
 	return b
 }

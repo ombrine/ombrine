@@ -312,6 +312,17 @@ func (p *PeerConnection) validateRemote(d *desc, op string) *Error {
 			return fail("invalid a=setup")
 		}
 	}
+	// Reject a changed remote DTLS fingerprint on renegotiation (RFC 8842 5.1)
+	// rather than silently ignoring it on the existing DTLS transport.
+	if p.curRemote != nil {
+		prev := firstTransport(p.curRemote.s)
+		next := firstTransport(d.s)
+		if prev.Fingerprint != "" && next.Fingerprint != "" &&
+			(!strings.EqualFold(prev.FingerprintHash, next.FingerprintHash) ||
+				!strings.EqualFold(prev.Fingerprint, next.Fingerprint)) {
+			return fail("remote DTLS fingerprint changed on renegotiation")
+		}
+	}
 	return nil
 }
 

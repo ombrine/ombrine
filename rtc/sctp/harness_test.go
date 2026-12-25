@@ -241,7 +241,7 @@ func checkInvariants(t testing.TB, a *Association) {
 		n += len(f.data) + chunkOverhead
 	}
 	for _, m := range r.imsgs {
-		n += m.bytes + len(m.frags)*chunkOverhead
+		n += m.bytes + len(m.frags)*chunkOverhead + imsgOverhead
 	}
 	for _, st := range r.streams {
 		for _, m := range st.ready {
@@ -267,7 +267,7 @@ func checkInvariants(t testing.TB, a *Association) {
 	}
 	ev := 0
 	for _, e := range a.events {
-		ev += len(e.Data) + eventOverhead
+		ev += eventSize(e)
 	}
 	if ev != a.eventBytes {
 		t.Fatalf("event bytes %d, recomputed %d", a.eventBytes, ev)

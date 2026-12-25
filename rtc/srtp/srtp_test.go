@@ -526,21 +526,30 @@ func TestROCAcrossWraps(t *testing.T) {
 }
 
 func TestSSRCTableEviction(t *testing.T) {
-	a, b := pair(t, AES128_CM_HMAC_SHA1_80, Limits{MaxSSRCs: 8})
+	// Sender has room for all test SSRCs (TX never evicts to prevent ROC reset /
+	// keystream reuse); receiver tests RX LRU eviction with MaxSSRCs=8.
+	a, _ := pair(t, AES128_CM_HMAC_SHA1_80, Limits{MaxSSRCs: 256})
+	_, b := pair(t, AES128_CM_HMAC_SHA1_80, Limits{MaxSSRCs: 8})
 	keep, _ := a.ProtectRTP(nil, rtpPacket(1, 10, 4))
 	if _, err := b.UnprotectRTP(nil, keep); err != nil {
 		t.Fatal(err)
 	}
 	for ssrc := uint32(100); ssrc < 200; ssrc++ {
-		e, _ := a.ProtectRTP(nil, rtpPacket(ssrc, 1, 4))
+		e, err := a.ProtectRTP(nil, rtpPacket(ssrc, 1, 4))
+		if err != nil {
+			t.Fatalf("protect ssrc %d: %v", ssrc, err)
+		}
 		if _, err := b.UnprotectRTP(nil, e); err != nil {
 			t.Fatal(err)
 		}
-		if b.rxS.len() > 8 || a.txS.len() > 8 {
-			t.Fatalf("table grew to %d/%d", b.rxS.len(), a.txS.len())
+		if b.rxS.len() > 8 {
+			t.Fatalf("rx table grew to %d", b.rxS.len())
 		}
 		// Keep SSRC 1 recently used: it must survive.
-		e1, _ := a.ProtectRTP(nil, rtpPacket(1, uint16(11+ssrc), 4))
+		e1, err := a.ProtectRTP(nil, rtpPacket(1, uint16(11+ssrc), 4))
+		if err != nil {
+			t.Fatalf("protect ssrc 1 after %d: %v", ssrc, err)
+		}
 		if _, err := b.UnprotectRTP(nil, e1); err != nil {
 			t.Fatalf("ssrc 1 after %d: %v", ssrc, err)
 		}
@@ -658,17 +667,24 @@ func BenchmarkProtectRTP(b *testing.B) {
 // path); Stats may be read from a third. Run with -race.
 func TestConcurrentSides(t *testing.T) {
 	a, b := pair(t, AES128_CM_HMAC_SHA1_80, Limits{MaxSSRCs: 4})
-	_, c := pair(t, AES128_CM_HMAC_SHA1_80, Limits{MaxSSRCs: 4})
+	_, c := pair(t, AES128_CM_HMAC_SHA1_80, Limits{MaxSSRCs: 16})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for i := 0; i < 2000; i++ {
-			e, _ := a.ProtectRTP(nil, rtpPacket(uint32(i%9), uint16(i), 20))
+			e, err := a.ProtectRTP(nil, rtpPacket(uint32(i%4), uint16(i), 20))
+			if err != nil {
+				t.Errorf("a.ProtectRTP: %v", err)
+				return
+			}
 			c.UnprotectRTP(nil, e)
 		}
 	}()
 	for i := 0; i < 2000; i++ {
-		e, _ := c.ProtectRTP(nil, rtpPacket(uint32(i%7), uint16(i), 20))
+		e, err := c.ProtectRTP(nil, rtpPacket(uint32(i%7), uint16(i), 20))
+		if err != nil {
+			t.Fatalf("c.ProtectRTP: %v", err)
+		}
 		a.UnprotectRTP(nil, e)
 		b.Stats()
 		a.Stats()

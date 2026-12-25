@@ -143,6 +143,10 @@ func parseOne(pt byte, count int, body []byte, tccBudget *int) (Packet, error) {
 			p, err := parseTransportCCLimit(body, *tccBudget)
 			if err == nil {
 				*tccBudget -= len(p.(*TransportCC).Received)
+			} else if *tccBudget > 0 {
+				// Charge failed TWCC sub-packets so repeated malformed packets
+				// in a compound datagram cannot bypass the status budget.
+				*tccBudget = max(0, *tccBudget-256)
 			}
 			return p, err
 		case FmtCCFB:

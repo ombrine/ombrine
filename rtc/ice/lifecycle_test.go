@@ -252,7 +252,9 @@ func (lp *litePeer) serveTCP(c net.Conn) {
 		if n > 0 {
 			f.push(buf[:n], func(msg []byte) {
 				if out := lp.handle(msg, from); out != nil {
-					c.Write(frame4571(out))
+					if framed, ok := frame4571(out); ok {
+						c.Write(framed)
+					}
 				}
 			})
 		}

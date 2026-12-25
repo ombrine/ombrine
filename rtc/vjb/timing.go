@@ -1,6 +1,9 @@
 package vjb
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Timing: frame arrival jitter, decode time and render time (libwebrtc's
 // VCMTiming and jitter estimator, simplified to percentiles).
@@ -36,6 +39,7 @@ type offSample struct {
 type timing struct {
 	clock    int64 // RTP clock rate
 	epoch    time.Time
+	baseTS   int64
 	hasEpoch bool
 
 	dq         [minDequeCap]offSample
@@ -64,14 +68,51 @@ func (t *timing) init(clock int, renderDelay time.Duration) {
 	t.minPlayout, t.maxPlayout = -1, -1
 }
 
-func (t *timing) tsNanos(ts int64) int64 { return ts * int64(time.Second) / t.clock }
+func (t *timing) tsNanos(ts int64) int64 {
+	// Split quotient and remainder and saturate on extreme values so signed
+	// int64 arithmetic never overflows or wraps back positive.
+	const (
+		sec     = int64(time.Second)
+		maxSecs = math.MaxInt64 / sec
+		minSecs = math.MinInt64 / sec
+	)
+	q := ts / t.clock
+	r := ts % t.clock
+	if q > maxSecs {
+		return math.MaxInt64
+	}
+	if q < minSecs {
+		return math.MinInt64
+	}
+	hi := q * sec
+	lo := r * sec / t.clock
+	if lo > 0 && hi > math.MaxInt64-lo {
+		return math.MaxInt64
+	}
+	if lo < 0 && hi < math.MinInt64-lo {
+		return math.MinInt64
+	}
+	return hi + lo
+}
+
+func (t *timing) timingDelta(ts int64) (int64, bool) {
+	maxDelta := (math.MaxInt64 / 4 / int64(time.Second)) * t.clock
+	dt := ts - t.baseTS
+	if (ts > t.baseTS && dt < 0) || (ts < t.baseTS && dt > 0) || dt > maxDelta || dt < -maxDelta {
+		return 0, false
+	}
+	return dt, true
+}
 
 // onFrame records a complete frame's arrival.
 func (t *timing) onFrame(at time.Time, ts int64, retransmitted bool) {
 	if !t.hasEpoch {
-		t.epoch, t.hasEpoch = at, true
+		t.epoch, t.baseTS, t.hasEpoch = at, ts, true
+	} else if _, ok := t.timingDelta(ts); !ok {
+		t.epoch, t.baseTS = at, ts
+		t.head, t.size = 0, 0
 	}
-	off := int64(at.Sub(t.epoch)) - t.tsNanos(ts)
+	off := int64(at.Sub(t.epoch)) - t.tsNanos(ts-t.baseTS)
 	for t.size > 0 && at.Sub(t.dq[t.head].at) > minWindow {
 		t.head = (t.head + 1) % minDequeCap
 		t.size--
@@ -185,7 +226,11 @@ func (t *timing) expected(ts int64) (time.Time, bool) {
 	if t.size == 0 {
 		return time.Time{}, false
 	}
-	return t.epoch.Add(time.Duration(t.dq[t.head].off + t.tsNanos(ts))), true
+	dt, ok := t.timingDelta(ts)
+	if !ok {
+		return time.Time{}, false
+	}
+	return t.epoch.Add(time.Duration(t.dq[t.head].off + t.tsNanos(dt))), true
 }
 
 // renderTime returns when a frame with timestamp ts should be shown.
@@ -197,5 +242,11 @@ func (t *timing) renderTime(now time.Time, ts int64) time.Time {
 	if !ok {
 		return now
 	}
-	return exp.Add(t.current)
+	rt := exp.Add(t.current)
+	// Clamp renderTime relative to now so hostile or discontinuous RTP
+	// timestamp jumps cannot stall playout hours in the future.
+	if maxAt := now.Add(maxTargetDelay); rt.After(maxAt) {
+		return maxAt
+	}
+	return rt
 }

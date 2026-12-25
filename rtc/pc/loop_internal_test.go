@@ -56,6 +56,32 @@ func TestLoopCloseRunsLastWhenFull(t *testing.T) {
 	}
 }
 
+// TestDoPanicResolvesFailCallback verifies that if a signaling task panics on
+// the transport loop before resolving, PeerConnection.do recovers the panic
+// and invokes its fail callback rather than leaving promises stuck forever.
+func TestDoPanicResolvesFailCallback(t *testing.T) {
+	l := newLoop(false, nil)
+	defer l.close(nil, time.Second)
+	var panics atomic.Int32
+	l.onPanic = func(any) { panics.Add(1) }
+
+	p := &PeerConnection{env: &Env{}, loop: l}
+	failed := make(chan struct{})
+	p.do(func() {
+		panic("boom")
+	}, func() {
+		close(failed)
+	})
+	select {
+	case <-failed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fail callback was not invoked after task panic")
+	}
+	if panics.Load() != 1 {
+		t.Fatalf("onPanic count = %d, want 1", panics.Load())
+	}
+}
+
 // TestVP8LayerPayloader: a simulcast layer's VP8 descriptors carry
 // TL0PICIDX (one per frame) and TID 0 after the picture ID, within the
 // MTU, with the frame data intact.

@@ -319,14 +319,18 @@ func (a *Association) queueCtl(p []byte) {
 	a.ctlOut = append(a.ctlOut, p)
 }
 
+func eventSize(e Event) int {
+	return len(e.Data) + len(e.Streams)*2 + eventOverhead
+}
+
 func (a *Association) pushEvent(e Event) {
-	if len(a.events) >= maxEventsQueued && e.Kind == EventMessage {
+	if len(a.events) >= maxEventsQueued && (e.Kind == EventMessage || e.Kind == EventStreamsReset) {
 		// Unreachable with a draining owner (the receive window bounds
 		// the queued bytes); refuse rather than grow without bound.
 		a.stats.DroppedChunks++
 		return
 	}
-	a.eventBytes += len(e.Data) + eventOverhead
+	a.eventBytes += eventSize(e)
 	a.events = append(a.events, e)
 }
 
@@ -347,7 +351,7 @@ func (a *Association) NextEvents(max int) []Event {
 	out := make([]Event, n)
 	copy(out, a.events)
 	for _, e := range out {
-		a.eventBytes -= len(e.Data) + eventOverhead
+		a.eventBytes -= eventSize(e)
 	}
 	if n == len(a.events) {
 		a.events = a.events[:0]
@@ -544,7 +548,7 @@ func (a *Association) HandlePacket(now time.Time, b []byte) {
 	switch {
 	case first.typ == ctAbort && first.flags&flagT != 0,
 		first.typ == ctShutdownComplete && first.flags&flagT != 0:
-		if a.peerTag == 0 || p.vtag != a.peerTag {
+		if len(p.chunks) != 1 || a.peerTag == 0 || p.vtag != a.peerTag {
 			a.stats.BadPackets++
 			return
 		}
@@ -556,6 +560,9 @@ func (a *Association) HandlePacket(now time.Time, b []byte) {
 	}
 	a.stats.PacketsReceived++
 	hadData := false
+	seenSack := false
+	reconfigChunks := 0
+	reconfigReq := false
 	var unrecognized [][]byte
 	for _, c := range p.chunks {
 		if a.st == stDead {
@@ -582,7 +589,7 @@ func (a *Association) HandlePacket(now time.Time, b []byte) {
 			hadData = true
 			a.rcv.onData(now, &d)
 		case ctSack:
-			if a.st < stEstablished {
+			if a.st < stEstablished || seenSack {
 				continue
 			}
 			s, err := parseSack(c.value, a.gapBuf)
@@ -591,6 +598,7 @@ func (a *Association) HandlePacket(now time.Time, b []byte) {
 				a.stats.BadPackets++
 				continue
 			}
+			seenSack = true
 			a.snd.onSack(now, &s)
 		case ctInitAck:
 			a.handleInitAck(now, c)
@@ -641,8 +649,8 @@ func (a *Association) HandlePacket(now time.Time, b []byte) {
 		case ctShutdownComplete:
 			if a.st == stShutdownAckSent {
 				a.die(nil)
-				return
 			}
+			return
 		case ctForwardTSN, ctIForwardTSN:
 			if !a.acceptsData() || !a.useForwardTSN {
 				continue
@@ -659,8 +667,13 @@ func (a *Association) HandlePacket(now time.Time, b []byte) {
 			hadData = true
 			a.rcv.onForwardTSN(now, &f)
 		case ctReconfig:
-			if a.st >= stEstablished && a.useReconfig {
-				a.rc.onChunk(now, c.value)
+			// Allow up to 2 RE-CONFIG chunks per packet so a peer can bundle
+			// its response to our reset and its own reset request in separate
+			// chunks, while capping peer requests to 1 per packet (RFC 6525
+			// 5.1) to prevent bundled RE-CONFIG amplification.
+			if a.st >= stEstablished && a.useReconfig && reconfigChunks < 2 {
+				reconfigChunks++
+				a.rc.onChunk(now, c.value, &reconfigReq)
 			}
 		case ctPad:
 		case ctInit:

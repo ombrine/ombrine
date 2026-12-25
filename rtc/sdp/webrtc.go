@@ -53,7 +53,10 @@ func (m *Media) Codecs() []Codec {
 		byPT[uint8(pt)] = in
 		order = append(order, uint8(pt))
 	}
+	const maxFBPerCodec = 32
 	var wildFB []string
+	wildSeen := map[string]bool{}
+	fbSeen := map[uint8]map[string]bool{}
 	for _, a := range m.Attributes {
 		switch a.Key {
 		case "rtpmap":
@@ -89,12 +92,24 @@ func (m *Media) Codecs() []Codec {
 			}
 		case "rtcp-fb":
 			if strings.HasPrefix(a.Value, "* ") {
-				wildFB = append(wildFB, strings.TrimSpace(a.Value[2:]))
+				fb := strings.TrimSpace(a.Value[2:])
+				if fb != "" && !wildSeen[fb] && len(wildFB) < maxFBPerCodec {
+					wildSeen[fb] = true
+					wildFB = append(wildFB, fb)
+				}
 				continue
 			}
 			pt, rest, ok := ptPrefix(a.Value)
-			if in := byPT[pt]; ok && in != nil && rest != "" {
-				in.c.FB = append(in.c.FB, rest)
+			if in := byPT[pt]; ok && in != nil && rest != "" && len(in.c.FB) < maxFBPerCodec {
+				seen := fbSeen[pt]
+				if seen == nil {
+					seen = map[string]bool{}
+					fbSeen[pt] = seen
+				}
+				if !seen[rest] {
+					seen[rest] = true
+					in.c.FB = append(in.c.FB, rest)
+				}
 			}
 		}
 	}
@@ -105,7 +120,16 @@ func (m *Media) Codecs() []Codec {
 			continue
 		}
 		if len(wildFB) > 0 {
-			in.c.FB = append(in.c.FB, wildFB...)
+			seen := fbSeen[pt]
+			for _, w := range wildFB {
+				if len(in.c.FB) >= maxFBPerCodec {
+					break
+				}
+				if seen != nil && seen[w] {
+					continue
+				}
+				in.c.FB = append(in.c.FB, w)
+			}
 		}
 		out = append(out, in.c)
 	}

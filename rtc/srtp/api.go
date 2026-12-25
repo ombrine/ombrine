@@ -204,7 +204,9 @@ func NewSession(profile uint16, localKey, localSalt, remoteKey, remoteSalt []byt
 		return nil, err
 	}
 	s.txS.init(s.lim.MaxSSRCs)
+	s.txS.noEvict = true // TX SSRC eviction resets ROC/s_l to 0 (GCM nonce / AES-CM keystream reuse)
 	s.txC.init(s.lim.MaxSSRCs)
+	s.txC.noEvict = true // SRTCP index resets to 0 on eviction (nonce/keystream reuse)
 	s.rxS.init(s.lim.MaxSSRCs)
 	s.rxC.init(s.lim.MaxSSRCs)
 	return s, nil

@@ -23,7 +23,8 @@ type loop struct {
 	queue   []func() // inline: re-entrant calls
 	ch      chan func()
 	exited  chan struct{}
-	last    func() // goroutine mode: run after the queue drains (close)
+	last    func()    // goroutine mode: run after the queue drains (close)
+	onPanic func(any) // optional hook when a loop task panics
 }
 
 // loopQueue bounds the commands waiting for the goroutine loop.
@@ -44,14 +45,28 @@ func newLoop(inline bool, sched rtc.Scheduler) *loop {
 func (l *loop) run() {
 	defer close(l.exited)
 	for fn := range l.ch {
-		fn()
+		func() {
+			defer func() {
+				if r := recover(); r != nil && l.onPanic != nil {
+					l.onPanic(r)
+				}
+			}()
+			fn()
+		}()
 	}
 	l.mu.Lock()
 	last := l.last
 	l.last = nil
 	l.mu.Unlock()
 	if last != nil {
-		last()
+		func() {
+			defer func() {
+				if r := recover(); r != nil && l.onPanic != nil {
+					l.onPanic(r)
+				}
+			}()
+			last()
+		}()
 	}
 }
 

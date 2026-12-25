@@ -98,7 +98,8 @@ type Manager struct {
 	client    bool
 	lim       Limits
 	chans     map[uint16]*Channel
-	pending   []*Channel // created before the association connected
+	resetting map[uint16]bool // local-parity streams being reset after peer refusal
+	pending   []*Channel      // created before the association connected
 	connected bool
 	dead      bool
 	events    []Event
@@ -106,7 +107,7 @@ type Manager struct {
 
 // NewManager creates the manager of an association.
 func NewManager(a *sctp.Association, dtlsClient bool, l Limits) *Manager {
-	return &Manager{a: a, client: dtlsClient, lim: l.withDefaults(), chans: map[uint16]*Channel{}}
+	return &Manager{a: a, client: dtlsClient, lim: l.withDefaults(), chans: map[uint16]*Channel{}, resetting: map[uint16]bool{}}
 }
 
 // EventKind says which Event fields are set.
@@ -142,7 +143,7 @@ type Channel struct {
 }
 
 // Len returns the number of channels that are not closed.
-func (m *Manager) Len() int { return len(m.chans) + len(m.pending) }
+func (m *Manager) Len() int { return len(m.chans) }
 
 // Channel returns the channel on a stream id.
 func (m *Manager) Channel(id uint16) *Channel { return m.chans[id] }
@@ -222,7 +223,7 @@ func (m *Manager) maxID() int {
 	return n
 }
 
-func (m *Manager) used(id uint16) bool { return m.chans[id] != nil }
+func (m *Manager) used(id uint16) bool { return m.chans[id] != nil || m.resetting[id] }
 
 func (m *Manager) allocate() (uint16, bool) {
 	id := 1
@@ -341,6 +342,7 @@ func (m *Manager) Handle(ev sctp.Event) []Event {
 		}
 	case sctp.EventOutgoingStreamsReset:
 		for _, id := range ev.Streams {
+			delete(m.resetting, id)
 			if c := m.chans[id]; c != nil && c.state == Closing {
 				c.outReset = true
 				if c.inReset {
@@ -350,7 +352,11 @@ func (m *Manager) Handle(ev sctp.Event) []Event {
 		}
 	case sctp.EventStreamError:
 		if c := m.chans[ev.Stream]; c != nil {
+			wasOpen := c.state == Open || c.state == Connecting
 			c.Close()
+			if wasOpen && c.state == Closing {
+				m.emit(EventClosing, c)
+			}
 		}
 	case sctp.EventBufferedAmountLow:
 		if c := m.chans[ev.Stream]; c != nil && c.state != Closed {
@@ -428,7 +434,10 @@ func (m *Manager) onOpen(id uint16, b []byte) {
 // 8832: reset the stream).
 func (m *Manager) refuse(id uint16) {
 	if int(id) < m.maxID() {
-		_ = m.a.ResetStreams(id)
+		m.resetting[id] = true
+		if err := m.a.ResetStreams(id); err != nil {
+			delete(m.resetting, id)
+		}
 	}
 }
 

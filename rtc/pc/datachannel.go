@@ -28,14 +28,17 @@ type DataChannel struct {
 
 	ch *datachannel.Channel // transport loop only
 
-	mu           sync.Mutex
-	id           int
-	state        string // connecting, open, closing, closed
-	observer     DataChannelObserver
-	buffered     int // bufferedAmount: in flight to the loop plus queued in SCTP
-	inFlight     int // bytes sent but not yet handed to SCTP (queued on the loop)
-	lowThreshold int
-	pending      []func(DataChannelObserver) // events before an observer is set
+	mu            sync.Mutex
+	id            int
+	state         string // connecting, open, closing, closed
+	everOpened    bool
+	budgetCharged bool // charged ResDataChannels on pc.budget
+	bufCharged    int  // charged ResBufferedBytes on pc.budget
+	observer      DataChannelObserver
+	buffered      int // bufferedAmount: in flight to the loop plus queued in SCTP
+	inFlight      int // bytes sent but not yet handed to SCTP (queued on the loop)
+	lowThreshold  int
+	pending       []func(DataChannelObserver) // events before an observer is set
 
 	msgsSent, bytesSent, msgsRecv, bytesRecv uint64 // stats
 }
@@ -91,6 +94,11 @@ func (d *DataChannel) Send(binary bool, data []byte) error {
 		d.mu.Unlock()
 		return &Error{Name: "OperationError", Message: "Failed to execute 'send' on 'RTCDataChannel': send queue is full", Err: rtc.ErrBudget}
 	}
+	if len(data) > 0 && !p.budget.Charge(rtc.ResBufferedBytes, int64(len(data))) {
+		d.mu.Unlock()
+		return &Error{Name: "OperationError", Message: "Failed to execute 'send' on 'RTCDataChannel': send queue is full", Err: rtc.ErrBudget}
+	}
+	d.bufCharged += len(data)
 	d.buffered += len(data)
 	d.inFlight += len(data)
 	d.msgsSent++
@@ -112,9 +120,14 @@ func (d *DataChannel) Send(binary bool, data []byte) error {
 		d.mu.Lock()
 		d.buffered = max(d.buffered-n, 0)
 		d.inFlight = max(d.inFlight-n, 0)
+		rel := min(n, d.bufCharged)
+		d.bufCharged -= rel
 		d.msgsSent--
 		d.bytesSent -= uint64(n)
 		d.mu.Unlock()
+		if rel > 0 {
+			p.budget.Release(rtc.ResBufferedBytes, int64(rel))
+		}
 		return &Error{Name: "OperationError", Message: "Failed to execute 'send' on 'RTCDataChannel': send queue is full", Err: rtc.ErrBudget}
 	}
 	return nil
@@ -216,7 +229,17 @@ func (d *DataChannel) closeLocal() {
 		return
 	}
 	d.state = "closed"
+	relCh := d.budgetCharged
+	d.budgetCharged = false
+	relBuf := d.bufCharged
+	d.bufCharged = 0
 	d.mu.Unlock()
+	if relBuf > 0 {
+		d.pc.budget.Release(rtc.ResBufferedBytes, int64(relBuf))
+	}
+	if relCh {
+		d.pc.budget.Release(rtc.ResDataChannels, 1)
+	}
 }
 
 func (d *DataChannel) setOpen(id int) {
@@ -225,7 +248,7 @@ func (d *DataChannel) setOpen(id int) {
 		d.mu.Unlock()
 		return
 	}
-	d.state, d.id = "open", id
+	d.state, d.id, d.everOpened = "open", id, true
 	d.mu.Unlock()
 	d.fire(func(o DataChannelObserver) { o.OnOpen() })
 }
@@ -237,7 +260,19 @@ func (d *DataChannel) setClosed() {
 		return
 	}
 	d.state = "closed"
+	wasOpened := d.everOpened
+	relCh := d.budgetCharged
+	d.budgetCharged = false
+	relBuf := d.bufCharged
+	d.bufCharged = 0
 	d.mu.Unlock()
+	if relBuf > 0 {
+		d.pc.budget.Release(rtc.ResBufferedBytes, int64(relBuf))
+	}
+	if relCh {
+		d.pc.budget.Release(rtc.ResDataChannels, 1)
+	}
+	d.pc.onDataChannelClosed(d, wasOpened)
 	d.fire(func(o DataChannelObserver) { o.OnClose() })
 }
 
@@ -249,8 +284,13 @@ func (d *DataChannel) sent(n int) {
 	if d.buffered < 0 {
 		d.buffered = 0
 	}
+	rel := min(n, d.bufCharged)
+	d.bufCharged -= rel
 	cross := before > d.lowThreshold && d.buffered <= d.lowThreshold
 	d.mu.Unlock()
+	if rel > 0 {
+		d.pc.budget.Release(rtc.ResBufferedBytes, int64(rel))
+	}
 	if cross {
 		d.fire(func(o DataChannelObserver) { o.OnBufferedAmountLow() })
 	}

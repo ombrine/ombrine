@@ -524,6 +524,33 @@ func TestOversizeClosesChannel(t *testing.T) {
 	}
 }
 
+func TestStreamErrorEmitsClosingImmediately(t *testing.T) {
+	w := newWorld(t, lan, 12, nil)
+	w.connect(t)
+	c, err := w.S[0].m.Open(Init{Label: "err", Ordered: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.run(t, func() bool { return len(w.S[1].opened) == 1 }, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	r := w.S[1].opened[0]
+	evs := w.S[1].m.Handle(sctp.Event{Kind: sctp.EventStreamError, Stream: uint16(r.ID()), Err: rtc.ErrTooLarge})
+	if r.State() != Closing {
+		t.Fatalf("state after EventStreamError = %v, want Closing", r.State())
+	}
+	gotClosing := false
+	for _, ev := range evs {
+		if ev.Kind == EventClosing && ev.Channel == r {
+			gotClosing = true
+		}
+	}
+	if !gotClosing {
+		t.Fatalf("EventStreamError did not emit EventClosing: got %+v", evs)
+	}
+	_ = c
+}
+
 func TestRemoteOpenValidation(t *testing.T) {
 	w := newWorld(t, lan, 10, nil)
 	w.connect(t)

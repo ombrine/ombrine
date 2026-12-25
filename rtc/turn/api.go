@@ -280,15 +280,22 @@ func (c *Client) build(tx *transaction) []byte {
 	return m.MarshalWith(nil, stun.Integrity{Key: c.key, SHA256: c.sha256}, true)
 }
 
-// request sends a new transaction (fresh id).
-func (c *Client) request(now time.Time, tx *transaction) {
-	if len(c.txs) >= maxTransactions {
+// request sends a new transaction (fresh id) and reports whether it was
+// accepted into the transaction table. Refreshes may bypass the normal cap
+// by one slot so an active allocation is not starved by permission floods.
+func (c *Client) request(now time.Time, tx *transaction) bool {
+	capLimit := maxTransactions
+	if tx.kind == txRefresh {
+		capLimit++
+	}
+	if len(c.txs) >= capLimit {
 		c.dropped++
-		return
+		return false
 	}
 	tx.id = stun.NewTransactionID()
 	c.send(now, tx)
 	c.txs[tx.id] = tx
+	return true
 }
 
 func (c *Client) send(now time.Time, tx *transaction) {
@@ -316,7 +323,10 @@ func (c *Client) send(now time.Time, tx *transaction) {
 func (c *Client) resend(now time.Time, tx *transaction) {
 	delete(c.txs, tx.id)
 	stale := tx.stale
-	c.request(now, tx)
+	if !c.request(now, tx) {
+		c.onFailure(tx, rtc.ErrBudget)
+		return
+	}
 	tx.stale = stale
 }
 
@@ -346,7 +356,7 @@ func (c *Client) HandlePacket(now time.Time, b []byte, from netip.AddrPort) (dat
 			return nil, netip.AddrPort{}, false
 		}
 		perm := c.perms[p.Addr()]
-		if perm == nil {
+		if perm == nil || !perm.confirmed {
 			return nil, netip.AddrPort{}, false
 		}
 		perm.used = true
@@ -381,10 +391,12 @@ func (c *Client) handleResponse(now time.Time, m *stun.Message, raw []byte) {
 		return
 	}
 	if m.Type.Class() == stun.ClassSuccess {
-		// Success responses to authenticated requests must carry a valid
-		// MESSAGE-INTEGRITY.
-		if c.authed && !m.CheckIntegrity(raw, c.key) {
-			return
+		// Success responses must carry valid MESSAGE-INTEGRITY whenever
+		// credentials are configured (prevents auth downgrade on initial Allocate).
+		if c.authed || c.cfg.Username != "" || c.cfg.Credential != "" {
+			if !c.authed || !m.CheckIntegrity(raw, c.key) {
+				return
+			}
 		}
 		delete(c.txs, tx.id)
 		c.authFailures = 0
@@ -395,10 +407,14 @@ func (c *Client) handleResponse(now time.Time, m *stun.Message, raw []byte) {
 	if !okc {
 		return
 	}
-	// Error responses to authenticated requests carry MESSAGE-INTEGRITY
-	// except 400, 401 and 438 (RFC 8656 / 8489); check it when present.
-	if c.authed && (m.HasIntegrity || m.HasIntegritySHA256) && !m.CheckIntegrity(raw, c.key) {
-		return
+	// Error responses to authenticated requests must carry valid
+	// MESSAGE-INTEGRITY except 400, 401 and 438 (RFC 8489 10.2.3); if
+	// integrity is present on those codes, verify it too.
+	if c.authed {
+		exempt := code == stun.CodeBadRequest || code == stun.CodeUnauthorized || code == stun.CodeStaleNonce
+		if (!exempt || m.HasIntegrity || m.HasIntegritySHA256) && !m.CheckIntegrity(raw, c.key) {
+			return
+		}
 	}
 	switch code {
 	case stun.CodeUnauthorized:
@@ -452,6 +468,9 @@ func (c *Client) takeChallenge(m *stun.Message) bool {
 	c.pwAlgs, c.sha256 = nil, false
 	if algs, ok := m.PasswordAlgorithms(); ok {
 		raw, _ := m.Get(stun.AttrPasswordAlgorithms)
+		if len(raw) > 256 {
+			return false
+		}
 		md5ok := false
 		for _, a := range algs {
 			if a == stun.PasswordAlgMD5 {
@@ -491,12 +510,20 @@ func (c *Client) onSuccess(now time.Time, tx *transaction, m *stun.Message) {
 			return
 		}
 		relayed, _ := m.XORAddr(stun.AttrXORRelayedAddress)
-		if !relayed.IsValid() || relayed.Port() == 0 || relayed.Addr().IsUnspecified() {
-			c.fail(fmt.Errorf("turn: allocation without a relayed address: %w", rtc.ErrCorrupt))
+		if relayed.IsValid() {
+			relayed = netip.AddrPortFrom(relayed.Addr().Unmap(), relayed.Port())
+		}
+		if !relayed.IsValid() || relayed.Port() == 0 || relayed.Addr().IsUnspecified() ||
+			relayed.Addr().IsMulticast() || relayed.Addr().IsLinkLocalMulticast() {
+			c.fail(fmt.Errorf("turn: allocation without a valid relayed address: %w", rtc.ErrCorrupt))
 			return
 		}
 		c.relayed = relayed
-		c.mapped, _ = m.XORAddr(stun.AttrXORMappedAddress)
+		mapped, _ := m.XORAddr(stun.AttrXORMappedAddress)
+		if mapped.IsValid() {
+			mapped = netip.AddrPortFrom(mapped.Addr().Unmap(), mapped.Port())
+		}
+		c.mapped = mapped
 		c.state = StateAllocated
 		c.setLifetime(now, m)
 	case txRefresh:
@@ -520,6 +547,7 @@ func (c *Client) onSuccess(now time.Time, tx *transaction, m *stun.Message) {
 			if p := c.perms[ch.peer.Addr()]; p != nil {
 				p.confirmed = true
 				p.expires = now.Add(permissionLifetime)
+				p.refreshAt = now.Add(permissionRefresh)
 			}
 		}
 	}
@@ -575,6 +603,9 @@ func (c *Client) Permit(now time.Time, peer netip.Addr) error {
 	if c.state != StateAllocated {
 		return ErrNotAllocated
 	}
+	if !peer.IsValid() {
+		return fmt.Errorf("turn: invalid peer address: %w", rtc.ErrPolicy)
+	}
 	peer = peer.Unmap()
 	if peer.Is4() != c.relayed.Addr().Is4() {
 		return ErrFamily
@@ -587,11 +618,17 @@ func (c *Client) Permit(now time.Time, peer netip.Addr) error {
 	if len(c.perms) >= c.maxPerms {
 		return fmt.Errorf("turn: %d permissions: %w", len(c.perms), rtc.ErrBudget)
 	}
+	if !c.request(now, &transaction{kind: txPermission, peer: netip.AddrPortFrom(peer, 0)}) {
+		return fmt.Errorf("turn: transaction table full: %w", rtc.ErrBudget)
+	}
 	p = &permission{pending: true, used: true}
 	c.perms[peer] = p
-	c.request(now, &transaction{kind: txPermission, peer: netip.AddrPortFrom(peer, 0)})
 	return nil
 }
+
+// maxSendData bounds payload size so STUN Send indications and ChannelData
+// never wrap the 16-bit framing length.
+const maxSendData = 65480
 
 // SendTo wraps b for peer (Send indication or ChannelData), creating the
 // permission or channel as needed. While the permission is not yet
@@ -600,6 +637,9 @@ func (c *Client) Permit(now time.Time, peer netip.Addr) error {
 func (c *Client) SendTo(now time.Time, b []byte, peer netip.AddrPort) (wire []byte, err error) {
 	if c.state != StateAllocated {
 		return nil, ErrNotAllocated
+	}
+	if len(b) > maxSendData {
+		return nil, fmt.Errorf("turn: payload of %d bytes: %w", len(b), rtc.ErrTooLarge)
 	}
 	peer = netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port())
 	if !peer.IsValid() || peer.Port() == 0 {
@@ -610,11 +650,13 @@ func (c *Client) SendTo(now time.Time, b []byte, peer netip.AddrPort) (wire []by
 	}
 	ch := c.chans[peer]
 	if ch == nil && len(c.chans) < c.maxChans && c.next <= lastChannel {
-		ch = &channel{num: c.next, peer: peer, pending: true, used: true}
-		c.next++
-		c.chans[peer] = ch
-		c.byNum[ch.num] = ch
-		c.request(now, &transaction{kind: txChannelBind, peer: peer, channel: ch.num})
+		num := c.next
+		if c.request(now, &transaction{kind: txChannelBind, peer: peer, channel: num}) {
+			c.next++
+			ch = &channel{num: num, peer: peer, pending: true, used: true}
+			c.chans[peer] = ch
+			c.byNum[ch.num] = ch
+		}
 	}
 	if ch != nil {
 		ch.used = true
@@ -670,8 +712,11 @@ func (c *Client) Poll(now time.Time) (out [][]byte, next time.Time) {
 			c.fail(fmt.Errorf("turn: allocation expired: %w", ErrTimeout))
 		} else {
 			if !now.Before(c.refreshAt) && !c.hasTx(txRefresh) {
-				c.request(now, &transaction{kind: txRefresh, lifetime: uint32(defaultLifetime / time.Second)})
-				c.refreshAt = now.Add(30 * time.Second) // until the response moves it
+				if c.request(now, &transaction{kind: txRefresh, lifetime: uint32(defaultLifetime / time.Second)}) {
+					c.refreshAt = now.Add(30 * time.Second) // until the response moves it
+				} else {
+					c.refreshAt = now.Add(time.Second)
+				}
 			}
 			soon(c.refreshAt)
 			soon(c.expires)
@@ -682,10 +727,15 @@ func (c *Client) Poll(now time.Time) (out [][]byte, next time.Time) {
 				}
 				if p.confirmed && !p.pending && !now.Before(p.refreshAt) {
 					if p.used {
-						p.used = false
-						p.pending = true
-						c.request(now, &transaction{kind: txPermission, peer: netip.AddrPortFrom(addr, 0)})
-						p.refreshAt = p.expires
+						if c.request(now, &transaction{kind: txPermission, peer: netip.AddrPortFrom(addr, 0)}) {
+							p.used = false
+							p.pending = true
+							p.refreshAt = p.expires
+						} else if retry := now.Add(time.Second); retry.Before(p.expires) {
+							p.refreshAt = retry
+						} else {
+							p.refreshAt = p.expires
+						}
 					} else {
 						p.refreshAt = p.expires
 					}
@@ -695,10 +745,13 @@ func (c *Client) Poll(now time.Time) (out [][]byte, next time.Time) {
 			for _, ch := range c.chans {
 				if ch.confirmed && !ch.pending && !now.Before(ch.refreshAt) {
 					if ch.used {
-						ch.used = false
-						ch.pending = true
-						c.request(now, &transaction{kind: txChannelBind, peer: ch.peer, channel: ch.num})
-						ch.refreshAt = now.Add(channelLifetime - channelRefresh)
+						if c.request(now, &transaction{kind: txChannelBind, peer: ch.peer, channel: ch.num}) {
+							ch.used = false
+							ch.pending = true
+							ch.refreshAt = now.Add(channelLifetime - channelRefresh)
+						} else {
+							ch.refreshAt = now.Add(time.Second)
+						}
 					} else {
 						// Unused channel: let it lapse; Send indications
 						// take over (and a new SendTo re-binds it).

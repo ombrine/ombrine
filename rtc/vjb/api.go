@@ -430,9 +430,17 @@ func (s *Stream) assembleLocked(now time.Time, seq int64) {
 	s.frames[i] = f
 	s.frameMem += len(f.data)
 	// Frame buffer limits (count, duration, memory).
-	oldest, newest := s.frames[0].ts, s.frames[len(s.frames)-1].ts
-	span := time.Duration((newest - oldest) * int64(time.Second) / int64(s.clock))
-	if len(s.frames) > s.lim.MaxFrameBufferFrames || span > s.lim.MaxFrameBufferDuration || s.frameMem > maxFrameMemory {
+	minTS, maxTS := s.frames[0].ts, s.frames[0].ts
+	for _, fr := range s.frames[1:] {
+		if fr.ts < minTS {
+			minTS = fr.ts
+		}
+		if fr.ts > maxTS {
+			maxTS = fr.ts
+		}
+	}
+	span := time.Duration(s.tm.tsNanos(maxTS - minTS))
+	if len(s.frames) > s.lim.MaxFrameBufferFrames || span < 0 || span > s.lim.MaxFrameBufferDuration || s.frameMem > maxFrameMemory {
 		s.flushLocked()
 		return
 	}
@@ -670,7 +678,7 @@ func (s *Stream) NextFrame(now time.Time) (f *Frame, wait time.Duration) {
 
 	out := &Frame{
 		Sample: media.Sample{
-			PTS:  time.Duration(fr.ts * int64(time.Second) / int64(s.clock)),
+			PTS:  time.Duration(s.tm.tsNanos(fr.ts)),
 			Key:  fr.key,
 			Data: fr.data,
 		},

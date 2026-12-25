@@ -13,6 +13,7 @@ import (
 	"browser/rtc"
 	"browser/rtc/datachannel"
 	"browser/rtc/dtls"
+	"browser/rtc/ice"
 	"browser/rtc/sdp"
 )
 
@@ -68,6 +69,8 @@ type PeerConnection struct {
 	offerSlots   []mline // slots of the last created offer
 
 	dataChannels []*DataChannel
+	dcOpened     uint64 // lifetime opened channels (preserved when closed channels are pruned)
+	dcClosed     uint64 // lifetime closed channels
 	wantData     bool   // a data channel exists: offer an application section
 	dataMid      string // mid of the application section once negotiated
 	remoteMaxMsg int
@@ -117,6 +120,10 @@ func New(env *Env, c Configuration) (*PeerConnection, error) {
 	}
 	var cert *dtls.Certificate
 	if len(c.Certificates) > 0 {
+		if c.Certificates[0] == nil {
+			env.Budget.Release(rtc.ResPeerConnections, 1)
+			return nil, newErr("InvalidAccessError", "nil certificate")
+		}
 		cert = c.Certificates[0]
 	} else {
 		var err error
@@ -192,10 +199,28 @@ func randToken(n int) string {
 
 func newICECredentials() (ufrag, pwd string) { return randToken(4), randToken(24) }
 
-// do runs fn on the transport loop; when the loop is gone, fail runs on
-// the page loop instead.
+// do runs fn on the transport loop; when the loop is gone or fn panics before
+// returning, fail runs on the page loop instead so callers' callbacks resolve.
 func (p *PeerConnection) do(fn func(), fail func()) {
-	if !p.loop.do(fn) && fail != nil {
+	wrapped := fn
+	if fail != nil {
+		wrapped = func() {
+			completed := false
+			defer func() {
+				if !completed {
+					if r := recover(); r != nil {
+						if p.loop != nil && p.loop.onPanic != nil {
+							p.loop.onPanic(r)
+						}
+						p.env.post(fail)
+					}
+				}
+			}()
+			fn()
+			completed = true
+		}
+	}
+	if !p.loop.do(wrapped) && fail != nil {
 		p.env.post(fail)
 	}
 }
@@ -242,13 +267,19 @@ func (p *PeerConnection) CreateAnswer(done func(sdp string, err error)) {
 // SetLocalDescription applies a local description (typ "" or sdp "" is
 // the implicit form: create the offer or answer and apply it).
 func (p *PeerConnection) SetLocalDescription(typ, text string, done func(err error)) {
+	var once sync.Once
+	finish := func(err error) {
+		if done != nil {
+			once.Do(func() { done(err) })
+		}
+	}
 	p.do(func() {
 		evs, err := p.setLocal(typ, text)
 		p.emit(evs)
 		// The operation resolves before ICE reacts: candidates gathered
 		// for this description are surfaced after the promise (JSEP 5.9).
 		if done != nil {
-			p.env.post(func() { done(errOrNil(err)) })
+			p.env.post(func() { finish(errOrNil(err)) })
 		}
 		p.mu.Lock()
 		re := p.reemitEvs
@@ -260,30 +291,32 @@ func (p *PeerConnection) SetLocalDescription(typ, text string, done func(err err
 		}
 		p.afterOperation()
 	}, func() {
-		if done != nil {
-			done(errState("The RTCPeerConnection's signalingState is 'closed'."))
-		}
+		finish(errState("The RTCPeerConnection's signalingState is 'closed'."))
 	})
 }
 
 // SetRemoteDescription applies a remote description.
 func (p *PeerConnection) SetRemoteDescription(typ, text string, done func(err error)) {
+	var once sync.Once
+	finish := func(err error) {
+		if done != nil {
+			once.Do(func() { done(err) })
+		}
+	}
 	p.do(func() {
 		evs, err := p.setRemote(typ, text)
 		p.emit(evs)
 		// The operation resolves before ICE reacts: candidates gathered
 		// for this description are surfaced after the promise (JSEP 5.9).
 		if done != nil {
-			p.env.post(func() { done(errOrNil(err)) })
+			p.env.post(func() { finish(errOrNil(err)) })
 		}
 		if err == nil {
 			p.syncTransport()
 		}
 		p.afterOperation()
 	}, func() {
-		if done != nil {
-			done(errState("The RTCPeerConnection's signalingState is 'closed'."))
-		}
+		finish(errState("The RTCPeerConnection's signalingState is 'closed'."))
 	})
 }
 
@@ -324,18 +357,38 @@ func (p *PeerConnection) SetConfiguration(c Configuration) error {
 		return err
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		p.mu.Unlock()
 		return errState("The RTCPeerConnection's signalingState is 'closed'.")
 	}
 	if orDefault(c.BundlePolicy, "balanced") != orDefault(p.config.BundlePolicy, "balanced") {
+		p.mu.Unlock()
 		return newErr("InvalidModificationError", "Attempted to modify the PeerConnection's configuration in an unsupported way.")
 	}
 	if len(c.Certificates) > 0 && (len(p.config.Certificates) == 0 || c.Certificates[0] != p.config.Certificates[0]) {
+		p.mu.Unlock()
 		return newErr("InvalidModificationError", "Attempted to modify the PeerConnection's configuration in an unsupported way.")
 	}
 	c.Certificates = p.config.Certificates
 	p.config = c
+	tc := p.tc
+	p.mu.Unlock()
+	if tc != nil && tc.sec != nil {
+		servers := append([]ice.Server(nil), c.ICEServers...)
+		relayOnly := c.ICETransportPolicy == "relay"
+		p.loop.do(func() {
+			if tc.sec != nil && tc.sec.agent != nil {
+				var pol rtc.Policy
+				if p.env.Policy != nil {
+					pol = p.env.Policy()
+				}
+				if relayOnly {
+					pol.RelayOnly = true
+				}
+				tc.sec.agent.UpdateConfig(servers, pol)
+			}
+		})
+	}
 	return nil
 }
 
@@ -619,21 +672,20 @@ func (p *PeerConnection) CreateDataChannel(init datachannel.Init) (*DataChannel,
 		p.mu.Unlock()
 		return nil, errState("The RTCPeerConnection's signalingState is 'closed'.")
 	}
-	open := 0
+	p.pruneClosedDataChannelsLocked()
+	open := len(p.dataChannels)
 	for _, d := range p.dataChannels {
-		if d.ReadyState() != "closed" {
-			open++
-		}
 		if init.ID != nil && d.ID() == int(*init.ID) && d.ReadyState() != "closed" {
 			p.mu.Unlock()
 			return nil, newErr("OperationError", "RTCDataChannel creation failed: id in use")
 		}
 	}
-	if open >= p.limits.MaxDataChannels {
+	if open >= p.limits.MaxDataChannels || !p.budget.Charge(rtc.ResDataChannels, 1) {
 		p.mu.Unlock()
 		return nil, &Error{Name: "OperationError", Message: "RTCDataChannel creation failed: too many channels", Err: rtc.ErrBudget}
 	}
 	d := newDataChannel(p, init, true)
+	d.budgetCharged = true
 	p.dataChannels = append(p.dataChannels, d)
 	first := !p.wantData
 	p.wantData = true
@@ -708,6 +760,24 @@ func (p *PeerConnection) checkNegotiationNeeded() bool {
 	if p.wantData && p.dataMid == "" {
 		return true
 	}
+	var localByMid map[string]*sdp.Media
+	var remoteDirByMid map[string]string
+	if len(p.transceivers) > 8 && local != nil {
+		localByMid = make(map[string]*sdp.Media, len(local.s.Media))
+		for _, m := range local.s.Media {
+			if mid := m.Mid(); mid != "" {
+				localByMid[mid] = m
+			}
+		}
+		if p.curRemote != nil {
+			remoteDirByMid = make(map[string]string, len(p.curRemote.s.Media))
+			for _, m := range p.curRemote.s.Media {
+				if mid := m.Mid(); mid != "" {
+					remoteDirByMid[mid] = m.Direction()
+				}
+			}
+		}
+	}
 	for _, t := range p.transceivers {
 		if t.stopped {
 			continue
@@ -721,7 +791,12 @@ func (p *PeerConnection) checkNegotiationNeeded() bool {
 		if local == nil {
 			return true
 		}
-		m := local.s.MediaByMid(t.mid)
+		var m *sdp.Media
+		if localByMid != nil {
+			m = localByMid[t.mid]
+		} else {
+			m = local.s.MediaByMid(t.mid)
+		}
 		if m == nil {
 			return true
 		}
@@ -730,8 +805,16 @@ func (p *PeerConnection) checkNegotiationNeeded() bool {
 			if ldir != t.direction {
 				return true
 			}
-		} else if ldir != intersectDirection(t.direction, reverseDirection(p.remoteDirectionOf(t.mid))) {
-			return true
+		} else {
+			rdir := ""
+			if remoteDirByMid != nil {
+				rdir = remoteDirByMid[t.mid]
+			} else {
+				rdir = p.remoteDirectionOf(t.mid)
+			}
+			if ldir != intersectDirection(t.direction, reverseDirection(rdir)) {
+				return true
+			}
 		}
 		// msid change while sending.
 		if (t.direction == "sendrecv" || t.direction == "sendonly") && !sameStreams(m.Msids(), t.sender) {
@@ -739,6 +822,38 @@ func (p *PeerConnection) checkNegotiationNeeded() bool {
 		}
 	}
 	return false
+}
+
+// pruneClosedDataChannelsLocked removes closed channels from p.dataChannels so
+// creating/closing channels in a loop cannot grow memory or stats unboundedly.
+func (p *PeerConnection) pruneClosedDataChannelsLocked() {
+	keep := p.dataChannels[:0]
+	for _, d := range p.dataChannels {
+		if d.ReadyState() == "closed" {
+			continue
+		}
+		keep = append(keep, d)
+	}
+	clear(p.dataChannels[len(keep):])
+	p.dataChannels = keep
+}
+
+// onDataChannelClosed updates lifetime counters and prunes d from p.dataChannels.
+func (p *PeerConnection) onDataChannelClosed(d *DataChannel, wasOpened bool) {
+	p.mu.Lock()
+	if wasOpened {
+		p.dcOpened++
+	}
+	p.dcClosed++
+	for i, x := range p.dataChannels {
+		if x == d {
+			copy(p.dataChannels[i:], p.dataChannels[i+1:])
+			p.dataChannels[len(p.dataChannels)-1] = nil
+			p.dataChannels = p.dataChannels[:len(p.dataChannels)-1]
+			break
+		}
+	}
+	p.mu.Unlock()
 }
 
 func (p *PeerConnection) remoteDirectionOf(mid string) string {

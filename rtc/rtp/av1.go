@@ -188,15 +188,34 @@ func (d *AV1Depacketizer) Push(h *Header, payload []byte) (PacketInfo, error) {
 	if len(payload) < 2 {
 		return info, errPayload
 	}
+	agg := payload[0]
+	z, y := agg&0x80 != 0, agg&0x40 != 0
+	w := int(agg>>4) & 3
+	// Pre-validate all OBU element boundaries before mutating sequence/frag
+	// state so an unrelated malformed packet cannot abort an in-flight OBU.
+	{
+		scan := payload[1:]
+		for idx := 0; len(scan) > 0; idx++ {
+			if idx >= av1MaxOBUsPerPacket {
+				return emptyInfo(), errPayload
+			}
+			if w != 0 && idx == w-1 {
+				scan = nil
+			} else {
+				sz, n, ok := readLEB128(scan)
+				if !ok || uint64(len(scan)-n) < sz {
+					return emptyInfo(), errPayload
+				}
+				scan = scan[n+int(sz):]
+			}
+		}
+	}
 	if d.seen && h.SequenceNumber != d.lastSeq+1 {
 		d.inFrag = false
 		d.frag = d.frag[:0]
 	}
 	info.StartOfFrame = !d.seen || h.Timestamp != d.lastTS
 	d.seen, d.lastSeq, d.lastTS = true, h.SequenceNumber, h.Timestamp
-	agg := payload[0]
-	z, y := agg&0x80 != 0, agg&0x40 != 0
-	w := int(agg>>4) & 3
 	info.NewSequence = agg&0x08 != 0
 	info.Key = info.NewSequence
 	d.buf = d.buf[:0]

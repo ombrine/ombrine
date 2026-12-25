@@ -137,7 +137,8 @@ func (r *RemoteEstimator) OnPacket(now time.Time, absSendTime uint32, size int, 
 	}
 	r.lastAbs = absSendTime
 	r.incoming.add(now, size)
-	send := time.Duration(r.sendUnwrap * int64(time.Second) >> 18)
+	// Split whole seconds and fractional ticks so sendUnwrap*1e9 never overflows int64.
+	send := time.Duration((r.sendUnwrap>>18)*int64(time.Second) + ((r.sendUnwrap&0x3FFFF)*int64(time.Second))>>18)
 	arr := time.Duration(now.UnixNano())
 	sd, ad, _, ok := r.ia.compute(send, arr, now, size)
 	prev := r.tl.hypothesis

@@ -89,8 +89,17 @@ func (a *Agent) handleItem(now time.Time, it *inItem) {
 		}
 		waiting := a.mdnsWait[it.name]
 		delete(a.mdnsWait, it.name)
+		for _, w := range waiting {
+			if w.gen == a.cur.n && a.cur.mdnsPending > 0 {
+				a.cur.mdnsPending--
+			}
+		}
 		if len(it.addrs) > 0 {
-			for _, c := range waiting {
+			for _, w := range waiting {
+				if w.gen != a.cur.n {
+					continue // stale generation after ICE restart
+				}
+				c := w.cand
 				c.Addr = netip.AddrPortFrom(it.addrs[0].Unmap(), c.Addr.Port())
 				if c.Ufrag == "" || c.Ufrag == a.cur.remote.ufrag {
 					if err := a.addRemote(a.cur, c); err != nil {
@@ -659,7 +668,11 @@ func (a *Agent) writeBase(now time.Time, base *localCand, b []byte, to netip.Add
 		if tcp.tcp == nil {
 			return false
 		}
-		return tcp.tcp.write(frame4571(b))
+		framed, ok := frame4571(b)
+		if !ok {
+			return false
+		}
+		return tcp.tcp.write(framed)
 	case base.relay != nil:
 		r := base.relay
 		wire, err := r.client.SendTo(now, b, to)
@@ -691,7 +704,11 @@ func (a *Agent) writePair(now time.Time, p *pair, b []byte) bool {
 		if p.tcp == nil {
 			return false
 		}
-		return p.tcp.write(frame4571(b))
+		framed, ok := frame4571(b)
+		if !ok {
+			return false
+		}
+		return p.tcp.write(framed)
 	}
 	ok := a.writeBase(now, p.local, b, p.remote.addr, nil)
 	if ok {
