@@ -1,5 +1,8 @@
 {
   "phone_hang.notice": {"en": "This page isn't responding", "ko": "이 페이지가 응답하지 않습니다"},
   "phone_hang.wait": {"en": "Wait", "ko": "기다리기"},
-  "tabswitcher.close_all": {"en": "Close all tabs", "ko": "모든 탭 닫기"}
+  "spellcheck.open_link_private_tab": {"en": "Open link in private tab", "ko": "비공개 탭에서 링크 열기"},
+  "tabswitcher.close_all": {"en": "Close all tabs", "ko": "모든 탭 닫기"},
+  "tabswitcher.close_private": {"en": "Close private tabs", "ko": "비공개 탭 닫기"},
+  "tabswitcher.private_card": {"en": "Private tab", "ko": "비공개 탭"}
 }

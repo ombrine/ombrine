@@ -369,3 +369,36 @@ func categoryNames(cs []Category) []string {
 	}
 	return out
 }
+
+// TestCatalogTranslationFixes verifies that every supported UI language
+// translates the phone private-tab messages and keeps the "User agent"
+// label consistent between about:version and about:settings.
+func TestCatalogTranslationFixes(t *testing.T) {
+	phonePrivate := []struct{ id, src string }{
+		{"spellcheck.open_link_private_tab", "Open link in private tab"},
+		{"tabswitcher.close_private", "Close private tabs"},
+		{"tabswitcher.private_card", "Private tab"},
+	}
+	for _, l := range translatedLangs() {
+		for _, m := range phonePrivate {
+			if !Has(l, m.id, m.src) {
+				t.Errorf("%s: missing translation for %s (%q)", l, m.id, m.src)
+				continue
+			}
+			if got := TL(l, m.id, m.src); got == m.src {
+				t.Errorf("%s: %s is still English (%q)", l, m.id, got)
+			}
+		}
+		uaVersion := TL(l, "aboutversion.user_agent", "User agent")
+		uaSettings := TL(l, "settings.about.ua", "User agent")
+		if uaVersion != uaSettings {
+			t.Errorf("%s: aboutversion.user_agent = %q, settings.about.ua = %q", l, uaVersion, uaSettings)
+		}
+	}
+	if got := TL(French, "aboutversion.user_agent", "User agent"); got != "Agent utilisateur" {
+		t.Errorf("fr aboutversion.user_agent = %q, want %q", got, "Agent utilisateur")
+	}
+	if got := TL(Spanish, "aboutversion.user_agent", "User agent"); got != "Agente de usuario" {
+		t.Errorf("es aboutversion.user_agent = %q, want %q", got, "Agente de usuario")
+	}
+}

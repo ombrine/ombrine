@@ -1,5 +1,8 @@
 {
   "phone_hang.notice": {"en": "This page isn't responding", "pt-BR": "Esta página não está respondendo"},
   "phone_hang.wait": {"en": "Wait", "pt-BR": "Aguardar"},
-  "tabswitcher.close_all": {"en": "Close all tabs", "pt-BR": "Fechar todas as guias"}
+  "spellcheck.open_link_private_tab": {"en": "Open link in private tab", "pt-BR": "Abrir link em guia privativa"},
+  "tabswitcher.close_all": {"en": "Close all tabs", "pt-BR": "Fechar todas as guias"},
+  "tabswitcher.close_private": {"en": "Close private tabs", "pt-BR": "Fechar guias privativas"},
+  "tabswitcher.private_card": {"en": "Private tab", "pt-BR": "Guia privativa"}
 }

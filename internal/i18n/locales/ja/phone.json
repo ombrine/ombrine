@@ -1,5 +1,8 @@
 {
   "phone_hang.notice": {"en": "This page isn't responding", "ja": "このページは応答していません"},
   "phone_hang.wait": {"en": "Wait", "ja": "待機"},
-  "tabswitcher.close_all": {"en": "Close all tabs", "ja": "すべてのタブを閉じる"}
+  "spellcheck.open_link_private_tab": {"en": "Open link in private tab", "ja": "プライベートタブでリンクを開く"},
+  "tabswitcher.close_all": {"en": "Close all tabs", "ja": "すべてのタブを閉じる"},
+  "tabswitcher.close_private": {"en": "Close private tabs", "ja": "プライベートタブを閉じる"},
+  "tabswitcher.private_card": {"en": "Private tab", "ja": "プライベートタブ"}
 }

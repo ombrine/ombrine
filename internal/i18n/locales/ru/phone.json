@@ -1,5 +1,8 @@
 {
   "phone_hang.notice": {"en": "This page isn't responding", "ru": "Страница не отвечает"},
   "phone_hang.wait": {"en": "Wait", "ru": "Подождать"},
-  "tabswitcher.close_all": {"en": "Close all tabs", "ru": "Закрыть все вкладки"}
+  "spellcheck.open_link_private_tab": {"en": "Open link in private tab", "ru": "Открыть ссылку в приватной вкладке"},
+  "tabswitcher.close_all": {"en": "Close all tabs", "ru": "Закрыть все вкладки"},
+  "tabswitcher.close_private": {"en": "Close private tabs", "ru": "Закрыть приватные вкладки"},
+  "tabswitcher.private_card": {"en": "Private tab", "ru": "Приватная вкладка"}
 }

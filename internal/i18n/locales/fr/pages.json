@@ -322,7 +322,7 @@
   "aboutversion.go_experiments": {"en": "Go experiments", "fr": "Expérimentations Go"},
   "aboutversion.variant": {"en": "Variant", "fr": "Variante"},
   "aboutversion.race": {"en": "Race detector", "fr": "Détecteur de concurrence"},
-  "aboutversion.user_agent": {"en": "User agent", "fr": "User agent"},
+  "aboutversion.user_agent": {"en": "User agent", "fr": "Agent utilisateur"},
   "aboutversion.executable": {"en": "Executable", "fr": "Exécutable"},
   "aboutversion.profile": {"en": "Profile", "fr": "Profil"},
   "aboutversion.content_blocking": {"en": "Content blocking", "fr": "Blocage de contenu"},
