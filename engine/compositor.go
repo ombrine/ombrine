@@ -170,6 +170,15 @@ type compositor struct {
 	vel            float64
 	velAcc         float64
 	velAt, movedAt time.Time
+	// compAnims drives eligible CSS transform animations on the compositor
+	// goroutine while the event loop is blocked in long tasks (companim.go).
+	compAnims     *compAnimState
+	compAnimsGen  uint64    // prevGen that compAnims was captured for
+	compAnimArmed bool      // compositor.run()'s timer is armed for compAnims
+	prevGen       uint64    // bumped whenever prev is replaced by loop or scroll
+	hidden        bool      // page hidden (SetVisible); stops compositor animations immediately
+	lastLoopAt    time.Time // last main-loop frame presentation (present)
+	lastAnimAt    time.Time // last compositor animation frame presentation
 }
 
 // noteMoveLocked records a compositor scroll by d device px (cp.mu
@@ -439,9 +448,17 @@ func (cp *compositor) invalidate() {
 		cp.stats.drops++
 	}
 	cp.compShown, cp.compComplete, cp.compGen, cp.compDS = false, false, 0, nil
+	wake := cp.compAnims != nil && cp.started
+	cp.compAnims, cp.compAnimsGen = nil, 0
 	d := cp.drag
 	cp.drag = nil
 	cp.mu.Unlock()
+	if wake {
+		select {
+		case cp.wake <- struct{}{}:
+		default:
+		}
+	}
 	cp.handOver(d)
 }
 
@@ -612,9 +629,20 @@ func (cp *compositor) initSmooth(cfgNoSmooth, reducedMotion, prefOff bool) {
 
 func (cp *compositor) setReducedMotion(on bool) {
 	cp.mu.Lock()
+	wake := false
+	if on && !cp.smoothReduced && cp.compAnims != nil {
+		cp.compAnims, cp.compAnimsGen = nil, 0
+		wake = cp.started
+	}
 	cp.smoothReduced = on
 	cp.noSmooth.Store(cp.p.cfg.NoSmoothScroll || cp.smoothReduced || cp.smoothPrefOff)
 	cp.mu.Unlock()
+	if wake {
+		select {
+		case cp.wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (cp *compositor) setSmoothScroll(on bool) {
@@ -720,6 +748,7 @@ func (cp *compositor) animateLocked(c *compCommit, cur, to float64) {
 	}
 	*a = scrollAnim{on: true, ds: c.ds, from: cur, to: to, start: now, dur: smoothDuration(to - cur), slope: slope}
 	cp.stats.animated++
+	cp.compAnims, cp.compAnimsGen = nil, 0
 	cp.want = true
 	cp.startLocked()
 	select {
@@ -813,6 +842,7 @@ func (cp *compositor) scrollLocked(c *compCommit, d float64) {
 	cp.pend += d
 	cp.pendDS = c.ds
 	cp.has.Store(true)
+	cp.compAnims, cp.compAnimsGen = nil, 0
 	cp.want = true
 	cp.startLocked()
 	select {
@@ -834,6 +864,7 @@ func (cp *compositor) mouse(e platform.MouseEvent) bool {
 		case platform.MouseMove:
 			if c == nil {
 				cp.drag = nil
+				cp.wakeCompAnimLocked()
 				return true // the drag ends with the commit; swallow the move
 			}
 			v := d.startScr + (float64(e.Y)/c.dpr-d.startPtr)*d.ratio
@@ -843,6 +874,7 @@ func (cp *compositor) mouse(e platform.MouseEvent) bool {
 				// sticky content would move: the loop drags from here
 				// (queued before this move)
 				cp.drag = nil
+				cp.wakeCompAnimLocked()
 				cp.p.post("user-interaction", func() { cp.handOver(d) })
 				return false
 			}
@@ -853,6 +885,7 @@ func (cp *compositor) mouse(e platform.MouseEvent) bool {
 			return true
 		case platform.MouseUp:
 			cp.drag = nil
+			cp.wakeCompAnimLocked()
 			return true
 		}
 		return false
@@ -1285,6 +1318,7 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 	var d *compDrag
 	if cp.drag != nil && c.noFast != "" {
 		d, cp.drag = cp.drag, nil
+		cp.wakeCompAnimLocked()
 	}
 	cp.mu.Unlock()
 	cp.handOver(d)
@@ -1292,8 +1326,9 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 
 // present hands a frame painted by the loop to OnFrame (loop
 // goroutine). When the compositor scrolled further since the loop took
-// its delta, a compositor frame of the new commit is presented instead.
-func (p *Page) present(frame *image.RGBA) {
+// its delta, a compositor frame of the new commit is presented instead
+// and presented is false. Otherwise it returns the frame's prevGen and true.
+func (p *Page) present(frame *image.RGBA) (uint64, bool) {
 	cp := &p.comp
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
@@ -1303,12 +1338,13 @@ func (p *Page) present(frame *image.RGBA) {
 		cp.want = true
 		cp.stats.replaced++
 		cp.prevLoop = false // (the loop frame is not presented)
+		cp.compAnims, cp.compAnimsGen = nil, 0
 		cp.startLocked()
 		select {
 		case cp.wake <- struct{}{}:
 		default:
 		}
-		return
+		return 0, false
 	}
 	if dmgOK && cp.prevLoop && cp.prevSeq == p.paintSeq-1 && cp.prev != nil && cp.prev.Rect == frame.Rect {
 		// the frame differs from the last presented one only inside dmg
@@ -1319,11 +1355,14 @@ func (p *Page) present(frame *image.RGBA) {
 		if ds := p.cur; ds != nil {
 			cp.lat.presented(ds, ds.scrollY, true)
 		}
-		cp.stats.noteShown(0, time.Now())
+		now := time.Now()
+		cp.lastLoopAt = now
+		cp.stats.noteShown(0, now)
 		cp.compShown = false
 		cp.stats.partialPresents++
 		cp.prevSeq = p.paintSeq
-		return
+		cp.prevGen++
+		return cp.prevGen, true
 	}
 	dirty := cp.diffLocked(frame)
 	if !dirty.Empty() && cp.p.cfg.OnFrame != nil {
@@ -1332,11 +1371,15 @@ func (p *Page) present(frame *image.RGBA) {
 	if ds := p.cur; ds != nil {
 		cp.lat.presented(ds, ds.scrollY, true)
 	}
-	cp.stats.noteShown(0, time.Now())
+	now := time.Now()
+	cp.lastLoopAt = now
+	cp.stats.noteShown(0, now)
 	if !dirty.Empty() {
 		cp.compShown, cp.compComplete = false, false
 	}
 	cp.prevLoop, cp.prevSeq = true, p.paintSeq
+	cp.prevGen++
+	return cp.prevGen, true
 }
 
 const (
@@ -1405,12 +1448,21 @@ func (cp *compositor) presentLocked(frame *image.RGBA) {
 func (cp *compositor) dropPresented() {
 	cp.mu.Lock()
 	cp.prev, cp.prevLoop, cp.compShown, cp.compComplete, cp.compGen = nil, false, false, false, 0
+	cp.prevGen++
+	wake := cp.compAnims != nil && cp.started
+	cp.compAnims, cp.compAnimsGen = nil, 0
 	if cp.using == nil { // (else the compositor goroutine is composing into it)
 		frames.put(cp.buf) // framemem.go
 	}
 	cp.buf = nil
 	cp.readDirty = image.Rectangle{}
 	cp.mu.Unlock()
+	if wake {
+		select {
+		case cp.wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // diffInLocked is diffLocked for a frame that differs from the last
@@ -1458,7 +1510,8 @@ func (cp *compositor) startLocked() {
 }
 
 // run is the compositor goroutine: it composites a frame whenever the
-// offset moved, until the page closes.
+// offset moved or an active CSS transform animation needs a frame while
+// the event loop is busy, until the page closes.
 func (cp *compositor) run() {
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
@@ -1471,12 +1524,32 @@ func (cp *compositor) run() {
 		case <-timer.C:
 		}
 		cp.mu.Lock()
+		cp.compAnimArmed = false
 		next := cp.stepAnimLocked(time.Now())
 		cp.mu.Unlock()
 		cp.frame()
-		if next > 0 {
-			timer.Reset(next)
+		now := time.Now()
+		cp.mu.Lock()
+		animWait, drawAnim := cp.stepCompAnimLocked(now)
+		if drawAnim {
+			cp.mu.Unlock()
+			if cp.presentCompAnim(now) {
+				animWait = 0
+			}
+			cp.mu.Lock()
 		}
+		wait := next
+		if animWait > 0 && (wait <= 0 || animWait < wait) {
+			wait = animWait
+		}
+		if wait > 0 {
+			cp.compAnimArmed = animWait > 0
+			timer.Reset(wait)
+		} else {
+			cp.compAnimArmed = false
+			timer.Stop()
+		}
+		cp.mu.Unlock()
 	}
 }
 
@@ -1567,6 +1640,8 @@ func (cp *compositor) frame() {
 		cp.compShown, cp.compComplete, cp.compGen, cp.compDS, cp.compY = true, !missing && !stale, gen, c.ds, y
 		cp.lat.presented(c.ds, y, false)
 		cp.prevLoop = false
+		cp.prevGen++
+		cp.compAnims, cp.compAnimsGen = nil, 0
 		cp.mu.Unlock()
 		if moved {
 			select {

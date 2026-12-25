@@ -631,7 +631,12 @@ func (ds *docState) paintInFrame(c *gfx.Canvas, content geom.Rect) bool {
 	c.SetTransform(m.Mul(geom.Translate(content.Min.X-ds.scrollX, content.Min.Y-ds.scrollY)))
 	ds.syncSelection(t)
 	c.Save()
-	t.Paint(c, geom.RectXYWH(ds.scrollX, ds.scrollY, content.W(), content.H()))
+	view := geom.RectXYWH(ds.scrollX, ds.scrollY, content.W(), content.H())
+	if len(ds.paintExclude) > 0 {
+		t.PaintExcluding(c, view, ds.paintExclude)
+	} else {
+		t.Paint(c, view)
+	}
 	c.Restore()
 	ds.paintFrames(c)
 	ds.paintEditing(c)

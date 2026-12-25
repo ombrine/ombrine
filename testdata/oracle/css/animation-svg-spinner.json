@@ -1,0 +1,10 @@
+{
+  "title": "Rotating 8-dot SVG spinner via CSS keyframe transform (light DOM and closed Shadow DOM)",
+  "source": "original (regression for rotating 8-dot SVG loading spinner)",
+  "wait": "R.done",
+  "probes": [
+    {"js": "R.staticTransform"},
+    {"js": "R.shadowTransform"},
+    {"pixels": true, "clip": [0, 0, 140, 70]}
+  ]
+}

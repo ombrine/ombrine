@@ -159,6 +159,7 @@ func (p *Page) dropFrameBuffers() {
 	p.frame = nil
 	p.barStrips = [3]*image.RGBA{}
 	p.vlLast = vlCache{}
+	p.compAnim = compAnimCache{}
 	for _, d := range p.allDocs() {
 		d.tree.DropPaintMemos() // band scan and view item memos (layout)
 	}

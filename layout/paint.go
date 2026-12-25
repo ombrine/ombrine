@@ -39,6 +39,11 @@ type painter struct {
 
 	lo int // index of items[0] in the tree's display list
 
+	// relative sprite painting (companim.go): spatial nodes stop at relStop
+	// (identity there) and clip chains stop at clipStop.
+	relStop  *spatial
+	clipStop *clipNode
+
 	isoMemo map[int]*image.RGBA // isolated group images by item index, across occluded passes
 }
 
@@ -157,6 +162,10 @@ func finiteRect(r geom.Rect) bool {
 
 // world returns the base transform combined with sp's world matrix.
 func (p *painter) world(sp *spatial) geom.Matrix {
+	if p.relStop != nil {
+		m, _ := spatialRelative(sp, p.relStop)
+		return p.base.Mul(m)
+	}
 	return p.base.Mul(sp.worldMatrix(p.gen))
 }
 
@@ -258,7 +267,7 @@ func (p *painter) clipFloor() *clipNode {
 			return p.effects[i].it.clip
 		}
 	}
-	return nil
+	return p.clipStop
 }
 
 func (p *painter) applyClipChain(clip, floor *clipNode) {

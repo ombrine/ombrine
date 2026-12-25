@@ -490,11 +490,11 @@ func (p *Page) renderStep() {
 			content = true
 		}
 	}
-	// a nested document's animated images and SMIL animations change its
-	// pixels without a generation (the flags are taken below): the
-	// signature of its frame item reads paintGen (FrameState, vpcache.go)
+	// animated images and SMIL animations change pixels without bumping
+	// doc.Version or resGen (the flags are taken below): bump paintGen so
+	// FrameState (vpcache.go) and compAnimCache (companim.go) notice.
 	for _, d := range docs {
-		if d != ds && (d.animPending || d.animFull || d.smilDue()) {
+		if d.animPending || d.animFull || d.smilDue() {
 			d.paintGen++
 		}
 	}
@@ -576,8 +576,15 @@ func (p *Page) renderStep() {
 // last delivered frame (nothing when no pixel changed).
 func (p *Page) deliver() {
 	p.frames++
-	p.present(p.frame)        // compositor.go
-	p.hl.pending.Store(false) // hiddenlayout.go: LayoutPending
+	frameGen, presented := p.present(p.frame) // compositor.go
+	p.hl.pending.Store(false)                 // hiddenlayout.go: LayoutPending
+	if !presented {
+		p.clearCompAnims()
+		return
+	}
+	if ds := p.cur; ds != nil {
+		p.syncCompAnims(ds, ds.tree, frameGen) // companim.go
+	}
 }
 
 // paintFrame paints the viewport into the page's frame buffer.

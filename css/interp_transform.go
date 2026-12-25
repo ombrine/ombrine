@@ -27,6 +27,43 @@ type TransformInterp struct {
 // maxTransformFuncs bounds the lists an interpolation works on.
 const maxTransformFuncs = 256
 
+// InterpolateTransformList interpolates two computed transform lists at
+// progress t (CSS Transforms 2 §16-17). Pure and safe to call off the
+// style/layout goroutine on immutable lists.
+func InterpolateTransformList(a, b TransformList, t float64) (TransformList, bool) {
+	return interpTransformList(a, b, t)
+}
+
+// CloneTransformList returns a deep copy of l so callers on another
+// goroutine cannot share mutable backing slices with ComputedStyle.
+func CloneTransformList(l TransformList) TransformList {
+	return cloneTransformListDepth(l, 0)
+}
+
+func cloneTransformListDepth(l TransformList, depth int) TransformList {
+	if len(l) == 0 || depth > 16 {
+		return nil
+	}
+	if len(l) > maxTransformFuncs {
+		l = l[:maxTransformFuncs]
+	}
+	out := make(TransformList, len(l))
+	for i, f := range l {
+		if len(f.N) > 0 {
+			f.N = append([]float64(nil), f.N...)
+		}
+		if f.Interp != nil {
+			f.Interp = &TransformInterp{
+				From: cloneTransformListDepth(f.Interp.From, depth+1),
+				To:   cloneTransformListDepth(f.Interp.To, depth+1),
+				T:    f.Interp.T,
+			}
+		}
+		out[i] = f
+	}
+	return out
+}
+
 // interpTransformList interpolates two computed transform lists.
 func interpTransformList(a, b TransformList, t float64) (TransformList, bool) {
 	if len(a) == 0 && len(b) == 0 {

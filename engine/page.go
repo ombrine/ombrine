@@ -472,6 +472,7 @@ type Page struct {
 	// viewport layer captures for the compositor (compositor.go)
 	barStrips           [3]*image.RGBA // scrollbar check strips (captureViewportLayer)
 	vlLast              vlCache
+	compAnim            compAnimCache // compositor-side CSS transform animation cache (companim.go)
 	lastFrame           time.Time
 	sched               renderSched // rendering-step scheduling (render.go)
 	loading             bool
@@ -727,6 +728,7 @@ func (p *Page) SetZoom(dpr float64) {
 func (p *Page) SetVisible(visible bool) {
 	p.domBudget.SetForeground(visible) // membudget.go
 	p.layoutShowing(visible)           // hiddenlayout.go: LayoutPending
+	p.comp.setHidden(!visible)         // companim.go: stop compositor animations immediately even if loop is busy
 	p.post("rendering", func() {
 		if p.hidden == !visible {
 			return
