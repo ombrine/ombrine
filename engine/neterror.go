@@ -157,8 +157,11 @@ func netErrorHint(err error) string {
 func netErrorPageHTML(u string, err error) string {
 	title := netErrorTitle(err) // by error type, never by message text
 	msg := err.Error()
+	var rle *netload.RevocationListError
 	if errors.Is(err, ErrOutOfMemory) {
 		msg = i18n.T("neterror.memory_text", "The browser stopped this page because it used too much memory, to keep your other tabs working. Reload to try again.")
+	} else if errors.As(err, &rle) {
+		msg = i18n.T("neterror.cert_revoked", "The site's certificate (or its issuer) has been revoked")
 	}
 	hint := ""
 	if h := netErrorHint(err); h != "" {

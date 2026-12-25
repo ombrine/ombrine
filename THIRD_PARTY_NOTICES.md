@@ -28,6 +28,8 @@ also fails when a Go file outside the known list gains a "Ported from",
 - Public Suffix List (inside golang.org/x/net/publicsuffix): MPL-2.0
 - Chromium HSTS preload list (netload/hsts_preload.gz): BSD-3-Clause, The
   Chromium Authors
+- Common CA Database (CCADB) certificate and CRL disclosures (used to
+  build netload/revlist.gz): CDLA-Permissive-2.0, Common CA Database
 - purego (github.com/ebitengine/purego; macOS and Linux builds):
   Apache-2.0, The Ebitengine Authors
 - wazero (WebAssembly decoder and validator): Apache-2.0, wazero authors
@@ -214,6 +216,19 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Common CA Database (CCADB)
+
+- Upstream: https://www.ccadb.org/resources
+  (https://ccadb.my.salesforce-sites.com/ccadb/AllCertificateRecordsCSVFormatV5)
+- Licence: Community Data License Agreement – Permissive, Version 2.0
+  (CDLA-Permissive-2.0; https://cdla.dev/permissive-2-0/)
+- Attribution: Common CA Database (CCADB), hosted by the Linux Foundation
+- In Ombrine: netload/internal/crlgen reads CCADB's public certificate
+  records, PEMs and CRL disclosures to fetch and verify public CA CRLs
+  and build the embedded revocation list (netload/revlist.gz). The names
+  and trademarks of the CCADB and its contributors are not used to
+  endorse or promote Ombrine.
 
 ## purego
 

@@ -1,0 +1,5 @@
+url: http://cdpd.digitalcertvalidation.com/TrustProviderBVTLSRSACAG1-1.crl
+owner: DigiCert
+name: Trust Provider B.V. TLS RSA CA G1
+record_type: Intermediate Certificate
+issuer_sha256: 009871C3A4C607311E5AE92F01095F9BF76100B8794AB0A9A5210E6794C8607C

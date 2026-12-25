@@ -1,0 +1,5 @@
+url: http://cdp1.disig.sk/rootcar2/crl/rootcar2.crl
+owner: Disig, a.s.
+name: CA Disig Root R2
+record_type: Root Certificate
+issuer_sha256: E23D4A036D7B70E9F595B1422079D2B91EDFBB1FB651A0633EAA8A9DC5F80703

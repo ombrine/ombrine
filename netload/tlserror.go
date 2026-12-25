@@ -47,6 +47,7 @@ func IsTLSError(err error) bool {
 	var ci x509.CertificateInvalidError
 	var sr x509.SystemRootsError
 	var rv *CertRevokedError
+	var rle *RevocationListError
 	var ms *MustStapleError
 	var oe *net.OpError
 	if errors.As(err, &oe) && (oe.Op == "remote error" || oe.Op == "local error") {
@@ -54,7 +55,7 @@ func IsTLSError(err error) bool {
 	}
 	return errors.As(err, &te) || errors.As(err, &rh) || errors.As(err, &al) || errors.As(err, &cv) ||
 		errors.As(err, &ech) || errors.As(err, &ua) || errors.As(err, &he) || errors.As(err, &ci) || errors.As(err, &sr) ||
-		errors.As(err, &rv) || errors.As(err, &ms)
+		errors.As(err, &rv) || errors.As(err, &rle) || errors.As(err, &ms)
 }
 
 // tlsHandshakeError classifies the error of a failed handshake: network

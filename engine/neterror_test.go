@@ -25,6 +25,7 @@ func TestNetErrorTitleByType(t *testing.T) {
 		// text that used to match: the URL or a server message
 		{errors.New(`Get "http://h/tls:x509:": no such host, connection refused, timeout`), "Unable to load page"},
 		{fmt.Errorf("netload: %w", &netload.TLSError{Err: errors.New("tls: handshake failure")}), "Secure connection failed"},
+		{fmt.Errorf("wrapped: %w", &netload.RevocationListError{Subject: "revoked.test", IsCA: true}), "Secure connection failed"},
 		{fmt.Errorf("wrapped: %w", x509.UnknownAuthorityError{}), "Secure connection failed"},
 		{&net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "x.test", IsNotFound: true}}, "Server not found"},
 		{fmt.Errorf("netload: %w", netload.ErrTimeout), "The connection timed out"},
@@ -142,5 +143,20 @@ func TestErrorPagesByTypeAndSecurityState(t *testing.T) {
 		if strings.HasPrefix(u, "data:") && s != (PageSecurity{}) {
 			t.Errorf("delivered document %q: security %+v, want zero", u, s)
 		}
+	}
+}
+
+func TestNetErrorRevocationListMessage(t *testing.T) {
+	err := fmt.Errorf("netload: %w", &netload.RevocationListError{Subject: "revoked.test", IsCA: true})
+	if sec := pageSecurityFor(err); !sec.ErrorPage || !sec.CertError {
+		t.Fatalf("pageSecurityFor = %+v, want ErrorPage and CertError", sec)
+	}
+	if title := netErrorTitle(err); title != "Secure connection failed" {
+		t.Fatalf("netErrorTitle = %q, want Secure connection failed", title)
+	}
+	page := netErrorPageHTML("https://revoked.test/", err)
+	const want = "The site&#39;s certificate (or its issuer) has been revoked"
+	if !strings.Contains(page, want) {
+		t.Errorf("error page lacks revocation message %q:\n%s", want, page)
 	}
 }

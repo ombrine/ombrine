@@ -497,13 +497,21 @@ valid for the site, has expired, or comes from an authority your computer
 doesn't trust, the page reads **Secure connection failed** and shows the
 error.
 
-The same error appears when a site's certificate has been **revoked** by
-the authority that issued it, as far as Ombrine can tell without asking
-anyone: many servers attach a recent, signed status from their authority
-(a stapled OCSP response), and Ombrine refuses the connection when that
-status says "revoked". A certificate that promises such a status
-(OCSP Must-Staple) is refused when the site doesn't attach a valid one.
-Ombrine never contacts the certificate authority itself to check a
+The same error appears when a site's certificate — or an authority that
+issued it — has been **revoked**, as far as Ombrine can tell without
+asking anyone:
+
+- Ombrine ships a built-in revocation list, refreshed with each release
+  from the Certificate Revocation Lists that public authorities disclose
+  in the Common CA Database (CCADB). It covers revoked intermediate
+  authorities and end-entity certificates revoked for key compromise.
+  **about:version** shows the list's build date and entry count.
+- Many servers also attach a recent, signed status from their authority
+  (a stapled OCSP response), and Ombrine refuses the connection when that
+  status says "revoked". A certificate that promises such a status
+  (OCSP Must-Staple) is refused when the site doesn't attach a valid one.
+
+Ombrine never contacts certificate authorities itself to check a
 certificate: that would tell the authority which sites you visit, and slow
 every first visit down.
 

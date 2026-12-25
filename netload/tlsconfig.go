@@ -68,9 +68,9 @@ func (noopSessionCache) Put(string, *tls.ClientSessionState)        {}
 
 // NewTLSConfig returns a new TLS client configuration with the browser's
 // ClientHello (see above), TLS 1.2 minimum, no session resumption, and
-// the revocation check (VerifyConnection: stapled OCSP and Must-Staple,
-// ocsp.go; callers that add their own VerifyConnection must chain it, as
-// useAnchors does).
+// the revocation checks (VerifyConnection: stapled OCSP and Must-Staple
+// in ocsp.go, and the built-in revocation list in revocation.go; callers
+// that add their own VerifyConnection must chain it, as useAnchors does).
 // Callers set ServerName, RootCAs and NextProtos as needed, and may
 // replace ClientSessionCache with a real cache to resume sessions; they
 // must not set it to nil, which drops two extensions from the
@@ -81,6 +81,11 @@ func NewTLSConfig() *tls.Config {
 		CipherSuites:       slices.Clone(browserCipherSuites),
 		CurvePreferences:   slices.Clone(browserCurvePreferences),
 		ClientSessionCache: noopSessionCache{},
-		VerifyConnection:   VerifyStapledOCSP,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if err := VerifyStapledOCSP(cs); err != nil {
+				return err
+			}
+			return VerifyRevocationList(cs)
+		},
 	}
 }

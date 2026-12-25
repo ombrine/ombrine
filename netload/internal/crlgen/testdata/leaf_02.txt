@@ -1,0 +1,5 @@
+url: http://certumdvtlsg2e39ca.crl.certum.pl/certumdvtlsg2e39ca.crl
+owner: Asseco Data Systems S.A.
+name: Certum DV TLS G2 E39 CA
+record_type: Intermediate Certificate
+issuer_sha256: 5202D5F0505C69B2F7B6DA2D15D2DD61515C63958A90C05A23D9A8CEAFDEDBFA

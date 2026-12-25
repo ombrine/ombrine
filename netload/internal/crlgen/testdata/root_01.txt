@@ -1,0 +1,5 @@
+url: http://cdp.elektronicznypodpis.pl/root_ca2.crl
+owner: Krajowa Izba Rozliczeniowa S.A. (KIR)
+name: SZAFIR ROOT CA2
+record_type: Root Certificate
+issuer_sha256: A1339D33281A0B56E557D3D32B1CE7F9367EB094BD5FA72A7E5004C8DED7CAFE

@@ -10,6 +10,7 @@ import (
 	"browser/dom"
 	"browser/internal/brand"
 	"browser/internal/buildinfo"
+	"browser/netload"
 	"browser/profile"
 )
 
@@ -31,8 +32,9 @@ func TestAboutVersion(t *testing.T) {
 	tp := newTestPage(t, false, withProfile(prof))
 	tp.load("about:version?op=check") // an old action URL does nothing
 	txt := docText(tp)
+	rev := netload.RevocationListInfo()
 	for _, want := range []string{"Version", "Commit", "Built", runtime.Version(), runtime.GOOS + "/" + runtime.GOARCH, "Build tags",
-		"Profile", "in memory", "JavaScript", "Content blocking", "HSTS preload", "built-in hosts", "Get new versions from GitHub Releases"} {
+		"Profile", "in memory", "JavaScript", "Content blocking", "HSTS preload", "built-in hosts", "Certificate revocation list", rev.BuildDate, "Get new versions from GitHub Releases"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("about:version lacks %q:\n%s", want, txt)
 		}
@@ -124,7 +126,7 @@ func TestAboutVersionCopy(t *testing.T) {
 	pageClipboard.Lock()
 	clip = pageClipboard.text
 	pageClipboard.Unlock()
-	for _, want := range []string{"Version: ", "Go: " + runtime.Version(), "User agent: ", "JavaScript: "} {
+	for _, want := range []string{"Version: ", "Go: " + runtime.Version(), "User agent: ", "JavaScript: ", "Certificate revocation list: "} {
 		if !strings.Contains(clip, want) {
 			t.Errorf("clipboard lacks %q:\n%s", want, clip)
 		}

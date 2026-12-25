@@ -71,6 +71,8 @@ func (r versionRow) Label() string {
 		return i18n.T("aboutversion.sw_video", "Software video decode")
 	case "HSTS preload":
 		return i18n.T("aboutversion.hsts", "HSTS preload")
+	case "Certificate revocation list":
+		return i18n.T("aboutversion.revlist", "Certificate revocation list")
 	case "Processors":
 		return i18n.T("aboutversion.processors", "Processors")
 	}
@@ -260,6 +262,12 @@ func (p *Page) versionFeatures(b buildinfo.Info) []versionRow {
 	}
 	f = append(f, versionRow{"Software video decode", simd})
 	f = append(f, versionRow{"HSTS preload", i18n.T("aboutversion.hsts_hosts", "{n} built-in hosts", "n", netload.HSTSPreloadBuiltinLen())})
+	rev := netload.RevocationListInfo()
+	revVal := i18n.T("aboutversion.none", "none")
+	if rev.BuildDate != "" {
+		revVal = i18n.T("aboutversion.revlist_info", "{date} ({n} entries)", "date", rev.BuildDate, "n", int(rev.TotalEntries))
+	}
+	f = append(f, versionRow{"Certificate revocation list", revVal})
 	f = append(f, versionRow{"Processors", i18n.Format(runtime.NumCPU())})
 	return f
 }
