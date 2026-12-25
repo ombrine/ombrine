@@ -514,6 +514,13 @@ func (d propDecl) withRefs() propDecl {
 }
 
 func containsVar(v []ComponentValue) bool {
+	return containsVarDepth(v, 0)
+}
+
+func containsVarDepth(v []ComponentValue, depth int) bool {
+	if depth > maxCVDepth {
+		return false
+	}
 	for i := range v {
 		c := &v[i]
 		if c.Type == FunctionToken {
@@ -522,7 +529,7 @@ func containsVar(v []ComponentValue) bool {
 				return true
 			}
 		}
-		if len(c.Children) > 0 && containsVar(c.Children) {
+		if len(c.Children) > 0 && containsVarDepth(c.Children, depth+1) {
 			return true
 		}
 	}

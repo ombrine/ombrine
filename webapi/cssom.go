@@ -869,6 +869,9 @@ func (w *Window) insertRule(c *Call, sheet *sheetHost, parent *ruleHost, list *[
 	*list = append(*list, nil)
 	copy((*list)[index+1:], (*list)[index:])
 	(*list)[index] = r
+	if parent == nil && s != nil {
+		s.RegisterRule(r)
+	}
 	w.rulesChanged(sheet, parent, r)
 	return index
 }
@@ -1182,6 +1185,8 @@ func (w *Window) installStyleSheets() {
 		}
 		old := h.sheet.Rules
 		h.sheet.Rules = kept
+		h.sheet.Namespaces = ns.Namespaces
+		h.sheet.DefaultNamespace = ns.DefaultNamespace
 		w.rulesChanged(h, nil, append(old[:len(old):len(old)], kept...)...)
 	}
 	cs.Method("replaceSync", 1, func(c *Call) js.Value { c.Need(1); replace(c, c.Str(0)); return js.Undefined })

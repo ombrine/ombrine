@@ -224,7 +224,7 @@ func endsInNumber(h string) bool {
 // filling the remaining bytes. Validation errors that WHATWG tolerates
 // (non-decimal parts) are accepted; failures return false.
 func parseIPv4Number(h string) (netip.Addr, bool) {
-	parts := strings.Split(h, ".")
+	parts := strings.SplitN(h, ".", 6)
 	if parts[len(parts)-1] == "" && len(parts) > 1 {
 		parts = parts[:len(parts)-1]
 	}

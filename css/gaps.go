@@ -74,14 +74,15 @@ func parseGapRepeatCount(v []ComponentValue) (int, bool) {
 func parseGapList(p *vcur, kind uint8) (*specGapList, bool) {
 	l := &specGapList{kind: kind}
 	auto := false
+	totalVals := 0
 	for {
 		c := p.peek()
-		if c == nil || len(l.items) >= maxGapItems {
+		if c == nil || len(l.items) >= maxGapItems || totalVals >= maxGapItems {
 			return nil, false
 		}
 		if c.Type == FunctionToken && strings.EqualFold(c.Value, "repeat") {
 			parts := splitCommas(c.Children)
-			if len(parts) < 2 || len(parts) > maxGapItems {
+			if len(parts) < 2 || len(parts)-1 > maxGapItems-totalVals {
 				return nil, false
 			}
 			n, ok := parseGapRepeatCount(parts[0])
@@ -97,6 +98,7 @@ func parseGapList(p *vcur, kind uint8) (*specGapList, bool) {
 					return nil, false
 				}
 				it.vals = append(it.vals, v)
+				totalVals++
 			}
 			p.i++
 			l.items = append(l.items, it)
@@ -106,6 +108,7 @@ func parseGapList(p *vcur, kind uint8) (*specGapList, bool) {
 				return nil, false
 			}
 			l.items = append(l.items, specGapItem{vals: []any{v}})
+			totalVals++
 		}
 		if !p.comma() {
 			return l, true

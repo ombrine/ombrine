@@ -219,6 +219,13 @@ func (f *FeatureFilter) merge(o *FeatureFilter) {
 	for k := range o.attrs {
 		f.add(&f.attrs, k)
 	}
+	const maxFilterKeys = 1024
+	if len(f.classes)+len(f.ids)+len(f.tags)+len(f.attrs) > maxFilterKeys {
+		f.all = true
+		f.depth = 0
+		f.classes, f.ids, f.tags, f.attrs = nil, nil, nil, nil
+		f.names = [4]uint64{}
+	}
 }
 
 // SibAll as InvalidationSet.SibMax: every following sibling.
@@ -941,19 +948,34 @@ func (f *RuleFeatureSet) addNesting(l SelectorList, set *InvalidationSet, depth 
 		use = set.widen(true)
 	}
 	for k := range nf.set.classes {
+		if !f.work() {
+			return
+		}
 		f.addClass(k, use)
 	}
 	for k := range nf.set.ids {
+		if !f.work() {
+			return
+		}
 		f.addID(k, use)
 	}
 	for k := range nf.set.attrs {
+		if !f.work() {
+			return
+		}
 		f.addAttr(k, use)
 	}
 	for k := range nf.set.states {
+		if !f.work() {
+			return
+		}
 		f.addState(k, use, nil)
 	}
 	for d, st := range nf.set.pos {
 		if st != nil {
+			if !f.work() {
+				return
+			}
 			f.addPosKind(d, nf.set.posAll[d], nf.set.posNth[d], use, nil)
 		}
 	}

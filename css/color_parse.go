@@ -1069,7 +1069,10 @@ type colorDep struct {
 	dark bool
 }
 
-const maxColorDeps = 1<<16 - 1
+const (
+	maxColorDeps   = 1<<16 - 1
+	maxColorDepKey = 4096
+)
 
 var (
 	colorDepMu  sync.RWMutex
@@ -1079,7 +1082,10 @@ var (
 
 func internColorDep(sc *specColor, dark bool) uint16 {
 	var b strings.Builder
-	sc.declared(&b, 0)
+	sc.declared(&b, 0, maxColorDepKey)
+	if b.Len() > maxColorDepKey {
+		return 0
+	}
 	key := b.String()
 	if dark {
 		key = "d:" + key
@@ -1162,12 +1168,12 @@ func specifiedColorString(c *ComponentValue) (string, bool) {
 		return "", false
 	}
 	var b strings.Builder
-	sc.declared(&b, 0)
+	sc.declared(&b, 0, 0)
 	return b.String(), true
 }
 
-func (s *specColor) declared(b *strings.Builder, depth int) {
-	if depth > maxColorDepth+2 {
+func (s *specColor) declared(b *strings.Builder, depth, limit int) {
+	if depth > maxColorDepth+2 || (limit > 0 && b.Len() > limit) {
 		return
 	}
 	switch s.form {
@@ -1177,18 +1183,21 @@ func (s *specColor) declared(b *strings.Builder, depth int) {
 		b.WriteString(s.v.toColor().String())
 	case fLightDark:
 		b.WriteString("light-dark(")
-		s.a.declared(b, depth+1)
+		s.a.declared(b, depth+1, limit)
+		if limit > 0 && b.Len() > limit {
+			return
+		}
 		b.WriteString(", ")
-		s.b.declared(b, depth+1)
+		s.b.declared(b, depth+1, limit)
 		b.WriteByte(')')
 	case fContrast:
 		b.WriteString("contrast-color(")
-		s.a.declared(b, depth+1)
+		s.a.declared(b, depth+1, limit)
 		b.WriteByte(')')
 	case fMix:
-		s.mix.serialize(b, func(it *mixItem) { it.c.declared(b, depth+1) })
+		s.mix.serialize(b, limit, func(it *mixItem) { it.c.declared(b, depth+1, limit) })
 	case fFunc:
-		s.fn.declared(b, s, depth)
+		s.fn.declared(b, s, depth, limit)
 	}
 }
 
@@ -1198,11 +1207,17 @@ func legacyString(v cval) string {
 	return v.toColor().String()
 }
 
-func (fn *colorFn) declared(b *strings.Builder, s *specColor, depth int) {
+func (fn *colorFn) declared(b *strings.Builder, s *specColor, depth, limit int) {
+	if limit > 0 && b.Len() > limit {
+		return
+	}
 	if fn.from != nil {
 		b.WriteString(fn.name)
 		b.WriteString("(from ")
-		fn.from.declared(b, depth+1)
+		fn.from.declared(b, depth+1, limit)
+		if limit > 0 && b.Len() > limit {
+			return
+		}
 		b.WriteByte(' ')
 		if fn.name == "color" {
 			b.WriteString(colorSpaceNames[fn.space])
@@ -1378,7 +1393,7 @@ func simplifiedColorMath(cv *ComponentValue) (string, bool) {
 
 // serialize writes color-mix() (CSS Color 5 §11.1); color writes one item's
 // color.
-func (m *colorMix) serialize(b *strings.Builder, color func(it *mixItem)) {
+func (m *colorMix) serialize(b *strings.Builder, limit int, color func(it *mixItem)) {
 	b.WriteString("color-mix(")
 	if m.space != csOklab {
 		b.WriteString("in ")
@@ -1430,11 +1445,17 @@ func (m *colorMix) serialize(b *strings.Builder, color func(it *mixItem)) {
 		omitAll = near || (equal && first > even)
 	}
 	for i := range m.items {
+		if limit > 0 && b.Len() > limit {
+			return
+		}
 		it := &m.items[i]
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		color(it)
+		if limit > 0 && b.Len() > limit {
+			return
+		}
 		if omitAll {
 			continue
 		}

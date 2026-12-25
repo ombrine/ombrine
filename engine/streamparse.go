@@ -44,7 +44,7 @@ type docStream struct {
 // loadStream starts parsing an HTML response whose body continues in st.
 // cancel aborts the network fetch.
 func (ds *docState) loadStream(resp *netload.Response, st *netload.Stream, cancel func()) {
-	enc, _ := netload.SniffHTMLEncodingParent(resp.Body, resp.Header.Get("Content-Type"), ds.parentEncoding())
+	enc, _ := netload.SniffHTMLEncodingParent(resp.Body, resp.ContentTypeHeader(), ds.parentEncoding())
 	ds.doc.CharacterSet = enc
 	dec := netload.NewTextDecoder(enc)
 	ds.parser = htmlp.NewParser(htmlp.ParseOptions{

@@ -58,15 +58,16 @@ func containsElemSubst(v []ComponentValue, depth int) bool {
 
 // substCtx is the state of one substitution of a declaration value.
 type substCtx struct {
-	custom customLookup
-	budget *int
-	reg    map[string]*PropertyRule
-	e      *Engine     // media(); may be nil
-	cx     *computeCtx // typed comparisons in style(); may be nil
-	el     Element     // attr() source; nil: every attribute is missing
-	parent *CustomProps
-	attrs  []string // attr() names being expanded
-	cycle  int      // >= 0 while an attr() cycle unwinds to attrs[cycle]
+	custom     customLookup
+	budget     *int
+	byteBudget *int
+	reg        map[string]*PropertyRule
+	e          *Engine     // media(); may be nil
+	cx         *computeCtx // typed comparisons in style(); may be nil
+	el         Element     // attr() source; nil: every attribute is missing
+	parent     *CustomProps
+	attrs      []string // attr() names being expanded
+	cycle      int      // >= 0 while an attr() cycle unwinds to attrs[cycle]
 	// sawTaint records that an if() condition read attr()-tainted data:
 	// the branch it picks is tainted too
 	sawTaint  bool
@@ -74,7 +75,8 @@ type substCtx struct {
 }
 
 func newSubstCtx(e *Engine, custom customLookup, budget *int, cx *computeCtx, el Element, parent *CustomProps) *substCtx {
-	sc := &substCtx{custom: custom, budget: budget, cx: cx, el: el, parent: parent, cycle: -1}
+	bb := maxVarBytes
+	sc := &substCtx{custom: custom, budget: budget, byteBudget: &bb, cx: cx, el: el, parent: parent, cycle: -1}
 	if e != nil {
 		sc.e = e
 		sc.reg = e.registered
@@ -97,6 +99,12 @@ func (sc *substCtx) subst(v []ComponentValue, depth int) ([]ComponentValue, bool
 		*sc.budget--
 		if *sc.budget < 0 {
 			return nil, false
+		}
+		if sc.byteBudget != nil {
+			*sc.byteBudget -= len(c.Value) + len(c.Unit) + 1
+			if *sc.byteBudget < 0 {
+				return nil, false
+			}
 		}
 		if c.Type == FunctionToken {
 			var r []ComponentValue
@@ -175,9 +183,19 @@ func (sc *substCtx) varFn(c *ComponentValue, depth int) ([]ComponentValue, bool)
 		val, found = ParseComponentValues(s), true
 	}
 	if found {
-		*sc.budget -= countTokens(val)
+		if depth+cvTreeDepth(val, 0) > maxCVDepth {
+			return nil, false
+		}
+		toks, bytes := countTokensAndBytes(val, 0)
+		*sc.budget -= toks
 		if *sc.budget < 0 {
 			return nil, false
+		}
+		if sc.byteBudget != nil {
+			*sc.byteBudget -= bytes
+			if *sc.byteBudget < 0 {
+				return nil, false
+			}
 		}
 		return val, true
 	}
@@ -482,7 +500,7 @@ func taintCopy(v []ComponentValue, depth int) []ComponentValue {
 
 func anyTainted(v []ComponentValue, depth int) bool {
 	if depth > maxCVDepth {
-		return false
+		return true // fail closed past maxCVDepth
 	}
 	for i := range v {
 		if v[i].Tainted || len(v[i].Children) > 0 && anyTainted(v[i].Children, depth+1) {
@@ -497,7 +515,7 @@ func anyTainted(v []ComponentValue, depth int) bool {
 // security).
 func taintedURL(v []ComponentValue, depth int) bool {
 	if depth > maxCVDepth {
-		return false
+		return true // fail closed past maxCVDepth
 	}
 	for i := range v {
 		c := &v[i]
@@ -531,7 +549,7 @@ func taintedURL(v []ComponentValue, depth int) bool {
 // the generated images (gradients) the options name.
 func taintedSetOption(v []ComponentValue, depth int) bool {
 	if depth > maxCVDepth {
-		return false
+		return true // fail closed past maxCVDepth
 	}
 	for i := range v {
 		c := &v[i]
@@ -1111,6 +1129,18 @@ func (sc *substCtx) lookup(name string) ([]ComponentValue, bool) {
 // sameValue compares two values of custom property name: as computed
 // values for typed registered properties, else as token sequences.
 func (sc *substCtx) sameValue(name string, a, b []ComponentValue) bool {
+	ta, ba := countTokensAndBytes(a, 0)
+	tb, bb := countTokensAndBytes(b, 0)
+	*sc.budget -= ta + tb
+	if *sc.budget < 0 {
+		return false
+	}
+	if sc.byteBudget != nil {
+		*sc.byteBudget -= ba + bb
+		if *sc.byteBudget < 0 {
+			return false
+		}
+	}
 	if r := sc.reg[name]; r != nil && sc.cx != nil {
 		if kind := registeredSyntaxKind(r.Syntax); kind != regAny {
 			ca, ok1 := computeTypedCustom(kind, a, sc.cx)

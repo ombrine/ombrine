@@ -10,7 +10,9 @@ import (
 // given context element. The returned nodes are detached, owned by the
 // context element's node document.
 func ParseFragment(r io.Reader, context *dom.Node) ([]*dom.Node, error) {
-	data, err := io.ReadAll(r)
+	lim := DefaultLimits()
+	maxBytes := int64(lim.MaxInputSize)*4 + 4
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +95,19 @@ func ParseFragmentChecked(s string, context *dom.Node, opts ParseOptions) ([]*do
 		// page (whose script was stopped) can go on parsing
 		owner.Budget().Discard(&tmp.Node)
 		return nil, p.abort
+	}
+
+	if p.pendingShadow != nil {
+		if realSR, err := context.AttachShadow(p.pendingShadowInit); err == nil {
+			sh := realSR.Shadow()
+			sh.Declarative = true
+			sh.AvailableToElementInternals = true
+			for c := p.pendingShadow.FirstChild; c != nil; c = p.pendingShadow.FirstChild {
+				c.Remove()
+				owner.AdoptNode(c)
+				realSR.AppendChild(c)
+			}
+		}
 	}
 
 	var out []*dom.Node

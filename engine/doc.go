@@ -696,7 +696,7 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 		ds.loadString(plainTextPage("view-source:"+ds.url.String(), src), ds.url)
 		return
 	}
-	header := resp.Header.Get("Content-Type")
+	header := resp.ContentTypeHeader()
 	ds.linkHeaderHints(resp)              // Link: rel=preconnect / dns-prefetch (hints.go)
 	ds.notePermissionsPolicy(resp.Header) // permpolicy.go
 	ds.xlNoteResponse(resp)               // translate_lang.go: Content-Language

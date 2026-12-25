@@ -22,6 +22,7 @@ type builder struct {
 	counters counterState
 	quotes   int
 	nboxes   int
+	genBytes int
 	// body and bodyStyle: the body element whose overflow was propagated
 	// to the viewport, and its style with overflow: visible (buildTree)
 	body      *dom.Node
@@ -431,9 +432,45 @@ func hasInlineEdges(cs *css.ComputedStyle) bool {
 		!cs.MarginLeft.IsZero() || !cs.MarginRight.IsZero()
 }
 
+const (
+	// maxGenContentBytes bounds text generated for a single pseudo-element
+	// (counters(), quotes, attr(), var() content).
+	maxGenContentBytes = 64 << 10
+	// maxDocGenContentBytes bounds total generated content text across a
+	// layout pass.
+	maxDocGenContentBytes = 4 << 20
+)
+
 // genContent appends boxes for content items to pb.
 func (bd *builder) genContent(pb *Box, n *dom.Node, cs *css.ComputedStyle, items []css.ContentItem) {
 	var sb strings.Builder
+	written := 0
+	write := func(s string) bool {
+		if s == "" {
+			return true
+		}
+		rem := maxGenContentBytes - written
+		if docRem := maxDocGenContentBytes - bd.genBytes; docRem < rem {
+			rem = docRem
+		}
+		if rem <= 0 {
+			return false
+		}
+		truncated := false
+		if len(s) > rem {
+			truncated = true
+			// Cut on a UTF-8 rune boundary.
+			cut := rem
+			for cut > 0 && s[cut]&0xc0 == 0x80 {
+				cut--
+			}
+			s = s[:cut]
+		}
+		sb.WriteString(s)
+		written += len(s)
+		bd.genBytes += len(s)
+		return !truncated && written < maxGenContentBytes && bd.genBytes < maxDocGenContentBytes
+	}
 	flush := func() {
 		if sb.Len() == 0 {
 			return
@@ -448,25 +485,27 @@ func (bd *builder) genContent(pb *Box, n *dom.Node, cs *css.ComputedStyle, items
 	for _, it := range items {
 		switch it.Kind {
 		case css.ContentString:
-			sb.WriteString(it.Text)
+			write(it.Text)
 		case css.ContentAttr:
 			if v, ok := n.GetAttribute(it.Text); ok {
-				sb.WriteString(v)
+				write(v)
 			}
 		case css.ContentCounter:
-			sb.WriteString(formatCounter(bd.counters.value(it.Name), it.Style))
+			write(formatCounter(bd.counters.value(it.Name), it.Style))
 		case css.ContentCounters:
 			vals := bd.counters.values(it.Name)
 			for i, v := range vals {
-				if i > 0 {
-					sb.WriteString(it.Text)
+				if i > 0 && !write(it.Text) {
+					break
 				}
-				sb.WriteString(formatCounter(v, it.Style))
+				if !write(formatCounter(v, it.Style)) {
+					break
+				}
 			}
 		case css.ContentOpenQuote:
-			sb.WriteString(bd.quote(cs, true))
+			write(bd.quote(cs, true))
 		case css.ContentCloseQuote:
-			sb.WriteString(bd.quote(cs, false))
+			write(bd.quote(cs, false))
 		case css.ContentNoOpenQuote:
 			bd.quotes++
 		case css.ContentNoCloseQuote:

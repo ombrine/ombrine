@@ -17,7 +17,13 @@ func serializeCustomValue(v []ComponentValue) string {
 }
 
 func writeCVsRaw(b *strings.Builder, v []ComponentValue, prev **Token, depth int) {
+	if depth > maxCVDepth {
+		return
+	}
 	for i := range v {
+		if b.Len() >= maxCustomBytes {
+			return
+		}
 		cv := &v[i]
 		if *prev != nil && needsComment(**prev, cv.Token) {
 			b.WriteString("/**/")
@@ -39,11 +45,7 @@ func writeCVsRaw(b *strings.Builder, v []ComponentValue, prev **Token, depth int
 		switch cv.Type {
 		case FunctionToken, LeftParenToken, LeftBracketToken, LeftBraceToken:
 			*prev = nil
-			if depth < 256 {
-				writeCVsRaw(b, cv.Children, prev, depth+1)
-			} else {
-				writeCVs(b, cv.Children, prev)
-			}
+			writeCVsRaw(b, cv.Children, prev, depth+1)
 			closer := Token{Type: mirror(cv.Type)}
 			closer.write(b)
 			*prev = &closer

@@ -209,7 +209,7 @@ func decodeDataBody(ctx context.Context, encoded string, b64 bool, maxSize int64
 	if b64 {
 		est = est/4*3 + 3
 	}
-	out := make([]byte, 0, min(est, maxSize))
+	out := make([]byte, 0, min(est, maxSize, maxPrealloc))
 	var d b64Decoder
 	for i := 0; i < len(encoded); i++ {
 		if i&(dataPollEvery-1) == dataPollEvery-1 && ctx != nil {

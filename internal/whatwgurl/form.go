@@ -1,6 +1,13 @@
 package whatwgurl
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+// MaxFormPairs caps the number of pairs ParseForm decodes from a single
+// x-www-form-urlencoded input (matching webapi URLSearchParams caps).
+const MaxFormPairs = 1 << 20
 
 // Pair is a name-value pair of application/x-www-form-urlencoded data.
 type Pair struct{ Name, Value string }
@@ -8,7 +15,7 @@ type Pair struct{ Name, Value string }
 // ParseForm implements the application/x-www-form-urlencoded parser.
 func ParseForm(s string) []Pair {
 	var out []Pair
-	for len(s) > 0 {
+	for len(s) > 0 && len(out) < MaxFormPairs {
 		seq := s
 		if i := strings.IndexByte(s, '&'); i >= 0 {
 			seq, s = s[:i], s[i+1:]
@@ -32,6 +39,9 @@ func formDecode(s string) string {
 		s = strings.ReplaceAll(s, "+", " ")
 	}
 	if strings.IndexByte(s, '%') < 0 {
+		if utf8.ValidString(s) {
+			return s
+		}
 		return DecodeUTF8([]byte(s))
 	}
 	return DecodeUTF8(PercentDecode(s))

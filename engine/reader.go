@@ -331,7 +331,7 @@ func readerFromResponse(ds *docState, resp *netload.Response) *reader.Article {
 	if resp == nil || resp.Status >= 400 || (resp.ContentType != "" && resp.ContentType != "text/html") {
 		return nil
 	}
-	src, _, err := netload.DecodeHTMLParent(resp.Body, resp.Header.Get("Content-Type"), "", ds.url.Scheme == "file")
+	src, _, err := netload.DecodeHTMLParent(resp.Body, resp.ContentTypeHeader(), "", ds.url.Scheme == "file")
 	if err != nil {
 		src = netload.DecodeUTF8(resp.Body)
 	}

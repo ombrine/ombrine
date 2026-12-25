@@ -431,7 +431,7 @@ func swNetloadResponse(s *webapi.SWFetchResponse) *netload.Response {
 		resp.URLList = []*url.URL{resp.URL}
 	}
 	resp.NoSniff = strings.EqualFold(strings.TrimSpace(strings.Split(resp.Header.Get("X-Content-Type-Options"), ",")[0]), "nosniff")
-	computed := netload.SniffMIME(strings.Join(resp.Header.Values("Content-Type"), ", "), resp.NoSniff, resp.Body)
+	computed := netload.SniffMIMEValues(resp.Header.Values("Content-Type"), resp.NoSniff, resp.Body)
 	mt, ok := netload.ParseMIMEType(computed)
 	if !ok {
 		mt = netload.MIMEType{Type: "application", Subtype: "octet-stream"}

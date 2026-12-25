@@ -1651,7 +1651,9 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 
 const (
 	maxVarBudget    = 1 << 18 // tokens produced by var() substitution per element
-	maxCustomTokens = 1 << 16 // size cap for one substituted value
+	maxCustomTokens = 1 << 16 // size cap for one substituted value (tokens)
+	maxVarBytes     = 2 << 20 // token bytes produced by var() substitution per element
+	maxCustomBytes  = 1 << 20 // token byte cap for one substituted custom property value
 	// maxCustomProps bounds the custom properties one element declares
 	// (distinct names whose winning declaration applies to it). Design
 	// systems put thousands on :root (Discord: ~4900, from theme classes
@@ -1826,6 +1828,7 @@ func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, 
 	)
 	var stack []string
 	budget := maxVarBudget
+	byteBudget := maxVarBytes
 	fresh := 0 // fresh tokens kept by this element (see retainCustom)
 	var resolve func(name string, depth int)
 	var store func(name string, d *propDecl, mo *substMemo, out []ComponentValue, ok, memo bool)
@@ -1841,6 +1844,7 @@ func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, 
 			return state[n]&(visiting|invalid) == 0
 		}}
 		sc = newSubstCtx(e, look, &budget, e.provisionalCtx(parent, el), el, parent.Custom)
+		sc.byteBudget = &byteBudget
 	}
 	resolve = func(name string, depth int) {
 		st := state[name]
@@ -1921,7 +1925,7 @@ func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, 
 			m.set(name, v) // same inputs as the last substitution: share its result
 			return
 		}
-		out, ok := substituteVars(toks, m, &budget, e.registered)
+		out, ok := substituteVarsBytes(toks, m, &budget, &byteBudget, e.registered)
 		store(name, d, mo, out, ok, true)
 	}
 	// store records the substitution out of d (ok=false: invalid at
@@ -1937,9 +1941,9 @@ func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, 
 				m.set(name, iv)
 				return
 			}
-			n := countTokens(out)
+			n, nb := countTokensAndBytes(out, 0)
 			fresh += n
-			if n > maxCustomTokens {
+			if n > maxCustomTokens || nb > maxCustomBytes || cvTreeDepth(out, 0) > maxCVDepth {
 				ok = false
 			} else if fresh > customFreeTokens && !e.retainCustom(out, n) {
 				ok = false
@@ -1969,14 +1973,42 @@ func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, 
 }
 
 func countTokens(v []ComponentValue) int {
-	n := 0
+	n, _ := countTokensAndBytes(v, 0)
+	return n
+}
+
+func countTokensAndBytes(v []ComponentValue, depth int) (toks, bytes int) {
+	if depth > maxCVDepth {
+		return 0, 0
+	}
 	for i := range v {
-		n++
+		toks++
+		bytes += len(v[i].Value) + len(v[i].Unit) + 1
 		if len(v[i].Children) > 0 {
-			n += countTokens(v[i].Children)
+			ct, cb := countTokensAndBytes(v[i].Children, depth+1)
+			toks += ct
+			bytes += cb
 		}
 	}
-	return n
+	return toks, bytes
+}
+
+func cvTreeDepth(v []ComponentValue, depth int) int {
+	if depth > maxCVDepth {
+		return depth
+	}
+	best := depth
+	for i := range v {
+		if len(v[i].Children) > 0 {
+			if d := cvTreeDepth(v[i].Children, depth+1); d > best {
+				best = d
+				if best > maxCVDepth {
+					return best
+				}
+			}
+		}
+	}
+	return best
 }
 
 // varRefs lists custom property names referenced by var() in v.
@@ -2018,7 +2050,12 @@ type customLookup interface {
 func (c *CustomProps) get(name string) ([]ComponentValue, bool) { return c.Get(name) }
 
 func substituteVars(v []ComponentValue, custom customLookup, budget *int, reg map[string]*PropertyRule) ([]ComponentValue, bool) {
-	sc := substCtx{custom: custom, budget: budget, reg: reg, cycle: -1}
+	bb := maxVarBytes
+	return substituteVarsBytes(v, custom, budget, &bb, reg)
+}
+
+func substituteVarsBytes(v []ComponentValue, custom customLookup, budget, byteBudget *int, reg map[string]*PropertyRule) ([]ComponentValue, bool) {
+	sc := substCtx{custom: custom, budget: budget, byteBudget: byteBudget, reg: reg, cycle: -1}
 	return sc.subst(v, 0)
 }
 

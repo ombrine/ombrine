@@ -161,7 +161,11 @@ func (p *Parser) foreignContent(t *token) bool {
 				return false
 			}
 			if t.name == "script" && ns == dom.NamespaceSVG {
-				el.SetParserInserted(true)
+				if p.fragment {
+					el.SetScriptAlreadyStarted(true)
+				} else {
+					el.SetParserInserted(true)
+				}
 				script := p.pop()
 				p.runScript(script)
 				return false
@@ -171,7 +175,11 @@ func (p *Parser) foreignContent(t *token) bool {
 		}
 		el := p.insertElementForToken(t, ns, true)
 		if el != nil && ns == dom.NamespaceSVG && t.name == "script" {
-			el.SetParserInserted(true)
+			if p.fragment {
+				el.SetScriptAlreadyStarted(true)
+			} else {
+				el.SetParserInserted(true)
+			}
 		}
 		return false
 	case tkEndTag:

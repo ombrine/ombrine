@@ -184,6 +184,7 @@ type tokenizer struct {
 	lastWasCR   bool
 	tagTooLong  bool
 	dropCurrent bool
+	totalInput  int // cumulative runes accepted across appendInput/insertInput
 }
 
 func newTokenizer(lim Limits, keepCtrl bool) *tokenizer {
@@ -212,21 +213,34 @@ func isNoncharacter(r rune) bool {
 // preprocess converts s to runes, normalizing newlines (CRLF/CR -> LF),
 // replacing invalid UTF-8 with U+FFFD and stripping controls per policy.
 func (t *tokenizer) preprocess(s string) []rune {
-	return t.preprocessAppend(make([]rune, 0, len(s)), s)
+	return t.preprocessAppendLimit(make([]rune, 0, len(s)), s, -1)
 }
 
-// preprocessAppend is preprocess appending to out.
-func (t *tokenizer) preprocessAppend(out []rune, s string) []rune {
+// preprocessAppend is preprocess appending to out, capped at maxAdd runes
+// when maxAdd >= 0.
+func (t *tokenizer) preprocessAppendLimit(out []rune, s string, maxAdd int) []rune {
+	if maxAdd == 0 || len(s) == 0 {
+		return out
+	}
+	grow := len(s)
+	if maxAdd > 0 && grow > maxAdd {
+		grow = maxAdd
+	}
 	// every input byte yields at most one rune: write into the capacity
-	out = slices.Grow(out, len(s))
-	j := len(out)
+	out = slices.Grow(out, grow)
+	startLen := len(out)
+	j := startLen
 	buf := out[:cap(out)]
-	for i := 0; i < len(s); {
+	limit := len(buf)
+	if maxAdd > 0 && startLen+maxAdd < limit {
+		limit = startLen + maxAdd
+	}
+	for i := 0; i < len(s) && j < limit; {
 		c := s[i]
 		if c >= 0x20 && c < 0x7F {
 			// printable ASCII runs: kept as is (the common case)
 			t.lastWasCR = false
-			for i < len(s) {
+			for i < len(s) && j < limit {
 				c = s[i]
 				if c < 0x20 || c >= 0x7F {
 					break
@@ -271,34 +285,44 @@ func (t *tokenizer) appendInput(s string) {
 		t.buf = t.buf[:0]
 		t.pos = 0
 	}
+	rem := -1
+	if t.lim.MaxInputSize > 0 {
+		rem = t.lim.MaxInputSize - t.totalInput
+		if rem <= 0 {
+			return // over the cumulative input limit: dropped
+		}
+	}
 	// preprocess straight into the buffer (no intermediate rune slice)
 	start := len(t.buf)
-	if t.lim.MaxInputSize > 0 && start >= t.lim.MaxInputSize {
-		return // over the input limit: dropped
-	}
-	t.buf = t.preprocessAppend(t.buf, s)
-	if t.lim.MaxInputSize > 0 && len(t.buf) > t.lim.MaxInputSize {
-		t.buf = t.buf[:t.lim.MaxInputSize]
-	}
+	t.buf = t.preprocessAppendLimit(t.buf, s, rem)
+	t.totalInput += len(t.buf) - start
 }
 
 // insertInput inserts s at index at (document.write insertion point) and
 // returns the number of runes inserted.
 func (t *tokenizer) insertInput(at int, s string) int {
+	rem := -1
+	if t.lim.MaxInputSize > 0 {
+		rem = t.lim.MaxInputSize - t.totalInput
+		if rem <= 0 {
+			return 0
+		}
+	}
 	saveCR := t.lastWasCR
 	t.lastWasCR = false
-	rs := t.preprocess(s)
+	grow := len(s)
+	if rem > 0 && grow > rem {
+		grow = rem
+	}
+	rs := t.preprocessAppendLimit(make([]rune, 0, grow), s, rem)
 	t.lastWasCR = saveCR
+	if len(rs) == 0 {
+		return 0
+	}
 	if at < 0 || at > len(t.buf) {
 		at = len(t.buf)
 	}
-	if t.lim.MaxInputSize > 0 && len(t.buf)+len(rs) > t.lim.MaxInputSize {
-		n := t.lim.MaxInputSize - len(t.buf)
-		if n < 0 {
-			n = 0
-		}
-		rs = rs[:n]
-	}
+	t.totalInput += len(rs)
 	t.buf = append(t.buf, rs...)
 	copy(t.buf[at+len(rs):], t.buf[at:len(t.buf)-len(rs)])
 	copy(t.buf[at:], rs)
@@ -676,7 +700,7 @@ func (t *tokenizer) step() bool {
 
 	case sRCDATA, sRAWTEXT, sScriptData, sPLAINTEXT:
 		st := t.state
-		if i, end := t.pos, t.end(); i < end {
+		if i, end := t.pos, min(t.end(), t.pos+1<<16); i < end {
 			for i < end {
 				r := t.buf[i]
 				if r == 0 || r == '<' && st != sPLAINTEXT || r == '&' && st == sRCDATA {
@@ -686,6 +710,9 @@ func (t *tokenizer) step() bool {
 			}
 			t.text.writeRunes(t.buf[t.pos:i])
 			t.pos = i
+			if i == end && i < t.end() {
+				return true
+			}
 		}
 		c := t.consume()
 		switch {
@@ -843,9 +870,27 @@ func (t *tokenizer) step() bool {
 		case isASCIIUpper(c):
 			t.appendTagName(c + 0x20)
 			t.tmp = append(t.tmp, c)
+			if len(t.tmp) > len(t.lastStartTag) {
+				// Cannot match lastStartTag anymore; flush as text and return
+				// to the rawtext/rcdata/script state to bound t.tmp.
+				t.emitString("</")
+				for _, r := range t.tmp {
+					t.emitChar(r)
+				}
+				t.tmp = t.tmp[:0]
+				t.state = back
+			}
 		case 'a' <= c && c <= 'z':
 			t.appendTagName(c)
 			t.tmp = append(t.tmp, c)
+			if len(t.tmp) > len(t.lastStartTag) {
+				t.emitString("</")
+				for _, r := range t.tmp {
+					t.emitChar(r)
+				}
+				t.tmp = t.tmp[:0]
+				t.state = back
+			}
 		default:
 			t.emitString("</")
 			for _, r := range t.tmp {
@@ -987,10 +1032,14 @@ func (t *tokenizer) step() bool {
 			}
 			t.emitChar(c)
 		case isASCIIUpper(c):
-			t.tmp = append(t.tmp, c+0x20)
+			if len(t.tmp) <= 6 {
+				t.tmp = append(t.tmp, c+0x20)
+			}
 			t.emitChar(c)
 		case 'a' <= c && c <= 'z':
-			t.tmp = append(t.tmp, c)
+			if len(t.tmp) <= 6 {
+				t.tmp = append(t.tmp, c)
+			}
 			t.emitChar(c)
 		default:
 			t.reconsume(c)
@@ -1340,13 +1389,17 @@ func (t *tokenizer) step() bool {
 		}
 
 	case sComment:
-		for t.pos < t.end() {
+		end := min(t.end(), t.pos+1<<16)
+		for t.pos < end {
 			r := t.buf[t.pos]
 			if r == '<' || r == '-' || r == 0 {
 				break
 			}
 			t.appendComment(r)
 			t.pos++
+		}
+		if t.pos == end && t.pos < t.end() {
+			return true
 		}
 		c := t.consume()
 		switch c {
@@ -1742,13 +1795,17 @@ func (t *tokenizer) step() bool {
 		}
 
 	case sCDATASection:
-		for t.pos < t.end() {
+		end := min(t.end(), t.pos+1<<16)
+		for t.pos < end {
 			r := t.buf[t.pos]
 			if r == ']' {
 				break
 			}
 			t.text.WriteRune(r)
 			t.pos++
+		}
+		if t.pos == end && t.pos < t.end() {
+			return true
 		}
 		c := t.consume()
 		switch c {

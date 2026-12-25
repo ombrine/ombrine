@@ -30,3 +30,27 @@ func TestStyleUnchangedNoMutationRecord(t *testing.T) {
 		`n`, "3",
 	)
 }
+
+// insertRule for @namespace and @import must update sheet.Namespaces and
+// sheet.Imports once accepted, while rejected @import into a constructed
+// stylesheet must not mutate sheet.Imports.
+func TestCSSOMInsertRuleNamespaceAndImport(t *testing.T) {
+	e := newEnv(t, `<style id=st></style><svg><rect id=r width=10 height=10/></svg>`)
+	check(t, e,
+		`var s = document.getElementById('st').sheet; s.insertRule('@namespace svg "http://www.w3.org/2000/svg";', 0); s.insertRule('svg|rect { fill: rgb(255, 0, 0); }', 1); s.cssRules.length`, "2",
+		`getComputedStyle(document.getElementById('r')).fill`, "rgb(255, 0, 0)",
+		`var s = document.getElementById('st').sheet; s.insertRule('@import url("other.css");', 0); s.cssRules[0].href`, "other.css",
+		`var cs = new CSSStyleSheet(); var err = ''; try { cs.insertRule('@import url("bad.css");', 0); } catch (ex) { err = ex.name; } err`, "SyntaxError",
+	)
+	foundImport := false
+	for _, sh := range e.Res.Sheets() {
+		for _, imp := range sh.Imports {
+			if imp.Href == "other.css" {
+				foundImport = true
+			}
+		}
+	}
+	if !foundImport {
+		t.Fatal("insertRule('@import ...') did not register ImportRule in sheet.Imports")
+	}
+}

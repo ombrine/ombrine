@@ -574,7 +574,7 @@ func (q *MediaQuery) String() string {
 		parts = append(parts, "only")
 	}
 	if q.Type != "" {
-		parts = append(parts, q.Type)
+		parts = append(parts, SerializeIdent(q.Type))
 	}
 	if q.Cond != nil {
 		if q.Type != "" {
@@ -609,16 +609,16 @@ func (c *MediaCondition) String() string {
 
 func (f *MediaFeature) String() string {
 	if f.Boolean {
-		return f.Name
+		return SerializeIdent(f.Name)
 	}
 	if f.Written != "" && f.Op1 == "" {
-		return f.Written + ": " + f.Value2.String()
+		return SerializeIdent(f.Written) + ": " + f.Value2.String()
 	}
 	s := ""
 	if f.Op1 != "" {
 		s = f.Value1.String() + " " + f.Op1 + " "
 	}
-	s += f.Name
+	s += SerializeIdent(f.Name)
 	if f.Op2 == "=" && f.Op1 == "" {
 		return s + ": " + f.Value2.String()
 	}

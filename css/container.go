@@ -38,10 +38,11 @@ type StyleFeature struct {
 }
 
 func (f *StyleFeature) String() string {
+	name := SerializeIdent(f.Name)
 	if f.Boolean {
-		return f.Name
+		return name
 	}
-	return f.Name + ": " + SerializeValue(f.Value)
+	return name + ": " + SerializeValue(f.Value)
 }
 
 const maxContainerWalk = 4096 // ancestors examined per lookup

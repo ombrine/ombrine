@@ -190,7 +190,7 @@ func parseIPv4Number(s string) (uint64, bool) {
 // ParseIPv4 implements the IPv4 parser (validation errors that are not
 // failures are ignored).
 func ParseIPv4(s string) (uint32, bool) {
-	parts := strings.Split(s, ".")
+	parts := strings.SplitN(s, ".", 6)
 	if parts[len(parts)-1] == "" && len(parts) > 1 {
 		parts = parts[:len(parts)-1]
 	}

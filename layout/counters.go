@@ -27,7 +27,10 @@ type counterLog struct {
 	owner *dom.Node
 }
 
-const maxCounterNames = 1024
+const (
+	maxCounterNames = 1024
+	maxCounterDepth = 256
+)
 
 func (c *counterState) ensure() {
 	if c.stacks == nil {
@@ -47,6 +50,9 @@ func (c *counterState) instantiate(name string, el *dom.Node, v int, reversed bo
 		return
 	}
 	if len(c.stacks) > maxCounterNames && st == nil {
+		return
+	}
+	if len(st) >= maxCounterDepth {
 		return
 	}
 	c.stacks[name] = append(st, counterInst{value: v, owner: owner, reversed: reversed})
@@ -108,7 +114,7 @@ func (c *counterState) enter(el *dom.Node, cs *css.ComputedStyle, bd *builder) {
 		if !r.HasValue {
 			v = 0
 		}
-		c.instantiate(r.Name, el, v, r.Reversed)
+		c.instantiate(r.Name, el, clampInt(v), r.Reversed)
 	}
 	listItem := cs.Display.ListItem
 	incList := false
@@ -153,7 +159,7 @@ func (c *counterState) enter(el *dom.Node, cs *css.ComputedStyle, bd *builder) {
 			t = c.top(s.Name)
 		}
 		if t != nil {
-			t.value = s.Value
+			t.value = clampInt(s.Value)
 		}
 	}
 }
@@ -328,17 +334,14 @@ func formatCounter(v int, st css.CounterStyleRef) string {
 }
 
 func numeric(v int, digits []rune) string {
-	neg := v < 0
-	if neg {
-		v = -v
-	}
 	s := strconv.Itoa(v)
 	var sb strings.Builder
-	if neg {
-		sb.WriteByte('-')
-	}
 	for _, ch := range s {
-		sb.WriteRune(digits[ch-'0'])
+		if ch >= '0' && ch <= '9' {
+			sb.WriteRune(digits[ch-'0'])
+		} else {
+			sb.WriteRune(ch)
+		}
 	}
 	return sb.String()
 }

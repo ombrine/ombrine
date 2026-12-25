@@ -189,6 +189,9 @@ func parseTransformList(p *vcur) ([]specTransform, bool) {
 	}
 	var out []specTransform
 	for !p.done() {
+		if len(out) >= maxTransformFuncs {
+			return nil, false
+		}
 		c := p.peek()
 		if c.Type != FunctionToken {
 			break

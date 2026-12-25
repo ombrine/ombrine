@@ -1,17 +1,19 @@
 package css
 
 import (
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
+
+	"browser/internal/whatwgurl"
 )
 
 const (
-	maxCVDepth   = 128 // nesting of functions / simple blocks
-	maxRuleDepth = 32  // nesting of rules (at-rules, nested style rules)
+	maxCVDepth    = 128     // nesting of functions / simple blocks
+	maxRuleDepth  = 32      // nesting of rules (at-rules, nested style rules)
+	maxPreludeCVs = 1 << 15 // component values in one qualified rule prelude
 )
 
 // parser consumes a token slice following CSS Syntax 3 (with nesting).
@@ -22,6 +24,7 @@ type parser struct {
 	errors        int
 	seenNonImport bool
 	seenNonNS     bool
+	singleRule    bool // ParseRule / ParseNestedRule: do not mutate sheet.Imports/Namespaces
 
 	// compact declaration storage (declText): the preprocessed input, the
 	// start of every token in it, a scratch buffer and the texts already
@@ -819,6 +822,34 @@ func (p *parser) consumeQualifiedRule(c pctx, nested bool) Rule {
 			}
 			return p.makeStyleRule(pr, c)
 		}
+		if len(prelude) >= maxPreludeCVs {
+			p.errors++
+			// Discard an oversized prelude and skip its block/remnants.
+			for {
+				nt := p.peek()
+				switch nt.Type {
+				case EOFToken:
+					return nil
+				case RightBraceToken:
+					if nested {
+						return nil
+					}
+					p.pos++
+				case SemicolonToken:
+					if nested && !c.rulesOnly {
+						p.pos++
+						return nil
+					}
+					p.pos++
+				case LeftBraceToken:
+					p.pos++
+					p.skipBlock(RightBraceToken)
+					return nil
+				default:
+					p.pos++
+				}
+			}
+		}
 		prelude = append(prelude, p.consumeCV(0))
 	}
 }
@@ -1287,20 +1318,26 @@ func (p *parser) resolveURL(ref string) string {
 	return ResolveURL(p.sheet.BaseURL, ref)
 }
 
-// ResolveURL resolves ref against base; on error ref is returned unchanged.
+// ResolveURL resolves ref against base using WHATWG URL parsing; on error
+// "" is returned so an invalid or unresolvable relative reference (including
+// against an opaque base such as data: or blob:) is never re-resolved against
+// a different origin's base URL. Plain "about:blank" documents keep ref for
+// synthetic/in-memory callers.
 func ResolveURL(base, ref string) string {
 	if base == "" {
 		return ref
 	}
-	b, err := url.Parse(base)
-	if err != nil {
+	b, ok := whatwgurl.Parse(base, nil)
+	if !ok {
+		return ""
+	}
+	if u, ok := whatwgurl.Parse(ref, b); ok {
+		return u.String()
+	}
+	if b.Opaque && b.String() == "about:blank" {
 		return ref
 	}
-	r, err := url.Parse(strings.TrimSpace(ref))
-	if err != nil {
-		return ref
-	}
-	return b.ResolveReference(r).String()
+	return ""
 }
 
 func (p *parser) parseImport(prelude []ComponentValue) Rule {
@@ -1352,7 +1389,7 @@ func (p *parser) parseImport(prelude []ComponentValue) Rule {
 		rest = trimWS(rest[1:])
 	}
 	ir.Media = ParseMediaQueryListCV(rest)
-	if p.sheet != nil {
+	if p.sheet != nil && !p.singleRule {
 		p.sheet.Imports = append(p.sheet.Imports, ir)
 	}
 	return ir
@@ -1380,7 +1417,7 @@ func (p *parser) parseNamespace(prelude []ComponentValue) Rule {
 	default:
 		return nil
 	}
-	if p.sheet != nil {
+	if p.sheet != nil && !p.singleRule {
 		if p.sheet.Namespaces == nil {
 			p.sheet.Namespaces = map[string]string{}
 		}
@@ -1455,6 +1492,7 @@ func parseRawDeclarations(src string) []Declaration {
 // exactly one valid rule.
 func ParseRule(src string, sheet *Stylesheet) (Rule, bool) {
 	p := newSheetParser(src, sheet)
+	p.singleRule = true
 	rules := p.consumeRuleList()
 	if len(rules) != 1 {
 		return nil, false
@@ -1470,8 +1508,16 @@ func ParseNestedRule(src string, sheet *Stylesheet, parent *StyleRule) (Rule, bo
 	if parent == nil {
 		return ParseRule(src, sheet)
 	}
+	depth := 1
+	for x := parent; x != nil; x = x.Parent {
+		depth++
+		if depth > maxRuleDepth {
+			return nil, false
+		}
+	}
 	p := newSheetParser(src, sheet)
-	c := pctx{depth: 1, parent: parent}
+	p.singleRule = true
+	c := pctx{depth: depth, parent: parent}
 	var r Rule
 	for {
 		t := p.peek()
@@ -1523,6 +1569,13 @@ func trimCSS(s string) string {
 }
 
 func writeCVs(b *strings.Builder, v []ComponentValue, prev **Token) {
+	writeCVsDepth(b, v, prev, 0)
+}
+
+func writeCVsDepth(b *strings.Builder, v []ComponentValue, prev **Token, depth int) {
+	if depth > maxCVDepth {
+		return
+	}
 	for i := range v {
 		cv := &v[i]
 		if *prev != nil && needsComment(**prev, cv.Token) {
@@ -1533,7 +1586,7 @@ func writeCVs(b *strings.Builder, v []ComponentValue, prev **Token) {
 		switch cv.Type {
 		case FunctionToken, LeftParenToken, LeftBracketToken, LeftBraceToken:
 			*prev = nil
-			writeCVs(b, trimWS(cv.Children), prev)
+			writeCVsDepth(b, trimWS(cv.Children), prev, depth+1)
 			closer := closerToken(cv.Type)
 			closer.write(b)
 			*prev = closer

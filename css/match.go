@@ -809,7 +809,10 @@ func matchPseudo(s *simple, e Element, ctx *MatchContext) bool {
 	case pcScope:
 		return matchScope(e, ctx)
 	case pcLang:
-		lang := elementLang(e)
+		lang := elementLang(e, ctx)
+		if ctx.stopped || ctx.steps > maxMatchSteps {
+			return false
+		}
 		for _, r := range s.argList() {
 			if langMatches(lang, r) {
 				return true
@@ -817,21 +820,43 @@ func matchPseudo(s *simple, e Element, ctx *MatchContext) bool {
 		}
 		return false
 	case pcDir:
-		return elementDir(e) == s.argList()[0]
+		dir := elementDir(e, ctx)
+		if ctx.stopped || ctx.steps > maxMatchSteps {
+			return false
+		}
+		return dir == s.argList()[0]
 	}
 	return false
 }
 
-func elementLang(e Element) string {
-	if l := e.Lang(); l != "" {
-		return l
-	}
+const namespaceXML = "http://www.w3.org/XML/1998/namespace"
+
+func elementLang(e Element, ctx *MatchContext) string {
 	for x := e; x != nil; x = parentOf(x) {
-		if v, ok := x.Attr("lang"); ok {
-			return v
+		ctx.step()
+		if ctx.stopped || ctx.steps > maxMatchSteps {
+			return ""
+		}
+		if ae, ok := x.(AttrNSElement); ok {
+			if v, ok := ae.AttrNS(namespaceXML, "lang"); ok {
+				return v
+			}
+			ns := x.Namespace()
+			if ns == NamespaceHTML || ns == NamespaceSVG {
+				if v, ok := ae.AttrNS("", "lang"); ok {
+					return v
+				}
+			}
+			continue
 		}
 		if v, ok := x.Attr("xml:lang"); ok {
 			return v
+		}
+		ns := x.Namespace()
+		if ns == "" || ns == NamespaceHTML || ns == NamespaceSVG {
+			if v, ok := x.Attr("lang"); ok {
+				return v
+			}
 		}
 	}
 	return ""
@@ -872,13 +897,21 @@ func langMatches(tag, rng string) bool {
 	return true
 }
 
-func elementDir(e Element) string {
+func elementDir(e Element, ctx *MatchContext) string {
 	if d, ok := e.(DirElement); ok {
+		ctx.step()
+		if ctx.stopped || ctx.steps > maxMatchSteps {
+			return ""
+		}
 		if v := d.Dir(); v != "" {
 			return v
 		}
 	}
 	for x := e; x != nil; x = parentOf(x) {
+		ctx.step()
+		if ctx.stopped || ctx.steps > maxMatchSteps {
+			return ""
+		}
 		if v, ok := x.Attr("dir"); ok {
 			switch asciiLower(v) {
 			case "rtl":
@@ -908,12 +941,22 @@ func matchHas(list SelectorList, e Element, ctx *MatchContext) bool {
 		siblingMode := anchorComb == CombNextSibling || anchorComb == CombSubsequentSibling
 		if siblingMode {
 			// with only sibling combinators the subject is a sibling, not
-			// a sibling's descendant; with only "+" it is exactly the
-			// hops-th next sibling (":has(+ .a + .b)": the second)
+			// a sibling's descendant. Leading "+" combinators from the
+			// anchor fix the exact sibling offset even when child or
+			// descendant combinators follow (":has(+ .a .b)" only looks
+			// inside the 1st sibling; ":has(+ .a + .b .c)" inside the 2nd).
 			deep := !onlySiblingCombs(s, false)
 			hops := 0
-			if onlySiblingCombs(s, true) {
-				hops = len(s.compounds) - 1
+			for idx := len(s.compounds) - 2; idx >= 0; idx-- {
+				switch s.compounds[idx].comb {
+				case CombNextSibling:
+					hops++
+				case CombSubsequentSibling:
+					hops = 0
+					idx = 0 // break
+				default:
+					idx = 0 // break: remaining combinators stay inside this sibling's subtree
+				}
 			}
 			for sib, i := nextOf(e), 1; sib != nil; sib, i = nextOf(sib), i+1 {
 				if hops == 0 || i == hops {
@@ -932,12 +975,13 @@ func matchHas(list SelectorList, e Element, ctx *MatchContext) bool {
 			}
 			continue
 		}
+		deep := !(anchorComb == CombChild && len(s.compounds) == 2)
 		if ctx.memoUsable(e) && monotoneHas(s) {
 			if ctx.hasMemo.knownNo(s, e) {
 				continue
 			}
 			for c := firstOf(e); c != nil; c = nextOf(c) {
-				if hasSearch(s, c, ctx, true) {
+				if hasSearch(s, c, ctx, deep) {
 					return true
 				}
 				if ctx.steps > maxMatchSteps {
@@ -948,7 +992,7 @@ func matchHas(list SelectorList, e Element, ctx *MatchContext) bool {
 			continue
 		}
 		for c := firstOf(e); c != nil; c = nextOf(c) {
-			if hasSearch(s, c, ctx, true) {
+			if hasSearch(s, c, ctx, deep) {
 				return true
 			}
 			if ctx.steps > maxMatchSteps {

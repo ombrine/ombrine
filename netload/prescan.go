@@ -187,7 +187,9 @@ func (s *metaScanner) skipBogus(from int) bool {
 // tokenize as markup (RAWTEXT, RCDATA, script data, PLAINTEXT).
 func (s *metaScanner) skipText(name string) bool {
 	switch name {
-	case "script", "style", "xmp", "iframe", "noembed", "noframes", "noscript", "title", "textarea":
+	case "script":
+		return s.skipScript()
+	case "style", "xmp", "iframe", "noembed", "noframes", "noscript", "title", "textarea":
 	case "plaintext":
 		return false
 	default:
@@ -208,6 +210,84 @@ func (s *metaScanner) skipText(name string) bool {
 		}
 		i += 2
 	}
+}
+
+// skipScript skips <script> content following HTML5 script data, script data
+// escaped (<!--) and script data double-escaped (<!-- <script ... </script>)
+// states so an inner </script> inside a double-escaped block does not exit
+// the script element prematurely.
+func (s *metaScanner) skipScript() bool {
+	b := s.b
+	i := s.pos
+	const (
+		stNormal = iota
+		stEscaped
+		stDoubleEscaped
+	)
+	state := stNormal
+	isScriptDelim := func(pos int) bool {
+		return pos < len(b) && (isWS(b[pos]) || b[pos] == '/' || b[pos] == '>')
+	}
+	for i < len(b) {
+		switch state {
+		case stNormal:
+			j := bytes.IndexByte(b[i:], '<')
+			if j < 0 {
+				return false
+			}
+			i += j
+			if i+4 <= len(b) && b[i+1] == '!' && b[i+2] == '-' && b[i+3] == '-' {
+				i += 4
+				for i < len(b) && b[i] == '-' {
+					i++
+				}
+				if i < len(b) && b[i] == '>' {
+					// <!-->, <!--->, ... immediately exit back to script data
+					// (HTML5 §13.2.5.17-22).
+					i++
+					continue
+				}
+				state = stEscaped
+				continue
+			}
+			if i+8 < len(b) && b[i+1] == '/' && hasPrefixFold(b[i+2:], "script") && isScriptDelim(i+8) {
+				s.pos = i
+				return true
+			}
+			i++
+		case stEscaped:
+			if b[i] == '-' && i+2 < len(b) && b[i+1] == '-' && b[i+2] == '>' {
+				state = stNormal
+				i += 3
+				continue
+			}
+			if b[i] == '<' {
+				if i+8 < len(b) && b[i+1] == '/' && hasPrefixFold(b[i+2:], "script") && isScriptDelim(i+8) {
+					s.pos = i
+					return true
+				}
+				if i+7 < len(b) && hasPrefixFold(b[i+1:], "script") && isScriptDelim(i+7) {
+					state = stDoubleEscaped
+					i += 7
+					continue
+				}
+			}
+			i++
+		case stDoubleEscaped:
+			if b[i] == '-' && i+2 < len(b) && b[i+1] == '-' && b[i+2] == '>' {
+				state = stNormal
+				i += 3
+				continue
+			}
+			if b[i] == '<' && i+8 < len(b) && b[i+1] == '/' && hasPrefixFold(b[i+2:], "script") && isScriptDelim(i+8) {
+				state = stEscaped
+				i += 8
+				continue
+			}
+			i++
+		}
+	}
+	return false
 }
 
 // tag reads a tag name and attributes starting at s.pos (just after "<" or
@@ -482,10 +562,7 @@ func xmlDeclEncoding(b []byte) string {
 	if !ok {
 		return ""
 	}
-	if isUTF16Name(n) {
-		return "UTF-8"
-	}
-	return n
+	return metaFixup(n)
 }
 
 // prescanEncoding is the whole prescan: UTF-16 XML declaration patterns,

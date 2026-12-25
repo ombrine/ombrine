@@ -121,7 +121,7 @@ func searchDDG(ctx context.Context, loader *netload.Loader, q, offset string) ([
 	if resp.Status != 200 {
 		return nil, "", searchStatusError(resp.Status)
 	}
-	src, err := netload.DecodeHTML(resp.Body, resp.Header.Get("Content-Type"))
+	src, err := netload.DecodeHTML(resp.Body, resp.ContentTypeHeader())
 	if err != nil {
 		src = netload.DecodeUTF8(resp.Body)
 	}

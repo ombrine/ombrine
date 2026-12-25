@@ -94,7 +94,7 @@ type LinearGradient struct {
 	// serialization, as in Blink; Angle holds its angle).
 	CornerX int // -1 left, +1 right
 	CornerY int // -1 top, +1 bottom
-	Stops    []ColorStop
+	Stops   []ColorStop
 	// Space is the interpolation color space given with "in" (canonical
 	// name, "" when omitted: srgb if all colors are legacy, else oklab);
 	// Hue the hue interpolation method for polar spaces ("" = shorter).
@@ -315,7 +315,7 @@ type specStop struct {
 }
 
 type specImage struct {
-	kind      uint8 // 0 url, 1 linear, 2 radial, 3 conic, 4 image-set, 5 light-dark
+	kind      uint8         // 0 url, 1 linear, 2 radial, 3 conic, 4 image-set, 5 light-dark
 	ld        [2]*specImage // light-dark(): light, dark (nil = none)
 	url       string
 	repeating bool
@@ -340,7 +340,11 @@ type specSetOpt struct {
 }
 
 func (s *specImage) compute(cx *computeCtx) Image {
-	if s == nil {
+	return s.computeDepth(cx, 0)
+}
+
+func (s *specImage) computeDepth(cx *computeCtx, depth int) Image {
+	if s == nil || depth > maxCVDepth {
 		return nil
 	}
 	switch s.kind {
@@ -365,11 +369,11 @@ func (s *specImage) compute(cx *computeCtx) Image {
 		if img == nil {
 			return &ColorImage{Color: Transparent}
 		}
-		return img.compute(cx)
+		return img.computeDepth(cx, depth+1)
 	case 4:
 		set := &ImageSet{}
 		for _, o := range s.set {
-			set.Options = append(set.Options, ImageSetOption{Image: o.img.compute(cx), Resolution: o.res, Type: o.typ})
+			set.Options = append(set.Options, ImageSetOption{Image: o.img.computeDepth(cx, depth+1), Resolution: o.res, Type: o.typ})
 		}
 		return set
 	}
@@ -394,6 +398,13 @@ func computeStops(st []specStop, cx *computeCtx) []ColorStop {
 
 // parseImage parses an <image> (url or gradient or image-set).
 func parseImage(p *vcur) (*specImage, bool) {
+	return parseImageDepth(p, 0)
+}
+
+func parseImageDepth(p *vcur, depth int) (*specImage, bool) {
+	if depth > maxCVDepth {
+		return nil, false
+	}
 	c := p.peek()
 	if c == nil {
 		return nil, false
@@ -433,13 +444,13 @@ func parseImage(p *vcur) (*specImage, bool) {
 		}
 		return img, ok
 	case "image-set", "-webkit-image-set":
-		img, ok := parseImageSet(c.Children, p.base)
+		img, ok := parseImageSet(c.Children, p.base, depth+1)
 		if ok {
 			p.i++
 		}
 		return img, ok
 	case "light-dark":
-		img, ok := parseLightDarkImage(c.Children, p.base)
+		img, ok := parseLightDarkImage(c.Children, p.base, depth+1)
 		if ok {
 			p.i++
 		}
@@ -449,8 +460,11 @@ func parseImage(p *vcur) (*specImage, bool) {
 }
 
 // parseLightDarkImage parses light-dark(<image> | none, <image> | none)
-// (CSS Color 5 §8). Nesting is bounded by the tokenizer's block depth.
-func parseLightDarkImage(v []ComponentValue, base string) (*specImage, bool) {
+// (CSS Color 5 §8).
+func parseLightDarkImage(v []ComponentValue, base string, depth int) (*specImage, bool) {
+	if depth > maxCVDepth {
+		return nil, false
+	}
 	parts := splitCommas(v)
 	if len(parts) != 2 {
 		return nil, false
@@ -464,7 +478,7 @@ func parseLightDarkImage(v []ComponentValue, base string) (*specImage, bool) {
 			}
 			continue
 		}
-		img, ok := parseImage(cur)
+		img, ok := parseImageDepth(cur, depth+1)
 		if !ok || !cur.done() {
 			return nil, false
 		}
@@ -473,9 +487,16 @@ func parseLightDarkImage(v []ComponentValue, base string) (*specImage, bool) {
 	return s, true
 }
 
-func parseImageSet(v []ComponentValue, base string) (*specImage, bool) {
+func parseImageSet(v []ComponentValue, base string, depth int) (*specImage, bool) {
+	if depth > maxCVDepth {
+		return nil, false
+	}
+	parts := splitCommas(v)
+	if len(parts) > maxCSSListItems {
+		return nil, false
+	}
 	s := &specImage{kind: 4}
-	for _, part := range splitCommas(v) {
+	for _, part := range parts {
 		cur := &vcur{v: trimWS(part), base: base}
 		var img *specImage
 		if c := cur.peek(); c != nil && c.Type == StringToken {
@@ -483,7 +504,7 @@ func parseImageSet(v []ComponentValue, base string) (*specImage, bool) {
 			img = &specImage{kind: 0, url: cur.resolve(c.Value)}
 		} else {
 			var ok bool
-			img, ok = parseImage(cur)
+			img, ok = parseImageDepth(cur, depth+1)
 			if !ok || img.kind == 4 {
 				return nil, false
 			}
@@ -509,8 +530,13 @@ func parseImageSet(v []ComponentValue, base string) (*specImage, bool) {
 	return s, len(s.set) > 0
 }
 
+const maxColorStops = 512
+
 // parseColorStops parses <color-stop-list> (angles allowed for conic).
 func parseColorStops(parts [][]ComponentValue, conic bool) ([]specStop, bool) {
+	if len(parts) > maxColorStops {
+		return nil, false
+	}
 	var stops []specStop
 	isAng := false // set by parsePos: the last position was an angle
 	parsePos := func(c *ComponentValue) (Length, bool) {

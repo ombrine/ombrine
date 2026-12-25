@@ -372,19 +372,38 @@ func (p *Parser) declarativeShadowRoot(t *token) bool {
 	_, delegates := t.attr("shadowrootdelegatesfocus")
 	_, clonable := t.attr("shadowrootclonable")
 	_, serializable := t.attr("shadowrootserializable")
-	if host.IsShadowHost() {
+	if host.IsShadowHost() || (p.fragment && host == p.context && p.pendingShadow != nil) {
 		p.parseError("duplicate-declarative-shadow-root")
 		insertAt(parent, before, tmpl)
 		p.push(tmpl)
 		return true
 	}
-	sr, err := host.AttachShadow(dom.ShadowRootInit{Mode: mode, DelegatesFocus: delegates,
-		Clonable: clonable, Serializable: serializable})
+	init := dom.ShadowRootInit{Mode: mode, DelegatesFocus: delegates,
+		Clonable: clonable, Serializable: serializable}
+	attachHost := host
+	if p.fragment && host == p.context {
+		// Stage the shadow root on a temporary host in p.doc so an aborted
+		// fragment parse never mutates the live context element.
+		if host.Type != dom.ElementNode || host.Namespace != dom.NamespaceHTML ||
+			(!dom.IsValidCustomElementName(host.LocalName) && !dom.IsValidShadowHostName(host.LocalName)) ||
+			host.ShadowDepth() >= dom.MaxShadowDepth {
+			p.parseError("invalid-declarative-shadow-root")
+			insertAt(parent, before, tmpl)
+			p.push(tmpl)
+			return true
+		}
+		attachHost = p.doc.NewElement(host.Namespace, host.LocalName)
+	}
+	sr, err := attachHost.AttachShadow(init)
 	if err != nil {
 		p.parseError("invalid-declarative-shadow-root")
 		insertAt(parent, before, tmpl)
 		p.push(tmpl)
 		return true
+	}
+	if p.fragment && host == p.context {
+		p.pendingShadow = sr
+		p.pendingShadowInit = init
 	}
 	sh := sr.Shadow()
 	sh.Declarative = true
@@ -392,6 +411,17 @@ func (p *Parser) declarativeShadowRoot(t *token) bool {
 	tmpl.TemplateContent = sr
 	p.push(tmpl)
 	return true
+}
+
+func isAFEMarkerElement(n *dom.Node) bool {
+	if n == nil || n.Namespace != dom.NamespaceHTML {
+		return false
+	}
+	switch n.LocalName {
+	case "applet", "marquee", "object", "td", "th", "caption", "template":
+		return true
+	}
+	return false
 }
 
 func (p *Parser) endTemplate() {
@@ -403,8 +433,21 @@ func (p *Parser) endTemplate() {
 	if !isHTML(p.currentNode(), "template") {
 		p.parseError("unexpected-end-tag")
 	}
-	p.popUntilHTML("template")
-	p.clearAFEToMarker()
+	// Clear markers pushed by any nested marker-creating elements unwound
+	// alongside <template>, plus the template's own marker.
+	markers := 0
+	for len(p.oe) > 0 {
+		n := p.pop()
+		if isAFEMarkerElement(n) {
+			markers++
+		}
+		if isHTML(n, "template") {
+			break
+		}
+	}
+	for i := 0; i < markers; i++ {
+		p.clearAFEToMarker()
+	}
 	if len(p.templateModes) > 0 {
 		p.templateModes = p.templateModes[:len(p.templateModes)-1]
 	}
@@ -577,11 +620,29 @@ func (p *Parser) inBodyMode(t *token) bool {
 }
 
 func (p *Parser) mergeAttrs(el *dom.Node, t *token) {
-	if el == nil {
+	if el == nil || len(el.Attrs) >= p.lim.MaxAttrs {
 		return
 	}
+	var seen map[string]struct{}
+	if len(el.Attrs) > 16 {
+		seen = make(map[string]struct{}, len(el.Attrs))
+		for _, a := range el.Attrs {
+			if a.Namespace == "" {
+				seen[a.Name] = struct{}{}
+			}
+		}
+	}
 	for _, a := range t.attrs {
-		if !el.HasAttributeNS("", a.Name) {
+		if len(el.Attrs) >= p.lim.MaxAttrs {
+			break
+		}
+		if seen != nil {
+			if _, ok := seen[a.Name]; ok {
+				continue
+			}
+			seen[a.Name] = struct{}{}
+			el.AppendAttrUnchecked(dom.Attr{Name: a.Name, Value: a.Value})
+		} else if !el.HasAttributeNS("", a.Name) {
 			el.AppendAttrUnchecked(dom.Attr{Name: a.Name, Value: a.Value})
 		}
 	}
@@ -1098,7 +1159,7 @@ func (p *Parser) adoptionAgency(t *token) {
 			newEl.AppendChild(c)
 		}
 		furthest.AppendChild(newEl)
-		entry := afeEntry{el: newEl, tok: p.afe[fi].tok}
+		entry := afeEntry{el: newEl, tok: p.afe[fi].tok, attrHash: p.afe[fi].attrHash}
 		p.afe = append(p.afe[:fi], p.afe[fi+1:]...)
 		if fi < bookmark {
 			bookmark--
@@ -1207,15 +1268,16 @@ func (p *Parser) inTableMode(t *token) bool {
 		switch t.name {
 		case "caption":
 			p.clearToTableContext()
-			p.pushMarker()
 			if p.insertHTML(t) != nil {
+				p.pushMarker()
 				p.mode = modeInCaption
 			}
 			return false
 		case "colgroup":
 			p.clearToTableContext()
-			p.insertHTML(t)
-			p.mode = modeInColumnGroup
+			if p.insertHTML(t) != nil {
+				p.mode = modeInColumnGroup
+			}
 			return false
 		case "col":
 			p.clearToTableContext()
@@ -1226,8 +1288,9 @@ func (p *Parser) inTableMode(t *token) bool {
 			return true
 		case "tbody", "tfoot", "thead":
 			p.clearToTableContext()
-			p.insertHTML(t)
-			p.mode = modeInTableBody
+			if p.insertHTML(t) != nil {
+				p.mode = modeInTableBody
+			}
 			return false
 		case "td", "th", "tr":
 			p.clearToTableContext()
@@ -1416,8 +1479,9 @@ func (p *Parser) inTableBodyMode(t *token) bool {
 		switch t.name {
 		case "tr":
 			p.clearToTableBodyContext()
-			p.insertHTML(t)
-			p.mode = modeInRow
+			if p.insertHTML(t) != nil {
+				p.mode = modeInRow
+			}
 			return false
 		case "th", "td":
 			p.parseError("unexpected-start-tag")

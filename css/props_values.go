@@ -656,12 +656,24 @@ func shadowItem(p *vcur, allowInset, allowSpread bool) (specShadow, bool) {
 	return s, true
 }
 
+const (
+	maxShadowItems     = 256
+	maxQuotePairs      = 128
+	maxLineNames       = 256
+	maxRepeatLineNames = 65536
+	maxGridAreaRows    = 1000
+	maxGridAreaCols    = 1000
+	maxGridAreaCells   = 100_000
+	maxContentItems    = 256
+	maxFilterItems     = 128
+)
+
 func shadowListP(allowInset, allowSpread bool) parseFn {
 	return func(p *vcur) (any, bool) {
 		if _, ok := p.keyword("none"); ok {
 			return []specShadow(nil), true
 		}
-		return listP(func(p *vcur) (specShadow, bool) { return shadowItem(p, allowInset, allowSpread) })(p)
+		return listPCap(maxShadowItems, func(p *vcur) (specShadow, bool) { return shadowItem(p, allowInset, allowSpread) })(p)
 	}
 }
 
@@ -914,6 +926,9 @@ func quotesP(p *vcur) (any, bool) {
 	}
 	var q Quotes
 	for !p.done() {
+		if len(q.Pairs) >= maxQuotePairs {
+			return nil, false
+		}
 		a := p.peek()
 		if a.Type != StringToken {
 			return nil, false
@@ -1691,6 +1706,10 @@ func lineNames(p *vcur) ([]string, bool) {
 			p.i--
 			return nil, false // not a valid <line-names>: the value is invalid
 		}
+		if len(names) >= maxLineNames {
+			p.i--
+			return nil, false
+		}
 		names = append(names, n)
 	}
 	if names == nil {
@@ -1867,6 +1886,15 @@ func parseRepeat(c *ComponentValue) (GridTrackEntry, bool) {
 	if len(e.Tracks) == 0 {
 		return e, false
 	}
+	if e.Repeat == RepeatCount {
+		totalNames := 0
+		for _, ln := range e.LineNames {
+			totalNames += len(ln)
+		}
+		if totalNames > 0 && e.Count > maxRepeatLineNames/totalNames {
+			return e, false
+		}
+	}
 	return e, true
 }
 
@@ -1894,9 +1922,14 @@ func parseNameRepeat(c *ComponentValue) (GridTrackEntry, bool) {
 		return e, false
 	}
 	body := &vcur{v: trimWS(parts[1])}
+	totalNames := 0
 	for !body.done() {
 		names, ok := lineNames(body)
 		if !ok {
+			return e, false
+		}
+		totalNames += len(names)
+		if e.Repeat == RepeatCount && totalNames > 0 && e.Count > maxRepeatLineNames/totalNames {
 			return e, false
 		}
 		e.LineNames = append(e.LineNames, names)
@@ -1953,17 +1986,25 @@ func computeTrackSizes(cx *computeCtx, v any) any {
 // parseAreaStrings validates grid-template-areas strings.
 func parseAreaStrings(rows []string) (GridTemplateAreas, bool) {
 	g := GridTemplateAreas{Rows: rows, Areas: map[string]GridArea{}}
+	if len(rows) > maxGridAreaRows {
+		return g, false
+	}
 	g.NumRows = len(rows)
+	grid := make([][]string, len(rows))
 	for r, row := range rows {
 		cells := tokenizeAreaRow(row)
 		if r == 0 {
 			g.NumCols = len(cells)
+			if g.NumCols > maxGridAreaCols || g.NumRows*g.NumCols > maxGridAreaCells {
+				return g, false
+			}
 		} else if len(cells) != g.NumCols {
 			return g, false
 		}
 		if len(cells) == 0 {
 			return g, false
 		}
+		grid[r] = cells
 		for c, name := range cells {
 			if name == "." {
 				continue
@@ -1999,7 +2040,7 @@ func parseAreaStrings(rows []string) (GridTemplateAreas, bool) {
 	// verify rectangles are fully filled
 	for name, a := range g.Areas {
 		for r := a.RowStart; r < a.RowEnd; r++ {
-			cells := tokenizeAreaRow(rows[r-1])
+			cells := grid[r-1]
 			for c := a.ColStart; c < a.ColEnd; c++ {
 				if cells[c-1] != name {
 					return g, false
@@ -2258,6 +2299,9 @@ func contentP(p *vcur) (any, bool) {
 	for !p.done() {
 		if p.delim("/") {
 			for !p.done() {
+				if len(s.alt) >= maxContentItems {
+					return nil, false
+				}
 				// alt text: strings, counters and attr() only
 				it, ok := contentItem(p)
 				if !ok || (it.Kind != ContentString && it.Kind != ContentCounter && it.Kind != ContentCounters && it.Kind != ContentAttr) {
@@ -2269,6 +2313,9 @@ func contentP(p *vcur) (any, bool) {
 				return nil, false
 			}
 			break
+		}
+		if len(s.items) >= maxContentItems {
+			return nil, false
 		}
 		it, ok := contentItem(p)
 		if !ok {
@@ -2367,6 +2414,9 @@ func filterListP(p *vcur) (any, bool) {
 	}
 	var out []specFilter
 	for !p.done() {
+		if len(out) >= maxFilterItems {
+			return nil, false
+		}
 		if u, ok := urlItem(p); ok {
 			out = append(out, specFilter{kind: FilterURL, url: u})
 			continue

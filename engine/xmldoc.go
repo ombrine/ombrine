@@ -57,7 +57,7 @@ func xmlRendersAsDocument(body []byte, ct, charset string) bool {
 // loadXML parses resp as an XML document of MIME type ct into ds.doc in
 // one task, then finishes parsing as loadString does.
 func (ds *docState) loadXML(resp *netload.Response, ct string) {
-	charset := netload.CharsetFromContentType(resp.Header.Get("Content-Type"))
+	charset := netload.CharsetFromContentType(resp.ContentTypeHeader())
 	if ds.parent == nil && !xmlRendersAsDocument(resp.Body, ct, charset) {
 		src, _ := resp.Text()
 		ds.loadString(plainTextPage(lastPathSegment(ds.url), src), ds.url)

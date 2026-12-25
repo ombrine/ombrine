@@ -298,10 +298,13 @@ func (l *Loader) FetchStream(ctx context.Context, req Request) (*Response, *Stre
 // streamPrefixLen is how much of a streamed body FetchStream waits for:
 // the MIME sniffing window (it also covers the 1024-byte <meta charset>
 // prescan), or nothing when the Content-Type gives the type and charset.
-func streamPrefixLen(contentType string) int {
-	if mt, ok := ExtractMIMEType([]string{contentType}); ok && contentType != "" && mt.Param("charset") != "" &&
-		(mt.IsHTML() || mt.IsXML()) {
-		return 1
+func streamPrefixLen(values ...string) int {
+	if mt, ok := ExtractMIMEType(values); ok && (mt.IsHTML() || mt.IsXML()) {
+		if cs := mt.Param("charset"); cs != "" {
+			if _, _, valid := LookupEncoding(cs); valid {
+				return 3 // enough for a UTF-8/UTF-16 BOM override
+			}
+		}
 	}
 	return sniffLen
 }
@@ -315,7 +318,7 @@ func (l *Loader) streamHop(hresp *http.Response, codings []string, limit int64, 
 	if store != nil {
 		s.store, s.accOK, s.max = store, true, maxStore
 	}
-	prefix := streamPrefixLen(hresp.Header.Get("Content-Type"))
+	prefix := streamPrefixLen(hresp.Header.Values("Content-Type")...)
 	if live {
 		prefix = 0 // returns at the headers (live.go)
 	}

@@ -57,11 +57,7 @@ func (d *Declaration) ValueText() string { return SerializeValue(d.Value) }
 // String serializes the declaration as "name: value[ !important]".
 func (d *Declaration) String() string {
 	var b strings.Builder
-	if isCustomPropertyName(d.Name) {
-		b.WriteString(d.Name)
-	} else {
-		writeIdent(&b, d.Name)
-	}
+	writeIdent(&b, d.Name)
 	b.WriteString(": ")
 	b.WriteString(SerializeValue(d.Value))
 	if d.Important {
@@ -311,6 +307,17 @@ type ImportRule struct {
 	Sheet        *Stylesheet
 }
 
+func serializeLayerName(segs []string) string {
+	var b strings.Builder
+	for i, seg := range segs {
+		if i > 0 {
+			b.WriteByte('.')
+		}
+		writeIdent(&b, seg)
+	}
+	return b.String()
+}
+
 func (r *ImportRule) Type() RuleType { return ImportRuleType }
 func (r *ImportRule) CSSText() string {
 	s := "@import url(" + SerializeString(r.Href) + ")"
@@ -318,7 +325,7 @@ func (r *ImportRule) CSSText() string {
 		if r.Layer == nil {
 			s += " layer"
 		} else {
-			s += " layer(" + strings.Join(r.Layer, ".") + ")"
+			s += " layer(" + serializeLayerName(r.Layer) + ")"
 		}
 	}
 	if r.Supports != nil {
@@ -441,7 +448,7 @@ func (r *LayerBlockRule) Type() RuleType { return LayerBlockRuleType }
 func (r *LayerBlockRule) CSSText() string {
 	s := "@layer "
 	if r.Name != nil {
-		s += strings.Join(r.Name, ".") + " "
+		s += serializeLayerName(r.Name) + " "
 	}
 	return s + "{" + rulesText(r.Rules) + "}"
 }
@@ -455,7 +462,7 @@ func (r *LayerStatementRule) Type() RuleType { return LayerStatementRuleType }
 func (r *LayerStatementRule) CSSText() string {
 	var parts []string
 	for _, n := range r.Names {
-		parts = append(parts, strings.Join(n, "."))
+		parts = append(parts, serializeLayerName(n))
 	}
 	return "@layer " + strings.Join(parts, ", ") + ";"
 }
@@ -473,7 +480,7 @@ func (r *ContainerRule) Type() RuleType { return ContainerRuleType }
 func (r *ContainerRule) CSSText() string {
 	s := "@container "
 	if r.Name != "" {
-		s += r.Name + " "
+		s += SerializeIdent(r.Name) + " "
 	}
 	return s + r.ConditionText + " {" + rulesText(r.Rules) + "}"
 }
@@ -528,7 +535,7 @@ type PropertyRule struct {
 
 func (r *PropertyRule) Type() RuleType { return PropertyRuleType }
 func (r *PropertyRule) CSSText() string {
-	s := "@property " + r.Name + " { syntax: " + SerializeString(r.Syntax) + "; inherits: "
+	s := "@property " + SerializeIdent(r.Name) + " { syntax: " + SerializeString(r.Syntax) + "; inherits: "
 	if r.Inherits {
 		s += "true"
 	} else {
@@ -549,7 +556,7 @@ type CounterStyleRule struct {
 
 func (r *CounterStyleRule) Type() RuleType { return CounterStyleRuleType }
 func (r *CounterStyleRule) CSSText() string {
-	return "@counter-style " + r.Name + " { " + serializeDecls(r.Decls) + " }"
+	return "@counter-style " + SerializeIdent(r.Name) + " { " + serializeDecls(r.Decls) + " }"
 }
 
 // UnknownAtRule preserves unrecognized at-rules.
@@ -562,7 +569,7 @@ type UnknownAtRule struct {
 
 func (r *UnknownAtRule) Type() RuleType { return UnknownAtRuleType }
 func (r *UnknownAtRule) CSSText() string {
-	s := "@" + r.Name
+	s := "@" + SerializeIdent(r.Name)
 	if p := SerializeValue(r.Prelude); p != "" {
 		s += " " + p
 	}
@@ -585,6 +592,28 @@ type Stylesheet struct {
 	Disabled bool
 	// Errors counts recovered parse errors (diagnostics only).
 	Errors int
+}
+
+// RegisterRule updates sheet metadata (Imports, Namespaces, DefaultNamespace)
+// when a top-level rule parsed by ParseRule or ParseNestedRule is committed
+// into Rules.
+func (s *Stylesheet) RegisterRule(r Rule) {
+	if s == nil || r == nil {
+		return
+	}
+	switch r := r.(type) {
+	case *ImportRule:
+		s.Imports = append(s.Imports, r)
+	case *NamespaceRule:
+		if r.Prefix == "" {
+			s.DefaultNamespace = r.URI
+		} else {
+			if s.Namespaces == nil {
+				s.Namespaces = map[string]string{}
+			}
+			s.Namespaces[r.Prefix] = r.URI
+		}
+	}
 }
 
 // CSSText serializes the sheet.

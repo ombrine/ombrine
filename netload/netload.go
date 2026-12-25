@@ -259,14 +259,46 @@ type Response struct {
 // OK reports a 2xx status.
 func (r *Response) OK() bool { return r.Status >= 200 && r.Status < 300 }
 
+// ContentTypeHeader returns the effective Content-Type header value across
+// all Content-Type headers per Fetch's "extract a MIME type", without letting
+// an oversized earlier header truncate a later one.
+func (r *Response) ContentTypeHeader() string {
+	if r == nil {
+		return ""
+	}
+	return contentTypeHeader(r.Header)
+}
+
+func contentTypeHeader(h http.Header) string {
+	if h == nil {
+		return ""
+	}
+	vals := h.Values("Content-Type")
+	if len(vals) == 0 {
+		return ""
+	}
+	if len(vals) == 1 {
+		return vals[0]
+	}
+	mt, ok := ExtractMIMEType(vals)
+	if !ok {
+		return ""
+	}
+	if s := mt.String(); len(s) <= maxMIMELen {
+		return s
+	}
+	// Keep essence and charset within maxMIMELen if parameter quoting expanded it.
+	slim := MIMEType{Type: mt.Type, Subtype: mt.Subtype}
+	if cs := mt.Param("charset"); cs != "" {
+		slim.Params = []MIMEParam{{Name: "charset", Value: cs}}
+	}
+	return slim.String()
+}
+
 // finishType computes ContentType/Charset/MIMEType from headers + body.
 func (r *Response) finishType() {
 	r.NoSniff = strings.EqualFold(trimHTTPWhitespace(firstToken(r.Header.Get("X-Content-Type-Options"))), "nosniff")
-	ctHeader := r.Header.Get("Content-Type")
-	if len(r.Header.Values("Content-Type")) > 1 {
-		ctHeader = strings.Join(r.Header.Values("Content-Type"), ", ")
-	}
-	computed := SniffMIME(ctHeader, r.NoSniff, r.Body)
+	computed := SniffMIMEValues(r.Header.Values("Content-Type"), r.NoSniff, r.Body)
 	mt, ok := ParseMIMEType(computed)
 	if !ok {
 		mt = MIMEType{Type: "application", Subtype: "octet-stream"}
@@ -289,7 +321,7 @@ func firstToken(s string) string {
 func (r *Response) Text() (string, error) {
 	switch {
 	case r.ContentType == "text/html":
-		return DecodeHTML(r.Body, r.Header.Get("Content-Type"))
+		return DecodeHTML(r.Body, contentTypeHeader(r.Header))
 	case r.ContentType == "text/css":
 		return DecodeCSS(r.Body, r.Charset, "")
 	}

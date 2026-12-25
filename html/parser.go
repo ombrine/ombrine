@@ -162,8 +162,9 @@ const (
 )
 
 type afeEntry struct {
-	el  *dom.Node // nil for a marker
-	tok *token
+	el       *dom.Node // nil for a marker
+	tok      *token
+	attrHash uint64
 }
 
 // Parser is an HTML parser instance. It supports incremental input (Write,
@@ -204,8 +205,16 @@ type Parser struct {
 	abort   error
 
 	scriptNesting  int
+	writeNesting   int
+	inCustomHook   int
 	insertionPoint int   // -1 = undefined
 	savedIPs       []int // outer insertion points (for shifting on insert)
+	savedLimits    []int // outer DocumentWrite tokenizer limits (for shifting on insert)
+
+	// pendingShadow holds a top-level declarative shadow root created during
+	// ParseFragmentChecked so the live context is mutated only if parsing completes.
+	pendingShadow     *dom.Node
+	pendingShadowInit dom.ShadowRootInit
 
 	// contextTok is the fake start tag token of the fragment context element.
 	contextTok *token
@@ -375,9 +384,10 @@ func (p *Parser) Stop() {
 
 // DocumentWrite inserts s at the current insertion point (document.write)
 // and tokenizes it immediately. It returns false if there is no insertion
-// point (the caller must then perform document.open semantics).
+// point (the caller must then perform document.open semantics) or if called
+// reentrantly from a custom element hook.
 func (p *Parser) DocumentWrite(s string) bool {
-	if p.insertionPoint < 0 || p.done || p.stopped {
+	if p.insertionPoint < 0 || p.done || p.stopped || p.inCustomHook > 0 {
 		return false
 	}
 	at := p.insertionPoint
@@ -388,13 +398,29 @@ func (p *Parser) DocumentWrite(s string) bool {
 			p.savedIPs[i] += n
 		}
 	}
-	if p.scriptNesting > 32 {
+	if p.tok.limit >= at {
+		p.tok.limit += n
+	}
+	for i := range p.savedLimits {
+		if p.savedLimits[i] >= at {
+			p.savedLimits[i] += n
+		}
+	}
+	if p.scriptNesting > 32 || p.writeNesting > 32 {
 		return true // too deeply nested: tokenize later from the outer loop
 	}
-	saved := p.tok.limit
+	p.writeNesting++
+	p.savedLimits = append(p.savedLimits, p.tok.limit)
 	p.tok.limit = p.insertionPoint
+	defer func() {
+		p.flushPendingText()
+		p.writeNesting--
+		if n := len(p.savedLimits); n > 0 {
+			p.tok.limit = p.savedLimits[n-1]
+			p.savedLimits = p.savedLimits[:n-1]
+		}
+	}()
 	p.tok.run()
-	p.tok.limit = saved
 	return true
 }
 
@@ -420,7 +446,10 @@ func (p *Parser) InsertionPoint() bool { return p.insertionPoint >= 0 }
 
 // Parse parses a complete HTML document from r.
 func Parse(r io.Reader, opts ParseOptions) (*dom.Document, error) {
-	data, err := io.ReadAll(r)
+	lim := opts.Limits.withDefaults()
+	// UTF-8 is at most 4 bytes per rune; bound ReadAll before preprocessing.
+	maxBytes := int64(lim.MaxInputSize)*4 + 4
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -863,6 +892,14 @@ func (p *Parser) pollStop() bool {
 // ErrDOMBudget), or nil.
 func (p *Parser) Aborted() error { return p.abort }
 
+// createElementHook runs the custom element constructor hook while keeping
+// inCustomHook balanced even if the hook panics and is recovered by runScript.
+func (p *Parser) createElementHook(h dom.ParserCustomElementHooks, doc *dom.Document, ns, name string, attrs []dom.Attr) *dom.Node {
+	p.inCustomHook++
+	defer func() { p.inCustomHook-- }()
+	return h.CreateElementForToken(doc, ns, name, attrs)
+}
+
 // createElement implements "create an element for a token".
 func (p *Parser) createElement(t *token, ns string, intendedParent *dom.Node) *dom.Node {
 	doc := p.doc
@@ -871,7 +908,8 @@ func (p *Parser) createElement(t *token, ns string, intendedParent *dom.Node) *d
 	}
 	var el *dom.Node
 	if h, ok := doc.CustomElements.(dom.ParserCustomElementHooks); ok && !p.fragment && ns == dom.NamespaceHTML {
-		el = h.CreateElementForToken(doc, ns, t.name, t.attrs)
+		p.flushPendingText()
+		el = p.createElementHook(h, doc, ns, t.name, t.attrs)
 	}
 	if el == nil {
 		el = doc.NewElement(ns, t.name)
@@ -1007,7 +1045,11 @@ func (p *Parser) insertText(s string) {
 	if !p.countNode() {
 		return
 	}
-	tn := p.doc.CreateTextNode(s)
+	doc := parent.OwnerDocument
+	if doc == nil {
+		doc = p.doc
+	}
+	tn := doc.CreateTextNode(s)
 	insertAt(parent, before, tn)
 	// buffered only when another token coalesces into it (copying every
 	// text, inline scripts included, cost a copy of the whole document)
@@ -1053,11 +1095,58 @@ func (p *Parser) insertPI(t *token, parent *dom.Node) {
 // ---------------------------------------------------------------------------
 // Active formatting elements
 
-func (p *Parser) pushMarker() { p.afe = append(p.afe, afeEntry{}) }
+const maxAFELen = 4096
+
+func (p *Parser) pushMarker() {
+	if len(p.afe) >= maxAFELen {
+		return
+	}
+	p.afe = append(p.afe, afeEntry{})
+}
+
+func hashAttrs(attrs []dom.Attr) uint64 {
+	var sum uint64
+	for _, a := range attrs {
+		var h uint64 = 14695981039346656037
+		for i := 0; i < len(a.Namespace); i++ {
+			h ^= uint64(a.Namespace[i])
+			h *= 1099511628211
+		}
+		h ^= 0xff
+		h *= 1099511628211
+		for i := 0; i < len(a.Name); i++ {
+			h ^= uint64(a.Name[i])
+			h *= 1099511628211
+		}
+		h ^= 0xfe
+		h *= 1099511628211
+		for i := 0; i < len(a.Value); i++ {
+			h ^= uint64(a.Value[i])
+			h *= 1099511628211
+		}
+		// Order-independent combination.
+		sum += h
+	}
+	return sum
+}
 
 func sameAttrs(a, b []dom.Attr) bool {
 	if len(a) != len(b) {
 		return false
+	}
+	if len(a) > 8 {
+		type key struct{ ns, name string }
+		m := make(map[key]string, len(a))
+		for _, x := range a {
+			m[key{x.Namespace, x.Name}] = x.Value
+		}
+		for _, y := range b {
+			v, ok := m[key{y.Namespace, y.Name}]
+			if !ok || v != y.Value {
+				return false
+			}
+		}
+		return true
 	}
 	for _, x := range a {
 		found := false
@@ -1078,13 +1167,14 @@ func (p *Parser) pushAFE(el *dom.Node, t *token) {
 	if el == nil {
 		return
 	}
+	h := hashAttrs(t.attrs)
 	count, earliest := 0, -1
 	for i := len(p.afe) - 1; i >= 0; i-- {
 		e := p.afe[i]
 		if e.el == nil {
 			break
 		}
-		if e.el.LocalName == el.LocalName && e.el.Namespace == el.Namespace && sameAttrs(e.tok.attrs, t.attrs) {
+		if e.attrHash == h && e.el.LocalName == el.LocalName && e.el.Namespace == el.Namespace && sameAttrs(e.tok.attrs, t.attrs) {
 			count++
 			earliest = i
 		}
@@ -1092,12 +1182,18 @@ func (p *Parser) pushAFE(el *dom.Node, t *token) {
 	if count >= 3 {
 		p.afe = append(p.afe[:earliest], p.afe[earliest+1:]...)
 	}
+	if len(p.afe) >= maxAFELen {
+		return
+	}
 	tc := &token{typ: tkStartTag, name: t.name, attrs: append([]dom.Attr(nil), t.attrs...)}
-	p.afe = append(p.afe, afeEntry{el: el, tok: tc})
+	p.afe = append(p.afe, afeEntry{el: el, tok: tc, attrHash: h})
 }
 
 func (p *Parser) afeIndex(el *dom.Node) int {
 	for i := len(p.afe) - 1; i >= 0; i-- {
+		if p.afe[i].el == nil {
+			return -1
+		}
 		if p.afe[i].el == el {
 			return i
 		}

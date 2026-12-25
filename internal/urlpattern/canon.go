@@ -34,9 +34,11 @@ func canonUsername(v string) (string, error) {
 	if len(v) > whatwgurl.MaxInput {
 		return "", errorf("username too long")
 	}
-	u := dummyURL()
-	u.SetUsername(v)
-	return u.Username, nil
+	enc := whatwgurl.PercentEncode(v, &whatwgurl.UserinfoSet)
+	if len(enc) > whatwgurl.MaxInput {
+		return "", errorf("username too long")
+	}
+	return enc, nil
 }
 
 func canonPassword(v string) (string, error) {
@@ -46,9 +48,11 @@ func canonPassword(v string) (string, error) {
 	if len(v) > whatwgurl.MaxInput {
 		return "", errorf("password too long")
 	}
-	u := dummyURL()
-	u.SetPassword(v)
-	return u.Password, nil
+	enc := whatwgurl.PercentEncode(v, &whatwgurl.UserinfoSet)
+	if len(enc) > whatwgurl.MaxInput {
+		return "", errorf("password too long")
+	}
+	return enc, nil
 }
 
 func canonHostname(v string) (string, error) {

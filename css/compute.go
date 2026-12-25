@@ -2,7 +2,6 @@ package css
 
 import (
 	"math"
-	"net/url"
 	"strings"
 )
 
@@ -51,9 +50,6 @@ func (cx *computeCtx) color(sc *specColor) Color {
 
 func (cx *computeCtx) resolveURL(u string) string {
 	if cx.baseURL == "" || u == "" {
-		return u
-	}
-	if pu, err := url.Parse(u); err == nil && pu.IsAbs() {
 		return u
 	}
 	return ResolveURL(cx.baseURL, u)
@@ -256,10 +252,19 @@ func enumP[T ~uint8](names []string, aliases map[string]string, exclude ...strin
 	}
 }
 
+const maxCSSListItems = 512
+
 func listP[T any](item func(p *vcur) (T, bool)) parseFn {
+	return listPCap(maxCSSListItems, item)
+}
+
+func listPCap[T any](capN int, item func(p *vcur) (T, bool)) parseFn {
 	return func(p *vcur) (any, bool) {
 		var out []T
 		for {
+			if len(out) >= capN {
+				return nil, false
+			}
 			v, ok := item(p)
 			if !ok {
 				return nil, false

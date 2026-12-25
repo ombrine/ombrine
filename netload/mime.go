@@ -521,13 +521,20 @@ func sniffTextOrBinary(b []byte) string {
 // examined. It returns the computed MIME type (essence plus the supplied
 // parameters when the supplied type is kept).
 func SniffMIME(header string, noSniff bool, data []byte) string {
+	if header == "" {
+		return SniffMIMEValues(nil, noSniff, data)
+	}
+	return SniffMIMEValues([]string{header}, noSniff, data)
+}
+
+// SniffMIMEValues implements the WHATWG MIME type sniffing algorithm over one
+// or more raw Content-Type header values (e.g. h.Values("Content-Type")) so
+// each header is bounded independently without truncating trailing headers.
+func SniffMIMEValues(headers []string, noSniff bool, data []byte) string {
 	if len(data) > sniffLen {
 		data = data[:sniffLen]
 	}
-	supplied, ok := ExtractMIMEType([]string{header})
-	if header == "" {
-		ok = false
-	}
+	supplied, ok := ExtractMIMEType(headers)
 	if !ok {
 		return sniffUnknown(data, !noSniff)
 	}
@@ -538,13 +545,15 @@ func SniffMIME(header string, noSniff bool, data []byte) string {
 	if noSniff {
 		return supplied.String()
 	}
-	switch header {
-	case "text/plain", "text/plain; charset=ISO-8859-1", "text/plain; charset=iso-8859-1", "text/plain; charset=UTF-8":
-		// Apache bug compatibility: servers that label everything text/plain.
-		if t := sniffTextOrBinary(data); t != "text/plain" {
-			return t
+	if len(headers) == 1 {
+		switch headers[0] {
+		case "text/plain", "text/plain; charset=ISO-8859-1", "text/plain; charset=iso-8859-1", "text/plain; charset=UTF-8":
+			// Apache bug compatibility: servers that label everything text/plain.
+			if t := sniffTextOrBinary(data); t != "text/plain" {
+				return t
+			}
+			return supplied.String()
 		}
-		return supplied.String()
 	}
 	if supplied.IsXML() || supplied.IsHTML() {
 		return supplied.String()
