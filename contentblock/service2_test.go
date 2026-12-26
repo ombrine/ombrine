@@ -84,7 +84,7 @@ func TestLoaderRedirectAndRemoveParam(t *testing.T) {
 	for _, e := range log {
 		acts = append(acts, e.Action.String()+":"+e.List)
 	}
-	want := "redirected:x blocked:x parameters removed:x allowed:"
+	want := "redirected:x blocked:x parameters removed:x"
 	if strings.Join(acts, " ") != want {
 		t.Errorf("log actions %q, want %q", strings.Join(acts, " "), want)
 	}

@@ -281,6 +281,7 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 	if host == "" {
 		return netload.BlockResult{}
 	}
+	rewritten := netload.IsBlockRewritten(ctx)
 	typ := typeFor(req.Dest, kind)
 	raw := target.String()
 	if typ == TypeDocument {
@@ -298,7 +299,7 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 		if e.Check(r).Blocked {
 			return netload.BlockResult{Block: true}
 		}
-		if full { // DocAllowed: only $important removeparam rules apply (RemoveParams)
+		if full && !rewritten { // DocAllowed: only $important removeparam rules apply (RemoveParams)
 			if nu, _, ok := e.RemoveParams(r); ok {
 				if u, err := url.Parse(nu); err == nil {
 					return netload.BlockResult{Rewrite: u}
@@ -325,7 +326,7 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 		return netload.BlockResult{Block: true} // scriptlimit.go: the JavaScript tier
 	}
 	if !pg.enabled || s.paused() {
-		if logIt {
+		if logIt && !rewritten {
 			pg.record(LogEntry{URL: raw, Type: typ, Action: ActionNotFiltered})
 		}
 		return netload.BlockResult{}
@@ -340,7 +341,7 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 	r := &Request{URL: raw, Type: typ, SourceHost: src, ThirdParty: third, DocAllowed: pg.flags.Document}
 	d := e.Check(r)
 	if !d.Blocked {
-		if full {
+		if full && !rewritten {
 			if nu, pd, ok := e.RemoveParams(r); ok {
 				if u, err := url.Parse(nu); err == nil {
 					if logIt {
@@ -351,7 +352,7 @@ func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.
 				}
 			}
 		}
-		if logIt {
+		if logIt && !rewritten {
 			en := LogEntry{URL: raw, Type: typ, Action: ActionAllowed, Frame: src}
 			if d.Exception {
 				en.Action, en.Rule, en.List = ActionException, e.RuleText(d), e.RuleList(d)

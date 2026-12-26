@@ -624,11 +624,10 @@ Use our implementation where it is the more secure one.
 - Done (2026-12-25): Mixed Content block and `checkPort` now run before
   content blocking in `fetchHTTP` (http.go), so blockable mixed content
   and Fetch bad ports never receive a 200 `$redirect` stub.
-- One rewritten fetch (BlockResult.Rewrite, `$removeparam`) logs twice
-  in the contentblock request log: "parameters removed" for the
-  original URL, then "allowed" when the rewritten URL is asked again.
-  Skip the second Blocker query for the URL a Rewrite produced (or pass
-  a flag so contentblock does not log it).
+- Done (2026-12-25): `IsBlockRewritten(ctx)` (blocker.go) marks the
+  follow-up `Decide` check after `BlockResult.Rewrite` (`$removeparam`),
+  and `contentblock/service.go` skips the duplicate non-blocking log
+  entry while still blocking if the rewritten URL matches a block rule.
 - HTTP authentication (httpauth*.go) leftovers: Digest (and NTLM/Negotiate)
   for proxies (only Basic is answered; Digest would need per-request
   Proxy-Authorization instead of the proxy URL's userinfo); WebSocket

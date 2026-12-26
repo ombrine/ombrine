@@ -88,6 +88,17 @@ type Decider interface {
 	Decide(ctx context.Context, req *Request, target *url.URL) BlockResult
 }
 
+type blockRewrittenKey struct{}
+
+// IsBlockRewritten reports whether ctx is the loader's follow-up
+// Blocker check on a URL produced by BlockResult.Rewrite ($removeparam).
+// A Decider can use it to skip a second rewrite pass and avoid logging a
+// duplicate "allowed" entry after already logging the rewrite.
+func IsBlockRewritten(ctx context.Context) bool {
+	v, _ := ctx.Value(blockRewrittenKey{}).(bool)
+	return v
+}
+
 // decide applies the Blocker to a fetch hop: the URL to request (cur or
 // its rewrite), or a local response, or ErrBlockedByClient.
 func (l *Loader) decide(ctx context.Context, req *Request, cur *url.URL) (*url.URL, *LocalResponse, error) {
@@ -105,7 +116,7 @@ func (l *Loader) decide(ctx context.Context, req *Request, cur *url.URL) (*url.U
 	if r.Rewrite != nil && !r.Block && r.Rewrite.Host != "" &&
 		SameOrigin(cur, r.Rewrite) && strings.EqualFold(r.Rewrite.Scheme, cur.Scheme) && r.Rewrite.User == nil {
 		cur = StripFragment(r.Rewrite)
-		r = d.Decide(ctx, req, cur)
+		r = d.Decide(context.WithValue(ctx, blockRewrittenKey{}, true), req, cur)
 	}
 	if r.Block {
 		if r.Local != nil {
