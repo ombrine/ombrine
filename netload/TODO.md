@@ -627,12 +627,9 @@ Use our implementation where it is the more secure one.
 - No destination for pings: sendBeacon and `<a ping>` would need e.g. a
   `DestPing` (or an initiator type) so contentblock can apply `$ping` /
   `$beacon` rules (it maps the destination to TypePing in typeFor).
-- Redirect stubs (BlockResult.Resource, `$redirect=`) are served before
-  the mixed-content block and the bad-port check: an `http://` script on
-  an https page, or one on port 25, gets a 200 stub instead of the
-  network error it would get unblocked. Run those checks first (a
-  request that would fail anyway needs no stub); keep the stub's CORS
-  answer as is.
+- Done (2026-12-25): Mixed Content block and `checkPort` now run before
+  content blocking in `fetchHTTP` (http.go), so blockable mixed content
+  and Fetch bad ports never receive a 200 `$redirect` stub.
 - One rewritten fetch (BlockResult.Rewrite, `$removeparam`) logs twice
   in the contentblock request log: "parameters removed" for the
   original URL, then "allowed" when the rewritten URL is asked again.

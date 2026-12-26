@@ -98,12 +98,14 @@ func TestBlockedPageHidesUserinfo(t *testing.T) {
 		c.Loader = l
 		c.OnURL = func(u string) { mu.Lock(); seen = append(seen, u); mu.Unlock() }
 	})
-	tp.load("http://accounts.google.com:verify@127.0.0.1:9/login")
+	// Port 8, not 9: 9 (discard) is a bad port, refused before the threat
+	// check, so it would show the bad-port error instead of the warning.
+	tp.load("http://accounts.google.com:verify@127.0.0.1:8/login")
 	tp.waitFor("warning", func(d *Doc) bool { return strings.Contains(cbDocText(d.Document()), "contains malware") })
 	tp.idle()
 	var committed, text string
 	tp.do(func(d *Doc) { committed, text = d.URL(), cbDocText(d.Document()) })
-	if strings.Contains(committed, "@") || strings.Contains(committed, "verify") || committed != "http://127.0.0.1:9/login" {
+	if strings.Contains(committed, "@") || strings.Contains(committed, "verify") || committed != "http://127.0.0.1:8/login" {
 		t.Errorf("committed URL %q", committed)
 	}
 	if strings.Contains(text, "verify@") {

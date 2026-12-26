@@ -237,6 +237,15 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 	chRetried := false  // the Critical-CH retry was made
 	chRetryHop := false // this hop is that retry
 	for redirects := start; ; redirects++ {
+		// Mixed Content block and bad-port checks run before content
+		// blocking so a request that would fail unblocked never gets a
+		// 200 local stand-in ($redirect).
+		if !l.AllowMixedContent && MixedContentPolicy(req, cur) == MixedContentBlock {
+			return nil, fmt.Errorf("%w: %s", ErrMixedContent, cur.Redacted())
+		}
+		if err := checkPort(cur); err != nil {
+			return nil, err
+		}
 		// content blocking (blocker.go): every hop, before anything is
 		// looked up or dialled; a blocked hop may get a local stand-in,
 		// tracking parameters may be removed
@@ -249,16 +258,10 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		}
 		cur = next
 		beforeUpgrade := cur
-		// Mixed Content is checked on every hop (a redirect may lead an
-		// https page's script to http), then HSTS upgrades known hosts
-		// (Fetch "main fetch" order). Neither counts as a redirect.
-		if !l.AllowMixedContent {
-			switch MixedContentPolicy(req, cur) {
-			case MixedContentBlock:
-				return nil, fmt.Errorf("%w: %s", ErrMixedContent, cur.Redacted())
-			case MixedContentUpgrade:
-				cur = upgradeToSecure(cur)
-			}
+		// Mixed Content upgrade, then HSTS upgrades known hosts (Fetch
+		// "main fetch" order). Neither counts as a redirect.
+		if !l.AllowMixedContent && MixedContentPolicy(req, cur) == MixedContentUpgrade {
+			cur = upgradeToSecure(cur)
 		}
 		if l.HSTS != nil {
 			if up, ok := l.HSTS.Upgrade(cur); ok {
@@ -271,21 +274,22 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			upgradedFrom, cur = cur, up
 			upgraded = append(upgraded, upgradedFrom)
 		}
-		// If an upgrade changed the scheme, re-check the blocker so
-		// scheme-specific rules still apply to the upgraded URL.
-		if cur != beforeUpgrade && l.Blocker != nil {
-			next, local, err := l.decide(ctx, req, cur)
-			if err != nil {
+		// If an upgrade changed the scheme, re-check the port and the
+		// blocker so scheme-specific rules still apply to the upgraded URL.
+		if cur != beforeUpgrade {
+			if err := checkPort(cur); err != nil {
 				return nil, err
 			}
-			if local != nil {
-				return localResponse(req, method, header, next, urlList, fragment, rawFragment, local), nil
+			if l.Blocker != nil {
+				next, local, err := l.decide(ctx, req, cur)
+				if err != nil {
+					return nil, err
+				}
+				if local != nil {
+					return localResponse(req, method, header, next, urlList, fragment, rawFragment, local), nil
+				}
+				cur = next
 			}
-			cur = next
-		}
-		// Fetch "bad port" check, on every hop (localnet.go).
-		if err := checkPort(cur); err != nil {
-			return nil, err
 		}
 		earlier := urlList
 		urlList = append(urlList, cur)
