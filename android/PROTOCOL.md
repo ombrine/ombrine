@@ -103,6 +103,8 @@ Every message is a 12-byte header of three big-endian `uint32`:
 | 20 | LOCALES | str |
 | 21 | OOM_ADJ | adj i32: the shell's `/proc/self/oom_score_adj` |
 | 22 | DEBUG | kind u32 (1 heap profile, pprof binary; 2 memory counters, text); 1 fd: a pipe the browser writes the dump into and closes. Sent only for `adb shell dumpsys activity org.ombrine.browser/.MainActivity ombrine-heap` or `ombrine-mem` (DUMP permission) |
+| 23 | LOGIN_FILL | iOS only: seq u32 (of the LOGIN_HINT), field u32 (1 user name, 2 password), value str (≤ 4 KiB): the user picked a login in iOS AutoFill; this is the part of the form's other field (the focused one gets a COMMIT). Ignored unless that focus still holds and the field is visible |
+| 24 | LOGIN_TEXT | iOS only: seq u32 (of the LOGIN_HINT), text str: a COMMIT for a sign-in field. If another field of the same page has the focus by now, that field gets it; on another page it is dropped |
 
 Validation on the Go side (`messages.go`):
 
@@ -137,6 +139,7 @@ Validation on the Go side (`messages.go`):
 | 116 | OPEN_FILE | mime str, name str; 1 fd (a regular file to open with ACTION_VIEW); superseded by REQUEST 8, which answers |
 | 117 | VIDEO_LAYERS | count u32 (0..4), then count × { id u32 (non-zero, unique), dstX0 i32, dstY0 i32, dstX1 i32, dstY1 i32, clipX0 i32, clipY0 i32, clipX1 i32, clipY1 i32, flags u32 (bit 0: visible), z i32 }; the shell rejects the whole message on a bad count, length, zero or duplicate id, clamps coordinates, confines the clip to dst and the surface, and hides a layer whose dst or clip is empty. Sent only when the active tab's hardware video layers or their device-pixel geometry change. Each layer maps to a `SurfaceView` stacked behind `GoView` (`RGBA_8888`, `ZOrderMediaOverlay`) whose `Surface` is sent over Binder to `MediaService` so `MediaCodec` decodes directly to it while the page punches a transparent hole |
 | 118 | SECURE | on u32 (1 sets `WindowManager.LayoutParams.FLAG_SECURE`, 0 clears it): set while a private tab is active or visible in the tab switcher, hiding private content from screenshots and Android Recents |
+| 119 | LOGIN_HINT | iOS only: field u32 (0 none, 1 user name, 2 password), pair u32 (1: the form's other field can be filled too), seq u32, origin str. Sent before the TEXT_INPUT of a sign-in field, and again (field 0) when another editable takes the focus |
 
 REQUEST kinds (the reply items):
 

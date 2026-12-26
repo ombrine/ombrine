@@ -21,6 +21,33 @@ final class BrowserTextRange: UITextRange {
     override var isEmpty: Bool { startOffset == endOffset }
 }
 
+/// Stands for the other field of the page's sign-in form. iOS AutoFill puts
+/// a login's user name and password into two text inputs side by side in the
+/// view hierarchy, but the page is a single view; this field, covered by the
+/// page, takes the half that is not for the focused field.
+private final class LoginCompanionField: UITextField {
+    var onFill: ((String) -> Void)?
+
+    init(field: UInt32) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let password = field == LoginHint.fieldPassword
+        textContentType = password ? .password : .username
+        isSecureTextEntry = password
+        isAccessibilityElement = false
+        addAction(UIAction { [weak self] _ in
+            guard let self = self, let value = self.text, !value.isEmpty else { return }
+            self.text = nil
+            // UIKit fills the inputs in view order. Queue this half, so that
+            // it always follows the text of the focused field.
+            DispatchQueue.main.async { self.onFill?(value) }
+        }, for: .editingChanged)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) not used")
+    }
+}
+
 /// Main rendering surface for the Go browser. Displays frames via CALayer,
 /// forwards multi-touch events, left-edge swipe back, hardware keyboard presses,
 /// and implements UITextInput/UIKeyInput/UITextInputTraits for soft keyboard,
@@ -30,6 +57,10 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
     private let mirror = EditableMirror()
     private var activeTouches: [ObjectIdentifier: Int32] = [:]
     private var edgeBackGesture: UIScreenEdgePanGestureRecognizer?
+    private var login = LoginHint()
+    private var loginChanged = false
+    private var companion: LoginCompanionField?
+    private var keyboard = KeyboardGuard()
 
     // UITextInput properties
     weak var inputDelegate: UITextInputDelegate?
@@ -50,13 +81,31 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
         edge.cancelsTouchesInView = true
         addGestureRecognizer(edge)
         edgeBackGesture = edge
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardCovered),
+            name: UIResponder.keyboardWillHideNotification, object: nil)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not used")
     }
 
-    override var canBecomeFirstResponder: Bool { true }
+    /// AutoFill makes the view first responder again before it types a
+    /// picked login: not after the browser closed the keyboard.
+    override var canBecomeFirstResponder: Bool { keyboard.accepts }
+
+    /// A system picker may be opening over the focused sign-in field.
+    @objc func keyboardCovered() {
+        keyboard.covered(seq: login.seq)
+    }
+
+    private func closeKeyboard() {
+        keyboard.close()
+        updateCompanion()
+        if isFirstResponder {
+            resignFirstResponder()
+        }
+    }
 
     private var pixelScale: CGFloat {
         window?.screen.scale ?? UIScreen.main.scale
@@ -77,6 +126,7 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
     // MARK: - Multi-Touch -> S_TOUCH
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        keyboard.userActed()
         let sorted = Array(touches)
         for touch in sorted {
             let key = ObjectIdentifier(touch)
@@ -273,7 +323,43 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
 
     // MARK: - Browser TEXT_INPUT Synchronization
 
+    /// Precedes the TEXT_INPUT of the same field (applyTextState reloads the
+    /// keyboard for both); no text is taken in between.
+    func applyLoginHint(_ h: LoginHint) {
+        guard h != login else { return }
+        login = h
+        loginChanged = true
+        companion?.removeFromSuperview()
+        companion = nil
+        keyboard.focused(seq: h.seq)
+        if keyboard.accepts {
+            updateCompanion() // applyTextState does it if a TEXT_INPUT must come first
+        } else {
+            closeKeyboard()
+        }
+    }
+
+    /// The field for the other half of a login exists only while the
+    /// keyboard is open for a sign-in field.
+    private func updateCompanion() {
+        guard keyboard.takesText, login.companion != LoginHint.fieldNone, let parent = superview else {
+            companion?.removeFromSuperview()
+            companion = nil
+            return
+        }
+        guard companion == nil else { return }
+        let h = login
+        let c = LoginCompanionField(field: h.companion)
+        c.onFill = { [weak self] value in
+            guard let self = self, self.keyboard.takesText else { return }
+            self.shell.send(type: Wire.sLoginFill, payload: h.fillPayload(value))
+        }
+        parent.insertSubview(c, belowSubview: self)
+        companion = c
+    }
+
     func applyTextState(_ s: TextState) {
+        keyboard.described()
         let old = mirror.state
         if s.kind == TextState.kindNone {
             inputDelegate?.selectionWillChange(self)
@@ -281,27 +367,30 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
             mirror.applyBrowserState(s)
             inputDelegate?.textDidChange(self)
             inputDelegate?.selectionDidChange(self)
-            if isFirstResponder {
-                resignFirstResponder()
-            }
+            closeKeyboard()
             return
         }
 
-        let traitsChanged = !s.sameTraits(as: old)
+        let traitsChanged = !s.sameTraits(as: old) || loginChanged
+        loginChanged = false
         inputDelegate?.selectionWillChange(self)
         inputDelegate?.textWillChange(self)
         mirror.applyBrowserState(s)
         inputDelegate?.textDidChange(self)
         inputDelegate?.selectionDidChange(self)
 
-        if s.shouldShow {
+        if s.shouldShow && keyboard.show() {
+            updateCompanion()
             if !isFirstResponder {
                 becomeFirstResponder()
             } else if traitsChanged {
                 reloadInputViews()
             }
-        } else if isFirstResponder && traitsChanged {
-            reloadInputViews()
+        } else {
+            updateCompanion()
+            if isFirstResponder && traitsChanged {
+                reloadInputViews()
+            }
         }
     }
 
@@ -323,6 +412,7 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
         #selector(getter: BrowserView.autocapitalizationType),
         #selector(getter: BrowserView.smartQuotesType),
         #selector(getter: BrowserView.smartDashesType),
+        #selector(getter: BrowserView.textContentType),
     ]
 
     var keyboardType: UIKeyboardType {
@@ -370,7 +460,7 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
     var autocorrectionType: UITextAutocorrectionType {
         get {
             guard let st = mirror.state else { return .no }
-            if st.noLearning { return .no }
+            if st.noLearning || login.field != LoginHint.fieldNone { return .no }
             switch st.kind {
             case TextState.kindText, TextState.kindSearch:
                 return st.isAddress ? .no : .yes
@@ -415,6 +505,20 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
         set {}
     }
 
+    /// Makes iOS show its Passwords button above the keyboard. A password
+    /// field without a login hint (one in a frame) must not have the button:
+    /// iOS would list every login and name no site. For a secure field it
+    /// shows the button even with no type, an unrelated type or no site; the
+    /// type for one-time codes is the one that turns it off.
+    var textContentType: UITextContentType! {
+        get {
+            if login.field == LoginHint.fieldUsername { return .username }
+            if login.field == LoginHint.fieldPassword { return .password }
+            return isSecureTextEntry ? .oneTimeCode : nil
+        }
+        set {}
+    }
+
     // MARK: - UIKeyInput
 
     var hasText: Bool {
@@ -422,23 +526,36 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
     }
 
     func insertText(_ text: String) {
+        guard keyboard.takesText else { return }
+        keyboard.userActed()
         if let st = mirror.state, !st.isMultiline && (text == "\n" || text == "\r") {
             let act = st.wireEditorAction
             let enc = WireEnc(capacity: 4)
             enc.u32(act)
             shell.send(type: Wire.sAction, payload: enc.done())
             if st.shouldDismissOnAction {
-                resignFirstResponder()
+                closeKeyboard()
             }
             return
         }
         mirror.insertCommitted(text)
+        sendCommit(text)
+    }
+
+    /// Text for a sign-in field names the field, so that the browser drops
+    /// it when the focus has moved on.
+    private func sendCommit(_ text: String) {
+        if login.seq != 0 {
+            shell.send(type: Wire.sLoginText, payload: login.textPayload(text))
+            return
+        }
         let enc = WireEnc(capacity: 8 + text.utf8.count)
         enc.i32(1).str(text)
         shell.send(type: Wire.sCommit, payload: enc.done())
     }
 
     func deleteBackward() {
+        guard keyboard.takesText else { return }
         switch mirror.applyDeleteBackward() {
         case .composeUpdate(let updated):
             let enc = WireEnc(capacity: 8 + updated.utf8.count)
@@ -482,7 +599,7 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
     }
 
     func replace(_ range: UITextRange, withText text: String) {
-        guard let r = range as? BrowserTextRange else { return }
+        guard keyboard.takesText, let r = range as? BrowserTextRange else { return }
         if mirror.hasMarkedText {
             shell.send(type: Wire.sFinish)
         }
@@ -502,13 +619,12 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
             let sel = WireEnc(capacity: 8)
             sel.i32(gStart).i32(gEnd)
             shell.send(type: Wire.sSelect, payload: sel.done())
-            let com = WireEnc(capacity: 8 + text.utf8.count)
-            com.i32(1).str(text)
-            shell.send(type: Wire.sCommit, payload: com.done())
+            sendCommit(text)
         }
     }
 
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        guard keyboard.takesText else { return }
         let text = markedText ?? ""
         mirror.setMarked(text, selectedRange: selectedRange)
         let enc = WireEnc(capacity: 8 + text.utf8.count)

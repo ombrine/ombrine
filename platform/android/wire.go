@@ -50,6 +50,8 @@ const (
 	sLocales   = 20 // str (comma-separated BCP 47)
 	sOOMAdj    = 21 // adj i32: the shell's oom_score_adj
 	sDebug     = 22 // kind u32; 1 fd (a pipe the browser writes the dump into)
+	sLoginFill = 23 // seq u32, field u32, value str (iOS)
+	sLoginText = 24 // seq u32, text str (iOS): COMMIT for a sign-in field
 )
 
 // Message types, Go to shell.
@@ -72,6 +74,7 @@ const (
 	gOpenFile    = 116 // mime str; 1 fd (superseded by reqOpenFile, which answers; the shell still accepts it)
 	gVideoLayers = 117 // count u32 (0..4), then count × {id, dst(4), clip(4), flags, z}
 	gSecure      = 118 // on u32 (1 sets FLAG_SECURE, 0 clears it)
+	gLoginHint   = 119 // field u32, pair u32, seq u32, origin str (iOS)
 )
 
 // Request kinds (gRequest), answered by sReply with the same req id.

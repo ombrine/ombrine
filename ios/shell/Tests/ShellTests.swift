@@ -184,6 +184,61 @@ do {
     check(try !state(TextState.kindDecimal, TextState.actionGo, TextState.flagShow | TextState.flagHasText).isSigned, "decimal without the flag is unsigned")
 }
 
+// 4c. LOGIN_HINT and LOGIN_FILL (iOS AutoFill)
+do {
+    let enc = WireEnc()
+    enc.u32(LoginHint.fieldUsername).u32(1).u32(7).str("https://example.org")
+    var dec = WireDec(enc.done())
+    let h = try LoginHint.decode(from: &dec)
+    check(h.pair && h.seq == 7 && h.origin == "https://example.org", "LOGIN_HINT decoded")
+    check(h.companion == LoginHint.fieldPassword, "a user name's companion is the password")
+    var fill = WireDec(h.fillPayload("pw"))
+    check(try fill.u32() == 7 && fill.u32() == LoginHint.fieldPassword && fill.str(max: 16) == "pw", "LOGIN_FILL payload")
+    var single = h
+    single.pair = false
+    check(single.companion == LoginHint.fieldNone, "no companion without a pair")
+}
+
+// 4b. KeyboardGuard: a login picked for one field never reaches another
+do {
+    var g = KeyboardGuard()
+    check(!g.accepts, "no text before the browser asked for the keyboard")
+    check(g.show() && g.accepts, "open")
+    g.covered(seq: 7)
+    g.focused(seq: 7)
+    check(g.accepts, "the picker's own field takes the login")
+    g.focused(seq: 8)
+    check(!g.accepts, "another field does not")
+    check(!g.show() && !g.accepts, "a page cannot open the keyboard under the picker")
+    g.focused(seq: 7)
+    check(!g.accepts, "still blocked after another change")
+    g.userActed()
+    check(!g.accepts, "a touch alone does not open it")
+    check(g.show() && g.accepts, "a touch and the browser do")
+    g.covered(seq: 0)
+    g.focused(seq: 9)
+    check(g.accepts, "no sign-in field was covered")
+    g.covered(seq: 9)
+    g.close()
+    check(!g.accepts, "closed by the browser while covered")
+    var c = KeyboardGuard()
+    c.focused(seq: 3)
+    check(c.show() && c.takesText, "the first sign-in field takes text")
+    c.focused(seq: 0)
+    check(c.accepts && !c.takesText, "no text between LOGIN_HINT and TEXT_INPUT")
+    c.described()
+    check(c.takesText, "text again after the TEXT_INPUT")
+    c.focused(seq: 4)
+    check(c.takesText, "a sign-in field after another field")
+    c.focused(seq: 5)
+    c.close()
+    c.described()
+    check(!c.takesText, "the TEXT_INPUT closed the keyboard")
+    let h = LoginHint(field: LoginHint.fieldPassword, pair: false, seq: 9, origin: "")
+    var d = WireDec(h.textPayload("pw"))
+    check(try d.u32() == 9 && d.str(max: 16) == "pw", "LOGIN_TEXT payload")
+}
+
 // 5. TextState & EditableMirror (autocorrect, IME marked text, emoji surrogate pairs)
 do {
     let enc = WireEnc()

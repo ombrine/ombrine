@@ -33,6 +33,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,13 +103,21 @@ type Window struct {
 	secure   bool
 	touchRaw bool
 	schemeFn func(ptypes.ColorScheme)
-	imeShown bool       // an editable is described to the shell
-	tiMu     sync.Mutex // guards tiLast
-	tiLast   []byte     // the last TEXT_INPUT payload (sendTextInput)
+	imeShown bool             // an editable is described to the shell
+	tiMu     sync.Mutex       // guards tiLast
+	tiLast   []byte           // the last TEXT_INPUT payload (sendTextInput)
+	login    ptypes.LoginHint // the last LOGIN_HINT sent (tiMu)
+	tiDoc    uint64           // TextInputState.Doc of the last TEXT_INPUT (tiMu)
+	fields   [8]loginField    // the last sign-in fields sent, a ring (tiMu)
+	nfields  int
 	vlMu     sync.Mutex // guards vlLast
 	vlLast   []byte     // the last VIDEO_LAYERS payload (SetVideoLayers)
 	lastTap  time.Time  // last finger lift (keyboardWanted)
+	lastGest time.Time  // last TextInputGesture (keyboardWanted)
 	lastMove time.Time  // last IME Next/Previous action (editorLocked)
+	leftDoc  uint64     // document of the last sign-in field that lost the focus (editorLocked)
+	leftAt   time.Time
+	shutDoc  uint64 // the other document the keyboard was closed for (editorLocked)
 	edKind   ptypes.TextInputKind
 	edAction ptypes.TextInputAction
 	edState  ptypes.TextInputState // the last description sent (tapAgain)
@@ -330,6 +339,14 @@ func (w *Window) handle(m msg) {
 		if a, b, ok := parsePair(m.p); ok {
 			text, has := w.describedText(a, b)
 			w.emitAll(w.ime.region(a, b, text, has))
+		}
+	case sLoginText:
+		if seq, t, ok := parseLoginText(m.p); ok {
+			w.emitAll(w.loginText(seq, t))
+		}
+	case sLoginFill:
+		if e, ok := parseLoginFill(m.p); ok {
+			w.emit(e)
 		}
 	case sAck:
 		g, b, ok := parsePair(m.p)
@@ -735,8 +752,12 @@ func (w *Window) Haptic(kind ptypes.HapticKind) { w.c.send(gHaptic, new(enc).u32
 // SetTextInputRect shows the soft keyboard for a focused editable (the
 // first call after it was hidden) and tells the shell where the caret
 // is.
-func (w *Window) SetTextInputRect(r image.Rectangle) {
-	st := ptypes.TextInputState{Kind: ptypes.TextInputText, Rect: r, CompStart: -1, CompEnd: -1}
+func (w *Window) SetTextInputRect(r image.Rectangle) { w.SetPageTextInputRect(r, 0) }
+
+// SetPageTextInputRect is SetTextInputRect for an editable of page
+// document doc (ptypes.PageTextInput).
+func (w *Window) SetPageTextInputRect(r image.Rectangle, doc uint64) {
+	st := ptypes.TextInputState{Kind: ptypes.TextInputText, Rect: r, CompStart: -1, CompEnd: -1, Doc: doc}
 	w.mu.Lock()
 	show, hideFirst := w.editorLocked(st)
 	w.edText = false
@@ -752,11 +773,40 @@ func (w *Window) SetTextInputRect(r image.Rectangle) {
 // on with the keyboard's Next/Previous key); close it first when another
 // kind of editable took the focus without that, e.g. a page field
 // autofocused after Enter in the address bar.
+//
+// iOS: a password picker may still be open for a sign-in field that lost
+// the focus, and types its login into whatever the keyboard is open for.
+// Another page's field therefore gets the keyboard only for a tap made
+// after that: neither the tap that opened the picker nor a gesture the
+// page reports counts. That holds until such a tap, whatever else takes
+// the focus meanwhile, and a keyboard still open is closed.
 func (w *Window) editorLocked(s ptypes.TextInputState) (show, hideFirst bool) {
 	user := w.keyboardWantedLocked() || !w.lastMove.IsZero() && time.Since(w.lastMove) < tapShowWindow
+	wanted := w.keyboardWantedLocked()
+	tapped := w.leftDoc == 0 || w.lastTap.After(w.leftAt)
+	if old := w.edState; w.inProcess && old.Login.Seq != 0 && s.Login.Seq != old.Login.Seq && tapped {
+		// without a tap the keyboard is not old's: the document before stays
+		w.leftDoc, w.leftAt, tapped = old.Doc, time.Now(), false
+	}
+	other := !tapped && s.Doc != 0 && s.Doc != w.leftDoc
+	if other {
+		user, wanted = false, false
+	}
 	if s.Kind != ptypes.TextInputNone {
 		hideFirst = w.imeShown && !user && (s.Kind != w.edKind || s.Action != w.edAction)
-		show = w.keyboardWantedLocked()
+		if old := w.edState.Login.Seq; w.inProcess && w.imeShown && !user && old != 0 && s.Login.Seq != old {
+			hideFirst = true // the keyboard was opened for a sign-in field that is gone
+		}
+		if other && w.imeShown && s.Doc != w.shutDoc {
+			hideFirst = true // once: each update would close it again
+		}
+		show = wanted
+		switch {
+		case other:
+			w.shutDoc = s.Doc
+		case s.Doc != 0 || show:
+			w.shutDoc = 0
+		}
 	}
 	w.imeShown = s.Kind != ptypes.TextInputNone
 	w.edKind, w.edAction = s.Kind, s.Action
@@ -825,8 +875,36 @@ const tapShowWindow = 800 * time.Millisecond
 // slow click handler; it opens the keyboard like a tap.
 func (w *Window) TextInputGesture() {
 	w.mu.Lock()
-	w.lastTap = time.Now()
+	w.lastGest = time.Now()
 	w.mu.Unlock()
+}
+
+// loginField is a sign-in field described to the shell.
+type loginField struct {
+	seq uint32 // LoginHint.Seq
+	doc uint64 // TextInputState.Doc
+}
+
+// loginText types text into the sign-in field it was meant for, or the
+// field of the same document that has the focus by now. The system's
+// password picker can stay open for long: the text is dropped when the
+// shell was told about another page or a field of the browser meanwhile
+// (the engine checks its own, newer state again).
+func (w *Window) loginText(seq uint32, t imeText) []ptypes.Event {
+	w.tiMu.Lock()
+	ok := seq != 0 && (seq == w.login.Seq || w.tiDoc != 0 && slices.Contains(w.fields[:], loginField{seq, w.tiDoc}))
+	w.tiMu.Unlock()
+	if !ok {
+		return w.ime.reset()
+	}
+	evs := w.ime.commit(t)
+	for i, ev := range evs {
+		if k, ok := ev.(ptypes.KeyEvent); ok {
+			k.Login = seq
+			evs[i] = k
+		}
+	}
+	return evs
 }
 
 // describedText returns the text at UTF-16 offsets start..end of the
@@ -851,7 +929,8 @@ func (w *Window) describedText(start, end int) (string, bool) {
 }
 
 func (w *Window) keyboardWantedLocked() bool {
-	return !w.lastTap.IsZero() && time.Since(w.lastTap) < tapShowWindow
+	recent := func(t time.Time) bool { return !t.IsZero() && time.Since(t) < tapShowWindow }
+	return recent(w.lastTap) || recent(w.lastGest)
 }
 
 // TEXT_INPUT flags.
@@ -887,12 +966,22 @@ func (w *Window) sendTextInput(s ptypes.TextInputState, show, hasText bool) {
 	// one change is often described twice (the ui's state, then the caret
 	// rect): an identical repeat without show is dropped
 	w.tiMu.Lock()
-	same := !show && bytes.Equal(b, w.tiLast)
+	w.tiDoc = s.Doc
+	hint := w.inProcess && s.Login != w.login
+	if hint { // before TEXT_INPUT: the shell reads both when it (re)loads the keyboard
+		w.login = s.Login
+		if s.Login.Seq != 0 {
+			w.fields[w.nfields] = loginField{s.Login.Seq, s.Doc}
+			w.nfields = (w.nfields + 1) % len(w.fields)
+		}
+		w.c.send(gLoginHint, new(enc).u32(uint32(s.Login.Field)).bool(s.Login.Pair).u32(s.Login.Seq).str(clipUTF8(s.Login.Origin, 1024)).b)
+	}
+	same := !show && !hint && bytes.Equal(b, w.tiLast)
 	w.tiLast = b
-	w.tiMu.Unlock()
-	if !same {
+	if !same { // under tiMu: nothing may come between LOGIN_HINT and its TEXT_INPUT
 		w.c.send(gTextInput, b)
 	}
+	w.tiMu.Unlock()
 }
 
 // Clipboard.
@@ -927,6 +1016,7 @@ var (
 	_ ptypes.TextInput         = (*Window)(nil)
 	_ ptypes.TextInputStater   = (*Window)(nil)
 	_ ptypes.TextInputGesturer = (*Window)(nil)
+	_ ptypes.PageTextInput     = (*Window)(nil)
 	_ ptypes.TouchEventer      = (*Window)(nil)
 	_ ptypes.Backgrounder      = (*Window)(nil)
 	_ ptypes.FileDialoger      = (*Window)(nil)

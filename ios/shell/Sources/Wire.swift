@@ -35,6 +35,8 @@ enum Wire {
     static let sLocales: UInt32 = 20
     static let sOOMAdj: UInt32 = 21
     static let sDebug: UInt32 = 22
+    static let sLoginFill: UInt32 = 23
+    static let sLoginText: UInt32 = 24
 
     // browser -> shell
     static let gHello: UInt32 = 101
@@ -55,6 +57,7 @@ enum Wire {
     static let gOpenFile: UInt32 = 116
     static let gVideoLayers: UInt32 = 117
     static let gSecure: UInt32 = 118
+    static let gLoginHint: UInt32 = 119
 
     // REQUEST kinds
     static let reqClipboard: UInt32 = 1

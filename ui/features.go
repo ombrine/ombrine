@@ -239,6 +239,10 @@ func (b *Browser) updateTextInputRect() {
 			return
 		}
 		r = b.caretRect.Add(b.pageOrigin()) // vtabs.go
+		if pi, ok := b.textInput.(platform.PageTextInput); ok {
+			pi.SetPageTextInputRect(r, b.pageInputDoc()) // textinput_page.go
+			return
+		}
 	default:
 		b.hideTextInput() // mobile.go: no editable has the focus
 		return

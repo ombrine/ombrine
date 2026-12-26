@@ -253,6 +253,7 @@ final class Shell {
     }
 
     func willResignActive() {
+        viewController?.browserView.keyboardCovered()
         sendLifecycle(Wire.lifecyclePaused)
         if secure {
             DispatchQueue.main.async { [weak self] in
@@ -386,6 +387,12 @@ final class Shell {
             let st = try TextState.decode(from: &d)
             DispatchQueue.main.async { [weak self] in
                 self?.viewController?.browserView.applyTextState(st)
+            }
+
+        case Wire.gLoginHint:
+            let hint = try LoginHint.decode(from: &d)
+            DispatchQueue.main.async { [weak self] in
+                self?.viewController?.browserView.applyLoginHint(hint)
             }
 
         case Wire.gClipSet:

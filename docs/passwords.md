@@ -197,6 +197,16 @@ The file uses Chrome's format, `name,url,username,password,note`, and is
 readable only by you. Ombrine never overwrites an existing file. Delete the
 file when you no longer need it: anyone who can read it sees your passwords.
 
+## Passwords from 1Password and other apps on an iPhone or iPad
+
+On iOS, Ombrine works with the system's AutoFill. Tap a user name or
+password field, then **Passwords** above the keyboard, and pick a login:
+Ombrine fills both fields. The logins come from the apps you turned on in
+iOS Settings › General › AutoFill & Passwords.
+
+iOS shows a login directly above the keyboard only for browsers that Apple
+approved, so here you always pick it from the list.
+
 ## Use passkeys
 
 A passkey lets you sign in to a site without a password. Ombrine has a

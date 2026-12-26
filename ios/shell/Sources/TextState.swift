@@ -120,6 +120,110 @@ struct TextState: Equatable {
     }
 }
 
+/// The focused field's part in a sign-in form (LOGIN_HINT = 119), for
+/// iOS AutoFill. It applies to the TEXT_INPUT that follows it.
+struct LoginHint: Equatable {
+    // ptypes.LoginField
+    static let fieldNone: UInt32 = 0
+    static let fieldUsername: UInt32 = 1
+    static let fieldPassword: UInt32 = 2
+
+    var field: UInt32 = 0
+    /// The form's other field can be filled too (LOGIN_FILL = 23).
+    var pair = false
+    var seq: UInt32 = 0
+    var origin = ""
+
+    static func decode(from d: inout WireDec) throws -> LoginHint {
+        var h = LoginHint()
+        h.field = try d.u32()
+        h.pair = try d.u32() != 0
+        h.seq = try d.u32()
+        h.origin = try d.str(max: 1024)
+        if h.field > fieldPassword { return LoginHint() }
+        return h
+    }
+
+    /// LOGIN_TEXT: text typed for this field.
+    func textPayload(_ text: String) -> Data {
+        let enc = WireEnc(capacity: 8 + text.utf8.count)
+        enc.u32(seq).str(text)
+        return enc.done()
+    }
+
+    /// The other field of the form, or fieldNone.
+    var companion: UInt32 {
+        guard pair else { return Self.fieldNone }
+        switch field {
+        case Self.fieldUsername: return Self.fieldPassword
+        case Self.fieldPassword: return Self.fieldUsername
+        default: return Self.fieldNone
+        }
+    }
+
+    func fillPayload(_ value: String) -> Data {
+        let enc = WireEnc(capacity: 16 + value.utf8.count)
+        enc.u32(seq).u32(companion).str(value)
+        return enc.done()
+    }
+}
+
+/// Decides whether text from UIKit may go to the page. iOS keeps the input
+/// view while its password picker is open, and types the picked login into
+/// it even if the page closed the keyboard or moved on meanwhile.
+struct KeyboardGuard {
+    /// The browser asked for the keyboard and has not closed it since.
+    private var open = false
+    /// The sign-in field (LoginHint.seq) that was focused when something
+    /// covered the app or its keyboard: a picker may be open for it.
+    private var coveredSeq: UInt32?
+    /// That field lost the focus while covered: nothing is accepted, and
+    /// the keyboard stays closed, until the user touches the page.
+    private var blocked = false
+
+    /// The sign-in field changed, but its TEXT_INPUT, which may close the
+    /// keyboard, is still to come: text now would go to the wrong page.
+    private var changing = false
+    private var seq: UInt32 = 0
+
+    /// The keyboard is open for the page.
+    var accepts: Bool { open && !blocked }
+
+    /// Text may go to the page now.
+    var takesText: Bool { accepts && !changing }
+
+    /// The browser asks for the keyboard; false when it must stay closed.
+    mutating func show() -> Bool {
+        if !blocked { open = true }
+        return accepts
+    }
+
+    mutating func close() { open = false }
+
+    mutating func covered(seq: UInt32) {
+        if accepts && coveredSeq == nil && seq != 0 { coveredSeq = seq }
+    }
+
+    /// The focused field changed (LOGIN_HINT).
+    mutating func focused(seq: UInt32) {
+        if self.seq != 0 && seq != self.seq { changing = true }
+        self.seq = seq
+        if let c = coveredSeq, c != seq {
+            blocked = true
+            open = false
+        }
+    }
+
+    /// The TEXT_INPUT after a LOGIN_HINT arrived.
+    mutating func described() { changing = false }
+
+    /// The user touched the page or used the keyboard: no picker is open.
+    mutating func userActed() {
+        coveredSeq = nil
+        blocked = false
+    }
+}
+
 /// Local UTF-16 mirror of the focused editable for synchronous UITextInput
 /// queries (autocorrect, IME marked text, emoji surrogate pairs, selection).
 /// Pure Foundation so it can be unit-tested outside UIKit.

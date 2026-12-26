@@ -3,6 +3,8 @@ package android
 import (
 	"strings"
 	"unicode/utf8"
+
+	"browser/platform/internal/ptypes"
 )
 
 // Typed decoding of the shell's messages. Every parser validates and
@@ -276,4 +278,31 @@ func parseString(p []byte, max int) (string, bool) {
 	d := newDec(p)
 	s := d.str(max)
 	return strings.ToValidUTF8(s, "\uFFFD"), d.ok
+}
+
+// parseLoginText parses LOGIN_TEXT: the text and the LoginHint.Seq of the
+// field it was typed for.
+func parseLoginText(p []byte) (seq uint32, t imeText, ok bool) {
+	d := newDec(p)
+	seq = d.u32()
+	t = imeText{cursor: 1, text: d.str(maxIMEText)}
+	if !d.ok || seq == 0 {
+		return 0, imeText{}, false
+	}
+	t.text = strings.ToValidUTF8(t.text, "\uFFFD")
+	return seq, t, true
+}
+
+// parseLoginFill parses a LOGIN_FILL: the shell's text field got the
+// value from the system's password manager.
+func parseLoginFill(p []byte) (ptypes.LoginFillEvent, bool) {
+	d := newDec(p)
+	e := ptypes.LoginFillEvent{Seq: d.u32()}
+	f := d.u32()
+	e.Value = d.str(ptypes.MaxLoginValue)
+	if !d.ok || e.Seq == 0 || e.Value == "" || f != uint32(ptypes.LoginUsername) && f != uint32(ptypes.LoginPassword) {
+		return ptypes.LoginFillEvent{}, false
+	}
+	e.Field = ptypes.LoginField(f)
+	return e, true
 }

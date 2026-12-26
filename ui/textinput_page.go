@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"unicode/utf16"
 
 	"browser/engine"
@@ -76,6 +77,17 @@ func (b *Browser) pageTextInputState() bool {
 	return true
 }
 
+// pageInputDoc is the document of the current tab's focused editable
+// (platform.TextInputState.Doc); a number no document has when the
+// engine has not described it yet.
+func (b *Browser) pageInputDoc() uint64 {
+	pt := &b.pageTI
+	if pt.t == nil || pt.t != b.cur() || !pt.rep.Focused || pt.rep.State.Doc == 0 {
+		return math.MaxUint64
+	}
+	return pt.rep.State.Doc
+}
+
 // revealFocusedOnShrink scrolls the focused page editable into view
 // after the window got shorter at the same width (a soft keyboard
 // opened), as mobile browsers do.
@@ -115,6 +127,28 @@ func (b *Browser) handleTextEdit(e platform.TextEditEvent) {
 	if t := b.cur(); t != nil {
 		t.page.SendInput(e)
 	}
+}
+
+// handleLoginFill passes the second half of a login picked in the
+// system's password manager to the page whose field asked for it.
+func (b *Browser) handleLoginFill(e platform.LoginFillEvent) {
+	if b.loginFocused(e.Seq) {
+		b.pageTI.t.page.SendInput(e)
+	}
+}
+
+// loginPage reports whether an editable of the current tab's page has the
+// focus. Text for a sign-in field goes to the page then, which drops it
+// unless it is still the document of that field (engine loginTextFits).
+func (b *Browser) loginPage() bool {
+	pt := &b.pageTI
+	return pt.t != nil && pt.t == b.cur() && !b.addrFocus && pt.rep.Focused
+}
+
+// loginFocused reports whether the sign-in field with this LoginHint.Seq
+// still has the focus, in the current tab.
+func (b *Browser) loginFocused(seq uint32) bool {
+	return seq != 0 && b.loginPage() && b.pageTI.rep.State.Login.Seq == seq
 }
 
 // synthKeys delivers n presses of key k (at most 256).

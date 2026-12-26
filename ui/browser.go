@@ -984,11 +984,16 @@ func (b *Browser) handle(ev platform.Event) {
 			b.handleWheel(e)
 		}
 	case platform.KeyEvent:
+		if e.Login != 0 && !b.loginPage() { // textinput_page.go
+			break
+		}
 		b.handleKey(e)
 	case platform.CompositionEvent:
 		b.handleComposition(e)
 	case platform.TextEditEvent:
 		b.handleTextEdit(e) // textinput_page.go
+	case platform.LoginFillEvent:
+		b.handleLoginFill(e) // textinput_page.go
 	case platform.DragEvent:
 		b.handleDrag(e) // filedialogs.go
 	case platform.CommandEvent:

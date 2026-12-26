@@ -509,3 +509,227 @@ func TestMmapPoolReconnectBound(t *testing.T) {
 		t.Fatal("alloc beyond maxRetiredBytes across reconnects succeeded, want error")
 	}
 }
+
+// LOGIN_HINT precedes the TEXT_INPUT of a sign-in field, and LOGIN_FILL
+// comes back as an event (iOS AutoFill).
+func TestIOSLoginHintAndFill(t *testing.T) {
+	resetRetainedMmapForTest(t)
+	goFD, sh := newSocketpairShell(t)
+	winCh := make(chan *Window, 1)
+	go func() {
+		w, err := OpenFD(goFD, OpenOptions{InProcess: true, CacheDir: t.TempDir(), InitialScale: 3})
+		if err != nil {
+			t.Error(err)
+		}
+		winCh <- w
+	}()
+	sh.send(sHello, new(enc).u32(ProtocolVersion).u32(0).str("").b)
+	sh.recv(gHello)
+	sh.send(sConfig, configMsg(32, 16))
+	w := <-winCh
+	if w == nil {
+		t.FailNow()
+	}
+	defer w.Close()
+	st := ptypes.TextInputState{Kind: ptypes.TextInputText, CompStart: -1, CompEnd: -1,
+		Login: ptypes.LoginHint{Field: ptypes.LoginUsername, Pair: true, Origin: "https://example.org", Seq: 7}}
+	w.SetTextInputState(st)
+	d := newDec(sh.recv(gLoginHint).p)
+	if f, p, q, o := d.u32(), d.u32(), d.u32(), d.str(1024); !d.ok || f != 1 || p != 1 || q != 7 || o != "https://example.org" {
+		t.Errorf("LOGIN_HINT %d %d %d %q", f, p, q, o)
+	}
+	sh.recv(gTextInput)
+	st.Login = ptypes.LoginHint{} // the same field description otherwise
+	w.SetTextInputState(st)
+	if d := newDec(sh.recv(gLoginHint).p); d.u32() != 0 {
+		t.Error("the hint was not cleared")
+	}
+	sh.recv(gTextInput)
+
+	sh.send(sLoginFill, new(enc).u32(7).u32(9).str("bad field").b)
+	sh.send(sLoginFill, new(enc).u32(7).u32(2).str("s3cret").b)
+	e := nextEvent(t, w, func(e ptypes.Event) bool { _, ok := e.(ptypes.LoginFillEvent); return ok })
+	if e != (ptypes.LoginFillEvent{Seq: 7, Field: ptypes.LoginPassword, Value: "s3cret"}) {
+		t.Errorf("event %+v", e)
+	}
+}
+
+// Text for a sign-in field names the field: it is typed only while the
+// shell's last description is of that field, and a field that takes over
+// without the user closes the keyboard first.
+func TestIOSLoginTextBound(t *testing.T) {
+	resetRetainedMmapForTest(t)
+	goFD, sh := newSocketpairShell(t)
+	winCh := make(chan *Window, 1)
+	go func() {
+		w, err := OpenFD(goFD, OpenOptions{InProcess: true, CacheDir: t.TempDir(), InitialScale: 3})
+		if err != nil {
+			t.Error(err)
+		}
+		winCh <- w
+	}()
+	sh.send(sHello, new(enc).u32(ProtocolVersion).u32(0).str("").b)
+	sh.recv(gHello)
+	sh.send(sConfig, configMsg(32, 16))
+	w := <-winCh
+	if w == nil {
+		t.FailNow()
+	}
+	defer w.Close()
+	key := func() ptypes.KeyEvent {
+		return nextEvent(t, w, func(e ptypes.Event) bool { k, ok := e.(ptypes.KeyEvent); return ok && k.Down }).(ptypes.KeyEvent)
+	}
+	st := ptypes.TextInputState{Kind: ptypes.TextInputPassword, CompStart: -1, CompEnd: -1,
+		Login: ptypes.LoginHint{Field: ptypes.LoginPassword, Pair: true, Origin: "https://example.org", Seq: 7}}
+	w.SetTextInputState(st)
+	sh.recv(gLoginHint)
+	sh.recv(gTextInput)
+	sh.send(sLoginText, new(enc).u32(7).str("one").b)
+	if k := key(); k.Text != "one" || k.Login != 7 {
+		t.Errorf("text for the focused field: %+v", k)
+	}
+	st.Login.Origin, st.Login.Seq = "https://evil.example", 8
+	w.SetTextInputState(st)
+	sh.recv(gLoginHint)
+	if d := newDec(sh.recv(gTextInput).p); d.u32() != uint32(ptypes.TextInputNone) {
+		t.Error("the keyboard stayed open for another sign-in field")
+	}
+	if d := newDec(sh.recv(gLoginHint).p); d.u32() != 2 || d.u32() != 1 || d.u32() != 8 {
+		t.Error("no hint for the new field")
+	}
+	if d := newDec(sh.recv(gTextInput).p); d.u32() != uint32(ptypes.TextInputPassword) || d.u32() == 99 || d.u32()&tiShow != 0 {
+		t.Error("the new field opened the keyboard")
+	}
+	sh.send(sLoginText, new(enc).u32(7).str("stale").b)
+	sh.send(sLoginText, new(enc).u32(0).str("none").b)
+	sh.send(sLoginText, new(enc).u32(8).str("two").b)
+	if k := key(); k.Text != "two" || k.Login != 8 {
+		t.Errorf("after stale text: %+v", k)
+	}
+}
+
+// Which field gets the keyboard and the text after a sign-in field: one of
+// the same page as ever, one of another page only after a new tap.
+func TestIOSLoginOtherPage(t *testing.T) {
+	resetRetainedMmapForTest(t)
+	goFD, sh := newSocketpairShell(t)
+	winCh := make(chan *Window, 1)
+	go func() {
+		w, err := OpenFD(goFD, OpenOptions{InProcess: true, CacheDir: t.TempDir(), InitialScale: 3})
+		if err != nil {
+			t.Error(err)
+		}
+		winCh <- w
+	}()
+	sh.send(sHello, new(enc).u32(ProtocolVersion).u32(0).str("").b)
+	sh.recv(gHello)
+	sh.send(sConfig, configMsg(32, 16))
+	w := <-winCh
+	if w == nil {
+		t.FailNow()
+	}
+	defer w.Close()
+	tap := func() {
+		w.mu.Lock()
+		w.lastTap = time.Now()
+		w.mu.Unlock()
+	}
+	field := func(seq uint32, doc uint64) ptypes.TextInputState {
+		return ptypes.TextInputState{Kind: ptypes.TextInputPassword, CompStart: -1, CompEnd: -1, Doc: doc,
+			Login: ptypes.LoginHint{Field: ptypes.LoginPassword, Origin: "https://example.org", Seq: seq}}
+	}
+	want := func(what string, kind ptypes.TextInputKind, show bool) {
+		t.Helper()
+		d := newDec(sh.recv(gTextInput).p)
+		k, _, flags := d.u32(), d.u32(), d.u32()
+		if k != uint32(kind) || flags&tiShow != 0 != show {
+			t.Errorf("%s: kind %d flags %d, want kind %d show %v", what, k, flags, kind, show)
+		}
+	}
+	none := ptypes.TextInputState{CompStart: -1, CompEnd: -1}
+	tap()
+	w.SetTextInputState(field(1, 1))
+	want("tapped", ptypes.TextInputPassword, true)
+	w.SetTextInputState(field(2, 1))
+	want("next field of the page", ptypes.TextInputPassword, true)
+	sh.send(sLoginText, new(enc).u32(1).str("late").b)
+	k := nextEvent(t, w, func(e ptypes.Event) bool { k, ok := e.(ptypes.KeyEvent); return ok && k.Down }).(ptypes.KeyEvent)
+	if k.Text != "late" || k.Login != 1 {
+		t.Errorf("text for the field before: %+v", k)
+	}
+	// the page goes elsewhere within the tap's time
+	w.TextInputGesture()
+	w.SetTextInputState(field(3, 2))
+	want("another page closes the keyboard", ptypes.TextInputNone, false)
+	want("and does not open it", ptypes.TextInputPassword, false)
+	sh.send(sLoginText, new(enc).u32(2).str("stale").b)
+	sh.send(sLoginText, new(enc).u32(3).str("new").b)
+	k = nextEvent(t, w, func(e ptypes.Event) bool { k, ok := e.(ptypes.KeyEvent); return ok && k.Down }).(ptypes.KeyEvent)
+	if k.Text != "new" {
+		t.Errorf("after stale text: %+v", k)
+	}
+	// also when no field had the focus in between
+	tap()
+	w.SetTextInputState(none)
+	want("blurred", ptypes.TextInputNone, false)
+	w.SetTextInputState(field(4, 3))
+	want("another page after a blur", ptypes.TextInputPassword, false)
+	w.SetTextInputState(none)
+	want("blurred again", ptypes.TextInputNone, false)
+	tap()
+	w.SetTextInputState(field(5, 4))
+	want("a tap on the other page", ptypes.TextInputPassword, true)
+	bar := none
+	bar.Kind = ptypes.TextInputSearch
+	w.SetTextInputState(bar)
+	want("the address bar", ptypes.TextInputSearch, true)
+
+	// a second page with two sign-in fields: the first one's loss of the
+	// focus does not make the old tap count for that page
+	tap()
+	w.SetTextInputState(field(6, 5))
+	want("tapped again", ptypes.TextInputPassword, true)
+	w.SetTextInputState(field(7, 6))
+	want("the second page closes the keyboard", ptypes.TextInputNone, false)
+	want("its first field", ptypes.TextInputPassword, false)
+	w.SetTextInputState(field(8, 6))
+	want("its first field is gone", ptypes.TextInputNone, false)
+	want("its second field", ptypes.TextInputPassword, false)
+	w.TextInputGesture()
+	w.SetTextInputState(field(9, 6))
+	want("its second field is gone", ptypes.TextInputNone, false)
+	want("its third field, with a gesture", ptypes.TextInputPassword, false)
+	w.SetTextInputState(field(10, 7))
+	want("a third page closes the keyboard", ptypes.TextInputNone, false)
+	want("a third page", ptypes.TextInputPassword, false)
+	tap()
+	w.SetTextInputState(field(11, 7))
+	want("a tap on the third page", ptypes.TextInputPassword, true)
+
+	// from the sign-in field to a plain one of the page, then to another
+	// page's field of the same kind
+	plain := field(0, 7)
+	plain.Login = ptypes.LoginHint{}
+	w.SetTextInputState(plain)
+	want("a plain field of the page", ptypes.TextInputPassword, true)
+	plain.Doc = 8
+	w.SetTextInputState(plain)
+	want("another page's plain field closes the keyboard", ptypes.TextInputNone, false)
+	want("another page's plain field", ptypes.TextInputPassword, false)
+	plain.Rect = image.Rect(1, 1, 2, 9)
+	w.SetTextInputState(plain)
+	want("its caret moves", ptypes.TextInputPassword, false)
+
+	// a page editable known by its caret only
+	tap()
+	w.SetTextInputState(field(12, 8))
+	want("tapped once more", ptypes.TextInputPassword, true)
+	w.SetPageTextInputRect(image.Rect(1, 1, 2, 9), 8)
+	want("the page's caret", ptypes.TextInputText, true)
+	w.SetPageTextInputRect(image.Rect(1, 1, 2, 9), 9)
+	want("another page's caret closes the keyboard", ptypes.TextInputNone, false)
+	want("another page's caret", ptypes.TextInputText, false)
+	tap()
+	w.SetPageTextInputRect(image.Rect(1, 1, 2, 9), 9)
+	want("a tap there", ptypes.TextInputText, true)
+}
