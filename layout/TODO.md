@@ -1913,11 +1913,9 @@ band scans (BandItemsFor), so that a display list patched in place every
 frame (amazon.fr's skeleton shimmer: about 1,700 boxes restyled at 60 Hz,
 none of them on screen) rescans only the patched items. What is left per
 animation frame on that page (lab Zen3, 60 steps/s):
-- layerSplit runs again after every patch (dl.gen changes): about 0.3 ms
-  a frame, mostly fixedBackground over every item (cache misses). A patch
-  that touches no group, filter, background-attachment or ink margin
-  could keep the split, but the layer plans it memoizes depend on item
-  inks: carrying them over needs care.
+- Done (2026-12-25): `patchDisplayList` (restyle.go) now preserves `t.split`
+  and its memoized layer plan when no patched box changes geometry or any
+  split-affecting style (`splitStyleEq`).
 - VolatileItems (volatileSig) runs on every content change: about
   0.2 ms a frame.
 - The memo costs 56 bytes per display item of a painted tree. The engine

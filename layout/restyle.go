@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"sync/atomic"
 
 	"browser/css"
@@ -170,12 +171,16 @@ func (t *Tree) patchDisplayList(recs []swapRec, swap map[*css.ComputedStyle]*css
 	// geo: a swap may move or reshape what items paint (transforms, clip
 	// shapes and radii): the viewItems memos start again (GeometryGen)
 	geo := false
+	keepSplit := t.split.gen == t.dl.gen && t.split.gen != 0
 	geoBefore := make(map[*Box]uint64, len(recs))
 	for _, sw := range recs {
 		b := sw.b
 		if !dlStyleEq(sw.old, b.Style) {
 			t.lazyDisplayList()
 			return
+		}
+		if keepSplit && !splitStyleEq(sw.old, b.Style) {
+			keepSplit = false
 		}
 		before[b] = nodes{sc: b.sc, sp: b.sp, csp: b.csp, clip: b.clip, cclip: b.cclip, iso: b.isoGroup}
 		geoBefore[b] = ownNodesHash(b)
@@ -229,14 +234,20 @@ func (t *Tree) patchDisplayList(recs []swapRec, swap map[*css.ComputedStyle]*css
 			}
 		}
 	}
-	// a new generation: the layer split and band hashes are computed
-	// again (fixed backgrounds and blur filters decide the split)
+	// a new generation: band hashes update from patchLog; keep the layer
+	// split and its memoized plan when no patched box changed geometry or
+	// any split-affecting property (filters, fixed backgrounds, inks)
+	oldGen := t.dl.gen
 	t.dl.gen++
 	if vpTouched {
 		t.dl.vpGen = t.dl.gen
 	}
 	if geo {
 		t.dl.geoGen = t.dl.gen
+		keepSplit = false
+	}
+	if keepSplit && t.split.gen == oldGen && oldGen != 0 {
+		t.split.gen = t.dl.gen
 	}
 	if len(t.dl.patchLog) > maxPatchLog {
 		t.dl.patchLog, t.dl.logBase = t.dl.patchLog[:0], t.dl.gen
@@ -347,6 +358,74 @@ func (dl *displayList) indexItems() {
 		}
 		it.next, b.dlFirst = b.dlFirst, int32(i)
 	}
+}
+
+// splitStyleEq reports whether swapping style a to b (with dlStyleEq(a, b)
+// already true and unchanged spatial/clip geometry) leaves every input to
+// layerSplit, computePlan, isolated, boxInkParts, hoistMargins and inkMargin
+// unchanged so the cached split and layer plan stay valid.
+func splitStyleEq(a, b *css.ComputedStyle) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if len(a.Filter) > 0 || len(a.BackdropFilter) > 0 {
+		return false
+	}
+	if fixedBgStyle(a) != fixedBgStyle(b) || (a.Opacity <= 0) != (b.Opacity <= 0) {
+		return false
+	}
+	if a.Appearance != b.Appearance || (a.BorderImageSource == nil) != (b.BorderImageSource == nil) {
+		return false
+	}
+	if (a.BackgroundColor.A == 0) != (b.BackgroundColor.A == 0) || hasBgImageStyle(a) != hasBgImageStyle(b) {
+		return false
+	}
+	if a.ScrollbarWidth != b.ScrollbarWidth || a.OverflowX != b.OverflowX || a.OverflowY != b.OverflowY {
+		return false
+	}
+	if a.OutlineWidth != b.OutlineWidth || a.OutlineOffset != b.OutlineOffset || a.WebkitTextStrokeWidth != b.WebkitTextStrokeWidth {
+		return false
+	}
+	if hasEmphasis(a) != hasEmphasis(b) {
+		return false
+	}
+	if !slices.Equal(a.BoxShadow, b.BoxShadow) || !slices.Equal(a.TextShadow, b.TextShadow) {
+		return false
+	}
+	bvis := func(st css.BorderStyle, c css.Color) bool {
+		return st != css.BorderStyleNone && st != css.BorderStyleHidden && c.A != 0
+	}
+	if bvis(a.BorderTopStyle, a.BorderTopColor) != bvis(b.BorderTopStyle, b.BorderTopColor) ||
+		bvis(a.BorderRightStyle, a.BorderRightColor) != bvis(b.BorderRightStyle, b.BorderRightColor) ||
+		bvis(a.BorderBottomStyle, a.BorderBottomColor) != bvis(b.BorderBottomStyle, b.BorderBottomColor) ||
+		bvis(a.BorderLeftStyle, a.BorderLeftColor) != bvis(b.BorderLeftStyle, b.BorderLeftColor) {
+		return false
+	}
+	return a.BorderTopLeftRadius == b.BorderTopLeftRadius &&
+		a.BorderTopRightRadius == b.BorderTopRightRadius &&
+		a.BorderBottomRightRadius == b.BorderBottomRightRadius &&
+		a.BorderBottomLeftRadius == b.BorderBottomLeftRadius
+}
+
+func fixedBgStyle(cs *css.ComputedStyle) bool {
+	for _, att := range cs.BackgroundAttachment {
+		if att == css.BackgroundAttachmentFixed {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBgImageStyle(cs *css.ComputedStyle) bool {
+	for _, im := range cs.BackgroundImage {
+		if im != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // dlStyleEq reports whether boxes with styles a and b emit the same
