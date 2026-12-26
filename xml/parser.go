@@ -75,6 +75,7 @@ type parser struct {
 
 	onScript     func(*dom.Node)
 	abort        func() bool
+	pollN        int
 	htmlEntities bool // DOCTYPE public ID of XHTML/MathML: HTML named references are known
 }
 
@@ -185,7 +186,35 @@ func (p *parser) scanName(what string) (string, error) {
 	return p.intern(p.src[start:end]), nil
 }
 
+// pollSteps is the number of loop steps between abort/interrupt checks.
+const pollSteps = 2048
+
+func (p *parser) checkAbort() error {
+	if p.abort != nil && p.abort() {
+		return ErrAborted
+	}
+	if p.doc.BudgetExceeded() {
+		return ErrAborted
+	}
+	if p.doc.InterruptHook != nil && p.doc.InterruptHook() {
+		return ErrAborted
+	}
+	return nil
+}
+
+func (p *parser) pollAbort() error {
+	if p.pollN++; p.pollN < pollSteps {
+		return nil
+	}
+	p.pollN = 0
+	return p.checkAbort()
+}
+
 func (p *parser) countNode(off int) error {
+	if p.doc.BudgetExceeded() {
+		p.nodeLimitHit = true
+		return ErrAborted
+	}
 	if p.nodes >= p.lim.MaxNodes {
 		p.nodeLimitHit = true
 		return p.limitErr(off, "more than %d nodes", p.lim.MaxNodes)
@@ -244,6 +273,9 @@ func (p *parser) parse() error {
 		return err
 	}
 	for {
+		if err := p.pollAbort(); err != nil {
+			return err
+		}
 		if p.pos >= len(p.src) {
 			if len(p.frames) > 0 {
 				if err := p.popFrame(); err != nil {
@@ -288,6 +320,21 @@ func (p *parser) parse() error {
 			j := strings.IndexAny(rest, "<&")
 			if j < 0 {
 				j = len(rest)
+			}
+			// Process large text runs in chunks so abort/interrupt polling runs
+			// regularly without splitting a UTF-8 rune or literal "]]>" across chunks.
+			if j > 1<<16 {
+				j = 1 << 16
+				for j > 1 && rest[j]&0xC0 == 0x80 {
+					j--
+				}
+				if j >= 2 && rest[j-1] == ']' {
+					if rest[j] == '>' && rest[j-2] == ']' {
+						j++
+					} else if rest[j] == ']' && j+1 < len(rest) && rest[j+1] == '>' {
+						j += 2
+					}
+				}
 			}
 			run := rest[:j]
 			if strings.IndexByte(run, ']') >= 0 {
@@ -563,6 +610,9 @@ func (p *parser) parseStartTag() error {
 	p.attrs = p.attrs[:0]
 	empty := false
 	for {
+		if err := p.pollAbort(); err != nil {
+			return err
+		}
 		ws := p.skipSpace()
 		if p.pos >= len(p.src) {
 			return p.eof("start tag")
@@ -738,8 +788,8 @@ func (p *parser) startElement(start int, qname string, empty bool) error {
 		p.unbind(mark)
 		if p.onScript != nil && isScript(el) {
 			p.onScript(el)
-			if p.abort != nil && p.abort() {
-				return ErrAborted
+			if err := p.checkAbort(); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -853,8 +903,8 @@ func (p *parser) parseEndTag() error {
 			return err
 		}
 		p.onScript(top.node)
-		if p.abort != nil && p.abort() {
-			return ErrAborted
+		if err := p.checkAbort(); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -920,6 +970,9 @@ func (p *parser) appendAttrText(text string, base, refOff, depth int) error {
 		return refOff
 	}
 	for i := 0; i < len(text); {
+		if err := p.pollAbort(); err != nil {
+			return err
+		}
 		c := text[i]
 		switch c {
 		case '\t', '\n', '\r':

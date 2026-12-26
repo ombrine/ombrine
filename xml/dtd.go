@@ -129,6 +129,9 @@ func (p *parser) parseInternalSubset() error {
 	const what = "DOCTYPE internal subset"
 	p.pos++ // '['
 	for {
+		if err := p.pollAbort(); err != nil {
+			return err
+		}
 		p.skipSpace()
 		if p.pos >= len(p.src) {
 			return p.eof(what)

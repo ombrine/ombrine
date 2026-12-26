@@ -10,6 +10,10 @@
 - Attribute types from ATTLIST are ignored. Every attribute is treated as CDATA,
   so there is no extra normalization for tokenized types, and `ID`-typed
   attributes are not registered.
+- (done, 2026-12-25) `Options.Abort`, `dom.Document.InterruptHook`, and the
+  DOM budget are now polled periodically throughout XML parsing (not only
+  after `OnScript`), and `webapi/parser.go` passes `InterruptHook` and discards
+  aborted/failed XML documents from the DOM budget.
 - External entities and the external DTD subset are never loaded. There is no
   I/O except reading the given reader.
   - A reference to an external parsed entity in content is dropped silently.

@@ -101,9 +101,11 @@ type Options struct {
 	// the document.
 	OnScript func(script *dom.Node)
 
-	// Abort, when non-nil, is polled after each OnScript call; when it
-	// returns true the parse stops with ErrAborted (the caller navigated
-	// away or stopped the load).
+	// Abort, when non-nil, is polled periodically during parsing and after
+	// each OnScript call; when it returns true the parse stops with
+	// ErrAborted (the caller navigated away, stopped the load or hit a
+	// script time limit). The document's InterruptHook and DOM budget are
+	// also honoured and report ErrAborted.
 	Abort func() bool
 }
 

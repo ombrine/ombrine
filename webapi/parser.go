@@ -48,11 +48,16 @@ func (w *Window) setInnerXML(n *dom.Node, s string) error {
 func parseXMLFragment(n *dom.Node, s string) (*dom.Node, error) {
 	src := `<__wrap` + inScopeNamespaceDecls(n) + `>` + s + `</__wrap>`
 	d := dom.NewXMLDocument()
+	var abort func() bool
 	if n.OwnerDocument != nil {
 		d.SetBudget(n.OwnerDocument.Budget())
+		abort = n.OwnerDocument.InterruptHook
 	}
-	d, err := xml.ParseString(src, xml.Options{Document: d})
+	d, err := xml.ParseString(src, xml.Options{Document: d, Abort: abort})
 	if err != nil {
+		if b := d.Budget(); b != nil {
+			b.Discard(&d.Node)
+		}
 		return nil, DOMErr("SyntaxError", "The provided markup is not well-formed XML.")
 	}
 	root := d.DocumentElement()
@@ -484,8 +489,11 @@ func (w *Window) installParsers() {
 		case "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
 			xd := dom.NewXMLDocument()
 			xd.SetBudget(w.domBudget())
-			d, err := xml.ParseString(src, xml.Options{Document: xd, URL: w.doc.URL, ContentType: typ})
+			d, err := xml.ParseString(src, xml.Options{Document: xd, URL: w.doc.URL, ContentType: typ, Abort: w.doc.InterruptHook})
 			if err != nil {
+				if b := xd.Budget(); b != nil {
+					b.Discard(&xd.Node)
+				}
 				// parsererror document
 				d = dom.NewXMLDocument()
 				d.URL = w.doc.URL
