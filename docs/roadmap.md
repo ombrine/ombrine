@@ -66,6 +66,22 @@ The app ships as a preview in 0.2. Next:
 - Profiles in the web version.
 - Pairing a phone with the web version.
 
+## 0.4
+
+### Long-lived tabs
+
+Some people keep tabs open for weeks, sometimes hundreds of them. Memory
+Saver already unloads tabs left unused. Next:
+
+- Bring an unloaded tab back as it was: scroll position, form contents
+  and media position.
+- Restore large sessions quickly after a restart, loading each tab only
+  when it's opened.
+- Keep the tab strip, tab search and session saving fast with hundreds
+  or thousands of tabs.
+- Stay stable over days of use: long-running memory tests, and slowing
+  timers further in background tabs.
+
 ## Later
 
 - Remaining items in the packages' TODO files.
