@@ -404,7 +404,11 @@ func (d *H264Decoder) output(id uint32) {
 		y := m.data[m.yOff+d.cropY*m.yPitch+d.cropX:]
 		uv := m.data[m.uvOff+d.cropY/2*m.uvPitch+d.cropX:]
 		f, err = hw.FrameFromNV12(y, m.yPitch, uv, m.uvPitch, d.visW, d.visH, pts)
-		if uerr := d.s.unmapX(m, id, d.codedW, d.codedH, false); err == nil {
+		if uerr := d.s.unmapX(m, id, d.codedW, d.codedH, false); err == nil && uerr != nil {
+			if f != nil {
+				f.Release()
+				f = nil
+			}
 			err = uerr
 		}
 		return err
