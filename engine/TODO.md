@@ -2447,8 +2447,10 @@ Still open:
   bitmap made on demand, charged to the image budget and kept in step with
   discards/re-decodes (imgorient.go, resource.ImageOrientationProvider);
   2D drawImage follows the canvas element's image-orientation (Chromium).
-  CTS exif-orientation passes. Leftovers: animated GIF/APNG/WebP frames are
-  not oriented (decodeAnimated); EXIF in a PNG zTXt "Raw profile type exif"
+  CTS exif-orientation passes. Done (2026-12-25): animated APNG/WebP
+  frames are now oriented in `decodeAnimatedLimit` and `syncAnimDecoded`
+  (`engine/anim.go`, `engine/animdec.go`, `TestAnimatedAPNGEXIFOrientation`).
+  Leftovers: EXIF in a PNG zTXt "Raw profile type exif"
   is not read (WPT image-orientation-exif-png, F-exif-early.png); drawImage
   of an ImageBitmap on an image-orientation:none canvas draws it upright
   (Chromium keeps the orientation in the bitmap; WPT tentative

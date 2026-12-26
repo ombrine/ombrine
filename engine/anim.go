@@ -103,6 +103,8 @@ func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels, keep int64) 
 	}
 	// every frame is decoded once: an animation with a frame that does
 	// not decode, or over a limit, is shown as a still image
+	orient := imagecodec.Orientation(b)
+	ow, oh := imagecodec.OrientedSize(d.Width(), d.Height(), orient)
 	size := int64(d.Width()) * int64(d.Height()) * 4
 	st := &animState{}
 	var frames []*image.RGBA
@@ -118,7 +120,11 @@ func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels, keep int64) 
 		st.n++
 		st.delays = append(st.delays, frameDelay(delay))
 		if kept && int64(st.n)*size <= keep {
-			frames = append(frames, &image.RGBA{Pix: append([]byte(nil), f.Pix...), Stride: f.Stride, Rect: f.Rect})
+			if orient > 1 {
+				frames = append(frames, imagecodec.OrientRGBA(f, orient))
+			} else {
+				frames = append(frames, &image.RGBA{Pix: append([]byte(nil), f.Pix...), Stride: f.Stride, Rect: f.Rect})
+			}
 		} else {
 			kept, frames = false, nil
 		}
@@ -132,7 +138,7 @@ func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels, keep int64) 
 		return nil
 	}
 	st.loops = d.LoopCount()
-	st.buf = image.NewRGBA(image.Rect(0, 0, d.Width(), d.Height()))
+	st.buf = image.NewRGBA(image.Rect(0, 0, ow, oh))
 	if kept {
 		st.frames = frames
 		copy(st.buf.Pix, frames[0].Pix)
@@ -148,7 +154,13 @@ func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels, keep int64) 
 	}
 	d.Rewind()
 	f0, _, err := d.Next()
-	if f0 == nil || err != nil || len(f0.Pix) != len(st.buf.Pix) {
+	if f0 == nil || err != nil {
+		return fail()
+	}
+	if orient > 1 {
+		f0 = imagecodec.OrientRGBA(f0, orient)
+	}
+	if len(f0.Pix) != len(st.buf.Pix) {
 		return fail()
 	}
 	copy(st.buf.Pix, f0.Pix)
@@ -156,7 +168,7 @@ func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels, keep int64) 
 	if f1 == nil || err != nil {
 		return fail()
 	}
-	st.dec = &animDecoder{d: d, canvas: f1, have: 1, size: d.CanvasBytes(), work: 2 * size}
+	st.dec = &animDecoder{d: d, canvas: f1, have: 1, size: d.CanvasBytes(), work: 2 * size, orient: orient}
 	st.dec.charged = st.dec.size
 	return st
 }

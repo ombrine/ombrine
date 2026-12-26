@@ -60,8 +60,9 @@ const animNearAgain = 200 * time.Millisecond
 
 // animDecoder is the frame source of an animation decoded on demand.
 type animDecoder struct {
-	size int64 // canvas memory the decoder holds while it works
-	work int64 // working memory admitted per job (decodesched.go)
+	size   int64 // canvas memory the decoder holds while it works
+	work   int64 // working memory admitted per job (decodesched.go)
+	orient int   // EXIF orientation (1..8) applied when copying into buf
 
 	// loop goroutine
 	charged int64 // bytes charged to the image budget for the canvas
@@ -224,10 +225,16 @@ func (ds *docState) syncAnimDecoded(e *imgEntry) {
 	}
 	// the frame of the timeline; or, when the decoder is behind it, the
 	// frame it got to (never one decoded ahead)
-	if d.have >= 0 && d.have != a.shown && d.canvas != nil && len(d.canvas.Pix) == len(a.buf.Pix) {
+	if d.have >= 0 && d.have != a.shown && d.canvas != nil {
 		if nx, ok := a.nextFrame(); d.have == a.cur || !ok || nx != d.have {
-			copy(a.buf.Pix, d.canvas.Pix)
-			a.shown = d.have
+			src := d.canvas
+			if d.orient > 1 {
+				src = imagecodec.OrientRGBA(src, d.orient)
+			}
+			if len(src.Pix) == len(a.buf.Pix) {
+				copy(a.buf.Pix, src.Pix)
+				a.shown = d.have
+			}
 		}
 	}
 	d.mu.Unlock()
