@@ -216,45 +216,76 @@ func (p *Page) radialShading(s *stream, g *gfx.RadialGradient, st *gfx.VectorSta
 	x0, y0, x1, y1 := g.X0, g.Y0, g.X1, g.Y1
 	t0, t1 := 0.0, 1.0
 	if g.Spread != gfx.SpreadPad {
-		// concentric growing circles only: unroll outwards (and inwards
-		// down to radius 0)
-		if x0 != x1 || y0 != y1 || !(r1 > r0) {
+		cdx, cdy := x1-x0, y1-y0
+		dr := r1 - r0
+		// Strictly nested circles only (dc < |dr|): the circles sweep
+		// the whole plane monotonically from the zero-radius apex without
+		// overlapping. Non-nested cones fall back to raster.
+		dc := math.Hypot(cdx, cdy)
+		adr := math.Abs(dr)
+		a := dr*dr - (cdx*cdx + cdy*cdy)
+		if !(adr > 0) || !(a > 0) || dc >= adr*(1-1e-6) {
+			return false
+		}
+		tZero := -r0 / dr
+		xz, yz := x0+tZero*cdx, y0+tZero*cdy
+		if !finite(tZero) || !finite(xz) || !finite(yz) {
 			return false
 		}
 		gb := inv.TransformRect(bounds)
-		maxD := 0.0
-		for _, c := range []geom.Point{gb.Min, gb.Max, {X: gb.Min.X, Y: gb.Max.Y}, {X: gb.Max.X, Y: gb.Min.Y}} {
-			maxD = math.Max(maxD, math.Hypot(c.X-x0, c.Y-y0))
+		corners := [4]geom.Point{gb.Min, gb.Max, {X: gb.Min.X, Y: gb.Max.Y}, {X: gb.Max.X, Y: gb.Min.Y}}
+		var k0, k1 int
+		var lo, hi float64
+		if dr > 0 {
+			// Growing circles: valid w >= tZero; each disk {w <= W} is
+			// convex, so max w over gb is attained at a corner.
+			wMax := tZero
+			for _, c := range corners {
+				ux, uy := c.X-xz, c.Y-yz
+				b := ux*cdx + uy*cdy
+				q := ux*ux + uy*uy
+				w := tZero + (-b+math.Sqrt(math.Max(0, b*b+a*q)))/a
+				wMax = math.Max(wMax, w)
+			}
+			if !finite(wMax) || wMax-tZero > maxPeriods {
+				return false
+			}
+			k0, k1 = int(math.Floor(tZero)), int(math.Ceil(wMax))
+			if float64(k1) <= tZero+1e-4 {
+				k1++
+			}
+			lo, hi = tZero, float64(k1)
+		} else {
+			// Shrinking circles (dr < 0): valid w <= tZero; each disk
+			// {w >= W} is convex, so min w over gb is attained at a corner.
+			wMin := tZero
+			for _, c := range corners {
+				ux, uy := c.X-xz, c.Y-yz
+				b := ux*cdx + uy*cdy
+				q := ux*ux + uy*uy
+				w := tZero + (-b-math.Sqrt(math.Max(0, b*b+a*q)))/a
+				wMin = math.Min(wMin, w)
+			}
+			if !finite(wMin) || tZero-wMin > maxPeriods {
+				return false
+			}
+			k0, k1 = int(math.Floor(wMin)), int(math.Ceil(tZero))
+			if float64(k0) >= tZero-1e-4 {
+				k0--
+			}
+			lo, hi = float64(k0), tZero
 		}
-		dr := r1 - r0
-		tStart := -r0 / dr
-		tEnd := (maxD - r0) / dr
-		if !finite(tEnd) || tEnd-tStart > maxPeriods {
+		if k1-k0 > maxPeriods || len(ps)*(k1-k0) > 8192 {
 			return false
 		}
-		k0, k1 := int(math.Floor(tStart)), int(math.Ceil(tEnd))
-		if k1 <= k0 {
-			k1 = k0 + 1
-		}
 		all := unroll(ps, k0, k1, g.Spread == gfx.SpreadReflect)
-		// cut at tStart (radius 0)
-		ps = ps[:0:0]
-		for _, q := range all {
-			if q.b <= tStart {
-				continue
-			}
-			if q.a < tStart {
-				f := (tStart - q.a) / (q.b - q.a)
-				q.c0 = lerpColor(q.c0, q.c1, f)
-				q.a = tStart
-			}
-			ps = append(ps, q)
-		}
+		ps = trimPieces(all, lo, hi)
 		if len(ps) == 0 {
 			return true
 		}
-		t0, t1 = tStart, float64(k1)
-		r0, r1 = 0, g.R0+t1*dr
+		t0, t1 = ps[0].a, ps[len(ps)-1].b
+		x0, y0, r0 = g.X0+t0*cdx, g.Y0+t0*cdy, math.Max(0, g.R0+t0*dr)
+		x1, y1, r1 = g.X0+t1*cdx, g.Y0+t1*cdy, math.Max(0, g.R0+t1*dr)
 	}
 	coords := fmt.Sprintf("%s %s %s %s %s %s", fnum(x0), fnum(y0), fnum(r0), fnum(x1), fnum(y1), fnum(r1))
 	dom := fmt.Sprintf("/Domain[%s %s]", fnum(t0), fnum(t1))
@@ -267,6 +298,28 @@ func (p *Page) radialShading(s *stream, g *gfx.RadialGradient, st *gfx.VectorSta
 	}
 	p.paintShading(s, sh, hasAlpha(ps), m, inv.TransformRect(bounds), st)
 	return true
+}
+
+// trimPieces clips pieces to [lo, hi], interpolating endpoints at the cuts.
+func trimPieces(all []piece, lo, hi float64) []piece {
+	var out []piece
+	for _, q := range all {
+		if q.b <= lo+1e-5 || q.a >= hi-1e-5 {
+			continue
+		}
+		if q.a < lo {
+			f := (lo - q.a) / (q.b - q.a)
+			q.c0 = lerpColor(q.c0, q.c1, f)
+			q.a = lo
+		}
+		if q.b > hi {
+			f := (hi - q.a) / (q.b - q.a)
+			q.c1 = lerpColor(q.c0, q.c1, f)
+			q.b = hi
+		}
+		out = append(out, q)
+	}
+	return out
 }
 
 func lerpColor(a, b color.NRGBA, f float64) color.NRGBA {

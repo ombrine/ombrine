@@ -1,8 +1,10 @@
 # gfx/pdf TODO
 
-- Repeating radial gradients with distinct centers, conic gradients,
-  blurred shadows, masks with non-solid paints: raster fallback today
-  (RasterDPI). Conic could become a type 6 mesh shading.
+- Repeating/reflecting nested radial gradients (including distinct centers
+  and shrinking circles) emit vector type 3 shadings (done 2026-12-25);
+  non-nested cone radial gradients, conic gradients, blurred shadows, and
+  masks with non-solid paints use raster fallback (RasterDPI). Conic could
+  become a type 6 mesh shading.
 - Porter-Duff operators other than source-over (destination-*, clear,
   xor, copy, lighter) cannot be expressed: destination-* and clear are
   dropped, the others paint as source-over.
