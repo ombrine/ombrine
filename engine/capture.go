@@ -89,10 +89,10 @@ type pageCapture struct {
 	sessions []*captureSession
 	state    CaptureState
 	closed   bool
-	// grantTops: top-level origins with an "Allow this time" camera or
-	// microphone grant (network policy, rtc.go); budget: the page level
+	// grantDocs: top-level documents with an active "Allow this time" camera
+	// or microphone grant (network policy, rtc.go); budget: the page level
 	// of the WebRTC resource budget (rtc.go)
-	grantTops map[string]bool
+	grantDocs map[*docState]bool
 	budget    *rtc.Budget
 	notifyMu  sync.Mutex // serializes OnCaptureState calls
 	// lastNotice: when OnCaptureNotice last fired (loop goroutine), so a
@@ -681,6 +681,7 @@ func (c *pageCapture) decided(p *Page, pp *permPrompt, d PermissionDecision) {
 	dp := c.docPerm(ds)
 	switch {
 	case d.Allow:
+		sessionGranted := false
 		for _, f := range []permFeature{featCamera, featMicrophone} {
 			if !pp.kinds[f] {
 				continue
@@ -690,8 +691,12 @@ func (c *pageCapture) decided(p *Page, pp *permPrompt, d PermissionDecision) {
 				_ = SetMediaPermission(ps, top, f.String(), profile.ToggleAllow)
 			} else {
 				dp.granted[f] = true
-				c.noteGrant(top)
+				sessionGranted = true
 			}
+		}
+		if sessionGranted {
+			trackPermPage(p) // ensure permission revocation reaches this page
+			c.syncGrantDocs()
 		}
 		for _, w := range pp.waiters {
 			c.open(w, d, pp)
@@ -1136,6 +1141,9 @@ func (p *Page) captureDocGone(ds *docState) {
 		granted = dp.granted[featCamera] || dp.granted[featMicrophone]
 	}
 	delete(c.docs, ds)
+	if granted || ds.parent == nil {
+		c.syncGrantDocs()
+	}
 	c.dropPermSubs(ds)
 	if granted {
 		c.permNotify(p) // the grant went away with its document
@@ -1174,6 +1182,7 @@ func (p *Page) captureClose() {
 	c := &p.capt
 	c.mu.Lock()
 	c.closed = true
+	c.grantDocs = nil
 	c.mu.Unlock()
 	untrackPermPage(p)
 	p.StopCapture()

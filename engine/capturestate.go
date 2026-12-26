@@ -78,6 +78,7 @@ func (c *pageCapture) permChangedFor(p *Page, top string, kinds [numPermFeatures
 				}
 			}
 		}
+		c.syncGrantDocs()
 		c.stopKinds(p, func(s *captureSession) bool { return s.top == top }, kinds)
 	}
 	c.mu.Lock()

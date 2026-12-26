@@ -131,18 +131,19 @@ func (h webHost) RTCEnv() *pc.Env {
 	}
 	md := rtcMDNS(n)
 	top := ds.topOrigin()
+	topDoc := ds.top()
 	ps := p.prefStore()
 	docSpace := ds.addrSpace
 	var topURL *url.URL
-	if t := ds.top(); t != nil && t.url != nil {
-		u := *t.url
+	if topDoc != nil && topDoc.url != nil {
+		u := *topDoc.url
 		topURL = &u
 	}
 	c := &p.capt
 	policy := func() rtc.Policy {
 		prefs := p.rtcPrefs()
 		hasCap := MediaPermission(ps, top, PermissionCamera) == profile.ToggleAllow ||
-			MediaPermission(ps, top, PermissionMicrophone) == profile.ToggleAllow || c.topGranted(top)
+			MediaPermission(ps, top, PermissionMicrophone) == profile.ToggleAllow || c.docGranted(topDoc)
 		pol := prefs.BasePolicy(hasCap, proxied(topURL))
 		pol.AllowLoopback = docSpace == netload.AddressLoopback
 		pol.Block = func(host string, port uint16, kind string) bool { return rtcBlocked(docSpace, host, port, kind) }
@@ -219,21 +220,34 @@ func rtcBlocked(doc netload.AddressSpace, host string, port uint16, kind string)
 	return false
 }
 
-// topGranted reports an "Allow this time" camera or microphone grant for
-// top in this page (goroutine-safe).
-func (c *pageCapture) topGranted(top string) bool {
+// docGranted reports an active "Allow this time" camera or microphone
+// grant for top's document tree (goroutine-safe).
+func (c *pageCapture) docGranted(top *docState) bool {
+	if top == nil {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.grantTops[top]
+	return c.grantDocs[top]
 }
 
-// noteGrant records a session grant for the network policy.
-func (c *pageCapture) noteGrant(top string) {
-	c.mu.Lock()
-	if c.grantTops == nil {
-		c.grantTops = map[string]bool{}
+// syncGrantDocs refreshes the goroutine-safe set of top-level documents
+// holding an active "Allow this time" camera or microphone grant.
+// Called on the event loop whenever dp.granted or c.docs changes.
+func (c *pageCapture) syncGrantDocs() {
+	var m map[*docState]bool
+	for d, dp := range c.docs {
+		if dp.granted[featCamera] || dp.granted[featMicrophone] {
+			if top := d.top(); top != nil && !top.unloaded {
+				if m == nil {
+					m = map[*docState]bool{}
+				}
+				m[top] = true
+			}
+		}
 	}
-	c.grantTops[top] = true
+	c.mu.Lock()
+	c.grantDocs = m
 	c.mu.Unlock()
 }
 
