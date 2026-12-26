@@ -4,6 +4,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"sync"
 
 	"browser/internal/geom"
 )
@@ -159,6 +160,44 @@ type clipEntry struct {
 type clipCache struct {
 	m     map[clipKey]*clipEntry
 	bytes int
+}
+
+// ClipCache caches clip regions (including lazy path clip masks) across
+// canvases, e.g. across tile-band repaints of the same document. It is safe
+// for concurrent use.
+type ClipCache struct {
+	mu sync.Mutex
+	c  clipCache
+}
+
+// NewClipCache returns an empty clip cache for Canvas.SetClipCache.
+func NewClipCache() *ClipCache { return &ClipCache{} }
+
+// Reset drops all cached clip regions.
+func (cc *ClipCache) Reset() {
+	cc.mu.Lock()
+	cc.c = clipCache{}
+	cc.mu.Unlock()
+}
+
+func (c *Canvas) clipCacheGet(k clipKey, p *Path) *clipRegion {
+	if sc := c.sharedClips; sc != nil {
+		sc.mu.Lock()
+		res := sc.c.get(k, p)
+		sc.mu.Unlock()
+		return res
+	}
+	return c.clips.get(k, p)
+}
+
+func (c *Canvas) clipCachePut(k clipKey, p *Path, res *clipRegion) {
+	if sc := c.sharedClips; sc != nil {
+		sc.mu.Lock()
+		sc.c.put(k, p, res)
+		sc.mu.Unlock()
+		return
+	}
+	c.clips.put(k, p, res)
 }
 
 func (c *Canvas) clipKey(kind uint8) clipKey {
@@ -349,7 +388,7 @@ func (c *Canvas) intersectClipRect(ir image.Rectangle) {
 	}
 	k := c.clipKey(clipKindRect)
 	k.ir = ir
-	if res := c.clips.get(k, nil); res != nil {
+	if res := c.clipCacheGet(k, nil); res != nil {
 		c.st.clip = res
 		return
 	}
@@ -357,7 +396,7 @@ func (c *Canvas) intersectClipRect(ir image.Rectangle) {
 	if !nb.Empty() {
 		res = old.crop(nb)
 	}
-	c.clips.put(k, nil, res)
+	c.clipCachePut(k, nil, res)
 	c.st.clip = res
 }
 
@@ -390,7 +429,7 @@ func (c *Canvas) clipRectAA(r geom.Rect, src *Path, rule FillRule) bool {
 	if p != nil {
 		k.h = hashPath(p) // its corners may differ from r's in the last bit
 	}
-	if res := c.clips.get(k, p); res != nil {
+	if res := c.clipCacheGet(k, p); res != nil {
 		c.st.clip = res
 		return true
 	}
@@ -541,7 +580,7 @@ func (c *Canvas) clipRectAA(r geom.Rect, src *Path, rule FillRule) bool {
 			}
 		}
 	}
-	c.clips.put(k, src, res)
+	c.clipCachePut(k, src, res)
 	c.st.clip = res
 	return true
 }
@@ -567,7 +606,7 @@ func (c *Canvas) clipPath(p *Path, rule FillRule) {
 	k.m, k.rule = c.st.ctm, rule
 	if !p.Empty() {
 		k.h = hashPath(p)
-		if res := c.clips.get(k, p); res != nil {
+		if res := c.clipCacheGet(k, p); res != nil {
 			c.st.clip = res
 			return
 		}
@@ -593,7 +632,7 @@ func (c *Canvas) clipPath(p *Path, rule FillRule) {
 			if lm != nil {
 				res = &clipRegion{r: lm.box, lazy: lm}
 			}
-			c.clips.put(k, p, res)
+			c.clipCachePut(k, p, res)
 			c.st.clip = res
 			return
 		}
@@ -662,7 +701,7 @@ func (c *Canvas) clipPath(p *Path, rule FillRule) {
 	if len(mask) > clipBufKeep {
 		c.clipBuf = nil // don't keep a huge scratch buffer alive
 	}
-	c.clips.put(k, p, res)
+	c.clipCachePut(k, p, res)
 	c.st.clip = res
 }
 

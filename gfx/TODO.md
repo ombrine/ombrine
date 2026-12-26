@@ -436,13 +436,10 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
   layers (layout/isolate.go) paint with the parent canvas's mip cache. Please keep it.
 
 ## From ytperf (video playback, 2026-12-24)
-- The clip cache lives in each Canvas, and the tile cache paints every
-  damaged band region on a new Canvas, so rounded clips touching a
-  playing video's damage (the rows by the player's corners on YouTube)
-  are re-rasterized on every frame: lazyMask.render ~11% of a 1080p60
-  playback profile. A cache shared across canvases (a SetClipCache like
-  SetMipCache, keyed as now; the engine would keep one per document and
-  lock it if bands paint in parallel) would make them hits.
+- Done in gfx (2026-12-25): added concurrency-safe `ClipCache` (`NewClipCache`,
+  `Reset`) and `(*Canvas).SetClipCache`/`ClipCache()` (clip.go, canvas.go) so
+  multiple canvases can share cached clips and lazy path clip masks. Engine
+  wiring awaits reserved `engine/paintcache.go` / `engine/render.go`.
 
 ## Ideas from other engines (2026-12-26)
 

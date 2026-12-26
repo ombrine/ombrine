@@ -74,9 +74,10 @@ type Canvas struct {
 	rpath      Path         // ring.go
 
 	// clipping (clip.go)
-	clips    clipCache
-	rectPath Path
-	clipBuf  []uint8
+	clips       clipCache
+	sharedClips *ClipCache // optional cross-canvas clip cache (SetClipCache)
+	rectPath    Path
+	clipBuf     []uint8
 
 	// interruption of long operations (SetInterrupt)
 	intr     func() bool
@@ -538,6 +539,13 @@ func (c *Canvas) paintUnbounded(cv coverage, col premul, sh shader, alpha uint32
 		blendUnbounded(op, dst.Pix[off:off+4*w], col, src, covMask[(y-cbox.Min.Y)*w:(y-cbox.Min.Y+1)*w], c.st.clip.row(y, cbox.Min.X, w), w)
 	}
 }
+
+// SetClipCache installs a clip cache shared across canvases (nil reverts
+// to the canvas' private clip cache).
+func (c *Canvas) SetClipCache(cc *ClipCache) { c.materialize(); c.sharedClips = cc }
+
+// ClipCache returns the installed shared clip cache (nil if none).
+func (c *Canvas) ClipCache() *ClipCache { return c.sharedClips }
 
 // paintWithShadow renders the shape into an offscreen image A, draws the
 // blurred, colored, offset shadow B, then A, each with the current operator.
