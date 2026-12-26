@@ -501,6 +501,188 @@ func displayRunes(n *dom.Node, r []rune) []rune {
 	return r
 }
 
+// hasRTLRunes reports whether r contains any character in or above the
+// Hebrew/Arabic/bidi-control ranges that may require UAX #9 reordering.
+func hasRTLRunes(r []rune) bool {
+	for _, c := range r {
+		if c >= 0x0590 {
+			return true
+		}
+	}
+	return false
+}
+
+// fieldBidiRun is one visual bidi run of a text-field line.
+type fieldBidiRun struct {
+	startByte, endByte int       // byte offsets into line string
+	startRune, endRune int       // rune offsets into line slice
+	rtl                bool      // odd bidi embedding level
+	x0, x1             float64   // visual [x0, x1] relative to line origin
+	cum                []float64 // cumulative logical glyph advance per byte in [0, endByte-startByte]
+}
+
+// fieldBidiLine lays out a single visual line of a text control using
+// UAX #9 bidi runs, matching layout/paintrepl.go shapeBidiLine.
+type fieldBidiLine struct {
+	runs     []fieldBidiRun // visual left-to-right order
+	runeByte []int          // byte offset of each rune [0..len(line)]
+	startX   float64        // document x of the line's left edge
+	totalW   float64
+}
+
+func buildFieldBidiLine(g *fieldGeom, line []rune) *fieldBidiLine {
+	rtl := g.cs.Direction == css.DirectionRtl
+	if !rtl && !hasRTLRunes(line) {
+		return nil // pure LTR fast path
+	}
+	s := string(line)
+	runeByte := make([]int, len(line)+1)
+	bi := 0
+	for i, c := range line {
+		runeByte[i] = bi
+		n := utf8.RuneLen(c)
+		if n < 0 {
+			n = 3 // encoded as U+FFFD
+		}
+		bi += n
+	}
+	runeByte[len(line)] = len(s)
+	bl := &fieldBidiLine{runeByte: runeByte}
+	if len(s) == 0 || g.face == nil {
+		bl.startX = g.content.Min.X + layout.FieldAlignOffset(g.cs, g.content.W())
+		return bl
+	}
+	base := text.LTR
+	if rtl {
+		base = text.RTL
+	}
+	runs, _ := text.BidiParagraph(s, base)
+	if len(runs) == 0 || len(runs) > 4096 {
+		// Bounded fallback: single run in base direction.
+		runs = []text.BidiRun{{Start: 0, End: len(s), Level: 0}}
+		if rtl {
+			runs[0].Level = 1
+		}
+	}
+	byteToRune := func(b int) int {
+		// Binary search runeByte for the first rune index with offset >= b.
+		lo, hi := 0, len(line)
+		for lo < hi {
+			mid := (lo + hi) / 2
+			if runeByte[mid] < b {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		return lo
+	}
+	order := text.ReorderRuns(runs)
+	bl.runs = make([]fieldBidiRun, 0, len(order))
+	x := 0.0
+	for _, k := range order {
+		ru := runs[k]
+		if ru.Start < 0 || ru.End > len(s) || ru.End <= ru.Start {
+			continue
+		}
+		sub := s[ru.Start:ru.End]
+		opts := g.opts
+		opts.RTL = ru.Level%2 == 1
+		gs := text.Shape(g.face, g.size, sub, opts)
+		cum := make([]float64, len(sub)+1)
+		for _, gl := range gs {
+			if c := gl.Cluster; c >= 0 && c < len(sub) {
+				cum[c+1] += gl.Advance
+			}
+		}
+		for i := 1; i <= len(sub); i++ {
+			cum[i] += cum[i-1]
+		}
+		w := cum[len(sub)]
+		bl.runs = append(bl.runs, fieldBidiRun{
+			startByte: ru.Start,
+			endByte:   ru.End,
+			startRune: byteToRune(ru.Start),
+			endRune:   byteToRune(ru.End),
+			rtl:       opts.RTL,
+			x0:        x,
+			x1:        x + w,
+			cum:       cum,
+		})
+		x += w
+	}
+	bl.totalW = x
+	bl.startX = g.content.Min.X + layout.FieldAlignOffset(g.cs, g.content.W()-bl.totalW)
+	return bl
+}
+
+func (bl *fieldBidiLine) runeX(ru *fieldBidiRun, ri int) float64 {
+	rel := bl.runeByte[ri] - ru.startByte
+	if rel < 0 {
+		rel = 0
+	} else if rel >= len(ru.cum) {
+		rel = len(ru.cum) - 1
+	}
+	if ru.rtl {
+		return bl.startX + ru.x1 - ru.cum[rel]
+	}
+	return bl.startX + ru.x0 + ru.cum[rel]
+}
+
+// caretX returns the document x coordinate of logical rune index i in line.
+func (bl *fieldBidiLine) caretX(i int) float64 {
+	if len(bl.runs) == 0 {
+		return bl.startX
+	}
+	if i < 0 {
+		i = 0
+	}
+	if i >= len(bl.runeByte) {
+		i = len(bl.runeByte) - 1
+	}
+	b := bl.runeByte[i]
+	// Find the run containing byte offset b ([startByte, endByte)).
+	for idx := range bl.runs {
+		ru := &bl.runs[idx]
+		if b >= ru.startByte && b < ru.endByte {
+			return bl.runeX(ru, i)
+		}
+	}
+	// End of line: trailing edge of the logically last run.
+	var last *fieldBidiRun
+	for idx := range bl.runs {
+		ru := &bl.runs[idx]
+		if last == nil || ru.endByte > last.endByte {
+			last = ru
+		}
+	}
+	if last == nil {
+		return bl.startX
+	}
+	return bl.runeX(last, i)
+}
+
+// hitRune returns the logical rune index in line closest to document x.
+func (bl *fieldBidiLine) hitRune(x float64) int {
+	if len(bl.runs) == 0 {
+		return 0
+	}
+	best, bestD := 0, 1e18
+	for idx := range bl.runs {
+		ru := &bl.runs[idx]
+		for ri := ru.startRune; ri <= ru.endRune; ri++ {
+			d := bl.runeX(ru, ri) - x
+			if d < 0 {
+				d = -d
+			}
+			if d < bestD {
+				best, bestD = ri, d
+			}
+		}
+	}
+	return best
+}
+
 // caretRect returns the caret rectangle (document coords) for rune index i.
 func (ds *docState) caretRect(n *dom.Node, g fieldGeom, r []rune, i int) geom.Rect {
 	r = displayRunes(n, r)
@@ -516,22 +698,24 @@ func (ds *docState) caretRect(n *dom.Node, g fieldGeom, r []rune, i int) geom.Re
 					y += g.lineH
 					continue
 				}
-				x := g.content.Min.X + g.measure(string(r[ln[0]:i]))
+				var x float64
+				if bl := buildFieldBidiLine(&g, r[ln[0]:ln[1]]); bl != nil {
+					x = bl.caretX(i - ln[0])
+				} else {
+					x = g.content.Min.X + g.measure(string(r[ln[0]:i]))
+				}
 				top := y + (g.lineH-(g.asc+g.desc))/2
 				return geom.RectXYWH(x, top, 1, g.asc+g.desc)
 			}
 			y += g.lineH
 		}
 	}
-	x := g.content.Min.X
-	full := g.measure(string(r))
-	x += layout.FieldAlignOffset(g.cs, g.content.W()-full) // as layout paints it
-	if g.cs.Direction == css.DirectionRtl {
-		// RTL line: logical index 0 at the right end (mixed-direction
-		// text is approximated as all RTL)
-		x += full - g.measure(string(r[:i]))
+	var x float64
+	if bl := buildFieldBidiLine(&g, r); bl != nil {
+		x = bl.caretX(i)
 	} else {
-		x += g.measure(string(r[:i]))
+		full := g.measure(string(r))
+		x = g.content.Min.X + layout.FieldAlignOffset(g.cs, g.content.W()-full) + g.measure(string(r[:i]))
 	}
 	top := g.content.Min.Y + (g.content.H()-(g.asc+g.desc))/2
 	return geom.RectXYWH(x, top, 1, g.asc+g.desc)
@@ -597,13 +781,16 @@ func (ds *docState) caretFromPoint(n *dom.Node) (int, bool) {
 			li = len(lines) - 1
 		}
 		lo, hi = lines[li][0], lines[li][1]
+		if bl := buildFieldBidiLine(&g, r[lo:hi]); bl != nil {
+			return lo + bl.hitRune(x), true
+		}
 		x -= g.content.Min.X
 		return nearestIndex(&g, r, lo, hi, x), true
 	}
-	base := ds.caretRect(n, g, ds.syncEdit(n), 0).Min.X
-	if g.cs.Direction == css.DirectionRtl {
-		return nearestIndex(&g, r, lo, hi, base-x), true
+	if bl := buildFieldBidiLine(&g, r); bl != nil {
+		return bl.hitRune(x), true
 	}
+	base := ds.caretRect(n, g, ds.syncEdit(n), 0).Min.X
 	return nearestIndex(&g, r, lo, hi, x-base), true
 }
 

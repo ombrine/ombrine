@@ -265,3 +265,48 @@ func TestContentEditablePlaintextOnlyAndEmptyListItem(t *testing.T) {
 	wantJS(t, tp, `document.getElementById("ed2").querySelectorAll("ul").length`, `2`)
 	wantJS(t, tp, `document.getElementById("ed2").querySelectorAll("li").length`, `2`)
 }
+
+// TestRTLFieldMixedBidiCaret verifies visual caret positioning and hit
+// testing for mixed-direction (LTR + RTL) text in an RTL input field.
+func TestRTLFieldMixedBidiCaret(t *testing.T) {
+	tp := loadPage(t, `<input id=i dir="rtl" value="abc &#x05d0;&#x05d1;&#x05d2;" style="width:300px;font-size:20px">`)
+	var x0, x1, x2, x3, x4, x5, x6 float64
+	var hit1, hit5 int
+	tp.do(func(d *Doc) {
+		ds := d.ds
+		el := ds.doc.GetElementByID("i")
+		ds.focus(el, false)
+		g, ok := ds.fieldGeometry(el)
+		if !ok {
+			t.Fatal("no field geometry")
+		}
+		r := ds.syncEdit(el)
+		x0 = ds.caretRect(el, g, r, 0).Min.X
+		x1 = ds.caretRect(el, g, r, 1).Min.X
+		x2 = ds.caretRect(el, g, r, 2).Min.X
+		x3 = ds.caretRect(el, g, r, 3).Min.X
+		x4 = ds.caretRect(el, g, r, 4).Min.X
+		x5 = ds.caretRect(el, g, r, 5).Min.X
+		x6 = ds.caretRect(el, g, r, 6).Min.X
+		cy := (g.content.Min.Y + g.content.Max.Y) / 2
+		ds.in.mx, ds.in.my = x1-ds.scrollX, cy-ds.scrollY
+		hit1, _ = ds.caretFromPoint(el)
+		ds.in.mx, ds.in.my = x5-ds.scrollX, cy-ds.scrollY
+		hit5, _ = ds.caretFromPoint(el)
+	})
+	// In "abc אבג" with dir=rtl, "abc" is an LTR run so indices 0..2 increase left-to-right,
+	// while "אבג" is an RTL run so indices 4..6 move right-to-left.
+	if !(x0 < x1 && x1 < x2) {
+		t.Errorf("LTR run inside RTL input did not increase L->R: x0=%.1f x1=%.1f x2=%.1f", x0, x1, x2)
+	}
+	if !(x4 > x5 && x5 > x6) {
+		t.Errorf("RTL run inside RTL input did not decrease R->L: x4=%.1f x5=%.1f x6=%.1f", x4, x5, x6)
+	}
+	_ = x3
+	if hit1 != 1 {
+		t.Errorf("caretFromPoint at x1 returned %d, want 1", hit1)
+	}
+	if hit5 != 5 {
+		t.Errorf("caretFromPoint at x5 returned %d, want 5", hit5)
+	}
+}
