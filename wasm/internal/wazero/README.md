@@ -184,3 +184,6 @@ own):
 - `binary/code.go`: a local's reference heap type that runs past the
   function body is an error (it made the body length negative, and
   `make` panicked; found by fuzzing).
+- Package doc comments: added `ieee754/doc.go`, `leb128/doc.go`,
+  `wasm/doc.go` and `wasm/binary/doc.go`, and rewrote the package comment
+  of `api/wasm.go`.

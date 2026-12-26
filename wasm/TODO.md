@@ -122,10 +122,10 @@ JavaScript allowed). Measured 2026-12-23 on a lab host (Xeon, 40 threads):
   console prints `wasmdemo: instantiated/firstPaint at N ms`).
 
 ## Docs (from the documentation pass, 2026-12-23)
-- Package doc comments were added as new files in the vendored tree:
-  wasm/internal/wazero/{ieee754,leb128,wasm,wasm/binary}/doc.go, and the
-  package comment of wasm/internal/wazero/api/wasm.go was rewritten. List
-  them under "Changes made for browser-go" in wasm/internal/wazero/README.md.
+- Done 2026-12-25: listed `ieee754/doc.go`, `leb128/doc.go`,
+  `wasm/doc.go`, `wasm/binary/doc.go`, and the rewritten package comment
+  of `api/wasm.go` under "Changes made for browser-go" in
+  `wasm/internal/wazero/README.md`.
 
 ## Request from callsx (Discord DAVE, 2026-12-24): faster table-driven crypto
 Status (wasmperf, 2026-12-24): items 1 and 3 are done (opLoad32Tab and friends in fuse.go; the
