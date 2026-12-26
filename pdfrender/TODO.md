@@ -21,8 +21,9 @@
   so check-box marks show; no built-in dingbat outlines when no such
   face is installed.
 - Optional content: the default configuration (/D BaseState, ON, OFF) hides
-  marked content, XObjects and annotations; OCMD /VE expressions and
-  /Usage (print/view states), /AS auto-states are not evaluated.
+  marked content, XObjects and annotations; OCMD /VE visibility expressions
+  are evaluated (done 2026-12-25). /Usage (print/view states) and /AS
+  auto-states are not evaluated yet.
 - Shading types 4–7 are tessellated (8x8 per patch) and Gouraud-filled;
   very large meshes stop at the budget.
 - Dev-only oracle: TestCorpusRender (PDFRENDER_CORPUS, PDFRENDER_OUT)

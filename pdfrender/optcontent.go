@@ -7,10 +7,14 @@ import (
 // Optional content (PDF 32000-1 8.11): marked content tagged /OC, form
 // and image XObjects and annotations with an /OC entry are hidden when
 // their optional content group (or membership dictionary) is off in the
-// document's default configuration (/OCProperties /D). Visibility
-// expressions (/VE) are not evaluated (the /OCGs + /P form is).
+// document's default configuration (/OCProperties /D). Both /OCGs + /P
+// and /VE visibility expressions are evaluated.
 
-const maxOCGs = 4096
+const (
+	maxOCGs    = 4096
+	maxVEDepth = 32
+	maxVENodes = 1024
+)
 
 // ocState returns the OCGs that are off by default (computed once).
 func (r *Renderer) ocState() map[pdfread.Ref]bool {
@@ -56,17 +60,27 @@ func (r *Renderer) ocState() map[pdfread.Ref]bool {
 // OCG or OCMD, usually a reference) is visible.
 func (r *Renderer) ocVisible(o pdfread.Object) bool {
 	off := r.ocState()
-	if len(off) == 0 {
-		return true
-	}
 	d := r.doc
 	dict := d.Dict(o)
 	if dict == nil {
 		return true
 	}
-	if d.Name(dict["Type"]) != "OCMD" {
+	typ := d.Name(dict["Type"])
+	isOCMD := typ == "OCMD" || (typ != "OCG" && (dict["VE"] != nil || dict["OCGs"] != nil))
+	if !isOCMD {
+		if len(off) == 0 {
+			return true
+		}
 		ref, ok := o.(pdfread.Ref)
 		return !ok || !off[ref]
+	}
+	// /VE takes precedence over /OCGs and /P (8.11.2.2.2).
+	if dict["VE"] != nil {
+		nodes := 0
+		if v, ok := r.evalVE(dict["VE"], off, 0, &nodes, nil); ok {
+			return v
+		}
+		return true
 	}
 	var groups []pdfread.Ref
 	switch g := dict["OCGs"].(type) {
@@ -107,6 +121,92 @@ func (r *Renderer) ocVisible(o pdfread.Object) bool {
 		return on == 0
 	default: // AnyOn
 		return on > 0
+	}
+}
+
+// evalVE evaluates a visibility expression (/VE, ISO 32000-1 8.11.2.2.2),
+// bounded by depth, total visited nodes, and cycle detection on indirect
+// sub-expressions. ok is false when the entry is malformed, cyclic, over
+// budget, or has no valid operands.
+func (r *Renderer) evalVE(o pdfread.Object, off map[pdfread.Ref]bool, depth int, nodes *int, onPath map[pdfread.Ref]bool) (val, ok bool) {
+	if depth > maxVEDepth || *nodes >= maxVENodes {
+		return false, false
+	}
+	*nodes++
+	d := r.doc
+	var arr pdfread.Array
+	switch v := o.(type) {
+	case pdfread.Ref:
+		if onPath[v] {
+			return false, false
+		}
+		res := d.Resolve(v)
+		switch rv := res.(type) {
+		case pdfread.Array:
+			if onPath == nil {
+				onPath = map[pdfread.Ref]bool{}
+			}
+			onPath[v] = true
+			defer delete(onPath, v)
+			arr = rv
+		case pdfread.Dict:
+			if depth == 0 || rv == nil {
+				return false, false
+			}
+			return !off[v], true
+		default:
+			return false, false
+		}
+	case pdfread.Array:
+		arr = v
+	default:
+		return false, false
+	}
+	if len(arr) < 2 {
+		return false, false
+	}
+	n := min(len(arr), maxOCGs+1)
+	switch d.Name(arr[0]) {
+	case "Not":
+		v, valid := r.evalVE(arr[1], off, depth+1, nodes, onPath)
+		if !valid {
+			return false, false
+		}
+		return !v, true
+	case "And":
+		any := false
+		for i := 1; i < n; i++ {
+			v, valid := r.evalVE(arr[i], off, depth+1, nodes, onPath)
+			if !valid {
+				continue
+			}
+			any = true
+			if !v {
+				return false, true
+			}
+		}
+		if !any {
+			return false, false
+		}
+		return true, true
+	case "Or":
+		any := false
+		for i := 1; i < n; i++ {
+			v, valid := r.evalVE(arr[i], off, depth+1, nodes, onPath)
+			if !valid {
+				continue
+			}
+			any = true
+			if v {
+				return true, true
+			}
+		}
+		if !any {
+			return false, false
+		}
+		return false, true
+	default:
+		return false, false
 	}
 }
 
