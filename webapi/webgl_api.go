@@ -1113,6 +1113,7 @@ var glExtConsts = map[string][][2]any{
 	"EXT_blend_minmax":               {{"MIN_EXT", 0x8007}, {"MAX_EXT", 0x8008}},
 	"EXT_texture_filter_anisotropic": {{"TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE}, {"MAX_TEXTURE_MAX_ANISOTROPY_EXT", 0x84FF}},
 	"WEBGL_debug_renderer_info":      {{"UNMASKED_VENDOR_WEBGL", 0x9245}, {"UNMASKED_RENDERER_WEBGL", 0x9246}},
+	"KHR_parallel_shader_compile":    {{"COMPLETION_STATUS_KHR", 0x91B1}},
 	"EXT_sRGB": {{"SRGB_EXT", 0x8C40}, {"SRGB_ALPHA_EXT", 0x8C42}, {"SRGB8_ALPHA8_EXT", 0x8C43},
 		{"FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING_EXT", 0x8210}},
 	"EXT_color_buffer_half_float": {{"RGBA16F_EXT", 0x881A}, {"RGB16F_EXT", 0x881B},
@@ -1123,7 +1124,7 @@ var glExtConsts = map[string][][2]any{
 
 var glExtNames = []string{"ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_color_buffer_float", "EXT_color_buffer_half_float",
 	"EXT_float_blend", "EXT_frag_depth", "EXT_shader_texture_lod", "EXT_sRGB", "EXT_texture_filter_anisotropic",
-	"OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear",
+	"KHR_parallel_shader_compile", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear",
 	"OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float",
 	"WEBGL_debug_renderer_info", "WEBGL_depth_texture", "WEBGL_draw_buffers", "WEBGL_lose_context"}
 

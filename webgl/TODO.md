@@ -9,10 +9,11 @@ own notes.
   and a multisample blit is a plain copy.
 - No compressed texture formats: compressedTex*Image* give INVALID_ENUM and
   no compressed-texture extension is exposed.
-- Extensions are limited to the allowlist in ext.go. Missing:
-  WEBGL_multi_draw, KHR_parallel_shader_compile, OES_draw_buffers_indexed,
-  EXT_disjoint_timer_query(_webgl2), WEBGL_provoking_vertex,
-  EXT_texture_norm16, OES_fbo_render_mipmap.
+- Extensions are limited to the allowlist in ext.go.
+  - Done (2026-12-25): KHR_parallel_shader_compile (WebGL 1/2).
+  - Still missing: WEBGL_multi_draw, OES_draw_buffers_indexed,
+    EXT_disjoint_timer_query(_webgl2), WEBGL_provoking_vertex,
+    EXT_texture_norm16, OES_fbo_render_mipmap.
 - UNPACK_COLORSPACE_CONVERSION_WEBGL, drawingBufferColorSpace and
   unpackColorSpace are stored but never applied (only sRGB content exists).
 - The pipeline does not cache shaded vertices across chunks: a long indexed

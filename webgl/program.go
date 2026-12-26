@@ -159,6 +159,10 @@ func (c *Context) GetShaderParameter(s *Shader, pname uint32) any {
 		return s.deleted
 	case COMPILE_STATUS:
 		return s.compiled != nil && s.compiled.s.OK
+	case COMPLETION_STATUS_KHR:
+		if c.ext["KHR_parallel_shader_compile"] {
+			return true
+		}
 	}
 	c.setError(INVALID_ENUM)
 	return nil
@@ -593,6 +597,10 @@ func (c *Context) GetProgramParameter(p *Program, pname uint32) any {
 		return n(func(l *linkedProgram) int { return len(l.l.Attribs) })
 	case ACTIVE_UNIFORMS:
 		return n(func(l *linkedProgram) int { return len(l.uniforms) })
+	case COMPLETION_STATUS_KHR:
+		if c.ext["KHR_parallel_shader_compile"] {
+			return true
+		}
 	}
 	if c.version == WebGL2 {
 		switch pname {

@@ -577,6 +577,7 @@ const (
 	MAX_TEXTURE_MAX_ANISOTROPY_EXT      = 0x84FF
 	UNMASKED_VENDOR_WEBGL               = 0x9245
 	UNMASKED_RENDERER_WEBGL             = 0x9246
+	COMPLETION_STATUS_KHR               = 0x91B1
 	TIMEOUT_IGNORED                     = -1
 )
 
