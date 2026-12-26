@@ -10,8 +10,7 @@ Open:
   decoder input, and a flexible-mode reference finder from RefDiffs; today each layer frame is
   assembled and handed out separately under sequence continuity.
 - M2 AV1 receive: reference finding from the dependency descriptor (rtp/dd.go).
-- VP8: use LayerSync / NonReference (now in rtp.PacketInfo) so TID>0 frames after a lost
-  higher-layer frame stay decodable (today they wait for the next TL0).
+- DONE (2026-12-25): VP8 uses `PictureIDBits` (7-bit wrap) and `LayerSync` so TID>0 frames after a lost higher-layer frame stay decodable without waiting for the next TL0 (`TestVP8LayerSyncAnd7BitPictureID`).
 - DONE (2026-12-25): H.264 IDR without SPS/PPS seen (nor in `sprop-parameter-sets`) is held back and requests a key frame (`TestH264IDRWithoutSPSPPSRequestsKeyFrame`).
 - FIR when negotiated instead of PLI (Feedback.KeyFrameRequest is codec-neutral; rtc/pc picks).
 

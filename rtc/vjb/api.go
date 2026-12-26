@@ -111,6 +111,9 @@ type frame struct {
 	key               bool
 	tid, sid          int
 	pid, tl0          int64
+	pidBits           int
+	layerSync         bool
+	nonRef            bool
 	nalTypes          uint32
 	width, height     int
 	firstArrival      time.Time
@@ -153,6 +156,7 @@ type Stream struct {
 	pidRing     [pidRingSize]int64
 	tl0Ring     [256]int64
 	tl0PID      [256]int64
+	tl0SyncPID  [256][4]int64 // latest delivered base/layer-sync pid per (tl0, tid)
 	h264        bool
 	h264SeenSPS bool
 	h264SeenPPS bool
@@ -204,6 +208,9 @@ func New(c Config) *Stream {
 	}
 	for i := range s.tl0Ring {
 		s.tl0Ring[i], s.tl0PID[i] = noID, noID
+		for t := range s.tl0SyncPID[i] {
+			s.tl0SyncPID[i][t] = noID
+		}
 	}
 	if c.Codec == media.CodecH264 {
 		s.h264 = true
@@ -342,11 +349,16 @@ func (s *Stream) Insert(now time.Time, h *rtp.Header, payload []byte, rtx bool) 
 		}
 		sl.start, sl.end, sl.key = info.StartOfFrame, info.EndOfFrame || h.Marker, info.Key
 		sl.tid, sl.sid = max(info.TemporalID, 0), max(info.SpatialID, 0)
+		sl.layerSync, sl.nonRef = info.LayerSync, info.NonReference
 		sl.nalTypes = info.H264NALTypes
 		sl.width, sl.height = info.Width, info.Height
 		if info.PictureID >= 0 {
-			// WebRTC senders use 15-bit picture ids (see TODO.md).
-			sl.pid = s.pidU.unwrap(info.PictureID, 15)
+			bits := info.PictureIDBits
+			if bits != 7 {
+				bits = 15
+			}
+			sl.pidBits = bits
+			sl.pid = s.pidU.unwrap(info.PictureID, bits)
 		}
 		if info.TL0PicIdx >= 0 {
 			sl.tl0 = s.tl0U.unwrap(info.TL0PicIdx, 8)
@@ -424,7 +436,8 @@ func (s *Stream) assembleLocked(now time.Time, seq int64) {
 	f.firstSeq, f.lastSeq, f.ts = first, last, cur.ts
 	head := s.get(first)
 	f.key, f.tid, f.sid = head.key, head.tid, head.sid
-	f.pid, f.tl0 = head.pid, head.tl0
+	f.pid, f.pidBits, f.tl0 = head.pid, head.pidBits, head.tl0
+	f.layerSync, f.nonRef = head.layerSync, head.nonRef
 	f.width, f.height = head.width, head.height
 	f.firstArrival = head.arrival
 	size := 0
@@ -572,10 +585,17 @@ func (s *Stream) decodableLocked(f *frame) bool {
 			if f.tid == 0 {
 				return s.tl0Ring[ringIdx(f.tl0-1, 256)] == f.tl0-1
 			}
-			if s.tl0Ring[ringIdx(f.tl0, 256)] != f.tl0 {
+			idx := ringIdx(f.tl0, 256)
+			if s.tl0Ring[idx] != f.tl0 {
 				return false
 			}
-			p0 := s.tl0PID[ringIdx(f.tl0, 256)]
+			if f.layerSync {
+				return true
+			}
+			p0 := s.tl0PID[idx]
+			if f.tid > 0 && f.tid < 4 && s.tl0SyncPID[idx][f.tid] > p0 {
+				p0 = s.tl0SyncPID[idx][f.tid]
+			}
 			if f.pid-p0 > maxPaddingBridge || f.pid <= p0 {
 				return false
 			}
@@ -701,9 +721,21 @@ func (s *Stream) NextFrame(now time.Time) (f *Frame, wait time.Duration) {
 	s.lastLast, s.lastFirst, s.lastTS = fr.lastSeq, fr.firstSeq, fr.ts
 	if fr.pid != noID {
 		s.pidRing[ringIdx(fr.pid, pidRingSize)] = fr.pid
-		if fr.tl0 != noID && fr.tid == 0 {
-			s.tl0Ring[ringIdx(fr.tl0, 256)] = fr.tl0
-			s.tl0PID[ringIdx(fr.tl0, 256)] = fr.pid
+		if fr.tl0 != noID {
+			idx := ringIdx(fr.tl0, 256)
+			if fr.tid == 0 {
+				s.tl0Ring[idx] = fr.tl0
+				s.tl0PID[idx] = fr.pid
+				for t := range s.tl0SyncPID[idx] {
+					s.tl0SyncPID[idx][t] = fr.pid
+				}
+			} else if fr.layerSync && fr.tid < 4 && s.tl0Ring[idx] == fr.tl0 {
+				for t := fr.tid; t < 4; t++ {
+					if fr.pid > s.tl0SyncPID[idx][t] {
+						s.tl0SyncPID[idx][t] = fr.pid
+					}
+				}
+			}
 		}
 	}
 	if s.h264 {
@@ -754,7 +786,11 @@ func (s *Stream) NextFrame(now time.Time) (f *Frame, wait time.Duration) {
 	}
 	out.Sample.DTS = out.Sample.PTS
 	if fr.pid != noID {
-		out.PictureID = int(fr.pid & 0x7fff)
+		mask := int64(0x7fff)
+		if fr.pidBits == 7 {
+			mask = 0x7f
+		}
+		out.PictureID = int(fr.pid & mask)
 	}
 	fr.data = nil
 	s.freeFrame(fr)

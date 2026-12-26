@@ -71,3 +71,87 @@ func TestH264IDRWithoutSPSPPSRequestsKeyFrame(t *testing.T) {
 		}
 	})
 }
+
+// vp8Packet builds a single-packet VP8 RTP payload with descriptor flags.
+func vp8Packet(key bool, pid int, pidBits int, tl0 int, tid int, layerSync, nonRef bool) []byte {
+	var b []byte
+	b0 := byte(0x90) // X=1, S=1
+	if nonRef {
+		b0 |= 0x20 // N=1
+	}
+	b = append(b, b0)
+	x := byte(0x80) // I=1
+	if tl0 >= 0 {
+		x |= 0x40 | 0x20 // L=1, T=1
+	}
+	b = append(b, x)
+	if pidBits == 7 {
+		b = append(b, byte(pid&0x7f))
+	} else {
+		b = append(b, 0x80|byte((pid>>8)&0x7f), byte(pid&0xff))
+	}
+	if tl0 >= 0 {
+		b = append(b, byte(tl0))
+		tk := byte((tid & 3) << 6)
+		if layerSync {
+			tk |= 0x20 // Y=1
+		}
+		b = append(b, tk)
+	}
+	// Minimal VP8 frame tag: bit 0 is 0 for key frame, 1 for inter frame.
+	if key {
+		b = append(b, 0x00, 0x00, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xf0, 0x00)
+	} else {
+		b = append(b, 0x01, 0x00, 0x00, 0x00)
+	}
+	return b
+}
+
+// TestVP8LayerSyncAnd7BitPictureID verifies that VP8 LayerSync (Y=1) makes
+// TID>0 frames decodable after a lost higher-layer frame without waiting for
+// the next TL0, and that 7-bit picture IDs wrap cleanly at 127 -> 0.
+func TestVP8LayerSyncAnd7BitPictureID(t *testing.T) {
+	t.Run("layer-sync-after-lost-tid2", func(t *testing.T) {
+		s := New(Config{Codec: media.CodecVP8})
+		now := time.Unix(1000, 0)
+		// Frame 0: key, pid=10, tl0=1, tid=0
+		s.Insert(now, &rtp.Header{PayloadType: 96, SequenceNumber: 1, Timestamp: 3000, Marker: true},
+			vp8Packet(true, 10, 15, 1, 0, false, false), false)
+		f0, _ := s.NextFrame(now.Add(time.Second))
+		if f0 == nil || !f0.Sample.Key {
+			t.Fatalf("key frame not delivered: %+v", f0)
+		}
+		// Frame 1: tid=2, pid=11, tl0=1, N=1 -> LOST (not inserted).
+		// Frame 2: tid=1, pid=12, tl0=1, Y=1 (LayerSync): depends only on TL0.
+		now = now.Add(66 * time.Millisecond)
+		s.Insert(now, &rtp.Header{PayloadType: 96, SequenceNumber: 3, Timestamp: 9000, Marker: true},
+			vp8Packet(false, 12, 15, 1, 1, true, false), false)
+		f2, _ := s.NextFrame(now.Add(time.Second))
+		if f2 == nil || f2.PictureID != 12 {
+			t.Fatalf("LayerSync TID=1 frame after lost TID=2 not delivered: %+v", f2)
+		}
+		// Frame 3: tid=2, pid=13, tl0=1, Y=0, N=1: depends on pid=12 (T1) and TL0.
+		now = now.Add(33 * time.Millisecond)
+		s.Insert(now, &rtp.Header{PayloadType: 96, SequenceNumber: 4, Timestamp: 12000, Marker: true},
+			vp8Packet(false, 13, 15, 1, 2, false, true), false)
+		f3, _ := s.NextFrame(now.Add(time.Second))
+		if f3 == nil || f3.PictureID != 13 {
+			t.Fatalf("TID=2 frame following delivered LayerSync TID=1 not delivered: %+v", f3)
+		}
+	})
+
+	t.Run("7bit-picture-id-wrap", func(t *testing.T) {
+		s := New(Config{Codec: media.CodecVP8})
+		now := time.Unix(1000, 0)
+		pids := []int{125, 126, 127, 0, 1, 2}
+		for i, pid := range pids {
+			h := rtp.Header{PayloadType: 96, SequenceNumber: uint16(i + 1), Timestamp: uint32((i + 1) * 3000), Marker: true}
+			s.Insert(now, &h, vp8Packet(i == 0, pid, 7, -1, 0, false, false), false)
+			f, _ := s.NextFrame(now.Add(time.Second))
+			if f == nil {
+				t.Fatalf("frame %d (7-bit pid=%d) stalled across wrap", i, pid)
+			}
+			now = now.Add(33 * time.Millisecond)
+		}
+	})
+}
