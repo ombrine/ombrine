@@ -2233,8 +2233,8 @@ Leftovers:
   navigates, the popup's opener reads closed (Chromium keeps the frame).
 - The COOP of a document restored from the back/forward cache is not
   re-evaluated (pages with relationships are not cached).
-- agent/headless.go popup() still calls NavigateFrom; it should call
-  Page.NavigateNewTab so window.open in agent tabs returns a usable proxy.
+- Done (stale): `agent/headless.go` `popup()` already calls
+  `Page.NavigateNewTab(r)`.
 - Address space of navigations started by another page (opener -> popup
   location assignment) is AddressUnknown (no source document crosses
   pages), as for the first navigation of every page-opened tab.
@@ -2304,10 +2304,10 @@ Leftovers:
 
 User and agent hit tests honour inertness (layout skips inert nodes; the
 backdrop hits the top modal dialog), Tab/focus skip inert elements
-(`dom.Node.IsFocusable`). Left: Escape on a page with an open modal
-dialog should fire `cancel` and close it (Chromium close watcher); needs a
-scriptWindow hook into webapi's requestClose. iframes behind a modal
-dialog are not entered (the parent hit test skips the inert frame
+(`dom.Node.IsFocusable`). Done (stale): Escape on a page with an open
+modal dialog fires `cancel` and closes it (`engine/dialogmodal.go`
+`dialogEscape`, wired from `engine/input.go`). Left: iframes behind a
+modal dialog are not entered (the parent hit test skips the inert frame
 element), but a frame's own document is not marked inert (focus already
 inside such a frame stays there).
 
@@ -2371,12 +2371,12 @@ inside such a frame stays there).
 
 ## Agent API hardening from the assistant's security review (fs-assist, 2026-12-23)
 
-- Doc.AgentQuery has no agentInternal check (AgentSnapshot, AgentText
-  and AgentEval do): on an internal page (about:settings) it returns
-  nodes if the controller's blockedURL check runs against a stale tab
-  URL. Add the same guard; Page.Snapshot (screenshots) likewise.
-- Doc.AgentOuterHTML prints the value attribute of password inputs in
-  cleartext (browser_query html:true). Mask it as the snapshot does.
+- Done (stale): `Doc.AgentQuery` already guards with `agentInternal`
+  (`engine/agentapi.go`), as do `AgentSnapshot`, `AgentText`,
+  `AgentEval` and `AgentOuterHTML` (`Page.Snapshot` is a general page
+  capture API used outside agents).
+- Done (stale): `Doc.AgentOuterHTML` already masks `value` attributes of
+  password inputs in a scratch copy before serializing (`engine/agentapi.go`).
 - Notifications: tag replacement, the per-origin cap and the rate bucket
   are per (profile namespace, origin) (notifKey), but maxLiveTotal is
   still process-wide: a page opening many notifications evicts the
@@ -2465,10 +2465,11 @@ Still open:
   `SiteJSTier` of the profile's first page from worker goroutines. Fixed
   2026-12-24 (race sweep): both are now documented as goroutine-safe.
   The ui (tabJS) and tui (siteJS) implementations hold a mutex, and
-  TestSWScriptAllowedConcurrent checks the path under -race. Still open:
-  the first page's callbacks decide for every worker of the profile, so
-  one tab's temporary JavaScript choice applies to workers that other
-  tabs start, and it stays in effect after that tab closes.
+  TestSWScriptAllowedConcurrent checks the path under -race. Closed
+  tabs' callbacks no longer apply (weak pointer + closed check in
+  `swConfig`, `TestSWRegistryDoesNotKeepFirstPage`). Still open: while
+  the first page is open, its temporary JavaScript choice applies to
+  workers that other tabs of the profile start.
 - `ShowNotification`, `NotificationPermission` and `OpenWindow` are not
   wired yet: `registration.showNotification()` rejects with TypeError,
   `clients.openWindow()` with InvalidAccessError.
@@ -2478,13 +2479,13 @@ Still open:
 
 ## Memory governor follow-ups (from resbudget, 2026-12-24)
 
-- `Page.StopOutOfMemory` interrupts script and queues the error page, but
-  a render step stuck in layout (huge unbroken text, layout/TODO.md) runs
-  to completion first; a page-level abort that layout and style poll
-  outside script would let the governor cut it.
-- Hidden pages still lay out in `renderStep` (seen with a background
-  hostile page); skipping layout for hidden pages until script or
-  visibility needs it would also save CPU for background tabs.
+- Done (stale): `Page.StopOutOfMemory` now calls `p.domBudget.Abandon()`,
+  polled by style and layout outside script (`engine/membudget.go`,
+  `guardLayout`).
+- Partially done (`engine/hiddenlayout.go`): hidden pages drop layout
+  under memory pressure (`dropHiddenLayout`) and skip layout in
+  `renderStep` while held (`layoutHeld`); timed drops without pressure
+  stay off by default due to tab-switch latency (see `hiddenlayout.go`).
 - A million `appendChild` calls from script take longer than the 30 s
   script time limit (~34 µs per call on a 1M-child body); worth a profile.
 
@@ -2566,12 +2567,13 @@ worker frame).
   are not shifted by the visual offset. The caret rect is.
 - During a pinch the frame is scaled with nearest-pixel sampling, and
   what lies above or below the frame is gray.
-- The frame copy (vvOnFrame) doubles frame memory while visible
-  (freed when hidden). The 4-window cap bounds zoom on 980 px pages
-  (about 1.7x on a 1080 px phone).
-- innerWidth/visualViewport before the first rendering step after the
-  meta arrives still report the previous spec. Element scrollbars
-  inside pages are still classic (only the viewport is overlay).
+- Done (stale): `vvOnFrame` no longer keeps a frame copy of its own
+  (presents from `compositor.prev`, `framemem.go`). The 4-window cap
+  bounds zoom on 980 px pages (about 1.7x on a 1080 px phone).
+- Done (stale): `innerWidth`/`visualViewport` call `syncViewportMeta`
+  before the first rendering step (`engine/viewport.go`, `engine/host.go`).
+  Element scrollbars inside pages are still classic (only the viewport is
+  overlay).
 - Touch scrolling (touch.go TouchScroll) pans a zoomed-in visual
   viewport before the scroll chain, so a horizontal swipe on an inner
   scroller moves the visual viewport first. Chrome's order is: inner
@@ -2632,11 +2634,10 @@ worker frame).
   taken by the loop should start from the animation's target (or add to it), as in Chromium;
   only script scrolls should cut the animation short. The test now runs without smooth scrolling.
 
-- Headless -full screenshots: images with loading="lazy" below the first
-  viewport stay unloaded and are captured blank (seen on the website's
-  features page). Before a full-page capture, treat the whole page as in
-  the viewport for lazy-loading (as Chrome's full-page capture does) and
-  wait for those images.
+- Done (stale): Headless `-full` screenshots now trigger and await
+  deferred `loading="lazy"` images in the full capture area
+  (`prepareForFullCapture` / `startCaptureLazyImages` in `engine/render.go`
+  and `engine/lazyimg.go`).
 
 ## Ideas from other engines (2026-12-26)
 
