@@ -349,8 +349,13 @@ func defaultProfileHelp() string {
 	return d
 }
 
-// keep main() on the main OS thread (AppKit requirement on macOS)
-func init() { runtime.LockOSThread() }
+// keep main() on the main OS thread (AppKit requirement on macOS;
+// on iOS UIKit already owns the main thread and Go runs in goroutines).
+func init() {
+	if runtime.GOOS != "ios" {
+		runtime.LockOSThread()
+	}
+}
 
 // openProfile opens the GUI's profile (also -text's): in memory for
 // -private, else the directory (default profile.DefaultDir()). If another
