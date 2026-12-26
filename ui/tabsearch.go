@@ -232,7 +232,7 @@ func (b *Browser) searchKey(e platform.KeyEvent) {
 	res := b.searchResults()
 	b.blinkStart = time.Now()
 	switch {
-	case e.Key == "Escape":
+	case e.Key == "Escape", isCopilotKey(e) && !e.Repeat && b.copilotCommand().id == copilotActionTabSearch:
 		b.closeTabOverlays()
 		return
 	case e.Key == "Enter":

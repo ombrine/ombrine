@@ -9,6 +9,11 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Support for the keyboard **Copilot** key (Shift+Super+F23 / Shift+Win+F23)
+  on Linux and Windows: toggles Ombrine's AI assistant panel by default
+  (opening its setup state if no provider is configured), and can be
+  reassigned to other browser actions or disabled in `about:settings` under
+  **AI assistant**.
 - Android: private tabs (kept in memory only, screenshots blocked while
   one is open), and microphone and camera for video calls, asked for only
   when a page uses them.

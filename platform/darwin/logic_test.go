@@ -129,6 +129,51 @@ func TestKeyEventFor(t *testing.T) {
 	}
 }
 
+func TestF13ToF24(t *testing.T) {
+	// F13-F20 have HIToolbox virtual key codes (DOMCode + KeyValue).
+	vkCases := []struct {
+		kc   uint16
+		ch   string
+		want string
+	}{
+		{0x69, "\uF710", "F13"},
+		{0x6B, "\uF711", "F14"},
+		{0x71, "\uF712", "F15"},
+		{0x6A, "\uF713", "F16"},
+		{0x40, "\uF714", "F17"},
+		{0x4F, "\uF715", "F18"},
+		{0x50, "\uF716", "F19"},
+		{0x5A, "\uF717", "F20"},
+	}
+	flags := uint64(flagShift | flagCommand)
+	for _, tc := range vkCases {
+		if got := DOMCode(tc.kc); got != tc.want {
+			t.Errorf("DOMCode(%#x) = %q, want %q", tc.kc, got, tc.want)
+		}
+		ev := KeyEventFor(tc.kc, tc.ch, tc.ch, flags, true, false)
+		if ev.Key != tc.want || ev.Code != tc.want || ev.Mods != ptypes.ModShift|ptypes.ModMeta {
+			t.Errorf("KeyEventFor(%#x) = %+v, want Key/Code=%q Shift+Meta", tc.kc, ev, tc.want)
+		}
+	}
+	// F21-F24 have no kVK_* constant in HIToolbox; AppKit reports them
+	// via NSF21FunctionKey..NSF24FunctionKey (U+F718..U+F71B).
+	appKitCases := []struct {
+		ch   string
+		want string
+	}{
+		{"\uF718", "F21"},
+		{"\uF719", "F22"},
+		{"\uF71A", "F23"},
+		{"\uF71B", "F24"},
+	}
+	for _, tc := range appKitCases {
+		ev := KeyEventFor(0xFF, tc.ch, tc.ch, flags, true, false)
+		if ev.Key != tc.want || ev.Mods != ptypes.ModShift|ptypes.ModMeta {
+			t.Errorf("KeyEventFor(0xFF, %q) = %+v, want Key=%q Shift+Meta", tc.ch, ev, tc.want)
+		}
+	}
+}
+
 func TestSyntheticShortcut(t *testing.T) {
 	d, u, ok := SyntheticShortcut("copy:")
 	if !ok || d.Key != "c" || d.Code != "KeyC" || d.Mods != ptypes.ModMeta || !d.Down || u.Down {

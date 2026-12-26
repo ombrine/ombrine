@@ -161,6 +161,10 @@ type Prefs struct {
 	// windows; text mode runs as with -private. Read from the regular
 	// profile at each start and new window.
 	AlwaysPrivate bool `json:"alwaysPrivate,omitempty"`
+
+	// Keyboard (ui/copilot.go): command ID bound to the Copilot key
+	// (Shift+Meta+F23); "" is the default (open the AI assistant).
+	CopilotKey string `json:"copilotKey,omitempty"`
 }
 
 // MemorySaverMinutes bounds.
@@ -510,6 +514,25 @@ func (p *Prefs) sanitize() {
 		}
 		p.BlockLists = out
 	}
+	if !validCopilotKeyID(p.CopilotKey) {
+		p.CopilotKey = ""
+	}
+}
+
+func validCopilotKeyID(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func (p Prefs) clone() Prefs {

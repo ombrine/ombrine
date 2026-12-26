@@ -1,6 +1,9 @@
 package keysym
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestNames(t *testing.T) {
 	for _, tc := range []struct {
@@ -49,5 +52,25 @@ func TestConversions(t *testing.T) {
 	}
 	if EvdevCode(30) != "KeyA" || EvdevCode(-1) != "" {
 		t.Error("EvdevCode")
+	}
+}
+
+func TestFunctionKeysF13ToF24(t *testing.T) {
+	for n := 13; n <= 24; n++ {
+		want := "F" + strconv.Itoa(n)
+		ks := uint32(0xffbe + n - 1)
+		if got, ok := FromName(want); !ok || got != ks {
+			t.Errorf("FromName(%q) = %#x %v, want %#x", want, got, ok, ks)
+		}
+		if got := Name(ks); got != want {
+			t.Errorf("Name(%#x) = %q, want %q", ks, got, want)
+		}
+		if got, printable := Key(ks); got != want || printable {
+			t.Errorf("Key(%#x) = %q, %v, want %q, false", ks, got, printable, want)
+		}
+		evdev := 183 + (n - 13) // KEY_F13..KEY_F24
+		if got := EvdevCode(evdev); got != want {
+			t.Errorf("EvdevCode(%d) = %q, want %q", evdev, got, want)
+		}
 	}
 }

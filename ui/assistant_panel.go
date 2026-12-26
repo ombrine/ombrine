@@ -786,7 +786,7 @@ func (b *Browser) assistKey(e platform.KeyEvent) bool {
 	}
 	if ok, _ := b.assistEnabled(); !ok {
 		// the input is disabled until a provider is set up
-		if ctrl || e.Mods.Alt() || strings.HasPrefix(e.Key, "F") && len(e.Key) > 1 {
+		if ctrl || e.Mods.Alt() || isCopilotKey(e) || strings.HasPrefix(e.Key, "F") && len(e.Key) > 1 {
 			return b.shortcut(e) || true
 		}
 		return true
@@ -801,7 +801,7 @@ func (b *Browser) assistKey(e platform.KeyEvent) bool {
 		b.updateTextInputRect()
 		return true
 	}
-	if ctrl || e.Mods.Alt() || strings.HasPrefix(e.Key, "F") && len(e.Key) > 1 {
+	if ctrl || e.Mods.Alt() || isCopilotKey(e) || strings.HasPrefix(e.Key, "F") && len(e.Key) > 1 {
 		return b.shortcut(e) || true // browser shortcuts still work; nothing reaches the page
 	}
 	return true

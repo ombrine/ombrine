@@ -269,7 +269,7 @@ func (b *Browser) findKey(e platform.KeyEvent) bool {
 			return true
 		}
 	}
-	if ctrl || e.Key == "F11" || e.Key == "F5" || e.Mods.Alt() {
+	if ctrl || e.Key == "F11" || e.Key == "F5" || e.Mods.Alt() || isCopilotKey(e) {
 		return b.shortcut(e) || true
 	}
 	return true // never to the page

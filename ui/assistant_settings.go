@@ -15,6 +15,7 @@ import (
 	"browser/assistant"
 	"browser/engine"
 	"browser/internal/i18n"
+	"browser/profile"
 )
 
 // The about:settings section "AI assistant": model providers and their
@@ -29,7 +30,8 @@ var assistAutoRefresh = true
 
 func init() {
 	engine.RegisterSettingsSection(engine.SettingsSection{ID: "assistant", Title: "AI assistant", TitleMsg: i18n.M("settings.section.assistant", "AI assistant"), Group: "Advanced", Order: 840, // i18n:ignore (TitleMsg is shown)
-		Render: renderAssistSettings, Action: assistSettingsAction})
+		Keywords: "copilot keyboard shortcut", // i18n:ignore (search keywords)
+		Render:   renderAssistSettings, Action: assistSettingsAction})
 }
 
 var assistSettingsTmpl = htmltemplate.Must(htmltemplate.New("assistant").Funcs(i18n.Funcs()).Parse(`<p class="desc">{{T "settings.assistant.intro" "The assistant in the side panel (toolbar button, {shortcut}) answers questions and can read and operate your tabs with your permission. It uses the model provider you choose below: your messages, and the content of the pages it reads, are sent to that provider. It is off until you add a provider, and nothing is sent anywhere before that." "shortcut" .Shortcut}}</p>
@@ -77,6 +79,9 @@ var assistSettingsTmpl = htmltemplate.Must(htmltemplate.New("assistant").Funcs(i
 {{if .SavedChats}}<form action="about:settings" method="get">{{.C.Hidden}}<div class="opt"><span class="lab">{{T "settings.assistant.saved_chats" "Saved chats"}}<div class="desc" id="assist-saved">{{T "settings.assistant.saved_n" "{n, plural, one {# chat saved} other {# chats saved}}" "n" .SavedChats}}</div></span><button type="submit" name="op" value="clearchats" data-guard>{{T "settings.assistant.delete_chats" "Delete saved chats"}}</button></div></form>{{end}}{{end}}
 <form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="uploads">
 <div class="opt"><span class="lab">{{T "settings.assistant.upload_folder" "Upload folder"}}<div class="desc">{{T "settings.assistant.upload_desc" "With \"{scope}\" on, files may be uploaded to pages only from this folder (and each upload asks). Empty: uploads are off." "scope" .UploadScope}}</div><input type="text" class="wide" name="uploaddir" value="{{.S.UploadDir}}" aria-label="{{T "settings.assistant.upload_folder" "Upload folder"}}"></span></div>
+</form>
+<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="copilot">
+<div class="opt" data-keywords="copilot key keyboard shortcut f23"><span class="lab">{{T "settings.assistant.copilot_key" "Copilot key"}}<div class="desc">{{T "settings.assistant.copilot_key_desc" "Action for the keyboard's Copilot key (Shift+Super+F23 / Shift+Win+F23) when the browser window has focus. On Windows, the system may handle this key first if it is bound to another app."}}</div></span><select name="action" aria-label="{{T "settings.assistant.copilot_key" "Copilot key"}}">{{range .CopilotActions}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
 </form>
 <h4>{{T "settings.assistant.mcp" "MCP servers"}}</h4>
 <p class="desc">{{T "settings.assistant.mcp_desc" "Remote MCP servers (Streamable HTTP) whose tools the assistant may use. Their output is treated as untrusted. Tools a server does not mark read-only ask before running unless you trust the server."}}</p>
@@ -206,6 +211,11 @@ func renderAssistSettings(c *engine.SettingsContext) htmltemplate.HTML {
 		{V: "gemini", L: "Gemini generateContent"},  // i18n:ignore
 	}
 	data["SavedChats"] = x.chatCount()
+	var copilotCur string
+	if c.Prefs != nil {
+		copilotCur = c.Prefs.Get().CopilotKey
+	}
+	data["CopilotActions"] = copilotActionOptions(copilotCur)
 	var buf bytes.Buffer
 	if err := assistSettingsTmpl.Execute(&buf, data); err != nil {
 		return htmltemplate.HTML(`<p class="warn">` + htmltemplate.HTMLEscapeString(err.Error()) + `</p>`)
@@ -461,6 +471,24 @@ func assistSettingsAction(c *engine.SettingsContext, f url.Values) string {
 		}
 		s.UploadDir = d
 		return save("")
+	case "copilot":
+		if c.Prefs == nil {
+			return ""
+		}
+		act := f.Get("action")
+		if !copilotValidID(act) {
+			return ""
+		}
+		if err := c.Prefs.Update(func(p *profile.Prefs) {
+			if act == copilotActionAssistant {
+				p.CopilotKey = ""
+			} else {
+				p.CopilotKey = act
+			}
+		}); err != nil {
+			return i18n.T("settings.assistant.save_failed", "Could not save: {err}", "err", err.Error())
+		}
+		return ""
 	case "mcpadd":
 		u, err := assistant.CheckMCPURL(f.Get("url"))
 		if err != nil {

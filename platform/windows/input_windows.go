@@ -351,6 +351,9 @@ func (w *Window) onKey(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 		}
 	}
+	// Windows may intercept Win+Shift+F23 (Copilot key) before WndProc
+	// when bound to the Copilot app or remapped in Windows Settings; we
+	// do not install a keyboard hook to override the OS.
 	ev.Key = key
 	w.emit(ev)
 	if msg == wmSysKeyDown && (vk == vkF4 || vk == vkSpace) {

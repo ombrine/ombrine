@@ -6,6 +6,7 @@ package darwin
 // so they map 1:1 onto DOM KeyboardEvent.code values.
 
 import (
+	"strconv"
 	"unicode/utf8"
 
 	"browser/platform/internal/ptypes"
@@ -143,6 +144,14 @@ func KeyValue(keyCode uint16, chars, charsIgnoringMods string, mods ptypes.Mods)
 	if k, ok := namedKeys[keyCode]; ok {
 		return k
 	}
+	// F21-F35 have no HIToolbox kVK_* code; AppKit reports them via
+	// NSF1FunctionKey..NSF35FunctionKey (U+F704..U+F726).
+	if k := appKitFunctionKey(charsIgnoringMods); k != "" {
+		return k
+	}
+	if k := appKitFunctionKey(chars); k != "" {
+		return k
+	}
 	if mods&(ptypes.ModCtrl|ptypes.ModMeta) != 0 {
 		switch {
 		case printable(charsIgnoringMods):
@@ -163,6 +172,16 @@ func KeyValue(keyCode uint16, chars, charsIgnoringMods string, mods ptypes.Mods)
 		return charsIgnoringMods
 	}
 	return "Unidentified"
+}
+
+// appKitFunctionKey maps AppKit's NSF1FunctionKey..NSF35FunctionKey
+// private-use code points (U+F704..U+F726) to "F1".."F35".
+func appKitFunctionKey(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 || n != len(s) || r < 0xF704 || r > 0xF726 {
+		return ""
+	}
+	return "F" + strconv.Itoa(int(r-0xF704+1))
 }
 
 // printable reports whether s is non-empty text without control

@@ -86,8 +86,10 @@ which one is used.
 ## Use the panel
 
 Open the panel with the **Assistant** button (sparkle icon) in the
-toolbar, or press **Ctrl+Shift+Y** (**⌘⇧Y** on macOS). The same shortcut
-closes it when it has focus.
+toolbar, or press **Ctrl+Shift+Y** (**⌘⇧Y** on macOS), or press the
+**Copilot** key on Windows and Linux laptops. The same shortcut closes it
+when it has focus. You can change what the Copilot key does (or disable it)
+in `about:settings` under **AI assistant** › **Panel** › **Copilot key**.
 
 - Type a question and press **Enter**. **Shift+Enter** starts a new line.
   The box grows up to eight lines, then scrolls. Input methods for

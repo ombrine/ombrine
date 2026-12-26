@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -230,6 +231,39 @@ func TestKeysymText(t *testing.T) {
 	}
 	if KeycodeCode(38) != "KeyA" || KeycodeCode(36) != "Enter" || KeycodeCode(0) != "" {
 		t.Error("KeycodeCode")
+	}
+}
+
+func TestF13ToF24AndCopilotKey(t *testing.T) {
+	km := fakeKeymap()
+	const mod4 = 1 << 6 // Super / Meta
+	for n := 13; n <= 24; n++ {
+		kc := byte(191 + (n - 13)) // evdev KEY_F13..KEY_F24 (183..194) + 8
+		ks := uint32(0xffca + (n - 13))
+		want := "F" + strconv.Itoa(n)
+		km.syms[int(kc-km.minKeycode)*km.per] = ks
+		gotKS := km.lookup(kc, stShift|mod4)
+		if gotKS != ks {
+			t.Errorf("%s: lookup(%d, Shift|Mod4) = %#x, want %#x", want, kc, gotKS, ks)
+		}
+		if key, printable := KeysymKey(gotKS); key != want || printable {
+			t.Errorf("%s: KeysymKey(%#x) = %q,%v, want %q,false", want, gotKS, key, printable, want)
+		}
+		if code := KeycodeCode(kc); code != want {
+			t.Errorf("%s: KeycodeCode(%d) = %q, want %q", want, kc, code, want)
+		}
+	}
+	if got := km.mods(stShift | mod4); got != ptypes.ModShift|ptypes.ModMeta {
+		t.Errorf("mods(Shift|Mod4) = %v, want Shift+Meta", got)
+	}
+	// Standard xkeyboard-config inet maps <FK23> (keycode 201) to
+	// XF86TouchpadOff (0x1008ffb1); Code must still report "F23".
+	km.syms[int(201-km.minKeycode)*km.per] = 0x1008ffb1
+	if gotKS := km.lookup(201, stShift|mod4); gotKS != 0x1008ffb1 {
+		t.Errorf("XF86TouchpadOff lookup = %#x, want 0x1008ffb1", gotKS)
+	}
+	if code := KeycodeCode(201); code != "F23" {
+		t.Errorf("KeycodeCode(201) = %q, want F23", code)
 	}
 }
 

@@ -74,12 +74,23 @@ trackpad pinch, on macOS).
 | View page source | Ctrl+U | ⌘U |
 | Clear browsing data | Ctrl+Shift+Delete (or Backspace) | ⇧⌘Delete |
 | JavaScript menu for this site | Ctrl+Shift+S | ⇧⌘S |
-| AI assistant panel | Ctrl+Shift+Y | ⇧⌘Y |
+| AI assistant panel | Ctrl+Shift+Y or Copilot key | ⇧⌘Y |
 | Console (about:inspect) | F12 or Ctrl+Shift+I | F12 or ⌥⌘I |
 | Settings | (in the ☰ menu) | ⌘, |
 
 Ctrl+Shift+S works when the JavaScript button is in the toolbar. The AI
 assistant is off until you set it up: see [AI assistant](assistant.md).
+
+On laptops with a **Copilot** key (which sends Shift+Super+F23 on Linux and
+Shift+Win+F23 on Windows), pressing it while an Ombrine window has focus
+toggles the AI assistant panel by default (opening its setup view if no
+provider is configured yet). You can assign the Copilot key to another
+action—such as focusing the address bar, opening a new tab or private
+window, finding in page, searching open tabs, or doing nothing—in
+`about:settings` under **AI assistant** › **Panel** › **Copilot key**. On
+Windows, the operating system may intercept the Copilot key first when it is
+bound to the Copilot app or remapped in Windows Settings; Ombrine does not
+override system-level bindings.
 
 ## In the address bar
 

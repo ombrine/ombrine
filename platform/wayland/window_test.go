@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -376,6 +377,85 @@ func TestFakeKeyboard(t *testing.T) {
 	// Focus loss stops everything.
 	s.send(newMsg(kb, 2).u32(s.nextSerial()).u32(surf))
 	waitEvent(t, win, "unfocus", func(e ptypes.Event) bool { f, ok := e.(ptypes.FocusEvent); return ok && !f.Focused })
+}
+
+func TestFakeKeyboardF13ToF24(t *testing.T) {
+	// Minimal XKB keymap with Shift, Super_L (Mod4) and FK13..FK24
+	// (evdev KEY_F13..KEY_F24 = 183..194, XKB keycodes 191..202).
+	const fkMap = `xkb_keymap {
+xkb_keycodes "evdev" {
+	minimum = 8; maximum = 255;
+	<LFSH> = 50;
+	<LWIN> = 133;
+	<FK13> = 191; <FK14> = 192; <FK15> = 193; <FK16> = 194;
+	<FK17> = 195; <FK18> = 196; <FK19> = 197; <FK20> = 198;
+	<FK21> = 199; <FK22> = 200; <FK23> = 201; <FK24> = 202;
+};
+xkb_types "complete" {
+	type "ONE_LEVEL" { modifiers= none; map[None]= Level1; };
+};
+xkb_compatibility "complete" {
+	virtual_modifiers Super;
+	interpret Super_L+AnyOfOrNone(all) { virtualModifier= Super; };
+};
+xkb_symbols "fkeys" {
+	key <LFSH> { [ Shift_L ] };
+	key <LWIN> { [ Super_L ] };
+	key <FK13> { [ F13 ] }; key <FK14> { [ F14 ] };
+	key <FK15> { [ F15 ] }; key <FK16> { [ F16 ] };
+	key <FK17> { [ F17 ] }; key <FK18> { [ F18 ] };
+	key <FK19> { [ F19 ] }; key <FK20> { [ F20 ] };
+	key <FK21> { [ F21 ] }; key <FK22> { [ F22 ] };
+	key <FK23> { [ F23 ] }; key <FK24> { [ F24 ] };
+	modifier_map Shift { <LFSH> };
+	modifier_map Mod4  { <LWIN> };
+};
+};`
+	s := newFakeServer(t, nil)
+	s.setKeymap([]byte(fkMap))
+	km, err := xkb.Parse(s.keymapBytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	win := openFake(t, s, 50, 50)
+	kb := s.object("wl_keyboard")
+	surf := s.surf()
+	s.send(newMsg(kb, 1).u32(s.nextSerial()).u32(surf).array(nil))
+	waitEvent(t, win, "focus", func(e ptypes.Event) bool { f, ok := e.(ptypes.FocusEvent); return ok && f.Focused })
+
+	mods := km.ModMask("Shift") | km.ModMask("Mod4")
+	s.send(newMsg(kb, 4).u32(s.nextSerial()).u32(mods).u32(0).u32(0).u32(0))
+	for n := 13; n <= 24; n++ {
+		evdev := uint32(183 + (n - 13))
+		want := "F" + strconv.Itoa(n)
+		s.send(newMsg(kb, 3).u32(s.nextSerial()).u32(0).u32(evdev).u32(1))
+		k := keyEvent(t, win, true)
+		if k.Key != want || k.Code != want || k.Text != "" || k.Mods != ptypes.ModShift|ptypes.ModMeta {
+			t.Fatalf("evdev %d (%s): got %+v", evdev, want, k)
+		}
+		s.send(newMsg(kb, 3).u32(s.nextSerial()).u32(0).u32(evdev).u32(0))
+		if ku := keyEvent(t, win, false); ku.Key != want || ku.Code != want {
+			t.Fatalf("evdev %d (%s) up: got %+v", evdev, want, ku)
+		}
+	}
+
+	// Standard Linux xkeyboard-config inet maps <FK23> to XF86TouchpadOff
+	// instead of F23; Code must still report "F23" with Shift+Meta.
+	inetMap := strings.Replace(fkMap, "key <FK23> { [ F23 ] };", "key <FK23> { [ XF86TouchpadOff ] };", 1)
+	s2 := newFakeServer(t, nil)
+	s2.setKeymap([]byte(inetMap))
+	win2 := openFake(t, s2, 50, 50)
+	kb2 := s2.object("wl_keyboard")
+	s2.send(newMsg(kb2, 1).u32(s2.nextSerial()).u32(s2.surf()).array(nil))
+	waitEvent(t, win2, "focus2", func(e ptypes.Event) bool { f, ok := e.(ptypes.FocusEvent); return ok && f.Focused })
+	s2.send(newMsg(kb2, 4).u32(s2.nextSerial()).u32(mods).u32(0).u32(0).u32(0))
+	s2.send(newMsg(kb2, 3).u32(s2.nextSerial()).u32(0).u32(193).u32(1))
+	k := keyEvent(t, win2, true)
+	if k.Code != "F23" || k.Keysym != 0x1008ffb1 || k.Mods != ptypes.ModShift|ptypes.ModMeta {
+		t.Fatalf("XF86TouchpadOff FK23: got %+v", k)
+	}
+	s2.send(newMsg(kb2, 3).u32(s2.nextSerial()).u32(0).u32(193).u32(0))
+	keyEvent(t, win2, false)
 }
 
 func TestFakeCompose(t *testing.T) {

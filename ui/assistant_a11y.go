@@ -293,7 +293,7 @@ func (b *Browser) assistFocusKey(e platform.KeyEvent) bool {
 			b.as.kf = ""
 		}
 	default:
-		if accelMods(mods) || mods.Alt() || strings.HasPrefix(e.Key, "F") && len(e.Key) > 1 {
+		if accelMods(mods) || mods.Alt() || isCopilotKey(e) || strings.HasPrefix(e.Key, "F") && len(e.Key) > 1 {
 			b.shortcut(e)
 		}
 	}

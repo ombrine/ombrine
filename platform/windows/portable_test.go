@@ -29,6 +29,35 @@ func TestVKNames(t *testing.T) {
 	}
 }
 
+func TestF13ToF24(t *testing.T) {
+	cases := []struct {
+		sc   uint16
+		vk   uint32
+		want string
+	}{
+		{0x0064, 0x7C, "F13"},
+		{0x0065, 0x7D, "F14"},
+		{0x0066, 0x7E, "F15"},
+		{0x0067, 0x7F, "F16"},
+		{0x0068, 0x80, "F17"},
+		{0x0069, 0x81, "F18"},
+		{0x006A, 0x82, "F19"},
+		{0x006B, 0x83, "F20"},
+		{0x006C, 0x84, "F21"},
+		{0x006D, 0x85, "F22"},
+		{0x006E, 0x86, "F23"},
+		{0x0076, 0x87, "F24"},
+	}
+	for _, tc := range cases {
+		if got := scanToCode(tc.sc); got != tc.want {
+			t.Errorf("scanToCode(%#04x) = %q, want %q", tc.sc, got, tc.want)
+		}
+		if got := vkToKey(tc.vk); got != tc.want {
+			t.Errorf("vkToKey(%#02x) = %q, want %q", tc.vk, got, tc.want)
+		}
+	}
+}
+
 func TestUTF16(t *testing.T) {
 	var d utf16Decoder
 	if _, ok := d.feed(0xD83D); ok || !d.pending() {

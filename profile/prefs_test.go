@@ -95,6 +95,48 @@ func TestPrefsPersistence(t *testing.T) {
 	}
 }
 
+func TestPrefsCopilotKey(t *testing.T) {
+	dir := t.TempDir()
+	p, err := Open(Options{Dir: dir, CacheBytes: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Prefs().Get().CopilotKey; got != "" {
+		t.Fatalf("default CopilotKey = %q, want empty", got)
+	}
+	if err := p.Prefs().Update(func(pr *Prefs) { pr.CopilotKey = "find" }); err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+
+	p2, err := Open(Options{Dir: dir, CacheBytes: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2.Close()
+	if got := p2.Prefs().Get().CopilotKey; got != "find" {
+		t.Fatalf("reloaded CopilotKey = %q, want find", got)
+	}
+	// Invalid values are sanitized back to empty (default).
+	for _, bad := range []string{"BAD", "has space", "../etc", strings.Repeat("a", 65), "a\x00b"} {
+		if err := p2.Prefs().Update(func(pr *Prefs) { pr.CopilotKey = bad }); err != nil {
+			t.Fatal(err)
+		}
+		if got := p2.Prefs().Get().CopilotKey; got != "" {
+			t.Errorf("CopilotKey(%q) = %q, want sanitized empty", bad, got)
+		}
+	}
+	if err := p2.Prefs().Update(func(pr *Prefs) { pr.CopilotKey = "new-tab" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := p2.Prefs().Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if got := p2.Prefs().Get().CopilotKey; got != "" {
+		t.Fatalf("after Reset CopilotKey = %q, want empty", got)
+	}
+}
+
 func TestPrefsCorruption(t *testing.T) {
 	for name, content := range map[string]string{
 		"garbage":   "\x00\xffnot json{{{",

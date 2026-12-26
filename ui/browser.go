@@ -1410,6 +1410,9 @@ func (b *Browser) handleKey(e platform.KeyEvent) {
 	if e.Down && b.shortcut(e) {
 		return
 	}
+	if !e.Down && b.copilotBound(e) {
+		return
+	}
 	if t != nil && (t.dialog != nil || t.print != nil) && !b.addrFocus {
 		return // the page is blocked by its dialog or print preview
 	}
@@ -1459,6 +1462,9 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		return true
 	}
 	if b.macShortcut(e) { // appmenu.go: ⌘, and ⌘Y
+		return true
+	}
+	if b.copilotShortcut(e) { // copilot.go: Shift+Meta+F23
 		return true
 	}
 	switch {
