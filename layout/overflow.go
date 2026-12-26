@@ -258,13 +258,23 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 	}
 	if b.isScrollContainer() && b.Parent != nil {
 		// scrollable area: content plus the end padding, from the padding
-		// box origin
+		// box origin (extending in the scrollable overflow direction on each
+		// axis: negative X/Y for RTL, reversed flex, or vertical writing modes)
 		px, py := b.border.Left, b.border.Top
 		cw, ch := b.clientSize()
 		sw, sh := cw, ch
 		if !content.empty() {
-			sw = math.Max(sw, content.x1-px+b.padding.Right-b.sbW())
-			sh = math.Max(sh, content.y1-py+b.padding.Bottom-b.sbH())
+			negX, negY := scrollOverflowNeg(b)
+			if negX {
+				sw = math.Max(sw, px+cw-content.x0+b.padding.Left)
+			} else {
+				sw = math.Max(sw, content.x1-px+b.padding.Right-b.sbW())
+			}
+			if negY {
+				sh = math.Max(sh, py+ch-content.y0+b.padding.Top)
+			} else {
+				sh = math.Max(sh, content.y1-py+b.padding.Bottom-b.sbH())
+			}
 		}
 		sw, sh = clampf(sw), clampf(sh)
 		if sw != b.scrollW() || sh != b.scrollH() {
@@ -613,4 +623,37 @@ func (t *Tree) stickyOffset(b *Box) (float64, float64) {
 		}
 	}
 	return dx, dy
+}
+
+// scrollOverflowNeg reports whether the scrollable overflow direction of scroll
+// container b extends in the negative physical X / Y direction (CSS Overflow 3
+// §2.2, CSS Flexbox §5.1). Scoped to flex containers so non-flex scroll
+// behavior stays unchanged.
+func scrollOverflowNeg(b *Box) (negX, negY bool) {
+	cs := b.Style
+	if cs == nil || b.kind != kindFlex {
+		return false, false
+	}
+	rtl := cs.Direction == css.DirectionRtl
+	row := cs.FlexDirection == css.FlexDirectionRow || cs.FlexDirection == css.FlexDirectionRowReverse
+	dirRev := cs.FlexDirection == css.FlexDirectionRowReverse || cs.FlexDirection == css.FlexDirectionColumnReverse
+	wrapRev := cs.FlexWrap == css.FlexWrapWrapReverse
+	var logNegX, logNegY bool
+	if row {
+		logNegX = rtl != dirRev
+		logNegY = wrapRev
+	} else {
+		logNegX = rtl != wrapRev
+		logNegY = dirRev
+	}
+	switch b.vert {
+	case vertRL:
+		return !logNegY, logNegX
+	case vertLR:
+		return logNegY, logNegX
+	case vertSLR:
+		return logNegY, !logNegX
+	default:
+		return logNegX, logNegY
+	}
 }

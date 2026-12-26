@@ -123,6 +123,56 @@ func ContentWidthsH(it Item, cbW, cbH float64) (float64, float64) {
 	return it.ContentWidths(cbW)
 }
 
+// DefiniteHeightWidths is optionally implemented by Items whose intrinsic
+// widths can be computed with a forced/stretched definite content height
+// (e.g., a stretched flex item whose children resolve percentage heights
+// against its stretched height).
+type DefiniteHeightWidths interface {
+	ContentWidthsForcedH(cbW, contentH float64) (minContent, maxContent float64)
+}
+
+// ContentWidthsForcedH returns it's content widths treating contentH (>= 0)
+// as the item's own definite content-box height for its children's percentage
+// heights (CSS Flexbox §9.8 / CSS Sizing 3).
+func ContentWidthsForcedH(it Item, cbW, contentH float64) (float64, float64) {
+	if h, ok := it.(DefiniteHeightWidths); ok && contentH >= 0 {
+		return h.ContentWidthsForcedH(cbW, contentH)
+	}
+	return it.ContentWidths(cbW)
+}
+
+// IndefiniteHeightLayout is optionally implemented by Items so a column flex
+// container can lay out an item at its flexed border-box height h while
+// treating that height as indefinite for its descendants' percentage heights
+// (CSS Flexbox §9.8).
+type IndefiniteHeightLayout interface {
+	LayoutIndefiniteH(w, h, cbW, cbH float64) Result
+}
+
+// LayoutIndefiniteH lays out it at border-box size (w, h) while keeping its
+// own height indefinite for descendants' percentage height resolution.
+func LayoutIndefiniteH(it Item, w, h, cbW, cbH float64) Result {
+	if ih, ok := it.(IndefiniteHeightLayout); ok {
+		return ih.LayoutIndefiniteH(w, h, cbW, cbH)
+	}
+	return it.Layout(w, h, cbW, cbH)
+}
+
+// TableItem is optionally implemented by Items that are table wrappers
+// (CSS Tables 3: a table's used size cannot shrink below its min-content size
+// even when a smaller min-width / min-height is specified).
+type TableItem interface {
+	IsTable() bool
+}
+
+// IsTable reports whether it is a table wrapper item.
+func IsTable(it Item) bool {
+	if t, ok := it.(TableItem); ok {
+		return t.IsTable()
+	}
+	return false
+}
+
 // CompressedMinContent returns it's compressed min-content contribution
 // when it is a compressible replaced element (see Compressible).
 func CompressedMinContent(it Item) (float64, bool) {

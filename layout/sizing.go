@@ -611,14 +611,38 @@ func (l *lctx) replacedSizeMode(b *Box, cbW, cbH float64, intrinsic bool) (float
 	return clampf(math.Max(0, w) + bpw), clampf(math.Max(0, h) + bph)
 }
 
+// replacedFlexContentSize computes a replaced flex item's content-based
+// border-box size ignoring its own width/min-width/max-width (which the flex
+// algorithm applies after determining the flex base size).
+func (l *lctx) replacedFlexContentSize(b *Box, cbW, cbH float64) (float64, float64) {
+	orig := b.Style
+	if orig != nil && (!orig.Width.IsAuto() || !orig.MinWidth.IsAuto() || !orig.MaxWidth.IsNone()) {
+		s := orig.Clone()
+		s.Width = css.LengthAuto
+		s.MinWidth = css.LengthAuto
+		s.MaxWidth = css.LengthNone
+		b.Style = s
+		defer func() { b.Style = orig }()
+	}
+	return l.replacedSizeMode(b, cbW, cbH, false)
+}
+
 // definiteContentH returns b's definite content-box height if known.
 func (l *lctx) definiteContentH(b *Box, cbH, forcedH float64) (float64, bool) {
+	if l.indefH == b {
+		return 0, false
+	}
 	bp := b.border.V() + b.padding.V()
 	if forcedH >= 0 {
 		return math.Max(0, forcedH-bp), true
 	}
 	if b.abspos && b.H > 0 && b.Style.Height.IsAuto() && !b.Style.Top.IsAuto() && !b.Style.Bottom.IsAuto() {
 		return math.Max(0, b.H-bp), true
+	}
+	// Intrinsic min-height/max-height keywords depend on content height,
+	// so the container's height is indefinite until content is laid out.
+	if isIntrinsicHeightKeyword(b.Style.MinHeight) || isIntrinsicHeightKeyword(b.Style.MaxHeight) {
+		return 0, false
 	}
 	if h, ok := l.specH(b, cbH); ok {
 		lo, hi := l.minMaxH(b, cbH)
@@ -715,5 +739,15 @@ func (l *lctx) usedHeight(b *Box, contentH, cbH, forcedH float64) float64 {
 		}
 	}
 	lo, hi := l.minMaxH(b, cbH)
+	if isIntrinsicHeightKeyword(b.Style.MinHeight) {
+		lo = contentH + bp
+	}
+	if isIntrinsicHeightKeyword(b.Style.MaxHeight) {
+		hi = contentH + bp
+	}
 	return clampf(fc.ClampSize(h, lo, hi))
+}
+
+func isIntrinsicHeightKeyword(l css.Length) bool {
+	return l.Unit == css.UnitMinContent || l.Unit == css.UnitMaxContent || l.Unit == css.UnitFitContent
 }

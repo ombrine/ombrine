@@ -40,57 +40,419 @@ func Layout(c fc.Container, items []fc.Item) fc.ContainerResult {
 		st.resolveFlexible(st.items[ln.start:ln.end])
 	}
 	st.crossSizes()
+	if st.hasCollapsed {
+		st.collapseItems()
+	}
 	st.alignLines()
 	st.placeItems()
 	return st.result(res)
 }
 
+// collapseItems runs the second pass of CSS Flexbox §4.4 for visibility:collapse
+// flex items: each collapsed item turns into a zero-main-size strut preserving
+// its original line's cross size, and lines/flexing/cross-sizing are recomputed.
+func (st *state) collapseItems() {
+	for _, ln := range st.lines {
+		for _, f := range st.items[ln.start:ln.end] {
+			if f.collapsed {
+				f.strutCross = ln.cross
+				f.hyp = 0
+				f.base = 0
+				f.target = 0
+				f.mMainStart, f.mMainEnd = 0, 0
+				f.autoMainStart, f.autoMainEnd = false, false
+			}
+		}
+	}
+	st.collapsePass = true
+	if !st.row && st.cbH < 0 {
+		st.mainSize = fc.Indefinite
+	}
+	st.collectLines()
+	st.determineMainSize()
+	for _, ln := range st.lines {
+		st.resolveFlexible(st.items[ln.start:ln.end])
+	}
+	st.crossSizes()
+}
+
 // IntrinsicWidths returns the min-content and max-content widths of the
 // container's content box (c.ContentW is ignored).
 func IntrinsicWidths(c fc.Container, items []fc.Item) (minContent, maxContent float64) {
-	cs := styleOf(c.Style)
+	st := newState(c)
+	st.cbW = fc.Indefinite
 	if len(items) == 0 {
 		return 0, 0
 	}
-	row := cs.FlexDirection == css.FlexDirectionRow || cs.FlexDirection == css.FlexDirectionRowReverse
-	gap := fc.Gap(cs.ColumnGap, fc.Indefinite)
-	wrap := cs.FlexWrap != css.FlexWrapNowrap
-	var sumMin, sumMax, maxMin, maxMax float64
+	if !st.row {
+		return st.intrinsicColumnWidths(items)
+	}
+	return st.intrinsicRowWidths(items)
+}
+
+type rowEntry struct {
+	baseMin, baseMax float64
+	minC, maxC       float64
+	lo, hi           float64
+	grow, shrink     float64
+	mH               float64
+}
+
+// intrinsicRowWidths computes the min-content and max-content widths of a row
+// flex container per CSS Flexbox §9.9.1.
+func (st *state) intrinsicRowWidths(items []fc.Item) (float64, float64) {
+	gap := fc.Gap(st.cs.ColumnGap, fc.Indefinite)
+	wrap := !st.singleLine
+	entries := make([]rowEntry, 0, len(items))
 	for _, it := range items {
 		if it == nil {
 			continue
 		}
-		mn, mx := contribution(it)
-		sumMin += mn
-		sumMax += mx
-		maxMin = math.Max(maxMin, mn)
-		maxMax = math.Max(maxMax, mx)
+		cs := styleOf(it.Style())
+		if cs.Visibility == css.VisibilityCollapse {
+			continue
+		}
+		f := &item{it: it, cs: cs}
+		f.m, f.autoM = fc.Margins(cs, fc.Indefinite)
+		bp := fc.BorderPadding(cs, fc.Indefinite)
+		f.bp = fc.Edges{Top: nonneg(bp.Top), Right: nonneg(bp.Right), Bottom: nonneg(bp.Bottom), Left: nonneg(bp.Left)}
+		f.mainBP, f.crossBP = f.bp.H(), f.bp.V()
+		f.grow, f.shrink = factor(cs.FlexGrow), factor(cs.FlexShrink)
+		f.ratio = sanitizeRatio(it.AspectRatio())
+		if f.ratio == 0 {
+			f.ratio = sanitizeRatio(cs.AspectRatio.Ratio)
+		}
+		const top, bottom = 0, 2
+		if st.crossRev {
+			f.mCrossStart, f.mCrossEnd = f.m.Bottom, f.m.Top
+			f.autoCrossStart, f.autoCrossEnd = f.autoM[bottom], f.autoM[top]
+		} else {
+			f.mCrossStart, f.mCrossEnd = f.m.Top, f.m.Bottom
+			f.autoCrossStart, f.autoCrossEnd = f.autoM[top], f.autoM[bottom]
+		}
+		f.minCross, f.maxCross = fc.MinMaxHeight(cs, st.cbH, f.crossBP)
+		specH, hasSpecH := fc.Height(cs, st.cbH, f.crossBP)
+		f.crossAuto = !hasSpecH && cs.Height.Unit != css.UnitPercent && cs.Height.Unit != css.UnitCalc
+		st.resolveAlign(f)
+
+		var defCross float64
+		var hasDefCross, stretched bool
+		if hasSpecH {
+			defCross, hasDefCross = fc.ClampSize(specH, f.minCross, f.maxCross), true
+		} else if st.singleLine && st.cbH >= 0 && f.align == alignStretch && f.crossAuto && !f.autoCrossStart && !f.autoCrossEnd {
+			defCross = nonneg(fc.ClampSize(st.cbH-f.m.V(), f.minCross, f.maxCross))
+			hasDefCross, stretched = true, true
+		}
+
+		var rawMn, rawMx float64
+		if stretched {
+			rawMn, rawMx = fc.ContentWidthsForcedH(it, fc.Indefinite, math.Max(0, defCross-f.crossBP))
+		} else if st.cbH >= 0 {
+			rawMn, rawMx = fc.ContentWidthsH(it, fc.Indefinite, st.cbH)
+		} else {
+			rawMn, rawMx = it.ContentWidths(fc.Indefinite)
+		}
+		rawMn, rawMx = nonneg(rawMn), nonneg(rawMx)
+		if rawMx < rawMn {
+			rawMx = rawMn
+		}
+		f.minC, f.maxC, f.cwOK = rawMn, rawMx, true
+
+		mn, mx := rawMn, rawMx
+		if w, ok := fc.CompressedMinContent(it); ok {
+			mn = math.Min(w, mx)
+		}
+		lo, hi := f.minMaxWidth(fc.Indefinite, -1)
+
+		var specW float64
+		var hasSpecW bool
+		if cs.Width.Unit == css.UnitFitContent && cs.Width.Calc == nil {
+			// width: fit-content keeps mn for min-content and mx for max-content
+		} else if w, ok := f.widthProp(fc.Indefinite, -1); ok {
+			specW, hasSpecW = w, true
+		} else if f.ratio > 0 && hasDefCross {
+			specW, hasSpecW = st.transfer(f, defCross), true
+		}
+
+		if cs.MinWidth.IsAuto() && !isScrollContainer(cs) {
+			// Use compressed min-content mn here so compressible replaced
+			// elements (e.g. img with max-width: 100%) keep their CSS Sizing 3
+			// intrinsic min-width of 0 rather than applying natural-size auto
+			// minimum during intrinsic sizing.
+			cm := mn
+			if f.ratio > 0 {
+				if it.IsReplaced() && hasDefCross {
+					cm = st.transfer(f, defCross)
+				}
+				if !cs.MinHeight.IsAuto() {
+					cm = math.Max(cm, st.transfer(f, f.minCross))
+				}
+				if !math.IsInf(f.maxCross, 1) {
+					cm = math.Min(cm, st.transfer(f, f.maxCross))
+				}
+			}
+			if hasSpecW {
+				cm = math.Min(cm, specW)
+			} else if f.ratio > 0 && hasDefCross {
+				cm = math.Min(cm, st.transfer(f, defCross))
+			}
+			cm = math.Min(cm, hi)
+			lo = nonneg(math.Max(cm, lo))
+		}
+
+		fb := cs.FlexBasis
+		var baseMin, baseMax float64
+		switch {
+		case fb.IsAuto():
+			if hasSpecW {
+				baseMin, baseMax = specW, specW
+			} else if f.ratio > 0 && hasDefCross {
+				t := st.transfer(f, defCross)
+				baseMin, baseMax = t, t
+			} else {
+				// Content-based flex-basis uses min-content for min-content
+				// sizing and max-content for max-content sizing (§9.9.1).
+				baseMin, baseMax = mn, mx
+			}
+		case fb.Unit == css.UnitMinContent:
+			baseMin, baseMax = mn, mn
+		case fb.IsKeyword():
+			if f.ratio > 0 && hasDefCross {
+				t := st.transfer(f, defCross)
+				baseMin, baseMax = t, t
+			} else if fb.Unit == css.UnitContent || fb.Unit == css.UnitFitContent {
+				baseMin, baseMax = mn, mx
+			} else {
+				baseMin, baseMax = mx, mx
+			}
+		default:
+			if v, ok := fc.Length(fb, fc.Indefinite); ok {
+				t := toBorderBox(cs, v, f.mainBP)
+				baseMin, baseMax = t, t
+			} else if f.ratio > 0 && hasDefCross {
+				t := st.transfer(f, defCross)
+				baseMin, baseMax = t, t
+			} else {
+				baseMin, baseMax = mn, mx
+			}
+		}
+		baseMin = nonneg(math.Max(baseMin, f.mainBP))
+		baseMax = nonneg(math.Max(baseMax, f.mainBP))
+
+		var minC, maxC float64
+		if fb.IsAuto() {
+			if hasSpecW {
+				minC, maxC = specW, specW
+			} else {
+				minC, maxC = mn, mx
+			}
+		} else {
+			if hasSpecW {
+				minC, maxC = math.Max(mn, specW), math.Max(mx, specW)
+			} else {
+				minC, maxC = mn, mx
+			}
+		}
+		minC = fc.ClampSize(minC, lo, hi)
+		maxC = fc.ClampSize(maxC, lo, hi)
+
+		entries = append(entries, rowEntry{
+			baseMin: baseMin, baseMax: baseMax, minC: minC, maxC: maxC,
+			lo: lo, hi: hi,
+			grow: f.grow, shrink: f.shrink,
+			mH: f.m.H(),
+		})
 	}
-	n := float64(len(items))
-	gaps := gap * math.Max(n-1, 0)
-	switch {
-	case !row:
-		minContent, maxContent = maxMin, maxMax
-	case wrap:
-		minContent, maxContent = maxMin, sumMax+gaps
-	default:
-		minContent, maxContent = sumMin+gaps, sumMax+gaps
+	if len(entries) == 0 {
+		return 0, 0
 	}
-	minContent, maxContent = nonneg(minContent), nonneg(maxContent)
-	if maxContent < minContent {
-		maxContent = minContent
+	calc := func(isMin bool) float64 {
+		baseOf := func(e rowEntry) float64 {
+			if isMin {
+				return e.baseMin
+			}
+			return e.baseMax
+		}
+		if wrap && isMin {
+			var best float64
+			for _, e := range entries {
+				cb := fc.ClampSize(e.baseMin, e.lo, e.hi)
+				c := e.minC
+				if c > cb && e.grow == 0 {
+					c = cb
+				}
+				if c < cb && e.shrink == 0 {
+					c = cb
+				}
+				best = math.Max(best, nonneg(c+e.mH))
+			}
+			return best
+		}
+		var maxFrac, sumGrow float64
+		for _, e := range entries {
+			b := baseOf(e)
+			c := e.maxC
+			if isMin {
+				c = e.minC
+			}
+			sumGrow += e.grow
+			if c > b && e.grow > 0 {
+				diff := c - b
+				frac := diff / e.grow
+				if e.grow < 1 {
+					frac = diff * e.grow
+				}
+				if frac > maxFrac {
+					maxFrac = frac
+				}
+			}
+		}
+		var sum float64
+		if maxFrac > 0 {
+			if sumGrow < 1 {
+				for _, e := range entries {
+					sum += fc.ClampSize(baseOf(e), e.lo, e.hi) + e.mH
+				}
+				sum += maxFrac
+			} else {
+				for _, e := range entries {
+					sz := fc.ClampSize(baseOf(e)+maxFrac*e.grow, e.lo, e.hi)
+					sum += sz + e.mH
+				}
+			}
+		} else {
+			for _, e := range entries {
+				b := baseOf(e)
+				c := e.maxC
+				if isMin {
+					c = e.minC
+				}
+				cb := fc.ClampSize(b, e.lo, e.hi)
+				if c < cb && e.shrink > 0 {
+					sum += c + e.mH
+				} else {
+					sum += cb + e.mH
+				}
+			}
+		}
+		gaps := gap * math.Max(float64(len(entries)-1), 0)
+		return nonneg(sum + gaps)
 	}
-	return minContent, maxContent
+	mn, mx := calc(true), calc(false)
+	if mx < mn {
+		mx = mn
+	}
+	return mn, mx
+}
+
+// intrinsicColumnWidths computes the min-content and max-content widths of a
+// column flex container, including multi-line column-wrap containers whose
+// height or max-height is constrained (§9.9.2).
+func (st *state) intrinsicColumnWidths(items []fc.Item) (float64, float64) {
+	if st.singleLine || (st.cbH < 0 && math.IsInf(st.maxH, 1)) {
+		var maxMin, maxMax float64
+		for _, it := range items {
+			if it == nil {
+				continue
+			}
+			mn, mx := contribution(it, st.cbH)
+			maxMin = math.Max(maxMin, mn)
+			maxMax = math.Max(maxMax, mx)
+		}
+		maxMin, maxMax = nonneg(maxMin), nonneg(maxMax)
+		if maxMax < maxMin {
+			maxMax = maxMin
+		}
+		return maxMin, maxMax
+	}
+	// Multi-line column container with a definite height or max-height: break
+	// items into lines in order-modified document order and sum each line's
+	// cross width plus column gaps.
+	st.items = make([]*item, 0, len(items))
+	for _, it := range items {
+		if it == nil {
+			continue
+		}
+		st.items = append(st.items, &item{it: it, cs: styleOf(it.Style())})
+	}
+	if len(st.items) == 0 {
+		return 0, 0
+	}
+	sort.SliceStable(st.items, func(i, j int) bool { return st.items[i].cs.Order < st.items[j].cs.Order })
+	itemMin := make([]float64, len(st.items))
+	itemMax := make([]float64, len(st.items))
+	for i, f := range st.items {
+		cs := f.cs
+		f.m, f.autoM = fc.Margins(cs, fc.Indefinite)
+		bp := fc.BorderPadding(cs, fc.Indefinite)
+		f.bp = fc.Edges{Top: nonneg(bp.Top), Right: nonneg(bp.Right), Bottom: nonneg(bp.Bottom), Left: nonneg(bp.Left)}
+		f.mainBP, f.crossBP = f.bp.V(), f.bp.H()
+		f.grow, f.shrink = factor(cs.FlexGrow), factor(cs.FlexShrink)
+		f.ratio = sanitizeRatio(f.it.AspectRatio())
+		if f.ratio == 0 {
+			f.ratio = sanitizeRatio(cs.AspectRatio.Ratio)
+		}
+		const top, right, bottom, left = 0, 1, 2, 3
+		if st.mainRev {
+			f.mMainStart, f.mMainEnd = f.m.Bottom, f.m.Top
+			f.autoMainStart, f.autoMainEnd = f.autoM[bottom], f.autoM[top]
+		} else {
+			f.mMainStart, f.mMainEnd = f.m.Top, f.m.Bottom
+			f.autoMainStart, f.autoMainEnd = f.autoM[top], f.autoM[bottom]
+		}
+		if st.crossRev {
+			f.mCrossStart, f.mCrossEnd = f.m.Right, f.m.Left
+			f.autoCrossStart, f.autoCrossEnd = f.autoM[right], f.autoM[left]
+		} else {
+			f.mCrossStart, f.mCrossEnd = f.m.Left, f.m.Right
+			f.autoCrossStart, f.autoCrossEnd = f.autoM[left], f.autoM[right]
+		}
+		f.minMain, f.maxMain = fc.MinMaxHeight(cs, st.cbH, f.mainBP)
+		f.minCross, f.maxCross = f.minMaxWidth(fc.Indefinite, -1)
+		mn, mx := contribution(f.it, st.cbH)
+		itemMin[i], itemMax[i] = mn, mx
+		f.colW = nonneg(mx - f.m.H())
+	}
+	st.baseSizes()
+	st.collectLines()
+	crossGap := fc.Gap(st.cs.ColumnGap, fc.Indefinite)
+	var sumMin, sumMax float64
+	for _, ln := range st.lines {
+		var lMin, lMax float64
+		for i := ln.start; i < ln.end; i++ {
+			lMin = math.Max(lMin, itemMin[i])
+			lMax = math.Max(lMax, itemMax[i])
+		}
+		sumMin += lMin
+		sumMax += lMax
+	}
+	gaps := crossGap * math.Max(float64(len(st.lines)-1), 0)
+	sumMin = nonneg(sumMin + gaps)
+	sumMax = nonneg(sumMax + gaps)
+	if sumMax < sumMin {
+		sumMax = sumMin
+	}
+	return sumMin, sumMax
 }
 
 // contribution returns the outer min-/max-content width contributions of an
-// item (percentages resolve against an indefinite size).
-func contribution(it fc.Item) (float64, float64) {
+// item (percentages resolve against an indefinite width, and cbH for height).
+func contribution(it fc.Item, cbH float64) (float64, float64) {
 	f := &item{it: it, cs: styleOf(it.Style())}
 	f.m, _ = fc.Margins(f.cs, fc.Indefinite)
 	f.bp = fc.BorderPadding(f.cs, fc.Indefinite)
 	f.bp = fc.Edges{Top: nonneg(f.bp.Top), Right: nonneg(f.bp.Right), Bottom: nonneg(f.bp.Bottom), Left: nonneg(f.bp.Left)}
-	mn, mx := f.cw(fc.Indefinite)
+	var mn, mx float64
+	if cbH >= 0 {
+		mn, mx = fc.ContentWidthsH(it, fc.Indefinite, cbH)
+		mn, mx = nonneg(mn), nonneg(mx)
+		if mx < mn {
+			mx = mn
+		}
+		f.minC, f.maxC, f.cwOK = mn, mx, true
+	} else {
+		mn, mx = f.cw(fc.Indefinite)
+	}
 	if w, ok := fc.CompressedMinContent(it); ok {
 		// compressible replaced element (CSS Sizing 3 §5.2.2)
 		mn = math.Min(w, mx)
@@ -99,13 +461,10 @@ func contribution(it fc.Item) (float64, float64) {
 		// width: fit-content in an indefinite space: its min-content
 		// contribution is the min-content size and its max-content
 		// contribution the max-content size (CSS Sizing 3 §5.1, as
-		// Blink); widthProp would give max-content for both, so a
-		// flex container holding such an item could never shrink below
-		// the item's unwrapped text (a centered banner then overflowed
-		// on both sides)
+		// Blink)
 	} else if w, ok := f.widthProp(fc.Indefinite, -1); ok {
 		mn, mx = w, w
-	} else if w, ok := f.ratioWidth(); ok {
+	} else if w, ok := f.ratioWidth(cbH); ok {
 		mn, mx = w, w
 	}
 	lo, hi := f.minMaxWidth(fc.Indefinite, -1)
@@ -116,22 +475,20 @@ func contribution(it fc.Item) (float64, float64) {
 }
 
 // ratioWidth returns the border-box width an auto-width, non-replaced item
-// with an aspect ratio takes from its definite height (CSS Sizing 4 §5.1;
-// percentage heights are indefinite here), clamped by min-/max-height.
-// The layout package's block-flow contribution does the same (ratioWidth
-// in layout/sizing.go).
-func (f *item) ratioWidth() (float64, bool) {
+// with an aspect ratio takes from its definite height (CSS Sizing 4 §5.1),
+// clamped by min-/max-height.
+func (f *item) ratioWidth(cbH float64) (float64, bool) {
 	cs := f.cs
 	r := sanitizeRatio(cs.AspectRatio.Ratio)
 	if r <= 0 || !cs.Width.IsAuto() || f.it.IsReplaced() {
 		return 0, false
 	}
 	bpH, bpV := f.bp.H(), f.bp.V()
-	h, ok := fc.Height(cs, fc.Indefinite, bpV)
+	h, ok := fc.Height(cs, cbH, bpV)
 	if !ok {
 		return 0, false
 	}
-	lo, hi := fc.MinMaxHeight(cs, fc.Indefinite, bpV)
+	lo, hi := fc.MinMaxHeight(cs, cbH, bpV)
 	h = fc.ClampSize(h, lo, hi)
 	if cs.BoxSizing == css.BoxSizingBorderBox {
 		return nonneg(math.Max(h*r, bpH)), true
@@ -176,6 +533,9 @@ type state struct {
 
 	items []*item
 	lines []flexLine
+
+	hasCollapsed bool
+	collapsePass bool
 }
 
 func newState(c fc.Container) *state {
@@ -278,7 +638,14 @@ func (st *state) prepare(items []fc.Item) {
 		bpH, bpV := f.bp.H(), f.bp.V()
 		f.grow, f.shrink = factor(cs.FlexGrow), factor(cs.FlexShrink)
 		f.ratio = sanitizeRatio(f.it.AspectRatio())
+		if f.ratio == 0 {
+			f.ratio = sanitizeRatio(cs.AspectRatio.Ratio)
+		}
 		f.baseline, f.lastBaseline = math.NaN(), math.NaN()
+		if cs.Visibility == css.VisibilityCollapse {
+			f.collapsed = true
+			st.hasCollapsed = true
+		}
 
 		const top, right, bottom, left = 0, 1, 2, 3
 		if st.row {
@@ -297,12 +664,18 @@ func (st *state) prepare(items []fc.Item) {
 				f.mCrossStart, f.mCrossEnd = f.m.Top, f.m.Bottom
 				f.autoCrossStart, f.autoCrossEnd = f.autoM[top], f.autoM[bottom]
 			}
-			f.minMain, f.maxMain = f.minMaxWidth(st.cbW, math.Max(0, st.cbW-f.m.H()))
 			f.minCross, f.maxCross = fc.MinMaxHeight(cs, st.cbH, bpV)
 			_, ok := fc.Height(cs, st.cbH, bpV)
 			// an unresolvable percentage behaves as auto for sizing but is
 			// not auto: the item is not stretched (Chromium, Firefox)
 			f.crossAuto = !ok && cs.Height.Unit != css.UnitPercent && cs.Height.Unit != css.UnitCalc
+			st.resolveAlign(f)
+			if isIntrinsicKeyword(cs.MinWidth) || isIntrinsicKeyword(cs.MaxWidth) {
+				// Populate the height-aware content width cache before
+				// minMaxWidth resolves intrinsic keywords via f.cw.
+				st.itemCW(f)
+			}
+			f.minMain, f.maxMain = f.minMaxWidth(st.cbW, math.Max(0, st.cbW-f.m.H()))
 		} else {
 			f.mainBP, f.crossBP = bpV, bpH
 			if st.mainRev {
@@ -323,9 +696,7 @@ func (st *state) prepare(items []fc.Item) {
 			f.minCross, f.maxCross = f.minMaxWidth(st.cbW, math.Max(0, st.cbW-f.m.H()))
 			_, ok := f.widthProp(st.cbW, 0)
 			f.crossAuto = !ok
-		}
-		st.resolveAlign(f)
-		if !st.row {
+			st.resolveAlign(f)
 			f.colW = st.columnWidth(f)
 		}
 	}
@@ -355,7 +726,7 @@ func (st *state) resolveAlign(f *item) {
 	case css.AlignKeywordNormal, css.AlignKeywordStretch, css.AlignKeywordAuto, css.AlignKeywordLegacy:
 		f.align = alignStretch
 	case css.AlignKeywordBaseline:
-		if st.row && !autoCross {
+		if !autoCross {
 			f.align = alignBaseline
 		} else {
 			f.alignAt, f.alignSafe = selfStart(), true
@@ -420,14 +791,16 @@ func (st *state) crossSizeProp(f *item) (float64, bool) {
 }
 
 // transfer converts a border-box cross size to a border-box main size
-// through the item's aspect ratio (applied to the box-sizing box).
+// through the item's aspect ratio (applied to the box-sizing box for an
+// explicit non-auto aspect-ratio, or the content box for replaced elements'
+// natural ratios per CSS Sizing 4 §5.1).
 func (st *state) transfer(f *item, cross float64) float64 {
 	r := f.ratio
 	if r <= 0 {
 		return f.mainBP
 	}
 	var v float64
-	if f.cs.BoxSizing == css.BoxSizingBorderBox {
+	if f.borderBoxRatio() {
 		if st.row {
 			v = cross * r
 		} else {
@@ -490,6 +863,21 @@ func (st *state) definiteCross(f *item) (float64, bool) {
 	return 0, false
 }
 
+// itemCW returns f's content widths in st, resolving descendant percentage
+// heights against st.cbH (or f's definite stretched cross height for a
+// single-line row container with definite height).
+func (st *state) itemCW(f *item) (float64, float64) {
+	if st.row && st.cbH >= 0 {
+		stretchedH := fc.Indefinite
+		if st.singleLine && f.align == alignStretch && f.crossAuto && !f.autoCrossStart && !f.autoCrossEnd {
+			sh := nonneg(fc.ClampSize(st.cbH-f.mCrossStart-f.mCrossEnd, f.minCross, f.maxCross))
+			stretchedH = math.Max(0, sh-f.crossBP)
+		}
+		return f.cwH(st.cbW, st.cbH, stretchedH)
+	}
+	return f.cw(st.cbW)
+}
+
 // contentMain is the max-content main size of an item.
 func (st *state) contentMain(f *item) float64 {
 	if f.ratio > 0 {
@@ -498,7 +886,7 @@ func (st *state) contentMain(f *item) float64 {
 		}
 	}
 	if st.row {
-		_, mx := f.cw(st.cbW)
+		_, mx := st.itemCW(f)
 		if f.ratio > 0 {
 			// the cross min/max sizes transfer through the ratio (CSS
 			// Sizing 4 §5.1): an image with max-height: 80% of a definite
@@ -521,19 +909,22 @@ func (st *state) contentMain(f *item) float64 {
 // flexBase determines the flex base size (§9.2.3), border-box.
 func (st *state) flexBase(f *item) float64 {
 	b := f.cs.FlexBasis
+	f.baseDefinite = false
 	switch {
 	case b.IsAuto():
 		if v, ok := st.mainSizeProp(f); ok {
+			f.baseDefinite = true
 			return v
 		}
 	case b.Unit == css.UnitMinContent:
 		if st.row {
-			mn, _ := f.cw(st.cbW)
+			mn, _ := st.itemCW(f)
 			return mn
 		}
 	case b.IsKeyword():
 	default:
 		if v, ok := fc.Length(b, st.mainSize); ok {
+			f.baseDefinite = true
 			return toBorderBox(f.cs, v, f.mainBP)
 		}
 	}
@@ -541,23 +932,36 @@ func (st *state) flexBase(f *item) float64 {
 }
 
 // autoMinMain returns the used min main size, applying the automatic
-// minimum size of flex items (§4.5) when min-width/min-height is auto.
+// minimum size of flex items (§4.5) when min-width/min-height is auto (or
+// an intrinsic block-size keyword in column containers).
 func (st *state) autoMinMain(f *item) float64 {
 	cs := f.cs
 	minProp, minCrossProp := cs.MinWidth, cs.MinHeight
 	if !st.row {
 		minProp, minCrossProp = cs.MinHeight, cs.MinWidth
 	}
-	if !minProp.IsAuto() || isScrollContainer(cs) {
+	intrinsicBlockMin := !st.row && isIntrinsicKeyword(minProp)
+	if !minProp.IsAuto() && !intrinsicBlockMin {
+		return f.minMain
+	}
+	if minProp.IsAuto() && isScrollContainer(cs) {
 		return f.minMain
 	}
 	var content float64
 	if st.row {
-		content, _ = f.cw(st.cbW)
+		content, _ = st.itemCW(f)
 	} else {
 		content = st.measureContent(f)
 	}
 	if f.ratio > 0 {
+		if f.it.IsReplaced() {
+			if c, ok := st.definiteCross(f); ok {
+				// CSS Flexbox §4.5 / CSSWG #5663: a replaced aspect-ratio
+				// item's content size suggestion uses its definite (including
+				// stretched) cross size transferred through its ratio.
+				content = st.transfer(f, c)
+			}
+		}
 		if !minCrossProp.IsAuto() {
 			content = math.Max(content, st.transfer(f, f.minCross))
 		}
@@ -580,8 +984,21 @@ func (st *state) autoMinMain(f *item) float64 {
 // baseSizes computes flex base sizes and hypothetical main sizes.
 func (st *state) baseSizes() {
 	for _, f := range st.items {
+		if !st.row && isIntrinsicKeyword(f.cs.MaxHeight) {
+			f.maxMain = nonneg(math.Max(st.measureContent(f), f.mainBP))
+		}
 		f.base = nonneg(math.Max(st.flexBase(f), f.mainBP))
 		f.minMain = st.autoMinMain(f)
+		if fc.IsTable(f.it) {
+			// CSS Tables 3: a table's minimum main size is never smaller than
+			// its min-content size even when min-width/min-height is smaller.
+			if st.row {
+				mn, _ := st.itemCW(f)
+				f.minMain = math.Max(f.minMain, mn)
+			} else {
+				f.minMain = math.Max(f.minMain, st.measureContent(f))
+			}
+		}
 		f.hyp = nonneg(fc.ClampSize(f.base, f.minMain, f.maxMain))
 	}
 }
@@ -601,17 +1018,26 @@ func (st *state) collectLines() {
 	}
 	const eps = 1e-6
 	st.lines = st.lines[:0]
-	start, sum := 0, 0.0
+	start, sum, vis := 0, 0.0, 0
 	for i, f := range st.items {
+		if st.collapsePass && f.collapsed {
+			continue
+		}
 		outer := f.outerHyp()
+		gap := 0.0
+		if vis > 0 {
+			gap = st.mainGap
+		}
 		switch {
-		case i == start:
+		case vis == 0:
 			sum = outer
-		case sum+st.mainGap+outer > limit+eps:
+			vis = 1
+		case sum+gap+outer > limit+eps:
 			st.lines = append(st.lines, flexLine{start: start, end: i})
-			start, sum = i, outer
+			start, sum, vis = i, outer, 1
 		default:
-			sum += st.mainGap + outer
+			sum += gap + outer
+			vis++
 		}
 	}
 	st.lines = append(st.lines, flexLine{start: start, end: n})
@@ -626,10 +1052,17 @@ func (st *state) determineMainSize() {
 	var longest float64
 	for _, ln := range st.lines {
 		var s float64
+		vis := 0
 		for _, f := range st.items[ln.start:ln.end] {
+			if st.collapsePass && f.collapsed {
+				continue
+			}
 			s += f.outerHyp()
+			vis++
 		}
-		s += st.mainGap * float64(ln.end-ln.start-1)
+		if vis > 1 {
+			s += st.mainGap * float64(vis-1)
+		}
 		longest = math.Max(longest, s)
 	}
 	st.mainSize = nonneg(fc.ClampSize(longest, st.minH, st.maxH))
@@ -642,14 +1075,24 @@ func (st *state) resolveFlexible(line []*item) {
 		return
 	}
 	avail := st.mainSize
-	gaps := st.mainGap * float64(n-1)
+	vis := 0
 	var sumHyp float64
 	for _, f := range line {
+		if st.collapsePass && f.collapsed {
+			continue
+		}
 		sumHyp += f.outerHyp()
+		vis++
 	}
+	gaps := st.mainGap * math.Max(float64(vis-1), 0)
 	grow := sumHyp+gaps < avail
 
 	for _, f := range line {
+		if st.collapsePass && f.collapsed {
+			f.frozen = true
+			f.target = 0
+			continue
+		}
 		f.frozen = false
 		f.target = f.hyp
 		fac := f.shrink
@@ -663,6 +1106,9 @@ func (st *state) resolveFlexible(line []*item) {
 	freeSpace := func() float64 {
 		used := gaps
 		for _, f := range line {
+			if st.collapsePass && f.collapsed {
+				continue
+			}
 			sz := f.base
 			if f.frozen {
 				sz = f.target
@@ -748,12 +1194,20 @@ func (st *state) resolveFlexible(line []*item) {
 // container's cross size (§9.4).
 func (st *state) crossSizes() {
 	for _, f := range st.items {
+		if st.collapsePass && f.collapsed {
+			f.hypCross = 0
+			continue
+		}
 		if st.row {
 			r := f.layout(f.target, fc.Indefinite, st.cbW, st.cbH)
 			f.hypCross = r.Height
 			f.setBaselines(r)
 		} else {
 			f.hypCross = f.colW
+			// Column container cross-axis synthesized baseline (CSS Align 3):
+			// border-box left edge for first baseline, right edge for last.
+			f.baseline = 0
+			f.lastBaseline = f.hypCross
 		}
 	}
 	crossDefinite := !st.row || st.cbH >= 0
@@ -763,16 +1217,25 @@ func (st *state) crossSizes() {
 	}
 	for i := range st.lines {
 		ln := &st.lines[i]
+		ln.maxA, ln.maxB, ln.maxAL, ln.maxBL = 0, 0, 0, 0
 		var maxOuter float64
 		for _, f := range st.items[ln.start:ln.end] {
+			if st.collapsePass && f.collapsed {
+				maxOuter = math.Max(maxOuter, f.strutCross)
+				continue
+			}
 			outer := f.hypCross + f.mCrossStart + f.mCrossEnd
+			mStart := f.m.Top
+			if !st.row {
+				mStart = f.m.Left
+			}
 			switch f.align {
 			case alignBaseline:
-				a := f.m.Top + f.baseline
+				a := mStart + f.baseline
 				ln.maxA = math.Max(ln.maxA, a)
 				ln.maxB = math.Max(ln.maxB, outer-a)
 			case alignLastBaseline:
-				a := f.m.Top + f.lastBaseline
+				a := mStart + f.lastBaseline
 				ln.maxAL = math.Max(ln.maxAL, a)
 				ln.maxBL = math.Max(ln.maxBL, outer-a)
 			default:
@@ -899,6 +1362,12 @@ func (st *state) placeItems() {
 
 		// cross axis
 		for _, f := range line {
+			if st.collapsePass && f.collapsed {
+				f.cross = 0
+				f.crossOff = 0
+				f.layout(0, 0, st.cbW, st.cbH)
+				continue
+			}
 			stretched := false
 			if f.align == alignStretch && f.crossAuto && !f.autoCrossStart && !f.autoCrossEnd {
 				f.cross = nonneg(fc.ClampSize(lc-f.mCrossStart-f.mCrossEnd, f.minCross, f.maxCross))
@@ -911,7 +1380,31 @@ func (st *state) placeItems() {
 					f.setBaselines(f.layout(f.target, f.cross, st.cbW, st.cbH))
 				}
 			} else {
-				f.setBaselines(f.layout(f.cross, f.target, st.cbW, st.cbH))
+				var r fc.Result
+				// An item in an indefinite-height column container with an
+				// indefinite flex-basis keeps an indefinite height unless
+				// flex-grow expanded it to fill a min-height constraint
+				// (CSS Flexbox §9.8 / CSSWG #4852).
+				if st.cbH < 0 && !f.baseDefinite && !(f.grow > 0 && f.target > f.measH) {
+					if f.measOK && f.lastOK && !f.lastIndef && f.lastW == f.cross && f.lastH == fc.Indefinite && f.target == f.measH && f.cs.Height.IsAuto() {
+						// Already laid out during measure() at this exact width,
+						// natural height, and indefinite containing height.
+						r = f.lastRes
+					} else {
+						r = f.layoutIndefH(f.cross, f.target, st.cbW, st.cbH)
+					}
+				} else {
+					r = f.layout(f.cross, f.target, st.cbW, st.cbH)
+				}
+				// Column items' physical vertical baselines are needed for
+				// container baseline propagation (§8.5).
+				if f.align != alignBaseline && f.align != alignLastBaseline {
+					f.setBaselines(r)
+				} else {
+					// Keep cross-axis baseline for alignment below; we store
+					// the vertical baseline after computing crossOff.
+					f.lastRes = r
+				}
 			}
 
 			outer := f.cross + f.mCrossStart + f.mCrossEnd
@@ -931,12 +1424,12 @@ func (st *state) placeItems() {
 				logical = ms
 			case f.align == alignBaseline:
 				f.crossOff = ln.maxA - f.baseline
-				if st.wrapRev {
+				if st.crossRev {
 					f.crossOff += lc - (ln.maxA + ln.maxB)
 				}
 				physical = true
 			case f.align == alignLastBaseline:
-				if st.wrapRev {
+				if st.crossRev {
 					f.crossOff = ln.maxAL - f.lastBaseline
 				} else {
 					f.crossOff = lc - ln.maxBL - f.lastBaseline
@@ -952,6 +1445,9 @@ func (st *state) placeItems() {
 				}
 				logical = f.mCrossStart + p.offset(free)
 			}
+			if !st.row && (f.align == alignBaseline || f.align == alignLastBaseline) {
+				f.setBaselines(f.lastRes)
+			}
 			if !physical {
 				if st.crossRev {
 					f.crossOff = lc - logical - f.cross
@@ -962,10 +1458,14 @@ func (st *state) placeItems() {
 		}
 
 		// main axis
-		n := len(line)
-		used := st.mainGap * float64(n-1)
+		vis := 0
+		var used float64
 		nAuto := 0
 		for _, f := range line {
+			if st.collapsePass && f.collapsed {
+				continue
+			}
+			vis++
 			used += f.target + f.mMainStart + f.mMainEnd
 			if f.autoMainStart {
 				nAuto++
@@ -974,15 +1474,20 @@ func (st *state) placeItems() {
 				nAuto++
 			}
 		}
+		used += st.mainGap * math.Max(float64(vis-1), 0)
 		free := st.mainSize - used
 		var per float64
 		if free > 0 && nAuto > 0 {
 			per = free / float64(nAuto)
 			free = 0
 		}
-		off, between, _ := distribute(jc, free, n, st.wsMain, st.leftMain, st.rightMain)
+		off, between, _ := distribute(jc, free, vis, st.wsMain, st.leftMain, st.rightMain)
 		pos := off
 		for _, f := range line {
+			if st.collapsePass && f.collapsed {
+				f.mainPos = pos
+				continue
+			}
 			if f.autoMainStart {
 				pos += per
 			}
@@ -1027,36 +1532,58 @@ func (st *state) result(res fc.ContainerResult) fc.ContainerResult {
 	if len(st.lines) == 0 || len(st.items) == 0 {
 		return res
 	}
-	first := st.lines[0]
-	var fi *item
-	if st.row {
-		for _, f := range st.items[first.start:first.end] {
-			if f.align == alignBaseline {
-				fi = f
-				break
+	// A scroll container synthesizes its baseline from its margin-box edge
+	// rather than propagating its flex items' baselines (CSS Align 3 / §8.5).
+	if isScrollContainer(st.cs) {
+		return res
+	}
+	firstLineIdx, lastLineIdx := 0, len(st.lines)-1
+	if st.wrapRev {
+		firstLineIdx, lastLineIdx = lastLineIdx, firstLineIdx
+	}
+	pickItem := func(ln flexLine, last bool) *item {
+		if st.row {
+			want := alignBaseline
+			if last {
+				want = alignLastBaseline
+			}
+			if last {
+				for i := ln.end - 1; i >= ln.start; i-- {
+					if f := st.items[i]; !(st.collapsePass && f.collapsed) && f.align == want {
+						return f
+					}
+				}
+			} else {
+				for i := ln.start; i < ln.end; i++ {
+					if f := st.items[i]; !(st.collapsePass && f.collapsed) && f.align == want {
+						return f
+					}
+				}
 			}
 		}
+		// Pick the start-most (first baseline) or end-most (last baseline)
+		// non-collapsed item in the container's writing mode (reversing when
+		// dirRev is true: row-reverse / column-reverse).
+		fromEnd := last != st.dirRev
+		if fromEnd {
+			for i := ln.end - 1; i >= ln.start; i-- {
+				if f := st.items[i]; !(st.collapsePass && f.collapsed) {
+					return f
+				}
+			}
+		} else {
+			for i := ln.start; i < ln.end; i++ {
+				if f := st.items[i]; !(st.collapsePass && f.collapsed) {
+					return f
+				}
+			}
+		}
+		return nil
 	}
-	if fi == nil && first.end > first.start {
-		fi = st.items[first.start]
-	}
-	if fi != nil {
+	if fi := pickItem(st.lines[firstLineIdx], false); fi != nil {
 		res.Baseline = fc.Clamp(fi.physY + fi.baseline)
 	}
-	last := st.lines[len(st.lines)-1]
-	var la *item
-	if st.row {
-		for i := last.end - 1; i >= last.start; i-- {
-			if st.items[i].align == alignLastBaseline {
-				la = st.items[i]
-				break
-			}
-		}
-	}
-	if la == nil && last.end > last.start {
-		la = st.items[last.end-1]
-	}
-	if la != nil {
+	if la := pickItem(st.lines[lastLineIdx], true); la != nil {
 		res.LastBaseline = fc.Clamp(la.physY + la.lastBaseline)
 	}
 	return res

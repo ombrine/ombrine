@@ -151,10 +151,15 @@ type item struct {
 
 	ratio float64
 
+	collapsed    bool
+	strutCross   float64 // §4.4 strut cross size of a collapsed item
+	baseDefinite bool    // flex base size came from a definite size (§9.8)
+
 	// caches
 	cwOK       bool
 	minC, maxC float64
 	lastOK     bool
+	lastIndef  bool
 	lastW      float64
 	lastH      float64
 	lastRes    fc.Result
@@ -176,9 +181,30 @@ func (f *item) cw(cbW float64) (float64, float64) {
 	return f.minC, f.maxC
 }
 
+// cwH returns ContentWidths resolving descendant percentage heights against
+// cbH (< 0: indefinite) or stretchedH (>= 0: item's own definite content H).
+func (f *item) cwH(cbW, cbH, stretchedH float64) (float64, float64) {
+	if !f.cwOK {
+		var mn, mx float64
+		if stretchedH >= 0 {
+			mn, mx = fc.ContentWidthsForcedH(f.it, cbW, stretchedH)
+		} else if cbH >= 0 {
+			mn, mx = fc.ContentWidthsH(f.it, cbW, cbH)
+		} else {
+			mn, mx = f.it.ContentWidths(cbW)
+		}
+		mn, mx = nonneg(mn), nonneg(mx)
+		if mx < mn {
+			mx = mn
+		}
+		f.minC, f.maxC, f.cwOK = mn, mx, true
+	}
+	return f.minC, f.maxC
+}
+
 // layout calls Item.Layout unless the previous call had identical sizes.
 func (f *item) layout(w, h, cbW, cbH float64) fc.Result {
-	if f.lastOK && f.lastW == w && f.lastH == h {
+	if f.lastOK && !f.lastIndef && f.lastW == w && f.lastH == h {
 		return f.lastRes
 	}
 	r := f.it.Layout(w, h, cbW, cbH)
@@ -190,7 +216,25 @@ func (f *item) layout(w, h, cbW, cbH float64) fc.Result {
 	}
 	r.Baseline = sanitizeBaseline(r.Baseline)
 	r.LastBaseline = sanitizeBaseline(r.LastBaseline)
-	f.lastOK, f.lastW, f.lastH, f.lastRes = true, w, h, r
+	f.lastOK, f.lastIndef, f.lastW, f.lastH, f.lastRes = true, false, w, h, r
+	return r
+}
+
+// layoutIndefH calls fc.LayoutIndefiniteH for a column flex item whose flexed
+// height is indefinite for its descendants' percentage heights (§9.8).
+func (f *item) layoutIndefH(w, h, cbW, cbH float64) fc.Result {
+	if f.lastOK && f.lastIndef && f.lastW == w && f.lastH == h {
+		return f.lastRes
+	}
+	r := fc.LayoutIndefiniteH(f.it, w, h, cbW, cbH)
+	r.Height = nonneg(r.Height)
+	r.ContentHeight = fc.Clamp(nonneg(r.ContentHeight))
+	if h >= 0 {
+		r.Height = h
+	}
+	r.Baseline = sanitizeBaseline(r.Baseline)
+	r.LastBaseline = sanitizeBaseline(r.LastBaseline)
+	f.lastOK, f.lastIndef, f.lastW, f.lastH, f.lastRes = true, true, w, h, r
 	return r
 }
 
@@ -252,6 +296,19 @@ func (f *item) minMaxWidth(cbW, avail float64) (lo, hi float64) {
 		hi = v
 	}
 	return lo, hi
+}
+
+// isIntrinsicHeightKeyword reports whether l is min-content, max-content,
+// or fit-content.
+func isIntrinsicKeyword(l css.Length) bool {
+	return l.Unit == css.UnitMinContent || l.Unit == css.UnitMaxContent || l.Unit == css.UnitFitContent
+}
+
+// borderBoxRatio reports whether the item's aspect ratio applies to its
+// border box rather than its content box (CSS Sizing 4 §5.1: natural ratios
+// of replaced elements always apply to the content box).
+func (f *item) borderBoxRatio() bool {
+	return f.cs.BoxSizing == css.BoxSizingBorderBox && f.cs.AspectRatio.Ratio > 0 && (!f.cs.AspectRatio.Auto || !f.it.IsReplaced())
 }
 
 // sanitizeRatio returns a usable aspect ratio or 0.

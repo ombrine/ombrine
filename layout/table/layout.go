@@ -80,7 +80,9 @@ func (g *grid) layout(W float64, colW []float64, cbH float64) Result {
 	// percentage row/cell heights resolve against the table's definite
 	// height (minus borders, padding and spacing), as in browsers
 	pctBase := fc.Indefinite
-	if sh, ok := fc.Height(g.cs, cbH, g.bp.V()); ok {
+	if g.t.HasForcedHeight {
+		pctBase = nonNeg(g.t.ForcedHeight - g.bp.V() - g.spacingV())
+	} else if sh, ok := fc.Height(g.cs, cbH, g.bp.V()); ok {
 		pctBase = nonNeg(sh - g.spacingV())
 	}
 	for r := range g.rows {
@@ -158,12 +160,17 @@ func (g *grid) layout(W float64, colW []float64, cbH float64) Result {
 		sum += h
 	}
 	H := sum + g.spacingV() + g.bp.V()
+	res.ContentHeight = nonNeg(H)
 	target := H
-	if sh, ok := fc.Height(g.cs, cbH, g.bp.V()); ok {
-		target = math.Max(target, nonNeg(sh))
-	}
-	if lo, _ := fc.MinMaxHeight(g.cs, cbH, g.bp.V()); lo > target {
-		target = nonNeg(lo)
+	if g.t.HasForcedHeight {
+		target = math.Max(target, nonNeg(g.t.ForcedHeight))
+	} else {
+		if sh, ok := fc.Height(g.cs, cbH, g.bp.V()); ok {
+			target = math.Max(target, nonNeg(sh))
+		}
+		if lo, _ := fc.MinMaxHeight(g.cs, cbH, g.bp.V()); lo > target {
+			target = nonNeg(lo)
+		}
 	}
 	if target > H {
 		if g.nVisRows > 0 {

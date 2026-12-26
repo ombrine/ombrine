@@ -508,6 +508,28 @@ func (g *grid) specWidth(cbW float64) (float64, bool) {
 func (g *grid) widths(cbW, availW float64) (float64, []float64) {
 	bpH := g.bp.H()
 	sp := g.spacingH()
+	if g.t.HasForcedWidth {
+		w := nonNeg(g.t.ForcedWidth)
+		if mw := g.t.MinWidth; finite(mw) && mw > w {
+			w = fc.Clamp(mw)
+		}
+		if g.cs.TableLayout == css.TableLayoutFixed {
+			w = math.Max(w, bpH)
+			cols := g.fixedColumns(w - bpH - sp)
+			sum := 0.0
+			for _, v := range cols {
+				sum += v
+			}
+			return g.collapseCols(nonNeg(math.Max(w, sum+sp+bpH)), cols)
+		}
+		cons := g.visConstraints()
+		mn, _ := gridMinMax(cons)
+		tmin := mn + sp + bpH
+		if w < tmin {
+			w = tmin
+		}
+		return g.collapseCols(w, distribute(w-bpH-sp, cons))
+	}
 	spec, hasSpec := g.specWidth(cbW)
 	if hasSpec && g.cs.TableLayout == css.TableLayoutFixed {
 		lo, hi := fc.MinMaxWidth(g.cs, cbW, bpH)

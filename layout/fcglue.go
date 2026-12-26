@@ -22,15 +22,117 @@ type item struct {
 	hasLast bool
 }
 
-func (it *item) Style() *css.ComputedStyle { return it.b.Style }
+func (it *item) Style() *css.ComputedStyle {
+	b := it.b
+	if b.kind == kindTableWrapper && b.Parent != nil && b.Parent.kind == kindFlex && b.Style != nil {
+		if g := tableGrid(b); g != nil && g.Style != nil {
+			return flexTableStyle(b, g)
+		}
+	}
+	return b.Style
+}
 
-func (it *item) ContentWidths(cbW float64) (float64, float64) { return it.l.contentWidths(it.b, cbW) }
+// flexTableStyle merges a table wrapper's flex/margin/alignment properties
+// with its inner table grid's border, padding, box-sizing and sizing
+// properties so the flex algorithm sizes the table item accurately.
+func flexTableStyle(w, g *Box) *css.ComputedStyle {
+	s := w.Style.Clone()
+	gs := g.Style
+	s.BorderTopWidth, s.BorderRightWidth, s.BorderBottomWidth, s.BorderLeftWidth = gs.BorderTopWidth, gs.BorderRightWidth, gs.BorderBottomWidth, gs.BorderLeftWidth
+	s.BorderTopStyle, s.BorderRightStyle, s.BorderBottomStyle, s.BorderLeftStyle = gs.BorderTopStyle, gs.BorderRightStyle, gs.BorderBottomStyle, gs.BorderLeftStyle
+	if gs.BorderCollapse != css.BorderCollapseCollapse {
+		s.PaddingTop, s.PaddingRight, s.PaddingBottom, s.PaddingLeft = gs.PaddingTop, gs.PaddingRight, gs.PaddingBottom, gs.PaddingLeft
+	}
+	s.BoxSizing = gs.BoxSizing
+	s.Width, s.MinWidth, s.MaxWidth = gs.Width, gs.MinWidth, gs.MaxWidth
+	// Only forward table height when there are no captions; with captions
+	// the wrapper height is the sum of the table grid and caption heights.
+	if len(w.Kids) == 1 {
+		s.Height, s.MinHeight, s.MaxHeight = gs.Height, gs.MinHeight, gs.MaxHeight
+	}
+	return s
+}
+
+func (it *item) ContentWidths(cbW float64) (float64, float64) {
+	if it.b.kind == kindTableWrapper && it.b.Parent != nil && it.b.Parent.kind == kindFlex {
+		return it.l.tableFlexContentWidths(it.b, cbW)
+	}
+	return it.l.contentWidths(it.b, cbW)
+}
 
 // ContentWidthsH implements fc.HeightAwareWidths: the intrinsic widths
 // with percentage heights resolved against cbH (< 0: indefinite).
 func (it *item) ContentWidthsH(cbW, cbH float64) (float64, float64) {
+	if it.b.kind == kindTableWrapper && it.b.Parent != nil && it.b.Parent.kind == kindFlex {
+		return it.l.tableFlexContentWidths(it.b, cbW)
+	}
 	return it.l.contentWidthsH(it.b, cbW, cbH)
 }
+
+// ContentWidthsForcedH implements fc.DefiniteHeightWidths: the intrinsic widths
+// treating contentH as the item's own definite content-box height for its
+// children's percentage heights.
+func (it *item) ContentWidthsForcedH(cbW, contentH float64) (float64, float64) {
+	if it.b.kind == kindTableWrapper && it.b.Parent != nil && it.b.Parent.kind == kindFlex {
+		return it.l.tableFlexContentWidths(it.b, cbW)
+	}
+	return it.l.contentWidthsForcedH(it.b, cbW, contentH)
+}
+
+// tableFlexContentWidths returns a table wrapper flex item's content-based
+// min/max widths, ignoring the table's own width/min-width/max-width.
+func (l *lctx) tableFlexContentWidths(w *Box, cbW float64) (float64, float64) {
+	g := tableGrid(w)
+	var mn, mx float64
+	if g != nil {
+		t, _ := l.buildTable(g)
+		mn, mx = table.ContentWidths(t, cbW)
+	}
+	for _, c := range w.Kids {
+		if c.kind == kindTable || c.abspos {
+			continue
+		}
+		cmn, _ := l.contribution(c, cbW)
+		mn = math.Max(mn, cmn)
+	}
+	if mx < mn {
+		mx = mn
+	}
+	return clampf(mn), clampf(mx)
+}
+
+// LayoutIndefiniteH implements fc.IndefiniteHeightLayout: lays out the item
+// at border-box size (w, h) while keeping its own height indefinite for its
+// descendants' percentage height resolution (CSS Flexbox §9.8).
+func (it *item) LayoutIndefiniteH(w, h, cbW, cbH float64) fc.Result {
+	it.lastCBW, it.lastCBH, it.hasLast = cbW, cbH, true
+	l, b := it.l, it.b
+	if l.mmHOK {
+		defer l.setBasisH(l.mmH, l.mmHOK)
+		l.setBasisH(0, false)
+	}
+	prev := l.indefH
+	l.indefH = b
+	defer func() {
+		l.indefH = prev
+		// Do not let a subsequent definite-height layout of b reuse this
+		// indefinite-height cached layout (percentage-heights-019.html).
+		if b.lc != nil {
+			b.lc.valid = false
+		}
+	}()
+	b.pend = false
+	if m := b.memo; m != nil {
+		m.cur = 0
+	}
+	if b.lc != nil {
+		b.lc.valid = false
+	}
+	return it.layout(w, h, cbW, cbH)
+}
+
+// IsTable implements fc.TableItem.
+func (it *item) IsTable() bool { return it.b.kind == kindTableWrapper }
 
 // CompressedMinContent implements fc.Compressible.
 func (it *item) CompressedMinContent() (float64, bool) { return compressedMin(it.b) }
@@ -264,6 +366,12 @@ func (it *item) AspectRatio() float64 {
 	if b.kind == kindReplaced {
 		r := it.l.natural(b)
 		if r.ratio > 0 {
+			if inVerticalRoot(b) {
+				// Inside a vertical writing-mode root, width and height are
+				// swapped into logical space, so the physical natural aspect
+				// ratio (w/h) inverts to (h/w).
+				return 1 / r.ratio
+			}
 			return r.ratio
 		}
 	}
@@ -651,8 +759,9 @@ func (l *lctx) tableWrapperWidth(w *Box, cbW, avail float64) float64 {
 }
 
 // layoutTableWrapper lays out the captions and grid box of a table wrapper
-// whose width has been determined.
-func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
+// whose width has been determined. forcedH >= 0 forces the wrapper's target
+// height (flex/grid stretched or flexed height).
+func (l *lctx) layoutTableWrapper(w *Box, cbH, forcedH float64) {
 	g := tableGrid(w)
 	y := 0.0
 	if g == nil {
@@ -661,11 +770,28 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 	}
 	cbW := w.lastCBW
 	t, tb := l.buildTable(g)
+	isFlexItem := w.Parent != nil && w.Parent.kind == kindFlex && !w.abspos
+	if isFlexItem {
+		t.HasForcedWidth = true
+		t.ForcedWidth = w.W
+	}
+	captionsH := 0.0
 	for _, c := range w.Kids {
 		if c.kind != kindTable && !c.abspos {
 			cmn, _ := l.contribution(c, cbW)
 			t.MinWidth = math.Max(t.MinWidth, cmn)
+			if forcedH >= 0 || isFlexItem {
+				l.resolveEdges(c, w.W)
+				c.W = l.blockWidth(c, w.W, w.W)
+				c.X = c.margin.Left
+				l.layoutInside(c, nil, 0, 0, -1, -1)
+				captionsH += c.margin.Top + c.H + c.margin.Bottom
+			}
 		}
+	}
+	if forcedH >= 0 {
+		t.HasForcedHeight = true
+		t.ForcedHeight = math.Max(0, forcedH-captionsH)
 	}
 	l.resolveEdges(g, math.Max(cbW, 0))
 	res := table.Layout(t, cbW, cbH, w.W)
@@ -749,17 +875,21 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 			l.registerAbs(c)
 			continue
 		}
-		l.resolveEdges(c, w.W)
-		c.W = l.blockWidth(c, w.W, w.W)
-		c.X = c.margin.Left
+		if !(forcedH >= 0 || isFlexItem) {
+			l.resolveEdges(c, w.W)
+			c.W = l.blockWidth(c, w.W, w.W)
+			c.X = c.margin.Left
+			l.layoutInside(c, nil, 0, 0, -1, -1)
+			captionsH += c.margin.Top + c.H + c.margin.Bottom
+		}
 		y += c.margin.Top
 		c.Y = y
-		l.layoutInside(c, nil, 0, 0, -1, -1)
 		y += c.H + c.margin.Bottom
 	}
 	// center the grid box when captions are wider
 	g.X = 0
 	w.H = y
+	w.autoH = clampf(captionsH + res.ContentHeight)
 	if l.isAbsCB(g) {
 		l.layoutAbsFor(g)
 	}

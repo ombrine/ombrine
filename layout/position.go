@@ -522,7 +522,7 @@ func (l *lctx) layoutAbsBox(c *Box, cb *Box, ap *anchorPlace) {
 // §4.1) by justify-content and align-self.
 func flexStaticAlign(c *Box) (ax, ay float64, ok bool) {
 	p := c.Parent
-	if p == nil || p.kind != kindFlex {
+	if p == nil || p.kind != kindFlex || p.Style == nil || c.Style == nil {
 		return 0, 0, false
 	}
 	ps := p.Style
@@ -538,6 +538,7 @@ func flexStaticAlign(c *Box) (ax, ay float64, ok bool) {
 	if !column && rtl {
 		inlineStart = 1
 	}
+	vk := vertKind(ps.WritingMode)
 	var main float64
 	switch ps.JustifyContent.Keyword {
 	case css.AlignKeywordFlexEnd:
@@ -551,12 +552,24 @@ func flexStaticAlign(c *Box) (ax, ay float64, ok bool) {
 	case css.AlignKeywordLeft:
 		if !column {
 			main = 0
+		} else if vk != vertNone {
+			if vk == vertRL {
+				main = 1 - inlineStart
+			} else {
+				main = inlineStart
+			}
 		} else {
 			main = inlineStart
 		}
 	case css.AlignKeywordRight:
 		if !column {
 			main = 1
+		} else if vk != vertNone {
+			if vk == vertRL {
+				main = inlineStart
+			} else {
+				main = 1 - inlineStart
+			}
 		} else {
 			main = inlineStart
 		}
@@ -576,25 +589,67 @@ func flexStaticAlign(c *Box) (ax, ay float64, ok bool) {
 	if a.Keyword == css.AlignKeywordAuto {
 		a = ps.AlignItems
 	}
+	if vk != vertNone && (a.Keyword == css.AlignKeywordSelfStart || a.Keyword == css.AlignKeywordSelfEnd) {
+		a = mapChildSelfAlign(a, c.Style, ps, vk)
+	}
+	selfStart := 0.0
+	if column && c.Style.Direction == css.DirectionRtl {
+		selfStart = 1
+	}
 	var cross float64
 	switch a.Keyword {
 	case css.AlignKeywordFlexEnd:
 		cross = 1 - crossStart
 	case css.AlignKeywordCenter, css.AlignKeywordAnchorCenter:
 		cross = 0.5
-	case css.AlignKeywordStart, css.AlignKeywordSelfStart:
+	case css.AlignKeywordStart, css.AlignKeywordBaseline:
 		cross = wmStart
-	case css.AlignKeywordEnd, css.AlignKeywordSelfEnd:
+	case css.AlignKeywordEnd, css.AlignKeywordLastBaseline:
 		cross = 1 - wmStart
-	case css.AlignKeywordLastBaseline:
-		cross = 1 - crossStart
+	case css.AlignKeywordSelfStart:
+		cross = selfStart
+	case css.AlignKeywordSelfEnd:
+		cross = 1 - selfStart
+	case css.AlignKeywordLeft:
+		if column {
+			cross = 0
+		} else if vk != vertNone {
+			if vk == vertRL {
+				cross = 1 - wmStart
+			} else {
+				cross = wmStart
+			}
+		} else {
+			cross = wmStart
+		}
+	case css.AlignKeywordRight:
+		if column {
+			cross = 1
+		} else if vk != vertNone {
+			if vk == vertRL {
+				cross = wmStart
+			} else {
+				cross = 1 - wmStart
+			}
+		} else {
+			cross = wmStart
+		}
 	default:
 		cross = crossStart
 	}
+	lx, ly := main, cross
 	if column {
-		return cross, main, true
+		lx, ly = cross, main
 	}
-	return main, cross, true
+	switch vk {
+	case vertRL:
+		return 1 - ly, lx, true
+	case vertLR:
+		return ly, lx, true
+	case vertSLR:
+		return ly, 1 - lx, true
+	}
+	return lx, ly, true
 }
 
 // gridStaticAlign returns where the static position of abspos box c, a

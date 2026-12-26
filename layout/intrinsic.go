@@ -84,20 +84,26 @@ func (l *lctx) contentWidthsH(b *Box, cbW, cbH float64) (float64, float64) {
 	return l.contentWidths(b, cbW)
 }
 
+// contentWidthsForcedH computes b's intrinsic widths treating contentH (>= 0)
+// as b's own definite content-box height for its children's percentage
+// heights (used for stretched flex items during intrinsic sizing).
+func (l *lctx) contentWidthsForcedH(b *Box, cbW, contentH float64) (float64, float64) {
+	if contentH < 0 {
+		return l.contentWidths(b, cbW)
+	}
+	defer l.setBasisH(l.mmH, l.mmHOK)
+	l.setBasisH(contentH, true)
+	return l.contentWidthsUncached(b, cbW, contentH)
+}
+
 // contentWidthsUncached computes contentWidths; basisH (< 0: none) is
 // b's percentage-resolution height.
 func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, float64) {
 	l.depth++
 	defer func() { l.depth-- }()
-	if basisH >= 0 {
-		l.work++
-		l.t.tick()
-		if l.overBudget() {
-			l.degraded++
-			return 0, 0
-		}
-	}
-	if l.depth > maxLayoutDepth {
+	l.work++
+	l.t.tick()
+	if l.depth > maxLayoutDepth || l.overBudget() {
 		l.degraded++
 		return 0, 0
 	}
@@ -130,8 +136,16 @@ func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, floa
 			sizeCBW = -1 // a percentage width behaves as auto here
 		}
 		// a ratio-only box contributes 0, except as a flex item, whose
-		// content-based flex basis fills the container (as in Blink)
-		w, _ := l.replacedSizeMode(b, sizeCBW, basisH, b.Parent == nil || b.Parent.kind != kindFlex)
+		// content-based flex basis fills the container (as in Blink).
+		// For a flex item, fc.Item.ContentWidths ignores the item's own
+		// width/min-width/max-width (flex applies those itself, so min-width
+		// must not inflate the flex base size).
+		var w float64
+		if b.Parent != nil && b.Parent.kind == kindFlex {
+			w, _ = l.replacedFlexContentSize(b, sizeCBW, basisH)
+		} else {
+			w, _ = l.replacedSizeMode(b, sizeCBW, basisH, true)
+		}
 		b.border, b.padding, b.margin = saved, savedP, savedM
 		// the min-content size of a replaced element is its natural size
 		// even when it is compressible (contribution applies that, and
@@ -176,6 +190,15 @@ func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, floa
 		items := l.fcItems(b)
 		c := fc.Container{Style: b.Style, ContentW: -1, ContentH: -1, MaxH: math.Inf(1), Tracks: l.gridMeter()}
 		if b.kind == kindFlex {
+			if ch, ok := l.childBasisH(b, basisH); ok {
+				c.ContentH = ch
+			}
+			bpV := fc.Border(b.Style).V() + fc.Padding(b.Style, 0).V()
+			lo, hi := l.minMaxH(b, basisH)
+			c.MinH = math.Max(0, lo-bpV)
+			if !math.IsInf(hi, 1) {
+				c.MaxH = math.Max(0, hi-bpV)
+			}
 			mn, mx = flex.IntrinsicWidths(c, items)
 		} else {
 			bpV := fc.Border(b.Style).V() + fc.Padding(b.Style, 0).V()

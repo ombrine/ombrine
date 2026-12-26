@@ -394,6 +394,7 @@ func defineShorthands() {
 	alias("-webkit-flex-flow", "flex-flow")
 	reg("flex", []string{"flex-grow", "flex-shrink", "flex-basis"}, func(p *vcur) (tokMap, bool) {
 		m := tokMap{}
+		saved := p.i
 		if k, ok := p.keyword("none", "auto"); ok && p.done() {
 			if k == "none" {
 				m[pid("flex-grow")], m[pid("flex-shrink")] = identOrNum("0"), identOrNum("0")
@@ -403,7 +404,11 @@ func defineShorthands() {
 			m[pid("flex-basis")] = identCV("auto")
 			return m, true
 		} else if ok {
-			return nil, false
+			if k == "none" {
+				return nil, false
+			}
+			// "auto" may be followed by <flex-grow> [<flex-shrink>] (CSS Flexbox §7.1)
+			p.i = saved
 		}
 		gotNums, gotBasis := false, false
 		for !p.done() {

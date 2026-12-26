@@ -2,6 +2,7 @@ package flex
 
 import (
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -711,4 +712,229 @@ func TestFreezeLoopWorstCase(t *testing.T) {
 	if math.Abs(sum-W) > 1e-3 {
 		t.Errorf("sum of widths %v, want %v", sum, W)
 	}
+}
+
+func TestIntrinsicWidthsFlexBasisAndFactors(t *testing.T) {
+	// CSS Flexbox §9.9.1: definite flex-basis with flex-shrink: 0 sets min-content.
+	c := container(0, fc.Indefinite)
+	a := newFake(0, 0, 10, flex(1, 0, css.Px(100)))
+	mn, mx := IntrinsicWidths(c, items(a))
+	check(t, "inflexible basis min", mn, 100)
+	check(t, "inflexible basis max", mx, 100)
+
+	// flex-grow: 0 caps contribution at flex-basis even when content is larger.
+	b := newFake(200, 200, 10, flex(0, 1, css.Px(100)), func(cs *css.ComputedStyle) { cs.MinWidth = css.Px(0) })
+	mn, mx = IntrinsicWidths(c, items(b))
+	check(t, "no-grow min", mn, 100)
+	check(t, "no-grow max", mx, 100)
+
+	// Fractional flex-grow (< 1) and >= 1 (CSSWG #7189).
+	cases := []struct {
+		g1, g2, want float64
+	}{
+		{0, 0, 300},
+		{0, 0.1, 310},
+		{0.1, 0.1, 330},
+		{0.4, 0.4, 420},
+		{0.5, 0.5, 450},
+		{0.75, 0.75, 637.5},
+		{1, 1, 900},
+		{0.2, 2, 432},
+	}
+	for _, tc := range cases {
+		f1 := newFake(100, 100, 10, width(500), flex(tc.g1, 1, css.Px(200)))
+		f2 := newFake(100, 100, 10, width(200), flex(tc.g2, 0, css.Px(100)))
+		mn, _ := IntrinsicWidths(c, items(f1, f2))
+		check(t, "flex-grow intrinsic", mn, tc.want)
+	}
+
+	// Content-based flex: 0 0 auto uses min-content for min-content sizing.
+	d := newFake(10, 20, 10, flex(0, 0, css.LengthAuto))
+	mn, mx = IntrinsicWidths(c, items(d))
+	check(t, "0 0 auto min", mn, 10)
+	check(t, "0 0 auto max", mx, 20)
+}
+
+func TestIntrinsicWidthsColumnWrap(t *testing.T) {
+	// Multi-line column-wrap container with definite height sums line cross widths.
+	c := container(0, 100, dir(css.FlexDirectionColumn), func(cs *css.ComputedStyle) {
+		cs.FlexWrap = css.FlexWrapWrap
+		cs.ColumnGap = css.Px(10)
+	})
+	a := newFake(50, 50, 10, width(50), flex(0, 0, css.Px(100)), func(cs *css.ComputedStyle) { cs.MinHeight = css.Px(0) })
+	b := newFake(40, 40, 10, width(40), flex(0, 0, css.Px(100)), func(cs *css.ComputedStyle) { cs.MinHeight = css.Px(0) })
+	mn, mx := IntrinsicWidths(c, items(a, b))
+	check(t, "col-wrap min", mn, 100)
+	check(t, "col-wrap max", mx, 100)
+
+	// Respects order when breaking lines.
+	c2 := container(0, 100, dir(css.FlexDirectionColumn), func(cs *css.ComputedStyle) {
+		cs.FlexWrap = css.FlexWrapWrap
+	})
+	i1 := newFake(50, 50, 90, width(50), height(90), flex(0, 0, css.LengthAuto), func(cs *css.ComputedStyle) { cs.Order = 0 })
+	i2 := newFake(50, 50, 100, width(50), height(100), flex(0, 0, css.LengthAuto), func(cs *css.ComputedStyle) { cs.Order = 2 })
+	i3 := newFake(50, 50, 10, width(50), height(10), flex(0, 0, css.LengthAuto), func(cs *css.ComputedStyle) { cs.Order = 1 })
+	_, mx = IntrinsicWidths(c2, items(i1, i2, i3))
+	check(t, "col-wrap order", mx, 100)
+}
+
+func TestVisibilityCollapse(t *testing.T) {
+	// Single-line: collapsed item preserves container cross height as a strut
+	// while taking zero main size and contributing no gap.
+	c := container(200, fc.Indefinite, func(cs *css.ComputedStyle) { cs.ColumnGap = css.Px(20) })
+	a := newFake(0, 0, 20, width(50))
+	mid := newFake(0, 0, 80, width(50), func(cs *css.ComputedStyle) { cs.Visibility = css.VisibilityCollapse })
+	b := newFake(0, 0, 20, width(50))
+	res := Layout(c, items(a, mid, b))
+	check(t, "collapse ContentH", res.ContentH, 80)
+	check(t, "a.x", a.x, 0)
+	check(t, "b.x (only one gap)", b.x, 70)
+
+	// Intrinsic width excludes collapsed item and its adjacent gap.
+	mn, mx := IntrinsicWidths(c, items(a, mid, b))
+	check(t, "collapse intrinsic min", mn, 120)
+	check(t, "collapse intrinsic max", mx, 120)
+}
+
+func TestBaselinesSpecAndScroll(t *testing.T) {
+	// row-reverse: first baseline is start-most item (item 1), last is item 0.
+	c := container(200, fc.Indefinite, dir(css.FlexDirectionRowReverse))
+	a := newFake(0, 0, 20, width(50))
+	a.bl = 10
+	b := newFake(0, 0, 40, width(50))
+	b.bl = 30
+	res := Layout(c, items(a, b))
+	check(t, "row-reverse first baseline", res.Baseline, 30)
+	check(t, "row-reverse last baseline", res.LastBaseline, 10)
+
+	// Scroll container synthesizes baseline (returns NaN).
+	c2 := container(200, 40, func(cs *css.ComputedStyle) { cs.OverflowY = css.OverflowHidden })
+	res2 := Layout(c2, items(b))
+	if !math.IsNaN(res2.Baseline) || !math.IsNaN(res2.LastBaseline) {
+		t.Errorf("scroll container baseline = (%v, %v), want (NaN, NaN)", res2.Baseline, res2.LastBaseline)
+	}
+
+	// Column container baseline alignment aligns border-box left edges.
+	c3 := container(50, 20, dir(css.FlexDirectionColumn), alignItems(css.AlignKeywordBaseline))
+	s := newFake(0, 0, 10, width(10))
+	big := newFake(0, 0, 10, width(30), func(cs *css.ComputedStyle) { cs.MarginLeft, cs.MarginRight = css.Px(2), css.Px(5) })
+	Layout(c3, items(s, big))
+	check(t, "col baseline small.x", s.x, 2)
+	check(t, "col baseline big.x", big.x, 2)
+}
+
+type replacedFake struct{ fake }
+
+func (r *replacedFake) IsReplaced() bool { return true }
+
+type tableFake struct{ fake }
+
+func (tf *tableFake) IsTable() bool { return true }
+
+func TestReplacedBorderBoxTransferAndTableFloor(t *testing.T) {
+	// Replaced element natural aspect ratio applies to content box even with
+	// box-sizing: border-box (CSS Sizing 4 §5.1).
+	c := container(40, 40, alignItems(css.AlignKeywordFlexStart))
+	r := &replacedFake{fake: *newFake(16, 16, 16, func(cs *css.ComputedStyle) {
+		cs.BoxSizing = css.BoxSizingBorderBox
+		cs.PaddingTop, cs.PaddingRight, cs.PaddingBottom, cs.PaddingLeft = css.Px(1), css.Px(2), css.Px(3), css.Px(4)
+		cs.MaxHeight = css.Px(16)
+		cs.MinWidth, cs.MinHeight = css.Px(0), css.Px(0)
+	})}
+	r.ratio = 1
+	Layout(c, []fc.Item{r})
+	// content height = 16 - 4 = 12, content width = 12 * 1 = 12, border width = 12 + 6 = 18
+	check(t, "replaced border-box transfer w", r.w, 18)
+	check(t, "replaced border-box transfer h", r.hh, 16)
+
+	// Table flex item cannot shrink below its min-content size even when
+	// min-width: 0 and flex-basis: 0 are specified (CSS Tables 3).
+	tf := &tableFake{fake: *newFake(80, 120, 20, flex(0, 1, css.Px(10)), func(cs *css.ComputedStyle) {
+		cs.MinWidth = css.Px(0)
+	})}
+	Layout(container(50, 40), []fc.Item{tf})
+	check(t, "table flex item min-content floor", tf.w, 80)
+}
+
+func TestFlexHostileInputs(t *testing.T) {
+	// Extreme flex factors, basis, and aspect ratios must stay finite and bounded.
+	c := container(200, 100)
+	badItems := []fc.Item{
+		newFake(10, 20, 10, flex(1e308, 1e308, css.Px(1e308))),
+		newFake(10, 20, 10, flex(math.NaN(), math.Inf(1), css.Px(10)), func(cs *css.ComputedStyle) {
+			cs.AspectRatio = css.AspectRatio{Ratio: math.Inf(1)}
+		}),
+		newFake(10, 20, 10, flex(1e-300, 1e-300, css.LengthAuto), func(cs *css.ComputedStyle) {
+			cs.AspectRatio = css.AspectRatio{Ratio: 1e-308}
+		}),
+	}
+	mn, mx := IntrinsicWidths(c, badItems)
+	if math.IsNaN(mn) || math.IsInf(mn, 0) || math.IsNaN(mx) || math.IsInf(mx, 0) {
+		t.Fatalf("hostile IntrinsicWidths = (%v, %v), want finite", mn, mx)
+	}
+	res := Layout(c, badItems)
+	if math.IsNaN(res.ContentH) || math.IsInf(res.ContentH, 0) {
+		t.Fatalf("hostile Layout ContentH = %v, want finite", res.ContentH)
+	}
+
+	// All items visibility: collapse must not divide by zero in distribute()
+	// and must preserve the original line cross-size strut.
+	cc := container(200, fc.Indefinite, func(cs *css.ComputedStyle) {
+		cs.JustifyContent = css.Alignment{Keyword: css.AlignKeywordSpaceBetween}
+		cs.ColumnGap = css.Px(10)
+	})
+	c1 := newFake(0, 0, 50, width(40), func(cs *css.ComputedStyle) { cs.Visibility = css.VisibilityCollapse })
+	c2 := newFake(0, 0, 70, width(40), func(cs *css.ComputedStyle) { cs.Visibility = css.VisibilityCollapse })
+	resC := Layout(cc, items(c1, c2))
+	check(t, "all-collapsed strut ContentH", resC.ContentH, 70)
+	if !math.IsNaN(resC.Baseline) {
+		t.Errorf("all-collapsed Baseline = %v, want NaN", resC.Baseline)
+	}
+	mn, mx = IntrinsicWidths(cc, items(c1, c2))
+	check(t, "all-collapsed intrinsic min", mn, 0)
+	check(t, "all-collapsed intrinsic max", mx, 0)
+
+	// Large multi-line column-wrap intrinsic sizing must finish quickly and bounded.
+	colWrap := container(0, 10, dir(css.FlexDirectionColumn), func(cs *css.ComputedStyle) {
+		cs.FlexWrap = css.FlexWrapWrap
+		cs.MaxHeight = css.Px(10)
+	})
+	many := make([]*fake, 1000)
+	for i := range many {
+		many[i] = newFake(10, 10, 20, width(10), height(20))
+	}
+	start := time.Now()
+	mn, mx = IntrinsicWidths(colWrap, items(many...))
+	if el := time.Since(start); el > 2*time.Second {
+		t.Errorf("column-wrap 1000 items took %v", el)
+	}
+	check(t, "column-wrap 1000 items width", mx, 10000)
+}
+
+func TestFlexConcurrentLayout(t *testing.T) {
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			c := container(200, 100, func(cs *css.ComputedStyle) {
+				if id%2 == 0 {
+					cs.FlexDirection = css.FlexDirectionColumn
+					cs.FlexWrap = css.FlexWrapWrap
+				}
+			})
+			a := newFake(20, 60, 40, flex(0.5, 1, css.Px(30)))
+			b := newFake(30, 80, 60, flex(1, 0, css.LengthAuto), func(cs *css.ComputedStyle) {
+				if id%3 == 0 {
+					cs.Visibility = css.VisibilityCollapse
+				}
+			})
+			mn, mx := IntrinsicWidths(c, items(a, b))
+			res := Layout(c, items(a, b))
+			if math.IsNaN(mn) || math.IsNaN(mx) || math.IsNaN(res.ContentH) {
+				t.Errorf("goroutine %d produced NaN", id)
+			}
+		}(g)
+	}
+	wg.Wait()
 }

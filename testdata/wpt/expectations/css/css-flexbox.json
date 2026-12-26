@@ -20,54 +20,11 @@
   "/css/css-flexbox/abspos/abspos-autopos-vrl-rtl.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/abspos/dynamic-align-self-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html": {
    "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-002.html": {
-   "fail": [
-    ".container \u003e div 16",
-    ".container \u003e div 17",
-    ".container \u003e div 4",
-    ".container \u003e div 5"
-   ]
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-004.html": {
-   "fail": [
-    ".container \u003e div 16",
-    ".container \u003e div 17",
-    ".container \u003e div 4",
-    ".container \u003e div 5"
-   ]
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-006.html": {
-   "fail": [
-    ".container \u003e div 16",
-    ".container \u003e div 17",
-    ".container \u003e div 4",
-    ".container \u003e div 5"
-   ]
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-008.html": {
-   "fail": [
-    ".container \u003e div 16",
-    ".container \u003e div 17",
-    ".container \u003e div 4",
-    ".container \u003e div 5"
-   ]
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html": {
-   "fail": [
-    ".container \u003e div 10",
-    ".container \u003e div 21",
-    ".container \u003e div 22",
-    ".container \u003e div 9"
-   ]
   },
   "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-safe-001.html": {
    "status": "FAIL"
@@ -75,395 +32,7 @@
   "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-safe-002.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-001.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".container \u003e div 23",
-    ".container \u003e div 9"
-   ]
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-003.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-004.html": {
-   "fail_others": true,
-   "pass": [
-    ".container \u003e div 10",
-    ".container \u003e div 22"
-   ]
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-001.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".container \u003e div 11",
-    ".container \u003e div 23"
-   ]
-  },
-  "/css/css-flexbox/abspos/position-absolute-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".flexbox 1",
-    ".flexbox 10",
-    ".flexbox 102",
-    ".flexbox 106",
-    ".flexbox 109",
-    ".flexbox 11",
-    ".flexbox 112",
-    ".flexbox 116",
-    ".flexbox 119",
-    ".flexbox 12",
-    ".flexbox 13",
-    ".flexbox 14",
-    ".flexbox 15",
-    ".flexbox 16",
-    ".flexbox 17",
-    ".flexbox 18",
-    ".flexbox 19",
-    ".flexbox 2",
-    ".flexbox 20",
-    ".flexbox 21",
-    ".flexbox 22",
-    ".flexbox 23",
-    ".flexbox 24",
-    ".flexbox 25",
-    ".flexbox 26",
-    ".flexbox 27",
-    ".flexbox 28",
-    ".flexbox 29",
-    ".flexbox 3",
-    ".flexbox 30",
-    ".flexbox 31",
-    ".flexbox 32",
-    ".flexbox 33",
-    ".flexbox 34",
-    ".flexbox 35",
-    ".flexbox 36",
-    ".flexbox 37",
-    ".flexbox 38",
-    ".flexbox 39",
-    ".flexbox 4",
-    ".flexbox 40",
-    ".flexbox 5",
-    ".flexbox 6",
-    ".flexbox 7",
-    ".flexbox 8",
-    ".flexbox 81",
-    ".flexbox 84",
-    ".flexbox 87",
-    ".flexbox 9",
-    ".flexbox 91",
-    ".flexbox 94",
-    ".flexbox 97"
-   ]
-  },
-  "/css/css-flexbox/abspos/position-absolute-003.html": {
-   "fail": [
-    ".rect 15",
-    ".rect 16",
-    ".rect 7",
-    ".rect 8"
-   ]
-  },
   "/css/css-flexbox/abspos/position-absolute-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/position-absolute-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/position-absolute-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/position-absolute-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/position-absolute-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/position-absolute-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/position-absolute-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/abspos/position-absolute-012.html": {
-   "fail": [
-    ".flexbox 33",
-    ".flexbox 34",
-    ".flexbox 35",
-    ".flexbox 36",
-    ".flexbox 37",
-    ".flexbox 38",
-    ".flexbox 39",
-    ".flexbox 40",
-    ".flexbox 41",
-    ".flexbox 42",
-    ".flexbox 43",
-    ".flexbox 44",
-    ".flexbox 45",
-    ".flexbox 46",
-    ".flexbox 47",
-    ".flexbox 48",
-    ".flexbox 49",
-    ".flexbox 50",
-    ".flexbox 51",
-    ".flexbox 52",
-    ".flexbox 53",
-    ".flexbox 54",
-    ".flexbox 55",
-    ".flexbox 56",
-    ".flexbox 57",
-    ".flexbox 58",
-    ".flexbox 59",
-    ".flexbox 60",
-    ".flexbox 61",
-    ".flexbox 62",
-    ".flexbox 63",
-    ".flexbox 64",
-    ".flexbox 66",
-    ".flexbox 67",
-    ".flexbox 69",
-    ".flexbox 72",
-    ".flexbox 74",
-    ".flexbox 75",
-    ".flexbox 77",
-    ".flexbox 80",
-    ".flexbox 82",
-    ".flexbox 83",
-    ".flexbox 85",
-    ".flexbox 88",
-    ".flexbox 90",
-    ".flexbox 91",
-    ".flexbox 93",
-    ".flexbox 96"
-   ]
-  },
-  "/css/css-flexbox/abspos/position-absolute-013.html": {
-   "fail": [
-    ".flexbox 145",
-    ".flexbox 146",
-    ".flexbox 147",
-    ".flexbox 148",
-    ".flexbox 149",
-    ".flexbox 150",
-    ".flexbox 151",
-    ".flexbox 152",
-    ".flexbox 153",
-    ".flexbox 154",
-    ".flexbox 155",
-    ".flexbox 156",
-    ".flexbox 157",
-    ".flexbox 158",
-    ".flexbox 159",
-    ".flexbox 160",
-    ".flexbox 161",
-    ".flexbox 162",
-    ".flexbox 163",
-    ".flexbox 164",
-    ".flexbox 165",
-    ".flexbox 166",
-    ".flexbox 167",
-    ".flexbox 168",
-    ".flexbox 169",
-    ".flexbox 170",
-    ".flexbox 171",
-    ".flexbox 172",
-    ".flexbox 173",
-    ".flexbox 174",
-    ".flexbox 175",
-    ".flexbox 176",
-    ".flexbox 177",
-    ".flexbox 178",
-    ".flexbox 179",
-    ".flexbox 180",
-    ".flexbox 181",
-    ".flexbox 182",
-    ".flexbox 183",
-    ".flexbox 184",
-    ".flexbox 185",
-    ".flexbox 186",
-    ".flexbox 187",
-    ".flexbox 188",
-    ".flexbox 189",
-    ".flexbox 190",
-    ".flexbox 191",
-    ".flexbox 192",
-    ".flexbox 193",
-    ".flexbox 194",
-    ".flexbox 195",
-    ".flexbox 196",
-    ".flexbox 197",
-    ".flexbox 198",
-    ".flexbox 199",
-    ".flexbox 200",
-    ".flexbox 201",
-    ".flexbox 202",
-    ".flexbox 203",
-    ".flexbox 204",
-    ".flexbox 205",
-    ".flexbox 206",
-    ".flexbox 207",
-    ".flexbox 208",
-    ".flexbox 209",
-    ".flexbox 210",
-    ".flexbox 211",
-    ".flexbox 212",
-    ".flexbox 213",
-    ".flexbox 214",
-    ".flexbox 215",
-    ".flexbox 216",
-    ".flexbox 217",
-    ".flexbox 218",
-    ".flexbox 219",
-    ".flexbox 220",
-    ".flexbox 221",
-    ".flexbox 222",
-    ".flexbox 223",
-    ".flexbox 224",
-    ".flexbox 225",
-    ".flexbox 226",
-    ".flexbox 227",
-    ".flexbox 228",
-    ".flexbox 229",
-    ".flexbox 230",
-    ".flexbox 231",
-    ".flexbox 232",
-    ".flexbox 233",
-    ".flexbox 234",
-    ".flexbox 235",
-    ".flexbox 236",
-    ".flexbox 237",
-    ".flexbox 238",
-    ".flexbox 239",
-    ".flexbox 240",
-    ".flexbox 241",
-    ".flexbox 242",
-    ".flexbox 243",
-    ".flexbox 244",
-    ".flexbox 245",
-    ".flexbox 246",
-    ".flexbox 247",
-    ".flexbox 248",
-    ".flexbox 249",
-    ".flexbox 250",
-    ".flexbox 251",
-    ".flexbox 252",
-    ".flexbox 253",
-    ".flexbox 254",
-    ".flexbox 255",
-    ".flexbox 256",
-    ".flexbox 257",
-    ".flexbox 258",
-    ".flexbox 259",
-    ".flexbox 260",
-    ".flexbox 261",
-    ".flexbox 262",
-    ".flexbox 263",
-    ".flexbox 264",
-    ".flexbox 265",
-    ".flexbox 266",
-    ".flexbox 267",
-    ".flexbox 268",
-    ".flexbox 269",
-    ".flexbox 270",
-    ".flexbox 271",
-    ".flexbox 272",
-    ".flexbox 273",
-    ".flexbox 274",
-    ".flexbox 275",
-    ".flexbox 276",
-    ".flexbox 277",
-    ".flexbox 278",
-    ".flexbox 279",
-    ".flexbox 280",
-    ".flexbox 281",
-    ".flexbox 282",
-    ".flexbox 283",
-    ".flexbox 284",
-    ".flexbox 285",
-    ".flexbox 286",
-    ".flexbox 287",
-    ".flexbox 288",
-    ".flexbox 290",
-    ".flexbox 292",
-    ".flexbox 294",
-    ".flexbox 295",
-    ".flexbox 297",
-    ".flexbox 299",
-    ".flexbox 302",
-    ".flexbox 304",
-    ".flexbox 306",
-    ".flexbox 307",
-    ".flexbox 309",
-    ".flexbox 311",
-    ".flexbox 313",
-    ".flexbox 315",
-    ".flexbox 317",
-    ".flexbox 320",
-    ".flexbox 322",
-    ".flexbox 324",
-    ".flexbox 325",
-    ".flexbox 327",
-    ".flexbox 329",
-    ".flexbox 332",
-    ".flexbox 334",
-    ".flexbox 336",
-    ".flexbox 338",
-    ".flexbox 340",
-    ".flexbox 342",
-    ".flexbox 343",
-    ".flexbox 345",
-    ".flexbox 347",
-    ".flexbox 350",
-    ".flexbox 352",
-    ".flexbox 354",
-    ".flexbox 355",
-    ".flexbox 357",
-    ".flexbox 359",
-    ".flexbox 361",
-    ".flexbox 363",
-    ".flexbox 365",
-    ".flexbox 368",
-    ".flexbox 370",
-    ".flexbox 372",
-    ".flexbox 373",
-    ".flexbox 375",
-    ".flexbox 377",
-    ".flexbox 380",
-    ".flexbox 382",
-    ".flexbox 384",
-    ".flexbox 385",
-    ".flexbox 387",
-    ".flexbox 389",
-    ".flexbox 392",
-    ".flexbox 394",
-    ".flexbox 396",
-    ".flexbox 397",
-    ".flexbox 399",
-    ".flexbox 401",
-    ".flexbox 404",
-    ".flexbox 406",
-    ".flexbox 408",
-    ".flexbox 410",
-    ".flexbox 412",
-    ".flexbox 414",
-    ".flexbox 415",
-    ".flexbox 417",
-    ".flexbox 419",
-    ".flexbox 422",
-    ".flexbox 424",
-    ".flexbox 426",
-    ".flexbox 427",
-    ".flexbox 429",
-    ".flexbox 431"
-   ]
-  },
-  "/css/css-flexbox/align-baseline.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/align-content-rounding.html": {
@@ -475,66 +44,6 @@
    "fail": [
     "The last item should match the end edge."
    ]
-  },
-  "/css/css-flexbox/align-content-wmvert-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".flexbox div 1",
-    ".flexbox div 10",
-    ".flexbox div 11",
-    ".flexbox div 12",
-    ".flexbox div 13",
-    ".flexbox div 14",
-    ".flexbox div 15",
-    ".flexbox div 16",
-    ".flexbox div 2",
-    ".flexbox div 33",
-    ".flexbox div 34",
-    ".flexbox div 37",
-    ".flexbox div 5",
-    ".flexbox div 57",
-    ".flexbox div 9"
-   ]
-  },
-  "/css/css-flexbox/align-content-wrap-001.html": {
-   "fail": [
-    ".default, .verticalWriting 10",
-    ".default, .verticalWriting 12",
-    ".default, .verticalWriting 9"
-   ]
-  },
-  "/css/css-flexbox/align-content-wrap-003.html": {
-   "fail": [
-    ".flexbox 12",
-    ".flexbox 13",
-    ".flexbox 23",
-    ".flexbox 24",
-    ".flexbox 25",
-    ".flexbox 26",
-    ".flexbox 27",
-    ".flexbox 28",
-    ".flexbox 29",
-    ".flexbox 30",
-    ".flexbox 31",
-    ".flexbox 32",
-    ".flexbox 33",
-    ".flexbox 34",
-    ".flexbox 35",
-    ".flexbox 36",
-    ".flexbox 41",
-    ".flexbox 42",
-    ".flexbox 43",
-    ".flexbox 44"
-   ]
-  },
-  "/css/css-flexbox/align-content-wrap-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-items-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-items-008.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/align-items-baseline-column-horz.html": {
    "fail": [
@@ -597,10 +106,7 @@
   "/css/css-flexbox/align-items-baseline-row-vert.html": {
    "fail": [
     "#target \u003e div 1",
-    "#target \u003e div 2",
-    "#target \u003e div 3",
-    "#target \u003e div 4",
-    "#target \u003e div 5"
+    "#target \u003e div 2"
    ]
   },
   "/css/css-flexbox/align-items-baseline-vert-lr-column-horz-flexbox-item.html": {
@@ -609,11 +115,6 @@
    ]
   },
   "/css/css-flexbox/align-items-baseline-vert-lr-column-horz-grid-item.html": {
-   "fail": [
-    "#target \u003e div 2"
-   ]
-  },
-  "/css/css-flexbox/align-items-baseline-vert-lr-column-horz-items.html": {
    "fail": [
     "#target \u003e div 2"
    ]
@@ -633,61 +134,13 @@
     "#target \u003e div 2"
    ]
   },
-  "/css/css-flexbox/align-items-baseline-vert-rl-column-horz-items.html": {
-   "fail": [
-    "#target \u003e div 2"
-   ]
-  },
   "/css/css-flexbox/align-items-baseline-vert-rl-column-horz-table-item.html": {
    "fail": [
     "#target \u003e div 1"
    ]
   },
-  "/css/css-flexbox/align-self-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-013.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/align-self-016.html": {
    "status": "FAIL"
-  },
-  "/css/css-flexbox/align-self-baseline-with-flex-wrap.html": {
-   "fail": [
-    ".box \u003e span 13",
-    ".box \u003e span 15",
-    ".box \u003e span 16",
-    ".box \u003e span 5",
-    ".box \u003e span 7",
-    ".box \u003e span 8"
-   ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-001.html": {
    "fail": [
@@ -698,33 +151,12 @@
     "#target \u003e div 6"
    ]
   },
-  "/css/css-flexbox/alignment/flex-align-baseline-002.html": {
-   "fail": [
-    "#target \u003e div 1",
-    "#target \u003e div 2",
-    "#target \u003e div 3",
-    "#target \u003e div 4",
-    "#target \u003e div 5",
-    "#target \u003e div 6"
-   ]
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-003.html": {
-   "fail": [
-    "#target \u003e div 1",
-    "#target \u003e div 2",
-    "#target \u003e div 3",
-    "#target \u003e div 4",
-    "#target \u003e div 5",
-    "#target \u003e div 6"
-   ]
-  },
   "/css/css-flexbox/alignment/flex-align-baseline-004.html": {
    "fail": [
     "#target \u003e div 1",
     "#target \u003e div 2",
     "#target \u003e div 3",
     "#target \u003e div 4",
-    "#target \u003e div 5",
     "#target \u003e div 6"
    ]
   },
@@ -756,121 +188,75 @@
   },
   "/css/css-flexbox/alignment/flex-align-baseline-fieldset-002.html": {
    "fail": [
-    ".target \u003e * 1",
-    ".target \u003e * 2",
-    ".target \u003e * 3",
-    ".target \u003e * 4"
+    ".target \u003e * 1"
    ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-fieldset-003.html": {
    "fail": [
     ".target \u003e * 1",
-    ".target \u003e * 2",
-    ".target \u003e * 3",
-    ".target \u003e * 4"
+    ".target \u003e * 3"
    ]
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-flex-001.html": {
-   "fail": [
-    ".target \u003e * 11",
-    ".target \u003e * 13",
-    ".target \u003e * 19",
-    ".target \u003e * 21",
-    ".target \u003e * 23",
-    ".target \u003e * 27",
-    ".target \u003e * 29",
-    ".target \u003e * 3",
-    ".target \u003e * 33",
-    ".target \u003e * 35",
-    ".target \u003e * 37",
-    ".target \u003e * 41",
-    ".target \u003e * 43",
-    ".target \u003e * 45",
-    ".target \u003e * 5"
-   ]
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-flex-002.html": {
-   "fail_others": true
   },
   "/css/css-flexbox/alignment/flex-align-baseline-flex-003.html": {
    "fail": [
-    ".target \u003e * 11",
-    ".target \u003e * 15",
+    ".target \u003e * 13",
     ".target \u003e * 3",
-    ".target \u003e * 5",
     ".target \u003e * 7",
     ".target \u003e * 9"
    ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-flex-004.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-grid-001.html": {
    "fail": [
-    ".target \u003e * 11",
     ".target \u003e * 3",
-    ".target \u003e * 5",
-    ".target \u003e * 7"
+    ".target \u003e * 9"
    ]
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-grid-002.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-grid-003.html": {
-   "fail_others": true
   },
   "/css/css-flexbox/alignment/flex-align-baseline-line-clamp-001.tentative.html": {
    "fail": [
-    ".target \u003e * 11",
     ".target \u003e * 15",
     ".target \u003e * 19",
-    ".target \u003e * 23",
     ".target \u003e * 25",
-    ".target \u003e * 3",
-    ".target \u003e * 7"
+    ".target \u003e * 3"
    ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-line-clamp-002.tentative.html": {
-   "fail_others": true
+   "fail": [
+    ".target \u003e * 15",
+    ".target \u003e * 16",
+    ".target \u003e * 19",
+    ".target \u003e * 20",
+    ".target \u003e * 21",
+    ".target \u003e * 22",
+    ".target \u003e * 23",
+    ".target \u003e * 24",
+    ".target \u003e * 3",
+    ".target \u003e * 4"
+   ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-line-clamp-003.tentative.html": {
-   "fail_others": true
+   "fail": [
+    ".target \u003e * 15",
+    ".target \u003e * 19",
+    ".target \u003e * 23",
+    ".target \u003e * 3"
+   ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-multicol-001.html": {
    "fail": [
-    ".target \u003e * 11",
     ".target \u003e * 3",
     ".target \u003e * 7"
    ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-multicol-002.html": {
-   "fail_others": true
+   "fail": [
+    ".target \u003e * 3",
+    ".target \u003e * 7"
+   ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-multicol-003.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-overflow-001.html": {
    "fail": [
-    ".target \u003e * 11",
-    ".target \u003e * 6",
-    ".target \u003e * 8",
-    ".target \u003e * 9"
-   ]
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-overflow-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 10",
-    ".target \u003e * 11",
-    ".target \u003e * 9"
-   ]
-  },
-  "/css/css-flexbox/alignment/flex-align-baseline-overflow-003.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 5",
-    ".target \u003e * 7",
-    ".target \u003e * 8"
+    ".target \u003e * 3",
+    ".target \u003e * 7"
    ]
   },
   "/css/css-flexbox/alignment/flex-align-baseline-table-001.html": {
@@ -883,7 +269,6 @@
   },
   "/css/css-flexbox/alignment/flex-align-baseline-table-002.html": {
    "fail": [
-    ".target \u003e * 1",
     ".target \u003e * 2",
     ".target \u003e * 3",
     ".target \u003e * 4"
@@ -891,7 +276,6 @@
   },
   "/css/css-flexbox/alignment/flex-align-baseline-table-003.html": {
    "fail": [
-    ".target \u003e * 1",
     ".target \u003e * 2",
     ".target \u003e * 3",
     ".target \u003e * 4"
@@ -913,80 +297,18 @@
    "status": "FAIL"
   },
   "/css/css-flexbox/alignment/multiline-align-self.html": {
-   "fail_others": true,
-   "pass": [
-    ".flexbox 1",
-    ".flexbox 10",
-    ".flexbox 11",
-    ".flexbox 12",
-    ".flexbox 2",
-    ".flexbox 3",
-    ".flexbox 4",
-    ".flexbox 9"
+   "fail": [
+    ".flexbox 23",
+    ".flexbox 24",
+    ".flexbox 31",
+    ".flexbox 32",
+    ".flexbox 39",
+    ".flexbox 40",
+    ".flexbox 47",
+    ".flexbox 48"
    ]
-  },
-  "/css/css-flexbox/animation/flex-basis-composition.html": {
-   "fail_others": true,
-   "pass": [
-    "Compositing CSS Animations: property \u003cflex-basis\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
-    "Compositing CSS Animations: property \u003cflex-basis\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
-    "Compositing CSS Animations: property \u003cflex-basis\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
-    "Compositing CSS Animations: property \u003cflex-basis\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
-    "Compositing Web Animations: property \u003cflex-basis\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
-    "Compositing Web Animations: property \u003cflex-basis\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
-    "Compositing Web Animations: property \u003cflex-basis\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
-    "Compositing Web Animations: property \u003cflex-basis\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
-   ]
-  },
-  "/css/css-flexbox/anonymous-flex-item-restyle.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/aspect-ratio-intrinsic-size-014.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/aspect-ratio-nonreplaced-max-content-contribution-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/auto-margins-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/auto-margins-002.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/balance/balance-001.html": {
@@ -1020,9 +342,6 @@
    "status": "FAIL"
   },
   "/css/css-flexbox/balance/balance-dynamic-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/balance/balance-dynamic-005.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/balance/balance-dynamic-006.html": {
@@ -1151,9 +470,6 @@
   "/css/css-flexbox/baseline-synthesis-001.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/baseline-synthesis-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/baseline-synthesis-003.html": {
    "status": "FAIL"
   },
@@ -1163,55 +479,13 @@
   "/css/css-flexbox/baseline-synthesis-vert-lr-line-under.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/column-flex-child-with-max-width.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/content-height-with-scrollbars.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/cross-axis-scrollbar.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/css-box-justify-content.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/css-flexbox-height-animation-stretch.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/css-flexbox-row-reverse-wrap-reverse.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/css-flexbox-row-reverse-wrap.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/css-flexbox-row-reverse.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/css-flexbox-row-wrap-reverse.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/css-flexbox-row-wrap.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/css-flexbox-row.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/css-flexbox-test1.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/dynamic-change-simplified-layout-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/dynamic-change-simplified-layout.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/dynamic-isize-change-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/dynamic-isize-change-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/dynamic-isize-change-004.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/fieldset-as-container-justify-center.tentative.html": {
@@ -1222,68 +496,10 @@
   "/css/css-flexbox/fieldset-baseline-alignment.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/fit-content-item-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/fixed-table-layout-with-percentage-width-in-flex-item.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-abspos-inset-cross-size-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-abspos-inset-nested-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-abspos-inset-nested-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-cross-size-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-007.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flex-aspect-ratio-img-column-008.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-011.html": {
-   "fail": [
-    ".flexbox 2",
-    ".flexbox 4",
-    ".flexbox 7"
-   ]
-  },
   "/css/css-flexbox/flex-aspect-ratio-img-column-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-column-015.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flex-aspect-ratio-img-column-017.html": {
@@ -1291,113 +507,11 @@
     "img 1"
    ]
   },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-005.html": {
-   "fail": [
-    "img 2"
-   ]
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-aspect-ratio-img-row-017.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flex-aspect-ratio-percentage-height-stale-width.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-base-size-ignores-min-max-width-002.html": {
-   "fail": [
-    ".flex \u003e * 1",
-    ".flex \u003e * 2",
-    ".flex \u003e * 3",
-    ".flex \u003e * 4"
-   ]
-  },
-  "/css/css-flexbox/flex-base-size-ignores-min-max-width-003.html": {
-   "fail": [
-    ".flex \u003e * 1",
-    ".flex \u003e * 2",
-    ".flex \u003e * 3",
-    ".flex \u003e * 4"
-   ]
-  },
-  "/css/css-flexbox/flex-baseline-overflow-hidden.html": {
-   "fail": [
-    "block-level flex with overflow:auto clamps baseline for baseline alignment",
-    "block-level flex with overflow:hidden clamps baseline for baseline alignment",
-    "block-level flex with overflow:scroll clamps baseline for baseline alignment",
-    "inline-flex with overflow:auto synthesizes baseline from container edges",
-    "inline-flex with overflow:hidden produces same line box height as inline-block",
-    "inline-flex with overflow:scroll synthesizes baseline from container edges"
-   ]
-  },
-  "/css/css-flexbox/flex-basis-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-008.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flex-basis-010.html": {
    "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-basis-013.html": {
-   "fail": [
-    ".container 1",
-    ".container 10",
-    ".container 2",
-    ".container 3",
-    ".container 4",
-    ".container 5",
-    ".container 6",
-    ".container 7",
-    ".container 8",
-    ".container 9"
-   ]
   },
   "/css/css-flexbox/flex-basis-014.html": {
    "fail": [
@@ -1406,25 +520,16 @@
     ".item 3"
    ]
   },
-  "/css/css-flexbox/flex-basis-content-percentage-height.html": {
-   "fail": [
-    "flex-basis: content makes specified height indefinite for partial percentage children",
-    "flex-basis: content makes specified height indefinite for percentage children"
-   ]
-  },
   "/css/css-flexbox/flex-basis-fit-content-function-001.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flex-basis-intrinsics-001.html": {
    "fail": [
     ".flex-item 10",
-    ".flex-item 11",
+    ".flex-item 12",
     ".flex-item 3",
     ".flex-item 8"
    ]
-  },
-  "/css/css-flexbox/flex-basis-item-margins-001.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/flex-basis-stretch-function-001.html": {
    "status": "FAIL"
@@ -1436,96 +541,24 @@
    "status": "FAIL"
   },
   "/css/css-flexbox/flex-container-max-content-002.tentative.html": {
-   "fail_others": true,
-   "pass": [
-    ".flex 1",
-    ".flex 10",
-    ".flex 13",
-    ".flex 16",
-    ".flex 19",
-    ".flex 22",
-    ".flex 4",
-    ".flex 7"
+   "fail": [
+    ".flex 23"
    ]
   },
   "/css/css-flexbox/flex-container-min-content-001.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flex-container-min-content-002.tentative.html": {
-   "fail_others": true,
-   "pass": [
-    ".flex 1",
-    ".flex 10",
-    ".flex 13",
-    ".flex 16",
-    ".flex 19",
-    ".flex 22",
-    ".flex 4",
-    ".flex 7"
-   ]
-  },
-  "/css/css-flexbox/flex-factor-less-than-one.html": {
    "fail": [
-    ".flexbox 12",
-    ".flexbox 13",
-    ".flexbox 14",
-    ".flexbox 16",
-    ".flexbox 17",
-    ".flexbox 18",
-    ".flexbox 4",
-    ".flexbox 5",
-    ".flexbox 8",
-    ".flexbox 9"
+    ".flex 23"
    ]
-  },
-  "/css/css-flexbox/flex-flow-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-flow-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-flow-013.html": {
-   "fail": [
-    ".flexbox 10",
-    ".flexbox 11",
-    ".flexbox 12",
-    ".flexbox 9"
-   ]
-  },
-  "/css/css-flexbox/flex-grow-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-grow-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-grow-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-grow-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-grow-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-grow-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-grow-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-height-min-content.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-and-percentage-abspos.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-aspect-ratio-svg-use-symbol-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-aspect-ratio-svg-use-symbol-002.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/flex-item-compressible-001.html": {
+   "fail": [
+    ".flexbox 12"
+   ]
+  },
+  "/css/css-flexbox/flex-item-compressible-002.html": {
    "fail_others": true,
    "pass": [
     ".flexbox 1",
@@ -1533,12 +566,6 @@
     ".flexbox 6",
     ".flexbox 7"
    ]
-  },
-  "/css/css-flexbox/flex-item-compressible-002.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/flex-item-contains-size-layout-001.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/flex-item-contains-strict.html": {
    "fail": [
@@ -1551,37 +578,10 @@
   "/css/css-flexbox/flex-item-content-is-min-width-max-content.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flex-item-max-height-min-content.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-max-width-min-content-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flex-item-max-width-min-content.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flex-item-min-block-size-intrinsic-max-block-size.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-min-height-min-content-overflow.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-min-height-min-content.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-min-width-min-content-max-width.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-percentage-height-img-001.html": {
-   "fail": [
-    ".flex-item 1",
-    ".flex-item 2"
-   ]
-  },
-  "/css/css-flexbox/flex-item-percentage-in-nested-flex-bsize-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-percentage-in-nested-flex-bsize-002.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flex-item-transferred-sizes-padding-border-sizing.html": {
@@ -1590,69 +590,9 @@
   "/css/css-flexbox/flex-item-transferred-sizes-padding-content-sizing.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flex-item-z-ordering-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-z-ordering-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-item-z-ordering-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-004.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-005.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-006.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-007.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-008.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-012.html": {
-   "fail": [
-    ".flexbox 1"
-   ]
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-017.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-018.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-019.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-022.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-023.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-height-flex-items-024.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flex-minimum-height-flex-items-025.html": {
    "fail": [
     ".outer-column-flexbox \u003e div 1",
-    ".outer-column-flexbox \u003e div 2",
     ".outer-column-flexbox \u003e div 3",
     ".outer-column-flexbox \u003e div 4"
    ]
@@ -1663,141 +603,13 @@
   "/css/css-flexbox/flex-minimum-height-flex-items-029.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flex-minimum-height-flex-items-031.html": {
-   "fail_others": true,
-   "pass": [
-    ".flex 1",
-    ".flex 13",
-    ".flex 14",
-    ".flex 19",
-    ".flex 2",
-    ".flex 20",
-    ".flex 25",
-    ".flex 26",
-    ".flex 31",
-    ".flex 32",
-    ".flex 37",
-    ".flex 38",
-    ".flex 43",
-    ".flex 44",
-    ".flex 49",
-    ".flex 50",
-    ".flex 55",
-    ".flex 56",
-    ".flex 61",
-    ".flex 62",
-    ".flex 67",
-    ".flex 68",
-    ".flex 7",
-    ".flex 8"
-   ]
-  },
   "/css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html": {
    "fail": [
     ".item 2",
     ".item 4"
    ]
   },
-  "/css/css-flexbox/flex-minimum-width-flex-items-001.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-003.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-004.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-005.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-006.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-007.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-008.xht": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-minimum-width-flex-items-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-one-sets-flex-basis-to-zero-px.html": {
-   "fail": [
-    ".flexbox 10",
-    ".flexbox 11",
-    ".flexbox 12",
-    ".flexbox 13",
-    ".flexbox 14",
-    ".flexbox 15",
-    ".flexbox 16",
-    ".flexbox 17",
-    ".flexbox 18"
-   ]
-  },
-  "/css/css-flexbox/flex-shorthand-calc.html": {
-   "fail": [
-    "e.style['flex'] = \"sign(1em - 1px) sibling-index()\" should not set unrelated longhands",
-    "e.style['flex'] = \"sign(1em - 1px) sibling-index()\" should set flex-basis",
-    "e.style['flex'] = \"sign(1em - 1px) sibling-index()\" should set flex-grow",
-    "e.style['flex'] = \"sign(1em - 1px) sibling-index()\" should set flex-shrink"
-   ]
-  },
-  "/css/css-flexbox/flex-shrink-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-shrink-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-shrink-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-shrink-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-shrink-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-shrink-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-shrink-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-shrink-008.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flex-svg-no-intrinsic-column-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-wrap-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-wrap-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-wrap-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-wrap-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flex-wrap-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-align-self-baseline-compatability.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-align-self-baseline-horiz-001a.xhtml": {
@@ -1809,25 +621,10 @@
   "/css/css-flexbox/flexbox-align-self-baseline-horiz-006.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-align-self-baseline-horiz-008.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-align-self-horiz-001-table.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-align-self-horiz-002.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-align-self-vert-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-align-self-vert-002.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-align-self-vert-003.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-align-self-vert-004.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-align-self-vert-rtl-001.xhtml": {
@@ -1836,22 +633,7 @@
   "/css/css-flexbox/flexbox-align-self-vert-rtl-002.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-align-self-vert-rtl-003.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-align-self-vert-rtl-004.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-align-self-vert-rtl-005.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-baseline-multi-item-horiz-001a.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-baseline-multi-item-horiz-001b.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-baseline-multi-line-horiz-002.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-baseline-multi-line-vert-001.html": {
@@ -1860,27 +642,10 @@
   "/css/css-flexbox/flexbox-baseline-multi-line-vert-002.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-baseline-wrap-reverse-unequal-lines.html": {
-   "fail": [
-    "A wrap-reverse flex container takes its first baseline from the visually-first flex line"
-   ]
-  },
-  "/css/css-flexbox/flexbox-basic-block-horiz-001.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-basic-block-horiz-001v.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-basic-block-vert-001.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-basic-block-vert-001v.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-basic-canvas-horiz-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-basic-canvas-horiz-001v.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-basic-canvas-vert-001.xhtml": {
@@ -1889,10 +654,7 @@
   "/css/css-flexbox/flexbox-basic-canvas-vert-001v.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-basic-fieldset-horiz-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-basic-fieldset-vert-001.xhtml": {
+  "/css/css-flexbox/flexbox-basic-iframe-vert-001.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-basic-img-vert-001.xhtml": {
@@ -1901,40 +663,10 @@
   "/css/css-flexbox/flexbox-basic-textarea-vert-001.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-basic-video-horiz-001.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-basic-video-vert-001.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-break-request-vert-002a.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-break-request-vert-002b.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-collapsed-item-baseline-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-collapsed-item-horiz-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-collapsed-item-horiz-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-collapsed-item-horiz-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-column-row-gap-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-column-row-gap-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-definite-sizes-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-definite-sizes-004.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-flex-basis-content-002a.html": {
@@ -1943,205 +675,37 @@
   "/css/css-flexbox/flexbox-flex-basis-content-002b.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-flex-wrap-flexing-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-flex-wrap-vert-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-items-as-stacking-contexts-001.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-items-as-stacking-contexts-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-horiz-001a.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-horiz-001b.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-horiz-002.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-horiz-003.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-horiz-004.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-horiz-005.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-horiz-006.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-vert-001a.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-vert-001b.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-vert-002.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-vert-003.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-vert-004.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-vert-005.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-vert-006.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-wmvert-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-justify-content-wmvert-002.html": {
-   "fail": [
-    ".flexitem 3",
-    ".flexitem 4"
-   ]
-  },
-  "/css/css-flexbox/flexbox-justify-content-wmvert-003.html": {
-   "fail": [
-    ".flexitem 3",
-    ".flexitem 4"
-   ]
-  },
-  "/css/css-flexbox/flexbox-margin-auto-horiz-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-margin-auto-horiz-002.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-mbp-horiz-001-reverse.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-mbp-horiz-001-rtl-reverse.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-mbp-horiz-001-rtl.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-mbp-horiz-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-mbp-horiz-002a.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-mbp-horiz-002b.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-mbp-horiz-002v.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-mbp-horiz-003-reverse.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-mbp-horiz-003.xhtml": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-mbp-horiz-003v.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-mbp-horiz-004.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-min-height-auto-001.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-min-height-auto-002a.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-min-height-auto-002b.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-min-width-auto-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-min-width-auto-002a.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-min-width-auto-002b.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-min-width-auto-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-min-width-auto-006.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-overflow-horiz-002.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-overflow-padding-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-overflow-padding-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-overflow-vert-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-paint-ordering-001.xhtml": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-paint-ordering-002.xhtml": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-safe-overflow-position-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-safe-overflow-position-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-safe-overflow-position-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-safe-overflow-position-005.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-safe-overflow-position-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-sizing-horiz-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-sizing-vert-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-table-fixup-001.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-whitespace-handling-001a.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-whitespace-handling-001b.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-whitespace-handling-002.xhtml": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-009.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox-writing-mode-010.html": {
@@ -2168,28 +732,10 @@
   "/css/css-flexbox/flexbox-writing-mode-slr-row-mix.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-writing-mode-slr-rtl.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-slr.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox-writing-mode-srl-row-mix.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/flexbox-writing-mode-srl-rtl.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox-writing-mode-srl.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox_align-items-center-3.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox_align-items-stretch-3.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox_align-items-stretch-4.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/flexbox_first-letter.html": {
@@ -2197,52 +743,7 @@
     "flexbox | first-letter"
    ]
   },
-  "/css/css-flexbox/flexbox_justifycontent-spacearound-negative.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/flexbox_quirks_body.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox_visibility-collapse-line-wrapping.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox_visibility-collapse.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/flexbox_writing_mode_vertical_lays_out_contents_from_top_to_bottom.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-019.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-020.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-021.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-collapse.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/gap-percentage-wrap.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/getcomputedstyle/flexbox_computedstyle_align-content-flex-end.html": {
@@ -2288,32 +789,18 @@
   "/css/css-flexbox/getcomputedstyle/flexbox_computedstyle_min-auto-size-animated.html": {
    "fail": [
     "Animated display: contents child of flex container is not a flex item",
-    "Animated display: none child of flex container is not a flex item",
     "Animated position: absolute child of flex container is not a flex item"
    ]
   },
   "/css/css-flexbox/getcomputedstyle/flexbox_computedstyle_min-auto-size.html": {
    "fail": [
-    "Computed min-width/min-height of specified auto inside display:none which would otherwise have been a flex item.",
-    "Computed min-width/min-height of specified auto with display:none which would otherwise have been a flex item."
+    "Computed min-width/min-height of specified auto for flex item inside display:contents."
    ]
   },
   "/css/css-flexbox/grandchild-span-height.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/grid-flex-item-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/grid-flex-item-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/grid-flex-item-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/grid-flex-item-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/grid-flex-item-007.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/hittest-overlapping-margin.html": {
@@ -2360,192 +847,20 @@
     ".flexbox \u003e img 8"
    ]
   },
-  "/css/css-flexbox/image-as-flexitem-size-007.html": {
-   "fail": [
-    ".flexbox \u003e img 3"
-   ]
-  },
-  "/css/css-flexbox/image-as-flexitem-size-007v.html": {
-   "fail": [
-    ".flexbox \u003e img 3"
-   ]
-  },
-  "/css/css-flexbox/image-items-flake-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/image-nested-within-definite-column-flexbox.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html": {
-   "fail_others": true,
-   "pass": [
-    ".inline-flexbox 1",
-    ".inline-flexbox 13",
-    ".inline-flexbox 5",
-    ".inline-flexbox 9"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/auto-min-size-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-flex-grow-negative-margin-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-negative-margin-hidden-grid-item-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-005.html": {
-   "fail": [
-    "body \u003e div 1"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-008.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/intrinsic-size/col-wrap-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-017.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-019.html": {
-   "fail": [
-    "body \u003e div 1"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-020.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/intrinsic-size/col-wrap-baseline-001.html": {
    "fail": [
     ".flex 1",
     ".flex 2",
-    ".flex 3",
     ".flex 4"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-calc-size-001.html": {
-   "fail": [
-    ".flex 1",
-    ".flex 2"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-dynamic-002.html": {
-   "fail": [
-    ".target 1",
-    ".target 2"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-dynamic.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/col-wrap-percentage-001.html": {
-   "fail": [
-    ".flex 1"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/percentage-gap-001.html": {
-   "fail": [
-    ".flex 2"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/row-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-005.html": {
-   "fail": [
-    ".floating-flexbox 1",
-    ".floating-flexbox 2",
-    ".floating-flexbox 3",
-    ".floating-flexbox 4",
-    ".floating-flexbox 5",
-    ".floating-flexbox 6",
-    ".floating-flexbox 7",
-    ".floating-flexbox 8"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/row-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-008.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/intrinsic-size/row-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/intrinsic-size/row-compat-001.html": {
-   "fail": [
-    "#gmail-tables .flex 3"
    ]
   },
   "/css/css-flexbox/intrinsic-size/row-use-cases-001.html": {
    "fail": [
-    "left \u003c right",
-    "no overflow",
-    "no overflow 2",
-    "same heights",
-    "same widths",
-    "zero width"
+    "no overflow 2"
    ]
-  },
-  "/css/css-flexbox/intrinsic-size/row-wrap-001.html": {
-   "fail": [
-    ".floating-flexbox 1",
-    ".floating-flexbox 2",
-    ".floating-flexbox 4",
-    ".floating-flexbox 5"
-   ]
-  },
-  "/css/css-flexbox/intrinsic-size/row-wrap-002.tentative.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/intrinsic-width-orthogonal-writing-mode.html": {
    "fail": [
@@ -2558,12 +873,6 @@
     "The last item should match the end edge."
    ]
   },
-  "/css/css-flexbox/justify-content-sideways-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/justify-content_space-between-003.tentative.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/main-axis-margin-rounding.html": {
    "fail": [
     "The last item should match the end edge."
@@ -2572,36 +881,8 @@
   "/css/css-flexbox/multiline-shrink-to-fit.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/negative-margins-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/negative-overflow-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".container 1",
-    ".container 16",
-    ".container 17",
-    ".container 2",
-    ".container 21",
-    ".container 7",
-    ".container 8"
-   ]
-  },
-  "/css/css-flexbox/negative-overflow-003.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/negative-overflow-004-no-padding.html": {
-   "fail_others": true
-  },
-  "/css/css-flexbox/negative-overflow.html": {
-   "fail": [
-    ".flexbox 11",
-    ".flexbox 5"
-   ]
-  },
   "/css/css-flexbox/orthogonal-writing-modes-and-intrinsic-sizing.html": {
    "fail": [
-    ".flexbox 1",
     ".flexbox 2"
    ]
   },
@@ -2612,9 +893,6 @@
    "status": "FAIL"
   },
   "/css/css-flexbox/overflow-area-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/overflow-auto-001.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/overflow-auto-005.html": {
@@ -2642,27 +920,11 @@
   },
   "/css/css-flexbox/parsing/flex-computed.html": {
    "fail": [
-    "Property flex value 'auto 0 0'",
-    "Property flex value 'auto 0'",
-    "Property flex value 'auto 3'",
-    "Property flex value 'auto 5.25'",
     "Property flex value 'calc(-1) calc(-1) 0'"
-   ]
-  },
-  "/css/css-flexbox/parsing/flex-shorthand.html": {
-   "fail": [
-    "e.style['flex'] = \"auto 1 2\" should not set unrelated longhands",
-    "e.style['flex'] = \"auto 1 2\" should set flex-basis",
-    "e.style['flex'] = \"auto 1 2\" should set flex-grow",
-    "e.style['flex'] = \"auto 1 2\" should set flex-shrink"
    ]
   },
   "/css/css-flexbox/parsing/flex-valid.html": {
    "fail": [
-    "e.style['flex'] = \"auto 0 0\" should set the property value",
-    "e.style['flex'] = \"auto 0\" should set the property value",
-    "e.style['flex'] = \"auto 3\" should set the property value",
-    "e.style['flex'] = \"auto 5.25\" should set the property value",
     "e.style['flex'] = \"calc(-1) calc(-1) 0\" should set the property value"
    ]
   },
@@ -2671,93 +933,17 @@
     "Property order value '2147483647'"
    ]
   },
-  "/css/css-flexbox/percentage-heights-000.html": {
-   "fail": [
-    ".flexbox 4",
-    ".flexbox 5",
-    ".flexbox 6"
-   ]
-  },
-  "/css/css-flexbox/percentage-heights-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/percentage-heights-003.html": {
    "fail": [
     ".flexbox 3",
     ".flexbox 4",
-    ".flexbox 5",
-    ".flexbox 6"
-   ]
-  },
-  "/css/css-flexbox/percentage-heights-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-012.html": {
-   "fail": [
-    ".flexbox 9"
+    ".flexbox 5"
    ]
   },
   "/css/css-flexbox/percentage-heights-013.html": {
    "fail": [
     ".flexbox 3"
    ]
-  },
-  "/css/css-flexbox/percentage-heights-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-017.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-018.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-019.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-020.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-022.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-023.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-heights-024.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-max-height-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-max-height-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-max-height-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/percentage-max-height-005.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/percentage-padding-003.html": {
    "status": "FAIL"
@@ -2774,33 +960,11 @@
   "/css/css-flexbox/position-fixed-001.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/position-relative-percentage-top-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/position-relative-percentage-top-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/position-relative-percentage-top-004.html": {
-   "fail": [
-    "Column flex, auto height container, top: 50%"
-   ]
-  },
   "/css/css-flexbox/position-relative-stretch-height-001.html": {
    "fail": [
     "height: stretch against definite parent, top: 50%",
     "height: stretch inside stretched flex item, top: 50%"
    ]
-  },
-  "/css/css-flexbox/quirks-auto-block-size-with-percentage-item.html": {
-   "fail": [
-    "#container 1"
-   ]
-  },
-  "/css/css-flexbox/remove-wrapped-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/remove-wrapped-002.html": {
-   "status": "FAIL"
   },
   "/css/css-flexbox/scrollbars-auto.html": {
    "status": "FAIL"
@@ -2811,27 +975,6 @@
   "/css/css-flexbox/scrollbars.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/select-element-zero-height-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/select-element-zero-height-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/stretch-obeys-min-max-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/stretch-obeys-min-max-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/stretch-requires-computed-auto-size.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/stretched-child-in-nested-flexbox-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/stretched-child-in-nested-flexbox-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/stretched-child-shrink-on-relayout.html": {
    "fail": [
     ".flexbox 6"
@@ -2840,127 +983,13 @@
   "/css/css-flexbox/stretching-orthogonal-flows.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/svg-no-natural-size-grandchild.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/svg-root-as-flex-item-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/svg-root-as-flex-item-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/svg-root-as-flex-item-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/svg-root-as-flex-item-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-flex-item-max-content.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-auto-min-width.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-change-cell.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-fixed-min-width-2.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-fixed-min-width-3.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-fixed-min-width.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-flex-cross-size.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-inflexible-in-column-1.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/table-as-item-inflexible-in-column-2.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-inflexible-in-row-1.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-inflexible-in-row-2.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-large-intrinsic-size.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-min-content-height-1.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-min-content-height-2.tentative.html": {
    "status": "FAIL"
   },
   "/css/css-flexbox/table-as-item-min-height-1.html": {
    "status": "FAIL"
   },
-  "/css/css-flexbox/table-as-item-narrow-content-2.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-narrow-content.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-specified-height-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-specified-height-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-specified-height.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-specified-width-vertical.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-specified-width.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-stretch-cross-size-2.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-stretch-cross-size-3.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-stretch-cross-size-4.html": {
-   "status": "FAIL"
-  },
   "/css/css-flexbox/table-as-item-stretch-cross-size-5.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-stretch-cross-size.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-as-item-wide-content.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-item-flex-percentage-min-width.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-item-flex-percentage-width.html": {
-   "status": "FAIL"
-  },
-  "/css/css-flexbox/table-with-percent-intrinsic-width.html": {
-   "fail": [
-    "table 1",
-    "table 2"
-   ]
-  },
-  "/css/css-flexbox/text-as-flexitem-size-001.html": {
-   "fail": [
-    ".flexbox \u003e div 1",
-    ".flexbox \u003e div 11",
-    ".flexbox \u003e div 2",
-    ".flexbox \u003e div 5",
-    ".flexbox \u003e div 8"
-   ]
-  },
-  "/css/css-flexbox/whitespace-in-flexitem-001.html": {
    "status": "FAIL"
   }
  }

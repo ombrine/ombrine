@@ -90,6 +90,10 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		}
 		res = l.layoutBlockContainer(b, f, bx, by, cbH, forcedH)
 	case kindFlex:
+		if b.vert != vertNone || isVerticalRoot(b) {
+			res = l.layoutVertical(b, cbH, forcedH)
+			break
+		}
 		l.layoutFlex(b, cbH, forcedH)
 		res = simpleMargins(b)
 	case kindGrid:
@@ -100,7 +104,7 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		l.layoutGrid(b, cbH, forcedH)
 		res = simpleMargins(b)
 	case kindTableWrapper:
-		l.layoutTableWrapper(b, cbH)
+		l.layoutTableWrapper(b, cbH, forcedH)
 		res = simpleMargins(b)
 	case kindReplaced:
 		_, h := l.replacedSize(b, b.lastCBW, cbH)

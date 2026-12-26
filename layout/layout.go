@@ -198,6 +198,10 @@ type lctx struct {
 	mmH   float64
 	mmHOK bool
 
+	// indefH, when non-nil, marks a column flex item whose flexed height is
+	// indefinite for its descendants' percentage height resolution (§9.8).
+	indefH *Box
+
 	// incremental layout (incremental.go)
 	noCache   int    // > 0 inside multicol containers / vertical roots
 	degraded  int    // depth limit and work budget fallbacks taken

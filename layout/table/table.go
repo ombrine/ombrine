@@ -93,6 +93,16 @@ type Table struct {
 	// captions' min-content widths: a caption wider than the columns
 	// widens the grid, as in browsers). 0 = none.
 	MinWidth float64
+	// ForcedWidth, when HasForcedWidth is true, sets the grid box's target
+	// border-box width (still floored by min-content and MinWidth), overriding
+	// Style.Width (used when a table is a flex item).
+	ForcedWidth    float64
+	HasForcedWidth bool
+	// ForcedHeight, when HasForcedHeight is true, sets the grid box's target
+	// border-box height (still floored by row content heights), overriding
+	// Style.Height and Style.MinHeight (used when a table is a flex item).
+	ForcedHeight    float64
+	HasForcedHeight bool
 }
 
 // BorderSegment is a resolved collapsed border to paint: a straight segment
@@ -108,6 +118,7 @@ type BorderSegment struct {
 // Result is the outcome of Layout.
 type Result struct {
 	Width, Height float64   // used border-box size of the grid box
+	ContentHeight float64   // natural border-box height before Style.Height / ForcedHeight
 	ColX, ColW    []float64 // column x positions / widths (border-box coords)
 	RowY, RowH    []float64 // row y positions / heights in visual order
 	// Borders holds every collapsed border (including the table's outer
@@ -169,6 +180,29 @@ func IntrinsicWidths(t *Table, cbW float64) (minContent, maxContent float64) {
 	}
 	tmax = math.Max(fc.ClampSize(tmax, lo, hi), tmin)
 	return tmin, nonNeg(tmax)
+}
+
+// ContentWidths returns the content-based min-content and max-content
+// border-box widths of the grid box, ignoring Style.Width / MinWidth /
+// MaxWidth (fc.Item.ContentWidths semantics for flex items).
+func ContentWidths(t *Table, cbW float64) (minContent, maxContent float64) {
+	if t == nil {
+		return 0, 0
+	}
+	cbW = sanitizeBase(cbW)
+	g := build(t)
+	g.setupBorders(cbW)
+	if cbW < 0 && g.cs.TableLayout == css.TableLayoutFixed && g.cs.Width.HasPercent() {
+		return g.pctFixedIntrinsic(cbW)
+	}
+	bpH := g.bp.H()
+	mn, mx := gridMinMax(g.visConstraints())
+	sp := g.spacingH()
+	tmin, tmax := nonNeg(mn+sp+bpH), nonNeg(mx+sp+bpH)
+	if tmax < tmin {
+		tmax = tmin
+	}
+	return tmin, tmax
 }
 
 // pctFixedTableMax is the max-content width Blink gives a fixed-layout table

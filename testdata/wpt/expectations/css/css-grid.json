@@ -71,63 +71,17 @@
     ".target \u003e * 3"
    ]
   },
-  "/css/css-grid/alignment/grid-align-baseline-flex-001.html": {
-   "fail": [
-    ".target \u003e * 13",
-    ".target \u003e * 15",
-    ".target \u003e * 21",
-    ".target \u003e * 23",
-    ".target \u003e * 29",
-    ".target \u003e * 31",
-    ".target \u003e * 33",
-    ".target \u003e * 35",
-    ".target \u003e * 37",
-    ".target \u003e * 39",
-    ".target \u003e * 41",
-    ".target \u003e * 43",
-    ".target \u003e * 45",
-    ".target \u003e * 47",
-    ".target \u003e * 5",
-    ".target \u003e * 7"
-   ]
-  },
-  "/css/css-grid/alignment/grid-align-baseline-flex-002.html": {
-   "fail": [
-    ".target \u003e * 13",
-    ".target \u003e * 15",
-    ".target \u003e * 21",
-    ".target \u003e * 23",
-    ".target \u003e * 29",
-    ".target \u003e * 31",
-    ".target \u003e * 33",
-    ".target \u003e * 35",
-    ".target \u003e * 37",
-    ".target \u003e * 39",
-    ".target \u003e * 41",
-    ".target \u003e * 43",
-    ".target \u003e * 45",
-    ".target \u003e * 47",
-    ".target \u003e * 5",
-    ".target \u003e * 7"
-   ]
-  },
   "/css/css-grid/alignment/grid-align-baseline-flex-003.html": {
    "fail": [
     ".target \u003e * 13",
-    ".target \u003e * 15",
     ".target \u003e * 3",
-    ".target \u003e * 5",
     ".target \u003e * 7",
     ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-004.html": {
    "fail": [
-    ".target \u003e * 13",
-    ".target \u003e * 15",
     ".target \u003e * 3",
-    ".target \u003e * 5",
-    ".target \u003e * 7",
     ".target \u003e * 9"
    ]
   },
