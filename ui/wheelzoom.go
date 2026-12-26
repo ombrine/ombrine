@@ -41,10 +41,7 @@ func (b *Browser) handleWheel(e platform.WheelEvent) {
 		return
 	}
 	if e.Y < b.ch {
-		if zoomMods {
-			b.wheelZoom(e) // over the chrome: no page to ask
-		}
-		return
+		return // over the chrome: ignore Ctrl+wheel (Chromium)
 	}
 	t := b.cur()
 	if t == nil {

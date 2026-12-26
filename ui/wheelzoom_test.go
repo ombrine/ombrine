@@ -77,3 +77,40 @@ addEventListener("wheel", function (e) { e.preventDefault(); });
 	}
 	h.waitTitle("busy")
 }
+
+// TestUICtrlWheelOverChromeIgnored: Ctrl+wheel over the tab strip or
+// toolbar must be ignored (matching Chromium), while Ctrl+wheel over the
+// page still zooms.
+func TestUICtrlWheelOverChromeIgnored(t *testing.T) {
+	old := wheelZoomTimeout
+	wheelZoomTimeout = 5 * time.Second
+	t.Cleanup(func() { wheelZoomTimeout = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<title>chrome-wheel</title><body style="margin:0">hi</body>`)
+	}))
+	defer srv.Close()
+	h := startUI(t, srv.URL+"/")
+	h.waitTitle("chrome-wheel")
+	var base float64
+	h.call(func() { base = h.b.cur().zoom })
+	zoom := func() (z float64) {
+		h.call(func() { z = h.b.cur().zoom / base })
+		return
+	}
+	// Tab strip and toolbar: must not zoom or accumulate delta. Follow with
+	// a page Ctrl+wheel on the same FIFO event stream so we know all three
+	// events were processed: zoom must step exactly once (to 1.1), not 2-3x.
+	h.win.Inject(platform.WheelEvent{X: 100, Y: 10, DY: -48, Mods: platform.ModCtrl})
+	h.win.Inject(platform.WheelEvent{X: 100, Y: int(tabH) + 10, DY: -48, Mods: platform.ModCtrl})
+	h.win.Inject(platform.WheelEvent{X: 100, Y: int(chromeH) + 50, DY: -48, Mods: platform.ModCtrl})
+	waitUntil(t, "zoom over page", func() bool { return zoom() != 1 })
+	var acc float64
+	h.call(func() { acc = h.b.zoomAcc })
+	if z := zoom(); math.Abs(z-1.1) > 1e-9 {
+		t.Fatalf("zoom after chrome+chrome+page Ctrl+wheel = %v, want 1.1 (chrome wheels must be ignored)", z)
+	}
+	if acc != 0 {
+		t.Fatalf("zoomAcc = %v, want 0", acc)
+	}
+}

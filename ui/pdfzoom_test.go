@@ -320,6 +320,9 @@ func TestUIPDFZoomEmbedded(t *testing.T) {
 // DefaultZoom does not scale the PDF viewer's chrome, while still
 // applying once the tab navigates to a normal HTML page.
 func TestUIPDFDefaultZoomIgnoredOnViewer(t *testing.T) {
+	old := wheelZoomTimeout
+	wheelZoomTimeout = 5 * time.Second
+	t.Cleanup(func() { wheelZoomTimeout = old })
 	pdf := minimalTestPDF(2)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/doc.pdf" {
@@ -347,13 +350,18 @@ func TestUIPDFDefaultZoomIgnoredOnViewer(t *testing.T) {
 	if math.Abs(m.sbDevW-260) > 0.5 {
 		t.Errorf("sidebar width with DefaultZoom=1.25 = %v, want 260", m.sbDevW)
 	}
-	// Ctrl+wheel over chrome (Y < chromeH) also zooms the PDF, not the page.
-	h.win.Inject(platform.WheelEvent{X: 300, Y: 10, DY: -48, Mods: platform.ModCtrl})
-	waitUntil(t, "PDF zooms on Ctrl+wheel over chrome", func() bool {
+	// Ctrl+wheel over chrome (Y < chromeH) is ignored (Chromium); over the
+	// PDF viewer it zooms the PDF, leaving page dpr at 1.
+	h.call(func() { h.b.handleWheel(platform.WheelEvent{X: 300, Y: 10, DY: -48, Mods: platform.ModCtrl}) })
+	if got := readPDFMetrics(t, h).zoomPct; got != m.zoomPct {
+		t.Errorf("PDF zoomPct after Ctrl+wheel over chrome = %d, want %d", got, m.zoomPct)
+	}
+	h.win.Inject(platform.WheelEvent{X: 600, Y: int(chromeH) + 300, DY: -48, Mods: platform.ModCtrl})
+	waitUntil(t, "PDF zooms on Ctrl+wheel over page", func() bool {
 		return readPDFMetrics(t, h).zoomPct > m.zoomPct
 	})
 	if got := readPDFMetrics(t, h).dpr; math.Abs(got-1) > 1e-6 {
-		t.Errorf("PDF dpr after Ctrl+wheel over chrome = %v, want 1", got)
+		t.Errorf("PDF dpr after Ctrl+wheel over page = %v, want 1", got)
 	}
 	// Leaving the PDF restores DefaultZoom (125%).
 	h.call(func() { h.b.navigateInput(h.b.cur(), srv.URL+"/page.html") })
