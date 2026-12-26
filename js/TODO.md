@@ -821,12 +821,15 @@ What is in place:
 Next (by profile):
 - the interpreter dominates most string benchmarks now (SunSpider base64,
   tagcloud, json): js-exec territory;
-- `"str" + number` and number→string (`toString(36)`, `toFixed`) allocate
-  through big.Float paths in places (numconv.go);
+- `"str" + number` (still in vm_ops.go); number→string in `numconv.go`
+  (`toFixed`, `toPrecision`/`toExponential`, `toString(radix)`,
+  `numberToString`) done (2026-12-25): stack-buffered `strconv.AppendFloat`
+  with exact halfway-tie adjustment replaces `big.Float` paths
+  (`TestFormatFixedMatchesExact`, `TestExactDigitsMatchesBig`, `TestNumConvAllocs`);
 - regexp VM: compact instructions, lazy slot reset, byte-subject matching
   (see js/regexp/TODO.md);
-- JSON.parse builds objects through createDataProperty one key at a time
-  (a per-parse shape cache for repeated key sets would help).
+- done (2026-12-25): `JSON.parse` caches plain non-index shapes per parse
+  (`jsonParser.lastShape`/`shapes`, `TestJSONParseShapeCacheCorrectness`).
 
 ## js/regexp class-string budget (wpt-url, 2026-12-23, URL review H2)
 
@@ -955,7 +958,9 @@ problem).
   (PropertyKey.toValue/wstr); propIC.addPoly allocates a 488-byte polyIC
   per site going polymorphic (0.5 GB); newFlatString/newFlatStringKnown
   ~1.8 GB over the 9 heavy perfbench scenarios; newObjectSlots 1.1 GB;
-  makeClosure 0.6 GB; js/syntax slabs 0.6 GB.
+  makeClosure 0.6 GB. (Done 2026-12-25: `js/syntax` slabs grow 8→64 and
+  `parens`/`trailingSpread` maps allocate lazily, cutting small reparse
+  from 8256 to 1760 B/op, `TestSmallReparseAllocs`.)
 - Done (gcgap round 2): non-ASCII strings made from UTF-16 units
   (Substring of a non-ASCII string, newStringFromUnits: fromCharCode,
   case mapping, ...) keep only the units; `left == unitsLeaf` marks them
@@ -966,14 +971,15 @@ problem).
   test262 failure list unchanged. Like ropes, a units-only string is
   converted lazily without synchronization: strings handed to another
   goroutine should be flat (codecache copies its constants with flat()).
-- Left (code metadata diet, Fable's item 6, not started: codecache.go,
-  lazy.go and bytecode.go were being edited by another agent): cloneCode
-  could share the immutable part of FuncCode and copy only the mutable
-  fields; an uncalled function could be a small stub instead of a 544-byte
-  FuncCode + lazyFunc + frontier (-60-80 MB live at amazon's peak).
+- Done (see "Memory of compiled code (memjs-code, 2026-12-24)" below;
+  marked done 2026-12-25): code metadata diet (Fable's item 6) — `FuncCode`
+  now shares `funcBody`/`funcShape` via `instantiate`, and uncalled stubs
+  dropped from 700 to 450 bytes (233 cached).
 
 ## Memory-accounting walk stalls on big pages (dogfix3-freeze, 2026-12-23)
 
+- Done (marked 2026-12-25): incremental sliced walks, CPU cap, backoff and
+  `watchMinCharge` landed in `memacct.go` (see "Memory limit" above).
 - memacct.go's fast path skips the reachability walk only while the whole
   process heap (heapObjectBytes, garbage included) fits in the runtime's
   1 GiB limit. On tumblr/twitch the driver's process heap is ~1.2 GB
@@ -1043,9 +1049,9 @@ RunPrecompiled), `FuzzFastPathInvariants`, `FuzzResourceBounds`,
 `FuzzLazyAndScopes` (`fuzz_deep_test.go`); the V8 batch harness
 (`TestDiffEmitBatch`/`TestDiffCompareOracle`/`TestDiffRepro`) is env-gated
 and writes an HTML page to run in Chromium by hand.
-Open (low): Proxy `ownKeys` (`proxyHandler.keys`), `Map.groupBy` and
-`AggregateError` copy script-built lists into Go slices without charging;
-the source lists were charged, so this is a constant factor, not a bypass.
+Done (marked 2026-12-25): Proxy `ownKeys` (`proxyHandler.keys`,
+`chargeKeys`), `Map.groupBy` and `AggregateError` (`chargeMem` every 4096
+items) all charge their slices now.
 
 ## WebAssembly support hooks (js/wasm_support.go, 2026-12-23)
 Small exported additions for the WebAssembly JS API (webapi/wasm*.go):
