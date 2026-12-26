@@ -63,6 +63,7 @@ type H264Encoder struct {
 const (
 	h264Log2MaxFrameNum = 8 // log2_max_frame_num_minus4 = 4
 	h264Log2MaxPOCLsb   = 8
+	maxH264Bitrate      = 400_000_000 // fits uint32 BitsPerSecond in VA parameter buffers
 )
 
 // NewH264Encoder opens an encoder on the first capable device.
@@ -173,6 +174,7 @@ func (e *H264Encoder) Configure(c video.EncoderConfig) error {
 	if c.MaxBitrate > 0 && e.bitrate > c.MaxBitrate {
 		e.bitrate = c.MaxBitrate
 	}
+	e.bitrate = min(e.bitrate, maxH264Bitrate)
 	e.fps = c.FPS
 	e.ratesDirty = true
 	e.layers = layers
@@ -249,7 +251,7 @@ func (e *H264Encoder) SetRates(bitrate int, fps float64) {
 		if e.cfg.MinBitrate > 0 && bitrate < e.cfg.MinBitrate {
 			bitrate = e.cfg.MinBitrate
 		}
-		e.bitrate = bitrate
+		e.bitrate = min(bitrate, maxH264Bitrate)
 	}
 	if fps > 0 && fps <= 240 && !math.IsNaN(fps) {
 		e.fps = fps

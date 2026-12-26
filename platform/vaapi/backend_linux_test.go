@@ -72,3 +72,17 @@ func TestBackendProbeMultiNode(t *testing.T) {
 		t.Fatalf("AV1 decode cap = %+v, want profile 0 and 10-bit from renderD129", av1Dec)
 	}
 }
+
+// TestH264EncoderBitrateClamp checks that extreme bitrates are clamped
+// so uint32(e.bitrate) cannot wrap in VA rate-control buffers.
+func TestH264EncoderBitrateClamp(t *testing.T) {
+	e := &H264Encoder{}
+	e.SetRates(5_000_000_000, 30)
+	if e.bitrate <= 0 || e.bitrate > 400_000_000 {
+		t.Fatalf("bitrate = %d, want clamped <= 400000000", e.bitrate)
+	}
+	e.SetRates(1_500_000, 30)
+	if e.bitrate != 1_500_000 {
+		t.Fatalf("bitrate = %d, want 1500000", e.bitrate)
+	}
+}
