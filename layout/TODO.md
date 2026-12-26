@@ -1649,12 +1649,12 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
   (SetIsInitialBlockSizeIndefinite), so percentage-height children shrink
   to their content there. Needs a measure mode in item.layout that skips
   the layout memo.
-- Left (backdrop-filter): inline boxes ignore it; a backdrop-filter
-  element whose group paints nothing itself does not get damaged when only
-  its filter value changes (viewItems unions backdrop rects into the
-  items painted under it); the -webkit- alias is not accepted (Chromium
-  156 has none either). Pages with one cannot use the band split
-  (computeSplit), so scrolling repaints through the damage path.
+- Left (backdrop-filter): inline boxes ignore it; the -webkit- alias is not
+  accepted (Chromium 156 has none either). Done (2026-12-25): empty
+  backdrop-filter groups (no painted inner items, e.g. backgroundless table
+  rows) now emit a summary entry in `viewItems` (damage.go) so changing only
+  their filter produces damage; band split for top-level viewport/scrolling
+  backdrops is already handled by vpbackdrop.go/layers.go (stale).
 
 ## Layer split: border-only fixed boxes, failure reasons, filters (engine compositor round 2)
 - DONE: hoistable models boxes that paint at most a border (boxInkParts: transparent portal and

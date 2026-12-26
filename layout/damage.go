@@ -196,7 +196,19 @@ func (t *Tree) viewCandOf(it *ditem, i int32, view geom.Rect, gen int, clipMemo 
 	case dPush:
 		ih.reset()
 		t.hashItem(ih, it, gen)
-		return viewCand{idx: i, ih: ih.Sum64()}, true
+		var ink geom.Rect
+		if itemBackdrop(it) {
+			d := xformRect(it.sp.worldMatrix(gen), it.rect)
+			if !finiteRect(d) {
+				ink = everything
+			} else if rectsIntersect(d, view) {
+				ink = d
+				if cb, ok := clipDocBounds(it.clip, gen, clipMemo); ok {
+					ink = ink.Intersect(cb)
+				}
+			}
+		}
+		return viewCand{idx: i, ih: ih.Sum64(), ink: ink}, true
 	}
 	ink, ink2 := everything, geom.Rect{}
 	if it.kind == dScrollbars && it.box == nil {
@@ -323,9 +335,13 @@ func (t *Tree) viewItems(view geom.Rect, from int, only []bool, slot int) (items
 	// backdrop-filter groups (backdrop.go) read what is painted under
 	// their border box: an item drawn there damages the whole box
 	var backdrops []geom.Rect
+	bdGen := 0
 	for _, c := range m.cand {
 		if it := &list[c.idx]; itemBackdrop(it) {
-			if r := xformRect(it.sp.worldMatrix(t.nextGen()), it.rect); finiteRect(r) {
+			if bdGen == 0 {
+				bdGen = t.nextGen()
+			}
+			if r := xformRect(it.sp.worldMatrix(bdGen), it.rect); finiteRect(r) {
 				backdrops = append(backdrops, r)
 			} else {
 				backdrops = append(backdrops, everything)
@@ -359,6 +375,22 @@ func (t *Tree) viewItems(view geom.Rect, from int, only []bool, slot int) (items
 				blur++
 			}
 			blurStack = append(blurStack, b)
+			if itemBackdrop(it) && !c.ink.Empty() {
+				// Emit a summary entry for the backdrop-filter itself so
+				// changing its filter damages its border box even when
+				// the group paints no inner items (e.g. a table row).
+				ink := c.ink
+				if blur > 0 {
+					fragile = append(fragile, ink)
+					ink = everything
+				}
+				for _, r := range backdrops {
+					if rectsIntersect(ink, r) {
+						ink = ink.Union(r)
+					}
+				}
+				items = append(items, BandItem{Hash: stack[len(stack)-1] ^ 0xbd, Rect: ink})
+			}
 			continue
 		}
 		ink := c.ink
