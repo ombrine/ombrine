@@ -1,4 +1,4 @@
-//go:build darwin && !nogpu
+//go:build darwin && !ios && !nogpu
 
 package mediahelper
 

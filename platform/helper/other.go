@@ -1,4 +1,4 @@
-//go:build (!linux && !windows && !darwin) || android || nogpu
+//go:build (!linux && !windows && !darwin) || android || ios || nogpu
 
 package helper
 
