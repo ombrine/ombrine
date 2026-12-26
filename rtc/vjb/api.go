@@ -1,7 +1,9 @@
 package vjb
 
 import (
+	"encoding/base64"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -109,6 +111,7 @@ type frame struct {
 	key               bool
 	tid, sid          int
 	pid, tl0          int64
+	nalTypes          uint32
 	width, height     int
 	firstArrival      time.Time
 	lastArrival       time.Time
@@ -143,13 +146,16 @@ type Stream struct {
 	tm       timing
 	rtt      time.Duration
 
-	delivered bool
-	lastLast  int64 // last seq of the last delivered frame
-	lastFirst int64
-	lastTS    int64
-	pidRing   [pidRingSize]int64
-	tl0Ring   [256]int64
-	tl0PID    [256]int64
+	delivered   bool
+	lastLast    int64 // last seq of the last delivered frame
+	lastFirst   int64
+	lastTS      int64
+	pidRing     [pidRingSize]int64
+	tl0Ring     [256]int64
+	tl0PID      [256]int64
+	h264        bool
+	h264SeenSPS bool
+	h264SeenPPS bool
 
 	needKey    bool
 	stuckSince time.Time
@@ -199,7 +205,43 @@ func New(c Config) *Stream {
 	for i := range s.tl0Ring {
 		s.tl0Ring[i], s.tl0PID[i] = noID, noID
 	}
+	if c.Codec == media.CodecH264 {
+		s.h264 = true
+		s.h264SeenSPS, s.h264SeenPPS = parseH264Sprop(c.Fmtp["sprop-parameter-sets"])
+	}
 	return s
+}
+
+// parseH264Sprop checks whether SDP sprop-parameter-sets carries an SPS
+// (NAL type 7) and PPS (NAL type 8).
+func parseH264Sprop(sprop string) (hasSPS, hasPPS bool) {
+	if sprop == "" {
+		return false, false
+	}
+	parts := strings.Split(sprop, ",")
+	if len(parts) > 16 {
+		parts = parts[:16]
+	}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || len(p) > 4096 {
+			continue
+		}
+		b, err := base64.StdEncoding.DecodeString(p)
+		if err != nil {
+			b, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(p, "="))
+		}
+		if err != nil || len(b) == 0 {
+			continue
+		}
+		switch b[0] & 0x1f {
+		case 7:
+			hasSPS = true
+		case 8:
+			hasPPS = true
+		}
+	}
+	return hasSPS, hasPPS
 }
 
 // Ready is signalled (non-blocking, capacity 1) when Insert completes a
@@ -300,6 +342,7 @@ func (s *Stream) Insert(now time.Time, h *rtp.Header, payload []byte, rtx bool) 
 		}
 		sl.start, sl.end, sl.key = info.StartOfFrame, info.EndOfFrame || h.Marker, info.Key
 		sl.tid, sl.sid = max(info.TemporalID, 0), max(info.SpatialID, 0)
+		sl.nalTypes = info.H264NALTypes
 		sl.width, sl.height = info.Width, info.Height
 		if info.PictureID >= 0 {
 			// WebRTC senders use 15-bit picture ids (see TODO.md).
@@ -404,6 +447,7 @@ func (s *Stream) assembleLocked(now time.Time, seq int64) {
 		f.data = append(f.data, sl.data...)
 		s.recycle(sl)
 		f.key = f.key || sl.key
+		f.nalTypes |= sl.nalTypes
 		if sl.arrival.Before(f.firstArrival) {
 			f.firstArrival = sl.arrival
 		}
@@ -415,6 +459,16 @@ func (s *Stream) assembleLocked(now time.Time, seq int64) {
 			f.width, f.height = sl.width, sl.height
 		}
 		sl.done = true
+	}
+	if s.h264 && f.key {
+		hasSPS := s.h264SeenSPS || f.nalTypes&(1<<7) != 0
+		hasPPS := s.h264SeenPPS || f.nalTypes&(1<<8) != 0
+		if !hasSPS || !hasPPS {
+			// An IDR without SPS and PPS cannot be decoded; request a key frame
+			// that includes parameter sets instead of feeding it to the decoder.
+			f.key = false
+			s.requestKeyLocked()
+		}
 	}
 	if s.raw && !s.delivered && len(s.frames) == 0 {
 		f.key = true // keyUnknown: the first frame starts the stream
@@ -650,6 +704,14 @@ func (s *Stream) NextFrame(now time.Time) (f *Frame, wait time.Duration) {
 		if fr.tl0 != noID && fr.tid == 0 {
 			s.tl0Ring[ringIdx(fr.tl0, 256)] = fr.tl0
 			s.tl0PID[ringIdx(fr.tl0, 256)] = fr.pid
+		}
+	}
+	if s.h264 {
+		if fr.nalTypes&(1<<7) != 0 {
+			s.h264SeenSPS = true
+		}
+		if fr.nalTypes&(1<<8) != 0 {
+			s.h264SeenPPS = true
 		}
 	}
 	if fr.key {

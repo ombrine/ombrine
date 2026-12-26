@@ -12,8 +12,7 @@ Open:
 - M2 AV1 receive: reference finding from the dependency descriptor (rtp/dd.go).
 - VP8: use LayerSync / NonReference (now in rtp.PacketInfo) so TID>0 frames after a lost
   higher-layer frame stay decodable (today they wait for the next TL0).
-- H.264: Key comes from the depacketizer (IDR); an IDR without SPS/PPS seen should request a
-  key frame (H264NALTypes has the bits).
+- DONE (2026-12-25): H.264 IDR without SPS/PPS seen (nor in `sprop-parameter-sets`) is held back and requests a key frame (`TestH264IDRWithoutSPSPPSRequestsKeyFrame`).
 - FIR when negotiated instead of PLI (Feedback.KeyFrameRequest is codec-neutral; rtc/pc picks).
 
 ## From LEAD-PC (2026-12-23)
