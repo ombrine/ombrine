@@ -77,8 +77,9 @@
     space between words is never used as room.
   - element texts (Elem.Text) are in visual order for RTL; -dump JSON
     converts them; storing logical text would be cleaner.
-  - an icon-only link's label can be written over its box's side lines;
-    -dump [n] markers land inside vertical text columns.
+  - an icon-only link's label written over its box's side lines: done
+    (2026-12-25): `labelEmpty` insets past border cells; `-dump [n]`
+    markers can still land inside vertical text columns.
   - icon fonts on ordinary code points (emoji, letters) are not
     detected (needs the engine to know an @font-face is an icon font);
     Private Use Area glyphs and Material ligatures are handled.

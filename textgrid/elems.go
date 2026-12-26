@@ -932,29 +932,45 @@ func (r *renderer) labelEmpty(e *Elem, idx int32) {
 		r.bracketLabel(e, idx, row, rr.C1, e.Label)
 		return
 	}
+	// Keep the element's own vertical box borders intact so an icon-only
+	// link's label does not overwrite its side lines.
+	c0, c1 := rr.C0, rr.C1
+	hasRightBorder := false
+	if c0 < c1 && g.Cells[row*g.Cols+c0].R == 0 && g.Cells[row*g.Cols+c0].Line != 0 {
+		c0++
+	}
+	if c1 > c0 && g.Cells[row*g.Cols+c1-1].R == 0 && g.Cells[row*g.Cols+c1-1].Line != 0 {
+		c1--
+		hasRightBorder = true
+	}
+	if c1 <= c0 {
+		return
+	}
 	lbl := []rune(e.Label)
 	generic := false
 	if len(lbl) == 0 && e.Kind == ElemLink {
 		lbl, generic = []rune("link"), true
 	}
 	lw := strWidth(lbl)
-	// room: the element's cells plus the blank cells after them
-	end := rr.C1
-	for end < g.Cols && end-rr.C0 < lw+2 && r.freeCell(end, row) {
-		end++
+	// room: the element's interior cells plus the blank cells after them
+	end := c1
+	if !hasRightBorder {
+		for end < g.Cols && end-c0 < lw+2 && r.freeCell(end, row) {
+			end++
+		}
 	}
 	text := []rune{'*'}
-	if len(lbl) > 0 && end-rr.C0 >= 3 {
-		if lw <= end-rr.C0-2 {
+	if len(lbl) > 0 && end-c0 >= 3 {
+		if lw <= end-c0-2 {
 			text = append(append([]rune{'['}, lbl...), ']')
 		} else if !generic {
-			if fit := fitLabel(lbl, end-rr.C0-2); len(fit) >= 4 {
+			if fit := fitLabel(lbl, end-c0-2); len(fit) >= 4 {
 				// "[4,3 sur…]" rather than "[4,3 sur ]"
 				text = append(append([]rune{'['}, fit...), ']')
 			}
 		}
 	}
-	c := rr.C0
+	c := c0
 	for _, ch := range text {
 		cw := cellWidthOf(ch)
 		if c+cw > end {
