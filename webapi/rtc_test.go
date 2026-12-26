@@ -614,13 +614,6 @@ return [errors.join(';') || 'no errors', a.pc.signalingState, b.pc.signalingStat
   b.pc.getTransceivers().map(t => t.receiver.track.kind + ':' + t.currentDirection).sort().join(',')].join(' | ');`,
 		func() { clk.Advance(10 * time.Millisecond) })
 	want := "no errors | stable | stable | audio:recvonly,video:sendonly | audio:sendonly,video:recvonly"
-	if strings.Contains(got, "Duplicate a=mid value") {
-		// rtc/pc: after the polite peer's implicit rollback its own
-		// transceiver keeps the mid of the rolled-back offer, which then
-		// collides with the remote offer's (requested in rtc/TODO.md). The
-		// glare itself resolved (both connected above).
-		t.Skipf("known core issue: %s", got)
-	}
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

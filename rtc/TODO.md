@@ -310,13 +310,7 @@ For internal/rtctest/signal pages (cmd/rtcinterop and internal/rtctest/chromium 
 From the bindings (webapi/rtc_*.go) and the in-process WPT webrtc run (`go test ./webapi -run
 TestRTCWPT`, real core over a vnet host; 2026-12-23). Optional capabilities are picked up by type
 assertion in webapi/rtc_backend.go, so adding a method is enough:
-- Implicit rollback: SRD(offer) in have-local-offer must roll back first (webrtc-pc
-  setRemoteDescription step 4). The binding does it today (rollback, then SRD, in one chained
-  operation); doing it in the core is fine too. After that rollback the polite peer's own
-  transceiver keeps the mid of the rolled-back offer, and its next offer reuses "0", which collides
-  ("Duplicate a=mid value '0'", TestRTCPerfectNegotiationRealCore skips on it). Rollback must clear
-  mids assigned by the rolled-back offer (also WPT checkRemoteRollback: mid null after remote
-  rollback).
+- DONE (2026-12-25): `undoPendingMids()` now clears `t.pendingMid` on rollback so glare/renegotiation offers allocate a fresh mid instead of colliding on "0" (`TestRollbackClearsPendingMid`, `TestRTCPerfectNegotiationRealCore` unskipped). Implicit rollback stays in the binding (still fine in core later).
 - `Transceiver.Stopped() bool` ([[Stopped]], true only once negotiation completed the stop) and
   CurrentDirection must keep the negotiated direction while only stopping (WPT
   RTCRtpTransceiver checkStopAfterCreateOffer etc. expect "sendrecv" until renegotiated).

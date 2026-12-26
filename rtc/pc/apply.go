@@ -252,6 +252,9 @@ func (p *PeerConnection) undoPendingMids() {
 		if t.mid != "" && !inCurrent[t.mid] {
 			t.mid = ""
 		}
+		if t.pendingMid != "" && !inCurrent[t.pendingMid] {
+			t.pendingMid = ""
+		}
 	}
 	if p.pendingDataMid != "" && !inCurrent[p.pendingDataMid] {
 		p.pendingDataMid = ""
