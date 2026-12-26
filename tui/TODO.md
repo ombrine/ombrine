@@ -15,9 +15,9 @@
   under 2 cells. tmux/screen get no images (no passthrough).
 - Animated images show their current frame when the grid is fetched;
   <video> frames are not drawn.
-- Date/time/colour/range inputs are classified as text fields but the
-  engine's TextSetValue refuses them (edits are dropped): needs an
-  engine-side value setter for those types (engine).
+- Date/time/colour/range inputs: done (2026-12-25): `engine.Doc.TextSetValue`
+  now sets date, time, datetime-local, month, week, color and range values
+  and dispatches input/change events.
 - vt: the input goroutine (readInput) outlives Run (a blocking Read
   cannot be cancelled portably); harmless for the process, not for a
   library caller.

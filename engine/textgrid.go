@@ -507,11 +507,43 @@ func (d *Doc) TextFocus(n *dom.Node) {
 	}
 }
 
+// isPickerControl reports input types that text mode edits as a value
+// string (date/time/color/range) rather than via text-caret editing.
+func isPickerControl(n *dom.Node) bool {
+	if n == nil || !n.IsHTMLElement("input") {
+		return false
+	}
+	switch n.InputType() {
+	case "date", "time", "datetime-local", "month", "week", "color", "range":
+		return true
+	}
+	return false
+}
+
 // TextSetValue replaces the value of text field n as the user would
-// (input events, change on blur). It reports whether the value was set.
+// (input events, change on blur; picker/range/color inputs also fire
+// change when the value changes). It reports whether the value was set.
 func (d *Doc) TextSetValue(n *dom.Node, v string) bool {
 	ds := d.textNode(n)
-	if ds == nil || !isTextControl(n) {
+	if ds == nil {
+		return false
+	}
+	if isTextControl(n) {
+		if ds.doc.Focused() != n {
+			ds.focus(n, true)
+		}
+		if !ds.current() || ds.doc.Focused() != n {
+			return false
+		}
+		if len(v) > 1<<20 {
+			v = v[:1<<20]
+		}
+		r := ds.syncEdit(n)
+		ds.edit(n, r, v, "insertReplacementText", 0, len(r))
+		ds.p.dirty = true
+		return true
+	}
+	if !isPickerControl(n) || n.IsDisabled() || (n.InputType() != "color" && n.InputType() != "range" && n.HasAttribute("readonly")) {
 		return false
 	}
 	if ds.doc.Focused() != n {
@@ -523,9 +555,25 @@ func (d *Doc) TextSetValue(n *dom.Node, v string) bool {
 	if len(v) > 1<<20 {
 		v = v[:1<<20]
 	}
-	r := ds.syncEdit(n)
-	ds.edit(n, r, v, "insertReplacementText", 0, len(r))
+	v = strings.Map(func(c rune) rune {
+		if c == '\n' || c == '\r' {
+			return -1
+		}
+		return c
+	}, v)
+	prev := n.Value()
+	_ = n.SetValue(v)
+	nv := n.Value()
 	ds.p.dirty = true
+	if nv != prev {
+		ie := dom.NewEvent("input", true, false)
+		ie.Interface = "Event"
+		ie.Composed = true
+		ds.dispatch(n, ie)
+		if ds.current() {
+			ds.dispatch(n, dom.NewEvent("change", true, false))
+		}
+	}
 	return true
 }
 
