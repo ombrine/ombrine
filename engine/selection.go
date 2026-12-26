@@ -343,12 +343,15 @@ func (ds *docState) nearestTextIn(t *layout.Tree, root *dom.Node, x, y float64) 
 	return best, found
 }
 
-// selectable reports whether user-select allows selecting text in n.
+// selectable reports whether CSS user-select allows selecting text in n.
+// Per CSS UI 4, user-select is non-inherited ("auto" resolves to the
+// parent's used value), while an explicit "text", "all" or "contain"
+// overrides an ancestor's "none".
 func (ds *docState) selectable(n *dom.Node) bool {
 	for depth := 0; n != nil && depth < 64; depth++ {
 		if n.Type == dom.ElementNode {
-			if cs := ds.res.Style(n); cs != nil && cs.UserSelect == css.UserSelectNone {
-				return false
+			if cs := ds.res.Style(n); cs != nil && cs.UserSelect != css.UserSelectAuto {
+				return cs.UserSelect != css.UserSelectNone
 			}
 		}
 		n = n.Parent
@@ -452,16 +455,62 @@ func (ds *docState) selectWordAt(pos textPos) {
 	ds.p.dirty = true
 }
 
-// selectAll selects the whole document body (Ctrl+A outside text fields).
+// selectAll selects the selectable content of the document body (Ctrl+A
+// outside text fields), excluding leading and trailing user-select: none
+// subtrees as Chromium does.
 func (ds *docState) selectAll() {
 	root := ds.doc.Body()
 	if root == nil {
 		root = ds.doc.DocumentElement()
 	}
-	if root != nil {
-		_ = ds.doc.Selection().SelectAllChildren(root)
-		ds.p.dirty = true
+	if root == nil {
+		return
 	}
+	var first, last *dom.Node
+	count := 0
+	root.Walk(func(n *dom.Node) bool {
+		count++
+		if count > 200000 {
+			return false
+		}
+		if n.Type == dom.ElementNode {
+			switch n.LocalName {
+			case "script", "style", "template", "head":
+				return false
+			case "noscript":
+				return noscriptShown(n)
+			}
+			if cs := ds.res.Style(n); cs != nil && cs.Display.Outer == css.DisplayOuterNone {
+				return false
+			}
+			return true
+		}
+		if n.Type != dom.TextNode || n.Data == "" || !ds.selectable(n.Parent) {
+			return false
+		}
+		pre := false
+		if n.Parent != nil {
+			if cs := ds.res.Style(n.Parent); cs != nil && cs.WhiteSpaceCollapse != css.WhiteSpaceCollapseCollapse {
+				pre = true
+			}
+		}
+		if !pre && strings.TrimSpace(n.Data) == "" {
+			return false
+		}
+		if first == nil {
+			first = n
+		}
+		last = n
+		return false
+	})
+	sel := ds.doc.Selection()
+	if first == nil {
+		sel.RemoveAllRanges()
+	} else {
+		endOff := len(utf16.Encode([]rune(last.Data)))
+		_ = sel.SetBaseAndExtent(first, 0, last, endOff)
+	}
+	ds.p.dirty = true
 }
 
 // selectedText returns the selection as text for the clipboard: rendered
@@ -498,7 +547,7 @@ func (ds *docState) selectedText() string {
 			}
 			return true
 		}
-		if n.Type != dom.TextNode || !r.IntersectsNode(n) {
+		if n.Type != dom.TextNode || !r.IntersectsNode(n) || !ds.selectable(n.Parent) {
 			return false
 		}
 		s := n.Data
