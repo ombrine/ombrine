@@ -69,12 +69,10 @@
   `SetLinkedSheet` for them; style picks the result up per scope.
 
 ## Requests from engine (fullscreen)
-- `:fullscreen` pseudo-class: css already parses it (`css.StateFullscreen`,
-  also `:-webkit-full-screen`), but `dom.StateByName("fullscreen")` is
-  unknown, so it never matches. Please add a stored state flag (e.g.
-  `StateFullscreen`, settable with `SetState`) so the engine can mark the
-  fullscreen element; the engine currently applies the UA `:fullscreen`
-  rules through a style override instead.
+- (done, 2026-12-25) `:fullscreen` pseudo-class: `dom.StateFullscreen` is now a
+  stored state flag (`SetState`/`HasState`, `StateByName("fullscreen")`) mapped
+  in `style/invalidate.go` `stateMap` for incremental restyles; engine can now
+  call `SetState(dom.StateFullscreen, ...)` instead of the resolver override.
 
 ## Requests from webapi (oracle findings)
 

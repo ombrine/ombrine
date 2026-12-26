@@ -55,10 +55,15 @@ const (
 	// stops being a modal dialog of its document (SetModal, toplayer.go);
 	// the inertness of the other nodes of the document changes with it.
 	StateModal
+
+	// StateFullscreen (:fullscreen, :-webkit-full-screen) is a stored flag
+	// settable through SetState by the embedder when an element enters or
+	// leaves fullscreen.
+	StateFullscreen
 )
 
 const storedStates = StateHover | StateActive | StateFocus | StateFocusVisible |
-	StateFocusWithin | StateVisited | StateTarget
+	StateFocusWithin | StateVisited | StateTarget | StateFullscreen
 
 var stateNames = map[string]ElementState{
 	"hover": StateHover, "active": StateActive, "focus": StateFocus,
@@ -70,7 +75,7 @@ var stateNames = map[string]ElementState{
 	"optional": StateOptional, "read-only": StateReadOnly, "read-write": StateReadWrite,
 	"default": StateDefault, "defined": StateDefined, "open": StateOpen,
 	"valid": StateValid, "invalid": StateInvalid, "target-within": StateTargetWithin,
-	"autofill": StateAutofill, "modal": StateModal,
+	"autofill": StateAutofill, "modal": StateModal, "fullscreen": StateFullscreen,
 }
 
 // StateByName maps a pseudo-class name (without ':') to its ElementState
@@ -85,7 +90,7 @@ func StateByName(name string) (ElementState, bool) {
 // Stored flags are read from Node.State; the others are computed.
 func (n *Node) HasState(s ElementState) bool {
 	switch s {
-	case StateHover, StateActive, StateFocus, StateFocusVisible, StateFocusWithin, StateTarget:
+	case StateHover, StateActive, StateFocus, StateFocusVisible, StateFocusWithin, StateTarget, StateFullscreen:
 		return n.State&s != 0
 	}
 	return n.Type == ElementNode && n.computedState(s)
