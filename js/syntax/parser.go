@@ -93,7 +93,7 @@ func ParseScript(src *Source, opts ParseOptions) (prog *Program, err error) {
 }
 
 func newParser(src *Source, opts ParseOptions) *Parser {
-	p := &Parser{lex: NewLexer(src), src: src, opts: opts, parens: map[Node]bool{}, trailingSpread: map[Node]bool{}}
+	p := &Parser{lex: NewLexer(src), src: src, opts: opts}
 	p.strict = opts.Strict
 	p.fn = &fnState{
 		inFunc:      opts.AllowReturn,
@@ -2026,7 +2026,7 @@ func (p *Parser) parseArgsCover(cover bool) ([]Expr, int) {
 			sp := &SpreadElement{Span: p.span(s), X: x}
 			args = append(args, sp)
 			if p.isP(PComma) && p.peek().Type == TPunct && p.peek().P == PRParen {
-				p.trailingSpread[sp] = true
+				p.markTrailingSpread(sp)
 			}
 		} else {
 			args = append(args, p.parseAssign(ref))
@@ -2415,7 +2415,7 @@ func (p *Parser) parseParen(ref *coverRef) Expr {
 	} else {
 		x = &SequenceExpr{Span: Span{items[0].Pos(), p.prevEnd - 1}, List: items}
 	}
-	p.parens[x] = true
+	p.markParen(x)
 	return x
 }
 
@@ -2444,7 +2444,7 @@ func (p *Parser) parseArrayLiteral(ref *coverRef) Expr {
 		if !p.isP(PRBrack) {
 			p.expectP(PComma)
 			if _, ok := el.(*SpreadElement); ok {
-				p.trailingSpread[al] = true
+				p.markTrailingSpread(al)
 			}
 		}
 	}
@@ -2481,7 +2481,7 @@ func (p *Parser) parseObjectLiteral(ref *coverRef) Expr {
 		if !p.isP(PRBrace) {
 			p.expectP(PComma)
 			if pr.Kind == PropSpread {
-				p.trailingSpread[ol] = true
+				p.markTrailingSpread(ol)
 			}
 		}
 	}
@@ -3024,19 +3024,45 @@ func (p *Parser) parseImportExpr() Expr {
 	return ic
 }
 
-// slab hands out AST nodes from chunks: one allocation per slabSize
-// nodes for the most frequent node types instead of one per node.
-type slab[T any] struct{ buf []T }
+// slab hands out AST nodes from chunks that grow from slabInitSize up
+// to slabMaxSize, avoiding large upfront allocations for small scripts
+// and lazy reparses while keeping large parses at one alloc per 64 nodes.
+type slab[T any] struct {
+	buf []T
+	sz  int
+}
 
-const slabSize = 64
+const (
+	slabInitSize = 8
+	slabMaxSize  = 64
+)
 
 func (s *slab[T]) alloc() *T {
 	if len(s.buf) == 0 {
-		s.buf = make([]T, slabSize)
+		if s.sz == 0 {
+			s.sz = slabInitSize
+		} else if s.sz < slabMaxSize {
+			s.sz *= 2
+		}
+		s.buf = make([]T, s.sz)
 	}
 	x := &s.buf[0]
 	s.buf = s.buf[1:]
 	return x
+}
+
+func (p *Parser) markParen(n Node) {
+	if p.parens == nil {
+		p.parens = make(map[Node]bool)
+	}
+	p.parens[n] = true
+}
+
+func (p *Parser) markTrailingSpread(n Node) {
+	if p.trailingSpread == nil {
+		p.trailingSpread = make(map[Node]bool)
+	}
+	p.trailingSpread[n] = true
 }
 
 func (p *Parser) newIdent(pos, end int, name string) *Identifier {
