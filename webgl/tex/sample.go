@@ -806,7 +806,40 @@ func (b *Bound) sampleCube(li int, x, y, z float32, linear, cmp bool, ref float3
 		}
 		return b.tap(mm, ii, jj, 0, cmp, ref)
 	}
-	return lerp4(lerp4(get(i0, j0), get(i0+1, j0), a), lerp4(get(i0, j0+1), get(i0+1, j0+1), a), bb)
+	outI0, outI1 := i0 < 0 || i0 >= size, i0+1 < 0 || i0+1 >= size
+	outJ0, outJ1 := j0 < 0 || j0 >= size, j0+1 < 0 || j0+1 >= size
+	// ES 3.0 3.8.9.1: at a cube corner (both coordinates off-face), the
+	// corner tap is the average of the 3 adjacent texels meeting there.
+	c00, c10, c01, c11 := outI0 && outJ0, outI1 && outJ0, outI0 && outJ1, outI1 && outJ1
+	var t00, t10, t01, t11 [4]float32
+	if !c00 {
+		t00 = get(i0, j0)
+	}
+	if !c10 {
+		t10 = get(i0+1, j0)
+	}
+	if !c01 {
+		t01 = get(i0, j0+1)
+	}
+	if !c11 {
+		t11 = get(i0+1, j0+1)
+	}
+	if c00 || c10 || c01 || c11 {
+		avg3 := func(p, q, r [4]float32) [4]float32 {
+			return [4]float32{(p[0] + q[0] + r[0]) / 3, (p[1] + q[1] + r[1]) / 3, (p[2] + q[2] + r[2]) / 3, (p[3] + q[3] + r[3]) / 3}
+		}
+		switch {
+		case c00:
+			t00 = avg3(t10, t01, t11)
+		case c10:
+			t10 = avg3(t00, t01, t11)
+		case c01:
+			t01 = avg3(t00, t10, t11)
+		case c11:
+			t11 = avg3(t00, t10, t01)
+		}
+	}
+	return lerp4(lerp4(t00, t10, a), lerp4(t01, t11, a), bb)
 }
 
 // sampleI samples an integer texture (always NEAREST).
