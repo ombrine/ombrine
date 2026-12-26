@@ -189,6 +189,9 @@ func (d *Decoder) Decode(sample []byte, pts time.Duration, key bool) (frames []*
 	defer func() {
 		if r := recover(); r != nil {
 			err = d.fail(fmt.Errorf("%w: internal error: %v", ErrDevice, r))
+			for _, f := range d.takeFrames() {
+				f.Release()
+			}
 			frames = nil
 		}
 	}()
@@ -405,6 +408,7 @@ func (d *Decoder) reapCapture() (bool, error) {
 				d.frames = append(d.frames, f)
 				d.pendSize += n
 			} else {
+				f.Release()
 				d.Errors++
 			}
 		}
@@ -639,7 +643,9 @@ func (d *Decoder) Reset() {
 }
 
 func (d *Decoder) resetLocked() error {
-	d.takeFrames()
+	for _, f := range d.takeFrames() {
+		f.Release()
+	}
 	d.needKey = true
 	d.queued = false
 	d.lastSeen, d.restarted, d.draining = false, false, false
@@ -677,7 +683,9 @@ func (d *Decoder) closeLocked() {
 	d.capq.release()
 	d.out.release()
 	_ = d.dev.close()
-	d.frames = nil
+	for _, f := range d.takeFrames() {
+		f.Release()
+	}
 }
 
 // Size returns the current decoded (visible) size, 0x0 before the stream

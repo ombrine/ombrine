@@ -5,11 +5,14 @@ package v4l2m2m
 import (
 	"encoding/binary"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"browser/media"
 	"browser/media/codec/video"
+	"browser/media/codec/video/hw"
 )
 
 const fakePath = "/dev/video9"
@@ -479,4 +482,77 @@ func TestTimestampMap(t *testing.T) {
 			t.Fatalf("bogus %v -> %v", bad, got)
 		}
 	}
+}
+
+type trackingAlloc struct {
+	arena  []byte
+	off    int
+	allocs atomic.Int32
+	frees  atomic.Int32
+}
+
+func (a *trackingAlloc) Alloc(n int) ([]byte, func(), bool) {
+	n = (n + 63) &^ 63
+	if a.off+n > len(a.arena) {
+		return nil, nil, false
+	}
+	b := a.arena[a.off : a.off+n : a.off+n]
+	a.off += n
+	a.allocs.Add(1)
+	return b, func() { a.frees.Add(1) }, true
+}
+
+func (a *trackingAlloc) owns(b []byte) bool {
+	if len(b) == 0 || len(a.arena) == 0 {
+		return false
+	}
+	p := uintptr(unsafe.Pointer(&b[0]))
+	lo := uintptr(unsafe.Pointer(&a.arena[0]))
+	return p >= lo && p < lo+uintptr(len(a.arena))
+}
+
+// TestDecodeUsesFrameAllocator verifies decoded frames come from
+// hw.NewFrame (so they land in the media helper's shared frame arena
+// and respect the memory budget), and that discarded frames are released.
+func TestDecodeUsesFrameAllocator(t *testing.T) {
+	alloc := &trackingAlloc{arena: make([]byte, 4<<20)}
+	hw.SetFrameAllocator(alloc)
+	t.Cleanup(func() { hw.SetFrameAllocator(nil) })
+
+	for _, raw := range []string{"NV12", "NV21", "YU12", "YV12"} {
+		f := newFakeDecoder(false, "H264", raw)
+		d := openFake(t, f, media.CodecH264, testOpts)
+		fr, err := d.Decode(keySample(64, 48, 7), time.Millisecond, true)
+		if err != nil || len(fr) != 1 {
+			t.Fatalf("%s: Decode: %v (%d frames)", raw, err, len(fr))
+		}
+		checkFrame(t, fr[0], 64, 48, 7, 0, 0)
+		if !alloc.owns(fr[0].Y) {
+			t.Errorf("%s: decoded frame Y does not come from hw.FrameAllocator", raw)
+		}
+		fr[0].Release()
+		d.Close()
+		checkClean(t, f)
+	}
+	if alloc.allocs.Load() != 4 || alloc.frees.Load() != 4 {
+		t.Fatalf("allocs=%d frees=%d, want 4/4", alloc.allocs.Load(), alloc.frees.Load())
+	}
+
+	// Verify queued frames dropped by Reset or Close are released.
+	f := newFakeDecoder(false, "H264", "NV12")
+	d := openFake(t, f, media.CodecH264, testOpts)
+	fr, err := d.Decode(keySample(64, 48, 3), 0, true)
+	if err != nil || len(fr) != 1 {
+		t.Fatalf("Decode: %v (%d frames)", err, len(fr))
+	}
+	// Put the frame back into d.frames to simulate pending frames dropped on Reset/Close.
+	d.mu.Lock()
+	d.frames = append(d.frames, fr[0])
+	d.mu.Unlock()
+	d.Reset()
+	if alloc.frees.Load() != 5 {
+		t.Errorf("Reset did not release pending frame: frees=%d want 5", alloc.frees.Load())
+	}
+	d.Close()
+	checkClean(t, f)
 }

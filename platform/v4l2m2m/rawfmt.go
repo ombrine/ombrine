@@ -5,6 +5,7 @@ package v4l2m2m
 import (
 	"browser/media"
 	"browser/media/codec/video"
+	"browser/media/codec/video/hw"
 )
 
 // rawKind describes a supported raw 4:2:0 8-bit format.
@@ -231,8 +232,12 @@ func (l *rawLayout) toFrame(data [maxPlanes][]byte) (*video.Frame, error) {
 		img.Planes[2] = v[(y0/2)*vb+x0/2:]
 		img.Strides[1], img.Strides[2] = ub, vb
 	}
-	f := &video.Frame{}
+	f, err := hw.NewFrame(w, h, 0)
+	if err != nil {
+		return nil, err
+	}
 	if err := video.ConvertToI420(f, img); err != nil {
+		f.Release()
 		return nil, err
 	}
 	return f, nil

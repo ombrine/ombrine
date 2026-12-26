@@ -30,5 +30,6 @@ Since the owner decision of 2026-12-24 this backend runs only inside the sandbox
   directories, /usr, /etc/libva.conf). New paths need a policy change there, or they fail with EACCES/ENOENT.
 - System calls after initialisation must be in the seccomp base set (platform/helper); probing runs
   before lock-down, decoding after.
-- Frames should come from hw.NewFrame/NewFrame16 (they land in the shared frame arena, zero-copy).
+- DONE (2026-12-25): 8-bit decoded frames now allocate via `hw.NewFrame` (shared frame arena +
+  memory budget) and release discarded frames on overflow/Reset/Close; 10-bit (`hw.NewFrame16`) waits on P010/NV15.
 - `BROWSER_MEDIA_HELPER=0` runs the backend in the browser process for debugging (unsafe).
