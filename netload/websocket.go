@@ -54,6 +54,8 @@ type WebSocketRequest struct {
 	SiteForCookies *url.URL
 	// UserAgent overrides the loader's User-Agent.
 	UserAgent string
+	// DisableCompression disables offering RFC 7692 permessage-deflate.
+	DisableCompression bool
 }
 
 // WebSocketConn is an open WebSocket connection after a successful
@@ -61,10 +63,12 @@ type WebSocketRequest struct {
 type WebSocketConn struct {
 	Conn net.Conn
 	// Reader reads from Conn; it may already hold the first frames.
-	Reader   *bufio.Reader
-	URL      *url.URL // URL connected to (after an HSTS upgrade)
-	Protocol string   // selected subprotocol ("" if none)
-	Header   http.Header
+	Reader     *bufio.Reader
+	URL        *url.URL         // URL connected to (after an HSTS upgrade)
+	Protocol   string           // selected subprotocol ("" if none)
+	Extensions string           // negotiated Sec-WebSocket-Extensions ("" if none)
+	Deflate    WebSocketDeflate // negotiated permessage-deflate parameters
+	Header     http.Header
 }
 
 // WebSocketAccept computes Sec-WebSocket-Accept for a key (RFC 6455).
@@ -216,29 +220,16 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	}
 	ua := wr.UserAgent
 	if ua == "" {
-		ua = l.userAgent()
+		ua = l.userAgentFor(ctx, freq, u)
 	}
-	var b strings.Builder
-	b.WriteString("GET " + path + " HTTP/1.1\r\n")
-	b.WriteString("Host: " + u.Host + "\r\n")
-	b.WriteString("Upgrade: websocket\r\nConnection: Upgrade\r\n")
-	b.WriteString("Sec-WebSocket-Key: " + key + "\r\n")
-	b.WriteString("Sec-WebSocket-Version: 13\r\n")
-	b.WriteString("Origin: " + headerSafe(origin) + "\r\n")
-	b.WriteString("User-Agent: " + headerSafe(ua) + "\r\n")
-	if l.GPC != nil && l.GPC() {
-		b.WriteString("Sec-GPC: 1\r\n")
-	}
-	if len(wr.Protocols) > 0 {
-		b.WriteString("Sec-WebSocket-Protocol: " + headerSafe(strings.Join(wr.Protocols, ", ")) + "\r\n")
-	}
+	uap := UAProfileOf(ua)
 	cctx := l.cookieContext(freq, &httpURL, "GET")
 	cctx.TopLevelNav = false
 	if wr.SiteForCookies != nil {
 		cctx.SiteForCookies = wr.SiteForCookies
 	}
+	var ch string
 	if l.Jar != nil {
-		var ch string
 		if j, ok := l.Jar.(*CookieJar); ok {
 			ch = j.CookieHeader(&httpURL, cctx)
 		} else if SameSite(&httpURL, cctx.SiteForCookies) {
@@ -247,6 +238,56 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 				parts = append(parts, c.Name+"="+c.Value)
 			}
 			ch = strings.Join(parts, "; ")
+		}
+	}
+	offerDeflate := !wr.DisableCompression
+	gpc := l.GPC != nil && l.GPC()
+	var b strings.Builder
+	b.WriteString("GET " + path + " HTTP/1.1\r\n")
+	if uap.Family == UAFamilyChromium {
+		// Chrome 156 opening handshake header set and wire order.
+		b.WriteString("Host: " + u.Host + "\r\n")
+		b.WriteString("Connection: Upgrade\r\n")
+		b.WriteString("Pragma: no-cache\r\n")
+		b.WriteString("Cache-Control: no-cache\r\n")
+		b.WriteString("User-Agent: " + headerSafe(ua) + "\r\n")
+		b.WriteString("Upgrade: websocket\r\n")
+		b.WriteString("Origin: " + headerSafe(origin) + "\r\n")
+		b.WriteString("Sec-WebSocket-Version: 13\r\n")
+		if ae := uap.AcceptEncoding(DestEmpty); ae != "" {
+			b.WriteString("Accept-Encoding: " + headerSafe(ae) + "\r\n")
+		}
+		if al := l.acceptLanguageFor(uap); al != "" {
+			b.WriteString("Accept-Language: " + headerSafe(al) + "\r\n")
+		}
+		if gpc {
+			b.WriteString("Sec-GPC: 1\r\n")
+		}
+		if ch != "" {
+			b.WriteString("Cookie: " + headerSafe(ch) + "\r\n")
+		}
+		b.WriteString("Sec-WebSocket-Key: " + key + "\r\n")
+		if offerDeflate {
+			b.WriteString("Sec-WebSocket-Extensions: " + wsOfferDeflate + "\r\n")
+		}
+		if len(wr.Protocols) > 0 {
+			b.WriteString("Sec-WebSocket-Protocol: " + headerSafe(strings.Join(wr.Protocols, ", ")) + "\r\n")
+		}
+	} else {
+		b.WriteString("Host: " + u.Host + "\r\n")
+		b.WriteString("Upgrade: websocket\r\nConnection: Upgrade\r\n")
+		b.WriteString("Sec-WebSocket-Key: " + key + "\r\n")
+		b.WriteString("Sec-WebSocket-Version: 13\r\n")
+		b.WriteString("Origin: " + headerSafe(origin) + "\r\n")
+		b.WriteString("User-Agent: " + headerSafe(ua) + "\r\n")
+		if gpc {
+			b.WriteString("Sec-GPC: 1\r\n")
+		}
+		if offerDeflate {
+			b.WriteString("Sec-WebSocket-Extensions: " + wsOfferDeflate + "\r\n")
+		}
+		if len(wr.Protocols) > 0 {
+			b.WriteString("Sec-WebSocket-Protocol: " + headerSafe(strings.Join(wr.Protocols, ", ")) + "\r\n")
 		}
 		if ch != "" {
 			b.WriteString("Cookie: " + headerSafe(ch) + "\r\n")
@@ -292,10 +333,9 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	if proto != "" && !containsString(wr.Protocols, proto) {
 		return nil, wsErr("Sent non-empty 'Sec-WebSocket-Protocol' header but no response was received")
 	}
-	for _, ev := range resp.Header.Values("Sec-WebSocket-Extensions") {
-		if trimHTTPWhitespace(ev) != "" {
-			return nil, wsErr("unexpected extensions")
-		}
+	exts, defl, err := parseWSExtensions(resp.Header.Values("Sec-WebSocket-Extensions"), offerDeflate)
+	if err != nil {
+		return nil, err
 	}
 	if l.Jar != nil {
 		if cks := responseCookies(resp.Header); len(cks) > 0 {
@@ -311,7 +351,7 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	}
 	conn.SetDeadline(time.Time{})
 	ok = true
-	return &WebSocketConn{Conn: conn, Reader: br, URL: u, Protocol: proto, Header: resp.Header}, nil
+	return &WebSocketConn{Conn: conn, Reader: br, URL: u, Protocol: proto, Extensions: exts, Deflate: defl, Header: resp.Header}, nil
 }
 
 // requestLineSafe reports whether s may appear in a raw HTTP/1.1 request

@@ -1,7 +1,8 @@
 package webapi
 
-// WebSocket (RFC 6455 client, no extensions) over connections dialed by
-// netload (Loader.DialWebSocket: network policy, proxy, handshake).
+// WebSocket (RFC 6455 client, RFC 7692 permessage-deflate) over
+// connections dialed by netload (Loader.DialWebSocket: network policy,
+// proxy, handshake).
 
 import (
 	"bufio"
@@ -55,6 +56,7 @@ type webSocket struct {
 	origin     string
 	state      int
 	protocol   string
+	extensions string
 	binaryType string
 	buffered   int64
 	closed     bool // close event fired
@@ -271,7 +273,7 @@ func (w *Window) installWebSocket() {
 	wc.Getter("url", func(c *Call) js.Value { return Str(wh(c).url) })
 	wc.Getter("readyState", func(c *Call) js.Value { return Int(wh(c).state) })
 	wc.Getter("bufferedAmount", func(c *Call) js.Value { return Num(float64(wh(c).buffered)) })
-	wc.Getter("extensions", func(c *Call) js.Value { wh(c); return Str("") })
+	wc.Getter("extensions", func(c *Call) js.Value { return Str(wh(c).extensions) })
 	wc.Getter("protocol", func(c *Call) js.Value { return Str(wh(c).protocol) })
 	wc.Prop("binaryType", func(c *Call) js.Value { return Str(wh(c).binaryType) }, func(c *Call, v js.Value) {
 		s := w.toStr(v)
@@ -508,6 +510,8 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 		wc.conn = conn
 		wc.mu.Unlock()
 		proto := wsc.Protocol
+		exts := wsc.Extensions
+		defl := wsc.Deflate
 		w.Post("websocket", func() {
 			if ws.state != wsConnecting {
 				wc.abort()
@@ -516,6 +520,7 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 			}
 			ws.state = wsOpen
 			ws.protocol = proto
+			ws.extensions = exts
 			w.FireEvent(ws, "open", false, false)
 		})
 		go func() {
@@ -524,13 +529,17 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 					wc.abort()
 				}
 			}()
-			w.wsWriter(ws, wc, conn)
+			w.wsWriter(ws, wc, conn, defl)
 		}()
-		w.wsReader(ws, wc, conn, wsc.Reader)
+		w.wsReader(ws, wc, conn, wsc.Reader, defl)
 	}()
 }
 
-func (w *Window) wsWriter(ws *webSocket, wc *wsConn, conn net.Conn) {
+func (w *Window) wsWriter(ws *webSocket, wc *wsConn, conn net.Conn, defl netload.WebSocketDeflate) {
+	var def *wsDeflater
+	if defl.Enabled {
+		def = newWSDeflater(defl)
+	}
 	for {
 		wc.mu.Lock()
 		if wc.shutdown {
@@ -545,7 +554,23 @@ func (w *Window) wsWriter(ws *webSocket, wc *wsConn, conn net.Conn) {
 			continue
 		}
 		for _, f := range q {
-			if err := wc.writeFrame(conn, f.op, f.payload); err != nil {
+			wire := f.payload
+			rsv1 := false
+			if def != nil && (f.op == 1 || f.op == 2) {
+				comp, err := def.compress(wire)
+				if err != nil {
+					wc.abort()
+					return
+				}
+				wire, rsv1 = comp, true
+			}
+			err := wc.writeFrame(conn, f.op, rsv1, wire)
+			if rsv1 {
+				// Release oversized compression scratch as soon as the
+				// frame is written so idle sockets never pin large sends.
+				def.trimScratch()
+			}
+			if err != nil {
 				wc.abort()
 				return
 			}
@@ -569,7 +594,7 @@ var errWSCloseSent = errors.New("websocket: close frame already sent")
 
 // writeFrame writes one frame (writer and reader goroutines). Nothing is
 // written after a close frame (RFC 6455 5.5.1).
-func (c *wsConn) writeFrame(conn net.Conn, op byte, payload []byte) error {
+func (c *wsConn) writeFrame(conn net.Conn, op byte, rsv1 bool, payload []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.closeSent {
@@ -578,14 +603,18 @@ func (c *wsConn) writeFrame(conn net.Conn, op byte, payload []byte) error {
 	if op == 8 {
 		c.closeSent = true
 	}
-	return writeWSFrame(conn, op, payload)
+	return writeWSFrame(conn, op, rsv1, payload)
 }
 
 // writeWSFrame writes a masked client frame. The payload is masked in
 // chunks of wsWriteChunk, so a big message is not copied whole.
-func writeWSFrame(conn net.Conn, op byte, payload []byte) error {
+func writeWSFrame(conn net.Conn, op byte, rsv1 bool, payload []byte) error {
 	hdr := make([]byte, 0, 14)
-	hdr = append(hdr, 0x80|op)
+	b0 := byte(0x80) | op
+	if rsv1 {
+		b0 |= 0x40
+	}
+	hdr = append(hdr, b0)
 	n := len(payload)
 	switch {
 	case n < 126:
@@ -620,12 +649,18 @@ func writeWSFrame(conn net.Conn, op byte, payload []byte) error {
 
 var errWSProtocol = errors.New("websocket protocol error")
 
-func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Reader) {
+func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Reader, defl netload.WebSocketDeflate) {
 	defer wc.abort()
 	var msg []byte
 	var msgCharged int64 // bytes of msg charged to the page budget
 	defer func() { wc.nb.uncharge(msgCharged) }()
 	msgOp := byte(0)
+	msgCompressed := false
+	emptyFrames := 0
+	var inf *wsInflater
+	if defl.Enabled {
+		inf = newWSInflater(defl)
+	}
 	closeConn := func(clean bool, code int, reason string, withError bool) {
 		wc.abort()
 		w.Post("websocket", func() { w.wsFinish(ws, clean, code, reason, withError) })
@@ -633,7 +668,7 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 	failProto := func(code int) {
 		payload := make([]byte, 2)
 		binary.BigEndian.PutUint16(payload, uint16(code))
-		wc.writeFrame(conn, 8, payload)
+		wc.writeFrame(conn, 8, false, payload)
 		closeConn(false, 1006, "", true)
 	}
 	for {
@@ -643,43 +678,16 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 			closeConn(false, 1006, "", false)
 			return
 		}
-		var h [2]byte
-		if _, err := io.ReadFull(br, h[:]); err != nil {
+		fin, rsv1, op, n, protoErr, ioErr := readWSFrameHeader(br, defl.Enabled, wsMaxMessage)
+		if ioErr != nil {
 			closeConn(false, 1006, "", false)
 			return
 		}
-		fin := h[0]&0x80 != 0
-		if h[0]&0x70 != 0 {
-			failProto(1002)
+		if protoErr != 0 {
+			failProto(protoErr)
 			return
 		}
-		op := h[0] & 0x0f
-		if h[1]&0x80 != 0 { // server frames must not be masked
-			failProto(1002)
-			return
-		}
-		n := uint64(h[1] & 0x7f)
-		switch n {
-		case 126:
-			var b [2]byte
-			if _, err := io.ReadFull(br, b[:]); err != nil {
-				closeConn(false, 1006, "", false)
-				return
-			}
-			n = uint64(binary.BigEndian.Uint16(b[:]))
-		case 127:
-			var b [8]byte
-			if _, err := io.ReadFull(br, b[:]); err != nil {
-				closeConn(false, 1006, "", false)
-				return
-			}
-			n = binary.BigEndian.Uint64(b[:])
-		}
-		if op >= 8 && (n > 125 || !fin) {
-			failProto(1002)
-			return
-		}
-		if n > wsMaxMessage || uint64(len(msg))+n > wsMaxMessage {
+		if op < 8 && uint64(len(msg))+n > wsMaxMessage {
 			failProto(1009)
 			return
 		}
@@ -694,6 +702,13 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 			if op == 0 && msgOp == 0 || op != 0 && msgOp != 0 {
 				failProto(1002)
 				return
+			}
+			if op == 0 && !fin && n == 0 {
+				emptyFrames++
+				if emptyFrames > wsMaxEmptyFrames {
+					failProto(1002)
+					return
+				}
 			}
 			// read the data in chunks: the buffer grows with the bytes that
 			// arrive (not with the length the server announces), and each
@@ -725,12 +740,51 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 		case 0, 1, 2:
 			if op != 0 {
 				msgOp = op
+				msgCompressed = rsv1
 			}
 			if !fin {
 				continue
 			}
-			data, typ := msg, msgOp
-			msg, msgOp = nil, 0
+			data, typ, compressed := msg, msgOp, msgCompressed
+			msg, msgOp, msgCompressed, emptyFrames = nil, 0, false, 0
+			if compressed {
+				compCharged := msgCharged
+				out, _, err := inf.inflate(data, func(k int64) bool {
+					select {
+					case <-wc.stopped:
+						return false
+					default:
+					}
+					if !wc.nb.waitCharge(k, wsBudgetWait, wc.stopped) {
+						return false
+					}
+					msgCharged += k
+					return true
+				})
+				// Release the compressed buffer charge as soon as inflation ends.
+				data = nil
+				wc.nb.uncharge(compCharged)
+				msgCharged -= compCharged
+				if err != nil {
+					switch {
+					case errors.Is(err, errWSDeflateTooLarge), errors.Is(err, errWSDeflateBomb):
+						failProto(1009)
+					case errors.Is(err, errWSDeflateBudget):
+						wc.mu.Lock()
+						aborted := wc.shutdown
+						wc.mu.Unlock()
+						if aborted {
+							closeConn(false, 1006, "", false)
+						} else {
+							failProto(1009)
+						}
+					default:
+						failProto(1007)
+					}
+					return
+				}
+				data = out
+			}
 			if typ == 1 && !utf8.Valid(data) {
 				failProto(1007)
 				return
@@ -791,7 +845,7 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 				if len(payload) >= 2 {
 					echo = payload[:2]
 				}
-				wc.writeFrame(conn, 8, echo)
+				wc.writeFrame(conn, 8, false, echo)
 			}
 			closeConn(true, code, reason, false)
 			return
