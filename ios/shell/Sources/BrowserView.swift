@@ -307,69 +307,111 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
 
     // MARK: - UITextInputTraits
 
+    // UITextInputTraits declares these as optional { get set } properties, and
+    // UIKit looks them up by Objective-C selector. A get-only property only
+    // "nearly matches": Swift then keeps it from Objective-C, and iOS silently
+    // uses the defaults (plain keyboard, no Go key, passwords not secure). The
+    // setters do nothing: the browser decides the traits (TEXT_INPUT).
+
+    /// Does not compile when a trait stops being visible to UIKit.
+    private static let traitSelectors: [Selector] = [
+        #selector(getter: BrowserView.keyboardType),
+        #selector(getter: BrowserView.returnKeyType),
+        #selector(getter: BrowserView.isSecureTextEntry),
+        #selector(getter: BrowserView.autocorrectionType),
+        #selector(getter: BrowserView.spellCheckingType),
+        #selector(getter: BrowserView.autocapitalizationType),
+        #selector(getter: BrowserView.smartQuotesType),
+        #selector(getter: BrowserView.smartDashesType),
+    ]
+
     var keyboardType: UIKeyboardType {
-        switch mirror.state?.kind ?? TextState.kindText {
-        case TextState.kindURL: return .URL
-        case TextState.kindEmail: return .emailAddress
-        case TextState.kindNumber: return .numberPad
-        case TextState.kindDecimal: return .decimalPad
-        case TextState.kindTel: return .phonePad
-        case TextState.kindSearch: return .webSearch
-        default: return .default
+        get {
+            switch mirror.state?.kind ?? TextState.kindText {
+            case TextState.kindURL: return .URL
+            case TextState.kindEmail: return .emailAddress
+            case TextState.kindNumber: return .numberPad
+            case TextState.kindDecimal: return .decimalPad
+            case TextState.kindTel: return .phonePad
+            case TextState.kindSearch: return .webSearch
+            default: return .default
+            }
         }
+        set {}
     }
 
     var returnKeyType: UIReturnKeyType {
-        guard let st = mirror.state else { return .default }
-        switch st.action {
-        case TextState.actionGo: return .go
-        case TextState.actionSearch: return .search
-        case TextState.actionSend: return .send
-        case TextState.actionNext: return .next
-        case TextState.actionDone: return .done
-        default:
-            if st.isMultiline { return .default }
-            if st.kind == TextState.kindURL { return .go }
-            if st.kind == TextState.kindSearch { return .search }
-            return .done
+        get {
+            guard let st = mirror.state else { return .default }
+            switch st.action {
+            case TextState.actionGo: return .go
+            case TextState.actionSearch: return .search
+            case TextState.actionSend: return .send
+            case TextState.actionNext: return .next
+            case TextState.actionDone: return .done
+            default:
+                if st.isMultiline { return .default }
+                if st.kind == TextState.kindURL { return .go }
+                if st.kind == TextState.kindSearch { return .search }
+                return .done
+            }
         }
+        set {}
     }
 
     var isSecureTextEntry: Bool {
-        return mirror.state?.kind == TextState.kindPassword
+        get {
+            return mirror.state?.kind == TextState.kindPassword
+        }
+        set {}
     }
 
     var autocorrectionType: UITextAutocorrectionType {
-        guard let st = mirror.state else { return .no }
-        if st.noLearning { return .no }
-        switch st.kind {
-        case TextState.kindText, TextState.kindSearch:
-            return .yes
-        default:
-            return .no
+        get {
+            guard let st = mirror.state else { return .no }
+            if st.noLearning { return .no }
+            switch st.kind {
+            case TextState.kindText, TextState.kindSearch:
+                return .yes
+            default:
+                return .no
+            }
         }
+        set {}
     }
 
     var spellCheckingType: UITextSpellCheckingType {
-        return autocorrectionType == .yes ? .yes : .no
+        get {
+            return autocorrectionType == .yes ? .yes : .no
+        }
+        set {}
     }
 
     var autocapitalizationType: UITextAutocapitalizationType {
-        guard let st = mirror.state else { return .none }
-        switch st.kind {
-        case TextState.kindText:
-            return st.isMultiline ? .sentences : .none
-        default:
-            return .none
+        get {
+            guard let st = mirror.state else { return .none }
+            switch st.kind {
+            case TextState.kindText:
+                return st.isMultiline ? .sentences : .none
+            default:
+                return .none
+            }
         }
+        set {}
     }
 
     var smartQuotesType: UITextSmartQuotesType {
-        return autocorrectionType == .yes ? .default : .no
+        get {
+            return autocorrectionType == .yes ? .default : .no
+        }
+        set {}
     }
 
     var smartDashesType: UITextSmartDashesType {
-        return autocorrectionType == .yes ? .default : .no
+        get {
+            return autocorrectionType == .yes ? .default : .no
+        }
+        set {}
     }
 
     // MARK: - UIKeyInput
