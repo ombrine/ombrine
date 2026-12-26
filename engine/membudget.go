@@ -203,9 +203,12 @@ func (p *Page) showOutOfMemory() {
 	p.bfFlush("the page used too much memory") // the old document may have been cached
 	// once the old documents are garbage, recount so that MemoryWeight
 	// drops (the error page charges too little to trigger a recount)
-	// (weak: a pending timer must not keep a closed page alive)
+	// (weak: a pending timer must not keep a closed page alive).
+	// Schedule the last retry after gctune.ForceGCDelay() so a collection
+	// that ended just before does not cause both retries to be skipped.
 	wp := weak.Make(p)
-	for _, d := range []time.Duration{time.Second, 5 * time.Second} {
+	last := max(5*time.Second, gctune.ForceGCDelay()+100*time.Millisecond)
+	for _, d := range []time.Duration{time.Second, last} {
 		time.AfterFunc(d, func() {
 			if p := wp.Value(); p != nil {
 				p.post("navigation", func() { p.domBudget.Recount(true) })
