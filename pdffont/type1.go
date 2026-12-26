@@ -395,15 +395,16 @@ func readNums(l *lexer, v []float64) bool {
 // maxEncodingTokens bounds the scan of a custom /Encoding array.
 const maxEncodingTokens = 256*8 + 64
 
-// parseEncoding reads the value of /Encoding: StandardEncoding, an
-// "n array ... dup code /name put ... def" sequence or a literal
-// [/name ...] array.
+// parseEncoding reads the value of /Encoding: StandardEncoding,
+// ISOLatin1Encoding, an "n array ... dup code /name put ... def" sequence
+// or a literal [/name ...] array.
 func (f *Type1) parseEncoding(l *lexer) bool {
 	t := l.next()
 	switch {
 	case t.kind == tName:
-		// StandardEncoding (or ISOLatin1Encoding, which we do not
-		// tabulate): keep the standard encoding.
+		if t.is("ISOLatin1Encoding") {
+			f.enc = ISOLatin1Encoding
+		}
 		return true
 	case t.kind == tOpen:
 		var enc [256]string

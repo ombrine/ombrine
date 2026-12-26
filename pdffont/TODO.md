@@ -19,7 +19,7 @@
 
 ## Possible follow-ups
 
-- Type 1 ISOLatin1Encoding as a named /Encoding (currently StandardEncoding).
+- Type 1 ISOLatin1Encoding as a named /Encoding (done 2026-12-25).
 - CFF charstring type 1 (Type 1 charstrings inside CFF); bare CFF2 data.
 - cmap format 8.
 - Multiple Master Type 1 fonts: only the default master is drawn.
