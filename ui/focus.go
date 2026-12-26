@@ -206,6 +206,13 @@ func (b *Browser) itemValid(name string) bool {
 
 // setChromeFocus moves keyboard focus to a chrome item ("" = the page).
 func (b *Browser) setChromeFocus(name string) {
+	if b.fx.findFocus {
+		b.fx.findFocus = false
+		if f := b.curFind(); f != nil {
+			f.focus = ""
+		}
+		b.fxDirty()
+	}
 	switch name {
 	case "addr":
 		b.acc.kfocus = ""
@@ -569,6 +576,11 @@ func (b *Browser) paneCycle(back bool) {
 	}
 	pageIdx := len(panes)
 	panes = append(panes, "")
+	findPane := -1
+	if b.findShown() {
+		findPane = len(panes)
+		panes = append(panes, "findbar")
+	}
 	if b.as != nil && b.as.open && b.assistW() > 0 {
 		panes = append(panes, "assistpane") // assistant_a11y.go: the AI assistant panel
 	}
@@ -579,6 +591,13 @@ func (b *Browser) paneCycle(back bool) {
 		i = len(panes) - 1
 		b.as.focus = false
 		b.as.dirty = true
+	case b.fx.findFocus && findPane >= 0:
+		i = findPane
+		b.fx.findFocus = false
+		if f := b.curFind(); f != nil {
+			f.focus = ""
+		}
+		b.fxDirty()
 	case b.perm.bubble != nil && b.perm.bubble.focused && permPane >= 0:
 		i = permPane
 		b.perm.bubble.focused = false
@@ -602,6 +621,15 @@ func (b *Browser) paneCycle(back bool) {
 	switch panes[i] {
 	case "assistpane":
 		b.focusAssistPane()
+	case "findbar":
+		b.setChromeFocus("")
+		if f := b.curFind(); f != nil && f.open {
+			b.fx.findFocus = true
+			f.focus = ""
+			f.field.selectAll()
+			f.field.blink = timeNow()
+			b.fxDirty()
+		}
 	case "permbubble":
 		b.setChromeFocus("")
 		if bb := b.perm.bubble; bb != nil {

@@ -152,6 +152,11 @@ func (b *Browser) browseKey(e platform.KeyEvent) bool {
 		return true
 	}
 	if b.fx.findFocus && !b.addrFocus && b.chromeShown() {
+		if e.Key == "F6" && !e.Mods.Alt() && !e.Mods.Meta() {
+			// let chromeFocusKey's paneCycle see findFocus still set so
+			// F6 / Shift+F6 step cleanly out of the find bar
+			return false
+		}
 		return b.findKey(e)
 	}
 	if b.addrFocus && e.Down {

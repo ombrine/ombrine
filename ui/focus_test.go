@@ -311,3 +311,45 @@ func TestChromeKeyboardBookmarksBar(t *testing.T) {
 	h.key("Enter", 0) // opens Page A
 	h.waitFor("bookmark opened", func(b *Browser) bool { return b.cur().title == "Page a" })
 }
+
+func TestFindBarInPaneCycle(t *testing.T) {
+	srv := kbdPagesServer(t)
+	h := newKbdHarness(t, srv.URL+"/one")
+	h.waitFor("first page", func(b *Browser) bool { return b.cur() != nil && b.cur().title == "Page one" && !b.cur().loading })
+
+	// Open find bar: focus starts in find bar.
+	h.key("f", accelMod())
+	h.waitFor("find bar focused", func(b *Browser) bool { return b.findShown() && b.fx.findFocus })
+
+	// F6 cycles: findbar -> addr -> page -> findbar.
+	h.key("F6", 0)
+	h.waitFor("F6 findbar -> addr", func(b *Browser) bool { return !b.fx.findFocus && b.addrFocus })
+	h.key("F6", 0)
+	h.waitFor("F6 addr -> page", func(b *Browser) bool { return !b.fx.findFocus && !b.addrFocus && b.focusedItem() == "" })
+	h.key("F6", 0)
+	h.waitFor("F6 page -> findbar", func(b *Browser) bool { return b.fx.findFocus && !b.addrFocus })
+
+	// Shift+F6 cycles backwards: findbar -> page -> addr -> findbar.
+	h.key("F6", platform.ModShift)
+	h.waitFor("Shift+F6 findbar -> page", func(b *Browser) bool { return !b.fx.findFocus && !b.addrFocus && b.focusedItem() == "" })
+	h.key("F6", platform.ModShift)
+	h.waitFor("Shift+F6 page -> addr", func(b *Browser) bool { return !b.fx.findFocus && b.addrFocus })
+	h.key("F6", platform.ModShift)
+	h.waitFor("Shift+F6 addr -> findbar", func(b *Browser) bool { return b.fx.findFocus && !b.addrFocus })
+
+	// Closing the find bar removes it from the F6 cycle.
+	h.key("Escape", 0)
+	h.waitFor("find bar closed", func(b *Browser) bool { return !b.findShown() && !b.fx.findFocus })
+	h.key("F6", 0)
+	if f := h.expect("addr"); f != "addr" {
+		t.Fatalf("F6 after close: %q, want addr", f)
+	}
+	h.key("F6", 0)
+	if f := h.expect(""); f != "" {
+		t.Fatalf("F6 to page after close: %q, want page", f)
+	}
+	h.key("F6", 0)
+	if f := h.expect("addr"); f != "addr" {
+		t.Fatalf("F6 wrap after close: %q, want addr", f)
+	}
+}
