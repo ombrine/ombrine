@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const repoURL = "https://github.com/ombrine/ombrine"
@@ -371,6 +372,28 @@ func (s *site) copyFile(srcPath, out string) error {
 	return os.WriteFile(p, data, 0o644)
 }
 
+// writeFile writes a non-page file of the site.
+func (s *site) writeFile(out string, data []byte) error {
+	p := filepath.Join(s.out, filepath.FromSlash(out))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, data, 0o644)
+}
+
+// securityTxt returns the RFC 9116 security.txt of ombrine.org. Reports
+// go through GitHub's private vulnerability reporting. The file expires
+// a year after the site is built, so a site left unbuilt for a year stops
+// advertising a contact that may be stale.
+func securityTxt(now time.Time) []byte {
+	exp := now.UTC().AddDate(1, 0, 0).Truncate(24 * time.Hour)
+	return []byte("Contact: https://github.com/ombrine/ombrine/security/advisories/new\n" +
+		"Expires: " + exp.Format(time.RFC3339) + "\n" +
+		"Preferred-Languages: en, fr\n" +
+		"Canonical: https://ombrine.org/.well-known/security.txt\n" +
+		"Policy: https://ombrine.org/security.html\n")
+}
+
 // readOptional reads a small optional text file from website/release.
 func (s *site) readOptional(name string) string {
 	data, err := os.ReadFile(filepath.Join(s.web, "release", name))
@@ -542,6 +565,9 @@ func build(root, out string) (*site, error) {
 		if err := s.copyFile(s.repoFile(p), p); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.writeFile(".well-known/security.txt", securityTxt(time.Now())); err != nil {
+		return nil, err
 	}
 	return s, nil
 }

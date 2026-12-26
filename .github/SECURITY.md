@@ -25,17 +25,18 @@ release, or with the current development branch, before you report it.
 Please don't open a public issue, pull request or discussion for a
 security problem.
 
-Report it through GitHub's private vulnerability reporting instead. Once
-the repository is public, open the repository on GitHub, go to the
-**Security** tab and choose **Report a vulnerability**. Only you and the
+Report it through GitHub's private vulnerability reporting instead:
+[report a vulnerability](https://github.com/ombrine/ombrine/security/advisories/new),
+or open the repository on GitHub, go to the **Security** tab and choose
+**Report a vulnerability**. It needs a GitHub account. Only you and the
 maintainers can see the report.
 
 <!--
 TODO (owner): add a security contact email address here once the
 mailbox exists, and say whether reports can be encrypted (and with which
-key). Until then, GitHub private vulnerability reporting is the only
-channel. Remember to enable private vulnerability reporting in the
-repository settings (Settings > Code security) before going public.
+key). Until then, GitHub private vulnerability reporting (enabled
+2026-12-26) is the only channel. When the address exists, also add it to
+website/pages/security.html and the security.txt written by cmd/mksite.
 -->
 
 ## What to include

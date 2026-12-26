@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const repoRoot = "../.."
@@ -89,6 +90,27 @@ func TestSiteBuildsAndChecks(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "CNAME")); strings.TrimSpace(string(data)) != "ombrine.org" {
 		t.Errorf("CNAME = %q", data)
+	}
+	sec, err := os.ReadFile(filepath.Join(dir, ".well-known", "security.txt"))
+	if err != nil {
+		t.Fatalf("security.txt: %v", err)
+	}
+	for _, want := range []string{
+		"Contact: https://github.com/ombrine/ombrine/security/advisories/new\n",
+		"Canonical: https://ombrine.org/.well-known/security.txt\n",
+		"Expires: ",
+	} {
+		if !strings.Contains(string(sec), want) {
+			t.Errorf("security.txt lacks %q:\n%s", want, sec)
+		}
+	}
+}
+
+func TestSecurityTxtExpires(t *testing.T) {
+	now := time.Date(2026, 12, 26, 17, 30, 0, 0, time.UTC)
+	got := string(securityTxt(now))
+	if !strings.Contains(got, "Expires: 2027-12-26T00:00:00Z\n") {
+		t.Errorf("security.txt = %q", got)
 	}
 }
 
