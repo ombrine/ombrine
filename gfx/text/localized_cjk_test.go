@@ -211,3 +211,17 @@ func TestCJKFallbackByLanguage(t *testing.T) {
 		t.Errorf("cjkFallbackLang allocated %.1f times per run, want 0", allocs)
 	}
 }
+
+func TestLinuxTexmfMathDir(t *testing.T) {
+	dirs := fontDirsFor("linux", nil, "/home/u")
+	found := false
+	for _, d := range dirs {
+		if d == "/usr/share/texmf/fonts/opentype" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("fontDirsFor(linux) = %q, missing /usr/share/texmf/fonts/opentype for math generic family", dirs)
+	}
+}

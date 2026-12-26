@@ -166,7 +166,7 @@ func TestFontDirsFor(t *testing.T) {
 		t.Errorf("darwin: %q", got)
 	}
 	got = fontDirsFor("linux", nil, "/home/u")
-	want = []string{"/usr/share/fonts", "/usr/local/share/fonts", filepath.Join("/home/u", ".fonts"), filepath.Join("/home/u", ".local", "share", "fonts")}
+	want = []string{"/usr/share/fonts", "/usr/local/share/fonts", "/usr/share/texmf/fonts/opentype", filepath.Join("/home/u", ".fonts"), filepath.Join("/home/u", ".local", "share", "fonts")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("linux: %q", got)
 	}

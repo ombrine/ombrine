@@ -264,8 +264,8 @@
   DejaVu Sans Mono; system-ui is DejaVu Sans). Only metric-compatible
   aliases are used; a missing family falls through to the next one in the
   list. The UA default font is used only when no listed family matched.
-- Gap: `math` gives DejaVu Math TeX Gyre; Chromium finds Latin Modern Math
-  under /usr/share/texmf, which we don't scan.
+- Done (2026-12-25): Linux `fontDirsFor` includes `/usr/share/texmf/fonts/opentype`
+  so `math` finds Latin Modern Math like Chromium.
 - Done (2026-12-25): `local()` and `HasLocalFont` now match localized Full and
   PostScript names as well as English names (still system fonts only, not embedded
   Go fonts).

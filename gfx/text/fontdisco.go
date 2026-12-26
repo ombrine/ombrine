@@ -66,7 +66,7 @@ func fontDirsFor(goos string, getenv func(string) string, home string) []string 
 	case "android": // also the GOOS=linux build under the Android shell (hostFontOS)
 		dirs = append(dirs, "/system/fonts", "/product/fonts", "/system_ext/fonts", "/vendor/fonts")
 	default: // Linux, BSDs, ...
-		dirs = append(dirs, "/usr/share/fonts", "/usr/local/share/fonts")
+		dirs = append(dirs, "/usr/share/fonts", "/usr/local/share/fonts", "/usr/share/texmf/fonts/opentype")
 		if home != "" {
 			dirs = append(dirs, filepath.Join(home, ".fonts"), filepath.Join(home, ".local", "share", "fonts"))
 		}
