@@ -5,7 +5,7 @@
 - Centroid interpolation equals smooth (single-sample).
 - Large-triangle path: 8x8 blocks are rejected against the edges, but blocks fully inside the triangle still run per-quad edge tests. A trivial-accept path and a span (8x8 SoA) mode for long shaders could help.
 - Fast paths: a single RGBA8 target with early (or no) tests, opaque or with the "over" blend modes (premultiplied ONE/ONE_MINUS_SRC_ALPHA and straight SRC_ALPHA), runs in flushRGBA8. D16/D24 depth compares as integers. Colour-masked draws with early tests skip shading entirely. Everything else goes per pixel through writeColor and the tex.Format codecs. Possible next steps: RGBA16F/RGBA32F, SRGB8_ALPHA8 targets, other blend modes, D32F. (tex already samples SRGB8_ALPHA8 as fast as RGBA8.)
-- Blit and the per-texel clears run serially. Blit only has an RGBA8-to-RGBA8 copy fast path.
+- Done (2026-12-25): Per-texel clears (each) and non-overlapping Blit run in parallel row bands, and Blit has an inline RGBA8-to-RGBA8 linear fast path.
 - Setup runs in parallel chunks. Binning is one serial counting sort per pass, so it may matter for 1M+ primitive draws.
 - Vertex positions are snapped to 1/16 pixel (SUBPIXEL_BITS 4). The guard band reaches 2048 px beyond the raster rect, and geometry past it is clipped geometrically.
 - Scratch is bounded: a setup pass caps bin entries (1M per pass), setups and varying floats per chunk, and at most 64 chunks. Bigger draws run in several passes (primitive order is preserved), and the chunk size shrinks after a capped pass. Retained scratch is reported by ScratchBytes and freed by Release; api should call Release on context loss (requested).

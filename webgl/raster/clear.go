@@ -314,18 +314,18 @@ func (r *Rasterizer) Blit(src *Framebuffer, readBuffer int, dst *Framebuffer, st
 			if !ok {
 				continue
 			}
-			blitColor(sa, da, x0, y0, x1, y1, mapX, mapY, filter == LINEAR)
+			r.blitColor(sa, da, x0, y0, x1, y1, mapX, mapY, filter == LINEAR)
 		}
 	}
 	if mask&DEPTH_BUFFER_BIT != 0 && validAtt(src.Depth) && validAtt(dst.Depth) &&
 		src.Depth.Img.Fmt.HasDepth() && dst.Depth.Img.Fmt.HasDepth() {
-		blitNearest(src.Depth, dst.Depth, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) {
+		r.blitNearest(src.Depth, dst.Depth, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) {
 			dst.Depth.Img.Fmt.StoreDepth(d, src.Depth.Img.Fmt.LoadDepth(s))
 		})
 	}
 	if mask&STENCIL_BUFFER_BIT != 0 && validAtt(src.Stencil) && validAtt(dst.Stencil) &&
 		src.Stencil.Img.Fmt.HasStencil() && dst.Stencil.Img.Fmt.HasStencil() {
-		blitNearest(src.Stencil, dst.Stencil, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) {
+		r.blitNearest(src.Stencil, dst.Stencil, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) {
 			dst.Stencil.Img.Fmt.StoreStencil(d, src.Stencil.Img.Fmt.LoadStencil(s))
 		})
 	}
@@ -338,7 +338,16 @@ func srcIndex(v float64, n int) (int, bool) {
 	return int(v), true
 }
 
-func blitNearest(sa, da Attachment, x0, y0, x1, y1 int, mapX, mapY func(int) float64, fn func(d, s []byte)) {
+func (r *Rasterizer) blitRows(sa, da Attachment, y0, y1, width int, fn func(ya, yb int)) {
+	// Keep overlapping self-blits serial so row reads/writes stay deterministic.
+	if sa.Img == da.Img && sa.Layer == da.Layer {
+		fn(y0, y1)
+		return
+	}
+	r.rows(y0, y1, width, fn)
+}
+
+func (r *Rasterizer) blitNearest(sa, da Attachment, x0, y0, x1, y1 int, mapX, mapY func(int) float64, fn func(d, s []byte)) {
 	si, di := sa.Img, da.Img
 	if x1 > di.W {
 		x1 = di.W
@@ -346,24 +355,26 @@ func blitNearest(sa, da Attachment, x0, y0, x1, y1 int, mapX, mapY func(int) flo
 	if y1 > di.H {
 		y1 = di.H
 	}
-	for y := y0; y < y1; y++ {
-		sy, ok := srcIndex(mapY(y), si.H)
-		if !ok {
-			continue
-		}
-		for x := x0; x < x1; x++ {
-			sx, ok := srcIndex(mapX(x), si.W)
+	r.blitRows(sa, da, y0, y1, x1-x0, func(ya, yb int) {
+		for y := ya; y < yb; y++ {
+			sy, ok := srcIndex(mapY(y), si.H)
 			if !ok {
 				continue
 			}
-			so := si.Offset(sx, sy, sa.Layer)
-			do := di.Offset(x, y, da.Layer)
-			fn(di.Data[do:do+di.Fmt.Bytes], si.Data[so:so+si.Fmt.Bytes])
+			for x := x0; x < x1; x++ {
+				sx, ok := srcIndex(mapX(x), si.W)
+				if !ok {
+					continue
+				}
+				so := si.Offset(sx, sy, sa.Layer)
+				do := di.Offset(x, y, da.Layer)
+				fn(di.Data[do:do+di.Fmt.Bytes], si.Data[so:so+si.Fmt.Bytes])
+			}
 		}
-	}
+	})
 }
 
-func blitColor(sa, da Attachment, x0, y0, x1, y1 int, mapX, mapY func(int) float64, linear bool) {
+func (r *Rasterizer) blitColor(sa, da Attachment, x0, y0, x1, y1 int, mapX, mapY func(int) float64, linear bool) {
 	sf, df := sa.Img.Fmt, da.Img.Fmt
 	if !sf.IsColor() || !df.IsColor() {
 		return
@@ -372,52 +383,97 @@ func blitColor(sa, da Attachment, x0, y0, x1, y1 int, mapX, mapY func(int) float
 		if sf.IsInteger() != df.IsInteger() {
 			return
 		}
-		blitNearest(sa, da, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) { df.StoreI(d, sf.LoadI(s)) })
+		r.blitNearest(sa, da, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) { df.StoreI(d, sf.LoadI(s)) })
 		return
 	}
 	if !linear {
 		if sf == df {
-			blitNearest(sa, da, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) { copy(d, s) })
+			r.blitNearest(sa, da, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) { copy(d, s) })
 		} else {
-			blitNearest(sa, da, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) { df.StoreLinear(d, sf.LoadLinear(s)) })
+			r.blitNearest(sa, da, x0, y0, x1, y1, mapX, mapY, func(d, s []byte) { df.StoreLinear(d, sf.LoadLinear(s)) })
 		}
 		return
 	}
 	si, di := sa.Img, da.Img
 	x1, y1 = min(x1, di.W), min(y1, di.H)
+	if sf.Internal == tex.RGBA8 && df.Internal == tex.RGBA8 {
+		sbase, dbase := si.Offset(0, 0, sa.Layer), di.Offset(0, 0, da.Layer)
+		sstride, dstride := si.W*4, di.W*4
+		sdata, ddata := si.Data, di.Data
+		r.blitRows(sa, da, y0, y1, x1-x0, func(ya, yb int) {
+			for y := ya; y < yb; y++ {
+				fy := mapY(y)
+				if !(fy >= 0) || fy >= float64(si.H) {
+					continue
+				}
+				v := fy - 0.5
+				j0 := int(math.Floor(v))
+				b := float32(v - float64(j0))
+				ib := 1 - b
+				ry0 := sbase + min(max(j0, 0), si.H-1)*sstride
+				ry1 := sbase + min(max(j0+1, 0), si.H-1)*sstride
+				dy := dbase + y*dstride
+				for x := x0; x < x1; x++ {
+					fx := mapX(x)
+					if !(fx >= 0) || fx >= float64(si.W) {
+						continue
+					}
+					u := fx - 0.5
+					i0 := int(math.Floor(u))
+					a := float32(u - float64(i0))
+					ia := 1 - a
+					ix0 := min(max(i0, 0), si.W-1) * 4
+					ix1 := min(max(i0+1, 0), si.W-1) * 4
+					p00 := sdata[ry0+ix0 : ry0+ix0+4 : ry0+ix0+4]
+					p10 := sdata[ry0+ix1 : ry0+ix1+4 : ry0+ix1+4]
+					p01 := sdata[ry1+ix0 : ry1+ix0+4 : ry1+ix0+4]
+					p11 := sdata[ry1+ix1 : ry1+ix1+4 : ry1+ix1+4]
+					dp := ddata[dy+x*4 : dy+x*4+4 : dy+x*4+4]
+					for k := 0; k < 4; k++ {
+						top := float32(u8f[p00[k]]*ia) + float32(u8f[p10[k]]*a)
+						bot := float32(u8f[p01[k]]*ia) + float32(u8f[p11[k]]*a)
+						dp[k] = to8(float32(top*ib) + float32(bot*b))
+					}
+				}
+			}
+		})
+		return
+	}
 	load := func(x, y int) [4]float32 {
 		x = min(max(x, 0), si.W-1)
 		y = min(max(y, 0), si.H-1)
 		o := si.Offset(x, y, sa.Layer)
 		return sf.LoadLinear(si.Data[o : o+sf.Bytes])
 	}
-	for y := y0; y < y1; y++ {
-		fy := mapY(y)
-		if !(fy >= 0) || fy >= float64(si.H) {
-			continue
-		}
-		v := fy - 0.5
-		j0 := int(math.Floor(v))
-		b := float32(v - float64(j0))
-		for x := x0; x < x1; x++ {
-			fx := mapX(x)
-			if !(fx >= 0) || fx >= float64(si.W) {
+	r.blitRows(sa, da, y0, y1, x1-x0, func(ya, yb int) {
+		for y := ya; y < yb; y++ {
+			fy := mapY(y)
+			if !(fy >= 0) || fy >= float64(si.H) {
 				continue
 			}
-			u := fx - 0.5
-			i0 := int(math.Floor(u))
-			a := float32(u - float64(i0))
-			p00, p10, p01, p11 := load(i0, j0), load(i0+1, j0), load(i0, j0+1), load(i0+1, j0+1)
-			var c [4]float32
-			for k := 0; k < 4; k++ {
-				top := float32(p00[k]*(1-a)) + float32(p10[k]*a)
-				bot := float32(p01[k]*(1-a)) + float32(p11[k]*a)
-				c[k] = float32(top*(1-b)) + float32(bot*b)
+			v := fy - 0.5
+			j0 := int(math.Floor(v))
+			b := float32(v - float64(j0))
+			for x := x0; x < x1; x++ {
+				fx := mapX(x)
+				if !(fx >= 0) || fx >= float64(si.W) {
+					continue
+				}
+				u := fx - 0.5
+				i0 := int(math.Floor(u))
+				a := float32(u - float64(i0))
+				p00, p10, p01, p11 := load(i0, j0), load(i0+1, j0), load(i0, j0+1), load(i0+1, j0+1)
+				var c [4]float32
+				for k := 0; k < 4; k++ {
+					top := float32(p00[k]*(1-a)) + float32(p10[k]*a)
+					bot := float32(p01[k]*(1-a)) + float32(p11[k]*a)
+					c[k] = float32(top*(1-b)) + float32(bot*b)
+				}
+				o := di.Offset(x, y, da.Layer)
+				df.StoreLinear(di.Data[o:o+df.Bytes], c)
 			}
-			o := di.Offset(x, y, da.Layer)
-			df.StoreLinear(di.Data[o:o+df.Bytes], c)
 		}
-	}
+	})
 }
 
 var _ = tex.RGBA8
