@@ -338,3 +338,71 @@ func TestJSBlockedCountsSVGScripts(t *testing.T) {
 		t.Errorf("a script ran: %v", tp.logs.get("log "))
 	}
 }
+
+// Under first-party only, a same-site classic or module script that redirects
+// to another site is refused before contacting the third-party host, whether
+// or not a content blocker is installed (and counted once per blocked script).
+func TestJSTierClassicAndModuleRedirectNotFetched(t *testing.T) {
+	for _, withBlocker := range []bool{false, true} {
+		name := "no-blocker"
+		if withBlocker {
+			name = "blocker"
+		}
+		t.Run(name, func(t *testing.T) {
+			var srv *httptest.Server
+			var mu sync.Mutex
+			hits := map[string]int{}
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				key := r.URL.Path
+				if strings.HasPrefix(r.Host, "localhost") {
+					key = "3p:" + key
+				}
+				mu.Lock()
+				hits[key]++
+				mu.Unlock()
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				tpURL := "http://localhost:" + srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+				switch r.URL.Path {
+				case "/p":
+					w.Header().Set("Content-Type", "text/html")
+					io.WriteString(w, `<!doctype html>
+<script src="/redir-classic.js" onerror="console.log('CLASSIC_ERR')" onload="console.log('CLASSIC_OK')"></script>
+<script type="module" src="/redir-mod.js" onerror="console.log('MOD_ERR')" onload="console.log('MOD_OK')"></script>`)
+				case "/redir-classic.js":
+					http.Redirect(w, r, tpURL+"/tp-classic.js", http.StatusFound)
+				case "/redir-mod.js":
+					http.Redirect(w, r, tpURL+"/tp-mod.js", http.StatusFound)
+				case "/tp-classic.js":
+					w.Header().Set("Content-Type", "text/javascript")
+					io.WriteString(w, `console.log("TP_CLASSIC_RAN")`)
+				case "/tp-mod.js":
+					w.Header().Set("Content-Type", "text/javascript")
+					io.WriteString(w, `console.log("TP_MOD_RAN")`)
+				}
+			}))
+			defer srv.Close()
+			var l *netload.Loader
+			if withBlocker {
+				_, l = blockerLoader()
+			}
+			tp := fpTab(t, l, nil, profile.JSFirstParty)
+			tp.load(srv.URL + "/p")
+			tp.waitFor("script errors", func(*Doc) bool {
+				return tp.logs.has("log CLASSIC_ERR") && tp.logs.has("log MOD_ERR")
+			})
+			tp.idle()
+			mu.Lock()
+			cHits, mHits := hits["3p:/tp-classic.js"], hits["3p:/tp-mod.js"]
+			mu.Unlock()
+			if cHits != 0 || mHits != 0 {
+				t.Errorf("third-party redirect target fetched: classic=%d module=%d", cHits, mHits)
+			}
+			if tp.logs.has("log TP_CLASSIC_RAN") || tp.logs.has("log TP_MOD_RAN") {
+				t.Errorf("third-party script ran: %v", tp.logs.get("log "))
+			}
+			if _, n, _ := tp.JavaScriptTier(); n != 2 {
+				t.Errorf("blocked script count = %d, want 2", n)
+			}
+		})
+	}
+}

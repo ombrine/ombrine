@@ -420,6 +420,11 @@ func (f *fetcher) run(j *fetchJob) {
 				if err = cspGate(j.ctx, &j.req); err != nil {
 					handled = true
 				} else if j.do == nil {
+					if j.req.Dest == netload.DestScript {
+						if ds := cspDocOf(j.ctx); ds != nil && ds.fpOnly {
+							j.req.CheckRedirect = chainRedirectCheck(j.req.CheckRedirect, ds.fpScriptRedirectHook())
+						}
+					}
 					coiGateRequest(j.ctx, &j.req) // COEP credentialless + redirect CORP (coi.go)
 				}
 			}

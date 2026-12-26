@@ -540,7 +540,8 @@ func (ds *docState) execFetched(ps *pendingScript) {
 	ps.done = true
 	resp, err := ps.fut.resp, ps.fut.err
 	if err != nil || resp == nil || !resp.OK() {
-		if err != nil && err != errResourceLimit && err != errCSPBlocked {
+		var fpErr *fpScriptBlockedError
+		if err != nil && err != errResourceLimit && err != errCSPBlocked && !errors.As(err, &fpErr) {
 			ds.p.console("warn", "failed to load script "+ps.url+": "+err.Error())
 		}
 		ds.fireSimple(ps.el, "error")

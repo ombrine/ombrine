@@ -82,6 +82,11 @@ func (ds *docState) fetchCORSPolicy(u *url.URL, dest netload.Destination, cred w
 	f := ds.trackRes(ds.p.fetch.startFunc(ds.cspFetchCtx(ri), u, dest, prio, func(ctx context.Context) (*netload.Response, error) {
 		req := req
 		cspSecfetch(ctx, &req) // upgrade-insecure-requests, redirect checks (csp.go)
+		if dest == netload.DestScript {
+			if ds := cspDocOf(ctx); ds != nil && ds.fpOnly {
+				req.CheckRedirect = chainRedirectCheck(req.CheckRedirect, ds.fpScriptRedirectHook())
+			}
+		}
 		r, err := secfetch.Fetch(ctx, loader, req)
 		if err != nil {
 			warn(err)

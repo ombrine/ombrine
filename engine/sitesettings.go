@@ -32,8 +32,9 @@ import (
 //     error event, as for a request the content blocker refuses), and
 //     neither are preloads of such scripts (link preload/modulepreload,
 //     the preload scanner);
-//   - a same-site script URL that redirected to another site: fetched
-//     but not run (scriptResponseAdmitted);
+//   - a same-site script URL that redirected to another site: refused
+//     before the third-party host is contacted (fpScriptRedirectHook, with
+//     scriptResponseAdmitted as defence in depth);
 //   - every script of a third-party frame (a frame whose document is on
 //     another site; about:blank, srcdoc and data: frames take their
 //     creator's site): the frame gets no realm, as with scripts blocked,
@@ -176,6 +177,34 @@ func (ds *docState) scriptResponseAdmitted(resp *netload.Response) bool {
 		}
 	}
 	return resp.URL == nil || scriptURLOnSite(resp.URL, site)
+}
+
+// fpScriptBlockedError is returned by fpScriptRedirectHook when a script
+// fetch redirects off the page's site under the first-party-only tier.
+type fpScriptBlockedError struct{ u *url.URL }
+
+func (e *fpScriptBlockedError) Error() string { return "blocked by first-party-only JavaScript tier" }
+
+// fpScriptRedirectHook returns a CheckRedirect hook that refuses any
+// redirect hop of a script fetch leaving the top-level page's site under
+// the first-party-only tier before the third-party host is contacted.
+// Goroutine-safe (reads only values fixed when ds was created).
+func (ds *docState) fpScriptRedirectHook() func(*netload.RedirectHop) error {
+	if ds == nil || !ds.fpOnly {
+		return nil
+	}
+	site := ds.topDoc().jsSite
+	return func(h *netload.RedirectHop) error {
+		if h == nil || h.URL == nil || h.Index > 32 {
+			return nil
+		}
+		if scriptURLOnSite(h.URL, site) {
+			return nil
+		}
+		u := h.URL
+		ds.post("scripting", func() { ds.noteThirdPartyScript(u) })
+		return &fpScriptBlockedError{u: u}
+	}
 }
 
 // scriptURLGate is webapi.Options.ScriptURLAllowed for ds's window: nil

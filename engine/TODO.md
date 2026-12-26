@@ -2210,9 +2210,11 @@ touches JavaScript (welcomepage.go).
   window's requests carry the document's content-blocking page
   (`contentblock.WithPage` in `Options.NetContext`), so the blocker no
   longer depends on finding the page by its top-level URL.
-- Open: a same-site classic script that redirects to another site is
-  fetched (and not run) when there is no blocker; with the blocker the
-  hop is refused. A redirected module script's graph is not fetched.
+- Done (2026-12-25): a same-site classic or CORS/module script that
+  redirects to another site is now refused before the third-party host
+  is contacted (`fpScriptRedirectHook` via `CheckRedirect` in
+  `sitesettings.go`, `fetch.go` and `resfetch.go`), with or without the
+  content blocker (`TestJSTierClassicAndModuleRedirectNotFetched`).
 
 ## window.open / opener (popup.go)
 
