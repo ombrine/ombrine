@@ -519,6 +519,17 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
         set {}
     }
 
+    /// Tells AutoFill which site the login is for, so that password managers
+    /// list its logins first. There is no public API for apps that draw web
+    /// pages themselves; this is the method WebKit's WKContentView answers
+    /// (WKContentViewInteraction.mm, _autofillContext). An iOS that does not
+    /// ask for it shows the app's name and all logins instead.
+    @objc(_autofillContext)
+    func autofillContext() -> [AnyHashable: Any]? {
+        guard login.field != LoginHint.fieldNone, let url = NSURL(string: login.origin) else { return nil }
+        return ["_WebViewURL": url]
+    }
+
     // MARK: - UIKeyInput
 
     var hasText: Bool {
