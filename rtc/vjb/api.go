@@ -118,6 +118,9 @@ type frame struct {
 	pidBits           int
 	layerSync         bool
 	nonRef            bool
+	flexible          bool
+	refDiffs          [3]uint8
+	numRefDiffs       int
 	nalTypes          uint32
 	width, height     int
 	firstArrival      time.Time
@@ -357,6 +360,7 @@ func (s *Stream) Insert(now time.Time, h *rtp.Header, payload []byte, rtx bool) 
 		sl.start, sl.end, sl.key = info.StartOfFrame, info.EndOfFrame || h.Marker, info.Key
 		sl.tid, sl.sid = max(info.TemporalID, 0), max(info.SpatialID, 0)
 		sl.layerSync, sl.nonRef = info.LayerSync, info.NonReference
+		sl.flexible, sl.refDiffs, sl.numRefDiffs = info.Flexible, info.RefDiffs, info.NumRefDiffs
 		sl.nalTypes = info.H264NALTypes
 		sl.width, sl.height = info.Width, info.Height
 		if info.PictureID >= 0 {
@@ -445,6 +449,7 @@ func (s *Stream) assembleLocked(now time.Time, seq int64) {
 	f.key, f.tid, f.sid = head.key, head.tid, head.sid
 	f.pid, f.pidBits, f.tl0 = head.pid, head.pidBits, head.tl0
 	f.layerSync, f.nonRef = head.layerSync, head.nonRef
+	f.flexible, f.refDiffs, f.numRefDiffs = head.flexible, head.refDiffs, head.numRefDiffs
 	f.width, f.height = head.width, head.height
 	f.firstArrival = head.arrival
 	size := 0
@@ -594,6 +599,18 @@ func (s *Stream) decodableLocked(f *frame) bool {
 		return false
 	}
 	if f.pid != noID {
+		if f.flexible {
+			if f.numRefDiffs > 0 {
+				for i := 0; i < f.numRefDiffs; i++ {
+					ref := f.pid - int64(f.refDiffs[i])
+					if s.pidRing[ringIdx(ref, pidRingSize)] != ref {
+						return false
+					}
+				}
+				return true
+			}
+			return s.pidRing[ringIdx(f.pid-1, pidRingSize)] == f.pid-1
+		}
 		if f.tl0 != noID {
 			if f.tid == 0 {
 				return s.tl0Ring[ringIdx(f.tl0-1, 256)] == f.tl0-1

@@ -6,9 +6,7 @@ requests (stall, overflow, NACK failure; one per second), timing and render time
 extension, freeze stats, A/V sync (sync.go). Fuzz: FuzzVJBInsert (per codec), FuzzSenderReport.
 
 Open:
-- M2 VP9 SVC: merge the spatial layers of one picture (PacketInfo.EndOfPicture) into one
-  decoder input, and a flexible-mode reference finder from RefDiffs; today each layer frame is
-  assembled and handed out separately under sequence continuity.
+- M2 VP9 SVC: DONE (2026-12-25, flexible mode): flexible-mode reference finding from `RefDiffs` implemented (`TestVP9FlexibleModeRefDiffs`). Open: merge spatial layers of one picture (`PacketInfo.EndOfPicture`) into one decoder input.
 - M2 AV1 receive: reference finding from the dependency descriptor (rtp/dd.go).
 - DONE (2026-12-25): VP8 uses `PictureIDBits` (7-bit wrap) and `LayerSync` so TID>0 frames after a lost higher-layer frame stay decodable without waiting for the next TL0 (`TestVP8LayerSyncAnd7BitPictureID`).
 - DONE (2026-12-25): H.264 IDR without SPS/PPS seen (nor in `sprop-parameter-sets`) is held back and requests a key frame (`TestH264IDRWithoutSPSPPSRequestsKeyFrame`).

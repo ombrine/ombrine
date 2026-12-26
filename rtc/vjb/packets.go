@@ -8,27 +8,30 @@ import (
 
 // slot is one buffered packet.
 type slot struct {
-	used      bool
-	done      bool // consumed by an assembled frame; kept for start/continuity checks
-	padding   bool // no media payload (padding or an empty depacketized packet)
-	seq       int64
-	ts        int64
-	start     bool
-	end       bool
-	key       bool
-	tid       int
-	sid       int
-	pid       int64 // unwrapped picture id, noID when absent
-	pidBits   int   // 7 or 15, 0 when absent
-	tl0       int64 // unwrapped TL0PICIDX, noID when absent
-	layerSync bool
-	nonRef    bool
-	nalTypes  uint32
-	width     int
-	height    int
-	arrival   time.Time
-	rtx       bool
-	data      []byte
+	used        bool
+	done        bool // consumed by an assembled frame; kept for start/continuity checks
+	padding     bool // no media payload (padding or an empty depacketized packet)
+	seq         int64
+	ts          int64
+	start       bool
+	end         bool
+	key         bool
+	tid         int
+	sid         int
+	pid         int64 // unwrapped picture id, noID when absent
+	pidBits     int   // 7 or 15, 0 when absent
+	tl0         int64 // unwrapped TL0PICIDX, noID when absent
+	layerSync   bool
+	nonRef      bool
+	flexible    bool
+	refDiffs    [3]uint8
+	numRefDiffs int
+	nalTypes    uint32
+	width       int
+	height      int
+	arrival     time.Time
+	rtx         bool
+	data        []byte
 }
 
 type seqUnwrapper struct {

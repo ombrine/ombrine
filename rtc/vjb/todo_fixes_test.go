@@ -184,3 +184,60 @@ func TestRawFallbackRecoveryAfterPLI(t *testing.T) {
 		t.Fatalf("raw mode stalled after PLI: %+v", f)
 	}
 }
+
+// vp9FlexPacket builds a single-packet VP9 flexible-mode RTP payload.
+func vp9FlexPacket(key bool, pid int, refDiffs ...uint8) []byte {
+	// Byte 0: I=1, P=!key, L=0, F=1, B=1, E=1, V=0
+	b0 := byte(0x80 | 0x10 | 0x08 | 0x04)
+	if !key {
+		b0 |= 0x40
+	}
+	b := []byte{b0, 0x80 | byte((pid>>8)&0x7f), byte(pid & 0xff)}
+	if !key {
+		for i, d := range refDiffs {
+			v := d << 1
+			if i+1 < len(refDiffs) {
+				v |= 1 // N bit: more P_DIFFs follow
+			}
+			b = append(b, v)
+		}
+	}
+	b = append(b, 0x82, 0x49, 0x83, 0x42) // dummy VP9 payload bytes
+	return b
+}
+
+// TestVP9FlexibleModeRefDiffs verifies that VP9 flexible-mode frames use
+// P_DIFF references rather than requiring consecutive picture IDs: a frame
+// referencing pid-2 decodes even when pid-1 was lost, and a frame whose
+// referenced picture ID was lost waits instead of decoding with a broken ref.
+func TestVP9FlexibleModeRefDiffs(t *testing.T) {
+	s := New(Config{Codec: media.CodecVP9})
+	now := time.Unix(1000, 0)
+
+	// Key frame pid=10.
+	s.Insert(now, &rtp.Header{PayloadType: 98, SequenceNumber: 1, Timestamp: 3000, Marker: true},
+		vp9FlexPacket(true, 10), false)
+	f0, _ := s.NextFrame(now.Add(time.Second))
+	if f0 == nil || !f0.Sample.Key || f0.PictureID != 10 {
+		t.Fatalf("VP9 key frame not delivered: %+v", f0)
+	}
+
+	// Frame pid=11 is LOST.
+	// Frame pid=12 references pid=10 (P_DIFF=2): must be decodable without pid=11.
+	now = now.Add(66 * time.Millisecond)
+	s.Insert(now, &rtp.Header{PayloadType: 98, SequenceNumber: 3, Timestamp: 9000, Marker: true},
+		vp9FlexPacket(false, 12, 2), false)
+	f2, _ := s.NextFrame(now.Add(time.Second))
+	if f2 == nil || f2.PictureID != 12 {
+		t.Fatalf("VP9 flexible frame referencing pid-2 stalled on lost pid-1: %+v", f2)
+	}
+
+	// Frame pid=13 references pid=11 (P_DIFF=2, lost) and pid=12 (P_DIFF=1):
+	// must NOT be delivered because pid=11 is missing.
+	now = now.Add(33 * time.Millisecond)
+	s.Insert(now, &rtp.Header{PayloadType: 98, SequenceNumber: 4, Timestamp: 12000, Marker: true},
+		vp9FlexPacket(false, 13, 1, 2), false)
+	if f3, _ := s.NextFrame(now.Add(time.Second)); f3 != nil {
+		t.Fatalf("VP9 flexible frame with missing ref pid=11 was delivered: %+v", f3)
+	}
+}
