@@ -5,7 +5,7 @@ All notable changes to Ombrine are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-26
 
 ### Added
 
@@ -24,15 +24,17 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   version limits: no sound, camera, microphone, system notifications
   (in-browser toasts are used instead), downloads to the Files app, GPU
   WebGL (software WebGL only), or H.264/HEVC video.
+- WebSocket compression (permessage-deflate), with limits on output
+  size and compression ratio against decompression bombs.
+- The web version (`wasmdemo` and `wsproxy`) can serve over HTTPS and
+  require client certificates.
+- A [roadmap](docs/roadmap.md) for the next version.
 
 ### Changed
 
 - The default browser identity is now Firefox (with `Ombrine/x.y` appended
   and without Chrome client hints); Chrome, Edge and Safari stay available
   in Site compatibility.
-
-### Changed
-
 - TLS: replaced the Chromium-shaped ClientHello with Ombrine's own
   explicit TLS 1.2+ profile (`netload.NewTLSConfig`) across HTTP/1.1,
   HTTP/2, WebSocket, DNS over HTTPS and TURN over TLS: forward-secret
@@ -42,13 +44,26 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   identical extensions in private windows without session resumption, and
   pinned JA3/JA4 fingerprints distinct from Go defaults, Chrome and
   Firefox.
+- Faster GPU WebGL: a 1080p canvas now reaches 60 frames per second
+  (24 before), with about two thirds less CPU per frame in the browser.
+- Faster CSS filters and shadows, and faster JavaScript Maps, property
+  access, calls, RegExp, Date and JSON.parse.
+- CSS flexbox and grid conformance: web-platform-tests flexbox results
+  went from 70% to 95%.
 
 ### Fixed
 
 - Android: the screen no longer stays black after the app is updated.
+- About 150 smaller fixes across layout, graphics, fonts, PDF, media
+  and hardware video, WebRTC (lip sync, keyframe requests, statistics),
+  WebGL, WebAssembly, the DOM, networking, text mode and the interface;
+  see the commit log for details.
 
 ### Security
 
+- Certificates are checked against a built-in list of revoked
+  intermediate certificates and recently revoked key-compromise leaf
+  certificates, without contacting certificate authorities.
 - JavaScript engine: fixes for BigInt exponent overflow and size limits, a
   RegExp data race, string concatenation corrupting surrogate pairs, a
   panic on cyclic module loads, a prototype-cycle hang, memory accounting
