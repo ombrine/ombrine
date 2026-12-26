@@ -859,7 +859,8 @@ const (
 	tiShow       = 1 // show the keyboard (focus just arrived)
 	tiMultiline  = 2
 	tiNoLearning = 4
-	tiHasText    = 8 // the text and selection fields are meaningful
+	tiHasText    = 8  // the text and selection fields are meaningful
+	tiSigned     = 16 // the field takes a minus sign (iOS: its decimal pad has none)
 )
 
 func (w *Window) sendTextInput(s ptypes.TextInputState, show, hasText bool) {
@@ -875,6 +876,9 @@ func (w *Window) sendTextInput(s ptypes.TextInputState, show, hasText bool) {
 	}
 	if s.NoLearning {
 		flags |= tiNoLearning
+	}
+	if s.Signed {
+		flags |= tiSigned
 	}
 	text := clipUTF8(s.Text, ptypes.MaxTextInputText)
 	b := new(enc).u32(uint32(s.Kind)).u32(uint32(s.Action)).u32(flags).

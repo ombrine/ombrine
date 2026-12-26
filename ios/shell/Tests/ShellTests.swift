@@ -168,18 +168,20 @@ do {
     checkThrows({ try BufferSet.parse(huge.done()) }, "excessive pixel count rejected")
 }
 
-// 4b. The address bar
+// 4b. The address bar and signed number fields
 do {
-    func state(_ kind: Int, _ action: Int) throws -> TextState {
+    func state(_ kind: Int, _ action: Int, _ flags: UInt32) throws -> TextState {
         let enc = WireEnc()
-        enc.u32(UInt32(kind)).u32(UInt32(action)).u32(0)
+        enc.u32(UInt32(kind)).u32(UInt32(action)).u32(flags)
             .i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(-1).i32(-1).i32(0).str("")
         var dec = WireDec(enc.done())
         return try TextState.decode(from: &dec)
     }
-    check(try state(TextState.kindSearch, TextState.actionGo).isAddress, "search layout with Go is the address bar")
-    check(try !state(TextState.kindSearch, TextState.actionSearch).isAddress, "a search field is not the address bar")
-    check(try !state(TextState.kindURL, TextState.actionGo).isAddress, "a page's URL field is not the address bar")
+    check(try state(TextState.kindSearch, TextState.actionGo, 0).isAddress, "search layout with Go is the address bar")
+    check(try !state(TextState.kindSearch, TextState.actionSearch, 0).isAddress, "a search field is not the address bar")
+    check(try !state(TextState.kindURL, TextState.actionGo, 0).isAddress, "a page's URL field is not the address bar")
+    check(try state(TextState.kindDecimal, TextState.actionGo, TextState.flagSigned).isSigned, "signed flag decoded")
+    check(try !state(TextState.kindDecimal, TextState.actionGo, TextState.flagShow | TextState.flagHasText).isSigned, "decimal without the flag is unsigned")
 }
 
 // 5. TextState & EditableMirror (autocorrect, IME marked text, emoji surrogate pairs)

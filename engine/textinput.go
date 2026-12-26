@@ -116,6 +116,7 @@ func (p *Page) textInputReport() TextInputReport {
 	s := &rep.State
 	s.Rect, s.CompStart, s.CompEnd = r, -1, -1
 	s.Kind, s.Multiline = imeKind(f)
+	s.Signed = imeSigned(f)
 	if text && (f.IsReadOnly() || f.IsDisabled()) {
 		s.Kind = platform.TextInputNone // no keyboard, as in Chrome
 	}
@@ -181,6 +182,13 @@ func imeKind(f *dom.Node) (platform.TextInputKind, bool) {
 		k = platform.TextInputSearch
 	}
 	return imeInputMode(f, k), false
+}
+
+// imeSigned reports whether f is a number field without an inputmode
+// of its own: its value may be negative.
+func imeSigned(f *dom.Node) bool {
+	_, mode := f.GetAttribute("inputmode")
+	return !mode && f.IsHTMLElement("input") && f.InputType() == "number"
 }
 
 // imeInputMode applies the inputmode attribute (HTML): none hides the

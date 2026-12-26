@@ -331,7 +331,8 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
             case TextState.kindURL: return .URL
             case TextState.kindEmail: return .emailAddress
             case TextState.kindNumber: return .numberPad
-            case TextState.kindDecimal: return .decimalPad
+            case TextState.kindDecimal:
+                return mirror.state?.isSigned == true ? .numbersAndPunctuation : .decimalPad
             case TextState.kindTel: return .phonePad
             case TextState.kindSearch: return .webSearch
             default: return .default

@@ -235,6 +235,9 @@ type TextInputState struct {
 	// NoLearning: the keyboard must not learn or suggest from the input
 	// (passwords, private windows).
 	NoLearning bool
+	// Signed: the field takes a sign and an exponent (input type=number),
+	// which a digits-only keypad cannot type.
+	Signed bool
 	// Rect is the caret rectangle, window device pixels.
 	Rect      image.Rectangle
 	Text      string

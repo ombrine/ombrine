@@ -36,6 +36,7 @@ struct TextState: Equatable {
     static let flagMultiline: UInt32 = 2
     static let flagNoLearning: UInt32 = 4
     static let flagHasText: UInt32 = 8
+    static let flagSigned: UInt32 = 16
 
     var kind: Int = 0
     var action: Int = 0
@@ -53,6 +54,8 @@ struct TextState: Equatable {
 
     var hasText: Bool { (flags & Self.flagHasText) != 0 }
     var shouldShow: Bool { (flags & Self.flagShow) != 0 }
+    /// The field takes a minus sign, which the decimal pad does not have.
+    var isSigned: Bool { (flags & Self.flagSigned) != 0 }
     /// The address bar: the search layout with a Go key. Typed addresses
     /// must not be corrected.
     var isAddress: Bool { kind == Self.kindSearch && action == Self.actionGo }

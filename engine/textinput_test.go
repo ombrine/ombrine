@@ -134,8 +134,14 @@ func TestTextInputReport(t *testing.T) {
 	}
 	tp.SendInput(platform.TextEditEvent{Kind: platform.TextEditFocusNext})
 	rep = rec.wait(t, "next to c", func(r TextInputReport) bool { return r.State.Kind == platform.TextInputDecimal })
+	if !rep.State.Signed {
+		t.Error("c: type=number is not reported as signed")
+	}
 	tp.SendInput(platform.TextEditEvent{Kind: platform.TextEditFocusNext})
 	rep = rec.wait(t, "next to d", func(r TextInputReport) bool { return r.State.Kind == platform.TextInputNumber })
+	if rep.State.Signed {
+		t.Error("d: inputmode=numeric is reported as signed")
+	}
 	if rep.State.Action != platform.ActionSend {
 		t.Errorf("d: action %v, want send (enterkeyhint)", rep.State.Action)
 	}
