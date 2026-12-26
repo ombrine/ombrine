@@ -233,3 +233,35 @@ func TestSelectAltArrowF4AndScrollbarDrag(t *testing.T) {
 		t.Fatal("F4 did not close select popup")
 	}
 }
+
+// TestContentEditablePlaintextOnlyAndEmptyListItem verifies that
+// contenteditable=plaintext-only inserts "\n" when white-space preserves
+// newlines, and that Enter in an empty <li> exits the list.
+func TestContentEditablePlaintextOnlyAndEmptyListItem(t *testing.T) {
+	tp := loadPage(t, `<div id=pt contenteditable="plaintext-only" style="white-space:pre-wrap">AB</div>
+<div id=ed contenteditable="true"><ul id=ul><li>one</li><li id=empty><br></li></ul></div>
+<div id=ed2 contenteditable="true"><ul id=ul2><li>one</li><li id=mid><br></li><li>two</li></ul></div>`)
+
+	// plaintext-only with pre-wrap: Enter between A and B inserts "\n", not <br>.
+	tp.Eval(`var pt=document.getElementById("pt"); pt.focus(); var r=document.createRange(); r.setStart(pt.firstChild,1); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r);`)
+	tp.idle()
+	tp.key("Enter", 0)
+	tp.idle()
+	wantJS(t, tp, `document.getElementById("pt").innerHTML`, `"A\nB"`)
+
+	// Enter in empty trailing <li> exits the list.
+	tp.Eval(`var ed=document.getElementById("ed"), li=document.getElementById("empty"); ed.focus(); var r=document.createRange(); r.setStart(li,0); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r);`)
+	tp.idle()
+	tp.key("Enter", 0)
+	tp.idle()
+	wantJS(t, tp, `document.getElementById("ul").children.length`, `1`)
+	wantJS(t, tp, `document.getElementById("ed").children.length`, `2`)
+
+	// Enter in empty middle <li> splits the list and inserts a block between the two lists.
+	tp.Eval(`var ed2=document.getElementById("ed2"), mid=document.getElementById("mid"); ed2.focus(); var r=document.createRange(); r.setStart(mid,0); r.collapse(true); var s=getSelection(); s.removeAllRanges(); s.addRange(r);`)
+	tp.idle()
+	tp.key("Enter", 0)
+	tp.idle()
+	wantJS(t, tp, `document.getElementById("ed2").querySelectorAll("ul").length`, `2`)
+	wantJS(t, tp, `document.getElementById("ed2").querySelectorAll("li").length`, `2`)
+}

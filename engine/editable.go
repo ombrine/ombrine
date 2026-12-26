@@ -968,12 +968,45 @@ func ceSpaces(tn *dom.Node, off int, s string) (string, int) {
 	return string(rs), off
 }
 
-// ceBreak inserts a <br> at the caret (and a second one when nothing
-// visible follows in the block, so the new line shows).
+// ceBreak inserts a line break at the caret: a "\n" text character in
+// plaintext-only hosts whose white-space preserves newlines (matching
+// Chromium and WPT editing/plaintext-only/insertLineBreak.html), or a
+// <br> otherwise, plus a trailing <br> placeholder when nothing visible
+// follows in the block so the new line shows.
 func (ds *docState) ceBreak(host *dom.Node) bool {
 	p, ok := ds.caretPos()
 	if !ok || editingHost(p.n) != host {
 		return false
+	}
+	if strings.EqualFold(host.GetAttr("contenteditable"), "plaintext-only") {
+		el := p.n
+		if el.Type != dom.ElementNode {
+			el = el.Parent
+		}
+		preserveNL := false
+		if el != nil {
+			if cs := ds.res.Style(el); cs != nil {
+				preserveNL = cs.WhiteSpaceCollapse == css.WhiteSpaceCollapsePreserve ||
+					cs.WhiteSpaceCollapse == css.WhiteSpaceCollapsePreserveBreaks
+			}
+		}
+		if preserveNL {
+			if !ds.ceInsertString(host, "\n") {
+				return false
+			}
+			cur, ok := ds.caretPos()
+			if !ok {
+				return true
+			}
+			blk := ds.ceBlockOf(host, cur.n)
+			hasAfter := (cur.n.Type == dom.TextNode && cur.o < cur.n.Length()) || ds.ceVisibleAfter(blk, cur) != nil
+			if !hasAfter {
+				if ceInsertNode(cur, ds.doc.CreateElement("br")) {
+					ds.collapse(cur)
+				}
+			}
+			return true
+		}
 	}
 	br := ds.doc.CreateElement("br")
 	if !ceInsertNode(p, br) || br.Parent == nil {
@@ -1020,6 +1053,13 @@ func (ds *docState) ceInsertParagraph(host *dom.Node) {
 		if parent == nil {
 			return changed
 		}
+		// Enter in an empty list item exits the list (splitting it if
+		// more items follow), as in Chromium.
+		if blk.IsHTMLElement("li") && ds.ceIsEmptyBlock(blk) &&
+			(parent.IsHTMLElement("ul") || parent.IsHTMLElement("ol")) &&
+			parent != host && host.IsInclusiveAncestorOf(parent) {
+			return ds.ceExitListItem(blk, parent) || changed
+		}
 		bi := blk.Index()
 		at, clone, ok := ceSplit(p, parent)
 		if !ok {
@@ -1048,6 +1088,70 @@ func (ds *docState) ceInsertParagraph(host *dom.Node) {
 		ds.collapse(ceFirstPos(second))
 		return true
 	})
+}
+
+// ceIsEmptyBlock reports whether blk has no visible content other than
+// an optional single placeholder <br>.
+func (ds *docState) ceIsEmptyBlock(blk *dom.Node) bool {
+	first := ds.ceVisibleAfter(blk, cePos{blk, 0})
+	if first == nil {
+		return true
+	}
+	return first.IsHTMLElement("br") && first.Parent != nil &&
+		ds.ceVisibleAfter(blk, cePos{first.Parent, first.Index() + 1}) == nil
+}
+
+// ceExitListItem handles Enter in an empty <li>: removes the empty item,
+// splits the enclosing list if items follow it, inserts a new empty block
+// outside the list and places the caret in it.
+func (ds *docState) ceExitListItem(li, list *dom.Node) bool {
+	listParent := list.Parent
+	if listParent == nil {
+		return false
+	}
+	nb := ds.doc.CreateElement("div")
+	_ = nb.AppendChild(ds.doc.CreateElement("br"))
+	prev, next := li.PrevSibling, li.NextSibling
+	switch {
+	case prev == nil && next == nil:
+		if listParent.InsertBefore(nb, list) != nil {
+			return false
+		}
+		list.Remove()
+	case prev == nil:
+		li.Remove()
+		if listParent.InsertBefore(nb, list) != nil {
+			return false
+		}
+	case next == nil:
+		li.Remove()
+		if listParent.InsertBefore(nb, list.NextSibling) != nil {
+			return false
+		}
+	default:
+		list2, err := list.CloneNode(false)
+		if err != nil || list2 == nil {
+			return false
+		}
+		list2.RemoveAttribute("id")
+		for k, x := 0, next; x != nil && k < ceWalkLimit; k++ {
+			nx := x.NextSibling
+			if list2.AppendChild(x) != nil {
+				return false
+			}
+			x = nx
+		}
+		li.Remove()
+		after := list.NextSibling
+		if listParent.InsertBefore(nb, after) != nil {
+			return false
+		}
+		if listParent.InsertBefore(list2, after) != nil {
+			return false
+		}
+	}
+	ds.collapse(ceFirstPos(nb))
+	return true
 }
 
 // ceSplitHostLine handles Enter in inline content directly inside the
