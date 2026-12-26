@@ -11,9 +11,9 @@ Open items (owner in brackets).
   texture's level count are driver-defined on the GPU (sir returns 0).
   Passing each sampler slot's level count in a uniform would make them
   exact; not needed for safety (texture units clamp).
-- [webgl GPU mirror] gl_FragColor is broadcast to locations
-  0..Options.DrawBuffers-1 (default 4); pass the context's
-  MAX_DRAW_BUFFERS if it is ever raised above 4.
+- Done (2026-12-25): [webgl GPU mirror] webgl/gpu_glslgen.go passes
+  &glslgen.Options{DrawBuffers: maxDrawBuffers} so gl_FragColor broadcast
+  stays in sync with MAX_DRAW_BUFFERS.
 - [gpu-lead] Run the emitted corpus (TestHandCorpus, TestGLSLTestCorpus,
   the CTS FuzzLink corpus) through the NVIDIA and Mesa compilers in the
   helper; Emit is pure, so a test in platform/gpu can call it directly.
