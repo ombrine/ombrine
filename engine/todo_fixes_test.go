@@ -38,3 +38,23 @@ func TestShowOutOfMemoryRecountAfterForceGC(t *testing.T) {
 	ran, skipped := gctune.ForceGCStats()
 	t.Fatalf("Recount(true) GC did not run after ForceGCDelay(): ran=%d (was %d), skipped=%d", ran, ran0, skipped)
 }
+
+// TestAbandonInterruptsLayout verifies that Page.Abandon causes the
+// document's InterruptHook (polled by layout) to report true while the
+// abandoned task is still running.
+func TestAbandonInterruptsLayout(t *testing.T) {
+	tp := loadPage(t, `<div id=a>hello</div>`)
+	var before, after bool
+	tp.do(func(d *Doc) {
+		ds := d.ds
+		before = ds.doc.Interrupted()
+		ds.p.Abandon()
+		after = ds.doc.Interrupted()
+	})
+	if before {
+		t.Fatal("document reported Interrupted before Abandon")
+	}
+	if !after {
+		t.Fatal("document did not report Interrupted after Abandon (layout would not abort)")
+	}
+}

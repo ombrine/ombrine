@@ -19,10 +19,11 @@ import (
 // into the uncatchable termination.
 
 type hostPollState struct {
-	calls int       // wrapFn nesting depth: host work runs inside script
-	intr  error     // the termination seen by a poll (sticky until calls == 0)
-	last  time.Time // last real poll of the runtime
-	noop  *js.Object
+	calls  int       // wrapFn nesting depth: host work runs inside script
+	intr   error     // the termination seen by a poll (sticky until calls == 0)
+	last   time.Time // last real poll of the runtime
+	noop   *js.Object
+	hooked *dom.Document // w.doc when an existing InterruptHook was chained
 }
 
 // hostPollGap throttles real polls of the runtime: a poll is a re-entrant
@@ -36,8 +37,16 @@ func (w *Window) setInterruptHook(d *dom.Document) {
 	if d == nil {
 		return
 	}
-	if d.InterruptHook == nil || d.Window == dom.EventTarget(w) {
+	if d.InterruptHook == nil {
 		d.InterruptHook = w.hostInterrupted
+		return
+	}
+	if d.Window == dom.EventTarget(w) && w.hostPoll.hooked != d {
+		w.hostPoll.hooked = d
+		prev := d.InterruptHook
+		d.InterruptHook = func() bool {
+			return prev() || w.hostInterrupted()
+		}
 	}
 }
 
