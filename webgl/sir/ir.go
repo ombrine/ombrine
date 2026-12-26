@@ -89,13 +89,13 @@ const (
 	FAdd
 	FSub
 	FMul
-	FDiv  // IEEE (x/0 = ±Inf, 0/0 = NaN)
-	FMin  // GLSL min: B < A ? B : A
-	FMax  // GLSL max: A < B ? B : A
-	FMod  // GLSL mod: A - B*floor(A/B)
-	FPow  // GLSL pow
+	FDiv   // IEEE (x/0 = ±Inf, 0/0 = NaN)
+	FMin   // GLSL min: B < A ? B : A
+	FMax   // GLSL max: A < B ? B : A
+	FMod   // GLSL mod: A - B*floor(A/B)
+	FPow   // GLSL pow
 	FAtan2 // GLSL atan(y=A, x=B)
-	FStep // GLSL step(edge=A, x=B): B < A ? 0 : 1
+	FStep  // GLSL step(edge=A, x=B): B < A ? 0 : 1
 
 	// Float unary: F <- F.
 	FNeg
@@ -225,8 +225,10 @@ const (
 
 	// Uniform blocks (UBOs, GLSL ES 3.00). Imm = block index (into
 	// Program.Blocks), Imm2 = static byte offset in the block, A = optional
-	// dynamic byte offset (I register or NoReg). Reads outside the bound
-	// buffer range return 0.
+	// dynamic byte offset (I register or NoReg). webgl/glsl always emits
+	// 4-byte-aligned std140 offsets; unaligned in-range offsets read four
+	// little-endian bytes in the interpreter only (glslgen aligns to 4).
+	// Reads outside the bound buffer range return 0.
 	FLoadB // F <- [I], Imm, Imm2
 	ILoadB // I <- [I], Imm, Imm2
 

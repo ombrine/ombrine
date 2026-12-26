@@ -2,11 +2,9 @@
 
 Open items (owner in brackets).
 
-- [sir] ir.go could state that the dynamic byte offset of FLoadB/ILoadB
-  is a multiple of 4 (webgl/glsl only produces std140 strides). glslgen
-  reads the word containing the offset (it ignores the low two bits);
-  sir reads the four unaligned bytes. Only hand-built IR can tell them
-  apart.
+- Done (2026-12-25): [sir] ir.go states that webgl/glsl emits 4-byte-aligned
+  std140 offsets for FLoadB/ILoadB and that unaligned offsets are
+  interpreter-only (glslgen aligns to 4).
 - [webgl GPU mirror] texelFetch/textureSize with a LOD at or beyond the
   texture's level count are driver-defined on the GPU (sir returns 0).
   Passing each sampler slot's level count in a uniform would make them
