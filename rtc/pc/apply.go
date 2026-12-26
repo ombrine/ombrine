@@ -714,6 +714,7 @@ func (p *PeerConnection) negotiateTransceiver(t *Transceiver, am *sdp.Media) {
 		}
 	}
 	t.sendExt, t.recvExt = ours, ours
+	t.rtcpReducedSize = am.Has("rtcp-rsize")
 }
 
 func (p *PeerConnection) tableFor(kind mstream.Kind) []codecDesc {

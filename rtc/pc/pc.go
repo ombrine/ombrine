@@ -411,6 +411,17 @@ func (p *PeerConnection) RestartICE() {
 	p.updateNegotiationNeeded()
 }
 
+// NegotiationNeeded reports whether renegotiation is currently needed
+// (webrtc-pc "check if negotiation is needed").
+func (p *PeerConnection) NegotiationNeeded() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	return p.checkNegotiationNeeded()
+}
+
 // GetStats collects stats for selector (nil, *Sender or *Receiver).
 func (p *PeerConnection) GetStats(selector any, done func(Report)) {
 	p.do(func() {

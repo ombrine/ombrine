@@ -41,6 +41,7 @@ type Transceiver struct {
 	recvCodecs       []negCodec
 	sendExt          []sdp.Extmap
 	recvExt          []sdp.Extmap
+	rtcpReducedSize  bool
 	remoteSSRCs      []uint32
 	remoteRIDs       []string
 	remoteSim        []uint32 // a=ssrc-group:SIM of the remote description (video)
@@ -125,6 +126,14 @@ func (t *Transceiver) CurrentDirection() string {
 		return "stopped"
 	}
 	return t.currentDirection
+}
+
+// Stopped reports [[Stopped]]: true once negotiation (or close) completed
+// stopping the transceiver, false while only stopping.
+func (t *Transceiver) Stopped() bool {
+	t.pc.mu.Lock()
+	defer t.pc.mu.Unlock()
+	return t.stopped
 }
 
 // Stop stops the transceiver: the sender stops at once, the m-section is
@@ -296,7 +305,7 @@ func (s *Sender) Parameters() SendParameters {
 	defer p.mu.Unlock()
 	s.txnID = newUUID()
 	sp := SendParameters{TransactionID: s.txnID, Encodings: append([]Encoding(nil), s.encodings...),
-		RTCPCName: p.cname, RTCPReducedSize: true, DegradationPreference: "balanced"}
+		RTCPCName: p.cname, RTCPReducedSize: s.t.rtcpReducedSize, DegradationPreference: "balanced"}
 	for _, c := range s.t.sendCodecs {
 		sp.Codecs = append(sp.Codecs, CodecParameters{PayloadType: c.PT, MimeType: s.t.kind.String() + "/" + c.desc.SDPName,
 			ClockRate: c.desc.ClockRate, Channels: c.desc.Channels, SDPFmtpLine: c.Fmtp})
@@ -389,6 +398,22 @@ type Receiver struct {
 
 // Track returns the remote track.
 func (r *Receiver) Track() *mstream.Track { return r.track }
+
+// Parameters returns the negotiated receive parameters (getParameters).
+func (r *Receiver) Parameters() SendParameters {
+	p := r.t.pc
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	sp := SendParameters{RTCPReducedSize: r.t.rtcpReducedSize}
+	for _, c := range r.t.recvCodecs {
+		sp.Codecs = append(sp.Codecs, CodecParameters{PayloadType: c.PT, MimeType: r.t.kind.String() + "/" + c.desc.SDPName,
+			ClockRate: c.desc.ClockRate, Channels: c.desc.Channels, SDPFmtpLine: c.Fmtp})
+	}
+	for _, e := range r.t.recvExt {
+		sp.HeaderExtensions = append(sp.HeaderExtensions, HeaderExtensionParameters{URI: e.URI, ID: e.ID})
+	}
+	return sp
+}
 
 // SetJitterBufferTarget sets the receiver's minimum playout delay.
 func (r *Receiver) SetJitterBufferTarget(d time.Duration) {

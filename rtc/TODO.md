@@ -311,15 +311,12 @@ From the bindings (webapi/rtc_*.go) and the in-process WPT webrtc run (`go test 
 TestRTCWPT`, real core over a vnet host; 2026-12-23). Optional capabilities are picked up by type
 assertion in webapi/rtc_backend.go, so adding a method is enough:
 - DONE (2026-12-25): `undoPendingMids()` now clears `t.pendingMid` on rollback so glare/renegotiation offers allocate a fresh mid instead of colliding on "0" (`TestRollbackClearsPendingMid`, `TestRTCPerfectNegotiationRealCore` unskipped). Implicit rollback stays in the binding (still fine in core later).
-- `Transceiver.Stopped() bool` ([[Stopped]], true only once negotiation completed the stop) and
-  CurrentDirection must keep the negotiated direction while only stopping (WPT
-  RTCRtpTransceiver checkStopAfterCreateOffer etc. expect "sendrecv" until renegotiated).
+- DONE (2026-12-25): `Transceiver.Stopped() bool` added (`[[Stopped]]`, false while only stopping, true once negotiation completes); `CurrentDirection` keeps the negotiated direction while only stopping (`TestTransceiverStoppedReceiverParamsAndReducedSize`).
 - `Sender.CanInsertDTMF() bool` and `Sender.InsertDTMF(tone byte, duration, gap time.Duration) error`
   (RFC 4733 telephone-event; true only for a negotiated sendrecv/sendonly audio sender with
   telephone-event): RTCDTMFSender plays the tone buffer on page timers and calls InsertDTMF per tone.
   15 WPT failures wait on canInsertDTMF.
-- `Receiver.Parameters() SendParameters` (codecs, headerExtensions, rtcp.reducedSize of the
-  negotiated receive side): RTCRtpReceiver.getParameters is empty today (WPT 0/4).
+- DONE (2026-12-25): `Receiver.Parameters() SendParameters` implemented (negotiated codecs, headerExtensions, `rtcp.reducedSize`; `TestTransceiverStoppedReceiverParamsAndReducedSize`).
 - Sender.Parameters codecs: all negotiated send codecs (Chromium lists every codec of the remote
   description, WPT RTCRtpParameters-codecs "expected 3 but got 1").
 - `Encoding.Codec *CodecCapability` (per-encoding codec; WPT RTCRtpParameters-codec). The binding
@@ -344,8 +341,7 @@ assertion in webapi/rtc_backend.go, so adding a method is enough:
   binding's RTCIceTransport/RTCDtlsTransport fill these once State has them.
 - Per-page cap: rtc.Limits.MaxPeerConnectionsPerPage is 64; Chromium allows 500 (and GC reclaims
   unclosed ones; we cannot). WPT RTCConfiguration-iceServers opens ~120 without closing them.
-- Sender.Parameters: RTCPReducedSize is true before negotiation; Chromium reports false until an
-  answer with a=rtcp-rsize was applied (probe sender.*.getParameters).
+- DONE (2026-12-25): `Sender.Parameters().RTCPReducedSize` is now `false` before negotiation and reflects negotiated `a=rtcp-rsize` (`TestTransceiverStoppedReceiverParamsAndReducedSize`, `TestRTCProbeVsChromium`).
 - Feature probe (`go test ./webapi -run TestRTCProbeVsChromium -v`, page cmd/rtcinterop/probe.html,
   answers testdata/rtc/probes/chromium.json) lists the remaining differences; the core-side ones are
   codec capabilities (audio: red, G722, PCMU/PCMA, CN, telephone-event are offered by Chromium) and
