@@ -304,24 +304,29 @@ func isStackingContext(b *Box) bool {
 	if cs.Position == css.PositionFixed || cs.Position == css.PositionSticky {
 		return true
 	}
-	if cs.Opacity < 1 || hasTransform(cs) || len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || cs.Isolation == css.IsolationIsolate ||
+	inline := b.kind == kindInline
+	if cs.Opacity < 1 || (!inline && hasTransform(cs)) || len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || cs.Isolation == css.IsolationIsolate ||
 		cs.MixBlendMode != css.BlendModeNormal || cs.ClipPath.Kind != css.ShapeNone || hasMaskLayer(cs) {
 		return true
 	}
-	if cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
+	if !inline && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
 		return true
 	}
 	if !cs.ZIndex.Auto && b.Parent != nil && (b.Parent.kind == kindFlex || b.Parent.kind == kindGrid) {
 		return true
 	}
-	if (cs.Contain&(css.ContainPaint|css.ContainLayout) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible) && b.kind != kindInline {
+	if (cs.Contain&(css.ContainPaint|css.ContainLayout) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible) && !inline {
 		return true
 	}
 	for _, w := range cs.WillChange {
 		switch w {
-		case "opacity", "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "isolation",
-			"clip-path", "mask", "mask-image", "perspective", "mix-blend-mode", "contain":
+		case "opacity", "filter", "backdrop-filter", "isolation",
+			"clip-path", "mask", "mask-image", "mix-blend-mode":
 			return true
+		case "transform", "translate", "rotate", "scale", "perspective", "contain":
+			if !inline {
+				return true
+			}
 		case "z-index":
 			if cs.Position != css.PositionStatic {
 				return true

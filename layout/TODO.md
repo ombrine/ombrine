@@ -1693,8 +1693,9 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
   laid out (body became display:table-column) stayed hidden by its old position-visibility verdict.
   Seeds hash-d*-anchor-fallback-scroll-flip, TestClearLayoutAnchorState.
 - Transforms on non-atomic inlines (do not apply; establishesFixedCB and overflow already ignore
-  them, per Chromium, oracle position/fixed-in-inline): isStackingContext (display.go) and the
-  offsetParent walk (query.go Offset) still count them. Check both against Chromium.
+  them, per Chromium, oracle position/fixed-in-inline): `isStackingContext` (display.go) now ignores
+  transforms, perspective and `will-change` transform/perspective/contain on non-atomic inlines
+  (done 2026-12-25); `offsetParent` walk (`query.go` Offset) still counts them.
 - overflow/abspos-escapes-scroller.html, seed 745 w=245 (document size 1122x2176 vs 250x300 after a
   paint-only transform step) failed on the 14:05 tree and passes on the 20:00 tree: fixed meanwhile.
 
