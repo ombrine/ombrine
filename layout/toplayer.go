@@ -1,8 +1,11 @@
 package layout
 
 import (
+	"math"
+
 	"browser/css"
 	"browser/dom"
+	"browser/layout/fc"
 )
 
 // Top layer (CSS Position 4 §3): the modal dialogs of the document
@@ -14,10 +17,11 @@ import (
 // the dialog position: fixed, so it already is a stacking context laid
 // out against the viewport. A top-layer box that is not a stacking
 // context (author styles forcing position: static) paints in place. The
-// ::backdrop is a viewport-sized box painting the pseudo-element's
-// background (its borders, shadows and filters are not painted); hit
-// testing it gives the dialog, as in Chromium. Ancestor transforms still
-// apply to the dialog (layout/TODO.md).
+// ::backdrop is a viewport-sized stacking-context box painting its full
+// decorations and effects (background, borders, shadows, opacity, filter,
+// backdrop-filter, clip-path, mask); hit testing it gives the dialog, as
+// in Chromium. Ancestor transforms still apply to the dialog
+// (layout/TODO.md).
 
 // topLayerBoxes returns the boxes of the rendered top-layer elements of
 // t's document, in top layer order, and their set.
@@ -50,7 +54,14 @@ func (t *Tree) topLayerBoxes() ([]*Box, map[*Box]bool) {
 func (db *dlBuilder) paintTopLayer(boxes []*Box) {
 	for _, b := range boxes {
 		if bd := db.t.backdropBox(b); bd != nil {
-			db.emit(ditem{kind: dBox, box: bd, sp: db.fixedSp, rect: borderRect(bd), hit: hittable(bd)})
+			eff := db.pushEffects(bd)
+			db.emit(ditem{kind: dBox, box: bd, sp: bd.sp, clip: bd.clip, rect: borderRect(bd), hit: hittable(bd)})
+			if hasOutline(bd) && visible(bd) {
+				db.emit(ditem{kind: dOutline, box: bd, sp: bd.sp, clip: bd.clip, rect: borderRect(bd)})
+			}
+			if eff {
+				db.emit(ditem{kind: dPop})
+			}
 		}
 		db.paintSC(b)
 	}
@@ -79,8 +90,29 @@ func (t *Tree) backdropBox(b *Box) *Box {
 	if len(t.backdrops) > 64 {
 		clear(t.backdrops)
 	}
-	bd = &Box{Node: b.Node, Style: cs, kind: kindBlock, pseudo: css.PseudoBackdrop, W: t.vp.W, H: t.vp.H}
+	bd = &Box{
+		Node:   b.Node,
+		Style:  cs,
+		kind:   kindBlock,
+		pseudo: css.PseudoBackdrop,
+		W:      t.vp.W,
+		H:      t.vp.H,
+		border: fc.Border(cs),
+		padding: fc.Edges{
+			Top:    math.Max(0, fc.LengthOr(cs.PaddingTop, t.vp.W, 0)),
+			Right:  math.Max(0, fc.LengthOr(cs.PaddingRight, t.vp.W, 0)),
+			Bottom: math.Max(0, fc.LengthOr(cs.PaddingBottom, t.vp.W, 0)),
+			Left:   math.Max(0, fc.LengthOr(cs.PaddingLeft, t.vp.W, 0)),
+		},
+		sc: true,
+	}
 	bd.sp, bd.csp = t.fixedSp, t.fixedSp
+	if cs.ClipPath.Kind != css.ShapeNone {
+		if cn := clipPathNode(bd, nil, t.fixedSp); cn != nil {
+			bd.clip = cn
+			bd.cclip = cn
+		}
+	}
 	t.backdrops[b.Node] = bd
 	return bd
 }

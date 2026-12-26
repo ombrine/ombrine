@@ -1762,8 +1762,8 @@ find in page skips inert text. Left:
   transforms it, and its clip chain is assign's (fixed boxes escape
   ordinary overflow clips). Spec: containing block = ICB, no ancestor
   effects. Needs reparenting under the root at build time.
-- `::backdrop`: borders, shadows, filters, backdrop-filter and
-  background-image positioning beyond the viewport box are not painted.
+- `::backdrop`: done (2026-12-25) — borders, padding/background-clip, box-shadows,
+  opacity, filter, backdrop-filter, outline and clip-path are now painted (toplayer.go).
 - The display list is rebuilt only by layout: a modality change that
   changes no computed style (author styles equal to the UA `dialog:modal`
   ones) leaves the old paint order until the next layout.
