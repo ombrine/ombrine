@@ -2,8 +2,12 @@ package layout
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"testing"
+
+	"browser/gfx"
+	"browser/internal/geom"
 )
 
 // TestHitIndexInverseCache verifies that repeated hit tests at the same scroll
@@ -48,5 +52,75 @@ func TestHitIndexInverseCache(t *testing.T) {
 		if b1 != b2 || l1 != l2 || n1 != n2 {
 			t.Fatalf("after scroll (%v,%v): index=(%v,%v,%v) scan=(%v,%v,%v)", x, y, b1, l1, n1, b2, l2, n2)
 		}
+	}
+}
+
+type clipCountSink struct {
+	fills       int
+	clippedFill int
+}
+
+func (s *clipCountSink) Fill(p *gfx.Path, rule gfx.FillRule, paint gfx.Paint, st *gfx.VectorState) {
+	s.fills++
+	if st != nil && st.Clip != nil {
+		s.clippedFill++
+	}
+}
+func (s *clipCountSink) Stroke(*gfx.Path, gfx.StrokeStyle, gfx.Paint, *gfx.VectorState)        {}
+func (s *clipCountSink) Image(image.Image, geom.Rect, geom.Rect, gfx.Filter, *gfx.VectorState) {}
+func (s *clipCountSink) Mask(*image.Alpha, int, int, gfx.Paint, *gfx.VectorState)              {}
+func (s *clipCountSink) PushLayer(gfx.LayerOptions, *gfx.VectorState)                          {}
+func (s *clipCountSink) PopLayer()                                                             {}
+
+// TestSquareSolidBorderTrapezoids verifies that square non-uniform solid
+// borders paint trapezoids directly without ClipPath masks, and produce the
+// expected pixels on multi-colored borders and CSS triangles.
+func TestSquareSolidBorderTrapezoids(t *testing.T) {
+	src := `<!doctype html><style>
+html,body{margin:0;background:#fff}
+#b{width:60px;height:40px;margin:10px;border-top:10px solid #f00;border-right:10px solid #0f0;border-bottom:10px solid #00f;border-left:10px solid #ff0}
+#tri{width:0;height:0;margin:10px;border-left:20px solid transparent;border-right:20px solid transparent;border-bottom:20px solid #f00}
+</style><div id=b></div><div id=tri></div>`
+	p := layoutHTML(t, src, 200, 200)
+
+	// Vector sink check: square solid borders must emit 0 clipped fills.
+	img := image.NewRGBA(image.Rect(0, 0, 200, 200))
+	c := gfx.NewCanvas(img)
+	sink := &clipCountSink{}
+	c.SetVectorSink(sink)
+	p.tr.Paint(c, geom.RectXYWH(0, 0, 200, 200))
+	if sink.clippedFill != 0 {
+		t.Errorf("square solid borders used %d clipped fills, want 0 (direct trapezoids)", sink.clippedFill)
+	}
+
+	// Raster check: each border side has its exact color, and CSS triangle has red apex.
+	px := boxPaintPage(p, 200, 200)
+	at := func(x, y int) [3]uint8 {
+		o := px.PixOffset(x, y)
+		return [3]uint8{px.Pix[o], px.Pix[o+1], px.Pix[o+2]}
+	}
+	// #b is at (10,10) size 80x60 with 10px borders.
+	if got := at(50, 15); got != [3]uint8{255, 0, 0} {
+		t.Errorf("top border = %v, want red", got)
+	}
+	if got := at(85, 40); got != [3]uint8{0, 255, 0} {
+		t.Errorf("right border = %v, want green", got)
+	}
+	if got := at(50, 65); got != [3]uint8{0, 0, 255} {
+		t.Errorf("bottom border = %v, want blue", got)
+	}
+	if got := at(15, 40); got != [3]uint8{255, 255, 0} {
+		t.Errorf("left border = %v, want yellow", got)
+	}
+	// Interior is white.
+	if got := at(50, 40); got != [3]uint8{255, 255, 255} {
+		t.Errorf("interior = %v, want white", got)
+	}
+	// #tri is at (10,80) size 40x20: bottom-center (30,95) red, top-left (15,82) white.
+	if got := at(30, 95); got != [3]uint8{255, 0, 0} {
+		t.Errorf("triangle body = %v, want red", got)
+	}
+	if got := at(15, 82); got != [3]uint8{255, 255, 255} {
+		t.Errorf("triangle outside = %v, want white", got)
 	}
 }

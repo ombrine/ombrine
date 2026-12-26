@@ -1211,11 +1211,11 @@ profiled yet).
 - paintborder.go: uniform rings go through `gfx.Canvas.FillRing` (straight
   runs as rectangles, only the rounded corners rasterized; pixel-identical
   to the even-odd fill for sides of at least one device pixel). Square
-  non-uniform borders paint a solid side with no visible neighbour as a
-  rectangle. Not done: sides with differently coloured neighbours still
-  clip each side's trapezoid and fill the ring (`sideClip`); square ones
-  could paint the trapezoids directly. FillRing corner rasterization is
-  now the main border cost.
+  non-uniform borders paint solid sides directly (rectangles without
+  neighbours, trapezoids via `sideTrapezoid` with neighbours; Done
+  2026-12-25, TestSquareSolidBorderTrapezoids). Non-square/non-solid sides
+  still clip each side's trapezoid (`sideClip`). FillRing corner
+  rasterization is now the main border cost.
 
 ## dogfix-reference: click relayout on long pages (2026-12-23)
 

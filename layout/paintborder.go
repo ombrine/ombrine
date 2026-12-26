@@ -57,11 +57,19 @@ func (p *painter) paintBorder(cs *css.ComputedStyle, g boxGeom) {
 		if !s.visible() {
 			continue
 		}
-		if square && s.style == css.BorderStyleSolid && sides[(i+1)%4].w == 0 && sides[(i+3)%4].w == 0 {
-			// a solid side whose neighbors have no width (a separator
-			// line): its trapezoid is a rectangle
-			p.c.FillRect(sideRect(g, i), solid(s.color))
-			continue
+		if square && s.style == css.BorderStyleSolid {
+			if sides[(i+1)%4].w == 0 && sides[(i+3)%4].w == 0 {
+				// a solid side whose neighbors have no width (a separator
+				// line): its trapezoid is a rectangle
+				p.c.FillRect(sideRect(g, i), solid(s.color))
+				continue
+			}
+			if !g.border.Empty() && g.padding.Min.X <= g.border.Max.X && g.padding.Min.Y <= g.border.Max.Y {
+				// square solid side with non-zero neighbors: fill its
+				// exact trapezoid directly without a clip mask
+				p.c.Fill(sideTrapezoid(g, i), gfx.NonZero, solid(s.color))
+				continue
+			}
 		}
 		p.c.Save()
 		if !uniform || is3D {
@@ -91,6 +99,37 @@ func sideRect(g boxGeom, i int) geom.Rect {
 		return geom.Rect{Min: geom.Pt(o.Min.X, in.Max.Y), Max: o.Max}
 	}
 	return geom.Rect{Min: o.Min, Max: geom.Pt(in.Min.X, o.Max.Y)}
+}
+
+// sideTrapezoid returns the exact border trapezoid of square side i
+// (0 top, 1 right, 2 bottom, 3 left) between the border and padding edges.
+func sideTrapezoid(g boxGeom, i int) *gfx.Path {
+	o, in := g.border, g.padding
+	p := gfx.NewPath()
+	switch i {
+	case 0:
+		p.MoveTo(o.Min.X, o.Min.Y)
+		p.LineTo(o.Max.X, o.Min.Y)
+		p.LineTo(in.Max.X, in.Min.Y)
+		p.LineTo(in.Min.X, in.Min.Y)
+	case 1:
+		p.MoveTo(o.Max.X, o.Min.Y)
+		p.LineTo(o.Max.X, o.Max.Y)
+		p.LineTo(in.Max.X, in.Max.Y)
+		p.LineTo(in.Max.X, in.Min.Y)
+	case 2:
+		p.MoveTo(o.Max.X, o.Max.Y)
+		p.LineTo(o.Min.X, o.Max.Y)
+		p.LineTo(in.Min.X, in.Max.Y)
+		p.LineTo(in.Max.X, in.Max.Y)
+	default:
+		p.MoveTo(o.Min.X, o.Max.Y)
+		p.LineTo(o.Min.X, o.Min.Y)
+		p.LineTo(in.Min.X, in.Min.Y)
+		p.LineTo(in.Min.X, in.Max.Y)
+	}
+	p.Close()
+	return p
 }
 
 // sideClip returns the trapezoid of side i (0 top, 1 right, 2 bottom,
