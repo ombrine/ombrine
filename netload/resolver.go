@@ -240,5 +240,9 @@ func (g *guardDialer) handshakeECH(ctx context.Context, network, addr string, ra
 		if raw, _, err = g.dialRecordAns(ctx, network, addr); err != nil {
 			return nil, err
 		}
+		if _, port, perr := net.SplitHostPort(addr); perr == nil {
+			cfg = cfg.Clone()
+			cfg.ClientSessionCache = g.sessionCacheFor(raw, port)
+		}
 	}
 }

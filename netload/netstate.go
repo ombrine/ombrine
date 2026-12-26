@@ -351,9 +351,9 @@ const defaultTLSSessions = 1024 // as Chromium's SSLClientSessionCache
 // keys its session cache by server host:port, the
 // NetworkAnonymizationKey when network state partitioning is on, the
 // destination IP and the privacy mode (credentialed or not), 1024
-// entries; we key by the same partition and the server name (Go's
-// session key), without the IP and privacy mode: our connection pool is
-// shared by credentialed and uncredentialed requests anyway.
+// entries; guardDialer.sessionCacheFor prefixes Go's server-name key
+// with the partition, port, destination IP, credentials mode and UA
+// identity.
 type TLSSessionCache struct {
 	capacity int
 	cur      atomic.Pointer[tls.ClientSessionCache]

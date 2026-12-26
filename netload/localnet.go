@@ -740,24 +740,7 @@ func (g *guardDialer) dialTLSProtos(ctx context.Context, network, addr string, p
 	cfg.NextProtos = ans.nextProtos(cfg.NextProtos)
 	// no resumption unless the partition has a session cache, but the
 	// same ClientHello either way (tlsconfig.go)
-	cfg.ClientSessionCache = noopSessionCache{}
-	if g.state != nil && g.key.part != "" {
-		sp := g.key.part + "\x00" + port
-		if g.key.anon {
-			sp += " anon" // Chromium keys sessions by privacy mode too
-		}
-		if g.key.ua != "" {
-			sp += "\x00ua:" + g.key.ua
-		}
-		if sc := g.state.TLS.forPartition(sp); sc != nil {
-			if g.stale != nil {
-				// no session from a handshake that finishes after a trust
-				// or clearing change (tlserror.go)
-				sc = genSessionCache{c: sc, stale: g.stale}
-			}
-			cfg.ClientSessionCache = sc
-		}
-	}
+	cfg.ClientSessionCache = g.sessionCacheFor(raw, port)
 	if cfg.RootCAs == nil {
 		if ta := g.state.anchors(); ta != nil { // added roots (trust.go)
 			g.state.useAnchors(cfg, ta)
@@ -768,6 +751,50 @@ func (g *guardDialer) dialTLSProtos(ctx context.Context, network, addr string, p
 		g.noteIPVerified(host, cfg, c)
 	}
 	return c, err
+}
+
+// connRemoteIP returns the unmapped IP address of c's remote endpoint,
+// or "" if c has no TCP remote address.
+func connRemoteIP(c net.Conn) string {
+	if c == nil {
+		return ""
+	}
+	if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+		if ip, ok := netip.AddrFromSlice(ta.IP); ok {
+			return ip.Unmap().String()
+		}
+	}
+	return ""
+}
+
+// sessionCacheFor returns the TLS session cache view for a connection
+// to raw on port, keyed by network partition, port, destination IP,
+// credentials mode and UA identity (as in Chromium's
+// SSLClientSessionCache).
+func (g *guardDialer) sessionCacheFor(raw net.Conn, port string) tls.ClientSessionCache {
+	if g.state == nil || g.key.part == "" {
+		return noopSessionCache{}
+	}
+	sp := g.key.part + "\x00" + port
+	if ip := connRemoteIP(raw); ip != "" {
+		sp += "\x00" + ip
+	}
+	if g.key.anon {
+		sp += " anon" // Chromium keys sessions by privacy mode too
+	}
+	if g.key.ua != "" {
+		sp += "\x00ua:" + g.key.ua
+	}
+	sc := g.state.TLS.forPartition(sp)
+	if sc == nil {
+		return noopSessionCache{}
+	}
+	if g.stale != nil {
+		// no session from a handshake that finishes after a trust
+		// or clearing change (tlserror.go)
+		sc = genSessionCache{c: sc, stale: g.stale}
+	}
+	return sc
 }
 
 // noteIPVerified records for site information whether the connection c

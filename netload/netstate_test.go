@@ -312,6 +312,61 @@ func TestTLSResumptionPartitioned(t *testing.T) {
 	}
 }
 
+type fakeRemoteIPConn struct {
+	net.Conn
+	ip netip.Addr
+}
+
+func (c *fakeRemoteIPConn) RemoteAddr() net.Addr {
+	port := uint16(443)
+	if ta, ok := c.Conn.RemoteAddr().(*net.TCPAddr); ok {
+		port = uint16(ta.Port)
+	}
+	return net.TCPAddrFromAddrPort(netip.AddrPortFrom(c.ip, port))
+}
+
+// TLS session keys include the destination IP (as in Chromium), so a
+// session ticket from one backend IP of a host is not sent to another.
+func TestTLSResumptionKeyedByDestinationIP(t *testing.T) {
+	ts := newNetTestServer(t, false)
+	l := ts.loader(t, nil)
+	var curIP atomic.Pointer[netip.Addr]
+	ip1 := netip.MustParseAddr("198.51.100.1")
+	ip2 := netip.MustParseAddr("198.51.100.2")
+	curIP.Store(&ip1)
+	prevConfigure := l.pools.configure
+	l.pools.configure = func(p *connPool) {
+		prevConfigure(p)
+		g := p.dialer
+		g.dialIP = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := g.d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &fakeRemoteIPConn{Conn: c, ip: *curIP.Load()}, nil
+		}
+	}
+	ts.fetchFrom(t, l, "a.test", "c.test")
+	l.CloseIdleConnections()
+	ts.fetchFrom(t, l, "a.test", "c.test")
+	if ts.resumed.Load() != 1 {
+		t.Fatalf("same IP: %d resumed, want 1", ts.resumed.Load())
+	}
+	// Switching destination IP within the same host and partition must not resume ip1's session.
+	curIP.Store(&ip2)
+	l.CloseIdleConnections()
+	ts.fetchFrom(t, l, "a.test", "c.test")
+	if ts.resumed.Load() != 1 {
+		t.Fatalf("different IP resumed prior IP's TLS session (%d resumed, want 1)", ts.resumed.Load())
+	}
+	// A second connection to ip2 resumes ip2's own session.
+	l.CloseIdleConnections()
+	ts.fetchFrom(t, l, "a.test", "c.test")
+	if ts.resumed.Load() != 2 {
+		t.Fatalf("same second IP: %d resumed, want 2", ts.resumed.Load())
+	}
+}
+
 func TestNetPartition(t *testing.T) {
 	a, b := mustURL(t, "https://www.a.test/p"), mustURL(t, "https://x.b.test/")
 	cases := []struct {
