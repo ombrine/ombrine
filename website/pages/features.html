@@ -26,10 +26,13 @@ certificate authorities.</li>
 <li>Trusted certificate authorities for your own servers (in Settings or
 with <code>-extra-ca</code>); connections verified only by an authority you
 added show a blue padlock with a dot in the address bar.</li>
-<li>Chrome-like TLS and HTTP/2 on the wire: a ClientHello matching Chrome's
-cipher suites and key-exchange groups (minus static RSA, keeping forward
-secrecy in TLS 1.2, and identical in private windows) and Chrome-like
-HTTP/2 settings, header order and request priorities.</li>
+<li>Ombrine's own TLS profile and HTTP/2 on the wire: TLS 1.2+ with
+forward-secret AEAD cipher suites only (AES-GCM and ChaCha20-Poly1305, no
+CBC or static RSA), post-quantum hybrid <code>X25519MLKEM768</code> key
+exchange with <code>X25519</code>, <code>P-256</code>, <code>P-384</code>
+and <code>P-521</code>, identical extensions in private windows without
+session resumption, and Chrome-like HTTP/2 settings, header order and
+request priorities.</li>
 </ul>
 <p class="shot">{{img .Root "docs/images/welcome.png" "The welcome page: choose Strict, Balanced or Chrome-like" true}}</p>
 <p>More: <a href="docs/privacy-security.html">Privacy and security</a>,

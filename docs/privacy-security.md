@@ -624,6 +624,13 @@ Ombrine does and doesn't do:
   [Troubleshooting](troubleshooting.md#a-page-doesnt-work)). Keep
   **Automatic** unless a site needs another identity: a rare combination can
   make you easier to recognize across sites.
+- **Own TLS profile.** Ombrine uses its own TLS 1.2+ ClientHello profile
+  rather than imitating Chrome or Firefox or using Go's default settings:
+  forward-secret AEAD cipher suites only (AES-GCM and ChaCha20-Poly1305,
+  with no CBC or static-RSA suites), post-quantum hybrid `X25519MLKEM768`
+  key exchange alongside `X25519`, `P-256`, `P-384` and `P-521`, and the
+  same extensions across page loads, WebSocket, DNS over HTTPS and private
+  windows (private windows never store or resume sessions).
 - **Generic strings elsewhere.** WebGL reports the same vendor and renderer
   strings as Chrome with its software renderer. A site you allowed to use
   the GPU ([3D graphics and the GPU](#3d-graphics-and-the-gpu)) may still

@@ -24,6 +24,18 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and without Chrome client hints); Chrome, Edge and Safari stay available
   in Site compatibility.
 
+### Changed
+
+- TLS: replaced the Chromium-shaped ClientHello with Ombrine's own
+  explicit TLS 1.2+ profile (`netload.NewTLSConfig`) across HTTP/1.1,
+  HTTP/2, WebSocket, DNS over HTTPS and TURN over TLS: forward-secret
+  AEAD cipher suites only (AES-GCM and ChaCha20-Poly1305; TLS 1.2 CBC-SHA
+  suites dropped), `X25519MLKEM768` post-quantum hybrid plus `X25519`,
+  `P-256`, `P-384` and `P-521` with `(X25519MLKEM768, X25519)` key shares,
+  identical extensions in private windows without session resumption, and
+  pinned JA3/JA4 fingerprints distinct from Go defaults, Chrome and
+  Firefox.
+
 ### Fixed
 
 - Android: the screen no longer stays black after the app is updated.
