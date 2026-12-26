@@ -16,16 +16,19 @@ import (
 // Type1 is a parsed Type 1 font. It is immutable and safe for concurrent
 // use.
 type Type1 struct {
-	name   string
-	matrix [6]float64
-	bbox   [4]float64
-	enc    [256]string
+	name      string
+	matrix    [6]float64
+	bbox      [4]float64
+	enc       [256]string
+	weightVec []float64 // Multiple Master /WeightVector (nil for single-master fonts)
 
 	priv   []byte            // owned buffer holding the decrypted charstrings
 	subrs  [][]byte          // decrypted Subrs (lenIV bytes removed); nil entries are missing
 	glyphs map[string][]byte // decrypted CharStrings (lenIV bytes removed)
 	names  []string          // sorted glyph names
 }
+
+const maxMMMasters = 16
 
 const (
 	eexecKey      = 55665
@@ -279,9 +282,9 @@ func eexecDecrypt(enc []byte) []byte {
 
 // t1state carries values found while scanning the font dictionaries.
 type t1state struct {
-	haveName, haveMatrix, haveBBox, haveEnc bool
-	lenIV                                   int
-	haveLenIV                               bool
+	haveName, haveMatrix, haveBBox, haveEnc, haveWeightVec bool
+	lenIV                                                  int
+	haveLenIV                                              bool
 }
 
 // parseDict scans one part of the font (cleartext or decrypted private
@@ -334,6 +337,14 @@ func (f *Type1) parseDict(d []byte, st *t1state, private bool) {
 				continue
 			}
 			st.haveEnc = f.parseEncoding(&l)
+		case "WeightVector":
+			if st.haveWeightVec {
+				continue
+			}
+			if v, ok := readNumSlice(&l, maxMMMasters); ok {
+				f.weightVec = v
+				st.haveWeightVec = true
+			}
 		case "lenIV":
 			if !private || st.haveLenIV {
 				continue
@@ -390,6 +401,29 @@ func readNums(l *lexer, v []float64) bool {
 		}
 	}
 	return false
+}
+
+// readNumSlice reads an array or procedure of 1..maxN finite numbers.
+func readNumSlice(l *lexer, maxN int) ([]float64, bool) {
+	if l.next().kind != tOpen {
+		return nil, false
+	}
+	var out []float64
+	for i := 0; i <= maxN; i++ {
+		t := l.next()
+		switch t.kind {
+		case tClose:
+			return out, len(out) > 0
+		case tNum:
+			if len(out) >= maxN || !finite(t.num) {
+				return nil, false
+			}
+			out = append(out, t.num)
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
 }
 
 // maxEncodingTokens bounds the scan of a custom /Encoding array.

@@ -21,10 +21,14 @@ import (
 // differently), 3 is hint
 // replacement (its argument is returned, so "pop callsubr" calls the hint
 // subroutine, which only holds stem hints), 14-18 are the Multiple Master
-// blend operators (the default master's values are returned), and every
-// other OtherSubr returns its arguments unchanged.
+// blend operators (blended using /WeightVector when present, otherwise the
+// default master's values are returned), and every other OtherSubr returns
+// its arguments unchanged.
 
-const t1MaxStack = 48
+const (
+	t1MaxStack   = 48  // non-MM Type 1 stack cap (spec is 24)
+	t1MMMaxStack = 128 // 16-master OtherSubr 18 needs 6*16 + 2 = 98 slots
+)
 
 var (
 	errEndchar = errors.New("endchar")
@@ -35,9 +39,9 @@ type t1interp struct {
 	f    *Type1
 	segs []sfnt.Segment
 
-	st  [t1MaxStack]float64
+	st  [t1MMMaxStack]float64
 	sp  int
-	ps  [t1MaxStack]float64 // OtherSubr results, top at ps[psp-1]
+	ps  [t1MMMaxStack]float64 // OtherSubr results, top at ps[psp-1]
 	psp int
 
 	x, y   float64 // current point (offset included)
@@ -68,7 +72,11 @@ func (t *t1interp) glyph(cs []byte) error {
 }
 
 func (t *t1interp) push(v float64) error {
-	if t.sp >= t1MaxStack {
+	limit := t1MaxStack
+	if len(t.f.weightVec) > 1 {
+		limit = t1MMMaxStack
+	}
+	if t.sp >= limit {
 		return ErrFormat
 	}
 	t.st[t.sp] = v
@@ -420,12 +428,30 @@ func (t *t1interp) callOtherSubr() error {
 			t.flexPts[t.nflex] = sfnt.Point{X: t.x, Y: t.y}
 			t.nflex++
 		}
-	case 14, 15, 16, 17, 18: // Multiple Master blends
+	case 14, 15, 16, 17, 18: // Multiple Master blends (Adobe TN 5015)
 		nres := [...]int{1, 2, 3, 4, 6}[int(num)-14]
-		if k >= nres {
-			pushResults(args[:nres])
-		} else {
+		if k < nres {
 			pushResults(args)
+			break
+		}
+		wv := t.f.weightVec
+		if len(wv) > 1 && k == nres*len(wv) {
+			var res [6]float64
+			m := len(wv) - 1
+			for i := 0; i < nres; i++ {
+				v := args[i]
+				deltas := args[nres+i*m : nres+(i+1)*m]
+				for j, d := range deltas {
+					v += wv[j+1] * d
+				}
+				if !finite(v) {
+					return ErrFormat
+				}
+				res[i] = v
+			}
+			pushResults(res[:nres])
+		} else {
+			pushResults(args[:nres])
 		}
 	default: // 3 (hint replacement) and unknown OtherSubrs
 		pushResults(args)

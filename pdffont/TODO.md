@@ -22,5 +22,5 @@
 - Type 1 ISOLatin1Encoding as a named /Encoding (done 2026-12-25).
 - CFF charstring type 1 (Type 1 charstrings inside CFF); bare CFF2 data.
 - cmap format 8.
-- Multiple Master Type 1 fonts: only the default master is drawn.
+- Multiple Master Type 1 fonts: blended via /WeightVector in OtherSubrs 14-18 (done 2026-12-25).
 - Flex is always drawn as curves (no small-size line replacement).
