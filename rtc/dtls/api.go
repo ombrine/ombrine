@@ -33,6 +33,7 @@ type KeyAlg int
 const (
 	ECDSAP256 KeyAlg = iota // default
 	RSA2048
+	RSA1024
 )
 
 // Certificate is a self-signed certificate with its key.
@@ -55,6 +56,8 @@ func GenerateCertificate(alg KeyAlg, validity time.Duration, rnd io.Reader) (*Ce
 		key, err = ecdsa.GenerateKey(elliptic.P256(), rnd)
 	case RSA2048:
 		key, err = rsa.GenerateKey(rnd, 2048)
+	case RSA1024:
+		key, err = rsa.GenerateKey(rnd, 1024)
 	default:
 		return nil, fmt.Errorf("dtls: key algorithm %d: %w", alg, rtc.ErrUnsupported)
 	}

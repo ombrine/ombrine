@@ -357,10 +357,7 @@ assertion in webapi/rtc_backend.go, so adding a method is enough:
   codec capabilities (audio: red, G722, PCMU/PCMA, CN, telephone-event are offered by Chromium) and
   stats types (certificate stats; transport dtlsRole, localCertificateId, packetsSent/Received,
   selectedCandidatePairChanges).
-- rtc/dtls (seat 3): a KeyAlg for RSA modulus 1024 (generateCertificate with
-  RSASSA-PKCS1-v1_5 modulusLength 1024 succeeds in Chromium; WPT generateCertificate 10/11). The
-  binding maps 2048 to dtls.RSA2048 and ECDSA P-256 to dtls.ECDSAP256 and rejects the rest with
-  NotSupportedError.
+- DONE (2026-12-25): `dtls.RSA1024` added to `rtc/dtls` and wired in `webapi/rtc_transport.go` for `generateCertificate` with `modulusLength: 1024` (`TestGenerateCertificateRSA1024`).
 
 ## From HWCODEC (seat 10, 2026-12-23)
 - Video encode/decode for WebRTC: `video.NewEncoder("h264")` (registered by media/codec/video/hw/all) gives a

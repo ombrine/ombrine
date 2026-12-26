@@ -69,7 +69,12 @@ func (w *Window) rtcGenerateCertificate(c *Call) js.Value {
 			notSupported()
 		}
 		ml := w.toNum(c.Get(o, "modulusLength"))
-		if ml != 2048 {
+		switch ml {
+		case 2048:
+			alg = dtls.RSA2048
+		case 1024:
+			alg = dtls.RSA1024
+		default:
 			notSupported()
 		}
 		pe, ok, err := w.BytesOf(c.Get(o, "publicExponent"))
@@ -77,7 +82,6 @@ func (w *Window) rtcGenerateCertificate(c *Call) js.Value {
 		if !ok || string(pe) != "\x01\x00\x01" {
 			notSupported()
 		}
-		alg = dtls.RSA2048
 	default:
 		c.DOMError("NotSupportedError", pfx+"The 1st argument provided is an AlgorithmIdentifier, but the algorithm is not supported.")
 	}
