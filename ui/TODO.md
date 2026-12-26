@@ -37,8 +37,7 @@ Done (ui/browser.go, ui/features.go, ui/omnibox.go, cmd/browser):
 
 - Window size at `platform.Open` is not multiplied by the scale on X11 and
   Windows (device-pixel backends), so a 2x window opens small.
-- No address-bar suggestions dropdown (`prof.History().Search(text, 8)` and
-  bookmarks are available).
+- [Done (suggest.go): address-bar suggestions dropdown with frecency history, bookmarks, open tabs, inline completion.]
 - macOS: the engine now has the Mac text-editing bindings (engine
   editkeys.go: ⌘ accelerator, ⌥←/→ word, ⌘←/→ line, Emacs Ctrl keys), but
   [Fixed 2026-12-23: on macOS Back/Forward are now ⌘[ / ⌘], as in Chrome.]
@@ -47,10 +46,12 @@ Done (ui/browser.go, ui/features.go, ui/omnibox.go, cmd/browser):
   fields navigates instead on macOS. Wanted (request from engine,
   platfix 2026-12-23): on darwin no Alt+arrow history keys; Back/Forward
   are ⌘[ / ⌘] (Chrome; Chrome also uses ⌘←/→ when the focus is not in a
-  text field, which needs a "key consumed" answer from the page). The
-  address bar (`addrKey`) also lacks the Mac/Emacs moves.
+  text field, which needs a "key consumed" answer from the page).
+  [Done 2026-12-25: address bar Mac/Emacs and word-editing moves added in
+  addr_edit.go (⌥←/→/⌫/⌦, ⌘←/→/↑/↓/⌫/⌦, Ctrl+A/E/B/F/H/D/K on macOS;
+  Ctrl+←/→/⌫/⌦ elsewhere).]
 - [Done 2026-12-23, logo] Wayland window icon: platform/wayland sets the logo through xdg-toplevel-icon-v1 where the compositor has it; elsewhere the desktop entry named by the app id gives it (`go run ./cmd/mkicons -xdg ~/.local/share`, docs/releasing.md "Icons").
-- The bookmark star has no editor (title/folder); Ctrl+D toggles.
+- [Done (bmedit.go): bookmark star opens the bookmark editor bubble (name/folder/remove), Ctrl+D opens it too.]
 
 ## Race/flake findings (lab)
 
@@ -73,7 +74,7 @@ after Run in that test are the WebSocket leak filed in webapi/TODO.md.
 ## Security review requests (2026-12-22, from docs/security-status.md top 10)
 - [Top 3] DONE (navui.go): the address bar follows engine OnURL (committed or pending browser-initiated URL), with a ticker repair for dropped posts.
 - [Top 8] DONE: "<host> is now full screen. Press Esc to exit full screen" bubble for 3.5 s on every fullscreen entry; Escape always leaves fullscreen.
-- Next tier DONE: tab-modal alert/confirm/prompt overlay (dialog.go) with "Prevent this page from creating additional dialogs"; console text escaped with engine.TerminalSafe. Open: IME composition is not routed to a prompt() field; dialogs have no keyboard focus ring for OK/Cancel (Enter/Escape only).
+- Next tier DONE: tab-modal alert/confirm/prompt overlay (dialog.go) with "Prevent this page from creating additional dialogs"; console text escaped with engine.TerminalSafe. Open: IME composition is not routed to a prompt() field. [Done (dialog.go): dialogs now have Tab/Shift+Tab keyboard focus rings for input/checkbox/Cancel/OK.]
 
 ---
 ## Independent review (Neon) findings (2026-12-23)
@@ -104,14 +105,12 @@ ignored). Small deltas (pinch, high-resolution wheels) accumulate to one step pe
 - Unlike Chromium we always wait for the page's answer (up to the timeout), even when it has no
   non-passive wheel listener; an engine query "any blocking wheel listener under the pointer" would let
   the UI zoom at once on such pages.
-- Ctrl+wheel over the toolbar still zooms (Chromium ignores it there).
+- [Done 2026-12-25: Ctrl+wheel over the toolbar/chrome is now ignored, matching Chromium (wheelzoom.go, TestUICtrlWheelOverChromeIgnored).]
 
 ## Requests from platform (present-perf agent, 2026-12-23)
 - Present runs on the ui goroutine (render → win.Present), so its cost adds to every frame's
   input-to-pixels latency and delays the next input/frame there (not the engine goroutine). X11 now
-  uses MIT-SHM (~1.5 ms per full 1280x800 frame, was 5–7 ms). Each page frame is still copied twice
-  before Present: OnFrame copies the dirty rect into t.img (engine goroutine, under t.mu), and
-  paintPage/paintPageRect copies it into b.buf. Presenting page rects from t.img directly would need
+  uses MIT-SHM (~1.5 ms per full 1280x800 frame, was 5–7 ms). [Done 2026-12-24 (framemem.go): tab.img is gone, so page frames are copied once from Page.ReadFrame into b.buf rather than twice.] Presenting page rects from the engine frame directly would need
   an offset-aware Present (image origin ≠ window origin); not worth it until scroll latency is low.
   See engine/TODO.md "Scroll presentation" for CopyArea scrolling.
 - A failed MIT-SHM frame comes back as an ExposeEvent (repaint), like a server expose.
@@ -176,10 +175,10 @@ home/restore/blank; session snapshot every 10 s and on exit, never in
 private profiles), ☰ menu (ui/menu.go) and site information popup
 (ui/siteinfo.go). cmd/browser: -search only overrides the setting when
 given; -private starts with the regular profile's settings in memory.
-Left: popups site setting is stored/editable but nothing enforces it
-yet (engine popup blocker); no per-site cookie exceptions; restored
-tabs all load at once (no lazy background restore); about:settings has
-no live controls (no scripts on internal pages: each card has Save).
+Left: no per-site cookie exceptions. [Done: popups site setting is enforced
+(engine/popup.go); background tabs restore discarded (sessionrestore.go);
+about:settings cards auto-apply on change via data-apply="change"
+(engine/internalchannel.go).]
 
 ---
 ## Keyboard navigation and accessibility of the chrome (focus.go, a11y.go)
@@ -262,9 +261,10 @@ MaxInputFiles). One file dialog per window at a time (`dl.saveQ`).
 `platform.DragEvent` from the window is forwarded to the page under the
 pointer (`Page.ExternalDrag`); drags over the chrome leave the page.
 The platform/TODO.md request for a native save dialog is done.
-Left: the open mode does not filter the listing by accept; dropping
+Left: dropping
 files on the tab strip/address bar does not open them; a drop on the
-page that no one accepts does nothing (browsers open the file).
+page that no one accepts does nothing (browsers open the file). [Done
+(openaccept_test.go): open mode filters listings by accept.]
 
 Left:
 - "Print using system dialog" (portal Print on Linux, NSPrintPanel on
@@ -276,8 +276,7 @@ Left:
   preview opens); job progress after "Sent to" (internal/ipp TODO).
 - The preview is not exposed in the chrome a11y tree.
 - Margins are not draggable in the preview (Custom uses number fields).
-- Requests: engine/webapi: window.print() must call `Config.OnPrint`
-  (webapi/globals.go has a stub).
+- [Done (engine/print_test.go, ui/print_test.go): window.print() calls Config.OnPrint.]
 
 ## Tab management (tabs_*.go, tabstrip.go, tabgroups.go, groupeditor.go, tabsearch.go, hovercard.go, tabaudio.go, discard.go, windows.go, tabsession.go; 2026-12-23)
 
@@ -299,9 +298,7 @@ contiguous, no pinned tab in a group. Callbacks of a page go through
 t.post (t.x.host), because a tab can move to another window.
 
 Left:
-- Audio: needs engine Config.OnAudible func(bool) and Page.SetAudioMuted
-  (engine/TODO.md); tabaudio.go hooks them by reflection / interface
-  assertion, so the speaker icon and mute work as soon as they exist.
+- [Done (engine/media_audio.go): Config.OnAudible and Page.SetAudioMuted exist and are wired.]
 - A discarded tab is backed by a hidden 16x16 placeholder page
   (~250 KB-3.5 MB each, mostly the UA stylesheet), because other code
   assumes t.page != nil. A nil page would save that.
@@ -309,10 +306,8 @@ Left:
   scripting; engine NavigateRestore(url, x, y) would avoid that. Form
   state of iframes is not saved; a discard is refused for tabs with
   unsaved typed text instead.
-- Memory pressure is computed here from runtime/metrics against
-  debug.SetMemoryLimit (a copy of the engine's unexported bfcache rule);
-  use an exported engine signal when there is one.
-- Hover card memory estimate: needs engine Page.MemoryEstimate.
+- [Done (discard.go): memory pressure now uses exported internal/gctune.HeapOver(0.75).]
+- [Done 2026-12-25: hover card shows per-tab memory usage from engine Page.MemoryWeight() (hovercard.go, TestTabsHoverCardMemory).]
 - (Done, session polish: per-window sessions, see below.)
 - Dropping a dragged tab into another existing window, and raising a
   window, need platform support (window position / focus); only "drag
@@ -325,8 +320,7 @@ Left:
   a11y node. The real browser creates the profile's `contentblock.Service`
   (lists downloaded in the background); tests pass `Config.ContentBlock`
   or get none (no shield, address bar width unchanged).
-- Open: blocked images keep their broken-image placeholder (uBO collapses
-  them); a "pause on all sites" entry in the popup.
+- [Done: blocked images collapse (engine/contentblock.go cbImageBroken); "Pause everywhere" entries exist in the popup (shield_pause.go).]
 
 ## Downloads (feat-downloads, 2026-12-23)
 - downloads.go: toolbar button (progress ring) once a download started,
@@ -336,8 +330,9 @@ Left:
   per profile, shared by its windows (dlReg); the last window closes it.
 - The downloads button is in the toolbar Tab order and the chrome a11y
   tree (axDownloads, Enter/Space or the AT default action opens the
-  bubble). Open: the bubble's rows are still mouse + Escape only (no
-  keyboard focus inside it, no a11y nodes for its rows).
+  bubble). Open: no a11y nodes for the bubble's rows. [Done
+  (downloads.go dlFocusHits/dlFocusFirst, focus.go): keyboard focus
+  inside the bubble.]
 - Show in folder: platform/shell tries FileManager1, the portal's
   OpenDirectory, then OpenFile on the folder (old portals); when all fail
   the folder's file: listing opens in a new tab with a toast (bubble) or a
@@ -354,17 +349,17 @@ Left:
   findbar.go: find bar (Ctrl+F, F3/Ctrl+G, Enter/Shift+Enter, Escape) over
   engine Page.Find. listmenu.go/textfield.go: shared popup list and
   one-line text field. Hooks in browser.go are marked with the file name.
-- Open: zero-suggest on focus (empty field); the bookmarks bar and find bar
-  are not in the chrome keyboard focus order / a11y tree (focus.go,
-  a11y.go); the find bar searches the
-  top document only (engine: no iframes yet).
+- Open: zero-suggest on focus (empty field); the find bar is not in the
+  chrome a11y tree (a11y.go); the find bar searches the top document
+  only (engine: no iframes yet). [Done: bookmarks bar in focus.go/a11y.go;
+  2026-12-25: find bar added to F6/Shift+F6 pane cycle in focus.go
+  (TestFindBarInPaneCycle).]
 
 ## Password manager (passwords.go)
 
 - The vault of a profile is never closed at exit (keys stay in memory
   until the process ends); app shutdown could call `vault.Close`.
-- Switching the vault from the keyring to a primary password leaves the
-  old keyring item behind (`keyring.Deleter` exists; nothing calls it).
+- [Done (profile/vault/vault.go retire/deleteKeyringItem): switching from keyring to primary password deletes the old keyring item.]
 - While the vault is still opening (keyring prompt pending), a Save in
   the bubble reports "locked" instead of waiting.
 
@@ -405,12 +400,13 @@ navigateInput; the explicit "search" row still searches.
   dialog (download.Request.SaveAs); the default folder is never bare $HOME
   (xdg-user-dirs pointing at $HOME means ~/Downloads, created on demand);
   image names take the extension of the real or sniffed type.
-- Open: "Save as…" saves the page by fetching
-  its URL again (HTML only, no "complete page"). "Copy image" needs an
+- Open: "Copy image" needs an
   image clipboard (`WriteClipboardImage(png)`): only platform/x11 has it
   (see platform/TODO.md); other backends hide the entry. No "Copy link
-  text", "Copy link to highlight", "Paste as plain text" or Undo in the
-  address bar.
+  text", "Copy link to highlight" or "Paste as plain text". [Done: "Save
+  as…" supports Webpage complete/MHTML/HTML (savepage.go); 2026-12-25:
+  Undo/Redo added to the address bar and its context menu (addr_edit.go,
+  omniboxmenu.go, TestAddressBarEditingAndUndo).]
 
 ## Omnibox redirects, private windows, session history, new tab page (featfix-omni, 2026-12-23)
 - Inline completion after a redirect: the engine records a visit with its
