@@ -2427,12 +2427,12 @@ Still open:
   response before the redirect is followed (`coiRedirectHook` via
   `netload.Request.CheckRedirect` in `engine/coi.go`,
   `TestCOICORPRedirectBlocked`).
-- COEP credentialless: a same-origin request that is redirected away
-  and back is credentialed again on the last hop (netload's
-  CredentialsSameOrigin compares each hop with the initiator URL; Fetch
-  says a redirect-tainted request stays uncredentialed). The HTTP cache
-  is not keyed by whether cookies were sent (unverified against
-  Chromium).
+- Done (2026-12-25): COEP credentialless redirect-tainted requests stay
+  uncredentialed on later hops even if they return to the initiator's
+  origin (`Request.crossOriginChain` in `netload/http.go`,
+  `TestCredentialsSameOriginRedirectTainted`,
+  `TestCOICredentiallessRedirectTainted`). Still open: the HTTP cache is
+  not keyed by whether cookies were sent (unverified against Chromium).
 - COOP reporting (report-to, -Report-Only) goes to the console only; no
   Reporting API delivery.
 

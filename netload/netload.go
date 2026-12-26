@@ -196,9 +196,10 @@ type Request struct {
 	// documents of a cross-site frame, A>B>A nesting; isolation.go).
 	CrossSiteAncestor bool
 
-	crossSiteChain bool       // an earlier hop of this fetch was cross-site (isolation.go)
-	stream         bool       // FetchStream (stream.go)
-	auth           *authState // HTTP authentication of this Fetch (httpauth_fetch.go)
+	crossSiteChain   bool       // an earlier hop of this fetch was cross-site (isolation.go)
+	crossOriginChain bool       // an earlier hop of this fetch was cross-origin to Initiator
+	stream           bool       // FetchStream (stream.go)
+	auth             *authState // HTTP authentication of this Fetch (httpauth_fetch.go)
 }
 
 // RedirectHop describes a redirect about to be followed

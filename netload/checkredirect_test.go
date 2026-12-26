@@ -62,3 +62,57 @@ func TestCheckRedirect(t *testing.T) {
 		t.Errorf("allowed: %v %v", resp, err)
 	}
 }
+
+// CredentialsSameOrigin stays uncredentialed after a cross-origin redirect
+// even if a later hop redirects back to the initiator's origin (A -> B -> A).
+func TestCredentialsSameOriginRedirectTainted(t *testing.T) {
+	var aURL, bURL string
+	var hop1Cookie, hop2Cookie, hop3Cookie string
+	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/set":
+			http.SetCookie(w, &http.Cookie{Name: "s", Value: "1", Path: "/"})
+			w.Write([]byte("set"))
+		case "/start":
+			hop1Cookie = r.Header.Get("Cookie")
+			http.Redirect(w, r, bURL+"/mid", http.StatusFound)
+		case "/end":
+			hop3Cookie = r.Header.Get("Cookie")
+			w.Write([]byte("end"))
+		}
+	}))
+	defer a.Close()
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hop2Cookie = r.Header.Get("Cookie")
+		http.Redirect(w, r, aURL+"/end", http.StatusFound)
+	}))
+	defer b.Close()
+	aURL, bURL = a.URL, b.URL
+
+	l := NewLoader()
+	l.AllowPrivateNetwork = true
+	if _, err := l.Fetch(context.Background(), Request{URL: mustURL(t, aURL+"/set"), Dest: DestDocument, Cache: CacheNoStore}); err != nil {
+		t.Fatal(err)
+	}
+	ini := mustURL(t, aURL+"/page")
+	resp, err := l.Fetch(context.Background(), Request{
+		URL:         mustURL(t, aURL+"/start"),
+		Dest:        DestImage,
+		Initiator:   ini,
+		TopLevel:    ini,
+		Credentials: CredentialsSameOrigin,
+		Cache:       CacheNoStore,
+	})
+	if err != nil || string(resp.Body) != "end" {
+		t.Fatalf("fetch: resp=%v err=%v", resp, err)
+	}
+	if hop1Cookie == "" {
+		t.Error("first same-origin hop missing cookie")
+	}
+	if hop2Cookie != "" {
+		t.Errorf("cross-origin hop got cookie %q", hop2Cookie)
+	}
+	if hop3Cookie != "" {
+		t.Errorf("return hop back to initiator origin got cookie %q after cross-origin redirect", hop3Cookie)
+	}
+}

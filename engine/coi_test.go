@@ -290,3 +290,39 @@ func TestCOICORPRedirectBlocked(t *testing.T) {
 		t.Errorf("iso: /corp-nocorp.png fetched %d times despite COEP require-corp blocking the redirect", len(r))
 	}
 }
+
+// Under COEP credentialless, a same-origin request that redirects cross-origin
+// and then back to the same origin (A -> B -> A) stays uncredentialed on the
+// final hop back to A (Fetch redirect-tainted credentials).
+func TestCOICredentiallessRedirectTainted(t *testing.T) {
+	sites := newReSites(t, map[string]reRoute{
+		"A/set": {hdr: coiHdr("Set-Cookie", "c=1; Path=/"), body: `set`},
+		"A/cl": {
+			hdr: coiHdr("Cross-Origin-Embedder-Policy", "credentialless"),
+			body: `<img src="{A}/bounce" onload="console.log('bounce load')" onerror="console.log('bounce error')">
+<img src="{A}/direct.png" onload="console.log('direct load')" onerror="console.log('direct error')">`,
+		},
+		"A/bounce":     {status: 302, hdr: coiHdr("Location", "{B}/back")},
+		"B/back":       {status: 302, hdr: coiHdr("Location", "{A}/final.png")},
+		"A/final.png":  {png: true},
+		"A/direct.png": {png: true},
+	})
+	tp := newWebPage(t)
+	tp.load(sites.A.URL + "/set")
+	tp.load(sites.A.URL + "/cl")
+	if !reWait(tp, "bounce load") || !reWait(tp, "direct load") {
+		t.Fatalf("logs %q", tp.logs.get(""))
+	}
+	if r := sites.seen("A", "GET", "/direct.png"); len(r) == 0 || r[0].hdr.Get("Cookie") == "" {
+		t.Errorf("direct same-origin request lost its cookie: %v", r)
+	}
+	if r := sites.seen("A", "GET", "/bounce"); len(r) == 0 || r[0].hdr.Get("Cookie") == "" {
+		t.Errorf("first same-origin hop lost its cookie: %v", r)
+	}
+	if r := sites.seen("B", "GET", "/back"); len(r) == 0 || r[0].hdr.Get("Cookie") != "" {
+		t.Errorf("cross-origin hop carried cookie: %v", r)
+	}
+	if r := sites.seen("A", "GET", "/final.png"); len(r) == 0 || r[0].hdr.Get("Cookie") != "" {
+		t.Errorf("redirect-tainted return hop back to A carried cookie: %v", r)
+	}
+}

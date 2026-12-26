@@ -203,9 +203,25 @@ func (l *Loader) credentialsAllowed(req *Request, target *url.URL) bool {
 	case CredentialsOmit:
 		return false
 	case CredentialsSameOrigin:
-		return req.Initiator == nil || SameOrigin(req.Initiator, target)
+		return !req.crossOriginChain && (req.Initiator == nil || SameOrigin(req.Initiator, target))
 	}
 	return true
+}
+
+// redirectChainCrossOrigin reports whether any earlier hop of the fetch was
+// cross-origin to the request's initiator (Fetch: a redirect-tainted
+// CredentialsSameOrigin request stays uncredentialed even if a later hop
+// returns to the initiator's origin).
+func redirectChainCrossOrigin(req *Request, earlier []*url.URL) bool {
+	if req.Initiator == nil || len(earlier) == 0 {
+		return false
+	}
+	for _, u := range earlier {
+		if u != nil && !SameOrigin(req.Initiator, u) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Response, error) {
@@ -294,6 +310,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		earlier := urlList
 		urlList = append(urlList, cur)
 		req.crossSiteChain = redirectChainCrossSite(req, earlier) // isolation.go
+		req.crossOriginChain = redirectChainCrossOrigin(req, earlier)
 		// the Referer this hop sends (referrer.go)
 		ref := ""
 		if referrer != nil {

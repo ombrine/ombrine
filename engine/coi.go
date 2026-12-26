@@ -245,7 +245,7 @@ func coiGateRequest(ctx context.Context, req *netload.Request) {
 			req.Credentials = netload.CredentialsOmit
 		} else if req.Credentials == netload.CredentialsInclude && ds.url != nil && origin.SameOriginURL(ds.org, ds.url) {
 			// same-origin: credentials, but not on a hop that leaves the
-			// origin (netload decides per hop against the initiator URL)
+			// origin (or any later hop once redirect-tainted)
 			req.Credentials = netload.CredentialsSameOrigin
 		}
 	}
