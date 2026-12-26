@@ -15,18 +15,15 @@
 
 ## Engine gaps
 
-- membudget.go `showOutOfMemory`: the `Recount(true)` retries at +1 s and
-  +5 s ask for a collection through the process-wide limiter
-  (internal/gctune.ForceGC, one forced collection per 5 s). The collection
-  that ended just before (the budget's own) usually makes both skip, so
-  the stopped page's weight drops at the next automatic collection
-  instead. Schedule the last retry after `gctune.ForceGCDelay()`.
+- membudget.go `showOutOfMemory`: DONE (2026-12-25): the last
+  `Recount(true)` retry is scheduled after `gctune.ForceGCDelay()` so a
+  collection that ended just before does not skip both retries.
 - Referrer policy (done 2026-12-24, referrer.go; SECURITY.md "Referrer
   policy"). Open, all minor:
-  - Requests a style sheet makes (@import, url() images, fonts) use the
-    document as referrer and the document's policy; Chromium uses the
-    sheet's URL and its response's Referrer-Policy (WPT
-    referrer-policy/css-integration).
+  - Requests a style sheet makes: `@import` DONE (2026-12-25,
+    styles.go/referrer.go: uses the importing sheet's URL and response
+    Referrer-Policy); `url()` images and fonts still use the document as
+    referrer and policy (WPT referrer-policy/css-integration).
   - Reload and history traversal send no Referer and reset
     document.referrer; Chromium keeps the entry's original referrer
     (needs histEntry to keep referrer + policy).
@@ -37,11 +34,12 @@
     = url) runs with the target window as the source, so an about:blank
     target sends no Referer; Chromium uses the incumbent (calling)
     document. Needs webapi to pass the calling window (CrossNavigator).
-  - A static module import's referrer is the document URL, not the
-    importing module's (the policy is right: the script element's).
+  - Static module import referrer: DONE (2026-12-25,
+    webapi/csp.go/security.go: uses the importing module's URL).
   - Script fetches made by webapi (scriptFetchCtx: module graphs,
-    importScripts) from an about:srcdoc document use the document URL as
-    referrer source (no Referer) instead of the container's.
+    importScripts, workers) from an about:srcdoc document: DONE
+    (2026-12-25, webapi/referrer.go/security.go/worker*.go: uses
+    ReferrerSourceHost).
   - document.referrer after a redirect whose Referrer-Policy widened the
     policy is the Referer actually sent (spec); Chromium recomputes it with
     the original policy (oracle websec/referrer-redirect-docref, XFAIL).
@@ -52,10 +50,9 @@
   navigations to the page's own host are upgraded by
   upgrade-insecure-requests. Open: report-uri / report-to delivery is
   not implemented (known gap; must stay unsent until a bounded
-  Reporting design exists). modgraph.go's
-  PrefetchModuleGraph passes no element, so a module only the root's
-  nonce allows is fetched at link time instead of prefetched (webapi
-  could take the nonce as a parameter).
+  Reporting design exists). (Note: modgraph.go now calls
+  `NoteModuleScript(url, ps.el)` before `PrefetchModuleGraph`, passing
+  the root's nonce.)
 
 - Capture permission / no device (handover winfix -> capfix, 2026-12-23):
   capfix owns permissions.query for camera/microphone and the no-device
@@ -160,24 +157,24 @@
   with the previous frame to compute the dirty rectangle (~0.5 ms at
   1280x800).
 - Selection: no keyboard selection in page content outside editing hosts
-  (Shift+arrows), and triple-click selects the nearest block-level
-  ancestor by tag name, not by computed display.
-- No downloads. Back/forward cache: see "Back/forward cache" below.
+  (Shift+arrows). Triple-click now selects the nearest block-level
+  ancestor by computed display (DONE 2026-12-25, selection.go).
+- Downloads: done (download/, engine/downloads.go). Back/forward cache:
+  see "Back/forward cache" below.
 - Storage (storagekey.go): partitioned by (top-level site, origin).
-  about:settings can only clear all site data (`sitedata`); a per-site
-  list/clear UI over `profile.SiteDataUsage`/`ClearSiteData` is missing.
-  `storage` events between pages sharing a localStorage area are not
-  fired. Per-page memory buckets (no profile, opaque top level) are not
-  closed on page shutdown (dropped with the page).
+  Per-site list/clear UI in about:settings (settings_sitedata.go) and
+  cross-document `storage` events (storageevent.go) are done. Per-page
+  memory buckets (no profile, opaque top level) are not closed on page
+  shutdown (dropped with the page).
 - contenteditable (editable.go): plain editing, with undo/redo
   (editundo.go: Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z and execCommand('undo'/'redo'),
   one history per document, owned by the control or host edited last;
-  Chromium keeps one undo stack per page, across elements). Missing:
-  formatting commands and
+  Chromium keeps one undo stack per page, across elements). DONE
+  (2026-12-25): Enter in an empty list item exits/splits the list, and
+  `plaintext-only` inserts "\n" when white-space preserves newlines.
+  Missing: formatting commands and
   execCommand on editing hosts other than insertText/insertHTML/delete/
-  forwardDelete/undo/redo (clipevents.go), document.designMode, Enter in an empty
-  list item does not end the list, plaintext-only inserts <br> rather than
-  "\n", no goal-x for Up/Down, caret movement is logical (no bidi visual
+  forwardDelete/undo/redo (clipevents.go), document.designMode, no goal-x for Up/Down, caret movement is logical (no bidi visual
   order), no vertical writing modes, the caret is not drawn for an empty
   inline editing host without a box, and dropping a selection drag inside
   the same editing host copies instead of moving.
@@ -203,10 +200,11 @@
 - Select dropdowns (selectkeys.go, fs-webapp): the wheel scrolls the
   open popup (elsewhere it closes it); Home/End/PageUp/PageDown and
   type-ahead work in the popup, on closed dropdowns (oracle
-  interact/select-dropdown-keys) and in list boxes. Leftovers: the popup
-  scroll thumb cannot be dragged; Alt+ArrowDown / F4 do not open the
-  popup; type-ahead ignores the 1 s pause after a non-matching prefix
-  edge cases Chromium special-cases (e.g. a space inside a prefix).
+  interact/select-dropdown-keys) and in list boxes; popup scroll thumb
+  drag and Alt+ArrowDown/ArrowUp/F4 toggling DONE (2026-12-25,
+  select.go/selectkeys.go). Leftovers: type-ahead ignores the 1 s pause
+  after a non-matching prefix edge cases Chromium special-cases (e.g. a
+  space inside a prefix).
 - beforeunload prompt (beforeunload.go): fires and may prompt for
   navigations, reloads, cross-document traversals and tab/window close
   (Page.ConfirmClose); not for iframe navigations of their own document,
@@ -225,18 +223,16 @@
   is no `:fullscreen` pseudo-class (dom/TODO.md) nor `::backdrop` (a
   transparent fullscreen element gets a black background instead), and
   `onfullscreenchange` handler properties depend on webapi. Middle-click
-  paste ignores `preventDefault()` on the middle mousedown. Favicons are
+  paste respects `preventDefault()` on middle mousedown (DONE 2026-12-25,
+  events.go). Favicons are
   re-chosen after load on DOM changes only; animated icons show their
   first frame.
 
 ## Forced dark mode (requests to other packages)
 
-- svg/style.go computes the styles of SVG descendants with
-  `Resolver.Engine.Compute` directly, so neither `Resolver.Override`
-  (CSS animations) nor the forced dark remap (`Resolver.ForcedDark`)
-  reaches inline SVG content; only colours inherited from the HTML parent
-  are remapped. Fix: call `st.r.PostCompute(n, cs)` after
-  `Engine.Compute` in `styler.compute` (style/dark.go).
+- DONE (2026-12-25, svg/style.go): `styler.compute` calls
+  `st.r.PostCompute(n, cs)` so both `Resolver.Override` and forced dark
+  remapping (`Resolver.ForcedDark`) reach inline SVG descendants.
 
 ## Requests from netload (profile, HSTS, mixed content, br/zstd)
 
@@ -249,13 +245,11 @@ for `ErrMixedContent`, secfetch uses the upgraded URL, internal pages
 `about:history`/`about:bookmarks`/`about:settings` (internalpages.go,
 SECURITY.md "Profile pages"), cmd/ui flags and shortcuts.
 
-Left:
-- WebSocket: the engine implements the host extension `WebSocketURL`
-  (profilewire.go), webapi has to call it (webapi/TODO.md "Requests from
-  engine (WebSocket ...)").
-- Cross-window `storage` events are not fired (needs a page registry).
-- "Clear browsing data" cannot clear localStorage: profile has no API for
-  it (request: `Profile.ClearLocalStorage()`; netload owns profile).
+Left (all previously open items now done):
+- WebSocket: done (`webapi/network_ws.go` calls `WebSocketURLHost`).
+- Cross-window `storage` events: done (`engine/storageevent.go`).
+- "Clear browsing data" clearing localStorage: done
+  (`engine/settings_sections.go` calls `prof.ClearSiteData`).
 
 ## Requests from svg (done, engine/smil.go)
 
@@ -520,13 +514,13 @@ Left (requests to other packages):
 ---
 ## Security review requests (2026-12-22, from docs/security-status.md top 10)
 - From dom (security review P1-6): `frameRemoved` unloads a removed frame (pagehide/unload handlers run) synchronously from the removal record, which can be the removal half of a node move. dom now re-validates the insertion after that record (the tree cannot become cyclic any more), but the handlers still see a half-done DOM operation. Chromium disconnects child frames before it touches the tree (ChildFrameDisconnector) and forbids script during the tree change; consider deferring the unload to after the outermost DOM call.
-- [Top 1] file: documents need an opaque origin per document, or at least cross-origin treatment for fetch/XHR, so a local HTML file cannot read other files (see netload/TODO.md).
+- [Top 1] DONE (`internal/origin.NewOpaqueFile` gives every `file:`
+  document a fresh opaque origin).
 - [Top 3] DONE (navui.go): page-initiated navigations never cancel a pending browser-initiated one; OnURL reports the pending browser-initiated URL or the committed URL and is re-sent on every commit, cancel and Navigate call.
 - [Top 4] DONE (mimecheck.go): strict stylesheet MIME (quirks same-origin exception) and classic-script nosniff/image/audio/video/csv blocking.
-  - For webapi: `Window.fetchScript` (webapi/security.go, used by webapi/domhooks.go when the engine hook is not installed) needs the same classic-script check as engine `scriptMIMEBlocked`; worker scripts and `importScripts` on non-HTTP schemes (data:, file:) have no image/csv block.
+  - For webapi: DONE (2026-12-25, `webapi/security.go`, `webapi/worker_scope.go`): `Window.fetchScript` applies the same classic-script MIME/nosniff block, and classic worker scripts and `importScripts` on non-HTTP schemes (`data:`, `blob:`, `file:`) block `image/*`, `audio/*`, `video/*`, `text/csv`.
 - For js: a way to pause the per-entry time limit while the loop is blocked in a JavaScript dialog (e.g. `rt.PauseTimeLimit() (resume func())`). navui.go `afterDialog` approximates it by clearing a time-limit interrupt that fired during the dialog, which leaves the rest of that entry without a time limit (Stop and the unresponsive-page notice still work).
-- [Top 6] DONE (imagebudget.go): per-page/process decoded-image budgets with LRU discard + re-decode, 256 MiB per-image cap, per-page/process web-font budgets. Open: SVG image documents, SMIL rasters, canvas patterns/ImageBitmaps and glyph caches are not counted; re-decode runs on the event loop.
-  - For gfx/text: an API to read a WOFF2 file's declared total sfnt size so the font budget can refuse it before decompressing (today up to 64 MiB is decompressed first).
+- [Top 6] DONE (imagebudget.go): per-page/process decoded-image budgets with LRU discard + re-decode, 256 MiB per-image cap, per-page/process web-font budgets. Open: SVG image documents, SMIL rasters, canvas patterns/ImageBitmaps and glyph caches are not counted (slow re-decodes now run off-loop in `decodesched.go`, and web fonts are charged before inflating in `webfonts.go` `decodeFontBudgeted`).
 - [Top 8] DONE: requestFullscreen consumes per-document activation; after a user exit the activation of the whole tree is cleared and re-entry is rate-limited (1 s, doubling per exit within a minute); a JavaScript dialog leaves fullscreen first.
 - Next tier DONE: page-opened tabs keep their initiator (`Config.OnNewTab`, `Page.NavigateFrom`); traversal to or reload of a POST entry shows a "Confirm Form Resubmission" interstitial; dialogs (`Config.OnJSDialog`) with cross-origin-frame / allow-modals / suppression rules; `TerminalSafe` for terminal output. allow-forms is enforced (sandbox_forms.go, 2026-12-23). Still open: an opaque opener is passed as its URL (SameSite judged by the URL, not as a null site).
 
@@ -636,9 +630,9 @@ before its fix).
 - 9 Preload cache: FIXED. Preloads are keyed by (destination, URL); the
   scanner skips the contents of script/style/textarea/title/template
   (nesting counted, linear)/xmp/iframe/noembed/noframes/plaintext and
-  noscript when scripting. `TestNeonPreloadDestination`,
-  `TestNeonSkipTemplateNesting`. Residual: the scanner still reads tags
-  inside attribute values (only a wasted fetch now).
+  noscript when scripting, and now tokenizes attributes properly
+  (`preloadscan.go`). `TestNeonPreloadDestination`,
+  `TestNeonSkipTemplateNesting`.
 - 10 Same-document Back/Forward vs pending navigation: FIXED (the user's
   traversal cancels it). `TestNeonSameDocumentBackCancelsPending`.
 - 11.1 Budget leak on Stop: FIXED (`onDoneOr` releases a decoded bitmap
@@ -663,11 +657,8 @@ before its fix).
   the old document past the cap) can shift indexes.
 
 ## Request from webapi (Neon review H2, 2026-12-23)
-- `Page.Close` interrupts only `p.running`'s window (`ds.interrupt`).
-  webapi now abandons a synchronous XHR / module fetch as soon as the
-  blocked window's runtime is interrupted, but a sync XHR in a frame is
-  then only stopped by the frame's time limit (30 s). Please interrupt
-  `p.taskDoc` too (as `StopScript` does) when closing.
+- DONE (`page.go` `Close` interrupts `p.running`, `p.taskDoc`, and every
+  live document).
 
 ## Request from js (dogfix-js-compat, 2026-12-23)
 - Done: the initial about:blank document of a script-created iframe is
@@ -697,9 +688,8 @@ before its fix).
 - clipboard-read (clipboard_perm.go, fs-webapp): per top-level origin,
   prompt with transient activation (PermissionRequest.ClipboardRead),
   Allow/Block remembered in prefs "clipboardPermissions", 3 dismissals =
-  7-day embargo; cross-origin frames denied. Leftovers: the decisions are
-  not listed or revocable in about:settings / the site info panel yet
-  (ClipboardReadDecision/SetClipboardReadDecision exist for the ui); no
+  7-day embargo; cross-origin frames denied. Leftovers: decisions are
+  listed and revocable in about:settings (`settings_clipboard.go`); no
   Permissions-Policy "clipboard-read" delegation to cross-origin frames;
   permission change events; Chromium's "Allow on every visit" vs one-time
   distinction (we only remember).
@@ -726,11 +716,10 @@ before its fix).
 
 ## From layout (dogfix-layout-inline, 2026-12-23): RTL text fields
 
-Layout paints input/textarea text bidi-reordered and shaped in the
-control's direction (layout.FieldAlignOffset gives the alignment);
-engine/edit.go caretRect/caretFromPoint mirror the caret for RTL fields,
-but treat mixed-direction values as all RTL. Proper visual caret and
-selection positions in mixed text (and textarea lines) need the bidi runs.
+DONE (2026-12-25, `engine/edit.go`): `caretRect` and `caretFromPoint`
+now use UAX #9 bidi runs (`text.BidiParagraph` / `text.ReorderRuns`),
+matching `layout/paintrepl.go` `shapeBidiLine` for mixed-direction
+`<input>` and `<textarea>` lines.
 
 ## Dogfood news fixes (2026-12-23): follow-ups for other packages
 
@@ -740,20 +729,18 @@ selection positions in mixed text (and textarea lines) need the bidi runs.
   ~4654 px) contributes its natural width to min-content sizing. Replaced
   elements with a percentage width are compressible and should contribute
   0 (CSS Sizing 3 section 5.2.2).
-- css: `::-webkit-scrollbar` styling beyond hiding (width/height/colours)
-  is not drawn; `display:none` or `width:0;height:0` on it maps to
-  `scrollbar-width: none` (css/webkitscrollbar.go). `::-webkit-scrollbar:horizontal`
-  is still an invalid selector here (valid in Blink).
-- engine: Page.Abandon interrupts the running script and style recalc;
-  layout and paint of a stuck task do not poll it yet.
+- css: DONE (`css/webkitscrollbar.go`, `layout/webkitscrollbar.go` style
+  scrollbar parts and accept `:horizontal`/`:vertical`).
+- engine: Page.Abandon interrupts the running script, style recalc, and
+  now layout via `dom.Document.InterruptHook` (DONE 2026-12-25,
+  `engine/hang.go`, `webapi/hostinterrupt.go`); paint still does not
+  poll it.
 
 ## Memory (memory-gc, Dec 2026)
 
-- `tileBudget` is 128 MB per visible page; at 1280 px wide that keeps ~25
-  viewports of bands. Chromium keeps tiles near the viewport (about one
-  viewport ahead/behind). Consider evicting bands more than ~3 viewports
-  from the visible range once the page is idle, and a smaller budget at
-  DPR 2. (raster owns gfx buffers.)
+- `tileBudget` is 128 MB per visible page; quiet-page eviction to the
+  viewport plus prepaint margin after 30 s is done (`tiletrim.go`);
+  consider a smaller budget at DPR 2. (raster owns gfx buffers.)
 - Hidden pages (SetVisible(false)) no longer paint and drop p.frame /
   p.prevFrame (8 MB per tab at 1280x800, 32 MB at DPR 2) besides the tile
   bands; ui/browser.go switchTab now calls SetVisible, which it never did
@@ -788,8 +775,8 @@ reuse compiled bundles instead of compiling them again.
   amazon-search (a lab host, instrumented run, 2 rounds): JS compile CPU on the
   loop goroutine, home 280 -> 280 ms, results 485 -> 310 ms, product
   762 -> 518 ms. What is left on the loop is mostly lazy compilation of
-  functions on first call plus inline scripts. Preloaded scripts
-  (`startPreload`) could start compiling when the preload completes.
+  functions on first call plus inline scripts. (Preloaded script
+  compilation is done: `scripts.go` `compileWhenFetched`.)
 
 ## External review 2026-12-23 (docs/security-audits/2026-12-23.md)
 
@@ -910,15 +897,13 @@ reuse compiled bundles instead of compiling them again.
   fetch, type and media checks, crossorigin) and `rel=modulepreload`
   elements, parser- or script-inserted, fetch into the preload cache /
   module map and fire load or error (React 19 / Next.js navigations wait
-  for it); integrity is checked (sri.go). Not done: imagesrcset/
-  imagesizes on preload links, as=track/audio/video/document/worker,
-  the "unused preload" console warning.
+  for it); integrity is checked (sri.go). Unused-preload console warning
+  is done (`preloadbudget.go`). Not done: imagesrcset/
+  imagesizes on preload links, as=track/audio/video/document/worker.
 - modgraph.go: a module script runs once its static import graph is
-  fetched (webapi PrefetchModuleGraph: concurrent, loop not blocked).
-  dynamic import() still loads its graph through the synchronous
-  LoadModule path (js hostLoad on the loop); it should go through the
-  same prefetch before linking (needs a js hook: an async host load for
-  dynamic import).
+  fetched (webapi PrefetchModuleGraph: concurrent, loop not blocked);
+  dynamic `import()` prefetch is done (`webapi/modulegraph.go`
+  `prefetchDynamic`).
 - Still parser-blocking: a classic script in the body blocks the event
   loop while it downloads (fut.wait), so nothing paints meanwhile;
   Chrome paints the content above it. Needs the html parser to pause at
