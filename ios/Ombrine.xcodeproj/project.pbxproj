@@ -1,0 +1,314 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* AppDelegate.swift */; };
+		AA0000020000000000000001 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* SceneDelegate.swift */; };
+		AA0000030000000000000001 /* BrowserViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* BrowserViewController.swift */; };
+		AA0000040000000000000001 /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* BrowserView.swift */; };
+		AA0000050000000000000001 /* Shell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* Shell.swift */; };
+		AA0000060000000000000001 /* Presenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* Presenter.swift */; };
+		AA0000070000000000000001 /* Wire.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000070000000000000001 /* Wire.swift */; };
+		AA0000080000000000000001 /* TextState.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000080000000000000001 /* TextState.swift */; };
+		AA0000090000000000000001 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000090000000000000001 /* KeychainVault.swift */; };
+		AA00000A0000000000000001 /* KeyMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000A0000000000000001 /* KeyMap.swift */; };
+		AA00000B0000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB00000B0000000000000001 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* BrowserViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserViewController.swift; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* Shell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shell.swift; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* Presenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presenter.swift; sourceTree = "<group>"; };
+		BB0000070000000000000001 /* Wire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Wire.swift; sourceTree = "<group>"; };
+		BB0000080000000000000001 /* TextState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextState.swift; sourceTree = "<group>"; };
+		BB0000090000000000000001 /* KeychainVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainVault.swift; sourceTree = "<group>"; };
+		BB00000A0000000000000001 /* KeyMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyMap.swift; sourceTree = "<group>"; };
+		BB00000B0000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB00000C0000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB00000D0000000000000001 /* Ombrine-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Ombrine-Bridging-Header.h"; sourceTree = "<group>"; };
+		BB0000FF0000000000000001 /* Ombrine.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ombrine.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CC0000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DD0000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				DD0000020000000000000001 /* shell */,
+				DD0000040000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000020000000000000001 /* shell */ = {
+			isa = PBXGroup;
+			children = (
+				DD0000030000000000000001 /* Sources */,
+				BB00000B0000000000000001 /* Assets.xcassets */,
+				BB00000C0000000000000001 /* Info.plist */,
+				BB00000D0000000000000001 /* Ombrine-Bridging-Header.h */,
+			);
+			path = shell;
+			sourceTree = "<group>";
+		};
+		DD0000030000000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* AppDelegate.swift */,
+				BB0000020000000000000001 /* SceneDelegate.swift */,
+				BB0000030000000000000001 /* BrowserViewController.swift */,
+				BB0000040000000000000001 /* BrowserView.swift */,
+				BB0000050000000000000001 /* Shell.swift */,
+				BB0000060000000000000001 /* Presenter.swift */,
+				BB0000070000000000000001 /* Wire.swift */,
+				BB0000080000000000000001 /* TextState.swift */,
+				BB0000090000000000000001 /* KeychainVault.swift */,
+				BB00000A0000000000000001 /* KeyMap.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		DD0000040000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000FF0000000000000001 /* Ombrine.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EE0000010000000000000001 /* Ombrine */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "Ombrine" */;
+			buildPhases = (
+				EE0000020000000000000001 /* Sources */,
+				CC0000010000000000000001 /* Frameworks */,
+				EE0000030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Ombrine;
+			productName = Ombrine;
+			productReference = BB0000FF0000000000000001 /* Ombrine.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FF0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = FF0000010000000000000001 /* Build configuration list for PBXProject "Ombrine" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = DD0000010000000000000001;
+			productRefGroup = DD0000040000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EE0000010000000000000001 /* Ombrine */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		EE0000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA00000B0000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		EE0000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* AppDelegate.swift in Sources */,
+				AA0000020000000000000001 /* SceneDelegate.swift in Sources */,
+				AA0000030000000000000001 /* BrowserViewController.swift in Sources */,
+				AA0000040000000000000001 /* BrowserView.swift in Sources */,
+				AA0000050000000000000001 /* Shell.swift in Sources */,
+				AA0000060000000000000001 /* Presenter.swift in Sources */,
+				AA0000070000000000000001 /* Wire.swift in Sources */,
+				AA0000080000000000000001 /* TextState.swift in Sources */,
+				AA0000090000000000000001 /* KeychainVault.swift in Sources */,
+				AA00000A0000000000000001 /* KeyMap.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		FF0000100000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		FF0000110000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_BITCODE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		FF0000120000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(OMBRINE_LIB_DIR)",
+					"$(inherited)",
+				);
+				INFOPLIST_FILE = shell/Info.plist;
+				LIBRARY_SEARCH_PATHS = (
+					"$(OMBRINE_LIB_DIR)",
+					"$(inherited)",
+				);
+				MARKETING_VERSION = 0.0.0;
+				OMBRINE_LIB_DIR = "$(PROJECT_DIR)/out/lib/$(PLATFORM_NAME)";
+				OTHER_LDFLAGS = (
+					"-lombrine",
+					"-lresolv",
+					"-framework",
+					Security,
+					"-framework",
+					Network,
+					"-framework",
+					UniformTypeIdentifiers,
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.ombrine.browser;
+				PRODUCT_NAME = Ombrine;
+				SWIFT_OBJC_BRIDGING_HEADER = "shell/Ombrine-Bridging-Header.h";
+			};
+			name = Debug;
+		};
+		FF0000130000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(OMBRINE_LIB_DIR)",
+					"$(inherited)",
+				);
+				INFOPLIST_FILE = shell/Info.plist;
+				LIBRARY_SEARCH_PATHS = (
+					"$(OMBRINE_LIB_DIR)",
+					"$(inherited)",
+				);
+				MARKETING_VERSION = 0.0.0;
+				OMBRINE_LIB_DIR = "$(PROJECT_DIR)/out/lib/$(PLATFORM_NAME)";
+				OTHER_LDFLAGS = (
+					"-lombrine",
+					"-lresolv",
+					"-framework",
+					Security,
+					"-framework",
+					Network,
+					"-framework",
+					UniformTypeIdentifiers,
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.ombrine.browser;
+				PRODUCT_NAME = Ombrine;
+				SWIFT_OBJC_BRIDGING_HEADER = "shell/Ombrine-Bridging-Header.h";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FF0000010000000000000001 /* Build configuration list for PBXProject "Ombrine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000100000000000000001 /* Debug */,
+				FF0000110000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "Ombrine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000120000000000000001 /* Debug */,
+				FF0000130000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = FF0000000000000000000001 /* Project object */;
+}
