@@ -38,6 +38,8 @@ func TestNavigationPolicyTable(t *testing.T) {
 		{web, "about:srcdoc", true, true, false},
 		{web, "about:search?q=x", true, false, false},
 		{web, "about:settings", true, false, false},
+		{web, "about:serviceworkers", true, false, false},
+		{mustURL(t, "about:settings"), "about:serviceworkers", true, false, true},
 		{web, "ABOUT:Search?q=1", true, false, false},
 		{web, "file:///etc/passwd", true, false, false},
 		{web, "FILE:///etc/passwd", true, false, false},

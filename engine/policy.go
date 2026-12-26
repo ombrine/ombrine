@@ -91,7 +91,7 @@ func navigationAllowed(initiator, u *url.URL, topLevel bool) error {
 				return errBlockedScheme
 			}
 			return nil
-		case "search", "history", "bookmarks", "settings", "downloads", "passwords", "passkeys", "addresses", "welcome", "newtab", "version", "credits", "help", "ombrine":
+		case "search", "history", "bookmarks", "settings", "downloads", "passwords", "passkeys", "addresses", "welcome", "newtab", "version", "credits", "help", "ombrine", "serviceworkers":
 			// an internal page may link to further result pages and to
 			// the other internal pages
 			if topLevel && isInternalPage(initiator) {

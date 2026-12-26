@@ -2470,8 +2470,9 @@ Still open:
 - `ShowNotification`, `NotificationPermission` and `OpenWindow` are not
   wired yet: `registration.showNotification()` rejects with TypeError,
   `clients.openWindow()` with InvalidAccessError.
-- about:serviceworkers is reachable from the address bar only (not in
-  policy.go's list of internal pages other internal pages may link to).
+- Done (2026-12-25): `about:serviceworkers` is now in `policy.go`'s list
+  of internal pages that other internal pages may link to
+  (`TestNavigationPolicyTable`).
 
 ## Memory governor follow-ups (from resbudget, 2026-12-24)
 
