@@ -251,15 +251,69 @@ const lutSize = 1024
 
 type gradLUT [lutSize]premul
 
-// buildLUT computes the color table; ok=false when there are no stops.
-// If all stops resolve to one color, single is set.
-func buildLUT(g *Gradient) (lut *gradLUT, ok bool) {
+type gradStopF struct {
+	off        float64
+	r, g, b, a float64
+}
+
+// gradExact evaluates piecewise-linear color stops directly when a gradient
+// has hard stops (equal-offset transitions) or very narrow bands that a
+// 1024-entry LUT would shift or drop.
+type gradExact struct {
+	stops    []gradStopF
+	unpremul bool
+}
+
+func (e *gradExact) toPremul(c gradStopF) premul {
+	r, g, b, a := c.r, c.g, c.b, c.a
+	if e.unpremul {
+		r *= a
+		g *= a
+		b *= a
+	}
+	return premul{f8(r), f8(g), f8(b), f8(a)}
+}
+
+func (e *gradExact) sample(t float64) premul {
+	s := e.stops
+	n := len(s)
+	if !(t > s[0].off) { // catches t <= s[0].off and NaN
+		return e.toPremul(s[0])
+	}
+	if t >= s[n-1].off {
+		return e.toPremul(s[n-1])
+	}
+	// Binary search preserving invariant s[lo].off < t <= s[hi].off.
+	lo, hi := 0, n-1
+	for hi-lo > 1 {
+		mid := int(uint(lo+hi) >> 1)
+		if s[mid].off < t {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	a, b := s[lo], s[hi]
+	if b.off <= a.off {
+		return e.toPremul(a)
+	}
+	f := (t - a.off) / (b.off - a.off)
+	return e.toPremul(gradStopF{
+		r: a.r + (b.r-a.r)*f,
+		g: a.g + (b.g-a.g)*f,
+		b: a.b + (b.b-a.b)*f,
+		a: a.a + (b.a-a.a)*f,
+	})
+}
+
+// buildGrad builds either a fast 1024-entry LUT or (when hard stops or narrow
+// intervals exist) an exact O(log N) binary-search stop evaluator.
+func buildGrad(g *Gradient) (lut *gradLUT, exact *gradExact, ok bool) {
 	stops := normalizeStops(g.Stops)
 	if len(stops) == 0 {
-		return nil, false
+		return nil, nil, false
 	}
-	type fc struct{ r, g, b, a float64 }
-	cols := make([]fc, len(stops))
+	cols := make([]gradStopF, len(stops))
 	for i, s := range stops {
 		var c color.NRGBA
 		switch v := s.Color.(type) {
@@ -272,9 +326,16 @@ func buildLUT(g *Gradient) (lut *gradLUT, ok bool) {
 		}
 		a := float64(c.A) / 255
 		if g.InterpolateUnpremultiplied {
-			cols[i] = fc{float64(c.R) / 255, float64(c.G) / 255, float64(c.B) / 255, a}
+			cols[i] = gradStopF{s.Offset, float64(c.R) / 255, float64(c.G) / 255, float64(c.B) / 255, a}
 		} else {
-			cols[i] = fc{float64(c.R) / 255 * a, float64(c.G) / 255 * a, float64(c.B) / 255 * a, a}
+			cols[i] = gradStopF{s.Offset, float64(c.R) / 255 * a, float64(c.G) / 255 * a, float64(c.B) / 255 * a, a}
+		}
+	}
+	const minLUTSpan = 4.0 / lutSize
+	for i := 0; i < len(cols)-1; i++ {
+		a, b := cols[i], cols[i+1]
+		if b.off-a.off < minLUTSpan && (a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a) {
+			return nil, &gradExact{stops: cols, unpremul: g.InterpolateUnpremultiplied}, true
 		}
 	}
 	lut = new(gradLUT)
@@ -284,7 +345,7 @@ func buildLUT(g *Gradient) (lut *gradLUT, ok bool) {
 		for j < len(stops)-1 && stops[j+1].Offset < t {
 			j++
 		}
-		var c fc
+		var c gradStopF
 		switch {
 		case t <= stops[0].Offset:
 			c = cols[0]
@@ -297,7 +358,7 @@ func buildLUT(g *Gradient) (lut *gradLUT, ok bool) {
 				f = (t - o0) / (o1 - o0)
 			}
 			a, b := cols[j], cols[j+1]
-			c = fc{a.r + (b.r-a.r)*f, a.g + (b.g-a.g)*f, a.b + (b.b-a.b)*f, a.a + (b.a-a.a)*f}
+			c = gradStopF{r: a.r + (b.r-a.r)*f, g: a.g + (b.g-a.g)*f, b: a.b + (b.b-a.b)*f, a: a.a + (b.a-a.a)*f}
 		}
 		if g.InterpolateUnpremultiplied {
 			c.r *= c.a
@@ -306,7 +367,7 @@ func buildLUT(g *Gradient) (lut *gradLUT, ok bool) {
 		}
 		lut[i] = premul{f8(c.r), f8(c.g), f8(c.b), f8(c.a)}
 	}
-	return lut, true
+	return lut, nil, true
 }
 
 func f8(v float64) uint8 {
@@ -382,13 +443,14 @@ func gradInverse(ctm, gt geom.Matrix) (geom.Matrix, bool) {
 
 type linearShader struct {
 	lut            *gradLUT
+	exact          *gradExact
 	inv            geom.Matrix
 	x0, y0, dx, dy float64 // gradient vector scaled by 1/|d|²
 	spread         Spread
 }
 
 func (g *LinearGradient) shader(ctm geom.Matrix) (premul, shader, bool) {
-	lut, ok := buildLUT(&g.Gradient)
+	lut, exact, ok := buildGrad(&g.Gradient)
 	if !ok {
 		return premul{}, nil, false
 	}
@@ -401,7 +463,7 @@ func (g *LinearGradient) shader(ctm geom.Matrix) (premul, shader, bool) {
 	if !ok {
 		return premul{}, nil, false
 	}
-	return premul{}, &linearShader{lut: lut, inv: inv, x0: g.X0, y0: g.Y0, dx: dx / l2, dy: dy / l2, spread: g.Spread}, false
+	return premul{}, &linearShader{lut: lut, exact: exact, inv: inv, x0: g.X0, y0: g.Y0, dx: dx / l2, dy: dy / l2, spread: g.Spread}, false
 }
 
 func (s *linearShader) shade(x, y, n int, dst []uint8) {
@@ -410,6 +472,14 @@ func (s *linearShader) shade(x, y, n int, dst []uint8) {
 	v := s.inv.B*px + s.inv.D*py + s.inv.F
 	t := (u-s.x0)*s.dx + (v-s.y0)*s.dy
 	dt := s.inv.A*s.dx + s.inv.B*s.dy
+	if s.exact != nil {
+		for i := 0; i < n; i++ {
+			c := s.exact.sample(spreadT(t, s.spread))
+			dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = c[0], c[1], c[2], c[3]
+			t += dt
+		}
+		return
+	}
 	if s.spread == SpreadPad {
 		const k = lutSize - 1
 		t, dt = t*k+0.5, dt*k
@@ -436,6 +506,7 @@ func (s *linearShader) shade(x, y, n int, dst []uint8) {
 
 type radialShader struct {
 	lut                  *gradLUT
+	exact                *gradExact
 	inv                  geom.Matrix
 	x0, y0, r0, cdx, cdy float64
 	dr, a                float64
@@ -449,7 +520,7 @@ func (g *RadialGradient) shader(ctm geom.Matrix) (premul, shader, bool) {
 	if g.X0 == g.X1 && g.Y0 == g.Y1 && g.R0 == g.R1 {
 		return premul{}, nil, false
 	}
-	lut, ok := buildLUT(&g.Gradient)
+	lut, exact, ok := buildGrad(&g.Gradient)
 	if !ok {
 		return premul{}, nil, false
 	}
@@ -459,7 +530,7 @@ func (g *RadialGradient) shader(ctm geom.Matrix) (premul, shader, bool) {
 	}
 	cdx, cdy := g.X1-g.X0, g.Y1-g.Y0
 	dr := g.R1 - g.R0
-	return premul{}, &radialShader{lut: lut, inv: inv, x0: g.X0, y0: g.Y0, r0: g.R0, cdx: cdx, cdy: cdy, dr: dr,
+	return premul{}, &radialShader{lut: lut, exact: exact, inv: inv, x0: g.X0, y0: g.Y0, r0: g.R0, cdx: cdx, cdy: cdy, dr: dr,
 		a: cdx*cdx + cdy*cdy - dr*dr, spread: g.Spread}, false
 }
 
@@ -500,13 +571,19 @@ func (s *radialShader) shade(x, y, n int, dst []uint8) {
 			dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = 0, 0, 0, 0
 			continue
 		}
-		c8 := s.lut[lutIndex(spreadT(w, s.spread))]
+		var c8 premul
+		if s.exact != nil {
+			c8 = s.exact.sample(spreadT(w, s.spread))
+		} else {
+			c8 = s.lut[lutIndex(spreadT(w, s.spread))]
+		}
 		dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = c8[0], c8[1], c8[2], c8[3]
 	}
 }
 
 type conicShader struct {
 	lut    *gradLUT
+	exact  *gradExact
 	inv    geom.Matrix
 	cx, cy float64
 	angle  float64
@@ -514,7 +591,7 @@ type conicShader struct {
 }
 
 func (g *ConicGradient) shader(ctm geom.Matrix) (premul, shader, bool) {
-	lut, ok := buildLUT(&g.Gradient)
+	lut, exact, ok := buildGrad(&g.Gradient)
 	if !ok {
 		return premul{}, nil, false
 	}
@@ -522,7 +599,7 @@ func (g *ConicGradient) shader(ctm geom.Matrix) (premul, shader, bool) {
 	if !ok || !finite(g.Angle) {
 		return premul{}, nil, false
 	}
-	return premul{}, &conicShader{lut: lut, inv: inv, cx: g.CX, cy: g.CY, angle: g.Angle, spread: g.Spread}, false
+	return premul{}, &conicShader{lut: lut, exact: exact, inv: inv, cx: g.CX, cy: g.CY, angle: g.Angle, spread: g.Spread}, false
 }
 
 func (s *conicShader) shade(x, y, n int, dst []uint8) {
@@ -537,7 +614,12 @@ func (s *conicShader) shade(x, y, n int, dst []uint8) {
 		if s.spread != SpreadPad {
 			t = spreadT(t, s.spread)
 		}
-		c := s.lut[lutIndex(t)]
+		var c premul
+		if s.exact != nil {
+			c = s.exact.sample(t)
+		} else {
+			c = s.lut[lutIndex(t)]
+		}
 		dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = c[0], c[1], c[2], c[3]
 	}
 }

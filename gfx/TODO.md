@@ -79,8 +79,9 @@
   into one Alpha at record time (sequential, ~5% of the recording time on amazon.fr);
   only the final FillMask is striped. Merging per stripe (a recorded op holding the
   placed glyphs) would move that part to the stripes.
-- Gradient colors come from a 1024-entry LUT (hard stops are smeared over ~1/1024 of the
-  gradient length); no dithering.
+- Gradient colors come from a 1024-entry LUT for smooth gradients; hard stops and
+  narrow stop intervals (< 4/1024) evaluate stops directly via binary search
+  (done 2026-12-25, paint.go); no dithering.
 - Shadow offsets are rounded to whole device pixels; shadow blur uses gfx/filter.BlurAlpha,
   on a downsampled grid with bilinear upsampling above sigma 32 (within 3/255 of the full
   resolution blur; Skia downsamples large blurs too).
