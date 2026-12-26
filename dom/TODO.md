@@ -157,10 +157,10 @@
   `stateMap`), and automatically cleared by `SetValue` and `ResetFormControl`.
 
 ## Request from media pipeline (2026-12-23)
-- `IsFocusableByDefault`: `<video controls>` / `<audio controls>` should be focusable (Chromium:
-  HTMLMediaElement::SupportsFocus when controls show; tabIndex reflects 0). The engine's media
-  keyboard shortcuts use the focused media element (engine/media.go mediaKey; it falls back to the
-  last used element meanwhile).
+- (done, 2026-12-25) `IsFocusableByDefault`: `<video controls>` / `<audio controls>`
+  are now focusable by default (`TabIndex()` reflects 0). Note: `webapi/element.go`
+  `tabIndexIDL` has its own tag switch and should also include `<video controls>`
+  / `<audio controls>` (reserved file).
 
 ## Form state bumps (2026-12-23, style invalidation)
 - SetChecked/SetSelected/SetIndeterminate no longer bump the unrecorded version for same-value

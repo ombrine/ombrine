@@ -84,3 +84,36 @@ func TestAutofillState(t *testing.T) {
 		t.Error("ResetFormControl did not clear StateAutofill")
 	}
 }
+
+func TestMediaControlsFocusableByDefault(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html>
+		<video id=vc controls></video>
+		<video id=v></video>
+		<audio id=ac controls></audio>
+		<audio id=a></audio>
+		<video id=vi controls inert></video>
+		<video id=vt controls tabindex="-1"></video>`, html.ParseOptions{})
+
+	for _, id := range []string{"vc", "ac"} {
+		el := doc.GetElementByID(id)
+		if !el.IsFocusableByDefault() || !el.IsFocusable() || el.TabIndex() != 0 {
+			t.Errorf("%s: focusableByDefault=%v focusable=%v tabIndex=%d, want true/true/0",
+				id, el.IsFocusableByDefault(), el.IsFocusable(), el.TabIndex())
+		}
+	}
+	for _, id := range []string{"v", "a"} {
+		el := doc.GetElementByID(id)
+		if el.IsFocusableByDefault() || el.IsFocusable() || el.TabIndex() != -1 {
+			t.Errorf("%s: focusableByDefault=%v focusable=%v tabIndex=%d, want false/false/-1",
+				id, el.IsFocusableByDefault(), el.IsFocusable(), el.TabIndex())
+		}
+	}
+	vi := doc.GetElementByID("vi")
+	if vi.IsFocusable() {
+		t.Error("inert <video controls> should not be focusable")
+	}
+	vt := doc.GetElementByID("vt")
+	if !vt.IsFocusable() || vt.TabIndex() != -1 {
+		t.Errorf("<video controls tabindex=-1>: focusable=%v tabIndex=%d, want true/-1", vt.IsFocusable(), vt.TabIndex())
+	}
+}

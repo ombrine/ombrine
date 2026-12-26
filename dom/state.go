@@ -375,6 +375,8 @@ func (n *Node) IsFocusableByDefault() bool {
 		return n.InputType() != "hidden" && !n.IsDisabled()
 	case "iframe", "embed", "object":
 		return true
+	case "video", "audio":
+		return n.HasAttribute("controls")
 	case "summary":
 		p := n.Parent
 		return p.IsHTMLElement("details") && p.firstSummary() == n
