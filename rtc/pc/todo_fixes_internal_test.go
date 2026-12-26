@@ -7,6 +7,7 @@ import (
 	"browser/internal/rtctest/fake"
 	"browser/internal/rtctest/vnet"
 	"browser/media/mstream"
+	"browser/rtc/rtcp"
 	"browser/rtc/rtp"
 	"browser/rtc/sdp"
 )
@@ -114,6 +115,61 @@ func TestPlayoutDelayAndJitterBufferTargetWiring(t *testing.T) {
 		}
 	} else if pl := rxV.vjb.Playout(); !pl.Valid || !pl.At.Equal(nowV) {
 		t.Fatalf("playout-delay 0/0 extension not applied: playout=%+v want At=%v", pl, nowV)
+	}
+}
+
+// TestFIRFallbackWhenPLINotNegotiated verifies that pollRx sends an RTCP FIR
+// when ccm fir is negotiated without nack pli.
+func TestFIRFallbackWhenPLINotNegotiated(t *testing.T) {
+	clk := vnet.NewClock(time.Unix(1_800_000_000, 0))
+	env := &Env{Clock: clk, Scheduler: clk.Scheduler(), Inline: true}
+	p, err := New(env, Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	tv, err := p.AddTransceiver(mstream.Video, nil, TransceiverInit{Direction: "recvonly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capTr := &captureTransport{}
+	p.mu.Lock()
+	tv.mid, tv.currentDirection = "0", "recvonly"
+	tv.recvCodecs = []negCodec{{desc: codecDesc{Name: "vp8", SDPName: "VP8", Kind: mstream.Video, ClockRate: 90000}, PT: 96, FB: []string{"ccm fir"}}}
+	p.ensureTransport()
+	ctrl := p.tc
+	ctrl.tr = capTr
+	p.mu.Unlock()
+
+	ctrl.updateMedia()
+
+	var vh rtp.Header
+	vh.PayloadType, vh.SequenceNumber, vh.Timestamp, vh.SSRC, vh.Marker = 96, 1, 3000, 0x3333, true
+	vpay := []byte{0x90, 0x80, 0x80, 0x01, 0x01, 0x00, 0x00, 0x00} // non-key frame
+	vpkt, _ := rtp.AppendPacket(nil, &vh, vpay)
+	ctrl.handleRTP(vpkt)
+
+	rxV := ctrl.rx[tv]
+	if rxV == nil || rxV.vjb == nil {
+		t.Fatal("vjb not created")
+	}
+	rxV.vjb.RequestKeyFrame()
+	ctrl.pollRx(rxV)
+
+	gotFIR, gotPLI := false, false
+	for _, pkt := range capTr.rtcp {
+		_ = rtcp.UnmarshalLimit(pkt, 16, func(pk rtcp.Packet) {
+			switch pk.(type) {
+			case *rtcp.FIR:
+				gotFIR = true
+			case *rtcp.PLI:
+				gotPLI = true
+			}
+		})
+	}
+	if !gotFIR || gotPLI {
+		t.Fatalf("expected FIR without PLI when only ccm fir negotiated; gotFIR=%v gotPLI=%v", gotFIR, gotPLI)
 	}
 }
 

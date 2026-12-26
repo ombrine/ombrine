@@ -252,6 +252,7 @@ type rxState struct {
 	midExt          uint8
 	twccExt         uint8 // transport-cc extension id (feedback, cc.go)
 	playoutDelayExt uint8 // playout-delay extension id (vjb)
+	firSeq          uint8 // RFC 5104 FIR sequence number
 
 	// SSRC simulcast received (a=ssrc-group:SIM in the remote
 	// description): one layer is decoded, the highest one flowing.
@@ -1318,7 +1319,12 @@ func (tc *transportController) pollRx(rx *rxState) {
 			pkts = append(pkts, &rtcp.Nack{SenderSSRC: sender, MediaSSRC: rx.ssrc, Seqs: append([]uint16(nil), fb.Nack...)})
 		}
 		if fb.KeyFrameRequest {
-			pkts = append(pkts, &rtcp.PLI{SenderSSRC: sender, MediaSSRC: rx.ssrc})
+			if rx.t.hasFB("nack pli") || !rx.t.hasFB("ccm fir") {
+				pkts = append(pkts, &rtcp.PLI{SenderSSRC: sender, MediaSSRC: rx.ssrc})
+			} else {
+				rx.firSeq++
+				pkts = append(pkts, &rtcp.FIR{SenderSSRC: sender, Entries: []rtcp.FIREntry{{SSRC: rx.ssrc, Seq: rx.firSeq}}})
+			}
 		}
 		tc.writeRTCP(pkts...)
 	}
