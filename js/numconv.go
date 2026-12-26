@@ -3,6 +3,7 @@ package js
 import (
 	"math"
 	"math/big"
+	"math/bits"
 	"strconv"
 	"strings"
 )
@@ -28,46 +29,80 @@ func numberToString(x float64) string {
 	if neg {
 		x = -x
 	}
-	// shortest round-trip digits
-	e := strconv.FormatFloat(x, 'e', -1, 64) // d.ddddde±XX
-	mant, expS, _ := strings.Cut(e, "e")
-	digits := strings.Replace(mant, ".", "", 1)
-	exp, _ := strconv.Atoi(expS)
-	k := len(digits)
+	// shortest round-trip digits: d[.dddd]e±XX
+	var ebuf [32]byte
+	eb := strconv.AppendFloat(ebuf[:0], x, 'e', -1, 64)
+	ei := 0
+	for ei < len(eb) && eb[ei] != 'e' {
+		ei++
+	}
+	var dbuf [24]byte
+	k := 0
+	for i := 0; i < ei; i++ {
+		if eb[i] != '.' {
+			dbuf[k] = eb[i]
+			k++
+		}
+	}
+	digits := dbuf[:k]
+	exp := parseSmallExp(eb[ei+1:])
 	n := exp + 1 // value = 0.digits * 10^n
-	var sb strings.Builder
+	var out [40]byte
+	b := out[:0]
 	if neg {
-		sb.WriteByte('-')
+		b = append(b, '-')
 	}
 	switch {
 	case k <= n && n <= 21:
-		sb.WriteString(digits)
+		b = append(b, digits...)
 		for i := 0; i < n-k; i++ {
-			sb.WriteByte('0')
+			b = append(b, '0')
 		}
 	case 0 < n && n <= 21:
-		sb.WriteString(digits[:n])
-		sb.WriteByte('.')
-		sb.WriteString(digits[n:])
+		b = append(b, digits[:n]...)
+		b = append(b, '.')
+		b = append(b, digits[n:]...)
 	case -6 < n && n <= 0:
-		sb.WriteString("0.")
+		b = append(b, '0', '.')
 		for i := 0; i < -n; i++ {
-			sb.WriteByte('0')
+			b = append(b, '0')
 		}
-		sb.WriteString(digits)
+		b = append(b, digits...)
 	default:
-		sb.WriteByte(digits[0])
+		b = append(b, digits[0])
 		if k > 1 {
-			sb.WriteByte('.')
-			sb.WriteString(digits[1:])
+			b = append(b, '.')
+			b = append(b, digits[1:]...)
 		}
-		sb.WriteByte('e')
+		b = append(b, 'e')
 		if n-1 >= 0 {
-			sb.WriteByte('+')
+			b = append(b, '+')
 		}
-		sb.WriteString(strconv.Itoa(n - 1))
+		b = strconv.AppendInt(b, int64(n-1), 10)
 	}
-	return sb.String()
+	return string(b)
+}
+
+func parseSmallExp(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+	neg := false
+	i := 0
+	if b[0] == '-' {
+		neg = true
+		i = 1
+	} else if b[0] == '+' {
+		i = 1
+	}
+	v := 0
+	for ; i < len(b); i++ {
+		v = v*10 + int(b[i]-'0')
+	}
+	if neg {
+		return -v
+	}
+	return v
 }
 
 // numberToStringRadix implements Number.prototype.toString(radix) for radix != 10.
@@ -91,11 +126,12 @@ func numberToStringRadix(x float64, radix int) string {
 	const chars = "0123456789abcdefghijklmnopqrstuvwxyz"
 	intPart := math.Floor(x)
 	frac := x - intPart
-	var intDigits []byte
+	var intBuf [64]byte
+	intDigits := intBuf[:0]
 	if intPart < 1<<53 {
 		n := uint64(intPart)
 		if n == 0 {
-			intDigits = []byte{'0'}
+			intDigits = append(intDigits, '0')
 		}
 		for n > 0 {
 			intDigits = append(intDigits, chars[n%uint64(radix)])
@@ -122,18 +158,19 @@ func numberToStringRadix(x float64, radix int) string {
 	for i, j := 0, len(intDigits)-1; i < j; i, j = i+1, j-1 {
 		intDigits[i], intDigits[j] = intDigits[j], intDigits[i]
 	}
-	var sb strings.Builder
+	var outBuf [128]byte
+	out := outBuf[:0]
 	if neg {
-		sb.WriteByte('-')
+		out = append(out, '-')
 	}
-	sb.Write(intDigits)
+	out = append(out, intDigits...)
 	if frac > 0 {
-		sb.WriteByte('.')
+		out = append(out, '.')
 		// V8-style: emit digits until the remaining value is below precision
 		delta := 0.5 * (math.Nextafter(x, math.Inf(1)) - x)
 		delta = math.Max(math.Nextafter(0, 1), delta)
 		if frac >= delta {
-			var fd []byte
+			fracStart := len(out)
 			for {
 				// The float64 conversions round each product, so the
 				// compiler cannot fuse it with the subtraction and
@@ -141,34 +178,33 @@ func numberToStringRadix(x float64, radix int) string {
 				frac = float64(frac * float64(radix))
 				delta = float64(delta * float64(radix))
 				d := int(math.Floor(frac))
-				fd = append(fd, chars[d])
+				out = append(out, chars[d])
 				frac -= float64(d)
 				if frac > 0.5 || (frac == 0.5 && d&1 == 1) {
 					if frac+delta > 1 {
 						// round up
 						for {
-							i := len(fd) - 1
-							if i < 0 {
+							i := len(out) - 1
+							if i < fracStart {
 								break
 							}
-							c := strings.IndexByte(chars, fd[i])
+							c := strings.IndexByte(chars, out[i])
 							if c+1 < radix {
-								fd[i] = chars[c+1]
+								out[i] = chars[c+1]
 								break
 							}
-							fd = fd[:i]
+							out = out[:i]
 						}
 						break
 					}
 				}
-				if frac < delta || len(fd) > 1100 {
+				if frac < delta || len(out)-fracStart > 1100 {
 					break
 				}
 			}
-			sb.Write(fd)
 		}
 	}
-	return sb.String()
+	return string(out)
 }
 
 func isJSWhitespace(r rune) bool {
@@ -372,90 +408,131 @@ func toIntegerOrInfinity(f float64) float64 {
 
 // numberToFixed etc. helpers
 
+// pow5Table holds 5^0 .. 5^22 (all powers of 5 that fit in a 53-bit
+// float64 significand; 5^23 > 2^53).
+var pow5Table = [23]uint64{
+	1,
+	5,
+	25,
+	125,
+	625,
+	3125,
+	15625,
+	78125,
+	390625,
+	1953125,
+	9765625,
+	48828125,
+	244140625,
+	1220703125,
+	6103515625,
+	30517578125,
+	152587890625,
+	762939453125,
+	3814697265625,
+	19073486328125,
+	95367431640625,
+	476837158203125,
+	2384185791015625,
+}
+
+// floatParts decomposes a finite positive float64 x into an odd integer m
+// and binary exponent e such that x = m * 2^e.
+func floatParts(x float64) (m uint64, e int) {
+	b := math.Float64bits(x)
+	exp := int((b >> 52) & 0x7ff)
+	frac := b & ((1 << 52) - 1)
+	if exp == 0 {
+		m = frac
+		e = -1074
+	} else {
+		m = (1 << 52) | frac
+		e = exp - 1075
+	}
+	tz := bits.TrailingZeros64(m)
+	m >>= uint(tz)
+	e += tz
+	return m, e
+}
+
 func formatFixed(x float64, digits int) string {
 	if math.Abs(x) >= 1e21 {
 		return numberToString(x)
 	}
-	// use big.Float for exact decimal rounding (round-half-up on exact value)
-	s := exactDecimal(x, digits)
-	return s
+	return exactDecimal(x, digits)
 }
 
-// exactDecimal formats x with exactly `digits` fraction digits, rounding the
-// exact binary value half-up (as required by toFixed).
+// exactDecimal formats x (|x| < 1e21, 0 <= digits <= 100) with exactly
+// `digits` fraction digits, rounding the exact binary value half away
+// from zero (as required by Number.prototype.toFixed).
 func exactDecimal(x float64, digits int) string {
+	if x == 0 {
+		if digits == 0 {
+			return "0"
+		}
+		var buf [104]byte
+		buf[0] = '0'
+		buf[1] = '.'
+		for i := 0; i < digits; i++ {
+			buf[2+i] = '0'
+		}
+		return string(buf[:2+digits])
+	}
 	neg := x < 0
 	if neg {
 		x = -x
 	}
-	bf := new(big.Float).SetPrec(2000).SetFloat64(x)
-	// multiply by 10^digits, add 0.5, floor
-	scale := new(big.Float).SetPrec(2000).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil))
-	bf.Mul(bf, scale)
-	bf.Add(bf, new(big.Float).SetFloat64(0.5))
-	n, _ := bf.Int(nil)
-	s := n.String()
-	if digits > 0 {
-		for len(s) <= digits {
-			s = "0" + s
-		}
-		s = s[:len(s)-digits] + "." + s[len(s)-digits:]
-	}
+	// strconv.AppendFloat computes exact decimal rounding using
+	// round-half-to-even. With x = m * 2^e (m odd), x * 10^digits =
+	// (m * 5^digits) * 2^(e + digits) is an exact halfway tie k + 0.5 iff
+	// e + digits == -1; since 5^digits == 1 (mod 4), k is even iff m&3 == 1.
+	// In that case round-half-to-even rounded down to an even last digit,
+	// so incrementing the last digit matches round-half-away-from-zero
+	// without ever carrying.
+	var buf [128]byte
+	out := buf[:0]
 	if neg {
-		s = "-" + s
+		out = append(out, '-')
 	}
-	return s
+	out = strconv.AppendFloat(out, x, 'f', digits, 64)
+	m, e := floatParts(x)
+	if e+digits == -1 && m&3 == 1 {
+		out[len(out)-1]++
+	}
+	return string(out)
 }
 
-// exactDigits returns `prec` significant decimal digits of x (x > 0) and
-// the exponent e such that x ≈ 0.d1d2... × 10^(e+1) i.e. d1.d2... × 10^e,
-// rounding half-up on the exact value.
+// exactDigits returns `prec` significant decimal digits of x (x > 0,
+// 1 <= prec <= 100) and the exponent e such that x ≈ d1.d2... × 10^e,
+// rounding half away from zero on the exact binary value.
 func exactDigits(x float64, prec int) (string, int) {
-	bf := new(big.Float).SetPrec(4000).SetFloat64(x)
-	// estimate the exponent (math.Log10 is far off for subnormals; the
-	// correctly rounded 17-digit form is off by at most one)
-	e := int(math.Floor(math.Log10(x)))
-	if x < 0x1p-1022 {
-		_, expS, _ := strings.Cut(strconv.FormatFloat(x, 'e', 16, 64), "e")
-		e, _ = strconv.Atoi(expS)
+	var buf [128]byte
+	b := strconv.AppendFloat(buf[:0], x, 'e', prec-1, 64)
+	ei := 0
+	for ei < len(b) && b[ei] != 'e' {
+		ei++
 	}
-	for attempt := 0; attempt < 3; attempt++ {
-		// scaled = x * 10^(prec-1-e)
-		p := prec - 1 - e
-		scaled := new(big.Float).SetPrec(4000).Set(bf)
-		ten := new(big.Float).SetPrec(4000).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(absInt(p))), nil))
+	exp := parseSmallExp(b[ei+1:])
+	var digits []byte
+	if prec > 1 {
+		copy(b[1:prec], b[2:ei])
+		digits = b[:prec]
+	} else {
+		digits = b[:1]
+	}
+	// Adjust exact halfway ties x * 10^p = k + 0.5 where k is even (the
+	// only case where round-half-to-even differs from round-half-up, and
+	// since it rounded down, exp is unchanged).
+	p := prec - 1 - exp
+	m, e := floatParts(x)
+	if e+p == -1 && m&3 == 1 {
 		if p >= 0 {
-			scaled.Mul(scaled, ten)
-		} else {
-			scaled.Quo(scaled, ten)
+			digits[len(digits)-1]++
+		} else if q := -p; q < len(pow5Table) && m%pow5Table[q] == 0 {
+			digits[len(digits)-1]++
 		}
-		trunc, _ := scaled.Int(nil)
-		ts := trunc.String()
-		if trunc.Sign() == 0 {
-			ts = "" // fewer than prec digits ("0" has none)
-		}
-		if len(ts) != prec {
-			// exponent estimate off by one
-			if len(ts) > prec {
-				e++
-			} else {
-				e--
-			}
-			continue
-		}
-		scaled.Add(scaled, new(big.Float).SetFloat64(0.5)) // ties round up
-		n, _ := scaled.Int(nil)
-		s := n.String()
-		if len(s) > prec {
-			// rounded up to the next power of ten
-			return s[:prec], e + 1
-		}
-		return s, e
 	}
-	s := strconv.FormatFloat(x, 'e', prec-1, 64)
-	mant, expS, _ := strings.Cut(s, "e")
-	ee, _ := strconv.Atoi(expS)
-	return strings.Replace(mant, ".", "", 1), ee
+	return string(digits), exp
 }
 
 func absInt(i int) int {
