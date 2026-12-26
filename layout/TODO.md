@@ -1586,8 +1586,7 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
 - Idea: `painter.groupBounds` is recomputed for every paint (2.5 s of 30 s on stripe, which repaints
   damage every frame); it depends on the display list generation, the device transform and the
   spatial nodes' world matrices only, so it could be memoized across paints.
-- layout/zz_tmp_svgsig_test.go is an empty leftover (package clause only) of the paintgap agent:
-  delete it.
+- Done (2026-12-25, stale): layout/zz_tmp_svgsig_test.go is already gone.
 
 ## Request from engine (autofill security fixes, 2026-12-23)
 - Done (2026-12-25): `Tree.VisualHitTest(x, y)` (visualhit.go) performs a paint-order
@@ -1663,9 +1662,8 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
 - DONE: Tree.SplitFailure names why ScrollLayerSplitIn failed (engine fallback statistics).
 - DONE: blur and drop-shadow groups that paint nothing visible (hidden, empty, 0x0 SVG, offscreen
   at negative coordinates) do not fail the split (inertFilterGroup, itemMayPaint).
-- LEFT: visible blur and drop-shadow groups in the scrolling layer still fail the split for the whole page
-  (mastodon, tumblr, many shops). Needs viewport-independent filter layers in the painter (see
-  engine/TODO.md "Threaded scrolling fallbacks"); then bands can hold them.
+- DONE (stale, isolate.go): visible blur and drop-shadow groups in the scrolling layer are isolated
+  over their whole document extent so bands can hold them (see section 47).
 - LEFT: boxInkParts does not model box-shadow (outer shadows could be their ring), backgrounds
   clipped to small areas or text/replaced items with transparent pixels.
 
@@ -1748,7 +1746,7 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
   Wikipedia's print styles (wider/narrower content, figure/table break avoidance or line heights)
   rather than the page size, which matched on the other sites. Worth a reduced testdata/print case
   for internal/printoracle (compare per-page first/last lines to find where pagination diverges).
-- File inputs: `replFile` always draws "No file chosen"; with a selection (webapi.SetInputFiles, set by the agent API) it should show the file name or "N files". The selection lives in webapi user data (`webapi.InputFiles(n)`), which layout cannot import: needs dom to own the selection or a hook (engine/TODO.md, file inputs).
+- File inputs: done (2026-12-25, stale; `FileLabelKey` in replaced.go, tested by filelabel_test.go).
 
 ## Top layer (mcpfix-dialog, 2026-12-23): modal dialogs (toplayer.go)
 
@@ -1790,8 +1788,8 @@ Proposal (needs the layout and gfx owners):
    layout copies only where it writes (item 1's writers).
 3. Compact Glyph: Face and Size per run (the fragment has the font already); float32 X /
    Advance / offsets; int32 Cluster: 80 -> 32 bytes, which shrinks every copy that is left.
-1 and 2 alone remove ~70 MB on that page and most of lineBreaker/sliceGlyphs' allocation
-volume (also ~20% of wikipedia layout time with GC, see above).
+- Done (2026-12-25, stale): Proposal 1 (LTR fragments sharing item glyphs) landed in
+  the memory-gc round (glyphshare_test.go). Proposals 2 and 3 remain open.
 
 ## From ytperf (video playback, 2026-12-24)
 - layout/occlude.go: paintLayer skips the items under an opaque playing
