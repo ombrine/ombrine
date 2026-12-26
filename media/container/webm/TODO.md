@@ -82,9 +82,9 @@ Owner: webm agent (media video team).
 
 ## Cross-package needs
 
-- media/support (pipeline agent): add video/x-matroska and audio/x-matroska as progressive-only
+- DONE (stale, verified 2026-12-25: already in media/support/support.go): media/support (pipeline agent): add video/x-matroska and audio/x-matroska as progressive-only
   (mse: false) entries, allowing h264/hevc/aac/mp3/flac/pcm in addition to the WebM codecs, to match
   Chromium (codecs="avc1..." is "probably" there, "" for video/webm).
-- Audio (Opus) decoders: with unshifted timestamps, discard Track.CodecDelay worth of samples at the start
+- DONE (stale, verified 2026-12-25: already in media/codec/audio/opus/audio.go): Audio (Opus) decoders: with unshifted timestamps, discard Track.CodecDelay worth of samples at the start
   (and after a Flush/seek: SeekPreRoll handling is the pipeline's), and give the first kept sample the
   first packet's PTS (Chromium AudioDiscardHelper: discarded frames do not advance the output timestamp).

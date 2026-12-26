@@ -27,7 +27,7 @@ count passed to Configure. Container owners map their formats as follows
 - DONE (2026-12-25: updated in media/media.go): media/media.go (media agent): the CodecPCM comment says "PCMConfig ...
   (see PCMFormat)"; there is no such type. Please point it at
   `pcm.Format` / `pcm.ParseConfig` in media/codec/audio/pcm.
-- media/codec/audio/audio.go (audio agent): mp3, flac and pcm decoders
+- DONE (stale, verified 2026-12-25: audio.CodecDelaySetter exists in audio.go): media/codec/audio/audio.go (audio agent): mp3, flac and pcm decoders
   (like aac/opus) implement `SetCodecDelay(time.Duration)` to honour
   Track.CodecDelay; please add an optional interface (e.g.
   `audio.CodecDelaySetter`) so the player can call it generically.

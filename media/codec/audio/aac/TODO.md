@@ -2,12 +2,11 @@
 
 ## Cross-package needs
 
-- media/all (pipeline agent): blank-import `browser/media/container/adts` so the ADTS container
+- DONE (stale, verified 2026-12-25: already in media/all/all.go): media/all (pipeline agent): blank-import `browser/media/container/adts` so the ADTS container
   (audio/aac, audio/aacp, audio/x-aac; progressive Open and MSE segment parser) registers.
 - Pipeline: pass `media.Track.CodecDelay` to decoders that have `SetCodecDelay(time.Duration)`
-  (aac, mp3, opus and pcm all do). It could become an optional interface in
-  media/codec/audio/audio.go.
-- media/container/mp3 Sniff returns true for any ID3v2 tag, so ADTS files that start with ID3
+  (aac, mp3, opus and pcm all do). The optional interface `audio.CodecDelaySetter` is DONE (stale, verified 2026-12-25); pipeline call remains open.
+- DONE (stale, verified 2026-12-25: fixed in media/container/mp3/mp3.go with sniff_id3_test.go): media/container/mp3 Sniff returns true for any ID3v2 tag, so ADTS files that start with ID3
   (Icecast captures, the aacPlus check files) are sniffed as MP3 if mp3 registers first. The mp3
   sniffer should check for an MPEG audio frame after the tag, as adts.Sniff does.
 - media/container/mp4: AAC encoder priming (edit list media_time / iTunSMPB) is not exposed as
@@ -105,5 +104,5 @@ var newSBRTool func(p sbrParams) sbrTool // nil: no SBR
 
 ## Leftovers
 
-- sbr_stub_tmp.go, sbr.go, sbrproc.go, ps.go and qmf_test.go are `//go:build ignore` and wait
+- DONE (stale, verified 2026-12-25: files already deleted): sbr_stub_tmp.go, sbr.go, sbrproc.go, ps.go and qmf_test.go are `//go:build ignore` and wait
   for deletion (agents cannot delete files).

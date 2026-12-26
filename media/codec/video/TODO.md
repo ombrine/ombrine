@@ -13,7 +13,7 @@ Landed or in progress:
   MJPEG via imagecodec) to I420, with rotation; `ScaleI420` (fast, bilinear, box) for
   simulcast. Zero allocations per call except MJPEG.
   - 720p timings: NV12 to I420 0.14 ms, YUY2 0.68 ms, BGRA 2.5 ms; 720p to 360p box 0.26 ms.
-  - MJPEG webcams need default Huffman tables (being added in convert.go; imagecodec request
+  - MJPEG webcams need default Huffman tables (DONE, stale, verified 2026-12-25: withDefaultDHT in convert.go; imagecodec request
     in imagecodec/TODO.md).
 - `media/codec/video/h264syntax` (in progress, new package): H.264 NAL/avcC handling, SPS/PPS
   and slice-header parsing, POC, DPB and reference lists (what VA-API needs), and an
@@ -37,8 +37,7 @@ Requests to seat 10 (HWCODEC):
   The validator in front stays useful (drops bad NALs before they reach the driver).
 - Linking: once media/all imports hw/all, the Linux browser binary becomes dynamically linked
   against glibc's loader (purego's fakecgo). It won't start on musl systems without glibc compat.
-  Build tag `novaapi` gives a stub. The coordinator should decide whether that's acceptable or
-  whether release builds should default to `novaapi`.
+  Build tag `novaapi` gives a stub. (DONE, stale, verified 2026-12-25: accepted in CLAUDE.md/ARCHITECTURE.md.)
 
 Later, not needed for M1-M4 (coordinator, 2026-12-23): VA-API VP9/AV1 decode, which would need
 exported frame-header parsers from the vp9/av1 owners. No request is open.
@@ -70,7 +69,7 @@ Registry package: `browser/media/codec/video/hw` (doc.go has the contract). For 
   FMO), one picture (or one field pair) per access unit, non-key starts and SPS changes without IDR, dropping
   SEI/SVC/reserved NALs, re-framing (Annex B with params inserted before IDRs, AVCC), access-unit splitting of
   raw streams, the I_PCM test writer. Its own bit reader, SPS/PPS/slice parser, POC and tables are emptied to
-  stubs (bits.go, pps.go, slice.go, poc.go, tables_gen.go: coordinator please delete). `h264.SPS`/`h264.PPS`
+  stubs (bits.go, pps.go, slice.go, poc.go, tables_gen.go: DONE, stale, verified 2026-12-25: already deleted). `h264.SPS`/`h264.PPS`
   embed `*h264syntax.SPS`/`*h264syntax.PPS` and add `Raw` = the escaped NAL (h264syntax's Raw is the RBSP).
   The VT adapter now uses h264syntax directly for NAL splitting and PPS ids. Check on the JVT suites: the gate's
   verdicts, re-emitted bytes and reorder depths are identical before and after the switch (128 AVCv1 + 62

@@ -131,10 +131,10 @@ anything.
 
 ## Cross-package requests
 
-- media/all (lead/pipeline): add `_ "browser/media/codec/video/vp8"` to
+- DONE (stale, verified 2026-12-25: already in media/all/all.go): media/all (lead/pipeline): add `_ "browser/media/codec/video/vp8"` to
   the video codec blank imports so canPlayType/MSE see VP8 (the oracle
   case media/canplaytype lists video/webm;codecs="vp8").
-- media/TODO.md (lead): the "no VP8 decoder" note can be dropped once
+- DONE (stale, verified 2026-12-25: already marked DONE in media/TODO.md): media/TODO.md (lead): the "no VP8 decoder" note can be dropped once
   media/all imports this package.
 
 ## Decode cost at 1080p (capfix-perf, 2026-12-23)

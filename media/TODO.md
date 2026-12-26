@@ -23,7 +23,8 @@ parameter, as Chromium); x-matroska codec lists verified against Chromium 156 (o
 H.264 rows need a registered H.264 decoder, i.e. the hw/all import below); MSE duration extended after
 appends; Opus pre-skip trimmed without advancing the PTS (after Flush the first packet's PTS is the base, the
 pipeline's 80 ms seek pre-roll and target trimming handle convergence); MediaCapabilities smooth from
-support.Smooth. Still open: the HWCODEC hw/all import and hw.Capabilities() for powerEfficient; the pipeline
+support.Smooth; HWCODEC hw/all import (in media/all/all.go) and hw.Capabilities() for powerEfficient (in
+media/support/prefer.go) (stale-done, verified 2026-12-25). Still open: the pipeline
 does not call audio.CodecDelaySetter (audio.go says it does; calling it would double-trim MSE frames that the
 frame processor already trimmed with DiscardFront).
 
@@ -34,11 +35,11 @@ frame processor already trimmed with DiscardFront).
   The webm container already registers both MIME types.
 - DONE: media/all: blank-import media/container/mp4, media/container/webm, media/codec/video/vp9,
   media/codec/video/av1 once they exist (they register from init).
-- video.SupportsCodecString(s) answers vp09/av01/avc1 entries from each decoder's registered Caps
+- DONE (stale, verified 2026-12-25: media/support/support.go delegates via codecPlayable/TrackPlayable): video.SupportsCodecString(s) answers vp09/av01/avc1 entries from each decoder's registered Caps
   (profiles, bit depths); support can delegate to it.
 
 ## From the pipeline agent (2026-12-23)
-- media/container/mp4: testdata/oracle/media/clip-av1-frag.mp4 (ffmpeg `-movflags
+- DONE (stale, verified 2026-12-25: TestRealFiles/clip-av1-frag.mp4 sees both video av1 "av01" and audio aac "mp4a.40.2" and plays to completion): media/container/mp4: testdata/oracle/media/clip-av1-frag.mp4 (ffmpeg `-movflags
   frag_keyframe+empty_moov+default_base_moof`, AV1 + AAC) demuxes with the AAC track only: the AV1
   video track is missing from Tracks() (ffprobe and Chromium see both). `BROWSERGO_MEDIA_DIR=testdata/oracle/media
   go test ./media/pipeline -run TestRealFiles -v` logs the tracks.
@@ -59,8 +60,8 @@ frame processor already trimmed with DiscardFront).
   use the container's colr/Colour values).
 - DONE: media/codec/video: no VP8 decoder, so canPlayType('video/webm; codecs="vp8"') is "" (Chromium
   "probably"); oracle case media/canplaytype lists it with audio/mpeg MSE (known failure).
-- media/pipeline/zz_dbg_test.go is an empty scratch leftover of the pipeline agent: delete it.
-- Opus in WebM/MP4: the first packet's PTS is -CodecDelay (-pre-skip, about -6.5 ms); the Opus decoder trims
+- DONE (stale, verified 2026-12-25: file already deleted): media/pipeline/zz_dbg_test.go is an empty scratch leftover of the pipeline agent: delete it.
+- DONE (stale, verified 2026-12-25: media/mse/mse.go performs partial append window trimming): Opus in WebM/MP4: the first packet's PTS is -CodecDelay (-pre-skip, about -6.5 ms); the Opus decoder trims
   CodecDelay so output starts at 0. The MSE coded frame processing must not drop that packet for starting
   before appendWindowStart = 0 (Chromium keeps partially-in-window audio frames and trims them, and treats
   the codec delay as preroll). AAC/MP3 priming samples from MP4 edit lists also arrive with negative PTS.
@@ -80,7 +81,7 @@ frame processor already trimmed with DiscardFront).
   samples output; after Flush/seek discard SeekPreRoll of output; DiscardPadding trims the end. See media/README.md.
 
 ## From HWCODEC (seat 10, 2026-12-23): OS/hardware video codecs
-- media/all: blank-import `browser/media/codec/video/hw/all`. It imports the OS backends (Media Foundation,
+- DONE (stale, verified 2026-12-25: already imported in media/all/all.go): media/all: blank-import `browser/media/codec/video/hw/all`. It imports the OS backends (Media Foundation,
   VideoToolbox; Linux VA-API/V4L2 via the Linux seat's hw/all/all_linux.go), installs the Go VP9/AV1 decoders
   as fallbacks and calls hw.Install(), which registers H.264 and HEVC decoders (video.Register/RegisterCaps)
   and the H.264 encoder (video.RegisterEncoder) with the capabilities found at start-up. MSE/MP4 avc1/hvc1 and
@@ -88,7 +89,7 @@ frame processor already trimmed with DiscardFront).
   isTypeSupported through the registered Caps.
 - Pipeline: no change needed beyond the import. For real-time use (WebRTC), create decoders with
   `hw.NewDecoder(codec, hw.DecoderOptions{Options: o, LowLatency: true})`.
-- media/support MediaCapabilities.decodingInfo: `hw.Capabilities()` says whether a codec has a hardware path
+- DONE (stale, verified 2026-12-25: media/support/prefer.go HardwareDecodes uses hw.Capabilities()): media/support MediaCapabilities.decodingInfo: `hw.Capabilities()` says whether a codec has a hardware path
   (Accel == hw.AccelHardware) for powerEfficient/smooth answers.
 - DONE: media/all: add `_ "browser/media/codec/video/vp8"` (the VP8 decoder exists now: 62/62 libvpx vectors bit-exact);
   then canPlayType('video/webm; codecs="vp8"') becomes "probably" and the "no VP8 decoder" note above is obsolete.
@@ -99,10 +100,9 @@ frame processor already trimmed with DiscardFront).
   media/mstream TestRemovedConsumersCollectable (weak pointers; every consumer, every position;
   fails on the old code) and rtc/pc TestCreateCloseNoLeak (page-lifetime local tracks, remote
   track sinks and stream; weak pointers on every closed PC; 1000 pairs with BROWSER_RTC_SOAK:
-  heap +77 KiB). Same pattern, not fixed (other owners): media/pipeline/live.go removeInput
-  (`l.inputs = append(l.inputs[:i:i], ...)` keeps a removed live input, and its buffer owner,
-  reachable while the Live lives); webapi has ~15 such removals (observers, locks, messaging,
-  worker.go, rtc_pc.go localStreams), mostly short-lived lists.
+  heap +77 KiB). Same pattern: media/pipeline/live.go removeInput DONE (stale, verified 2026-12-25:
+  LiveAudioIn.Remove uses slices.Delete which zeroes the tail); webapi has ~15 such removals
+  (observers, locks, messaging, worker.go, rtc_pc.go localStreams), mostly short-lived lists.
 - (original report) Leak in `Track.RemoveVideoSink` / `RemoveAudioSink` (track.go): removing the last sink leaves
   `t.vsinks = append(t.vsinks[:i:i], t.vsinks[i+1:]...)`, a zero-length, zero-capacity slice that
   still points at the old backing array, so the removed sink stays reachable for as long as the

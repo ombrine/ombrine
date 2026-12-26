@@ -12,7 +12,7 @@ the part matching the first frame.
 
 ## Cross-package needs
 
-- media/codec/audio/audio.go: optional interface for SetCodecDelay (see
+- DONE (stale, verified 2026-12-25: audio.CodecDelaySetter exists in audio.go): media/codec/audio/audio.go: optional interface for SetCodecDelay (see
   ../pcm/TODO.md).
 
 ## Leftovers
