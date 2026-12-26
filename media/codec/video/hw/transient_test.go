@@ -15,7 +15,9 @@ import (
 // helper restarting or busy).
 type flakyOpen struct {
 	*hwtest.Backend
-	fails int
+	fails    int
+	encFails int
+	cfgFails int
 }
 
 func (f *flakyOpen) NewDecoder(c hw.Capability, cfg hw.DecoderConfig) (hw.Decoder, error) {
@@ -24,6 +26,34 @@ func (f *flakyOpen) NewDecoder(c hw.Capability, cfg hw.DecoderConfig) (hw.Decode
 		return nil, fmt.Errorf("%w (%w)", video.ErrUnsupported, hw.ErrTransient)
 	}
 	return f.Backend.NewDecoder(c, cfg)
+}
+
+func (f *flakyOpen) NewEncoder(c hw.Capability) (video.Encoder, error) {
+	if f.encFails > 0 {
+		f.encFails--
+		return nil, fmt.Errorf("%w (%w)", video.ErrUnsupported, hw.ErrTransient)
+	}
+	e, err := f.Backend.NewEncoder(c)
+	if err != nil {
+		return nil, err
+	}
+	if f.cfgFails > 0 {
+		return &flakyCfgEncoder{Encoder: e, f: f}, nil
+	}
+	return e, nil
+}
+
+type flakyCfgEncoder struct {
+	video.Encoder
+	f *flakyOpen
+}
+
+func (e *flakyCfgEncoder) Configure(c video.EncoderConfig) error {
+	if e.f.cfgFails > 0 {
+		e.f.cfgFails--
+		return fmt.Errorf("%w (%w)", video.ErrUnsupported, hw.ErrTransient)
+	}
+	return e.Encoder.Configure(c)
 }
 
 func setupFlaky(t *testing.T, fails int) *flakyOpen {
@@ -73,5 +103,48 @@ func TestTransientOpenBounded(t *testing.T) {
 	}
 	if tried := 100 - f.fails; tried != 4 {
 		t.Errorf("backend tried %d times, want 4 (3 transient retries, then ruled out)", tried)
+	}
+}
+
+// A transient encoder open or Configure failure does not rule the backend
+// out for the session: later Configure or Encode calls retry it.
+func TestTransientEncoderOpenRetried(t *testing.T) {
+	f := setupFlaky(t, 0)
+	f.encFails = 1
+	f.cfgFails = 1
+	e := hw.NewEncoder(media.CodecH264)
+	defer e.Close()
+	cfg := video.EncoderConfig{Width: 32, Height: 32, FPS: 30, StartBitrate: 200_000,
+		Fmtp: map[string]string{"packetization-mode": "1"}}
+	// First Configure hits transient NewEncoder failure; second hits transient Configure failure.
+	for i := 0; i < 2; i++ {
+		if err := e.Configure(cfg); !errors.Is(err, hw.ErrTransient) {
+			t.Fatalf("Configure %d: %v, want transient error", i, err)
+		}
+	}
+	// Third attempt (via Encode, since Configure already recorded cfg) succeeds.
+	fr := video.NewI420(32, 32)
+	ef, err := e.Encode(fr, true)
+	if err != nil || ef == nil {
+		t.Fatalf("Encode after transient open failures: ef=%v err=%v", ef, err)
+	}
+	if f.Encoders.Load() != 2 { // 1 failed Configure + 1 succeeded
+		t.Errorf("%d encoders opened, want 2", f.Encoders.Load())
+	}
+}
+
+// Transient encoder open failures are bounded like decoder open failures.
+func TestTransientEncoderOpenBounded(t *testing.T) {
+	f := setupFlaky(t, 0)
+	f.encFails = 100
+	e := hw.NewEncoder(media.CodecH264)
+	defer e.Close()
+	cfg := video.EncoderConfig{Width: 32, Height: 32, FPS: 30, StartBitrate: 200_000,
+		Fmtp: map[string]string{"packetization-mode": "1"}}
+	for i := 0; i < 10; i++ {
+		_ = e.Configure(cfg)
+	}
+	if tried := 100 - f.encFails; tried != 4 {
+		t.Errorf("encoder backend tried %d times, want 4 (3 transient retries, then ruled out)", tried)
 	}
 }

@@ -95,15 +95,16 @@ const (
 )
 
 type encoder struct {
-	codec  string
-	be     video.Encoder
-	cand   candidate
-	failed map[string]bool
-	cfg    video.EncoderConfig
-	fmtp   H264Fmtp
-	hasCfg bool
-	rate   int
-	fps    float64
+	codec     string
+	be        video.Encoder
+	cand      candidate
+	failed    map[string]bool
+	transient map[string]int // transient open failures (ErrTransient) by the same key
+	cfg       video.EncoderConfig
+	fmtp      H264Fmtp
+	hasCfg    bool
+	rate      int
+	fps       float64
 
 	val       *h264.Validator
 	sps, pps  []byte
@@ -195,11 +196,18 @@ func (e *encoder) open() error {
 			return be, err
 		}()
 		if err != nil {
+			lastErr = err
+			if errors.Is(err, ErrTransient) && e.transient[key] < maxTransient {
+				if e.transient == nil {
+					e.transient = map[string]int{}
+				}
+				e.transient[key]++
+				continue
+			}
 			if e.failed == nil {
 				e.failed = map[string]bool{}
 			}
 			e.failed[key] = true
-			lastErr = err
 			continue
 		}
 		e.be, e.cand = be, c

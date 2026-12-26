@@ -108,3 +108,4 @@ HWCODEC owners please keep them when refactoring:
   marks the backend failed for the stream; it is retried at the next key frame, `maxTransient` (3) times.
   remote wraps ErrBackoff, ErrLost, the busy error and StatusProtocol/StatusInternal replies (the latter
   also logged). This answers vcgate's note above. Tests: transient_test.go, remote TestErrorClasses.
+  DONE (2026-12-25): `encoder.go` `open()` now retries `ErrTransient` up to `maxTransient` times too (`transient_test.go`).
