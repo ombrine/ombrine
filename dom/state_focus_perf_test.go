@@ -174,6 +174,42 @@ func TestWalkShadowIncludingOrderAndZeroAllocs(t *testing.T) {
 	}
 }
 
+func TestSingleInsertRemoveZeroAllocsUnobserved(t *testing.T) {
+	doc := dom.NewDocument()
+	root := doc.CreateElement("div")
+	doc.AppendChild(root)
+	child := doc.CreateElement("span")
+
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = root.AppendChild(child)
+		_ = root.RemoveChild(child)
+	})
+	if allocs != 0 {
+		t.Errorf("unobserved single AppendChild+RemoveChild allocs = %.1f, want 0", allocs)
+	}
+
+	// Verify ID index and mutation observers still work for single insert/remove.
+	child.SetID("k")
+	var added, removed int
+	doc.AddObserver(func(r dom.MutationRecord) {
+		if r.Type == dom.MutationChildList {
+			added += len(r.AddedNodes)
+			removed += len(r.RemovedNodes)
+		}
+	})
+	_ = root.AppendChild(child)
+	if doc.GetElementByID("k") != child {
+		t.Fatal("GetElementByID missed inserted child")
+	}
+	_ = root.RemoveChild(child)
+	if doc.GetElementByID("k") != nil {
+		t.Fatal("GetElementByID retained removed child")
+	}
+	if added != 1 || removed != 1 {
+		t.Errorf("observer counts added=%d removed=%d, want 1/1", added, removed)
+	}
+}
+
 func BenchmarkWalkShadowIncludingLeaf(b *testing.B) {
 	doc := dom.NewDocument()
 	leaf := doc.CreateElement("span")

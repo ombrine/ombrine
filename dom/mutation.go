@@ -132,6 +132,30 @@ func (d *Document) queueChildList(target *Node, added, removed []*Node, prev, ne
 	})
 }
 
+func (d *Document) queueChildAdded(target, added, prev, next *Node) {
+	d.ids.noteChildAdded(d, target, added)
+	if len(d.observers) == 0 {
+		return
+	}
+	d.notify(MutationRecord{
+		Type: MutationChildList, Target: target,
+		AddedNodes:      []*Node{added},
+		PreviousSibling: prev, NextSibling: next,
+	})
+}
+
+func (d *Document) queueChildRemoved(target, removed, prev, next *Node) {
+	d.ids.noteChildRemoved(d, target, removed)
+	if len(d.observers) == 0 {
+		return
+	}
+	d.notify(MutationRecord{
+		Type: MutationChildList, Target: target,
+		RemovedNodes:    []*Node{removed},
+		PreviousSibling: prev, NextSibling: next,
+	})
+}
+
 func (d *Document) queueAttr(target *Node, local, ns, old string, hadOld bool) {
 	d.ids.noteAttr(d, target, local, ns, old, hadOld)
 	if len(d.observers) == 0 {

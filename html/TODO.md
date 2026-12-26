@@ -125,9 +125,9 @@ second token coalesces into it (it used to copy every text, inline
 scripts included). amazon.fr home 10.1 -> 5.9 ms, 21.8k -> 11.0k allocs;
 search page 36.8 -> 26.9 ms, 246k -> 113k allocs (a lab host, GOMAXPROCS=4).
 Left, measured: the rune buffer itself (4 bytes per input byte, zeroed:
-~12% of the time on a 2.3 MB page) -> a byte-based tokenizer (L); the
-per-node dom insert (observers, the `[]*Node{node}` record slice) is ~5%
--> a dom `ParserInsert` that skips record building when nobody observes.
+~12% of the time on a 2.3 MB page) -> a byte-based tokenizer (L).
+(done, 2026-12-25) Per-node dom insert no longer allocates `[]*Node{node}` when
+no mutation observers are registered (`dom` `insertSingle`/`queueChildAdded`).
 
 ## Allocation (gcgap, 2026-12-23)
 

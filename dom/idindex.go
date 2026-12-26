@@ -223,6 +223,43 @@ func (x *idIndex) noteChildList(d *Document, target *Node, added, removed []*Nod
 	}
 }
 
+func (x *idIndex) noteChildAdded(d *Document, target, added *Node) {
+	if !x.usable(d) || !inDocTree(d, target) || !inDocTree(d, added) {
+		return
+	}
+	var one string
+	var seen map[string]bool
+	eachID(added, func(id string, e *Node) {
+		if id == "" {
+			return
+		}
+		if id == one || seen[id] {
+			if !x.dirty[id] && x.first[id] != e {
+				x.setDup(id)
+			}
+			return
+		}
+		x.added(id, e)
+		if one == "" {
+			one = id
+		} else {
+			if seen == nil {
+				seen = make(map[string]bool)
+			}
+			seen[id] = true
+		}
+	})
+}
+
+func (x *idIndex) noteChildRemoved(d *Document, target, removed *Node) {
+	if !x.usable(d) || !inDocTree(d, target) {
+		return
+	}
+	if removed.Parent == nil || !inDocTree(d, removed) {
+		eachID(removed, x.removed)
+	}
+}
+
 // noteAttr updates the index for an attribute record of d.
 func (x *idIndex) noteAttr(d *Document, target *Node, local, ns, old string, hadOld bool) {
 	if local != "id" || ns != "" || target == nil || target.Type != ElementNode || !x.usable(d) || !inDocTree(d, target) {

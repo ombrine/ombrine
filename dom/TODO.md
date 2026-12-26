@@ -139,6 +139,9 @@
   Node from 272 to ~190 bytes (cross-package API change).
 - (done, 2026-12-25) `WalkShadowIncluding` now fast-paths leaf nodes and uses a
   stack-allocated `[16]*Node` buffer (0 allocs/op for leaves and small subtrees).
+- (done, 2026-12-25) Single-node `insert`/`remove` (`insertSingle`,
+  `queueChildAdded`/`queueChildRemoved`) avoids allocating `[]*Node{node}` when
+  no mutation observers are registered.
 
 ## Request from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
 - DONE (engine compositor round 2, small hunk in events.go, for review): `(*Node).ListenersIfAny()`

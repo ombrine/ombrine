@@ -267,53 +267,28 @@ func (n *Node) replaceAll(node *Node) error {
 // an endless loop). The error is errInsertAbandoned (callers report success,
 // nothing is inserted) or a DOMException.
 func (n *Node) insert(node, child *Node, suppress bool) error {
-	doc := n.OwnerDocument
-	var nodes []*Node
-	isFrag := node.Type == DocumentFragmentNode
-	if isFrag {
-		nodes = node.ChildNodes()
-		if len(nodes) == 0 {
-			return nil
-		}
-		for _, c := range nodes {
-			c.remove(true)
-		}
-		node.OwnerDocument.queueChildList(node, nil, nodes, nil, nil)
-		if err := n.recheckInsert(nodes, child); err != nil {
-			return err
-		}
-		doc = n.OwnerDocument
-	} else {
-		nodes = []*Node{node}
+	if node.Type != DocumentFragmentNode {
+		return n.insertSingle(node, child, suppress)
 	}
-	shifted := false
+	doc := n.OwnerDocument
+	nodes := node.ChildNodes()
+	if len(nodes) == 0 {
+		return nil
+	}
+	for _, c := range nodes {
+		c.remove(true)
+	}
+	node.OwnerDocument.queueChildList(node, nil, nodes, nil, nil)
+	if err := n.recheckInsert(nodes, child); err != nil {
+		return err
+	}
+	doc = n.OwnerDocument
 	if child != nil && len(doc.ranges) > 0 {
 		doc.rangesInsert(n, child.Index(), len(nodes))
-		shifted = true
 	}
 	prev := n.LastChild
 	if child != nil {
 		prev = child.PrevSibling
-	}
-	if !isFrag && node.Parent != nil {
-		// "adopt" step 2: remove node from its old parent. Done here rather
-		// than inside adopt so that the insertion can be re-validated
-		// before anything is linked.
-		node.remove(false)
-		if err := n.recheckInsert(nodes, child); err != nil {
-			if shifted {
-				n.OwnerDocument.rangesClamp(n)
-			}
-			return err
-		}
-		doc = n.OwnerDocument
-		if prev != nil && prev != node && prev.Parent != n {
-			// script moved the previous sibling: describe the current one
-			prev = n.LastChild
-			if child != nil {
-				prev = child.PrevSibling
-			}
-		}
 	}
 	for _, c := range nodes {
 		// c has no parent now, so adopt removes nothing and delivers no
@@ -344,6 +319,61 @@ func (n *Node) insert(node, child *Node, suppress bool) error {
 	}
 	if !suppress {
 		doc.queueChildList(n, nodes, nil, prev, child)
+	}
+	return nil
+}
+
+// insertSingle is the single-node path of insert; it avoids allocating a
+// one-element []*Node slice when no mutation observers are registered.
+func (n *Node) insertSingle(node, child *Node, suppress bool) error {
+	doc := n.OwnerDocument
+	shifted := false
+	if child != nil && len(doc.ranges) > 0 {
+		doc.rangesInsert(n, child.Index(), 1)
+		shifted = true
+	}
+	prev := n.LastChild
+	if child != nil {
+		prev = child.PrevSibling
+	}
+	if node.Parent != nil {
+		// "adopt" step 2: remove node from its old parent. Done here rather
+		// than inside adopt so that the insertion can be re-validated
+		// before anything is linked.
+		node.remove(false)
+		one := [1]*Node{node}
+		if err := n.recheckInsert(one[:], child); err != nil {
+			if shifted {
+				n.OwnerDocument.rangesClamp(n)
+			}
+			return err
+		}
+		doc = n.OwnerDocument
+		if prev != nil && prev != node && prev.Parent != n {
+			// script moved the previous sibling: describe the current one
+			prev = n.LastChild
+			if child != nil {
+				prev = child.PrevSibling
+			}
+		}
+	}
+	if node.OwnerDocument != doc {
+		doc.adopt(node)
+	}
+	if node.Parent == nil && (child == nil || child.Parent == n) {
+		n.link(node, child)
+		doc.baseTreeChanged(node)
+		optionListChanged(n, node)
+		slotInsertionSteps(n, node)
+	}
+	doc.bump()
+	if (doc.CustomElements != nil || doc.ceDefsAnywhere) && doc.ceAny {
+		if node.Parent == n && hasCECandidate(node, false) && n.IsConnected() {
+			ceConnected(doc, node)
+		}
+	}
+	if !suppress {
+		doc.queueChildAdded(n, node, prev, child)
 	}
 	return nil
 }
@@ -503,7 +533,7 @@ func (n *Node) remove(suppress bool) {
 		ceDisconnected(doc, n)
 	}
 	if !suppress {
-		doc.queueChildList(parent, nil, []*Node{n}, prev, next)
+		doc.queueChildRemoved(parent, n, prev, next)
 	}
 }
 
