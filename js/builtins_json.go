@@ -11,6 +11,8 @@ import (
 
 const maxJSONDepth = 5000
 
+const jsonShapeCacheSize = 16 // power of two
+
 type jsonParser struct {
 	rt    *Runtime
 	s     string
@@ -27,6 +29,12 @@ type jsonParser struct {
 	// and elements.
 	kv   []jsonMember
 	vals []Value
+	// lastShape and shapes cache recently built plain shapes during this
+	// parse so repeated objects with the same key sequence skip per-key
+	// index checks, shape lookups and transition walks.
+	lastShape *Shape
+	shapes    [jsonShapeCacheSize]*Shape
+	shapeHits int
 }
 
 type jsonMember struct {
@@ -466,13 +474,71 @@ func (p *jsonParser) growVals() error {
 	return nil
 }
 
+// jsonShapeSlot hashes kv's key count and boundary keys into a slot of
+// jsonParser.shapes.
+func jsonShapeSlot(kv []jsonMember) int {
+	n := len(kv)
+	first := kv[0].k
+	last := kv[n-1].k
+	h := uint(n)*31 + uint(len(first))*17 + uint(len(last))*7
+	if len(first) > 0 {
+		h ^= uint(first[0])
+	}
+	if len(last) > 0 {
+		h ^= uint(last[len(last)-1]) << 3
+	}
+	return int(h) & (jsonShapeCacheSize - 1)
+}
+
+// shapeMatchesKV reports whether sh (a cached plain, non-dict, non-index
+// shape built by buildObject) has the exact same key sequence as kv.
+func shapeMatchesKV(sh *Shape, kv []jsonMember) bool {
+	if sh == nil || len(sh.props) != len(kv) {
+		return false
+	}
+	props := sh.props
+	for i := range kv {
+		if props[i].key.name != kv[i].k {
+			return false
+		}
+	}
+	return true
+}
+
 // buildObject creates the object with members kv (CreateDataProperty in
 // order: a later duplicate key overwrites the earlier value).
 func (p *jsonParser) buildObject(kv []jsonMember) *Object {
 	rt := p.rt
+	n := len(kv)
+	if n > 0 && n <= maxShapeTransitions {
+		sh := p.lastShape
+		if !shapeMatchesKV(sh, kv) {
+			sh = p.shapes[jsonShapeSlot(kv)]
+			if !shapeMatchesKV(sh, kv) {
+				sh = nil
+			}
+		}
+		if sh != nil {
+			p.shapeHits++
+			p.lastShape = sh
+			rt.alloc(allocObject + 32*n)
+			o := newObjectSlots(sh, rt.objectProto, n)
+			o.slots = o.slots[:n]
+			for i := range kv {
+				o.slots[i] = kv[i].v
+			}
+			return o
+		}
+	}
 	rt.alloc(allocObject)
-	o := newObjectSlots(rt.emptyShape, rt.objectProto, len(kv))
+	o := newObjectSlots(rt.emptyShape, rt.objectProto, n)
 	p.addMembers(o, kv)
+	// Cache plain shapes (non-dict, no array-index keys, no duplicates:
+	// every member became a pDefault slot in order).
+	if n > 0 && n <= maxShapeTransitions && !o.shape.dict && o.shape.idxKeys == 0 && len(o.shape.props) == n && len(o.elems) == 0 {
+		p.lastShape = o.shape
+		p.shapes[jsonShapeSlot(kv)] = o.shape
+	}
 	return o
 }
 
