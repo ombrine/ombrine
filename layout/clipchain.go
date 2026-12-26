@@ -35,7 +35,7 @@ func (t *Tree) ClipChain(n, stop *dom.Node) (clips []ClipAncestor, ok bool) {
 	}
 	b := t.boxOf[n]
 	if b == nil {
-		return nil, false
+		return t.foreignClipChain(n, stop)
 	}
 	gen := -1
 	for i := 0; i < maxClipChain; i++ {
@@ -70,7 +70,10 @@ func (t *Tree) OwnClip(n *dom.Node) (ClipAncestor, bool) {
 		return ClipAncestor{}, false
 	}
 	b := t.boxOf[n]
-	if b == nil || b.Parent == nil || !b.clipsOverflow() {
+	if b == nil {
+		return t.foreignOwnClip(n)
+	}
+	if b.Parent == nil || !b.clipsOverflow() {
 		return ClipAncestor{}, false
 	}
 	return t.clipOf(b, t.queryGen()), true

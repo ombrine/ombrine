@@ -159,6 +159,87 @@ func (t *Tree) foreignScrollInfo(n *dom.Node) (sw, sh, cw, ch float64) {
 	return
 }
 
+func (t *Tree) foreignOwnClip(n *dom.Node) (ca ClipAncestor, ok bool) {
+	t.inForeign(n, func(sub *Tree, _ *Box, _ *dom.Node) { ca, ok = sub.OwnClip(n) })
+	return ca, ok
+}
+
+func (t *Tree) foreignClipChain(n, stop *dom.Node) (clips []ClipAncestor, ok bool) {
+	var rootSVG *dom.Node
+	var stoppedInFO bool
+	found := t.inForeign(n, func(sub *Tree, _ *Box, fo *dom.Node) {
+		clips, ok = sub.ClipChain(n, stop)
+		if stop != nil {
+			for p, i := n.StyleParent(), 0; p != nil && i < maxClipChain; p, i = p.StyleParent(), i+1 {
+				if p == stop {
+					stoppedInFO = true
+					break
+				}
+				if p == fo {
+					break
+				}
+			}
+		}
+		if !stoppedInFO {
+			rootSVG = outermostSVG(fo)
+		}
+	})
+	if !found || !ok {
+		return nil, false
+	}
+	if !stoppedInFO && rootSVG != nil && rootSVG != stop {
+		if oc, has := t.OwnClip(rootSVG); has {
+			clips = append(clips, oc)
+		}
+		if outer, has := t.ClipChain(rootSVG, stop); has {
+			clips = append(clips, outer...)
+		}
+	}
+	return clips, true
+}
+
+func (t *Tree) foreignCaretRect(node *dom.Node, offset int) (r geom.Rect, ok bool) {
+	found := t.inForeign(node, func(sub *Tree, _ *Box, _ *dom.Node) {
+		r = sub.CaretRect(node, offset)
+		ok = !r.Empty()
+	})
+	return r, found && ok
+}
+
+func (t *Tree) foreignRangeRects(startNode *dom.Node, startOff int, endNode *dom.Node, endOff int) (rs []geom.Rect, ok bool) {
+	found := t.inForeign(startNode, func(sub *Tree, _ *Box, fo *dom.Node) {
+		if endNode == nil || !fo.IsShadowIncludingInclusiveAncestorOf(endNode) {
+			return
+		}
+		rs = sub.RangeRects(startNode, startOff, endNode, endOff)
+		ok = true
+	})
+	return rs, found && ok
+}
+
+func (t *Tree) foreignTextPositionAt(inner *dom.Node, x, y float64) (node *dom.Node, offset int, ok bool) {
+	if t == nil || inner == nil {
+		return nil, 0, false
+	}
+	defer func() {
+		if recover() != nil {
+			node, offset, ok = nil, 0, false
+		}
+	}()
+	t.locateBox(inner, 0, func(sub *Tree, _ *Box, m geom.Matrix, fo *dom.Node) {
+		if fo == nil {
+			return
+		}
+		inv, invOK := m.Invert()
+		if !invOK {
+			return
+		}
+		lp := inv.Apply(geom.Pt(x, y))
+		node, offset, ok = sub.TextPositionAt(lp.X, lp.Y)
+	})
+	return node, offset, ok
+}
+
 // SVGViewport returns, for an inline <svg> root laid out as replaced
 // content (in this tree or in foreignObject content), its content box in
 // layout coordinates (the viewport svg.Render and svg.ScreenCTM take)

@@ -477,6 +477,11 @@ func (t *Tree) RangeRects(startNode *dom.Node, startOff int, endNode *dom.Node, 
 	if t == nil || t.Root == nil {
 		return nil
 	}
+	if startNode != nil && t.boxOf[startNode] == nil {
+		if rs, ok := t.foreignRangeRects(startNode, startOff, endNode, endOff); ok {
+			return rs
+		}
+	}
 	sr := t.resolveRange(startNode, startOff, endNode, endOff)
 	if !sr.ok {
 		return nil
@@ -499,7 +504,7 @@ func (t *Tree) RangeRects(startNode *dom.Node, startOff int, endNode *dom.Node, 
 				}
 				ox, oy := fragOrigin(fr, b)
 				r := geom.Rect{Min: geom.Pt(ox+fr.x+x0, oy+fr.y), Max: geom.Pt(ox+fr.x+x1, oy+fr.y+fr.h)}
-				out = append(out, fragDocRect(b, r, gen))
+				out = append(out, t.fragDocRectOuter(b, r, gen))
 			}
 		}
 		return true
@@ -520,6 +525,23 @@ func fragDocRect(b *Box, r geom.Rect, gen int) geom.Rect {
 	return sp.worldMatrix(gen).TransformRect(r)
 }
 
+// fragDocRectOuter is fragDocRect with any enclosing foreignObject outer
+// transform applied (foreignquery.go).
+func (t *Tree) fragDocRectOuter(b *Box, r geom.Rect, gen int) geom.Rect {
+	if t.outer == nil {
+		return fragDocRect(b, r, gen)
+	}
+	sp := b.csp
+	if sp == nil {
+		sp = b.sp
+	}
+	m := *t.outer
+	if sp != nil {
+		m = m.Mul(sp.worldMatrix(gen))
+	}
+	return m.TransformRect(r)
+}
+
 // CaretRect returns the caret rectangle (1px wide, line height tall) for
 // the DOM position (node, offset) in document coordinates. Element
 // positions resolve to the nearest text position; elements without text
@@ -527,6 +549,11 @@ func fragDocRect(b *Box, r geom.Rect, gen int) geom.Rect {
 func (t *Tree) CaretRect(node *dom.Node, offset int) geom.Rect {
 	if t == nil || node == nil || t.Root == nil {
 		return geom.Rect{}
+	}
+	if t.boxOf[node] == nil {
+		if r, ok := t.foreignCaretRect(node, offset); ok {
+			return r
+		}
 	}
 	tn, to := t.textPositionFor(node, offset)
 	if tn != nil {
@@ -645,7 +672,7 @@ func (t *Tree) caretInText(tn *dom.Node, off int) (geom.Rect, bool) {
 	gen := t.queryGen()
 	ox, oy := fragOrigin(best, root)
 	r := geom.RectXYWH(ox+best.x+bestX, oy+best.y, 1, best.h)
-	return fragDocRect(root, r, gen), true
+	return t.fragDocRectOuter(root, r, gen), true
 }
 
 // TextPositionAt returns the DOM text position (text node and UTF-16
@@ -655,7 +682,12 @@ func (t *Tree) TextPositionAt(x, y float64) (node *dom.Node, offset int, ok bool
 	if t == nil || t.Root == nil || !finite(x) || !finite(y) {
 		return nil, 0, false
 	}
-	hb, _, _ := t.hitBox(x, y)
+	hb, _, inner := t.hitBox(x, y)
+	if inner != nil && t.boxOf[inner] == nil {
+		if n, off, ok := t.foreignTextPositionAt(inner, x, y); ok {
+			return n, off, true
+		}
+	}
 	root := t.ifcRootNear(hb, x, y)
 	if root == nil {
 		return nil, 0, false

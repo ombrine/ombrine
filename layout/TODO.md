@@ -1870,9 +1870,9 @@ painted layout; the per-document cache holds 256 trees. Left:
   ScrollPosition do not reach them (and the cached tree is rebuilt on any
   change), so scrollTop=, scrollIntoView inside them and wheel scrolling
   do nothing there.
-- CaretRect, RangeRects, TextPositionAt, LinkAt/CursorAt details,
-  ClipChain/OwnClip (IntersectionObserver clipping) for content inside a
-  foreignObject still see no box.
+- Done (2026-12-25): CaretRect, RangeRects, TextPositionAt, ClipChain and OwnClip
+  now support content inside `<foreignObject>` (foreignquery.go, clipchain.go,
+  selection.go). Left: LinkAt/CursorAt details in query.go.
 - foreignKey includes the document's Version: any DOM mutation anywhere
   relays out every cached foreignObject tree at the next paint; per-tree
   dependency tracking (the subtree's change epoch) would avoid it on
