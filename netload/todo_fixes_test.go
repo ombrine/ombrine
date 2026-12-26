@@ -1,6 +1,7 @@
 package netload
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -158,5 +159,69 @@ func TestFetchTimerClearsCancelAndReportsDeadline(t *testing.T) {
 	}
 	if !errors.Is(context.Cause(ctx2), context.DeadlineExceeded) {
 		t.Errorf("expired fetchTimer Cause = %v, want context.DeadlineExceeded", context.Cause(ctx2))
+	}
+}
+
+// Fix 3 (19a): DestMedia streams use an idle timeout (reset on bytes
+// received) rather than a whole-fetch timeout.
+func TestMediaStreamIdleTimeout(t *testing.T) {
+	// Active stream: sends chunks every 50ms for 400ms (well past 150ms Timeout).
+	chunk := bytes.Repeat([]byte("m"), 2048)
+	active := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		w.WriteHeader(200)
+		for i := 0; i < 8; i++ {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-time.After(50 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}))
+	defer active.Close()
+
+	l := NewLoader()
+	l.Timeout = 150 * time.Millisecond
+	resp, st, err := l.FetchStream(context.Background(), Request{
+		URL:  mustURL(t, active.URL+"/clip.mp4"),
+		Dest: DestMedia,
+	})
+	if err != nil || st == nil {
+		t.Fatalf("FetchStream active media: %v (stream %v)", err, st != nil)
+	}
+	got, err := readAllStream(resp, st)
+	if err != nil || len(got) != 8*len(chunk) {
+		t.Fatalf("active media stream: got %d bytes (want %d), err=%v", len(got), 8*len(chunk), err)
+	}
+
+	// Stalled media stream: sends initial chunk then stalls past Timeout -> ErrTimeout.
+	release := make(chan struct{})
+	defer close(release)
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		w.WriteHeader(200)
+		w.Write(chunk)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer stalled.Close()
+
+	resp, st, err = l.FetchStream(context.Background(), Request{
+		URL:  mustURL(t, stalled.URL+"/stall.mp4"),
+		Dest: DestMedia,
+	})
+	if err != nil || st == nil {
+		t.Fatalf("FetchStream stalled media: %v (stream %v)", err, st != nil)
+	}
+	_, err = readAllStream(resp, st)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		t.Fatalf("stalled media stream: err=%v, want ErrTimeout / DeadlineExceeded", err)
 	}
 }

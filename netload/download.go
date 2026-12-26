@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,8 +38,10 @@ func (timeoutError) Timeout() bool { return true }
 // closure reaches the cancel function only through an atomic pointer
 // cleared on stop, so a stopped timer remaining in Go's timer heap never
 // keeps the request context (and a closed page's document behind it)
-// reachable; it can also be stopped (ContinueAsDownload, Live headers).
+// reachable; it can also be stopped (ContinueAsDownload, Live headers)
+// or reset as an idle timeout (DestMedia streams).
 type fetchTimer struct {
+	mu    sync.Mutex
 	t     *time.Timer
 	state atomic.Int32 // 0 running, 1 fired, 2 stopped
 	// cancel is the context's cancel function until the timer is
@@ -90,8 +93,10 @@ func newFetchTimer(parent context.Context, d time.Duration) (context.Context, co
 		}
 	})
 	stopAll := func() {
+		ft.mu.Lock()
 		ft.t.Stop()
 		ft.state.CompareAndSwap(0, 2)
+		ft.mu.Unlock()
 		ft.cancel.Store(nil)
 		cancel(nil)
 	}
@@ -106,13 +111,28 @@ func (ft *fetchTimer) stop() bool {
 	if ft == nil {
 		return true
 	}
-	ft.state.CompareAndSwap(0, 2)
+	ft.mu.Lock()
 	ft.t.Stop()
+	ft.state.CompareAndSwap(0, 2)
+	ft.mu.Unlock()
 	if ft.state.Load() != 2 {
 		return false
 	}
 	ft.cancel.Store(nil) // the stream keeps its own reference
 	return true
+}
+
+// reset pushes the timeout forward to d from now if the timer is still
+// running (idle timeout for DestMedia streams).
+func (ft *fetchTimer) reset(d time.Duration) {
+	if ft == nil || d <= 0 {
+		return
+	}
+	ft.mu.Lock()
+	if ft.state.Load() == 0 {
+		ft.t.Reset(d)
+	}
+	ft.mu.Unlock()
 }
 
 // timeoutErr turns the cancellation caused by an expired fetch timer into
@@ -139,6 +159,7 @@ func (s *Stream) ContinueAsDownload(limit int64) bool {
 	if !s.ft.stop() {
 		return false
 	}
+	s.idleTimeout = 0
 	s.limit = max(limit, s.limit)
 	if lr, ok := s.raw.r.(*io.LimitedReader); ok {
 		lr.N = s.limit + 1 - s.raw.n

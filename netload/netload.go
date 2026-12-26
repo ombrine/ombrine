@@ -624,6 +624,12 @@ func (l *Loader) fetch(ctx context.Context, req Request) (*Response, error) {
 			if req.Live && !resp.stream.liveHeadersIn() {
 				return nil, ErrTimeout
 			}
+			if req.Dest == DestMedia && !req.Live && !req.Download {
+				// Progressive media streams use an idle timeout so long
+				// downloads are not cut off while bytes keep arriving.
+				resp.stream.idleTimeout = timeout
+				ft.reset(timeout)
+			}
 		}
 		return resp, ft.timeoutErr(err)
 	case "data":

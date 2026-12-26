@@ -49,11 +49,13 @@ type Stream struct {
 	err    error
 	buf    []byte
 
-	// ft is the fetch timeout of a streamed navigation (download.go);
-	// strictEOF: a truncated body ends with io.ErrUnexpectedEOF
-	// (downloads), not io.EOF
-	ft        *fetchTimer
-	strictEOF bool
+	// ft is the fetch timeout (download.go); idleTimeout, when > 0,
+	// resets ft on every chunk read (DestMedia streams); strictEOF: a
+	// truncated body ends with io.ErrUnexpectedEOF (downloads, live),
+	// not io.EOF.
+	ft          *fetchTimer
+	idleTimeout time.Duration
+	strictEOF   bool
 
 	// tap is the Observer's view of the body (observer.go): chunks,
 	// then the end once
@@ -212,6 +214,9 @@ func (s *Stream) Next() ([]byte, error) {
 	}
 	k, err := s.read(s.buf)
 	if k > 0 {
+		if s.idleTimeout > 0 {
+			s.ft.reset(s.idleTimeout)
+		}
 		s.account(s.buf[:k])
 		if s.tap != nil {
 			s.tap(s.buf[:k], nil)

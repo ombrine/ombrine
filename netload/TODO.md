@@ -530,12 +530,7 @@ Use our implementation where it is the more secure one.
   context.WithTimeout; keep that when refactoring Fetch.
 
 ## Media streams (media pipeline agent, 2026-12-23)
-- `<video>/<audio>` downloads (webapi/media.go startFetch, Dest=DestMedia,
-  FetchStream) run under the loader's whole-fetch Timeout (60 s): a long
-  progressive download is cut and resumed with `Range: bytes=N-` (up to 8
-  times); a server without range support loses the rest. Wanted: for
-  DestMedia streams an idle (no bytes for N s) timeout instead of a
-  whole-fetch one, as Chromium's media loader has no total timeout.
+- Done (2026-12-25): `DestMedia` streams (`FetchStream`, non-Live, non-Download) now reset their `fetchTimer` on every chunk read (`Stream.idleTimeout` in stream.go/download.go/netload.go), so active progressive `<video>/<audio>` downloads outlive `Loader.Timeout` while stalled ones still time out with `ErrTimeout`.
 - Media requests carry `Range: bytes=0-` like Chromium (206 responses);
   check that the HTTP cache stores and serves them (not verified).
 - Security review CK-1..CK-3 (fixed on the webapi side): `<video>/<audio>/<track>` requests now
