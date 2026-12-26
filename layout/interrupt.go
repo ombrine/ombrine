@@ -147,6 +147,39 @@ func splitPoint(s string, target int) int {
 // computed in pieces (lineBreaksLong).
 var lineBreakChunk = 64 << 10
 
+// lineBreakScanLimit bounds how far past lineBreakChunk lineBreaksLong
+// scans for an exact ASCII split point before falling back to a
+// context-overlapped split, so huge non-letter runs still poll.
+var lineBreakScanLimit = 4096
+
+const lineBreakOverlap = 128
+
+func runeFloor(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	if i >= len(s) {
+		return len(s)
+	}
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
+}
+
+func runeCeil(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	if i >= len(s) {
+		return len(s)
+	}
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return i
+}
+
 // lineBreaksLong is text.LineBreaks for paragraphs of any length. Long
 // paragraphs are split where UAX #14 decides locally, so that the pieces'
 // breaks are exactly the paragraph's breaks, and the layout polls between
@@ -157,6 +190,11 @@ var lineBreakChunk = 64 << 10
 //   - between two ASCII letters (no break unless every letter pair may
 //     break, with line-break: anywhere or word-break: break-all).
 //
+// If no exact split point appears within lineBreakScanLimit bytes (e.g. a
+// huge run of digits, punctuation, CJK or emoji), the paragraph is split
+// at a rune boundary and broken with lineBreakOverlap bytes of surrounding
+// context so that polling stays bounded on all inputs.
+//
 // The end of a piece is reported as a mandatory break by text.LineBreaks;
 // it is corrected to what the split point really is.
 func (t *Tree) lineBreaksLong(s string, opts text.LineBreakOptions) []text.Break {
@@ -165,11 +203,13 @@ func (t *Tree) lineBreaksLong(s string, opts text.LineBreakOptions) []text.Break
 	}
 	letter := func(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
 	var out []text.Break
+	prevApprox := false
 	for start := 0; start < len(s); {
 		end := len(s)
-		kind := 0 // 0: end of text, 1: after LF, 2: after "letter SP", 3: between letters
+		kind := 0 // 0: end of text or approx split, 1: after LF, 2: after "letter SP", 3: between letters
 		if start+lineBreakChunk < len(s) {
-			for i := start + lineBreakChunk; i < len(s); i++ {
+			scanEnd := min(len(s), start+lineBreakChunk+lineBreakScanLimit)
+			for i := start + lineBreakChunk; i < scanEnd; i++ {
 				switch {
 				case s[i-1] == '\n':
 					kind = 1
@@ -183,8 +223,22 @@ func (t *Tree) lineBreaksLong(s string, opts text.LineBreakOptions) []text.Break
 				end = i
 				break
 			}
+			if kind == 0 && scanEnd < len(s) {
+				if e := runeCeil(s, scanEnd); e+lineBreakOverlap < len(s) {
+					end = e
+				}
+			}
 		}
-		bs := text.LineBreaks(s[start:end], opts)
+		approxEnd := kind == 0 && end < len(s)
+		lo := start
+		if prevApprox {
+			lo = runeFloor(s, max(0, start-lineBreakOverlap))
+		}
+		hi := end
+		if approxEnd {
+			hi = runeCeil(s, min(len(s), end+lineBreakOverlap))
+		}
+		bs := text.LineBreaks(s[lo:hi], opts)
 		if n := len(bs); n > 0 && kind != 0 {
 			switch kind {
 			case 2:
@@ -197,13 +251,28 @@ func (t *Tree) lineBreaksLong(s string, opts text.LineBreakOptions) []text.Break
 				}
 			}
 		}
-		for i := range bs {
-			bs[i].Pos += start
-		}
 		if out == nil {
-			out = make([]text.Break, 0, len(bs)*(len(s)/max(1, end-start)+1))
+			est := len(bs) * (len(s)/max(1, end-start) + 1)
+			if est > len(s)+1 {
+				est = len(s) + 1
+			}
+			out = make([]text.Break, 0, est)
 		}
-		out = append(out, bs...)
+		if !prevApprox && !approxEnd {
+			for i := range bs {
+				bs[i].Pos += start
+			}
+			out = append(out, bs...)
+		} else {
+			for _, b := range bs {
+				pos := lo + b.Pos
+				if pos > start && pos <= end {
+					b.Pos = pos
+					out = append(out, b)
+				}
+			}
+		}
+		prevApprox = approxEnd
 		t.tickN(pollPerChunk)
 		start = end
 	}

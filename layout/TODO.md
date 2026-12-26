@@ -1818,6 +1818,9 @@ runs, so neither Stop nor the memory governor (`Page.StopOutOfMemory`)
 cuts it. Wanted: bound the work and memory per inline run (cap the text
 laid out per run, or lay out unbroken runs in slices without
 concatenating), and an abort flag the engine can raise outside script.
+Partial (2026-12-25): `lineBreaksLong` (interrupt.go) now splits and polls
+on huge non-letter runs (digits, punctuation, CJK, emoji) using a bounded
+scan window and context overlap.
 
 ## image-orientation (imgorient, 2026-12-24)
 
