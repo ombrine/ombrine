@@ -123,6 +123,29 @@ func (w *worker) flushRGBA8(live uint64) {
 		}
 		return
 	}
+	if t.over >= overAddOne {
+		rgbSA, aSA := t.over == overAddSA || t.over == overAddSAA, t.over == overAddSAA
+		for live != 0 {
+			i := bits.TrailingZeros64(live) & 63
+			live &= live - 1
+			o := t.layer + int(b.Y[i])*t.stride + int(b.X[i])*4
+			p := data[o : o+4 : o+4]
+			sa := clamp01(a[i])
+			s0, s1, s2 := clamp01(r[i]), clamp01(g[i]), clamp01(bl[i])
+			sf, sfa := float32(1), float32(1)
+			if rgbSA {
+				sf = sa
+			}
+			if aSA {
+				sfa = sa
+			}
+			p[0] = to8(float32(s0*sf) + u8f[p[0]])
+			p[1] = to8(float32(s1*sf) + u8f[p[1]])
+			p[2] = to8(float32(s2*sf) + u8f[p[2]])
+			p[3] = to8(float32(sa*sfa) + u8f[p[3]])
+		}
+		return
+	}
 	rgbSA, aSA := t.over == overStraight || t.over == overStraightA, t.over == overStraightA
 	for live != 0 {
 		i := bits.TrailingZeros64(live) & 63
@@ -153,16 +176,29 @@ func (w *worker) flushRGBA8(live uint64) {
 
 // overMode classifies the blend fast path (see blend).
 func overMode(bs *BlendState) uint8 {
-	if bs.EqRGB != FUNC_ADD || bs.EqAlpha != FUNC_ADD || bs.DstRGB != ONE_MINUS_SRC_ALPHA || bs.DstAlpha != ONE_MINUS_SRC_ALPHA {
+	if bs.EqRGB != FUNC_ADD || bs.EqAlpha != FUNC_ADD {
 		return overNone
 	}
-	switch {
-	case bs.SrcRGB == ONE && bs.SrcAlpha == ONE:
-		return overPremul
-	case bs.SrcRGB == SRC_ALPHA && bs.SrcAlpha == ONE:
-		return overStraight
-	case bs.SrcRGB == SRC_ALPHA && bs.SrcAlpha == SRC_ALPHA:
-		return overStraightA
+	if bs.DstRGB == ONE_MINUS_SRC_ALPHA && bs.DstAlpha == ONE_MINUS_SRC_ALPHA {
+		switch {
+		case bs.SrcRGB == ONE && bs.SrcAlpha == ONE:
+			return overPremul
+		case bs.SrcRGB == SRC_ALPHA && bs.SrcAlpha == ONE:
+			return overStraight
+		case bs.SrcRGB == SRC_ALPHA && bs.SrcAlpha == SRC_ALPHA:
+			return overStraightA
+		}
+		return overNone
+	}
+	if bs.DstRGB == ONE && bs.DstAlpha == ONE {
+		switch {
+		case bs.SrcRGB == ONE && bs.SrcAlpha == ONE:
+			return overAddOne
+		case bs.SrcRGB == SRC_ALPHA && bs.SrcAlpha == ONE:
+			return overAddSA
+		case bs.SrcRGB == SRC_ALPHA && bs.SrcAlpha == SRC_ALPHA:
+			return overAddSAA
+		}
 	}
 	return overNone
 }
@@ -172,6 +208,9 @@ const (
 	overPremul
 	overStraight  // rgb * src alpha, alpha * 1
 	overStraightA // rgb and alpha * src alpha
+	overAddOne    // ONE, ONE
+	overAddSA     // SRC_ALPHA, ONE (alpha ONE, ONE)
+	overAddSAA    // SRC_ALPHA, ONE (alpha SRC_ALPHA, ONE)
 )
 
 func clamp4(v [4]float32) [4]float32 {
