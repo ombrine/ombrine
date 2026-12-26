@@ -50,9 +50,11 @@ func (p *painter) paintText(it *ditem) {
 		if s.Blur <= 0 && !hasColorGlyphs(fr.glyphs) {
 			p.drawRun(fr, geom.Pt(ox+s.OffsetX, base+s.OffsetY), s.Color)
 			p.paintDecorations(it, s.OffsetX, s.OffsetY, &s.Color)
+			p.paintEmphasisShadow(it, cs, ox, base, s)
 			continue
 		}
 		p.shadowRun(fr, origin, s)
+		p.paintEmphasisShadow(it, cs, ox, base, s)
 	}
 	// find-in-page highlights, then the selection highlight (below the text)
 	if p.hl != nil {
@@ -60,12 +62,14 @@ func (p *painter) paintText(it *ditem) {
 	}
 	var selRect geom.Rect
 	var selColor *css.Color
+	var selX0, selX1 float64
 	if p.sel.ok {
 		if a, b, ok := p.t.fragSelection(fr, p.sel); ok {
 			x0, x1 := fragXAt(fr, a), fragXAt(fr, b)
 			if x1 < x0 {
 				x0, x1 = x1, x0
 			}
+			selX0, selX1 = x0, x1
 			selRect = geom.Rect{Min: geom.Pt(ox+x0, it.oy+fr.y), Max: geom.Pt(ox+x1, it.oy+fr.y+fr.h)}
 			bg, fg := p.selectionColors(it.box, cs)
 			if !bg.IsTransparent() {
@@ -88,7 +92,7 @@ func (p *painter) paintText(it *ditem) {
 		p.fillStrokeRun(fr, origin, *selColor, sw, ssc, strokeFirst)
 		p.c.Restore()
 	}
-	p.paintEmphasis(it, cs, ox, base) // emphasis.go
+	p.paintEmphasis(it, cs, ox, base, selColor, selX0, selX1) // emphasis.go
 	p.paintDecorationsKind(it, 0, 0, nil, css.TextDecorationLineThrough)
 }
 

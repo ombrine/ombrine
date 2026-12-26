@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"browser/css"
+	"browser/gfx"
 	"browser/gfx/text"
 	"browser/internal/geom"
 )
@@ -170,8 +171,9 @@ func emphasisCenters(fr *frag, fn func(x float64)) {
 }
 
 // paintEmphasis paints the emphasis marks of a text fragment whose glyph
-// origin is (ox, base).
-func (p *painter) paintEmphasis(it *ditem, cs *css.ComputedStyle, ox, base float64) {
+// origin is (ox, base). When selColor is non-nil and text-emphasis-color is
+// currentcolor, marks whose center falls within [selX0, selX1] use selColor.
+func (p *painter) paintEmphasis(it *ditem, cs *css.ComputedStyle, ox, base float64, selColor *css.Color, selX0, selX1 float64) {
 	fr := it.fr
 	if cs.TextEmphasisStyle.Shape == css.TextEmphasisNone || fr.font == nil || len(fr.glyphs) == 0 {
 		return
@@ -183,7 +185,8 @@ func (p *painter) paintEmphasis(it *ditem, cs *css.ComputedStyle, ox, base float
 	if p.t.print != nil {
 		col = p.t.printTextColor(col, cs) // paged.go
 	}
-	if col.IsTransparent() {
+	recolorSel := selColor != nil && cs.TextEmphasisColor.Current && !selColor.IsTransparent()
+	if col.IsTransparent() && !recolorSel {
 		return
 	}
 	m := p.emphasisMark(cs)
@@ -197,8 +200,52 @@ func (p *painter) paintEmphasis(it *ditem, cs *css.ComputedStyle, ox, base float
 	}
 	paint := solid(col)
 	emphasisCenters(fr, func(x float64) {
+		if recolorSel && x >= selX0 && x <= selX1 {
+			text.DrawText(p.c, m.glyphs, geom.Pt(ox+x-m.center, y), solid(*selColor))
+			return
+		}
+		if col.IsTransparent() {
+			return
+		}
 		text.DrawText(p.c, m.glyphs, geom.Pt(ox+x-m.center, y), paint)
 	})
+}
+
+// paintEmphasisShadow paints text-shadow s cast by the emphasis marks of
+// a text fragment (matching Blink's shadow looper).
+func (p *painter) paintEmphasisShadow(it *ditem, cs *css.ComputedStyle, ox, base float64, s css.Shadow) {
+	fr := it.fr
+	if !hasEmphasis(cs) || fr.font == nil || len(fr.glyphs) == 0 || s.Color.IsTransparent() {
+		return
+	}
+	m := p.emphasisMark(cs)
+	if !m.ok {
+		return
+	}
+	ea, ed := textEmBox(fr.font, inVerticalFlow(fr.box))
+	y := base - ea - m.descent
+	if !cs.TextEmphasisOver() {
+		y = base + ed + m.ascent
+	}
+	if s.Blur <= 0 && !hasColorGlyphs(m.glyphs) {
+		paint := solid(s.Color)
+		emphasisCenters(fr, func(x float64) {
+			text.DrawText(p.c, m.glyphs, geom.Pt(ox+x-m.center+s.OffsetX, y+s.OffsetY), paint)
+		})
+		return
+	}
+	mat := p.c.Transform()
+	sc := p.deviceScale()
+	cb := p.c.ClipBounds()
+	k := (cb.W()+cb.H())/sc + fr.w + 6*s.Blur + 100
+	p.c.Save()
+	d := mat.ApplyVec(geom.Pt(s.OffsetX-k, s.OffsetY))
+	p.c.SetShadow(gfx.Shadow{OffsetX: d.X, OffsetY: d.Y, Blur: s.Blur * sc, Color: nrgba(s.Color)})
+	paint := solid(css.Color{R: s.Color.R, G: s.Color.G, B: s.Color.B, A: 255})
+	emphasisCenters(fr, func(x float64) {
+		text.DrawText(p.c, m.glyphs, geom.Pt(ox+x-m.center+k, y), paint)
+	})
+	p.c.Restore()
 }
 
 // textEmBox returns the em box of text in font f above and below its

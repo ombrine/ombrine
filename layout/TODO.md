@@ -1841,9 +1841,9 @@ scan window and context overlap.
 - Implemented in emphasis.go (marks painted by paintText, line spacing by
   emphasisShift from finish, matched against Chromium 156 in
   testdata/oracle/{paint,inline,writing-mode,css}/text-emphasis-*).
-- Marks cast no text-shadow (Blink draws them with the text's shadow
-  looper) and are not recoloured inside a ::selection highlight (not
-  compared with Chromium).
+- Done (2026-12-25): marks now cast `text-shadow` (paintEmphasisShadow) and
+  recolour inside `::selection` when `text-emphasis-color` is `currentcolor`
+  (emphasis.go, painttext.go).
 - Vertical writing modes: marks go around the em box centred on the
   central baseline; Chromium puts circle marks up to 2px further from
   the text than ours (dot marks match), see the tolerance of
