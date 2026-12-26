@@ -137,16 +137,17 @@ type Engine struct {
 	clock rtc.Clock
 	sleep func(time.Duration)
 
-	mu        sync.Mutex
-	closed    bool
-	playouts  []*playout
-	outDevice string
-	reopenOut bool
-	rendering bool
-	renderEnd chan struct{} // closed when the render loop exits
-	mics      map[string]*micDevice
-	stats     Stats
-	curOut    Output // the render loop's output, closed by Close to unblock Write
+	mu         sync.Mutex
+	closed     bool
+	playouts   []*playout
+	outDevice  string
+	reopenOut  bool
+	rendering  bool
+	renderEnd  chan struct{} // closed when the render loop exits
+	mics       map[string]*micDevice
+	stats      Stats
+	curOut     Output       // the render loop's output, closed by Close to unblock Write
+	outLatency atomic.Int64 // live Output.Latency() in nanoseconds while rendering (0: use targetLatency)
 
 	// refOwner is the microphone whose capture loop feeds the echo
 	// reference to the processors while the render loop is not running
@@ -346,6 +347,7 @@ func (e *Engine) renderLoop(end chan struct{}) {
 		e.mu.Lock()
 		e.curOut = nil
 		e.mu.Unlock()
+		e.outLatency.Store(0)
 	}()
 	mix := make([]float32, frame10*outChannels)
 	buf := make([]float32, frame10*outChannels)
@@ -414,7 +416,11 @@ func (e *Engine) renderLoop(end chan struct{}) {
 		for _, p := range procs {
 			p.AnalyzeRender(ref)
 		}
-		low := out.Latency() < 5*time.Millisecond
+		lat := out.Latency()
+		if lat > 0 {
+			e.outLatency.Store(int64(lat))
+		}
+		low := lat < 5*time.Millisecond
 		_, err := out.Write(mix)
 		e.count(func(s *Stats) {
 			s.RenderTicks++
@@ -653,7 +659,11 @@ func (m *micDevice) feedReference(ref []float32, procs *[]Processor) {
 // streamDelay estimates the echo path delay for the canceller: what is
 // queued in the output plus the input's own buffering.
 func (m *micDevice) streamDelay() time.Duration {
-	return m.in.Latency() + targetLatency
+	outLat := time.Duration(m.e.outLatency.Load())
+	if outLat <= 0 {
+		outLat = targetLatency
+	}
+	return m.in.Latency() + outLat
 }
 
 // reopen tries to reopen a failed input; false when it cannot.

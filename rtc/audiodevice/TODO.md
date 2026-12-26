@@ -9,8 +9,7 @@ Open (RX):
 - AUDIO-PROC request below, first item: ProcessorConfig has no OS-processing flags yet; the
   engine wiring passes audioproc.Config directly for now. Add an `OS` field when CAPTURE exposes
   ptypes.AudioProcessingFlags through Input.
-- streamDelay is input latency + the 20 ms output target, not the live output latency; feed the
-  render loop's Output.Latency() through once measured on real devices.
+- DONE (2026-12-25): `streamDelay()` now uses live `Output.Latency()` sampled by the render loop (falling back to 20 ms `targetLatency` when not rendering; `TestStreamDelayUsesLiveOutputLatency`).
 - Microphone sources share the first opener's processing options; Chromium runs separate
   processing per constraint set.
 - Input is closed only by its own loop; a Read that never returns would keep the loop alive
