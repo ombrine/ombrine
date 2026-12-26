@@ -72,6 +72,37 @@ func TestOptionalContentOCMDAllOn(t *testing.T) {
 	}
 }
 
+func TestOptionalContentASView(t *testing.T) {
+	// OCG 5: BaseState ON, /AS /Event /View sets it OFF via /Usage /View /ViewState /OFF (e.g. print-only watermark).
+	// OCG 6: in /OFF, /AS /Event /View sets it ON via /Usage /View /ViewState /ON (screen-only layer).
+	// OCG 7: BaseState ON, /AS /Event /Print only (ViewState absent) -> stays ON when viewing.
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R 7 0 R] /D << /BaseState /ON /OFF [6 0 R] /AS [" +
+			"<< /Event /View /OCGs [5 0 R 6 0 R] /Category [/View] >> " +
+			"<< /Event /Print /OCGs [7 0 R] /Category [/Print] >>" +
+			"] >> >> >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Properties << /PrintOnly 5 0 R /ScreenOnly 6 0 R /NoPrint 7 0 R >> >> >>",
+		stream("", ""+
+			"/OC /PrintOnly  BDC 1 0 0 rg 5 5 20 20 re f EMC "+
+			"/OC /ScreenOnly BDC 0 1 0 rg 35 5 20 20 re f EMC "+
+			"/OC /NoPrint    BDC 0 0 1 rg 65 5 20 20 re f EMC"),
+		"<< /Type /OCG /Name (print-only) /Usage << /View << /ViewState /OFF >> /Print << /PrintState /ON >> >> >>",
+		"<< /Type /OCG /Name (screen-only) /Usage << /View << /ViewState /ON >> /Print << /PrintState /OFF >> >> >>",
+		"<< /Type /OCG /Name (no-print) /Usage << /Print << /PrintState /OFF >> >> >>",
+	}
+	img := render(t, buildPDF(objs, ""), 1)
+	if p := px(img, 15, 85); !near(p, 255, 255, 255) {
+		t.Errorf("PrintOnly layer should be hidden in view mode, got %v", p)
+	}
+	if p := px(img, 45, 85); !near(p, 0, 255, 0) {
+		t.Errorf("ScreenOnly layer should be visible in view mode, got %v", p)
+	}
+	if p := px(img, 75, 85); !near(p, 0, 0, 255) {
+		t.Errorf("NoPrint layer (Event=Print only) should stay visible in view mode, got %v", p)
+	}
+}
+
 func TestOptionalContentVEHostile(t *testing.T) {
 	// Cyclic /VE array (object 6 references itself) and deeply nested /VE array
 	// must not panic or hang.

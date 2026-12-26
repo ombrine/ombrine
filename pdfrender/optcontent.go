@@ -7,16 +7,21 @@ import (
 // Optional content (PDF 32000-1 8.11): marked content tagged /OC, form
 // and image XObjects and annotations with an /OC entry are hidden when
 // their optional content group (or membership dictionary) is off in the
-// document's default configuration (/OCProperties /D). Both /OCGs + /P
-// and /VE visibility expressions are evaluated.
+// document's default viewing configuration (/OCProperties /D, including
+// /AS /Event /View usage rules). Both /OCGs + /P and /VE visibility
+// expressions are evaluated.
 
 const (
 	maxOCGs    = 4096
+	maxASRules = 256
+	maxASCats  = 32
 	maxVEDepth = 32
 	maxVENodes = 1024
 )
 
-// ocState returns the OCGs that are off by default (computed once).
+// ocState returns the OCGs that are off in the default viewing
+// configuration (computed once), after /BaseState, /ON, /OFF and /AS
+// usage application rules for /Event /View.
 func (r *Renderer) ocState() map[pdfread.Ref]bool {
 	r.ocOnce.Do(func() {
 		d := r.doc
@@ -49,6 +54,45 @@ func (r *Renderer) ocState() map[pdfread.Ref]bool {
 		} else {
 			for _, ref := range refs(def["OFF"]) {
 				off[ref] = true
+			}
+		}
+		// Apply /AS usage application rules for /Event /View (8.11.4.4).
+		for i, entry := range d.Array(def["AS"]) {
+			if i >= maxASRules {
+				break
+			}
+			as := d.Dict(entry)
+			if as == nil || d.Name(as["Event"]) != "View" {
+				continue
+			}
+			hasView := false
+			for j, c := range d.Array(as["Category"]) {
+				if j >= maxASCats {
+					break
+				}
+				if d.Name(c) == "View" {
+					hasView = true
+					break
+				}
+			}
+			if !hasView {
+				continue
+			}
+			for _, ref := range refs(as["OCGs"]) {
+				ocg := d.Dict(ref)
+				if ocg == nil {
+					continue
+				}
+				view := d.Dict(d.Dict(ocg["Usage"])["View"])
+				if view == nil {
+					continue
+				}
+				switch d.Name(view["ViewState"]) {
+				case "OFF":
+					off[ref] = true
+				case "ON":
+					delete(off, ref)
+				}
 			}
 		}
 		r.ocOff = off

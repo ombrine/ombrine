@@ -22,8 +22,9 @@
   face is installed.
 - Optional content: the default configuration (/D BaseState, ON, OFF) hides
   marked content, XObjects and annotations; OCMD /VE visibility expressions
-  are evaluated (done 2026-12-25). /Usage (print/view states) and /AS
-  auto-states are not evaluated yet.
+  and /AS /Event /View (/Usage /View /ViewState) auto-states are evaluated
+  (done 2026-12-25). /Event /Print auto-states (for RenderOptions.Print)
+  and /Zoom usage rules are not evaluated yet.
 - Shading types 4–7 are tessellated (8x8 per patch) and Gouraud-filled;
   very large meshes stop at the budget.
 - Dev-only oracle: TestCorpusRender (PDFRENDER_CORPUS, PDFRENDER_OUT)
