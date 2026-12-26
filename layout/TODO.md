@@ -1025,28 +1025,18 @@ layout's own work while recording (amazon.fr results page, lab, par 16):
   (wikipedia: cold layout 880 -> 650 ms, warm 650 -> 445 ms on a lab host).
 - Still costly on wikipedia: the scrollbar-gutter passes (collectGutters
   finds overflow: auto dropdowns, a whole new layoutPass follows; Chromium
-  re-lays out only the scroll container) and float-heavy BFCs, whose
-  children miss cachedLayout whenever the BFC has any float
-  (`f.floats > 0`), so the second and third passes redo most of the article.
+  re-lays out only the scroll container). (Done: float-heavy BFCs now use
+  the float-aware `qRel` layout cache below.)
 - Style sharing is blocked by carrier.swap keyed by style pointer (see
   css/TODO.md, cold-render).
-- lineBreaker.finish / sliceGlyphs allocate a fresh glyph slice per text
-  fragment (80-byte Glyph structs): ~20% of wikipedia layout time with GC.
+- (Done for LTR: LTR fragments share their item's glyphs, see Memory and
+  allocation above; RTL/justified/tab-stop fragments still copy.)
 
 amazon-settle (2026-12-23), for the layout owners:
-- Image arrivals still lay out from scratch (engine passes prev=nil on
-  resGen bumps other than animations): on the amazon results page 3-5
-  from-scratch layouts per 2 s while lazy images arrive. The prebuild
-  cleanWalk (prebuild.go) only compares styles, attributes and children,
-  so a reused `<img>` subtree would keep its broken/loading box; checking
-  the element's current image (elementImage / res.Image vs ob.repl.img,
-  svgDoc, broken) in cleanWalk for kindReplaced `<img>` boxes (other
-  replaced kinds and pseudo/marker images are already volAny) would let
-  engine pass the previous tree after image arrivals. CSS background
-  images are read at paint time; check the display list does not cache
-  "not loaded" for them before relying on it.
-- Band hashing (bands.go hashReflect, reflection) is ~3% of the amazon
-  results scroll step after the restyle fixes (perf-incremental-2).
+- (Done: `Tree.NoteImagesChanged` + `prebuild.go` reuse unchanged subtrees
+  across image arrivals, see dogfix-layout-incremental above.)
+- (Done: `stylehash_gen.go` replaced `hashReflect` reflection, see Layout
+  perf below.)
 
 ## Hash-based reuse (review)
 
@@ -1064,15 +1054,11 @@ amazon-settle (2026-12-23), for the layout owners:
   (an exact comparison would keep every band's display items); its output
   is never exposed to pages.
 - Allocation volume (GC costs ~1 CPU-s per GB allocated in the amazon-search
-  scenario; perf-gc-alloc): after presizing display list rebuilds, the top
-  allocation site is builder.newBox (6 GB per run, 20%): Box is 944 bytes
-  (1 KB size class). Moving the rarely used groups (grid tracks/names,
-  table data, multicol/vertical, scrolling, intrinsic-size caches, prebuild
-  snapshots) into lazily allocated side structs would roughly halve it.
-  Next: inline text (lineBreaker.finish frags, sliceGlyphs copies with
-  text.Glyph at 80 bytes, collectInline items, segment parts: ~5 GB),
-  layoutDone entries (0.5 GB), bandScan per-band item slices (0.4 GB, could
-  be presized from the band's previous items).
+  scenario; perf-gc-alloc): (Done: `Box` shrunk 944 -> 680 -> 568 B via
+  `boxRare`/`gridData`, LTR glyph sharing removed `sliceGlyphs` copies; see
+  Memory and allocation above.) Still left: `layoutDone` entries (0.5 GB),
+  `bandScan` per-band item slices (0.4 GB, could be presized from the
+  band's previous items).
 - Block-in-inline margins (dogfood round 2, social): a block inside an inline
   (`<div style="margin-bottom:10px"></div><a><p style="margin:12px 0">`) does
   not collapse its margins with siblings outside the inline (ours: p at 342,
@@ -1143,9 +1129,8 @@ amazon-settle (2026-12-23), for the layout owners:
   per-image frame counter) to key on; (2) keys use absolute world
   matrices, so a blurred layer that scrolls with the page misses on each
   new offset (keying on transforms relative to the group plus the integer
-  device offset would let scrolling reuse it); (3) backdrop-filter is not
-  implemented at all (css parses it; the repro's glass panel paints
-  nothing behind it); (4) inset box-shadows are not cached.
+  device offset would let scrolling reuse it); (3) (Done: `backdrop-filter`
+  implemented in backdrop.go); (4) inset box-shadows are not cached.
 
 ## dogfix-dev (2026-12-23): small mutations on large documents
 
@@ -1241,19 +1226,18 @@ Left (measured on he.wikipedia ירושלים, lab, footnote click: still
   the fragment scroll's synchronous layout, :target, Vector's hashchange
   class toggles, the frame). Each is incremental, but each walks the
   ancestors of every change and re-runs the grid of the page.
-- Border-collapse tables are never carried (`shallowEq`: collapsedBorder
-  and `border-collapse: collapse` cells) nor prebuilt: all td/th of the
-  wikitables are rebuilt and laid out in every relayout (~3900 cell boxes
-  per footnote click), and their sections with them.
+- Border-collapse tables: unchanged tables are now prebuilt as a whole
+  (`volCollapse` stops at the table wrapper, see Layout perf below); cells
+  of a changed table are still rebuilt and not carried.
 - Table cells are measured (forcedH -1) and then laid out at the row
   height: the single-entry cache thrashes between the two (~3000
   cbH/forcedH misses per click). A second entry, or reusing the auto
   layout when the content is top-aligned and nothing refers to the
   forced height, would fix it (sizeOnlyHit only covers h == forcedH).
-- The many fresh boxes per relayout (p, section, figure, sup.mw-ref) need
-  a closer look: Parsoid's reference counters (`counter-increment:
-  mw-Ref`, `::after { content: counter() }`) make subtrees volatile for
-  prebuild; check whether carry also refuses them.
+- Parsoid's reference counters (`counter-increment: mw-Ref`,
+  `::after { content: counter() }`): checked — `prebuild` marks non-`list-item`
+  counters `volAny`, while `carry` (`shallowEq`) does carry them once rebuilt
+  with matching generated text.
 - After layout: the hit index (hitindex.go) and the display list are
   rebuilt after every relayout (~50 ms + ~55 ms per click on the repro);
   tile repaint after the fragment scroll 150–270 ms (perf agents' area:
@@ -1501,9 +1485,9 @@ Left:
   viewport-sticky box moves (it probes `SetScroll` + `BorderBox`). An export of each viewport-sticky
   box's constraints (sticky rect, containing-block rect, insets; Chromium's StickyPositionConstraints)
   plus a way to paint it into its own layer would let the compositor position them.
-- `PaintViewportLayer` without the viewport scrollbars (the compositor replays its own replica of
-  `classicBar`/overlay bars and verifies it against layout's pixels every commit; an option to skip
-  them, or a scrollbar geometry/colour export, would remove the verification).
+- DONE: `PaintViewportLayerBar(c, dirty, bar bool)` (bands.go) paints the
+  viewport layer without the viewport scrollbars (bar false) or the bars
+  alone (bar true).
 - DONE (see "Paint-side memos"): direct-paint scroll blit: ViewItems hashes differ between offsets
   exactly for what moves with the viewport.
 - Off-loop raster of tile bands: a recording of the scrolling layer that holds no *Box / spatial /
