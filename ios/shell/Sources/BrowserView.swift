@@ -40,7 +40,7 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
         self.shell = shell
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
-        isOpaque = true
+        isOpaque = false
         backgroundColor = .clear
         layer.contentsGravity = .resize
 
@@ -231,12 +231,18 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
         let uni = KeyMap.unicodeScalar(for: key)
 
         // When a text field has focus and no Ctrl/Cmd/Alt modifier is pressed,
-        // let UIKit's UITextInput handle normal character typing (IME, dead keys).
+        // let UIKit's UITextInput handle IME composition (including Backspace,
+        // Return, and navigation keys) and normal character typing.
         let hasShortcutMod = key.modifierFlags.contains(.command)
             || key.modifierFlags.contains(.control)
             || key.modifierFlags.contains(.alternate)
-        if isFirstResponder && mirror.state != nil && !hasShortcutMod && uni >= 0x20 && kc != KeyMap.keycodeBackspace && kc != KeyMap.keycodeEnter {
-            return false
+        if isFirstResponder && !hasShortcutMod {
+            if mirror.hasMarkedText {
+                return false
+            }
+            if mirror.state != nil && uni >= 0x20 && kc != KeyMap.keycodeBackspace && kc != KeyMap.keycodeEnter {
+                return false
+            }
         }
         guard kc != 0 || uni != 0 else { return false }
 

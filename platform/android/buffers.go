@@ -4,6 +4,7 @@ package android
 
 import (
 	"errors"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -18,9 +19,11 @@ import (
 // On iOS (mmapPool, below), the Go engine and Swift shell share one
 // address space. Frames are allocated outside the Go heap via anonymous
 // MAP_PRIVATE syscall.Mmap so the Go GC never moves or frees them.
-// BUFFERS carries per-buffer (addr, size) pairs with nfds=0, and old
+// BUFFERS carries per-buffer (addr, size) pairs with nfds=0. Old
 // generations are unmapped only once the shell acknowledges a frame from
-// a newer generation.
+// a newer generation during a live connection; on disconnect, remaining
+// mappings are left in place (bounded across reconnects) so in-flight
+// Swift readers or retained CoreAnimation layers never fault.
 type frameBufferPool interface {
 	alloc(c *conn, bw, bh, stride int, gen uint32) error
 	pixelBuf(bi int) []byte
@@ -28,11 +31,19 @@ type frameBufferPool interface {
 	close()
 }
 
-// Bounds on unacknowledged retired generations in mmapPool so rapid
-// unacknowledged resizes cannot exhaust address space or RAM.
+// Bounds on unacknowledged retired generations and generations retained
+// across disconnects in mmapPool so rapid unacknowledged resizes or
+// reconnect loops cannot exhaust address space or RAM.
 const (
 	maxRetiredGens  = 8
 	maxRetiredBytes = 256 << 20
+)
+
+var (
+	retainedMu    sync.Mutex
+	retainedGens  int
+	retainedBytes int
+	retainedBufs  [][]byte // kept mapped after disconnect; never unmapped in production
 )
 
 type retiredGen struct {
@@ -59,8 +70,14 @@ func (p *mmapPool) alloc(c *conn, bw, bh, stride int, gen uint32) error {
 	if bufSize <= 0 || totalSize <= 0 {
 		return errors.New("android: invalid frame buffer size")
 	}
+	retainedMu.Lock()
+	rGens, rBytes := retainedGens, retainedBytes
+	retainedMu.Unlock()
+	if rGens >= maxRetiredGens || (rBytes > 0 && rBytes+totalSize > maxRetiredBytes) {
+		return errors.New("android: too many retained frame buffer generations")
+	}
 	if p.cur != nil {
-		if len(p.retired) >= maxRetiredGens || p.retiredBytes+p.curBytes > maxRetiredBytes {
+		if rGens+len(p.retired) >= maxRetiredGens || rBytes+p.retiredBytes+p.curBytes > maxRetiredBytes {
 			return errors.New("android: too many unacknowledged frame buffer generations")
 		}
 	}
@@ -75,13 +92,6 @@ func (p *mmapPool) alloc(c *conn, bw, bh, stride int, gen uint32) error {
 		}
 		bufs[i] = mem
 	}
-	if p.cur != nil {
-		p.retired = append(p.retired, retiredGen{gen: p.curGen, bufs: p.cur, bytes: p.curBytes})
-		p.retiredBytes += p.curBytes
-	}
-	p.cur = bufs
-	p.curGen = gen
-	p.curBytes = totalSize
 
 	e := new(enc).i32(bw).i32(bh).i32(stride).u32(gen).u32(numBuffers).i32(totalSize)
 	for _, b := range bufs {
@@ -89,8 +99,21 @@ func (p *mmapPool) alloc(c *conn, bw, bh, stride int, gen uint32) error {
 		e.u64(addr).u64(uint64(len(b)))
 	}
 	if !c.send(gBuffers, e.b) {
+		// BUFFERS was never delivered over the closed socket, so the shell
+		// cannot hold any reference to these newly mapped buffers.
+		for _, b := range bufs {
+			_ = syscall.Munmap(b)
+		}
 		return errClosed
 	}
+
+	if p.cur != nil {
+		p.retired = append(p.retired, retiredGen{gen: p.curGen, bufs: p.cur, bytes: p.curBytes})
+		p.retiredBytes += p.curBytes
+	}
+	p.cur = bufs
+	p.curGen = gen
+	p.curBytes = totalSize
 	return nil
 }
 
@@ -102,8 +125,8 @@ func (p *mmapPool) pixelBuf(bi int) []byte {
 }
 
 // onAck unmaps all retired generations strictly older than ackGen: once
-// the shell has acknowledged a frame from ackGen, it no longer reads any
-// earlier buffer set.
+// the shell has acknowledged a frame from ackGen during a live
+// connection, it no longer reads any earlier buffer set.
 func (p *mmapPool) onAck(ackGen uint32) {
 	if len(p.retired) == 0 {
 		return
@@ -127,17 +150,31 @@ func (p *mmapPool) onAck(ackGen uint32) {
 	}
 }
 
+// close detaches the pool on disconnect without unmapping its buffers.
+// On iOS, Go and Swift share one address space; Swift (CoreAnimation,
+// an in-progress snapshot copy, or a queued FRAME) may still read a
+// previously announced buffer when the socket closes. Remaining
+// mappings stay in place for the lifetime of the process (bounded
+// across reconnects by maxRetiredGens / maxRetiredBytes) and are
+// reclaimed by the OS on exit.
 func (p *mmapPool) close() {
-	for _, rg := range p.retired {
-		for _, b := range rg.bufs {
-			_ = syscall.Munmap(b)
-		}
+	if len(p.retired) == 0 && p.cur == nil {
+		return
 	}
+	retainedMu.Lock()
+	for _, rg := range p.retired {
+		retainedBufs = append(retainedBufs, rg.bufs...)
+		retainedGens++
+		retainedBytes += rg.bytes
+	}
+	if p.cur != nil {
+		retainedBufs = append(retainedBufs, p.cur...)
+		retainedGens++
+		retainedBytes += p.curBytes
+	}
+	retainedMu.Unlock()
 	p.retired = nil
 	p.retiredBytes = 0
-	for _, b := range p.cur {
-		_ = syscall.Munmap(b)
-	}
 	p.cur = nil
 	p.curGen = 0
 	p.curBytes = 0

@@ -388,7 +388,9 @@ and calls:
 - `OmbrineSetMemLimit` updates `GOMEMLIMIT` and mobile cache budgets
   when `os_proc_available_memory()` changes.
 - When the socketpair closes, Go emits `CloseEvent`, closes the profile
-  cleanly, unmaps frame buffers, and returns without calling `os.Exit`.
+  cleanly, detaches remaining frame buffers without unmapping them
+  (bounded across reconnects, reclaimed by the OS on process exit), and
+  returns without calling `os.Exit`.
 
 ### Frame buffers (`BUFFERS`, type 102)
 
@@ -407,11 +409,13 @@ big-endian):
   `syscall.Mmap` (`MAP_ANON | MAP_PRIVATE`), so each `addr` is
   page-aligned and the Go garbage collector never moves or frees it.
 - After a resize, Go keeps the old generation's mappings alive until the
-  shell sends `ACK` for a frame from a newer generation (`ack.gen > old.gen`),
-  at which point Go unmaps all older retired generations. The shell must
-  finish reading any old buffer before acknowledging a frame from the
-  new generation, and must stop reading all buffers before closing the
-  socketpair.
+  shell sends `ACK` for a frame from a newer generation (`ack.gen > old.gen`)
+  during a live connection, at which point Go unmaps all older retired
+  generations. The shell must finish reading any old buffer before
+  acknowledging a frame from the new generation. On disconnect, Go leaves
+  remaining mappings in place (bounded across reconnects) so in-flight
+  readers or CoreAnimation layers retaining a zero-copy `CGImage` cannot
+  fault on unmapped memory.
 - All other messages (`CONFIG`, `FRAME`, `ACK`, `TOUCH`, `KEY`,
   `COMMIT`, `COMPOSE`, `FINISH`, `DELETE`, `ACTION`, `SELECT`, `REGION`,
   `BACK`, `LIFECYCLE`, `TRIM`, `INTENT`, `REQUEST`/`REPLY`, `NETWORK`,

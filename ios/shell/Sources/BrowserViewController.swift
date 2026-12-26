@@ -21,12 +21,23 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
 
     private var pendingPickerReq: UInt32?
     private var lastSentConfigKey = ""
+    #if targetEnvironment(simulator)
+    private var simOrientationLock: UIInterfaceOrientationMask?
+    private var simExtraBottomInset: CGFloat = 0
+    #endif
 
     init(shell: Shell) {
         self.shell = shell
         self.browserView = BrowserView(shell: shell)
         super.init(nibName: nil, bundle: nil)
     }
+
+    #if targetEnvironment(simulator)
+    deinit {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterRemoveEveryObserver(center, Unmanaged.passUnretained(self).toOpaque())
+    }
+    #endif
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not used")
@@ -73,6 +84,13 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
         sendCurrentConfig()
     }
 
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        // Detach any zero-copy mmap frame before UIKit snapshots or animates
+        // the rotation transition.
+        shell.presenter.detachForResize()
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         applyThemeColors()
@@ -93,13 +111,18 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
 
     private func effectiveInsets() -> UIEdgeInsets {
         let safe = view.safeAreaInsets
+        #if targetEnvironment(simulator)
+        let extraBottom = simExtraBottomInset
+        #else
+        let extraBottom: CGFloat = 0
+        #endif
         if browserFullscreen {
-            return UIEdgeInsets(top: 0, left: safe.left, bottom: imeHeightPoints, right: safe.right)
+            return UIEdgeInsets(top: 0, left: safe.left, bottom: imeHeightPoints + extraBottom, right: safe.right)
         }
         return UIEdgeInsets(
             top: safe.top,
             left: safe.left,
-            bottom: max(safe.bottom, imeHeightPoints),
+            bottom: max(safe.bottom, imeHeightPoints) + extraBottom,
             right: safe.right
         )
     }
@@ -257,23 +280,44 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
             shell.replyError(req: old, status: Wire.replyCancelled)
             pendingPickerReq = nil
         }
-        var types: [UTType] = []
-        for mime in mimeTypes {
-            if mime == "*/*" {
-                types = [.item]
-                break
-            }
-            if let ut = UTType(mimeType: mime) {
-                types.append(ut)
-            }
+        guard view.window != nil, presentedViewController == nil else {
+            // UIKit ignores present() while another modal is active, which
+            // would leave Go's REQ_OPEN_FILES waiting indefinitely.
+            shell.replyError(req: req, status: Wire.replyCancelled)
+            return
         }
-        if types.isEmpty { types = [.item] }
+        let types = Self.contentTypes(for: mimeTypes)
 
         pendingPickerReq = req
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.allowsMultipleSelection = multiple
         picker.delegate = self
         present(picker, animated: true)
+    }
+
+    static func contentTypes(for mimeTypes: [String]) -> [UTType] {
+        var types: [UTType] = []
+        for raw in mimeTypes {
+            let mime = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if mime.isEmpty || mime == "*/*" {
+                return [.item]
+            }
+            if mime == "image/*" {
+                types.append(.image)
+            } else if mime == "audio/*" {
+                types.append(.audio)
+            } else if mime == "video/*" {
+                types.append(.movie)
+            } else if mime == "text/*" {
+                types.append(.text)
+            } else if mime.hasPrefix("."), mime.count > 1,
+                      let ut = UTType(filenameExtension: String(mime.dropFirst())) {
+                types.append(ut)
+            } else if let ut = UTType(mimeType: mime) {
+                types.append(ut)
+            }
+        }
+        return types.isEmpty ? [.item] : types
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -285,12 +329,24 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let req = pendingPickerReq else { return }
         pendingPickerReq = nil
+        if let errMsg = FilePickerLimits.selectionLimitError(count: urls.count) {
+            if view.window != nil {
+                // Cancel cleanly so Go's ui/filedialogs.go does not open its
+                // desktop fallback file chooser, and inform the user with an
+                // alert instead of silently dropping files past Wire.maxFDs.
+                shell.replyError(req: req, status: Wire.replyCancelled)
+                presentFileLimitAlert(after: controller, message: errMsg)
+            } else {
+                shell.replyError(req: req, status: Wire.replyError, message: errMsg)
+            }
+            return
+        }
         var names: [String] = []
         var fds: [Int32] = []
         defer {
             for fd in fds { Wire.closeQuietly(fd) }
         }
-        for url in urls.prefix(Wire.maxFDs) {
+        for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             let fd = Darwin.open(url.path, O_RDONLY)
             if scoped { url.stopAccessingSecurityScopedResource() }
@@ -306,9 +362,25 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
         shell.reply(req: req, status: Wire.replyOK, items: names, fds: fds)
     }
 
-    #if targetEnvironment(simulator)
-    private var simOrientationLock: UIInterfaceOrientationMask?
+    private func presentFileLimitAlert(after controller: UIViewController, message: String) {
+        let show: () -> Void = { [weak self] in
+            guard let self = self, self.view.window != nil, self.presentedViewController == nil else { return }
+            let alert = UIAlertController(
+                title: "Too Many Files Selected",
+                message: message,
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            self.present(alert, animated: true)
+        }
+        if let coord = controller.transitionCoordinator {
+            coord.animate(alongsideTransition: nil) { _ in show() }
+        } else {
+            DispatchQueue.main.async(execute: show)
+        }
+    }
 
+    #if targetEnvironment(simulator)
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         return simOrientationLock ?? .allButUpsideDown
     }
@@ -324,7 +396,13 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
                 vc.handleSimulatorTestNotification(key)
             }
         }
-        for n in ["org.ombrine.test.rotate.landscape", "org.ombrine.test.rotate.portrait", "org.ombrine.test.memwarn"] {
+        let names = [
+            "org.ombrine.test.rotate.landscape",
+            "org.ombrine.test.rotate.portrait",
+            "org.ombrine.test.memwarn",
+            "org.ombrine.test.resize.stress",
+        ]
+        for n in names {
             CFNotificationCenterAddObserver(center, observer, cb, n as CFString, nil, .deliverImmediately)
         }
     }
@@ -332,6 +410,10 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
     private func handleSimulatorTestNotification(_ name: String) {
         if name == "org.ombrine.test.memwarn" {
             shell.handleMemoryWarning()
+            return
+        }
+        if name == "org.ombrine.test.resize.stress" {
+            runResizeStressBurst()
             return
         }
         guard #available(iOS 16.0, *), let scene = view.window?.windowScene else { return }
@@ -343,6 +425,29 @@ final class BrowserViewController: UIViewController, UIDocumentPickerDelegate {
             simOrientationLock = .portrait
             setNeedsUpdateOfSupportedInterfaceOrientations()
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+        }
+    }
+
+    /// Exercises rapid back-to-back viewport resizes interleaved with a
+    /// background-detach cycle to catch mmap use-after-unmap regressions.
+    private func runResizeStressBurst() {
+        let steps: [CGFloat] = [40, 88, 136, 24, 112, 64, 152, 16, 96, 48, 128, 0]
+        for (idx, inset) in steps.enumerated() {
+            let delay = Double(idx) * 0.04
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self else { return }
+                self.simExtraBottomInset = inset
+                self.updateLayoutConstraints()
+                self.sendCurrentConfig(force: true)
+                // Mid-burst: exercise detach-after-resize before the new
+                // generation's first frame arrives, then resume.
+                if idx == 3 || idx == 8 {
+                    self.shell.presenter.detachForBackground(clear: false)
+                    self.browserView.layer.setNeedsDisplay()
+                    CATransaction.flush()
+                    self.shell.presenter.resumeFromBackground()
+                }
+            }
         }
     }
     #endif

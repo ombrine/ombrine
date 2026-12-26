@@ -212,6 +212,31 @@ xcrun simctl spawn "$SIM_UDID" notifyutil -p org.ombrine.test.rotate.portrait >/
 sleep 2
 check_alive "$PID" "portrait rotation"
 
+# Rapid resize + rotation stress test (catches mmap use-after-unmap and
+# present()/detachForBackground() races).
+echo "running rapid resize/rotation stress burst..."
+xcrun simctl spawn "$SIM_UDID" notifyutil -p org.ombrine.test.resize.stress >/dev/null 2>&1 || true
+for _ in 1 2 3; do
+  sleep 0.2
+  xcrun simctl spawn "$SIM_UDID" notifyutil -p org.ombrine.test.rotate.landscape >/dev/null 2>&1 || true
+  sleep 0.2
+  xcrun simctl spawn "$SIM_UDID" notifyutil -p org.ombrine.test.rotate.portrait >/dev/null 2>&1 || true
+done
+sleep 2
+check_alive "$PID" "rapid resize/rotation stress"
+check_screenshot "$SHOT_DIR/02b-stress.png" "post-stress" "$EXPECT_STUB"
+
+if [ "$EXPECT_STUB" = "1" ]; then
+  CONTAINER=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data)
+  STATUS="$CONTAINER/Library/Caches/Ombrine/stub-status.txt"
+  echo "stub status after resize/rotation stress:"
+  cat "$STATUS"
+  DUPS=$(awk -F= '/^duplicate_acks=/{print $2}' "$STATUS")
+  test "${DUPS:-1}" -eq 0 || { echo "FAIL: duplicate_acks=$DUPS during stress test" >&2; exit 1; }
+  UNMAPPED=$(awk -F= '/^unmapped_old_gens=/{print $2}' "$STATUS")
+  test "${UNMAPPED:-0}" -ge 6 || { echo "FAIL: expected >= 6 unmapped generations during resize stress, got $UNMAPPED" >&2; exit 1; }
+fi
+
 # Dark mode check
 echo "toggling dark appearance..."
 xcrun simctl ui "$SIM_UDID" appearance dark >/dev/null 2>&1 || true
@@ -262,11 +287,13 @@ if [ "$EXPECT_STUB" = "1" ]; then
   grep -q "^orientation=1$" "$STATUS" || { echo "FAIL: expected orientation=1 after returning to portrait" >&2; exit 1; }
   WARNS=$(awk -F= '/^mem_warnings=/{print $2}' "$STATUS")
   test "${WARNS:-0}" -ge 1 || { echo "FAIL: expected mem_warnings >= 1, got $WARNS" >&2; exit 1; }
+  DUPS=$(awk -F= '/^duplicate_acks=/{print $2}' "$STATUS")
+  test "${DUPS:-1}" -eq 0 || { echo "FAIL: expected duplicate_acks=0, got $DUPS" >&2; exit 1; }
   case "$SIM_NAME" in
     *iPad*) ;;
     *)
       UNMAPPED=$(awk -F= '/^unmapped_old_gens=/{print $2}' "$STATUS")
-      test "${UNMAPPED:-0}" -ge 2 || { echo "FAIL: expected >= 2 old buffer generations unmapped after portrait->landscape->portrait, got $UNMAPPED" >&2; exit 1; }
+      test "${UNMAPPED:-0}" -ge 6 || { echo "FAIL: expected >= 6 old buffer generations unmapped after stress + rotation, got $UNMAPPED" >&2; exit 1; }
       ;;
   esac
   FRAMES=$(awk -F= '/^frames=/{print $2}' "$STATUS")

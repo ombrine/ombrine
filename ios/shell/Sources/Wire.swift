@@ -323,14 +323,40 @@ final class WireFramer {
 }
 
 /// Thread-safe Unix stream socket endpoint supporting SCM_RIGHTS fd passing.
+///
+/// FD & framer lifetime rules:
+/// - `close()` marks the socket closed and calls nonblocking
+///   `Darwin.shutdown(fd, SHUT_RDWR)` while holding `stateLock` (before any
+///   last-reader/last-writer cleanup can close `fd`), preventing POSIX FD reuse
+///   between unlock and shutdown while still waking blocked `recvmsg`/`send`.
+/// - `close()` never calls `Darwin.close(fd)` while a reader or writer is
+///   inside a syscall and never mutates `framer` while `readNext()` is active.
+/// - The last active reader/writer (or `close()` itself when idle) closes `fd`
+///   exactly once; `framer.closeQueued()` runs once when no reader is active.
 final class WireSocket {
+    typealias ShutdownFn = (Int32, Int32) -> Int32
+    typealias CloseFn = (Int32) -> Int32
+
+    private let stateLock = NSLock()
     private let writeLock = NSLock()
+    private let shutdownFn: ShutdownFn
+    private let closeFn: CloseFn
     private var fd: Int32
+    private var closed = false
+    private var activeReaders = 0
+    private var activeWriters = 0
+    private var framerClosed = false
     private let framer = WireFramer()
     private var readBuf = [UInt8](repeating: 0, count: 64 << 10)
 
-    init(fd: Int32) {
+    init(
+        fd: Int32,
+        shutdownFn: @escaping ShutdownFn = { Darwin.shutdown($0, $1) },
+        closeFn: @escaping CloseFn = { Darwin.close($0) }
+    ) {
         self.fd = fd
+        self.shutdownFn = shutdownFn
+        self.closeFn = closeFn
         var one: Int32 = 1
         _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
     }
@@ -351,21 +377,41 @@ final class WireSocket {
     }
 
     var isOpen: Bool {
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        return fd >= 0
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return !closed && fd >= 0
     }
 
     func close() {
-        writeLock.lock()
-        let current = fd
-        fd = -1
-        writeLock.unlock()
-        if current >= 0 {
-            _ = Darwin.shutdown(current, SHUT_RDWR)
-            _ = Darwin.close(current)
+        var fdToClose: Int32 = -1
+        var shouldCloseFramer = false
+
+        stateLock.lock()
+        if !closed {
+            closed = true
+            if fd >= 0 {
+                // Nonblocking shutdown runs under stateLock before releasing
+                // any last-reader/last-writer cleanup to close(fd), preventing
+                // fd reuse between unlock and shutdown.
+                _ = shutdownFn(fd, SHUT_RDWR)
+            }
         }
-        framer.closeQueued()
+        if closed && activeReaders == 0 && !framerClosed {
+            framerClosed = true
+            shouldCloseFramer = true
+        }
+        if closed && activeReaders == 0 && activeWriters == 0 && fd >= 0 {
+            fdToClose = fd
+            fd = -1
+        }
+        stateLock.unlock()
+
+        if shouldCloseFramer {
+            framer.closeQueued()
+        }
+        if fdToClose >= 0 {
+            _ = closeFn(fdToClose)
+        }
     }
 
     @discardableResult
@@ -378,7 +424,29 @@ final class WireSocket {
 
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard fd >= 0 else { return false }
+
+        stateLock.lock()
+        guard !closed, fd >= 0 else {
+            stateLock.unlock()
+            return false
+        }
+        let currentFD = fd
+        activeWriters += 1
+        stateLock.unlock()
+
+        defer {
+            var fdToClose: Int32 = -1
+            stateLock.lock()
+            activeWriters -= 1
+            if closed && activeReaders == 0 && activeWriters == 0 && fd >= 0 {
+                fdToClose = fd
+                fd = -1
+            }
+            stateLock.unlock()
+            if fdToClose >= 0 {
+                _ = closeFn(fdToClose)
+            }
+        }
 
         return frame.withUnsafeBytes { rawBuf -> Bool in
             guard let basePtr = rawBuf.baseAddress else { return false }
@@ -388,9 +456,9 @@ final class WireSocket {
                 let ptr = UnsafeMutableRawPointer(mutating: basePtr.advanced(by: sent))
                 let n: ssize_t
                 if sent == 0 && !fds.isEmpty {
-                    n = sendWithFDs(fd: fd, ptr: ptr, len: remaining, fds: fds)
+                    n = sendWithFDs(fd: currentFD, ptr: ptr, len: remaining, fds: fds)
                 } else {
-                    n = Darwin.send(fd, ptr, remaining, 0)
+                    n = Darwin.send(currentFD, ptr, remaining, 0)
                 }
                 if n < 0 {
                     if errno == EINTR { continue }
@@ -404,15 +472,48 @@ final class WireSocket {
     }
 
     func readNext() throws -> WireMsg {
+        stateLock.lock()
+        guard !closed, fd >= 0 else {
+            stateLock.unlock()
+            throw WireError.closed
+        }
+        let currentFD = fd
+        activeReaders += 1
+        stateLock.unlock()
+
+        defer {
+            var fdToClose: Int32 = -1
+            var shouldCloseFramer = false
+            stateLock.lock()
+            activeReaders -= 1
+            if closed && activeReaders == 0 {
+                if !framerClosed {
+                    framerClosed = true
+                    shouldCloseFramer = true
+                }
+                if activeWriters == 0 && fd >= 0 {
+                    fdToClose = fd
+                    fd = -1
+                }
+            }
+            stateLock.unlock()
+            if shouldCloseFramer {
+                framer.closeQueued()
+            }
+            if fdToClose >= 0 {
+                _ = closeFn(fdToClose)
+            }
+        }
+
         while true {
+            stateLock.lock()
+            let isClosed = closed
+            stateLock.unlock()
+            if isClosed { throw WireError.closed }
+
             if let msg = try framer.next() {
                 return msg
             }
-            let currentFD: Int32
-            writeLock.lock()
-            currentFD = fd
-            writeLock.unlock()
-            guard currentFD >= 0 else { throw WireError.closed }
 
             let (n, fds, ctrunc) = recvWithFDs(fd: currentFD)
             if ctrunc {
@@ -423,11 +524,24 @@ final class WireSocket {
                 let err = errno
                 for f in fds { Wire.closeQuietly(f) }
                 if err == EINTR { continue }
+                stateLock.lock()
+                let wasClosed = closed
+                stateLock.unlock()
+                if wasClosed { throw WireError.closed }
                 throw WireError.ioError(err)
             }
             if n == 0 && fds.isEmpty {
                 throw WireError.closed
             }
+
+            stateLock.lock()
+            let closedNow = closed
+            stateLock.unlock()
+            if closedNow {
+                for f in fds { Wire.closeQuietly(f) }
+                throw WireError.closed
+            }
+
             try framer.feed(bytes: Data(readBuf.prefix(n)), fds: fds)
         }
     }
@@ -437,23 +551,27 @@ final class WireSocket {
         let cmsgSpace = darwinCmsgSpace(fdBytes)
         var ctrl = [UInt8](repeating: 0, count: cmsgSpace)
         var iov = iovec(iov_base: ptr, iov_len: len)
-        return ctrl.withUnsafeMutableBytes { ctrlBuf in
-            var msg = msghdr()
-            msg.msg_iov = withUnsafeMutablePointer(to: &iov) { $0 }
-            msg.msg_iovlen = 1
-            msg.msg_control = ctrlBuf.baseAddress
-            msg.msg_controllen = socklen_t(cmsgSpace)
+        return ctrl.withUnsafeMutableBytes { ctrlBuf -> ssize_t in
+            return withUnsafeMutablePointer(to: &iov) { iovPtr -> ssize_t in
+                var msg = msghdr()
+                msg.msg_iov = iovPtr
+                msg.msg_iovlen = 1
+                msg.msg_control = ctrlBuf.baseAddress
+                msg.msg_controllen = socklen_t(cmsgSpace)
 
-            let hdrPtr = ctrlBuf.baseAddress!.assumingMemoryBound(to: cmsghdr.self)
-            hdrPtr.pointee.cmsg_len = socklen_t(darwinCmsgLen(fdBytes))
-            hdrPtr.pointee.cmsg_level = SOL_SOCKET
-            hdrPtr.pointee.cmsg_type = SCM_RIGHTS
+                let hdrPtr = ctrlBuf.baseAddress!.assumingMemoryBound(to: cmsghdr.self)
+                hdrPtr.pointee.cmsg_len = socklen_t(darwinCmsgLen(fdBytes))
+                hdrPtr.pointee.cmsg_level = SOL_SOCKET
+                hdrPtr.pointee.cmsg_type = SCM_RIGHTS
 
-            let dataPtr = ctrlBuf.baseAddress!.advanced(by: darwinCmsgDataOffset())
-            fds.withUnsafeBytes { src in
-                dataPtr.copyMemory(from: src.baseAddress!, byteCount: fdBytes)
+                let dataPtr = ctrlBuf.baseAddress!.advanced(by: darwinCmsgDataOffset())
+                fds.withUnsafeBytes { src in
+                    if let srcBase = src.baseAddress {
+                        dataPtr.copyMemory(from: srcBase, byteCount: fdBytes)
+                    }
+                }
+                return Darwin.sendmsg(fd, &msg, 0)
             }
-            return Darwin.sendmsg(fd, &msg, 0)
         }
     }
 
@@ -462,45 +580,47 @@ final class WireSocket {
         var ctrl = [UInt8](repeating: 0, count: cmsgSpace)
         var receivedFDs: [Int32] = []
         var ctrunc = false
-        let n: ssize_t = readBuf.withUnsafeMutableBytes { bufRaw in
-            ctrl.withUnsafeMutableBytes { ctrlRaw in
+        let n: ssize_t = readBuf.withUnsafeMutableBytes { bufRaw -> ssize_t in
+            return ctrl.withUnsafeMutableBytes { ctrlRaw -> ssize_t in
                 var iov = iovec(iov_base: bufRaw.baseAddress, iov_len: bufRaw.count)
-                var msg = msghdr()
-                msg.msg_iov = withUnsafeMutablePointer(to: &iov) { $0 }
-                msg.msg_iovlen = 1
-                msg.msg_control = ctrlRaw.baseAddress
-                msg.msg_controllen = socklen_t(cmsgSpace)
+                return withUnsafeMutablePointer(to: &iov) { iovPtr -> ssize_t in
+                    var msg = msghdr()
+                    msg.msg_iov = iovPtr
+                    msg.msg_iovlen = 1
+                    msg.msg_control = ctrlRaw.baseAddress
+                    msg.msg_controllen = socklen_t(cmsgSpace)
 
-                let r = Darwin.recvmsg(fd, &msg, 0)
-                if (msg.msg_flags & MSG_CTRUNC) != 0 {
-                    ctrunc = true
-                }
-                if r >= 0 && msg.msg_controllen > 0, let base = ctrlRaw.baseAddress {
-                    var pos = 0
-                    let limit = Int(msg.msg_controllen)
-                    let hdrAlign = MemoryLayout<cmsghdr>.size
-                    while pos + hdrAlign <= limit {
-                        let cmsg = base.advanced(by: pos).assumingMemoryBound(to: cmsghdr.self).pointee
-                        let clen = Int(cmsg.cmsg_len)
-                        if clen < hdrAlign || pos + clen > limit { break }
-                        if cmsg.cmsg_level == SOL_SOCKET && cmsg.cmsg_type == SCM_RIGHTS {
-                            let dataOff = pos + darwinCmsgDataOffset()
-                            let dataLen = clen - darwinCmsgDataOffset()
-                            let count = dataLen / MemoryLayout<Int32>.size
-                            for i in 0..<count {
-                                var gotFD: Int32 = -1
-                                memcpy(&gotFD, base.advanced(by: dataOff + i * MemoryLayout<Int32>.size), MemoryLayout<Int32>.size)
-                                if gotFD >= 0 {
-                                    receivedFDs.append(gotFD)
+                    let r = Darwin.recvmsg(fd, &msg, 0)
+                    if (msg.msg_flags & MSG_CTRUNC) != 0 {
+                        ctrunc = true
+                    }
+                    if r >= 0 && msg.msg_controllen > 0, let base = ctrlRaw.baseAddress {
+                        var pos = 0
+                        let limit = Int(msg.msg_controllen)
+                        let hdrAlign = MemoryLayout<cmsghdr>.size
+                        while pos + hdrAlign <= limit {
+                            let cmsg = base.advanced(by: pos).assumingMemoryBound(to: cmsghdr.self).pointee
+                            let clen = Int(cmsg.cmsg_len)
+                            if clen < hdrAlign || pos + clen > limit { break }
+                            if cmsg.cmsg_level == SOL_SOCKET && cmsg.cmsg_type == SCM_RIGHTS {
+                                let dataOff = pos + darwinCmsgDataOffset()
+                                let dataLen = clen - darwinCmsgDataOffset()
+                                let count = dataLen / MemoryLayout<Int32>.size
+                                for i in 0..<count {
+                                    var gotFD: Int32 = -1
+                                    memcpy(&gotFD, base.advanced(by: dataOff + i * MemoryLayout<Int32>.size), MemoryLayout<Int32>.size)
+                                    if gotFD >= 0 {
+                                        receivedFDs.append(gotFD)
+                                    }
                                 }
                             }
+                            let step = darwinCmsgAlign(clen)
+                            if step <= 0 { break }
+                            pos += step
                         }
-                        let step = darwinCmsgAlign(clen)
-                        if step <= 0 { break }
-                        pos += step
                     }
+                    return r
                 }
-                return r
             }
         }
         return (Int(n), receivedFDs, ctrunc)
@@ -569,5 +689,17 @@ enum URLFilter {
             return nil
         }
         return url
+    }
+}
+
+/// Selection-count guard for REQ_OPEN_FILES (matches Wire.maxFDs).
+enum FilePickerLimits {
+    static let maxFiles = Wire.maxFDs
+
+    /// Returns a user-facing error message if `count` exceeds the protocol FD
+    /// limit, or nil when all selected files can be sent without dropping.
+    static func selectionLimitError(count: Int) -> String? {
+        guard count > maxFiles else { return nil }
+        return "You selected \(count) files, but at most \(maxFiles) can be chosen at once."
     }
 }

@@ -78,12 +78,37 @@ func newSocketpairShell(t *testing.T) (goFD int, sh *fakeShell) {
 	return fds[1], &fakeShell{t: t, c: uc}
 }
 
+func resetRetainedMmapForTest(t *testing.T) {
+	t.Helper()
+	clear := func() {
+		retainedMu.Lock()
+		bufs := retainedBufs
+		retainedBufs = nil
+		retainedGens = 0
+		retainedBytes = 0
+		retainedMu.Unlock()
+		for _, b := range bufs {
+			_ = syscall.Munmap(b)
+		}
+	}
+	clear()
+	t.Cleanup(clear)
+}
+
+func retainedMmapStats() (gens, totalBytes int) {
+	retainedMu.Lock()
+	defer retainedMu.Unlock()
+	return retainedGens, retainedBytes
+}
+
 // TestIOSSocketpairMmapBuffers exercises the iOS transport over a
 // socketpair: HELLO handshake, CONFIG, anonymous mmap BUFFERS with
 // page-aligned (addr, size) pairs, pixel readback from raw addresses,
 // resize keeping old buffers mapped until ACK of the new generation,
-// memory warning delivery, and clean disconnect without os.Exit.
+// memory warning delivery, and clean disconnect retaining remaining
+// mappings without os.Exit.
 func TestIOSSocketpairMmapBuffers(t *testing.T) {
+	resetRetainedMmapForTest(t)
 	goFD, sh := newSocketpairShell(t)
 	cacheDir := t.TempDir()
 	var gotLocales []string
@@ -200,7 +225,8 @@ func TestIOSSocketpairMmapBuffers(t *testing.T) {
 
 	// Present a gen 2 frame and ACK it -> gen 1 MUST now be unmapped.
 	img2 := image.NewRGBA(image.Rect(0, 0, 48, 24))
-	img2.SetRGBA(1, 1, color.RGBA{R: 0xaa, G: 0xbb, B: 0xcc, A: 0xff})
+	want2 := color.RGBA{R: 0xaa, G: 0xbb, B: 0xcc, A: 0xff}
+	img2.SetRGBA(1, 1, want2)
 	if err := w.Present(img2, img2.Rect); err != nil {
 		t.Fatal(err)
 	}
@@ -210,6 +236,9 @@ func TestIOSSocketpairMmapBuffers(t *testing.T) {
 	if g2 != 2 {
 		t.Fatalf("expected gen 2 frame, got %d", g2)
 	}
+	w.mu.Lock()
+	buf2Slice := mp.cur[bi2]
+	w.mu.Unlock()
 	sh.send(sAck, new(enc).u32(g2).u32(bi2).b)
 
 	// Wait for the ACK to be processed and gen 1 unmapped.
@@ -238,7 +267,8 @@ func TestIOSSocketpairMmapBuffers(t *testing.T) {
 	sh.send(sLocales, new(enc).str("de-DE,en-US").b)
 	sh.send(sNetwork, new(enc).str("").str("off").u32(1).b)
 
-	// Close shell end -> Window closes cleanly without os.Exit, unmaps all buffers.
+	// Close shell end -> Window closes cleanly without os.Exit and detaches
+	// its pool while keeping gen 2 mapped so Swift readers cannot fault.
 	sh.c.Close()
 	select {
 	case <-w.runDone:
@@ -250,14 +280,23 @@ func TestIOSSocketpairMmapBuffers(t *testing.T) {
 	}
 	w.mu.Lock()
 	if len(mp.cur) != 0 || len(mp.retired) != 0 {
-		t.Errorf("buffers not unmapped on close: cur=%d retired=%d", len(mp.cur), len(mp.retired))
+		t.Errorf("pool not detached on close: cur=%d retired=%d", len(mp.cur), len(mp.retired))
 	}
 	w.mu.Unlock()
+	if rGens, _ := retainedMmapStats(); rGens != 1 {
+		t.Fatalf("retained gens after disconnect = %d, want 1", rGens)
+	}
+	off2 := 1*b2.stride + 1*4
+	gotPx2 := color.RGBA{buf2Slice[off2], buf2Slice[off2+1], buf2Slice[off2+2], buf2Slice[off2+3]}
+	if gotPx2 != want2 {
+		t.Fatalf("gen 2 pixel after disconnect = %v, want %v", gotPx2, want2)
+	}
 }
 
 // TestMmapPoolRetiredBound verifies that rapid unacknowledged resizes
 // hit the bounded retired-generation cap rather than exhausting memory.
 func TestMmapPoolRetiredBound(t *testing.T) {
+	resetRetainedMmapForTest(t)
 	goFD, sh := newSocketpairShell(t)
 	c, err := dialFD(goFD)
 	if err != nil {
@@ -292,5 +331,181 @@ func TestMmapPoolRetiredBound(t *testing.T) {
 	}
 	if err := p.alloc(c, 16, 16, 64, maxRetiredGens+2); err != nil {
 		t.Fatalf("alloc after ACK failed: %v", err)
+	}
+}
+
+// TestMmapPoolDisconnectRetainsBuffers verifies that neither a shell-initiated
+// nor a Go-initiated disconnect unmaps active or unacknowledged retired
+// buffers, so Swift readers (retained CGImages, queued FRAMEs, in-progress
+// copies) cannot fault on unmapped memory.
+func TestMmapPoolDisconnectRetainsBuffers(t *testing.T) {
+	resetRetainedMmapForTest(t)
+
+	for _, goInitiated := range []bool{false, true} {
+		name := "shell-close"
+		if goInitiated {
+			name = "go-close"
+		}
+		t.Run(name, func(t *testing.T) {
+			resetRetainedMmapForTest(t)
+			goFD, sh := newSocketpairShell(t)
+
+			winCh := make(chan *Window, 1)
+			errCh := make(chan error, 1)
+			go func() {
+				w, err := OpenFD(goFD, OpenOptions{InProcess: true, CacheDir: t.TempDir()})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				winCh <- w
+			}()
+
+			sh.send(sHello, new(enc).u32(ProtocolVersion).u32(26).str("").b)
+			sh.recv(gHello)
+			sh.send(sConfig, configMsg(32, 16))
+
+			var w *Window
+			select {
+			case err := <-errCh:
+				t.Fatal(err)
+			case w = <-winCh:
+			case <-time.After(5 * time.Second):
+				t.Fatal("OpenFD timed out")
+			}
+
+			b1 := parseIOSBuffers(t, sh.recv(gBuffers))
+			img1 := image.NewRGBA(image.Rect(0, 0, 32, 16))
+			want1 := color.RGBA{R: 0x33, G: 0x66, B: 0x99, A: 0xff}
+			img1.SetRGBA(2, 1, want1)
+			if err := w.Present(img1, img1.Rect); err != nil {
+				t.Fatal(err)
+			}
+			fm1 := sh.recv(gFrame)
+			fd1 := newDec(fm1.p)
+			_, bi1 := fd1.u32(), fd1.u32()
+
+			mp := w.bufs.(*mmapPool)
+			w.mu.Lock()
+			gen1Slice := mp.cur[bi1]
+			w.mu.Unlock()
+
+			// Resize to gen 2 without ACKing gen 2 so gen 1 stays retired.
+			sh.send(sConfig, configMsg(40, 20))
+			b2 := parseIOSBuffers(t, sh.recv(gBuffers))
+			nextEvent(t, w, func(e ptypes.Event) bool {
+				re, ok := e.(ptypes.ResizeEvent)
+				return ok && re.W == 40 && re.H == 20
+			})
+			img2 := image.NewRGBA(image.Rect(0, 0, 40, 20))
+			want2 := color.RGBA{R: 0xde, G: 0xad, B: 0xbe, A: 0xff}
+			img2.SetRGBA(4, 3, want2)
+			if err := w.Present(img2, img2.Rect); err != nil {
+				t.Fatal(err)
+			}
+			// Leave the gen 2 FRAME unread/unacked when closing.
+			w.mu.Lock()
+			gen2Slice := mp.cur[0]
+			w.mu.Unlock()
+
+			if goInitiated {
+				w.Close()
+			} else {
+				sh.c.Close()
+			}
+			select {
+			case <-w.runDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("window did not shut down")
+			}
+
+			// Both gen 1 (retired) and gen 2 (current) MUST remain mapped and readable.
+			rGens, _ := retainedMmapStats()
+			if rGens != 2 {
+				t.Fatalf("retained gens = %d, want 2", rGens)
+			}
+			off1 := 1*b1.stride + 2*4
+			got1 := color.RGBA{gen1Slice[off1], gen1Slice[off1+1], gen1Slice[off1+2], gen1Slice[off1+3]}
+			if got1 != want1 {
+				t.Fatalf("gen 1 pixel after disconnect = %v, want %v", got1, want1)
+			}
+			off2 := 3*b2.stride + 4*4
+			got2 := color.RGBA{gen2Slice[off2], gen2Slice[off2+1], gen2Slice[off2+2], gen2Slice[off2+3]}
+			if got2 != want2 {
+				t.Fatalf("gen 2 pixel after disconnect = %v, want %v", got2, want2)
+			}
+		})
+	}
+}
+
+// TestMmapPoolReconnectBound verifies that repeated connect/disconnect cycles
+// cannot grow retained mmap memory past maxRetiredGens / maxRetiredBytes.
+func TestMmapPoolReconnectBound(t *testing.T) {
+	resetRetainedMmapForTest(t)
+
+	var kept [][]byte
+	for i := 0; i < maxRetiredGens; i++ {
+		goFD, sh := newSocketpairShell(t)
+		c, err := dialFD(goFD)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func(uc *net.UnixConn) {
+			buf := make([]byte, 4096)
+			for {
+				if _, err := uc.Read(buf); err != nil {
+					return
+				}
+			}
+		}(sh.c)
+		p := newMmapPool()
+		if err := p.alloc(c, 16, 16, 64, 1); err != nil {
+			c.shutdown()
+			t.Fatalf("reconnect %d alloc failed: %v", i, err)
+		}
+		p.cur[0][0] = byte(i + 1)
+		kept = append(kept, p.cur[0])
+		p.close()
+		c.shutdown()
+	}
+
+	if rGens, _ := retainedMmapStats(); rGens != maxRetiredGens {
+		t.Fatalf("retained gens = %d, want %d", rGens, maxRetiredGens)
+	}
+	for i, b := range kept {
+		if b[0] != byte(i+1) {
+			t.Fatalf("retained buf %d corrupted: got %d, want %d", i, b[0], i+1)
+		}
+	}
+
+	// Next reconnect MUST be rejected by the retained-generation bound.
+	goFD, sh := newSocketpairShell(t)
+	c, err := dialFD(goFD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.shutdown()
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := sh.c.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	p := newMmapPool()
+	defer p.close()
+	if err := p.alloc(c, 16, 16, 64, 1); err == nil {
+		t.Fatal("alloc beyond maxRetiredGens across reconnects succeeded, want error")
+	}
+
+	// Also verify the retained-byte cap across reconnects.
+	resetRetainedMmapForTest(t)
+	retainedMu.Lock()
+	retainedGens = 1
+	retainedBytes = maxRetiredBytes - 1024
+	retainedMu.Unlock()
+	if err := p.alloc(c, 16, 16, 64, 1); err == nil {
+		t.Fatal("alloc beyond maxRetiredBytes across reconnects succeeded, want error")
 	}
 }

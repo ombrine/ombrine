@@ -26,7 +26,12 @@ final class Shell {
     private var pathMonitor: NWPathMonitor?
     private var localeObserver: NSObjectProtocol?
 
-    private(set) var secure = false
+    private var _secure = false
+    var secure: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _secure
+    }
     weak var viewController: BrowserViewController?
 
     lazy var presenter: Presenter = Presenter(
@@ -231,6 +236,7 @@ final class Shell {
     // MARK: - Lifecycle
 
     func willEnterForeground() {
+        presenter.resumeFromBackground()
         updateMemoryLimit()
         sendLifecycle(Wire.lifecycleStarted)
         DispatchQueue.main.async { [weak self] in
@@ -239,6 +245,7 @@ final class Shell {
     }
 
     func didBecomeActive() {
+        presenter.resumeFromBackground()
         sendLifecycle(Wire.lifecycleResumed)
         DispatchQueue.main.async { [weak self] in
             self?.viewController?.setPrivacyCurtainVisible(false)
@@ -256,28 +263,30 @@ final class Shell {
 
     func didEnterBackground() {
         var bgTask: UIBackgroundTaskIdentifier = .invalid
-        bgTask = UIApplication.shared.beginBackgroundTask(withName: "ombrine-flush") {
+        let endTask: () -> Void = {
             if bgTask != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTask)
                 bgTask = .invalid
             }
         }
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "ombrine-flush") {
+            endTask()
+        }
         // Snapshot/detach any zero-copy frame buffer before suspending so the
         // App Switcher snapshot never references mmap memory and Go has all
         // buffers free.
-        presenter.detachForBackground(clear: secure)
-        if secure {
+        let isSecure = secure
+        presenter.detachForBackground(clear: isSecure)
+        if isSecure {
             viewController?.setPrivacyCurtainVisible(true)
         }
         sendLifecycle(Wire.lifecycleStopped)
 
         // Allow a short window for Go to flush profile state before ending the
-        // background task assertion.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
-            if bgTask != .invalid {
-                UIApplication.shared.endBackgroundTask(bgTask)
-                bgTask = .invalid
-            }
+        // background task assertion (on main queue to stay serialized with the
+        // expiration handler).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            endTask()
         }
     }
 
@@ -335,20 +344,17 @@ final class Shell {
                 os_log("wire reader ended: %{public}@", log: log, type: .info, String(describing: error))
                 return
             }
+            var remainingFDs = msg.fds
             do {
-                try dispatch(msg)
+                try dispatch(msg, fds: &remainingFDs)
             } catch {
                 os_log("ignored malformed message %u: %{public}@", log: log, type: .error, msg.type, String(describing: error))
-                for fd in msg.fds { Wire.closeQuietly(fd) }
             }
+            for fd in remainingFDs { Wire.closeQuietly(fd) }
         }
     }
 
-    private func dispatch(_ msg: WireMsg) throws {
-        // Only G_REQUEST may carry fds on iOS; close any unexpected fds.
-        if msg.type != Wire.gRequest {
-            for fd in msg.fds { Wire.closeQuietly(fd) }
-        }
+    private func dispatch(_ msg: WireMsg, fds: inout [Int32]) throws {
         var d = WireDec(msg.payload)
         switch msg.type {
         case Wire.gHello:
@@ -394,7 +400,6 @@ final class Shell {
             let flags = try d.u32()
             let n = Int(try d.u32())
             guard n >= 0, n <= 64 else {
-                for fd in msg.fds { Wire.closeQuietly(fd) }
                 throw WireError.invalidLength(n)
             }
             var rawItems: [Data] = []
@@ -402,7 +407,9 @@ final class Shell {
             for _ in 0..<n {
                 rawItems.append(try d.bytes(max: Wire.maxPayload))
             }
-            handleRequest(req: req, kind: kind, flags: flags, rawItems: rawItems, fds: msg.fds)
+            let handoffFDs = fds
+            fds.removeAll()
+            handleRequest(req: req, kind: kind, flags: flags, rawItems: rawItems, fds: handoffFDs)
 
         case Wire.gOpenURI:
             let raw = try d.str(max: 8192)
@@ -447,9 +454,16 @@ final class Shell {
 
         case Wire.gSecure:
             let on = (try d.u32()) != 0
-            secure = on
+            stateLock.lock()
+            _secure = on
+            stateLock.unlock()
             DispatchQueue.main.async { [weak self] in
-                self?.viewController?.setSecure(on)
+                guard let self = self else { return }
+                self.viewController?.setSecure(on)
+                if on && self.presenter.isBackgrounded {
+                    self.presenter.detachForBackground(clear: true)
+                    self.viewController?.setPrivacyCurtainVisible(true)
+                }
             }
 
         case Wire.gMoveToBack, Wire.gOpenFile, Wire.gVideoLayers:

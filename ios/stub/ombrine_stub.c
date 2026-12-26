@@ -19,6 +19,7 @@
 #define PROTO_VERSION 1
 #define MAX_PAYLOAD (1 << 20)
 #define NBUF 2
+#define MAX_RETIRED_GENS 8
 
 // shell -> browser
 #define S_HELLO 1
@@ -71,25 +72,47 @@ typedef struct {
     uint32_t touch_count;
     uint32_t back_count;
     uint32_t unmapped_old_gens;
+    uint32_t duplicate_acks;
     int last_touch_x;
     int last_touch_y;
     char url_text[256];
 
     buffer_gen_t cur;
-    buffer_gen_t old;
+    buffer_gen_t retired[MAX_RETIRED_GENS];
+    int retired_count;
     int has_cur;
-    int has_old;
+    int in_flight[NBUF];
     int free_buf[NBUF];
     int free_head;
     int free_tail;
     int free_count;
 } stub_state_t;
 
+typedef struct {
+    char cache_dir[1024];
+    uint32_t gen;
+    int w;
+    int h;
+    int orientation;
+    int dark;
+    int visible;
+    uint32_t frame_count;
+    uint32_t touch_count;
+    uint32_t back_count;
+    uint32_t unmapped_old_gens;
+    uint32_t duplicate_acks;
+    int64_t mem_limit;
+    int mem_warnings;
+    char url_text[256];
+} status_snap_t;
+
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_status_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_started = 0;
 static int g_mem_warnings = 0;
 static int64_t g_mem_limit = 0;
 static stub_state_t g_st;
+static status_snap_t g_snap;
 
 static void put_u32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24);
@@ -189,36 +212,63 @@ static void fill_rect(uint8_t *dst, int w, int h, int stride,
     }
 }
 
-static void write_status_file(const stub_state_t *st) {
-    if (st->cache_dir[0] == '\0') return;
-    char path[1200];
-    snprintf(path, sizeof(path), "%s/stub-status.txt", st->cache_dir);
-    FILE *f = fopen(path, "w");
-    if (!f) return;
+static void flush_status_snap(void) {
+    status_snap_t snap;
     pthread_mutex_lock(&g_mu);
-    int warnings = g_mem_warnings;
-    int64_t lim = g_mem_limit;
+    snap = g_snap;
+    snap.mem_warnings = g_mem_warnings;
+    snap.mem_limit = g_mem_limit;
     pthread_mutex_unlock(&g_mu);
-    fprintf(f,
-            "pid=%d\n"
-            "gen=%u\n"
-            "width=%d\n"
-            "height=%d\n"
-            "orientation=%d\n"
-            "dark=%d\n"
-            "visible=%d\n"
-            "frames=%u\n"
-            "touches=%u\n"
-            "backs=%u\n"
-            "unmapped_old_gens=%u\n"
-            "mem_limit=%lld\n"
-            "mem_warnings=%d\n"
-            "url=%s\n",
-            (int)getpid(), st->cur.gen, st->cur.w, st->cur.h, st->orientation,
-            st->dark, st->visible, st->frame_count, st->touch_count,
-            st->back_count, st->unmapped_old_gens, (long long)lim, warnings,
-            st->url_text);
-    fclose(f);
+
+    if (snap.cache_dir[0] == '\0') return;
+    char path[1200];
+    snprintf(path, sizeof(path), "%s/stub-status.txt", snap.cache_dir);
+
+    pthread_mutex_lock(&g_status_mu);
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f,
+                "pid=%d\n"
+                "gen=%u\n"
+                "width=%d\n"
+                "height=%d\n"
+                "orientation=%d\n"
+                "dark=%d\n"
+                "visible=%d\n"
+                "frames=%u\n"
+                "touches=%u\n"
+                "backs=%u\n"
+                "unmapped_old_gens=%u\n"
+                "duplicate_acks=%u\n"
+                "mem_limit=%lld\n"
+                "mem_warnings=%d\n"
+                "url=%s\n",
+                (int)getpid(), snap.gen, snap.w, snap.h, snap.orientation,
+                snap.dark, snap.visible, snap.frame_count, snap.touch_count,
+                snap.back_count, snap.unmapped_old_gens, snap.duplicate_acks,
+                (long long)snap.mem_limit, snap.mem_warnings, snap.url_text);
+        fclose(f);
+    }
+    pthread_mutex_unlock(&g_status_mu);
+}
+
+static void write_status_file(const stub_state_t *st) {
+    pthread_mutex_lock(&g_mu);
+    snprintf(g_snap.cache_dir, sizeof(g_snap.cache_dir), "%s", st->cache_dir);
+    g_snap.gen = st->cur.gen;
+    g_snap.w = st->cur.w;
+    g_snap.h = st->cur.h;
+    g_snap.orientation = st->orientation;
+    g_snap.dark = st->dark;
+    g_snap.visible = st->visible;
+    g_snap.frame_count = st->frame_count;
+    g_snap.touch_count = st->touch_count;
+    g_snap.back_count = st->back_count;
+    g_snap.unmapped_old_gens = st->unmapped_old_gens;
+    g_snap.duplicate_acks = st->duplicate_acks;
+    snprintf(g_snap.url_text, sizeof(g_snap.url_text), "%s", st->url_text);
+    pthread_mutex_unlock(&g_mu);
+    flush_status_snap();
 }
 
 static void render_and_present(stub_state_t *st) {
@@ -279,6 +329,7 @@ static void render_and_present(stub_state_t *st) {
                   0xFF, 0xB5, 0x77, 0xFF);
     }
 
+    st->in_flight[bi] = 1;
     st->frame_count++;
     uint8_t frame[32];
     put_u32(frame + 0, st->cur.gen);
@@ -316,15 +367,14 @@ static int realloc_buffers(stub_state_t *st, int w, int h) {
         next.ptr[i] = m;
     }
 
-    // Keep previous generation mapped until shell ACKs a frame of `next.gen`.
-    if (st->has_old) {
-        unmap_gen(&st->old);
-        st->has_old = 0;
-        st->unmapped_old_gens++;
-    }
+    // Keep previous generations mapped until the shell ACKs a frame from a
+    // newer generation (mirrors Go's mmapPool in platform/android/buffers.go).
     if (st->has_cur) {
-        st->old = st->cur;
-        st->has_old = 1;
+        if (st->retired_count >= MAX_RETIRED_GENS) {
+            unmap_gen(&next);
+            return -1;
+        }
+        st->retired[st->retired_count++] = st->cur;
     }
     st->cur = next;
     st->has_cur = 1;
@@ -332,6 +382,7 @@ static int realloc_buffers(stub_state_t *st, int w, int h) {
     st->free_tail = 0;
     st->free_count = 0;
     for (int i = 0; i < NBUF; i++) {
+        st->in_flight[i] = 0;
         free_push(st, i);
     }
 
@@ -392,16 +443,31 @@ static void *stub_loop(void *arg) {
             if (len < 8) break;
             uint32_t gen = get_u32(payload);
             int bi = (int)get_u32(payload + 4);
-            if (st->has_cur && gen == st->cur.gen) {
-                if (st->has_old) {
-                    unmap_gen(&st->old);
-                    st->has_old = 0;
+            int unmapped_any = 0;
+            int kept = 0;
+            for (int i = 0; i < st->retired_count; i++) {
+                if (st->retired[i].gen < gen) {
+                    unmap_gen(&st->retired[i]);
                     st->unmapped_old_gens++;
-                    write_status_file(st);
+                    unmapped_any = 1;
+                } else {
+                    st->retired[kept++] = st->retired[i];
                 }
+            }
+            st->retired_count = kept;
+            if (st->has_cur && gen == st->cur.gen) {
                 if (bi >= 0 && bi < NBUF) {
-                    free_push(st, bi);
+                    if (st->in_flight[bi]) {
+                        st->in_flight[bi] = 0;
+                        free_push(st, bi);
+                    } else {
+                        st->duplicate_acks++;
+                        unmapped_any = 1;
+                    }
                 }
+            }
+            if (unmapped_any) {
+                write_status_file(st);
             }
             break;
         }
@@ -455,8 +521,11 @@ static void *stub_loop(void *arg) {
         }
     }
 
-    if (st->has_old) { unmap_gen(&st->old); st->has_old = 0; }
-    if (st->has_cur) { unmap_gen(&st->cur); st->has_cur = 0; }
+    // Leave remaining mmap buffers mapped on disconnect (mirrors Go's
+    // mmapPool.close) so in-flight Swift readers or retained CoreAnimation
+    // layers cannot fault on unmapped memory; the OS reclaims them on exit.
+    st->retired_count = 0;
+    st->has_cur = 0;
     free(payload);
     close(st->fd);
     return NULL;
@@ -479,7 +548,10 @@ int32_t OmbrineStart(int32_t fd, const char *dataDir, const char *cacheDir,
     g_st.visible = 1;
     snprintf(g_st.url_text, sizeof(g_st.url_text), "about:ombrine-stub");
     if (dataDir) snprintf(g_st.data_dir, sizeof(g_st.data_dir), "%s", dataDir);
-    if (cacheDir) snprintf(g_st.cache_dir, sizeof(g_st.cache_dir), "%s", cacheDir);
+    if (cacheDir) {
+        snprintf(g_st.cache_dir, sizeof(g_st.cache_dir), "%s", cacheDir);
+        snprintf(g_snap.cache_dir, sizeof(g_snap.cache_dir), "%s", cacheDir);
+    }
     if (lang) snprintf(g_st.lang, sizeof(g_st.lang), "%s", lang);
     pthread_mutex_unlock(&g_mu);
 
@@ -495,13 +567,12 @@ void OmbrineMemoryWarning(void) {
     pthread_mutex_lock(&g_mu);
     g_mem_warnings++;
     pthread_mutex_unlock(&g_mu);
-    write_status_file(&g_st);
+    flush_status_snap();
 }
 
 void OmbrineSetMemLimit(int64_t memLimitBytes) {
     pthread_mutex_lock(&g_mu);
     g_mem_limit = memLimitBytes;
-    g_st.mem_limit = memLimitBytes;
     pthread_mutex_unlock(&g_mu);
-    write_status_file(&g_st);
+    flush_status_snap();
 }
