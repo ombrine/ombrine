@@ -12,13 +12,15 @@ import (
 
 // selectPopup is the dropdown list of an open <select> (viewport coords).
 type selectPopup struct {
-	sel   *dom.Node
-	opts  []*dom.Node
-	rect  geom.Rect
-	rowH  float64
-	hi    int
-	first int
-	rows  int
+	sel      *dom.Node
+	opts     []*dom.Node
+	rect     geom.Rect
+	rowH     float64
+	hi       int
+	first    int
+	rows     int
+	dragging bool    // dragging the popup scrollbar thumb
+	dragOff  float64 // pointer y minus thumb top when drag began
 	// af is set for the autofill dropdown of a text field (sel is the
 	// field then; autofill.go)
 	af *afMenu
@@ -121,6 +123,49 @@ func (pp *selectPopup) rowAt(x, y float64) int {
 	return i
 }
 
+// scrollTrack returns the scrollbar track hit rectangle and thumb vertical
+// bounds when the popup is scrollable.
+func (pp *selectPopup) scrollTrack() (track geom.Rect, thumbY, thumbH float64, ok bool) {
+	n := len(pp.opts)
+	if pp.af != nil || n <= pp.rows || pp.rows <= 0 {
+		return geom.Rect{}, 0, 0, false
+	}
+	r := pp.rect
+	trackH := r.H() - 4
+	if trackH <= 0 {
+		return geom.Rect{}, 0, 0, false
+	}
+	th := math.Max(16, trackH*float64(pp.rows)/float64(n))
+	ty := r.Min.Y + 2 + (trackH-th)*float64(pp.first)/float64(n-pp.rows)
+	track = geom.RectXYWH(r.Max.X-10, r.Min.Y+2, 10, trackH)
+	return track, ty, th, true
+}
+
+// scrollToThumb updates pp.first from pointer y during a scrollbar drag.
+func (pp *selectPopup) scrollToThumb(y float64) bool {
+	track, _, th, ok := pp.scrollTrack()
+	if !ok {
+		return false
+	}
+	maxFirst := len(pp.opts) - pp.rows
+	span := track.H() - th
+	var frac float64
+	if span > 0 {
+		frac = (y - pp.dragOff - track.Min.Y) / span
+	}
+	if frac < 0 {
+		frac = 0
+	} else if frac > 1 {
+		frac = 1
+	}
+	first := min(max(int(math.Round(frac*float64(maxFirst))), 0), maxFirst)
+	if first != pp.first {
+		pp.first = first
+		return true
+	}
+	return false
+}
+
 // popupMouse handles pointer input while the popup is open.
 func (ds *docState) popupMouse(e platform.MouseEvent) bool {
 	pp := ds.in.popup
@@ -128,12 +173,33 @@ func (ds *docState) popupMouse(e platform.MouseEvent) bool {
 	row := pp.rowAt(x, y)
 	switch e.Kind {
 	case platform.MouseMove:
+		if pp.dragging {
+			if e.Buttons&1 == 0 {
+				pp.dragging = false
+				return true
+			}
+			if pp.scrollToThumb(y) {
+				ds.p.dirty = true
+			}
+			return true
+		}
 		if row >= 0 && row != pp.hi {
 			pp.hi = row
 			ds.p.dirty = true
 		}
 		return row >= 0
 	case platform.MouseDown:
+		if track, ty, th, ok := pp.scrollTrack(); ok && track.Contains(geom.Pt(x, y)) {
+			pp.dragging = true
+			if y >= ty && y <= ty+th {
+				pp.dragOff = y - ty
+			} else {
+				pp.dragOff = th / 2
+				pp.scrollToThumb(y)
+			}
+			ds.p.dirty = true
+			return true
+		}
 		if row >= 0 {
 			if pp.af != nil {
 				// autofill.go: a pick is a press and a release on the
@@ -155,6 +221,10 @@ func (ds *docState) popupMouse(e platform.MouseEvent) bool {
 		}
 		return false
 	case platform.MouseUp:
+		if pp.dragging {
+			pp.dragging = false
+			return true
+		}
 		if pp.af != nil {
 			m := pp.af
 			pressRow, pressOK := m.pressRow, m.pressOK
@@ -259,12 +329,22 @@ func (ds *docState) popupKey(k platform.KeyEvent) bool {
 	}
 	switch k.Key {
 	case "ArrowDown":
+		if k.Mods.Alt() {
+			ds.in.popup = nil
+			ds.p.dirty = true
+			return true
+		}
 		move(1)
 	case "ArrowUp":
+		if k.Mods.Alt() {
+			ds.in.popup = nil
+			ds.p.dirty = true
+			return true
+		}
 		move(-1)
 	case "Enter", " ":
 		ds.choosePopup(pp.hi)
-	case "Escape":
+	case "Escape", "F4":
 		ds.in.popup = nil
 		ds.p.dirty = true
 	case "Tab":

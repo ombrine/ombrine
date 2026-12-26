@@ -183,3 +183,53 @@ func TestTripleClickUsesComputedDisplay(t *testing.T) {
 		t.Errorf("triple-click on display:inline div selected %q, want it to include both 'inline div' and 'tail'", got)
 	}
 }
+
+// TestSelectAltArrowF4AndScrollbarDrag verifies Alt+ArrowDown/F4 popup
+// toggling and dragging the open select popup's scrollbar thumb.
+func TestSelectAltArrowF4AndScrollbarDrag(t *testing.T) {
+	tp := loadPage(t, selectKeysPage)
+	evalJS(tp, "s.focus()")
+	tp.key("ArrowDown", platform.ModAlt)
+	tp.idle()
+	if open, _, _ := tp.popupState(); !open {
+		t.Fatal("Alt+ArrowDown did not open select popup")
+	}
+	tp.key("ArrowUp", platform.ModAlt)
+	tp.idle()
+	if open, _, _ := tp.popupState(); open {
+		t.Fatal("Alt+ArrowUp did not close select popup")
+	}
+	tp.key("F4", 0)
+	tp.idle()
+	if open, _, _ := tp.popupState(); !open {
+		t.Fatal("F4 did not open select popup")
+	}
+	// Drag the scrollbar thumb downward: popup should scroll and stay open without picking.
+	var sx, sy0, sy1 int
+	tp.do(func(d *Doc) {
+		pp := d.ds.in.popup
+		r := pp.rect
+		dpr := d.ds.p.dpr
+		sx = int((r.Max.X - 4) * dpr)
+		sy0 = int((r.Min.Y + 12) * dpr)
+		sy1 = int((r.Max.Y - 12) * dpr)
+	})
+	tp.mouseAt(platform.MouseMove, sx, sy0, 0)
+	tp.mouseAt(platform.MouseDown, sx, sy0, 1)
+	tp.moveSync(sx, sy1, 1)
+	tp.mouseAt(platform.MouseUp, sx, sy1, 0)
+	tp.idle()
+	open, _, first := tp.popupState()
+	if !open {
+		t.Fatal("dragging popup scrollbar closed the popup")
+	}
+	if first <= 0 {
+		t.Fatalf("dragging popup scrollbar did not scroll: first=%d, want > 0", first)
+	}
+	wantJS(t, tp, "L.length", `0`)
+	tp.key("F4", 0)
+	tp.idle()
+	if open, _, _ := tp.popupState(); open {
+		t.Fatal("F4 did not close select popup")
+	}
+}

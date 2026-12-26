@@ -182,6 +182,18 @@ func (ds *docState) selectNavKey(f *dom.Node, k platform.KeyEvent) bool {
 	cur := f.SelectedIndex()
 	i := -1
 	switch k.Key {
+	case "ArrowDown", "ArrowUp":
+		if k.Mods.Alt() && !k.Mods.Ctrl() && !k.Mods.Meta() {
+			ds.openSelectPopup(f)
+			return true
+		}
+		return false
+	case "F4":
+		if !k.Mods.Ctrl() && !k.Mods.Alt() && !k.Mods.Meta() {
+			ds.openSelectPopup(f)
+			return true
+		}
+		return false
 	case "Home", "End", "PageUp", "PageDown":
 		if k.Mods.Ctrl() || k.Mods.Alt() || k.Mods.Meta() {
 			return false
