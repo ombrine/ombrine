@@ -41,6 +41,7 @@ type secureTransport struct {
 
 	// Stats.
 	selLocal, selRemote ice.Candidate
+	pairChanges         uint64
 	dropped             uint64
 }
 
@@ -397,6 +398,7 @@ func (st *secureTransport) handleEvents() {
 			st.updateState()
 		case ice.EventSelectedPair:
 			st.selLocal, st.selRemote = ev.Local, ev.Remote
+			st.pairChanges++
 		}
 	}
 }

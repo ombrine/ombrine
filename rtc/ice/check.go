@@ -251,6 +251,7 @@ func (a *Agent) handleBase(now time.Time, base *localCand, b *rtc.Buffer, data [
 	}
 	p.lastRecv = now
 	p.st.BytesReceived += uint64(len(data))
+	p.st.PacketsReceived++
 	p.st.LastPacketRcv = now
 	if len(a.recvQ) >= maxRecvQueue {
 		a.dropped++

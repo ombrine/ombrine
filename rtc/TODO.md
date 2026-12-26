@@ -58,8 +58,7 @@ Landed in rtc/sdp and rtc/pc:
   mstream's removed-sink slice (reported in media/TODO.md); senders now register an unlinkable shim.
 
 Left for M1 (LEAD-PC):
-- getStats gaps: qualityLimitation*, totalEncodeTime, frames per second, audio-playout,
-  certificate objects, sctp transport, RTX/FEC counters on outbound.
+- DONE (2026-12-25, partial): certificate objects (`localCertificateId`/`remoteCertificateId`), `transport` `packetsSent`/`packetsReceived`/`selectedCandidatePairChanges`, `candidate-pair` `packetsSent`/`packetsReceived`, `outbound-rtp` `totalEncodeTime` and `qualityLimitationReason`, `inbound-rtp` `totalDecodeTime` (Tests: `TestStatsCertificatesAndEncodeDecodeTime`). Open getStats gaps: `qualityLimitationDurations`/`ResolutionChanges`, `framesPerSecond`, `audio-playout`, `sctp` transport, FEC counters on outbound.
 - DONE (cc.go): transport-cc both ways. Send: every packet with a transport-wide seq goes to
   cc.Controller; TransportCC/REMB/RR feed it; every 25 ms the target is split by cc.Allocator
   (audio 16-32 kb/s via Opus SetBitrate + SetExpectedLoss; video min 30 kb/s, max by size or

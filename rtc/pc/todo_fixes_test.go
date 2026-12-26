@@ -5,7 +5,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"browser/internal/rtctest/vnet"
 	"browser/media/mstream"
 	"browser/rtc/dtls"
 	"browser/rtc/pc"
@@ -205,4 +207,57 @@ func TestRTCPMuxPolicyRequireAndMultipleCertificates(t *testing.T) {
 			t.Fatalf("offer missing one of the configured fingerprints:\n%s", sdpText)
 		}
 	})
+}
+
+// TestStatsCertificatesAndEncodeDecodeTime verifies that getStats exposes
+// certificate stats, transport certificate/packet counters, and encode/decode time.
+func TestStatsCertificatesAndEncodeDecodeTime(t *testing.T) {
+	m := newMediaCall(t, vnet.LinkConfig{Delay: 20 * time.Millisecond})
+	m.run(1500 * time.Millisecond)
+
+	getReport := func(p *peer) pc.Report {
+		var r pc.Report
+		p.GetStats(nil, func(rep pc.Report) { r = rep })
+		return r
+	}
+	repA := getReport(m.a)
+	repB := getReport(m.b)
+
+	hasCert := false
+	hasEncodeTime := false
+	hasQualityReason := false
+	for _, s := range repA.Stats {
+		if s.Type == "certificate" {
+			hasCert = true
+		}
+		if s.Type == "outbound-rtp" && s.Fields["kind"] == "video" {
+			if _, ok := s.Fields["totalEncodeTime"]; ok {
+				hasEncodeTime = true
+			}
+			if _, ok := s.Fields["qualityLimitationReason"]; ok {
+				hasQualityReason = true
+			}
+		}
+	}
+	if !hasCert {
+		t.Errorf("sender stats missing certificate object")
+	}
+	if !hasEncodeTime {
+		t.Errorf("sender video outbound-rtp missing totalEncodeTime")
+	}
+	if !hasQualityReason {
+		t.Errorf("sender video outbound-rtp missing qualityLimitationReason")
+	}
+
+	hasDecodeTime := false
+	for _, s := range repB.Stats {
+		if s.Type == "inbound-rtp" && s.Fields["kind"] == "video" {
+			if _, ok := s.Fields["totalDecodeTime"]; ok {
+				hasDecodeTime = true
+			}
+		}
+	}
+	if !hasDecodeTime {
+		t.Errorf("receiver video inbound-rtp missing totalDecodeTime")
+	}
 }

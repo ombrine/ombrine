@@ -545,6 +545,7 @@ func (a *Agent) Send(b []byte) error {
 		return ErrNotConnected
 	}
 	p.st.BytesSent += uint64(len(b))
+	p.st.PacketsSent++
 	p.st.LastPacketSent = now
 	return nil
 }

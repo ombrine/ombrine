@@ -176,6 +176,7 @@ type PairStats struct {
 	State                         string
 	Nominated                     bool
 	BytesSent, BytesReceived      uint64
+	PacketsSent, PacketsReceived  uint64
 	RequestsSent, ResponsesRecv   uint64
 	CurrentRTT                    time.Duration // latest unambiguous STUN round trip (valid when RTTMeasured)
 	RTTMeasured                   bool          // a response was timed (CurrentRTT may be 0 on loopback)

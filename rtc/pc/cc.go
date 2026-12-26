@@ -255,6 +255,7 @@ func (tc *transportController) ccApply(now time.Time, t cc.Target) {
 		for i, l := range ss.all() {
 			if v, ok := l.pipe.(*videoPipeline); ok && i < len(sa.Layers) {
 				v.setRate(int(sa.Layers[i]))
+				v.bwLimited.Store(a.Limited || sa.Layers[i] == 0)
 			}
 		}
 	}

@@ -1,7 +1,9 @@
 package pc
 
 import (
+	"encoding/base64"
 	"fmt"
+	"strings"
 	"time"
 
 	"browser/media/mstream"
@@ -43,10 +45,21 @@ func (p *PeerConnection) collectStats(selector any) Report {
 	if tc == nil {
 		return b.r
 	}
+	if p.cert != nil {
+		b.add("CF_local", "certificate", map[string]any{
+			"fingerprint":          strings.ToLower(p.fingerprint),
+			"fingerprintAlgorithm": "sha-256",
+			"base64Certificate":    base64.StdEncoding.EncodeToString(p.cert.DER),
+		})
+	}
 	if tc.sec != nil {
 		tc.sec.stats(&b)
 	} else {
-		b.add("T01", "transport", map[string]any{"dtlsState": tc.dtlsStateName(), "iceState": p.iceConn})
+		tf := map[string]any{"dtlsState": tc.dtlsStateName(), "iceState": p.iceConn}
+		if p.cert != nil {
+			tf["localCertificateId"] = "CF_local"
+		}
+		b.add("T01", "transport", tf)
 	}
 	codecs := map[string]bool{}
 	codecID := func(dir string, c negCodec, t *Transceiver) string {
@@ -100,6 +113,12 @@ func (p *PeerConnection) collectStats(selector any) Report {
 				}
 				if im := v.impl.Load(); im != nil {
 					f["encoderImplementation"], f["powerEfficientEncoder"] = im.name, im.hardware
+				}
+				f["totalEncodeTime"] = float64(v.encodeNanos.Load()) / 1e9
+				if v.bwLimited.Load() {
+					f["qualityLimitationReason"] = "bandwidth"
+				} else {
+					f["qualityLimitationReason"] = "none"
 				}
 			}
 			if ss.kind == mstream.Video {
@@ -166,6 +185,7 @@ func (p *PeerConnection) collectStats(selector any) Report {
 		}
 		if d := rx.dec; d != nil {
 			f["framesDecoded"], f["keyFramesDecoded"] = d.framesDecoded.Load(), d.keyFramesDecoded.Load()
+			f["totalDecodeTime"] = float64(d.decodeNanos.Load()) / 1e9
 			if im := d.impl.Load(); im != nil {
 				f["decoderImplementation"], f["powerEfficientDecoder"] = im.name, im.hardware
 			}
@@ -245,7 +265,11 @@ func (tc *transportController) dtlsStateName() string {
 
 // stats adds the transport, candidate-pair and candidate objects.
 func (st *secureTransport) stats(b *statsBuilder) {
-	f := map[string]any{"iceState": st.p.iceConn, "dtlsState": "new"}
+	f := map[string]any{"iceState": st.p.iceConn, "dtlsState": "new",
+		"selectedCandidatePairChanges": st.pairChanges}
+	if st.p.cert != nil {
+		f["localCertificateId"] = "CF_local"
+	}
 	if c := st.conn; c != nil {
 		f["dtlsState"] = dtlsStateName(c.State())
 		if c.State() == dtls.StateConnected {
@@ -254,6 +278,16 @@ func (st *secureTransport) stats(b *statsBuilder) {
 			f["srtpCipher"] = srtpName(c.SRTPProfile())
 		}
 		f["dtlsRole"] = map[bool]string{true: "client", false: "server"}[st.dtlsClient]
+		if der := c.PeerCertificate(); len(der) > 0 {
+			if fp, err := dtls.Fingerprint(der, "sha-256"); err == nil {
+				b.add("CF_remote", "certificate", map[string]any{
+					"fingerprint":          strings.ToLower(fp),
+					"fingerprintAlgorithm": "sha-256",
+					"base64Certificate":    base64.StdEncoding.EncodeToString(der),
+				})
+				f["remoteCertificateId"] = "CF_remote"
+			}
+		}
 	}
 	var ist ice.Stats
 	if st.agent != nil {
@@ -264,12 +298,15 @@ func (st *secureTransport) stats(b *statsBuilder) {
 		}
 		f["iceLocalUsernameFragment"] = st.p.ufrag
 	}
-	var sent, recv uint64
+	var sent, recv, pktsSent, pktsRecv uint64
 	for _, ps := range ist.Pairs {
 		sent += ps.BytesSent
 		recv += ps.BytesReceived
+		pktsSent += ps.PacketsSent
+		pktsRecv += ps.PacketsReceived
 	}
 	f["bytesSent"], f["bytesReceived"] = sent, recv
+	f["packetsSent"], f["packetsReceived"] = pktsSent, pktsRecv
 	if ist.Selected >= 0 && ist.Selected < len(ist.Pairs) {
 		f["selectedCandidatePairId"] = pairID(ist.Pairs[ist.Selected])
 	}
@@ -315,6 +352,7 @@ func (st *secureTransport) stats(b *statsBuilder) {
 			"remoteCandidateId": cand("R", ps.Remote, "remote-candidate"),
 			"state":             ps.State, "nominated": ps.Nominated, "priority": ps.Priority,
 			"bytesSent": ps.BytesSent, "bytesReceived": ps.BytesReceived,
+			"packetsSent": ps.PacketsSent, "packetsReceived": ps.PacketsReceived,
 			"requestsSent": ps.RequestsSent, "responsesReceived": ps.ResponsesRecv,
 			"requestsReceived": ps.RequestsReceived, "responsesSent": ps.ResponsesSent,
 			"consentRequestsSent": ps.ConsentRequestsSent}

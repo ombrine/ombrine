@@ -1780,18 +1780,20 @@ type videoPipeline struct {
 	track  *mstream.Track
 	inline bool
 
-	forceKey atomic.Bool
-	recover  atomic.Bool  // NACKed packet no longer in the history: recovery frame
-	wantBps  atomic.Int64 // congestion controller's share; 0 before the first allocation
-	paused   atomic.Bool  // the share is below the stream's minimum: frames are dropped
-	dims     atomic.Uint64
-	impl     atomic.Pointer[codecImpl] // encoderImplementation (nil before the first Configure)
-	mu       sync.Mutex
-	stopped  bool
-	pending  *video.Frame
-	pendAt   time.Time
-	wake     chan struct{}
-	done     chan struct{}
+	forceKey    atomic.Bool
+	recover     atomic.Bool  // NACKed packet no longer in the history: recovery frame
+	wantBps     atomic.Int64 // congestion controller's share; 0 before the first allocation
+	paused      atomic.Bool  // the share is below the stream's minimum: frames are dropped
+	bwLimited   atomic.Bool  // congestion controller limited the stream below its target
+	encodeNanos atomic.Int64 // cumulative encoder wall time (stats totalEncodeTime)
+	dims        atomic.Uint64
+	impl        atomic.Pointer[codecImpl] // encoderImplementation (nil before the first Configure)
+	mu          sync.Mutex
+	stopped     bool
+	pending     *video.Frame
+	pendAt      time.Time
+	wake        chan struct{}
+	done        chan struct{}
 
 	// Encoder state (encode goroutine, or the caller when inline).
 	enc    video.Encoder
@@ -2040,7 +2042,9 @@ func (v *videoPipeline) encode(f *video.Frame, captured time.Time) {
 			v.forceKey.Store(true)
 		}
 	}
+	t0 := time.Now()
 	ef, err := v.enc.Encode(f, v.forceKey.Swap(false))
+	v.encodeNanos.Add(int64(time.Since(t0)))
 	if err != nil || ef == nil || len(ef.Data) == 0 {
 		return
 	}
@@ -2201,6 +2205,7 @@ type decodeWorker struct {
 
 	// Stats, read by getStats on the loop.
 	framesDecoded, keyFramesDecoded atomic.Uint64
+	decodeNanos                     atomic.Int64
 	lastSize                        atomic.Uint64             // width<<32 | height
 	impl                            atomic.Pointer[codecImpl] // decoderImplementation
 }
@@ -2416,7 +2421,9 @@ func (d *decodeWorker) decodeSample(s media.Sample, w, h int, render time.Time) 
 	d.needKey = false
 	t0 := time.Now()
 	frames, err := safeDecode(d.dec, s)
-	d.jb.ReportDecodeTime(time.Since(t0))
+	dt := time.Since(t0)
+	d.jb.ReportDecodeTime(dt)
+	d.decodeNanos.Add(int64(dt))
 	if err != nil {
 		if s.Key && errors.Is(err, video.ErrUnsupported) && !errors.Is(err, video.ErrTooLarge) {
 			// No backend took the key frame (the hardware/OS decoders
