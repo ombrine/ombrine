@@ -556,3 +556,83 @@ func TestDecodeUsesFrameAllocator(t *testing.T) {
 	d.Close()
 	checkClean(t, f)
 }
+
+// TestDecodeColorInfo checks that CAPTURE format colour metadata
+// (colorspace, ycbcr_enc, quantization, xfer_func) populates Frame.Color
+// for both single-planar and multi-planar queues.
+func TestDecodeColorInfo(t *testing.T) {
+	cases := []struct {
+		name                   string
+		cs, ycbcr, quant, xfer uint32
+		want                   media.ColorInfo
+	}{
+		{
+			name: "default_unspecified",
+			want: media.ColorInfo{},
+		},
+		{
+			name: "rec709_defaults",
+			cs:   3, // V4L2_COLORSPACE_REC709
+			want: media.ColorInfo{Matrix: media.MatrixBT709, Primaries: 1, Transfer: 1, FullRange: false},
+		},
+		{
+			name: "smpte170m_defaults",
+			cs:   1, // V4L2_COLORSPACE_SMPTE170M
+			want: media.ColorInfo{Matrix: media.MatrixBT601, Primaries: 6, Transfer: 1, FullRange: false},
+		},
+		{
+			name: "470bg_defaults",
+			cs:   6, // V4L2_COLORSPACE_470_SYSTEM_BG
+			want: media.ColorInfo{Matrix: media.MatrixBT601, Primaries: 5, Transfer: 1, FullRange: false},
+		},
+		{
+			name: "jpeg_full_range",
+			cs:   7, // V4L2_COLORSPACE_JPEG
+			want: media.ColorInfo{Matrix: media.MatrixBT601, Primaries: 1, Transfer: 13, FullRange: true},
+		},
+		{
+			name: "bt2020_pq",
+			cs:   10, // V4L2_COLORSPACE_BT2020
+			xfer: 7,  // V4L2_XFER_FUNC_SMPTE2084
+			want: media.ColorInfo{Matrix: media.MatrixBT2020NCL, Primaries: 9, Transfer: 16, FullRange: false},
+		},
+		{
+			name:  "bt2020_cl_full",
+			cs:    10, // V4L2_COLORSPACE_BT2020
+			ycbcr: 7,  // V4L2_YCBCR_ENC_BT2020_CONST_LUM
+			quant: 1,  // V4L2_QUANTIZATION_FULL_RANGE
+			want:  media.ColorInfo{Matrix: media.MatrixBT2020CL, Primaries: 9, Transfer: 1, FullRange: true},
+		},
+		{
+			name:  "rec709_full_range_override",
+			cs:    3, // V4L2_COLORSPACE_REC709
+			quant: 1, // V4L2_QUANTIZATION_FULL_RANGE
+			want:  media.ColorInfo{Matrix: media.MatrixBT709, Primaries: 1, Transfer: 1, FullRange: true},
+		},
+		{
+			name:  "unknown_values_safe",
+			cs:    99,
+			ycbcr: 99,
+			quant: 99,
+			xfer:  99,
+			want:  media.ColorInfo{},
+		},
+	}
+	for _, mplane := range []bool{false, true} {
+		for _, tc := range cases {
+			f := newFakeDecoder(mplane, "H264", "NV12")
+			f.colorspace, f.ycbcrEnc, f.quantization, f.xferFunc = tc.cs, tc.ycbcr, tc.quant, tc.xfer
+			d := openFake(t, f, media.CodecH264, testOpts)
+			fr, err := d.Decode(keySample(64, 48, 1), 0, true)
+			if err != nil || len(fr) != 1 {
+				t.Fatalf("mplane=%v %s: Decode: %v (%d frames)", mplane, tc.name, err, len(fr))
+			}
+			if fr[0].Color != tc.want {
+				t.Errorf("mplane=%v %s: Color = %+v, want %+v", mplane, tc.name, fr[0].Color, tc.want)
+			}
+			fr[0].Release()
+			d.Close()
+			checkClean(t, f)
+		}
+	}
+}

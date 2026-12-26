@@ -45,6 +45,7 @@ type rawLayout struct {
 	bpl           [3]int // bytes per line of the Y, chroma (U or UV) and V planes
 	sizeimage     [3]int // per memory plane, as reported
 	vis           v4l2Rect
+	color         media.ColorInfo
 }
 
 // limits are frame size limits.
@@ -87,6 +88,7 @@ func parseRaw(f *v4l2Format, mplane bool, lim limits) (rawLayout, error) {
 			l.bpl[i] = int(p.PlaneFmt[i].Bytesperline)
 			l.sizeimage[i] = int(p.PlaneFmt[i].Sizeimage)
 		}
+		l.color = v4l2ColorInfo(p.Colorspace, uint32(p.YcbcrEnc), uint32(p.Quantization), uint32(p.XferFunc))
 	} else {
 		p := f.pix()
 		fourccV = p.Pixelformat
@@ -98,6 +100,7 @@ func parseRaw(f *v4l2Format, mplane bool, lim limits) (rawLayout, error) {
 		l.kind = k
 		l.bpl[0] = int(p.Bytesperline)
 		l.sizeimage[0] = int(p.Sizeimage)
+		l.color = v4l2ColorInfo(p.Colorspace, p.YcbcrEnc, p.Quantization, p.XferFunc)
 	}
 	if !lim.ok(l.width, l.height) {
 		return l, devErrf("raw format size %dx%d out of limits", l.width, l.height)
@@ -240,7 +243,114 @@ func (l *rawLayout) toFrame(data [maxPlanes][]byte) (*video.Frame, error) {
 		f.Release()
 		return nil, err
 	}
+	f.Color = l.color
 	return f, nil
+}
+
+// v4l2ColorInfo maps V4L2 CAPTURE format colour fields to ISO/IEC 23091-4
+// (H.273) ColorInfo. When the driver reports no colour metadata (all
+// DEFAULT or unrecognised), the zero ColorInfo is returned so the hw
+// wrapper can apply bitstream VUI or container metadata instead.
+func v4l2ColorInfo(cs, ycbcr, quant, xfer uint32) media.ColorInfo {
+	var ci media.ColorInfo
+	knownCS := true
+	switch cs {
+	case v4l2ColorspaceSMPTE170M:
+		ci.Primaries = 6
+	case v4l2ColorspaceSMPTE240M:
+		ci.Primaries = 7
+	case v4l2ColorspaceRec709, v4l2ColorspaceSRGB, v4l2ColorspaceJPEG:
+		ci.Primaries = 1
+	case v4l2Colorspace470SystemM:
+		ci.Primaries = 4
+	case v4l2Colorspace470SystemBG:
+		ci.Primaries = 5
+	case v4l2ColorspaceBT2020:
+		ci.Primaries = 9
+	case v4l2ColorspaceDCIP3:
+		ci.Primaries = 11
+	case v4l2ColorspaceOPRGB, v4l2ColorspaceRaw:
+		ci.Primaries = 2
+	default:
+		knownCS = false
+	}
+	if ycbcr == v4l2YcbcrEncDefault && knownCS {
+		switch cs {
+		case v4l2ColorspaceRec709, v4l2ColorspaceDCIP3:
+			ycbcr = v4l2YcbcrEnc709
+		case v4l2ColorspaceBT2020:
+			ycbcr = v4l2YcbcrEncBT2020
+		case v4l2ColorspaceSMPTE240M:
+			ycbcr = v4l2YcbcrEncSMPTE240M
+		default:
+			ycbcr = v4l2YcbcrEnc601
+		}
+	}
+	switch ycbcr {
+	case v4l2YcbcrEnc601, v4l2YcbcrEncXV601, v4l2YcbcrEncSYCC:
+		ci.Matrix = media.MatrixBT601
+	case v4l2YcbcrEnc709, v4l2YcbcrEncXV709:
+		ci.Matrix = media.MatrixBT709
+	case v4l2YcbcrEncBT2020:
+		ci.Matrix = media.MatrixBT2020NCL
+	case v4l2YcbcrEncBT2020ConstLum:
+		ci.Matrix = media.MatrixBT2020CL
+	case v4l2YcbcrEncSMPTE240M:
+		ci.Matrix = media.MatrixSMPTE240
+	}
+	if xfer == v4l2XferFuncDefault && knownCS {
+		switch cs {
+		case v4l2ColorspaceOPRGB:
+			xfer = v4l2XferFuncOPRGB
+		case v4l2ColorspaceSMPTE240M:
+			xfer = v4l2XferFuncSMPTE240M
+		case v4l2ColorspaceDCIP3:
+			xfer = v4l2XferFuncDCIP3
+		case v4l2ColorspaceRaw:
+			xfer = v4l2XferFuncNone
+		case v4l2ColorspaceSRGB, v4l2ColorspaceJPEG:
+			xfer = v4l2XferFuncSRGB
+		default:
+			xfer = v4l2XferFunc709
+		}
+	}
+	switch xfer {
+	case v4l2XferFunc709:
+		ci.Transfer = 1
+	case v4l2XferFuncSRGB:
+		ci.Transfer = 13
+	case v4l2XferFuncSMPTE240M:
+		ci.Transfer = 7
+	case v4l2XferFuncNone:
+		ci.Transfer = 8
+	case v4l2XferFuncDCIP3:
+		ci.Transfer = 17
+	case v4l2XferFuncSMPTE2084:
+		ci.Transfer = 16
+	case v4l2XferFuncOPRGB:
+		ci.Transfer = 2
+	}
+	switch quant {
+	case v4l2QuantizationFullRange:
+		ci.FullRange = true
+	case v4l2QuantizationLimRange:
+		ci.FullRange = false
+	case v4l2QuantizationDefault:
+		ci.FullRange = cs == v4l2ColorspaceJPEG
+	}
+	if ci.Matrix == 0 && ci.Primaries == 0 && ci.Transfer == 0 && !ci.FullRange {
+		return media.ColorInfo{}
+	}
+	if ci.Matrix == 0 {
+		ci.Matrix = media.MatrixUnspecified
+	}
+	if ci.Primaries == 0 {
+		ci.Primaries = 2
+	}
+	if ci.Transfer == 0 {
+		ci.Transfer = 2
+	}
+	return ci
 }
 
 // fromFrame writes an I420 frame (validated by video.CheckI420) into an

@@ -13,8 +13,8 @@
   briefly and closed.
 
 ## Later
-- Fill video.Frame.Color from the CAPTURE format (colorspace, ycbcr_enc,
-  quantization, xfer_func).
+- DONE (2026-12-25): Fill `video.Frame.Color` from the CAPTURE format (`colorspace`, `ycbcr_enc`,
+  `quantization`, `xfer_func`) in `rawfmt.go`.
 - DMABUF export to the compositor instead of copying into I420.
 - 10-bit CAPTURE formats (P010, NV15) for HEVC Main10 / VP9 profile 2.
 - Stateless (Request API) decoders: separate package or mode; needs the

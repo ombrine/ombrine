@@ -97,6 +97,46 @@ const (
 	frmsizeStepwise   = 3
 )
 
+// Colour metadata (enum v4l2_colorspace, v4l2_xfer_func,
+// v4l2_ycbcr_encoding, v4l2_quantization in videodev2.h).
+const (
+	v4l2ColorspaceDefault     = 0
+	v4l2ColorspaceSMPTE170M   = 1
+	v4l2ColorspaceSMPTE240M   = 2
+	v4l2ColorspaceRec709      = 3
+	v4l2Colorspace470SystemM  = 5
+	v4l2Colorspace470SystemBG = 6
+	v4l2ColorspaceJPEG        = 7
+	v4l2ColorspaceSRGB        = 8
+	v4l2ColorspaceOPRGB       = 9
+	v4l2ColorspaceBT2020      = 10
+	v4l2ColorspaceRaw         = 11
+	v4l2ColorspaceDCIP3       = 12
+
+	v4l2XferFuncDefault   = 0
+	v4l2XferFunc709       = 1
+	v4l2XferFuncSRGB      = 2
+	v4l2XferFuncOPRGB     = 3
+	v4l2XferFuncSMPTE240M = 4
+	v4l2XferFuncNone      = 5
+	v4l2XferFuncDCIP3     = 6
+	v4l2XferFuncSMPTE2084 = 7
+
+	v4l2YcbcrEncDefault        = 0
+	v4l2YcbcrEnc601            = 1
+	v4l2YcbcrEnc709            = 2
+	v4l2YcbcrEncXV601          = 3
+	v4l2YcbcrEncXV709          = 4
+	v4l2YcbcrEncSYCC           = 5
+	v4l2YcbcrEncBT2020         = 6
+	v4l2YcbcrEncBT2020ConstLum = 7
+	v4l2YcbcrEncSMPTE240M      = 8
+
+	v4l2QuantizationDefault   = 0
+	v4l2QuantizationFullRange = 1
+	v4l2QuantizationLimRange  = 2
+)
+
 // Control classes, ids and values (v4l2-controls.h).
 const (
 	ctrlClassUser  = 0x00980000

@@ -90,17 +90,21 @@ type fakeDev struct {
 	capFmts      []v4l2Fmtdesc
 	maxW, maxH   int
 
-	coded     uint32 // coded format (OUTPUT for decoders, CAPTURE for encoders)
-	raw       uint32 // raw format (CAPTURE for decoders, OUTPUT for encoders)
-	rawW      int    // raw buffer size
-	rawH      int
-	visW      int // decoder: visible size
-	visH      int
-	visL      int
-	visT      int
-	codedSize int // coded buffer size
-	encW      int // encoder: configured coded size
-	encH      int
+	coded        uint32 // coded format (OUTPUT for decoders, CAPTURE for encoders)
+	raw          uint32 // raw format (CAPTURE for decoders, OUTPUT for encoders)
+	rawW         int    // raw buffer size
+	rawH         int
+	visW         int // decoder: visible size
+	visH         int
+	visL         int
+	visT         int
+	colorspace   uint32
+	ycbcrEnc     uint32
+	quantization uint32
+	xferFunc     uint32
+	codedSize    int // coded buffer size
+	encW         int // encoder: configured coded size
+	encH         int
 
 	q          [2]*fakeQueue // 0 OUTPUT, 1 CAPTURE
 	subscribed bool
@@ -504,7 +508,11 @@ func (f *fakeDev) fillRawFormat(fm *v4l2Format, raw uint32, w, h int) {
 	bpl, sizes, cb, _ := rawPlanes(raw, w, h)
 	if f.mplane {
 		p := fm.pixMp()
-		*p = v4l2PixFormatMplane{Width: uint32(w), Height: uint32(h), Pixelformat: raw, Field: fieldNone, NumPlanes: uint8(len(sizes))}
+		*p = v4l2PixFormatMplane{
+			Width: uint32(w), Height: uint32(h), Pixelformat: raw, Field: fieldNone,
+			Colorspace: f.colorspace, NumPlanes: uint8(len(sizes)),
+			YcbcrEnc: uint8(f.ycbcrEnc), Quantization: uint8(f.quantization), XferFunc: uint8(f.xferFunc),
+		}
 		for i, s := range sizes {
 			p.PlaneFmt[i].Sizeimage = uint32(s)
 			p.PlaneFmt[i].Bytesperline = uint32(bpl)
@@ -514,7 +522,11 @@ func (f *fakeDev) fillRawFormat(fm *v4l2Format, raw uint32, w, h int) {
 		}
 	} else {
 		p := fm.pix()
-		*p = v4l2PixFormat{Width: uint32(w), Height: uint32(h), Pixelformat: raw, Field: fieldNone, Bytesperline: uint32(bpl), Sizeimage: uint32(sizes[0])}
+		*p = v4l2PixFormat{
+			Width: uint32(w), Height: uint32(h), Pixelformat: raw, Field: fieldNone,
+			Bytesperline: uint32(bpl), Sizeimage: uint32(sizes[0]),
+			Colorspace: f.colorspace, YcbcrEnc: f.ycbcrEnc, Quantization: f.quantization, XferFunc: f.xferFunc,
+		}
 	}
 }
 
