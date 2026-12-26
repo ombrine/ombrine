@@ -2423,12 +2423,10 @@ Still open:
 
 ## Cross-origin isolation (engine/coi.go; requests to netload)
 
-- CORP is read from the final response only. Chromium also blocks a
-  redirect response whose own CORP header refuses the requester:
-  netload.Request.CheckRedirect (RedirectHop.Header) now gives the
-  redirect responses' headers before each redirect is followed, so
-  coi.go can check them there (chain it like cspGate does,
-  chainRedirectCheck in csp.go).
+- Done (2026-12-25): CORP is now checked on every cross-origin redirect
+  response before the redirect is followed (`coiRedirectHook` via
+  `netload.Request.CheckRedirect` in `engine/coi.go`,
+  `TestCOICORPRedirectBlocked`).
 - COEP credentialless: a same-origin request that is redirected away
   and back is credentialed again on the last hop (netload's
   CredentialsSameOrigin compares each hop with the initiator URL; Fetch

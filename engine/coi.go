@@ -36,9 +36,9 @@ package engine
 //     HTTP auth; netload has no client certificates). CORS-mode fetches
 //     (modules, crossorigin elements, fonts) are not CORP-checked: their
 //     response tainting is "cors" (Fetch).
-//   - netload follows redirects itself, so only the final response's
-//     CORP header is seen (Chromium also checks each redirect response);
-//     a chain that ends at a same-origin URL is allowed.
+//   - Each redirect response's CORP header is checked before the redirect
+//     is followed (coiRedirectHook via netload.Request.CheckRedirect),
+//     and the final response is checked in coiGateResponse.
 
 import (
 	"context"
@@ -227,21 +227,60 @@ func coiNoCORSDest(d netload.Destination) bool {
 	return true
 }
 
-// coiGateRequest applies COEP credentialless to a no-cors request of the
-// document in ctx before it is sent: no credentials to another origin.
+// coiGateRequest applies COEP credentialless and per-redirect CORP checks
+// to a no-cors request of the document in ctx before it is sent: no
+// credentials to another origin under credentialless, and every redirect
+// response's own CORP header is checked before the redirect is followed
+// (Chromium blocks a redirect response whose CORP refuses the requester).
 func coiGateRequest(ctx context.Context, req *netload.Request) {
 	ds := cspDocOf(ctx)
-	if ds == nil || ds.coi.coep.Value != coi.EmbedderCredentialless || !coiNoCORSDest(req.Dest) || req.URL == nil {
+	if ds == nil || !coiNoCORSDest(req.Dest) || req.URL == nil {
 		return
 	}
-	if !origin.SameOriginURL(ds.org, req.URL) {
-		req.Credentials = netload.CredentialsOmit
-		return
+	if ri, _ := ctx.Value(cspReqKey{}).(cspReq); ri.skip {
+		return // browser-initiated (favicon)
 	}
-	if req.Credentials == netload.CredentialsInclude && ds.url != nil && origin.SameOriginURL(ds.org, ds.url) {
-		// same-origin: credentials, but not on a hop that leaves the
-		// origin (netload decides per hop against the initiator URL)
-		req.Credentials = netload.CredentialsSameOrigin
+	if ds.coi.coep.Value == coi.EmbedderCredentialless {
+		if !origin.SameOriginURL(ds.org, req.URL) {
+			req.Credentials = netload.CredentialsOmit
+		} else if req.Credentials == netload.CredentialsInclude && ds.url != nil && origin.SameOriginURL(ds.org, ds.url) {
+			// same-origin: credentials, but not on a hop that leaves the
+			// origin (netload decides per hop against the initiator URL)
+			req.Credentials = netload.CredentialsSameOrigin
+		}
+	}
+	req.CheckRedirect = chainRedirectCheck(req.CheckRedirect, coiRedirectHook(ds, req.Credentials))
+}
+
+// coiRedirectHook returns a netload.Request.CheckRedirect hook that checks
+// each cross-origin redirect response's own CORP header before the next hop
+// is followed. Goroutine-safe.
+func coiRedirectHook(ds *docState, creds netload.CredentialsMode) func(*netload.RedirectHop) error {
+	return func(h *netload.RedirectHop) error {
+		if h == nil || h.From == nil || h.Index > 32 {
+			return nil
+		}
+		if origin.SameOriginURL(ds.org, h.From) || !strings.HasPrefix(strings.ToLower(h.From.Scheme), "http") {
+			return nil
+		}
+		credIncl := creds == netload.CredentialsInclude && ds.coi.coep.Value != coi.EmbedderCredentialless
+		v := coi.CheckCORP(coi.CORPCheck{
+			Origin:              ds.org,
+			Embedder:            ds.coi.coep,
+			URL:                 h.From,
+			Header:              h.Header,
+			CredentialsIncluded: credIncl,
+		})
+		if v.ReportOnly {
+			msg := "[Report Only] " + coi.CORPBlockMessage(v, h.From)
+			ds.post("networking", func() { ds.p.console("warn", msg) })
+		}
+		if v.Allowed {
+			return nil
+		}
+		msg := coi.CORPBlockMessage(v, h.From)
+		ds.post("networking", func() { ds.p.console("error", msg) })
+		return &coiBlockedError{msg: "net::ERR_BLOCKED_BY_RESPONSE: Cross-Origin-Resource-Policy"}
 	}
 }
 

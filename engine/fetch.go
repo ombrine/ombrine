@@ -420,7 +420,7 @@ func (f *fetcher) run(j *fetchJob) {
 				if err = cspGate(j.ctx, &j.req); err != nil {
 					handled = true
 				} else if j.do == nil {
-					coiGateRequest(j.ctx, &j.req) // COEP credentialless (coi.go)
+					coiGateRequest(j.ctx, &j.req) // COEP credentialless + redirect CORP (coi.go)
 				}
 			}
 			if !handled {

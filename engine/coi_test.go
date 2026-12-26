@@ -220,3 +220,73 @@ func TestCOIPopupSameOriginPlusCOEP(t *testing.T) {
 	popEval(h2.opener, `console.log('closed ' + w.closed)`)
 	popWait(t, h2.opener, "closed false")
 }
+
+// A redirect response whose own Cross-Origin-Resource-Policy refuses the
+// requester (explicit CORP: same-origin, or missing CORP under COEP
+// require-corp) is blocked before the redirect target is fetched.
+func TestCOICORPRedirectBlocked(t *testing.T) {
+	page := `<img src="{B}/redir-so" onload="console.log('so load')" onerror="console.log('so error')">
+<img src="{B}/redir-nocorp" onload="console.log('nocorp load')" onerror="console.log('nocorp error')">
+<img src="{B}/redir-corp" onload="console.log('corp load')" onerror="console.log('corp error')">
+<img src="{A}/redir-to-b" onload="console.log('a2b load')" onerror="console.log('a2b error')">`
+	sites := newReSites(t, map[string]reRoute{
+		"A/plain":      {body: page},
+		"A/iso":        {hdr: coiIsoHdr, body: page},
+		"A/ok-so.png":  {png: true},
+		"A/redir-to-b": {status: 302, hdr: coiHdr("Location", "{B}/corp-a2b.png")},
+		"B/redir-so": {
+			status: 302,
+			hdr:    coiHdr("Location", "{A}/ok-so.png", "Cross-Origin-Resource-Policy", "same-origin"),
+		},
+		"B/redir-nocorp": {
+			status: 302,
+			hdr:    coiHdr("Location", "{B}/corp-nocorp.png"),
+		},
+		"B/redir-corp": {
+			status: 302,
+			hdr:    coiHdr("Location", "{B}/corp-ok.png", "Cross-Origin-Resource-Policy", "cross-origin"),
+		},
+		"B/corp-nocorp.png": {png: true, hdr: coiHdr("Cross-Origin-Resource-Policy", "cross-origin")},
+		"B/corp-ok.png":     {png: true, hdr: coiHdr("Cross-Origin-Resource-Policy", "cross-origin")},
+		"B/corp-a2b.png":    {png: true, hdr: coiHdr("Cross-Origin-Resource-Policy", "cross-origin")},
+	})
+	// Without COEP: explicit CORP: same-origin on the redirect from B blocks
+	// before following to A/ok-so.png; missing CORP on B/redir-nocorp is allowed.
+	tp := newWebPage(t)
+	tp.load(sites.A.URL + "/plain")
+	for _, w := range []string{"so error", "nocorp load", "corp load", "a2b load"} {
+		if !reWait(tp, w) {
+			t.Errorf("plain: missing %q; logs %q", w, tp.logs.get(""))
+		}
+	}
+	if r := sites.seen("A", "GET", "/ok-so.png"); len(r) != 0 {
+		t.Errorf("plain: redirected target /ok-so.png fetched %d times despite CORP: same-origin on redirect", len(r))
+	}
+
+	// With COEP require-corp: both B/redir-so and B/redir-nocorp fail before
+	// contacting their redirect targets; B/redir-corp and A/redir-to-b succeed.
+	sites2 := newReSites(t, map[string]reRoute{
+		"A/iso":             {hdr: coiIsoHdr, body: page},
+		"A/ok-so.png":       {png: true},
+		"A/redir-to-b":      {status: 302, hdr: coiHdr("Location", "{B}/corp-a2b.png")},
+		"B/redir-so":        {status: 302, hdr: coiHdr("Location", "{A}/ok-so.png", "Cross-Origin-Resource-Policy", "same-origin")},
+		"B/redir-nocorp":    {status: 302, hdr: coiHdr("Location", "{B}/corp-nocorp.png")},
+		"B/redir-corp":      {status: 302, hdr: coiHdr("Location", "{B}/corp-ok.png", "Cross-Origin-Resource-Policy", "cross-origin")},
+		"B/corp-nocorp.png": {png: true, hdr: coiHdr("Cross-Origin-Resource-Policy", "cross-origin")},
+		"B/corp-ok.png":     {png: true, hdr: coiHdr("Cross-Origin-Resource-Policy", "cross-origin")},
+		"B/corp-a2b.png":    {png: true, hdr: coiHdr("Cross-Origin-Resource-Policy", "cross-origin")},
+	})
+	tp2 := newWebPage(t)
+	tp2.load(sites2.A.URL + "/iso")
+	for _, w := range []string{"so error", "nocorp error", "corp load", "a2b load"} {
+		if !reWait(tp2, w) {
+			t.Errorf("iso: missing %q; logs %q", w, tp2.logs.get(""))
+		}
+	}
+	if r := sites2.seen("A", "GET", "/ok-so.png"); len(r) != 0 {
+		t.Errorf("iso: /ok-so.png fetched %d times", len(r))
+	}
+	if r := sites2.seen("B", "GET", "/corp-nocorp.png"); len(r) != 0 {
+		t.Errorf("iso: /corp-nocorp.png fetched %d times despite COEP require-corp blocking the redirect", len(r))
+	}
+}
