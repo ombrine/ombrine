@@ -220,14 +220,7 @@ joins, each left at once. Page-facing gaps are in webapi/TODO.md ("M2 boot surve
   the JVB our estimate went 480 kb/s -> 2.7 Mb/s and Chromium receives our 1280x720 at ~25 fps.
   Receive side: Chromium's own 720p layer arrives at 20 fps (JVB stats), which is the rate we
   render; the VP8 decoder (up to 8 threads) is not the limit there.
-- Chromium data channel interop (`go test -tags interop -run Chromium ./rtc/datachannel`):
-  passes on an idle lab host (all three DTLS/I-DATA variants, ~1 Gb/s each way); fails on a
-  host at load ~27 with leftover Chromium processes, also with HEAD code (rtc/sctp, dtls and
-  datachannel unchanged): Chromium stops answering the association mid-test (our side: 10 T3
-  expiries without a SACK, RTO 60 s; another run: Chromium stops mid-message with no loss and
-  our window above 300 KB). Test bug for the datachannel owner: the bulk loop calls t.Fatalf
-  inside g.do, that is on the goPeer loop goroutine, which exits it and turns the real error
-  into "goPeer loop stuck" (report with t.Errorf and stop the loop instead).
+- DONE (2026-12-25, test bug): `rtc/datachannel/interop_chromium_test.go` no longer calls `t.Fatalf` inside `g.do` on the `goPeer` loop goroutine (reports the error on the test goroutine instead of hanging with "goPeer loop stuck"). Open: Chromium stopping mid-test under heavy host load (`go test -tags interop -run Chromium ./rtc/datachannel`).
 - cmd/rtcinterop call: the rows with our browser run with `-browser BIN` (one process per page,
   MCP on stdio; cmd/rtcinterop/ours.go). VP8 with a data channel: ours->Chromium and
   Chromium->ours both pass (tone, frames, screenshot markers, data channel RTT).

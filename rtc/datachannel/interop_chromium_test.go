@@ -702,6 +702,7 @@ func chromiumRun(t *testing.T, setup string, interleave bool) {
 	sent, seq := 0, uint32(0)
 	maxBuf := 0
 	for sent < total {
+		var sendErr error
 		g.do(func() {
 			c := ours["bulk-g"]
 			for sent < total && c.BufferedAmount() < 8<<20 {
@@ -711,13 +712,17 @@ func chromiumRun(t *testing.T, setup string, interleave bool) {
 					b[j] = byte(int(seq) + j)
 				}
 				if err := c.Send(true, b); err != nil {
-					t.Fatalf("bulk send: %v", err)
+					sendErr = err
+					return
 				}
 				seq++
 				sent += size
 			}
 			maxBuf = max(maxBuf, c.BufferedAmount())
 		})
+		if sendErr != nil {
+			t.Fatalf("bulk send: %v", sendErr)
+		}
 		time.Sleep(2 * time.Millisecond)
 	}
 	if err := page.WaitFor(ctx, fmt.Sprintf("S.chans['bulk-g'].bytes >= %d", total), 3*time.Minute); err != nil {
