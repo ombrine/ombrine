@@ -323,9 +323,7 @@ assertion in webapi/rtc_backend.go, so adding a method is enough:
   validates sendEncodings[].codec against getCapabilities and setParameters codecs against the
   negotiated list already, but cannot pass it on.
 - DONE (2026-12-25): `PeerConnection.NegotiationNeeded() bool` added; `RestartICE()` ignored before initial local description / in initial `have-remote-offer` and cleared on remote ICE restart; `SetStreams` / `sameStreams` compares as a deduplicated set (`TestNegotiationNeededRestartIceAndSetStreams`).
-- Certificates: the offer must carry a=fingerprint for every configured certificate (WPT
-  RTCCertificate). rtcpMuxPolicy "require": SRD without a=rtcp-mux must reject InvalidAccessError.
-  bundlePolicy balanced/max-compat: gather candidates per transport (WPT bundlePolicy).
+- DONE (2026-12-25, partial): offers emit `a=fingerprint` for every configured certificate (up to 8); `rtcpMuxPolicy: "require"` rejects remote RTP m-sections lacking `a=rtcp-mux` with `InvalidAccessError` (`TestRTCPMuxPolicyRequireAndMultipleCertificates`). Open: `bundlePolicy` balanced/max-compat multi-transport gathering.
 - Candidates in descriptions: pendingLocalDescription/currentLocalDescription should include the
   gathered a=candidate lines (WPT description-candidate-replaced); iceGatheringState transitions on
   rollback (explicit-rollback-iceGatheringState 2/6).

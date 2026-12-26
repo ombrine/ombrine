@@ -1,9 +1,13 @@
 package pc_test
 
 import (
+	"crypto/rand"
+	"errors"
+	"strings"
 	"testing"
 
 	"browser/media/mstream"
+	"browser/rtc/dtls"
 	"browser/rtc/pc"
 )
 
@@ -157,6 +161,48 @@ func TestNegotiationNeededRestartIceAndSetStreams(t *testing.T) {
 		must(t, tr.Sender().SetStreams("s2", "s1", "s2"))
 		if a.o.nn != before {
 			t.Fatalf("SetStreams with equivalent stream set fired negotiationneeded (%d -> %d)", before, a.o.nn)
+		}
+	})
+}
+
+// TestRTCPMuxPolicyRequireAndMultipleCertificates verifies that:
+//   - remote descriptions without a=rtcp-mux are rejected with InvalidAccessError
+//   - multiple configured certificates emit one a=fingerprint per certificate
+func TestRTCPMuxPolicyRequireAndMultipleCertificates(t *testing.T) {
+	t.Run("rtcp-mux-required", func(t *testing.T) {
+		a, b, _ := newPeers(t, probeAll)
+		_, err := a.AddTransceiver(mstream.Audio, nil, pc.TransceiverInit{Direction: "sendrecv"})
+		must(t, err)
+		o := offer(t, a)
+		noMux := strings.ReplaceAll(o, "a=rtcp-mux\r\n", "")
+		err = setRemote(b, "offer", noMux)
+		var pe *pc.Error
+		if !errors.As(err, &pe) || pe.Name != "InvalidAccessError" {
+			t.Fatalf("SRD without rtcp-mux got err=%v, want InvalidAccessError", err)
+		}
+	})
+
+	t.Run("multiple-certificates", func(t *testing.T) {
+		w := newWorld()
+		c1, err := dtls.GenerateCertificate(dtls.ECDSAP256, 0, rand.Reader)
+		must(t, err)
+		c2, err := dtls.GenerateCertificate(dtls.ECDSAP256, 0, rand.Reader)
+		must(t, err)
+		fp1, err := dtls.Fingerprint(c1.DER, "sha-256")
+		must(t, err)
+		fp2, err := dtls.Fingerprint(c2.DER, "sha-256")
+		must(t, err)
+		env := &pc.Env{Clock: w.clk, Scheduler: w.clk.Scheduler(), Inline: true, Codecs: probeAll}
+		p, err := pc.New(env, pc.Configuration{Certificates: []*dtls.Certificate{c1, c2}})
+		must(t, err)
+		defer p.Close()
+		_, err = p.AddTransceiver(mstream.Audio, nil, pc.TransceiverInit{Direction: "sendrecv"})
+		must(t, err)
+		var sdpText string
+		p.CreateOffer(pc.OfferOptions{}, func(s string, e error) { sdpText, err = s, e })
+		must(t, err)
+		if !strings.Contains(sdpText, "a=fingerprint:sha-256 "+fp1) || !strings.Contains(sdpText, "a=fingerprint:sha-256 "+fp2) {
+			t.Fatalf("offer missing one of the configured fingerprints:\n%s", sdpText)
 		}
 	})
 }

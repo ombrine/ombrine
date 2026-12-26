@@ -286,6 +286,9 @@ func (p *PeerConnection) validateRemote(d *desc, op string) *Error {
 		if m.Rejected() {
 			continue
 		}
+		if m.IsRTP() && (p.config.RTCPMuxPolicy == "" || p.config.RTCPMuxPolicy == "require") && !m.Has("rtcp-mux") {
+			return newErr("InvalidAccessError", "Failed to execute '"+op+"' on 'RTCPeerConnection': Failed to set remote "+d.typ+" sdp: rtcpMuxPolicy is 'require', but media description does not contain 'a=rtcp-mux'.")
+		}
 		tr := d.s.TransportOf(m)
 		if tr.Ufrag == "" || tr.Pwd == "" {
 			if p.inBundleNotTag(d.s, mid) {

@@ -192,9 +192,11 @@ func (p *PeerConnection) transportAttrs(m *sdp.Media, ufrag, pwd, setup string) 
 		sdp.NewAttr("ice-ufrag", ufrag),
 		sdp.NewAttr("ice-pwd", pwd),
 		sdp.NewAttr("ice-options", "trickle"),
-		sdp.NewAttr("fingerprint", "sha-256 "+p.fingerprint),
-		sdp.NewAttr("setup", setup),
 	)
+	for _, fp := range p.fingerprints {
+		m.Attributes = append(m.Attributes, sdp.NewAttr("fingerprint", "sha-256 "+fp))
+	}
+	m.Attributes = append(m.Attributes, sdp.NewAttr("setup", setup))
 }
 
 func (p *PeerConnection) dataSection(mid, ufrag, pwd, setup string) *sdp.Media {

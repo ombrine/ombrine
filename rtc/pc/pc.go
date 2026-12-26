@@ -88,7 +88,9 @@ type PeerConnection struct {
 	remoteStreams      map[string]*mstream.Stream
 	remoteSCTPPort     int
 	cert               *dtls.Certificate
+	certs              []*dtls.Certificate
 	fingerprint        string
+	fingerprints       []string
 	sessionID          string
 	sessionVersion     uint64
 	cname              string
@@ -118,29 +120,40 @@ func New(env *Env, c Configuration) (*PeerConnection, error) {
 		env.Budget.Release(rtc.ResPeerConnections, 1)
 		return nil, err
 	}
-	var cert *dtls.Certificate
+	var certs []*dtls.Certificate
 	if len(c.Certificates) > 0 {
-		if c.Certificates[0] == nil {
+		if len(c.Certificates) > 8 {
 			env.Budget.Release(rtc.ResPeerConnections, 1)
-			return nil, newErr("InvalidAccessError", "nil certificate")
+			return nil, newErr("InvalidAccessError", "too many certificates")
 		}
-		cert = c.Certificates[0]
+		for _, cc := range c.Certificates {
+			if cc == nil {
+				env.Budget.Release(rtc.ResPeerConnections, 1)
+				return nil, newErr("InvalidAccessError", "nil certificate")
+			}
+			certs = append(certs, cc)
+		}
 	} else {
-		var err error
-		if cert, err = dtls.GenerateCertificate(dtls.ECDSAP256, 0, rand.Reader); err != nil {
+		cert, err := dtls.GenerateCertificate(dtls.ECDSAP256, 0, rand.Reader)
+		if err != nil {
 			env.Budget.Release(rtc.ResPeerConnections, 1)
 			return nil, &Error{Name: "OperationError", Message: "certificate generation failed", Err: err}
 		}
+		certs = []*dtls.Certificate{cert}
 	}
-	fp, err := dtls.Fingerprint(cert.DER, "sha-256")
-	if err != nil {
-		env.Budget.Release(rtc.ResPeerConnections, 1)
-		return nil, &Error{Name: "OperationError", Message: "fingerprint", Err: err}
+	fps := make([]string, len(certs))
+	for i, cc := range certs {
+		fp, err := dtls.Fingerprint(cc.DER, "sha-256")
+		if err != nil {
+			env.Budget.Release(rtc.ResPeerConnections, 1)
+			return nil, &Error{Name: "OperationError", Message: "fingerprint", Err: err}
+		}
+		fps[i] = fp
 	}
 	p := &PeerConnection{
 		env: env, limits: l, budget: b,
 		config: c, signaling: "stable", iceConn: "new", iceGather: "new", connState: "new",
-		cert: cert, fingerprint: fp,
+		cert: certs[0], certs: certs, fingerprint: fps[0], fingerprints: fps,
 		sessionID:      strconv.FormatUint(randUint64()>>1, 10),
 		sessionVersion: 1,
 		cname:          randToken(12),
