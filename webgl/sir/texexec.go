@@ -61,7 +61,7 @@ func (m *Machine) texOp(t *xtex, exec uint64, partial bool) {
 			}
 		}
 		if m.stage == Fragment && (t.op.Kind == TexSample || t.op.Kind == TexSampleBias) {
-			for k := 0; k < dims; k++ {
+			for k := 0; k < t.shape.grad; k++ {
 				m.derivRow(FDdx, m.tdx[k][:nl], q.Coord[k])
 				m.derivRow(FDdy, m.tdy[k][:nl], q.Coord[k])
 				q.DPdx[k], q.DPdy[k] = m.tdx[k][:nl], m.tdy[k][:nl]

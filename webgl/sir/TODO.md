@@ -56,8 +56,9 @@ builder.go). The contract files ir.go / texture.go are unchanged.
   template for a SIMD version. Possible next steps: a table-driven log2
   (no division, lower degree), the 4-lane form for exp/exp2/log/log2 rows
   and for pow with a varying exponent.
-- Tex: build per-quad derivatives only for the components used; one Sample
-  call per batch per op already.
+- Done (2026-12-25): Tex builds per-quad derivatives only for t.shape.grad
+  components (skipping the unused layer coordinate of 2D array textures);
+  one Sample call per batch per op already.
 
 ## Semantics / robustness
 
