@@ -852,19 +852,11 @@ build is GOOS=linux, so never test runtime.GOOS):
   through the hop context.
 
 ## Request contexts held by stopped fetch timers (netload.go Fetch)
-- The default path of `Fetch` bounds a fetch with `context.WithTimeout(ctx,
-  Loader.Timeout)`. Go keeps a stopped timer, with its function, in the
-  runtime's timer heap until its deadline (unless the heap is tidied
-  earlier, which depends on scheduling), so a finished subresource fetch
-  can keep its request context, and the document behind it, reachable
-  for up to `Loader.Timeout` (60 s by default). Bounded, but a closed page
-  can outlive its close by that long. `fetchTimer` (download.go) already
-  avoids it for streamed navigations by reaching the cancel function only
-  through an atomic pointer that `stop` clears; the default path could do
-  the same, keeping `context.DeadlineExceeded` as the error a timeout
-  gives (data:, file: and scheme handlers see the context's error).
-  The tests that check reachability (`waitCollected`) set a short
-  `Loader.Timeout` for this reason.
+- Done (2026-12-25): the default path of `Fetch` now uses `newFetchTimer`
+  (download.go) with `context.WithCancelCause` and `deadlineCtx.Err()`
+  reporting `context.DeadlineExceeded`, clearing its cancel pointer
+  immediately on `cancel()`/`stop()` so stopped timers never pin closed
+  pages in Go's timer heap.
 
 ## TLS trust: HSTS preload list and revocation (2026-12-24)
 - Built-in HSTS list: Chromium's transport_security_state_static.json

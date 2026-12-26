@@ -3,7 +3,12 @@ package netload
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"testing"
+	"time"
+	"weak"
 )
 
 // Fix 1 (25d): contentblock $redirect local stubs must not be served for
@@ -56,5 +61,102 @@ func TestBlockerLocalStubRespectsMixedContentAndBadPort(t *testing.T) {
 	if err != nil || resp.Status != 200 || string(resp.Body) != "x" ||
 		resp.Header.Get("Access-Control-Allow-Origin") != "https://page.example" {
 		t.Errorf("valid https stub: err=%v resp=%+v", err, resp)
+	}
+}
+
+// Fix 2 (32): a completed Fetch on the default path must not pin its
+// request context in the runtime's timer heap until Loader.Timeout.
+func TestFetchStoppedTimerReleasesContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	l := NewLoader()
+	l.Timeout = 10 * time.Minute // far longer than the GC wait below
+	l.AllowPrivateNetwork = true
+	defer l.CloseIdleConnections()
+
+	doc := mustURL(t, srv.URL+"/doc")
+	makeWeak := func() weak.Pointer[ctxPayload] {
+		v := &ctxPayload{buf: make([]byte, 1<<20)}
+		ctx := context.WithValue(context.Background(), ctxPayloadKey{}, v)
+		resp, err := l.Fetch(ctx, Request{
+			URL:                   mustURL(t, srv.URL+"/sub"),
+			Dest:                  DestEmpty,
+			Initiator:             doc,
+			TopLevel:              doc,
+			InitiatorAddressSpace: AddressLoopback,
+		})
+		if err != nil || string(resp.Body) != "ok" {
+			t.Fatalf("Fetch: %v %+v", err, resp)
+		}
+		return weak.Make(v)
+	}
+
+	const n = 8
+	vals := make([]weak.Pointer[ctxPayload], n)
+	for i := range n {
+		vals[i] = makeWeak()
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		alive := 0
+		for _, w := range vals {
+			if w.Value() != nil {
+				alive++
+			}
+		}
+		if alive == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d request context values still pinned with 10m Loader.Timeout", alive, n)
+		}
+		runtime.GC()
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Default path timeout must still report context.DeadlineExceeded
+	// (including for custom scheme handlers that inspect ctx.Err()).
+	l2 := NewLoader()
+	l2.Timeout = 80 * time.Millisecond
+	l2.RegisterScheme("slowtest", func(ctx context.Context, req *Request) (*Response, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	_, err := l2.Fetch(context.Background(), Request{URL: mustURL(t, "slowtest://hang")})
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		t.Errorf("scheme handler timeout err = %v, want context.DeadlineExceeded (not Canceled)", err)
+	}
+}
+
+// Fix 2 (32): verify newFetchTimer clears its cancel pointer on stop/cancel
+// and reports context.DeadlineExceeded on expiry.
+func TestFetchTimerClearsCancelAndReportsDeadline(t *testing.T) {
+	ctx, cancel, ft := newFetchTimer(context.Background(), time.Hour)
+	if ft.cancel.Load() == nil {
+		t.Fatal("cancel pointer nil while running")
+	}
+	cancel()
+	if ft.cancel.Load() != nil {
+		t.Fatal("cancel pointer not cleared after cancel()")
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Errorf("manual cancel Err = %v, want context.Canceled", ctx.Err())
+	}
+
+	ctx2, cancel2, ft2 := newFetchTimer(context.Background(), 30*time.Millisecond)
+	defer cancel2()
+	<-ctx2.Done()
+	if !ft2.fired() {
+		t.Fatal("fetchTimer not marked fired")
+	}
+	if !errors.Is(ctx2.Err(), context.DeadlineExceeded) || errors.Is(ctx2.Err(), context.Canceled) {
+		t.Errorf("expired fetchTimer ctx.Err() = %v, want context.DeadlineExceeded", ctx2.Err())
+	}
+	if !errors.Is(context.Cause(ctx2), context.DeadlineExceeded) {
+		t.Errorf("expired fetchTimer Cause = %v, want context.DeadlineExceeded", context.Cause(ctx2))
 	}
 }

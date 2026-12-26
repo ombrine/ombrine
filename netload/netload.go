@@ -595,10 +595,8 @@ func (l *Loader) fetch(ctx context.Context, req Request) (*Response, error) {
 	switch {
 	case req.Download:
 		ctx, cancel = context.WithCancel(ctx)
-	case req.stream && (req.Live || req.Dest.isNavigation()) && (scheme == "http" || scheme == "https"):
-		ctx, cancel, ft = newFetchTimer(ctx, timeout)
 	default:
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		ctx, cancel, ft = newFetchTimer(ctx, timeout)
 	}
 	streaming := false
 	defer func() {

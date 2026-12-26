@@ -236,7 +236,7 @@ func TestHopContext(t *testing.T) {
 	// navigation, download.go): nothing ends when it passes
 	live, cancelLive := context.WithCancel(context.Background())
 	defer cancelLive()
-	c, release = newHopContext(deadlineCtx{live, time.Now().Add(20 * time.Millisecond)}, di)
+	c, release = newHopContext(deadlineCtx{Context: live, dl: time.Now().Add(20 * time.Millisecond)}, di)
 	if _, ok := c.Deadline(); !ok {
 		t.Error("the request's deadline is not reported")
 	}

@@ -33,9 +33,11 @@ func (timeoutError) Error() string { return "netload: fetch timed out: context d
 func (timeoutError) Unwrap() error { return context.DeadlineExceeded }
 func (timeoutError) Timeout() bool { return true }
 
-// fetchTimer is the fetch timeout of a streamed navigation: unlike a
-// context deadline it can be stopped once the response turns out to be a
-// download.
+// fetchTimer is a fetch's timeout: unlike context.WithTimeout its timer
+// closure reaches the cancel function only through an atomic pointer
+// cleared on stop, so a stopped timer remaining in Go's timer heap never
+// keeps the request context (and a closed page's document behind it)
+// reachable; it can also be stopped (ContinueAsDownload, Live headers).
 type fetchTimer struct {
 	t     *time.Timer
 	state atomic.Int32 // 0 running, 1 fired, 2 stopped
@@ -44,14 +46,16 @@ type fetchTimer struct {
 	// timer stays in the runtime's timer heap until its deadline, and
 	// must not keep the request context (and a closed page's document
 	// behind it) alive that long.
-	cancel atomic.Pointer[context.CancelFunc]
+	cancel atomic.Pointer[context.CancelCauseFunc]
 }
 
 // deadlineCtx reports the timer's deadline to code that plans with it
-// (a dialer); cancellation comes from the embedded context.
+// (a dialer) and reports context.DeadlineExceeded when the fetchTimer
+// fired; cancellation comes from the embedded context.
 type deadlineCtx struct {
 	context.Context
 	dl time.Time
+	ft *fetchTimer
 }
 
 func (c deadlineCtx) Deadline() (time.Time, bool) {
@@ -61,20 +65,37 @@ func (c deadlineCtx) Deadline() (time.Time, bool) {
 	return c.dl, true
 }
 
-// newFetchTimer returns a context that is cancelled after d (or with
-// parent), its cancel function and the timer.
+func (c deadlineCtx) Err() error {
+	if err := c.Context.Err(); err != nil {
+		if c.ft != nil && c.ft.fired() && errors.Is(context.Cause(c.Context), context.DeadlineExceeded) {
+			return context.DeadlineExceeded
+		}
+		return err
+	}
+	return nil
+}
+
+// newFetchTimer returns a context that is cancelled with
+// context.DeadlineExceeded after d (or with parent), its cancel function
+// and the timer.
 func newFetchTimer(parent context.Context, d time.Duration) (context.Context, context.CancelFunc, *fetchTimer) {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancelCause(parent)
 	ft := &fetchTimer{}
 	ft.cancel.Store(&cancel)
 	ft.t = time.AfterFunc(d, func() {
 		if ft.state.CompareAndSwap(0, 1) {
 			if c := ft.cancel.Load(); c != nil {
-				(*c)()
+				(*c)(context.DeadlineExceeded)
 			}
 		}
 	})
-	return deadlineCtx{ctx, time.Now().Add(d)}, func() { ft.t.Stop(); ft.cancel.Store(nil); cancel() }, ft
+	stopAll := func() {
+		ft.t.Stop()
+		ft.state.CompareAndSwap(0, 2)
+		ft.cancel.Store(nil)
+		cancel(nil)
+	}
+	return deadlineCtx{ctx, time.Now().Add(d), ft}, stopAll, ft
 }
 
 // fired reports whether the timeout expired.
