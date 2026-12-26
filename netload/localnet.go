@@ -832,7 +832,14 @@ func (g *guardDialer) dial(ctx context.Context, network, addr string) (net.Conn,
 	if len(ips) > dnsMaxAddrs {
 		ips = ips[:dnsMaxAddrs]
 	}
-	c, err := g.dialAddrs(ctx, network, ips, port)
+	var pref netip.Addr
+	if g.state != nil && g.key.part != "" {
+		pref = g.state.addrPrefs.get(g.key.part, host)
+	}
+	c, wonIP, err := addrRace{dial: g.dialAddr}.runIP(ctx, network, raceOrderPreferred(network, ips, pref), port)
+	if err == nil && g.state != nil && g.key.part != "" && wonIP.IsValid() {
+		g.state.addrPrefs.record(g.key.part, host, wonIP)
+	}
 	return c, ans, err
 }
 

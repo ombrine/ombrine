@@ -38,6 +38,7 @@ type NetworkState struct {
 	trust         trustState // added root certificates (trust.go)
 
 	preflights PreflightCache // CORS preflights (Loader.Preflights, isolation.go)
+	addrPrefs  addrPrefCache  // Happy Eyeballs working address per (partition, host) (happyeyeballs.go)
 
 	// connGen counts the changes after which no connection set up
 	// before is used: Clear, CloseConnections, added roots, resolver
@@ -89,6 +90,7 @@ func (s *NetworkState) Clear() {
 	s.DNS.Clear()
 	s.TLS.Clear()
 	s.preflights.Clear()
+	s.addrPrefs.clear()
 	s.CloseConnections()
 }
 

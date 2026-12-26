@@ -634,3 +634,90 @@ func TestFetchRaceKeepsNoRequestContext(t *testing.T) {
 		t.Errorf("connections %d -> %d, %d attempts on the first address", before, ts.conns.Load(), hung.Load())
 	}
 }
+
+// Happy Eyeballs remembers which address/family worked last for a
+// (partition, host) pair, avoiding repeated delays on broken IPv6
+// networks while keeping network partitions isolated.
+func TestRaceRemembersWorkingAddressPerPartition(t *testing.T) {
+	const pub6 = "2606:2800:220:1:248:1893:25c8:1946"
+	const pub4a = "93.184.216.34"
+	const pub4b = "93.184.216.35"
+
+	n := newRaceNet(map[string]string{pub6: "unreach", pub4a: "ok", pub4b: "ok"})
+	r := &fakeResolver{res: Resolution{Addrs: raceAddrs(pub6, pub4a)}}
+	state := NewNetworkState(false)
+	state.SetResolver(r)
+
+	dial := func(part string) (string, []string) {
+		n.mu.Lock()
+		n.dialled = nil
+		n.mu.Unlock()
+		g := newGuardDialer(classPublic, nil, nil)
+		g.state = state
+		g.key = poolKey{part: part}
+		g.dialIP = n.dial
+		c, err := g.DialContext(context.Background(), "tcp", "dual.test:443")
+		if err != nil {
+			t.Fatalf("dial %q: %v", part, err)
+		}
+		ip := c.(*raceConn).ip
+		c.Close()
+		n.settle(t)
+		return ip, n.order()
+	}
+
+	// First dial in partition A tries IPv6 then falls back to IPv4.
+	ip, order := dial("https://a.test")
+	if ip != pub4a || !slices.Equal(order, []string{pub6, pub4a}) {
+		t.Fatalf("first dial: ip=%s order=%v, want %s [%s %s]", ip, order, pub4a, pub6, pub4a)
+	}
+	// Second dial in partition A tries the remembered IPv4 address first.
+	ip, order = dial("https://a.test")
+	if ip != pub4a || !slices.Equal(order, []string{pub4a}) {
+		t.Fatalf("second dial in same partition: ip=%s order=%v, want %s [%s]", ip, order, pub4a, pub4a)
+	}
+	// Another partition must not observe partition A's remembered family.
+	ip, order = dial("https://b.test")
+	if ip != pub4a || !slices.Equal(order, []string{pub6, pub4a}) {
+		t.Fatalf("other partition leaked memory: ip=%s order=%v, want %s [%s %s]", ip, order, pub4a, pub6, pub4a)
+	}
+	// Opaque partition ("") never stores or reuses remembered addresses.
+	ip, order = dial("")
+	if ip != pub4a || !slices.Equal(order, []string{pub6, pub4a}) {
+		t.Fatalf("opaque partition #1: ip=%s order=%v", ip, order)
+	}
+	ip, order = dial("")
+	if ip != pub4a || !slices.Equal(order, []string{pub6, pub4a}) {
+		t.Fatalf("opaque partition #2 reused memory: ip=%s order=%v", ip, order)
+	}
+	// DNS IP rotation: remembered family (IPv4) is still tried first.
+	state.DNS.Clear()
+	r.res = Resolution{Addrs: raceAddrs(pub6, pub4b)}
+	ip, order = dial("https://a.test")
+	if ip != pub4b || !slices.Equal(order, []string{pub4b}) {
+		t.Fatalf("rotated IPv4 in same partition: ip=%s order=%v, want %s [%s]", ip, order, pub4b, pub4b)
+	}
+	// Recovery when the remembered family breaks and the other works.
+	n.mu.Lock()
+	n.plan[pub4b] = "unreach"
+	n.plan[pub6] = "ok"
+	n.mu.Unlock()
+	ip, order = dial("https://a.test")
+	if ip != pub6 || !slices.Equal(order, []string{pub4b, pub6}) {
+		t.Fatalf("recovery fallback: ip=%s order=%v, want %s [%s %s]", ip, order, pub6, pub4b, pub6)
+	}
+	ip, order = dial("https://a.test")
+	if ip != pub6 || !slices.Equal(order, []string{pub6}) {
+		t.Fatalf("after recovery: ip=%s order=%v, want %s [%s]", ip, order, pub6, pub6)
+	}
+	// NetworkState.Clear forgets remembered preferences.
+	n.mu.Lock()
+	n.plan[pub6] = "unreach"
+	n.plan[pub4b] = "ok"
+	n.mu.Unlock()
+	state.Clear()
+	ip, order = dial("https://a.test")
+	if ip != pub4b || !slices.Equal(order, []string{pub6, pub4b}) {
+		t.Fatalf("after Clear: ip=%s order=%v, want %s [%s %s]", ip, order, pub4b, pub6, pub4b)
+	}
+}
