@@ -649,7 +649,7 @@ func (db *FontDB) Match(families []string, weight int, style Style, stretch int)
 		return f // text mode (cellface.go)
 	}
 	if db.parent != nil {
-		return db.matchDocument(families, weight, style, stretch)
+		return db.matchDocument(families, weight, style, stretch, false)
 	}
 	db.mu.Lock()
 	defer db.mu.Unlock()

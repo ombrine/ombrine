@@ -595,7 +595,7 @@ func liveWeb(faces []*faceEntry) []*faceEntry {
 
 // webFamily returns the segmented face of a document web family, or nil
 // when the document defines no usable face for it.
-func (db *FontDB) webFamily(fam string, weight int, style Style, stretch int) *segFace {
+func (db *FontDB) webFamily(fam string, weight int, style Style, stretch int, loadedOnly bool) *segFace {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	faces := liveWeb(db.byKey[normKey(fam)])
@@ -605,7 +605,7 @@ func (db *FontDB) webFamily(fam string, weight int, style Style, stretch int) *s
 	cands := narrowFamily(faces, weight, style, stretch)
 	// most recently defined first (CSS Fonts 4 §5.2: composite faces)
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].seq > cands[j].seq })
-	return &segFace{db: db, members: cands, weight: weight, style: style, stretch: stretch, id: faceIDs.Add(1)}
+	return &segFace{db: db, members: cands, weight: weight, style: style, stretch: stretch, loadedOnly: loadedOnly, id: faceIDs.Add(1)}
 }
 
 // matchFamily matches one family of a root database.
@@ -619,12 +619,31 @@ func (db *FontDB) matchFamily(fam string, weight int, style Style, stretch int) 
 	return db.faceFor(matchInFamily(faces, weight, style, stretch), weight, style, stretch)
 }
 
+// MatchLoaded performs CSS font matching like Match, except unloaded or
+// loading web fonts are skipped without requesting loads or producing
+// invisible block-period text (HTML Canvas 2D / Chromium semantics).
+func (db *FontDB) MatchLoaded(families []string, weight int, style Style, stretch int) Face {
+	if weight <= 0 {
+		weight = 400
+	}
+	if stretch <= 0 {
+		stretch = 100
+	}
+	if f := db.cellFace(weight, style); f != nil {
+		return f
+	}
+	if db.parent != nil {
+		return db.matchDocument(families, weight, style, stretch, true)
+	}
+	return db.Match(families, weight, style, stretch)
+}
+
 // matchDocument is Match for a document database.
-func (db *FontDB) matchDocument(families []string, weight int, style Style, stretch int) Face {
+func (db *FontDB) matchDocument(families []string, weight int, style Style, stretch int, loadedOnly bool) Face {
 	root := db.parent
 	mf := &MatchedFace{db: root, doc: db, weight: weight, style: style, stretch: stretch}
 	for _, fam := range families {
-		if sf := db.webFamily(fam, weight, style, stretch); sf != nil {
+		if sf := db.webFamily(fam, weight, style, stretch, loadedOnly); sf != nil {
 			mf.list = append(mf.list, sf)
 			continue
 		}
@@ -672,12 +691,13 @@ func (db *FontDB) matchDocument(families []string, weight int, style Style, stre
 // segFace is the segmented face of a web family in a matched list: the
 // faces that tie after narrowing, most recently defined first.
 type segFace struct {
-	db      *FontDB
-	members []*faceEntry
-	weight  int
-	style   Style
-	stretch int
-	id      uint64
+	db         *FontDB
+	members    []*faceEntry
+	weight     int
+	style      Style
+	stretch    int
+	loadedOnly bool // skip unloaded/loading web faces without starting loads
+	id         uint64
 }
 
 // memberFace returns the usable face of a loaded member (db.mu held).
@@ -709,17 +729,23 @@ func (sf *segFace) resolve(cl []rune) (f Face, blocked bool) {
 			if ws.removed || ws.status == WebFaceFailed {
 				continue
 			}
-			if ws.status == WebFaceUnloaded {
-				db.requestLoad(e)
-			}
-			if ws.status == WebFaceLoading {
-				if ws.hidden {
-					return nil, true
+			if sf.loadedOnly {
+				if ws.status != WebFaceLoaded {
+					continue
 				}
-				// swap period: the older faces of the family, then
-				// the next family (Chromium's FontFallbackIterator
-				// skips a loading face)
-				continue
+			} else {
+				if ws.status == WebFaceUnloaded {
+					db.requestLoad(e)
+				}
+				if ws.status == WebFaceLoading {
+					if ws.hidden {
+						return nil, true
+					}
+					// swap period: the older faces of the family, then
+					// the next family (Chromium's FontFallbackIterator
+					// skips a loading face)
+					continue
+				}
 			}
 		}
 		if mf := sf.memberFace(e); mf != nil && faceCovers(mf, cl) {
@@ -744,11 +770,17 @@ func (sf *segFace) primaryFace() Face {
 			if ws.removed || ws.status == WebFaceFailed {
 				continue
 			}
-			if ws.status == WebFaceUnloaded {
-				db.requestLoad(e)
-			}
-			if ws.status != WebFaceLoaded {
-				return nil
+			if sf.loadedOnly {
+				if ws.status != WebFaceLoaded {
+					continue
+				}
+			} else {
+				if ws.status == WebFaceUnloaded {
+					db.requestLoad(e)
+				}
+				if ws.status != WebFaceLoaded {
+					return nil
+				}
 			}
 		}
 		if mf := sf.memberFace(e); mf != nil {

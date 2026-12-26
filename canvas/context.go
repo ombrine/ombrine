@@ -173,6 +173,7 @@ type Context2D struct {
 	elemFont   fontSpec
 	tainted    bool
 	faceCache  map[faceKey]text.Face
+	faceGen    uint64
 	intr       func() bool                                  // SetInterrupt
 	tempBudget func(pixels int64) (release func(), ok bool) // SetTempBudget
 }

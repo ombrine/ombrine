@@ -269,9 +269,9 @@
 - Done (2026-12-25): `local()` and `HasLocalFont` now match localized Full and
   PostScript names as well as English names (still system fonts only, not embedded
   Go fonts).
-- Gap (canvas): text drawn with an unloaded web font is invisible during
-  the block period. Chrome draws the fallback and doesn't start the load
-  from canvas.
+- Done (2026-12-25): `FontDB.MatchLoaded` skips unloaded/loading web faces without
+  starting loads or returning invisible glyphs, and `canvas/text.go` uses it (with
+  generation-tracked face cache), matching Chrome.
 - Gap: font-display:optional doesn't reuse a font that arrived too late
   for the next page load (Chrome does, from the memory cache).
 - Gap: @font-face rules inside shadow trees are ignored (Chrome ignores

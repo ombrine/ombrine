@@ -304,10 +304,15 @@ func (c *Context2D) face() text.Face {
 		st = text.StyleOblique
 	}
 	k := faceKey{strings.Join(f.Families, "\x00"), f.Weight, st, int(math.Round(f.Stretch))}
+	gen := c.fonts.Generation()
+	if c.faceGen != gen {
+		clear(c.faceCache)
+		c.faceGen = gen
+	}
 	if fc, ok := c.faceCache[k]; ok {
 		return fc
 	}
-	fc := c.fonts.Match(f.Families, f.Weight, st, k.stretch)
+	fc := c.fonts.MatchLoaded(f.Families, f.Weight, st, k.stretch)
 	if c.faceCache == nil || len(c.faceCache) > 64 {
 		c.faceCache = map[faceKey]text.Face{}
 	}
