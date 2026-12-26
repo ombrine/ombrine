@@ -109,7 +109,18 @@ func (b *Browser) showAddressMenu(clipStr string, seq uint64, anchor geom.Rect, 
 		goLabel = i18n.T("omniboxmenu.paste_go", "Paste and go")
 	}
 	es := []menuEntry{
-		{label: i18n.T("common.cut", "Cut"), hint: accelLabel(false, "X"), disabled: !hasSel || b.clip == nil, act: key("x", accel)},
+		{label: i18n.T("common.undo", "Undo"), hint: accelLabel(false, "Z"), disabled: !b.addrCanUndo(), act: func() {
+			if b.addrFocus {
+				b.addrUndo()
+			}
+		}},
+		{sep: true},
+		{label: i18n.T("common.cut", "Cut"), hint: accelLabel(false, "X"), disabled: !hasSel || b.clip == nil, act: func() {
+			if b.addrFocus {
+				b.addrUndoPush(addrEditOther)
+				b.addrKey(platform.KeyEvent{Key: "x", Mods: accel, Down: true})
+			}
+		}},
 		{label: i18n.T("common.copy", "Copy"), hint: accelLabel(false, "C"), disabled: !hasSel || b.clip == nil, act: key("c", accel)},
 		{label: i18n.T("common.paste", "Paste"), hint: accelLabel(false, "V"), disabled: paste == "", act: func() {
 			if b.addrFocus {
@@ -117,7 +128,12 @@ func (b *Browser) showAddressMenu(clipStr string, seq uint64, anchor geom.Rect, 
 			}
 		}},
 		{label: goLabel, disabled: paste == "", act: func() { b.pasteAndGo(paste) }},
-		{label: i18n.T("common.delete", "Delete"), disabled: !hasSel, act: key("Delete", 0)},
+		{label: i18n.T("common.delete", "Delete"), disabled: !hasSel, act: func() {
+			if b.addrFocus {
+				b.addrUndoPush(addrEditOther)
+				b.addrKey(platform.KeyEvent{Key: "Delete", Down: true})
+			}
+		}},
 		{sep: true},
 		{label: i18n.T("common.select_all", "Select all"), hint: accelLabel(false, "A"), disabled: len(b.addr) == 0 || (s0 == 0 && s1 == len(b.addr)), act: key("a", accel)},
 	}
@@ -130,6 +146,7 @@ func (b *Browser) addrPaste(s string) {
 	if s == "" {
 		return
 	}
+	b.addrUndoPush(addrEditOther)
 	// typed text goes through addrKey so that suggestions follow; a
 	// one-rune paste must not count as typing (inline completion)
 	b.addrKey(platform.KeyEvent{Key: "Unidentified", Text: s, Down: true})
@@ -143,6 +160,7 @@ func (b *Browser) pasteAndGo(s string) {
 		return
 	}
 	b.closeSuggest()
+	b.addrUndoReset()
 	b.addrFocus = false
 	t.editing = false
 	b.addr = []rune(s)

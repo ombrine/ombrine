@@ -35,10 +35,11 @@ type browseState struct {
 	menuEat bool      // swallow the release of the click that closed a menu
 	press   menuPress
 
-	sugg suggestState
-	edit *bmEditor
-	bar  barState
-	drag bmDrag
+	sugg     suggestState
+	addrUndo addrUndoState // addr_edit.go: undo/redo history for the address bar
+	edit     *bmEditor
+	bar      barState
+	drag     bmDrag
 
 	closed []closedTab
 
@@ -159,8 +160,17 @@ func (b *Browser) browseKey(e platform.KeyEvent) bool {
 		}
 		return b.findKey(e)
 	}
-	if b.addrFocus && e.Down {
-		return b.suggestKey(e)
+	if !b.addrFocus {
+		b.addrUndoReset()
+		return false
+	}
+	if e.Down {
+		macLineJump := addrEditGOOS == "darwin" && e.Mods.Meta() && !e.Mods.Ctrl() && !e.Mods.Alt() &&
+			(e.Key == "ArrowUp" || e.Key == "ArrowDown")
+		if !macLineJump && b.suggestKey(e) {
+			return true
+		}
+		return b.addrEditKey(e) // addr_edit.go: word/Mac/Emacs editing and undo/redo
 	}
 	return false
 }
@@ -168,6 +178,9 @@ func (b *Browser) browseKey(e platform.KeyEvent) bool {
 // browseMouse routes mouse input to the overlays, the bookmarks bar and
 // the back/forward buttons. True if consumed.
 func (b *Browser) browseMouse(e platform.MouseEvent) bool {
+	if e.Kind == platform.MouseDown && !b.addrFocus {
+		b.addrUndoReset()
+	}
 	if b.menuMouse(e) {
 		return true
 	}

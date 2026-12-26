@@ -215,7 +215,7 @@ func TestPageContextMenuChromiumSets(t *testing.T) {
 	quitUI(t, fw, done)
 }
 
-// The address bar has Chromium's context menu: Cut, Copy, Paste,
+// The address bar has Chromium's context menu: Undo, Cut, Copy, Paste,
 // "Paste and go" / "Paste and search", Delete, Select all.
 func TestAddressBarContextMenu(t *testing.T) {
 	srv := ctxTestServer(t)
@@ -234,7 +234,7 @@ func TestAddressBarContextMenu(t *testing.T) {
 	labels := openCtxMenu(t, b, win, ax, ay)
 	time.Sleep(100 * time.Millisecond)
 	saveShot(t, win, "omnibox-menu.png")
-	want := []string{"Cut", "Copy", "Paste", "Paste and search", "Delete", "-", "Select all"}
+	want := []string{"Undo", "-", "Cut", "Copy", "Paste", "Paste and search", "Delete", "-", "Select all"}
 	if strings.Join(labels, "|") != strings.Join(want, "|") {
 		t.Fatalf("address bar menu %v, want %v", labels, want)
 	}
@@ -276,6 +276,9 @@ func TestAddressBarContextMenu(t *testing.T) {
 	openCtxMenu(t, b, win, ax+200, ay) // focused: the selection stays
 	clickMenuEntry(t, b, win, "Delete")
 	waitUntil(t, "deleted", func() bool { onUI(t, b, func() { addr = string(b.addr) }); return addr == "llo" })
+	openCtxMenu(t, b, win, ax+200, ay)
+	clickMenuEntry(t, b, win, "Undo")
+	waitUntil(t, "undone via menu", func() bool { onUI(t, b, func() { addr = string(b.addr) }); return addr == "hello" })
 	// keyboard: the Menu key opens it with the first row focused
 	pressKey(win, "ContextMenu", 0)
 	waitUntil(t, "menu by key", func() bool { return len(menuLabels(t, b)) > 0 })
