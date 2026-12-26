@@ -2,6 +2,7 @@ package tex
 
 import (
 	"math"
+	"math/rand"
 	"testing"
 
 	"browser/webgl/sir"
@@ -136,5 +137,109 @@ func TestTexelFetchIncompleteZero(t *testing.T) {
 		if qi2.OutI[k][0] != 0 {
 			t.Errorf("mismatched int texelFetch chan %d = %v want 0", k, qi2.OutI[k][0])
 		}
+	}
+}
+
+// TestUploadFastPathParity checks that fast byte-level upload paths are
+// bit-identical to the generic float codec path.
+func TestUploadFastPathParity(t *testing.T) {
+	// 1. Exhaustive 256x256 (c, a) premultiply parity for RGBA/UNSIGNED_BYTE -> RGBA8 & SRGB8_ALPHA8.
+	sc, _ := codecFor(RGBA, UNSIGNED_BYTE)
+	for _, internal := range []uint32{RGBA8, SRGB8_ALPHA8} {
+		f := Lookup(internal)
+		src := make([]byte, 256*256*4)
+		for a := 0; a < 256; a++ {
+			for c := 0; c < 256; c++ {
+				i := (a*256 + c) * 4
+				src[i], src[i+1], src[i+2], src[i+3] = byte(c), byte(255-c), byte(c^0x55), byte(a)
+			}
+		}
+		img, err := NewImage(f, internal, 256, 256, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps := &PixelStore{Alignment: 4, Premultiply: true}
+		if err := img.Upload(0, 0, 0, 256, 256, 1, RGBA, UNSIGNED_BYTE, src, ps); err != nil {
+			t.Fatal(err)
+		}
+		var want [4]byte
+		for a := 0; a < 256; a++ {
+			for c := 0; c < 256; c++ {
+				i := (a*256 + c) * 4
+				v := sc.loadF(src[i : i+4])
+				v[0], v[1], v[2] = v[0]*v[3], v[1]*v[3], v[2]*v[3]
+				f.c.storeF(want[:], v)
+				got := img.Data[i : i+4]
+				if got[0] != want[0] || got[1] != want[1] || got[2] != want[2] || got[3] != want[3] {
+					t.Fatalf("internal %#x c=%d a=%d: got %v want %v", internal, c, a, got, want)
+				}
+			}
+		}
+	}
+
+	// 2. RGB/UNSIGNED_BYTE -> RGBA8 & SRGB8_ALPHA8 with FlipY, SkipPixels, RowLength, Alignment.
+	rng := rand.New(rand.NewSource(7))
+	for _, internal := range []uint32{RGBA8, SRGB8_ALPHA8} {
+		f := Lookup(internal)
+		for _, flip := range []bool{false, true} {
+			for _, premul := range []bool{false, true} {
+				ps := &PixelStore{Alignment: 4, RowLength: 9, SkipPixels: 2, SkipRows: 1, FlipY: flip, Premultiply: premul}
+				l, err := ClientLayout(ps, 5, 4, 1, RGB, UNSIGNED_BYTE)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src := make([]byte, l.Size)
+				for i := range src {
+					src[i] = byte(rng.Intn(256))
+				}
+				img, _ := NewImage(f, internal, 7, 6, 1)
+				if err := img.Upload(1, 1, 0, 5, 4, 1, RGB, UNSIGNED_BYTE, src, ps); err != nil {
+					t.Fatal(err)
+				}
+				for yy := 0; yy < 4; yy++ {
+					sr := yy
+					if flip {
+						sr = 3 - yy
+					}
+					so := l.Skip + int64(sr)*l.RowStride
+					for xx := 0; xx < 5; xx++ {
+						sp := src[so+int64(xx*3) : so+int64(xx*3)+3]
+						o := img.Offset(1+xx, 1+yy, 0)
+						dp := img.Data[o : o+4]
+						if dp[0] != sp[0] || dp[1] != sp[1] || dp[2] != sp[2] || dp[3] != 255 {
+							t.Fatalf("RGB->%#x flip=%v (%d,%d): got %v want [%d %d %d 255]", internal, flip, xx, yy, dp, sp[0], sp[1], sp[2])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkUploadPremulRGBA8(b *testing.B) {
+	f := Lookup(RGBA8)
+	img, _ := NewImage(f, RGBA8, 512, 512, 1)
+	src := make([]byte, 512*512*4)
+	for i := range src {
+		src[i] = byte(i*37 + 13)
+	}
+	ps := &PixelStore{Alignment: 4, Premultiply: true}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = img.Upload(0, 0, 0, 512, 512, 1, RGBA, UNSIGNED_BYTE, src, ps)
+	}
+}
+
+func BenchmarkUploadRGBToRGBA8(b *testing.B) {
+	f := Lookup(RGBA8)
+	img, _ := NewImage(f, RGBA8, 512, 512, 1)
+	src := make([]byte, 512*512*3)
+	for i := range src {
+		src[i] = byte(i*29 + 7)
+	}
+	ps := &PixelStore{Alignment: 1}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = img.Upload(0, 0, 0, 512, 512, 1, RGB, UNSIGNED_BYTE, src, ps)
 	}
 }

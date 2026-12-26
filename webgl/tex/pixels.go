@@ -182,6 +182,10 @@ func (m *Image) Upload(x, y, z, w, h, d int, format, typ uint32, src []byte, ps 
 	}
 	same := sc.format == dc.format && sc.typ == dc.typ
 	premul := ps.Premultiply && hasAlpha(format) && !sc.integer && !sc.ds
+	rgba8Dst := dc.format == RGBA && dc.typ == UNSIGNED_BYTE
+	rgb8Dst := dc.format == RGB && dc.typ == UNSIGNED_BYTE
+	rgba8Src := (sc.format == RGBA || sc.format == SRGB_ALPHA_EXT) && sc.typ == UNSIGNED_BYTE
+	rgb8Src := (sc.format == RGB || sc.format == SRGB_EXT) && sc.typ == UNSIGNED_BYTE
 	for zz := 0; zz < d; zz++ {
 		for yy := 0; yy < h; yy++ {
 			sr := yy
@@ -196,8 +200,20 @@ func (m *Image) Upload(x, y, z, w, h, d int, format, typ uint32, src []byte, ps 
 			o := m.Offset(x, y+yy, z+zz)
 			drow := m.Data[o : o+w*bpp]
 			switch {
-			case same && !premul:
+			case (same || (rgba8Src && rgba8Dst) || (rgb8Src && rgb8Dst)) && !premul:
 				copy(drow, row)
+			case rgba8Src && rgba8Dst && premul:
+				for i := 0; i < 4*w; i += 4 {
+					a := uint32(row[i+3])
+					drow[i] = byte((uint32(row[i])*a + 127) / 255)
+					drow[i+1] = byte((uint32(row[i+1])*a + 127) / 255)
+					drow[i+2] = byte((uint32(row[i+2])*a + 127) / 255)
+					drow[i+3] = byte(a)
+				}
+			case rgb8Src && rgba8Dst:
+				for i, j := 0, 0; i < 3*w; i, j = i+3, j+4 {
+					drow[j], drow[j+1], drow[j+2], drow[j+3] = row[i], row[i+1], row[i+2], 255
+				}
 			case sc.integer:
 				for i := 0; i < w; i++ {
 					dc.storeI(drow[i*bpp:], sc.loadI(row[i*sc.size:]))
