@@ -27,34 +27,36 @@ import (
 	"golang.org/x/image/font/gofont/gosmallcapsitalic"
 
 	"browser/gfx"
+	"browser/gfx/text/sfnt"
 	"browser/gfx/text/woff"
 )
 
 // faceEntry is one indexed face (embedded, system or web).
 type faceEntry struct {
-	family   string // display family name
-	key      string // normalized family key
-	weight   int
-	wmax     int // weight range max (web fonts may declare ranges)
-	style    Style
-	stretch  int
-	smax     int
-	path     string
-	index    int
-	data     []byte     // in-memory font (embedded/web)
-	size     int64      // file size, or the sfnt length at off
-	off      int64      // start of the sfnt within the file (.dfont resources)
-	extract  bool       // collection member: loaded as a standalone sfnt
-	cover    runeRanges // nil = not loaded yet
-	coverOK  bool
-	unicode  runeRanges // CSS unicode-range restriction (web fonts)
-	origin   int        // 0 embedded, 1 system, 2 web
-	seq      int
-	face     *sfntFace
-	loadErr  error
-	metaInfo fontMeta
-	vax      *entryAxes // variable-font axes (variable.go); nil if static
-	web      *webState  // lazily loaded web face (webfont.go); nil otherwise
+	family     string // display family name
+	key        string // normalized family key
+	weight     int
+	wmax       int // weight range max (web fonts may declare ranges)
+	style      Style
+	stretch    int
+	smax       int
+	path       string
+	index      int
+	data       []byte     // in-memory font (embedded/web)
+	size       int64      // file size, or the sfnt length at off
+	off        int64      // start of the sfnt within the file (.dfont resources)
+	extract    bool       // collection member: loaded as a standalone sfnt
+	cover      runeRanges // nil = not loaded yet
+	coverOK    bool
+	unicode    runeRanges // CSS unicode-range restriction (web fonts)
+	origin     int        // 0 embedded, 1 system, 2 web
+	seq        int
+	face       *sfntFace
+	loadErr    error
+	metaInfo   fontMeta
+	localNames []string   // normalized localized Full/PostScript names (local())
+	vax        *entryAxes // variable-font axes (variable.go); nil if static
+	web        *webState  // lazily loaded web face (webfont.go); nil otherwise
 }
 
 // FontDB indexes font faces and implements CSS font matching. It is safe
@@ -300,6 +302,11 @@ func (db *FontDB) indexFile(path string) {
 			e.applyVarAxes(fv) // variable font: weight/stretch ranges from axes
 		}
 		db.addEntry(e)
+		// Index localized family names (CSS font-family) and localized
+		// full/PostScript names (CSS @font-face local()).
+		if nameRaw, err := d.table("name", maxNameTable); err == nil && len(nameRaw) > 0 {
+			db.indexLocalizedNames(e, nameRaw)
+		}
 		if db.plat.fileRefs {
 			if db.byFile == nil {
 				db.byFile = map[string]*faceEntry{}
@@ -308,6 +315,52 @@ func (db *FontDB) indexFile(path string) {
 			if _, ok := db.byFile[k]; !ok {
 				db.byFile[k] = e
 			}
+		}
+	}
+}
+
+// maxLocalizedNamesPerFace caps distinct localized family or local() keys
+// indexed from one face's name table.
+const maxLocalizedNamesPerFace = 32
+
+// indexLocalizedNames indexes additional name-table family names under
+// db.byKey (without duplicating e in db.entries) and records localized
+// full/PostScript names on e for CSS local(). Caller holds db.mu.
+func (db *FontDB) indexLocalizedNames(e *faceEntry, nameRaw []byte) {
+	seenFam := map[string]bool{e.key: true}
+	addedFam := 0
+	for _, id := range [2]uint16{sfnt.NameTypoFamily, sfnt.NameFamily} {
+		for _, rec := range sfnt.ParseNameRecords(nameRaw, id) {
+			if addedFam >= maxLocalizedNamesPerFace {
+				break
+			}
+			k := normKey(rec.Value)
+			if k == "" || seenFam[k] {
+				continue
+			}
+			seenFam[k] = true
+			db.byKey[k] = append(db.byKey[k], e)
+			addedFam++
+		}
+	}
+	seenLoc := map[string]bool{}
+	if k := normKey(e.metaInfo.FullName); k != "" {
+		seenLoc[k] = true
+	}
+	if k := normKey(e.metaInfo.PostScript); k != "" {
+		seenLoc[k] = true
+	}
+	for _, id := range [2]uint16{sfnt.NameFull, sfnt.NamePostScript} {
+		for _, rec := range sfnt.ParseNameRecords(nameRaw, id) {
+			if len(e.localNames) >= maxLocalizedNamesPerFace {
+				return
+			}
+			k := normKey(rec.Value)
+			if k == "" || seenLoc[k] {
+				continue
+			}
+			seenLoc[k] = true
+			e.localNames = append(e.localNames, k)
 		}
 	}
 }

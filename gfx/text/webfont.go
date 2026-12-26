@@ -530,6 +530,20 @@ func removeEntry(l []*faceEntry, e *faceEntry) []*faceEntry {
 	return l
 }
 
+// entryMatchesLocal reports whether system face e matches normalized
+// CSS local() key against its English or localized Full/PostScript names.
+func entryMatchesLocal(e *faceEntry, key string) bool {
+	if normKey(e.metaInfo.FullName) == key || normKey(e.metaInfo.PostScript) == key {
+		return true
+	}
+	for _, n := range e.localNames {
+		if n == key {
+			return true
+		}
+	}
+	return false
+}
+
 // localFont finds an installed face by full or PostScript name (case
 // insensitive) and returns its sfnt data. db is a root database.
 func (db *FontDB) localFont(name string) (data []byte, idx int, meta fontMeta, ok bool) {
@@ -544,7 +558,7 @@ func (db *FontDB) localFont(name string) (data []byte, idx int, meta fontMeta, o
 		if e.origin != 1 {
 			continue
 		}
-		if normKey(e.metaInfo.FullName) == key || normKey(e.metaInfo.PostScript) == key {
+		if entryMatchesLocal(e, key) {
 			found = e
 			break
 		}
@@ -909,7 +923,7 @@ func (db *FontDB) HasLocalFont(name string) bool {
 	defer root.mu.Unlock()
 	root.ensureScanned()
 	for _, e := range root.entries {
-		if e.origin == 1 && (normKey(e.metaInfo.FullName) == key || normKey(e.metaInfo.PostScript) == key) {
+		if e.origin == 1 && entryMatchesLocal(e, key) {
 			return true
 		}
 	}

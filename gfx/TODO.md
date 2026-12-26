@@ -236,9 +236,10 @@
   appleEmojiShift (0.125 em) lower than the font data places them, as
   CoreText/Safari do (measured; advances already matched Safari). A strike
   in Apple's 'emjc' (LZFSE) graphic type would still be skipped.
-- Gap: only the English (or first) name-table family is indexed, so
-  localized family names in CSS ("微软雅黑", "ＭＳ ゴシック", "ヒラギノ角ゴ
-  ProN") do not match. Fallback still finds the font by coverage.
+- Done (2026-12-25): localized name-table family names (IDs 1 and 16, capped at
+  32 per face) are indexed under `db.byKey` so CSS font-family matches localized
+  CJK names ("微软雅黑", "ＭＳ ゴシック", "ヒラギノ角ゴ ProN") without duplicating
+  canonical `Families()`.
 - Gap: CJK fallback does not depend on `lang`; Han characters always use the
   Simplified Chinese font first.
 - Gap: on Linux, fontconfig configuration (fonts.conf aliases, extra
@@ -264,8 +265,9 @@
   list. The UA default font is used only when no listed family matched.
 - Gap: `math` gives DejaVu Math TeX Gyre; Chromium finds Latin Modern Math
   under /usr/share/texmf, which we don't scan.
-- Gap: local() matches system fonts only (not the embedded Go fonts) and
-  uses English full and PostScript names.
+- Done (2026-12-25): `local()` and `HasLocalFont` now match localized Full and
+  PostScript names as well as English names (still system fonts only, not embedded
+  Go fonts).
 - Gap (canvas): text drawn with an unloaded web font is invisible during
   the block period. Chrome draws the fallback and doesn't start the load
   from canvas.
