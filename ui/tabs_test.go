@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -772,4 +773,50 @@ func TestTabsAudio(t *testing.T) {
 	h.shot("tabs-audio.png")
 	h.on(func() { h.b.toggleTabMute(h.b.tabs[0]) }) // unmutes the site
 	h.waitFor("site unmuted", func() bool { return !h.b.tabMuted(h.b.tabs[0]) && !h.b.tabMuted(h.b.tabs[1]) })
+}
+
+func TestTabsHoverCardMemory(t *testing.T) {
+	srv := tabServer(t)
+	h := startTabs(t, Config{Home: srv.URL + "/p/0"}, false)
+	h.waitFor("loaded with weight", func() bool {
+		t0 := h.b.tabs[0]
+		return tabTitle(t0) == "P0" && !t0.loading && t0.url != "" && t0.page.MemoryWeight() > 0
+	})
+	var (
+		title      []string
+		host, st   string
+		mem        string
+		gotH, base float64
+	)
+	h.on(func() {
+		t0 := h.b.tabs[0]
+		h.b.tx.cardTab = t0
+		p := h.b.painter(nil)
+		title, host, st = h.b.cardLines(p, t0)
+		mem = cardMemory(t0)
+		base = 10 + float64(len(title))*cardLineH + 4 + cardLineH + 8
+		gotH = h.b.cardRect(p).H()
+	})
+	if st != "" {
+		t.Fatalf("unexpected state %q on normal tab", st)
+	}
+	if host == "" {
+		t.Fatal("expected non-empty host")
+	}
+	if !strings.HasPrefix(mem, "Memory usage: ") {
+		t.Fatalf("cardMemory = %q, want prefix %q", mem, "Memory usage: ")
+	}
+	wantH := base + cardLineH + 6
+	if math.Abs(gotH-wantH) > 0.5 {
+		t.Fatalf("hover card height = %v (base without footer = %v), want %v (with memory usage footer)", gotH, base, wantH)
+	}
+	// Discarded tab must not report its placeholder page's memory weight.
+	h.openTabs(srv, 1, 1)
+	h.on(func() { h.b.discardTab(h.b.tabs[0]) })
+	h.waitFor("discarded", func() bool { return h.b.tabs[0].x.disc != nil })
+	var discMem string
+	h.on(func() { discMem = cardMemory(h.b.tabs[0]) })
+	if discMem != "" {
+		t.Fatalf("discarded tab cardMemory = %q, want empty", discMem)
+	}
 }

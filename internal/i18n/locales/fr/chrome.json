@@ -319,6 +319,7 @@
   "hovercard.muted": {"en": "Muted", "fr": "Son coupé"},
   "hovercard.site_muted": {"en": "Site muted", "fr": "Son du site coupé"},
   "hovercard.playing": {"en": "Playing audio", "fr": "Lecture audio en cours"},
+  "hovercard.memory": {"en": "Memory usage: {size}", "fr": "Utilisation de la mémoire : {size}"},
   "focus.empty": {"en": "(empty)", "fr": "(vide)"},
   "a11y.tabs": {"en": "Tabs", "fr": "Onglets"},
   "a11y.pinned": {"en": "Pinned", "fr": "Épinglé"},

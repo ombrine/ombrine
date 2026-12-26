@@ -45,6 +45,32 @@ func (b *Browser) cardLines(p *painter, t *tab) (title []string, host, state str
 	return
 }
 
+// cardMemory returns the formatted memory usage line of a loaded,
+// non-discarded tab ("" when unavailable or zero).
+func cardMemory(t *tab) string {
+	if t == nil || t.page == nil || t.x.disc != nil {
+		return ""
+	}
+	w := t.page.MemoryWeight()
+	if w <= 0 {
+		return ""
+	}
+	return i18n.T("hovercard.memory", "Memory usage: {size}", "size", i18n.Bytes(w))
+}
+
+// cardFooter returns the footer lines shown under the card's divider
+// (tab state and, for loaded tabs, memory usage).
+func (b *Browser) cardFooter(t *tab, state string) []string {
+	var out []string
+	if state != "" {
+		out = append(out, state)
+	}
+	if mem := cardMemory(t); mem != "" {
+		out = append(out, mem)
+	}
+	return out
+}
+
 func (b *Browser) cardRect(p *painter) geom.Rect {
 	t := b.tx.cardTab
 	if t == nil || b.tabOverlayOpen() || b.tx.drag != nil {
@@ -60,12 +86,13 @@ func (b *Browser) cardRect(p *painter) geom.Rect {
 		return geom.Rect{}
 	}
 	title, host, state := b.cardLines(p, t)
+	footer := b.cardFooter(t, state)
 	h := 10 + float64(len(title))*cardLineH + 4
 	if host != "" {
 		h += cardLineH
 	}
-	if state != "" {
-		h += cardLineH + 6
+	if len(footer) > 0 {
+		h += float64(len(footer))*cardLineH + 6
 	}
 	h += 8
 	x := math.Max(4, math.Min(tr.Min.X, b.uiW()-cardW-4))
@@ -80,6 +107,7 @@ func (b *Browser) paintCard(p *painter) {
 	t := b.tx.cardTab
 	p.panel(r, 8)
 	title, host, state := b.cardLines(p, t)
+	footer := b.cardFooter(t, state)
 	y := r.Min.Y + 10
 	for _, l := range title {
 		p.text(l, r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colText)
@@ -90,11 +118,14 @@ func (b *Browser) paintCard(p *painter) {
 		p.text(elideHostLeft(p, host, r.W()-24), r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colTextDim) // addr_elide.go
 		y += cardLineH
 	}
-	if state != "" {
+	if len(footer) > 0 {
 		y += 3
 		p.rect(geom.RectXYWH(r.Min.X+1, y, r.W()-2, 1), colBorder)
 		y += 3
-		p.text(state, r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colTextDim)
+		for _, line := range footer {
+			p.text(line, r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colTextDim)
+			y += cardLineH
+		}
 	}
 }
 

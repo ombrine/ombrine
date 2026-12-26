@@ -319,6 +319,7 @@
   "hovercard.muted": {"en": "Muted", "es": "Silenciada"},
   "hovercard.site_muted": {"en": "Site muted", "es": "Sitio silenciado"},
   "hovercard.playing": {"en": "Playing audio", "es": "Reproduciendo audio"},
+  "hovercard.memory": {"en": "Memory usage: {size}", "es": "Uso de memoria: {size}"},
   "focus.empty": {"en": "(empty)", "es": "(vacío)"},
   "a11y.tabs": {"en": "Tabs", "es": "Pestañas"},
   "a11y.pinned": {"en": "Pinned", "es": "Fijada"},
