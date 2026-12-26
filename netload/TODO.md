@@ -33,9 +33,9 @@
 - Gaps: Chromium uses its own per-locale IDS_ACCEPT_LANGUAGES table; we
   approximate it with "tag, base, en-US, en", so e.g. a Swiss German locale
   gets `de-CH,de,en-US,en` where Chromium may list `de-DE` too.
-- Gaps: no `Accept-CH`/`Critical-CH` handling (high-entropy hints are
-  never sent as headers, only through `navigator.userAgentData`), and
-  Sec-Fetch-Site is computed per hop, not across the redirect chain.
+- Gaps: DONE (`Accept-CH`/`Critical-CH` in acceptch.go, 2026-12-24;
+  `Sec-Fetch-Site` across the redirect chain in `fetchMetadataSiteChain`,
+  clienthints.go).
 
 ## Security posture (implemented)
 - Size caps before buffering: body 50 MiB default (images 32 MiB,
@@ -133,37 +133,38 @@
 ## Known gaps
 - `internal/brotli` duplicates `gfx/text/internal/brotli` (see its
   README.md) until gfx/text switches its import.
-- No DNS-over-HTTPS option (system resolver via net.Dialer).
+- DONE (2026-12-23): DNS-over-HTTPS via package doh and
+  `NetworkState.SetResolver` (resolver.go).
 - Fetch buffers whole bodies; FetchStream streams them (Live: from the headers on); no progress API, no Range requests.
-- CORS, CSP and Sec-Fetch-* headers are not implemented here (CORS
-  checks belong to internal/secfetch / webapi using Response.Header and
-  Request.Credentials; IsForbiddenRequestHeader is provided for filtering
-  script-supplied headers).
+- CORS and CSP live in internal/secfetch and internal/csp
+  (IsForbiddenRequestHeader is provided here); Sec-Fetch-* headers are
+  done (clienthints.go).
 - HTTP cache: memory, optionally backed by profile.DiskCache; no
   stale-while-revalidate, no request coalescing of concurrent identical
-  fetches, s-maxage ignored (private cache), POST/PUT invalidate only the
-  target URL.
+  fetches, s-maxage ignored (private cache). Unsafe-method invalidation
+  of same-origin Location/Content-Location (RFC 9111 §4.4, safe OPTIONS
+  excluded): DONE (2026-12-25, isolation.go/http.go).
 - Cookie jar persistence lives in package profile; Partitioned (CHIPS)
-  attribute ignored; no 2-minute "Lax+POST" exception for default-Lax
-  cookies. Request for profile: persist `Cookie.Priority` (cookies.json
-  drops it, so restored cookies are medium priority).
-- URL parsing builds on net/url: queries are always UTF-8 percent-encoded
-  (no document-charset query encoding), "%zz" in paths serializes as
-  "%25zz", percent-encoded hosts are refused. WHATWG IPv4 numbers
-  (http://0x7f.1/, 2130706433, 0177.0.0.1) are canonicalized; other hosts
-  ending in a number are invalid.
-- No HTTP authentication (401 challenges) and no proxy authentication.
-- MIME sniffing: feed (RSS/Atom) detection inside "text/html" and MP3
-  without ID3 are not implemented.
+  done (cookiepartition.go); 2-minute "Lax+POST" exception for
+  default-Lax cookies: DONE (2026-12-25, cookies.go). Request for
+  profile: persist `Cookie.Priority` (cookies.json drops it, so restored
+  cookies are medium priority).
+- URL parsing: DONE (2026-12-23, switched to internal/whatwgurl; see
+  "URL parser" below).
+- HTTP authentication (401 Basic/Digest) and Basic proxy authentication:
+  DONE (httpauth*.go).
+- MIME sniffing: MP3 without ID3 (WHATWG mimesniff §6.2.1): DONE
+  (2026-12-25, mime.go). Feed (RSS/Atom) detection inside "text/html" is
+  intentionally skipped (matches Chrome).
 - about: supports only about:blank (about:srcdoc is the engine's job).
 
 
 ---
 ## Security review requests (2026-12-22, from docs/security-status.md top 10)
 - [Top 1] DONE (2026-12-22): file: documents have opaque per-document origins (internal/origin), `fileAllowed` refuses DestEmpty (fetch/XHR) from file: documents, and page-initiated file: loads never reach protected paths (profile dir, default data dir, /proc, /sys, /dev; lexical, symlink-resolved and opened-file checks: filepolicy.go). Symlinks are still followed elsewhere (Chrome does too; the opaque origin makes embedded files unreadable).
-- [Top 2] No connection caps for script traffic: set Transport MaxConnsPerHost and provide a per-page request scheduler webapi can use (about 6 per host, 256 in total).
-- [Top 7] DONE (2026-12-22): Fetch bad ports on every hop, local network access decided on the connected IP in the dialer (four class transports with separate pools), cloud metadata blocking, `AllowPrivateNetwork` option (localnet.go). Not done: a fully strict egress mode for headless (all private/loopback denied even for typed URLs).
-- [Top 10, netload half] DONE (2026-12-22): `Loader.DialWebSocket` (websocket.go) with the same policy, proxy (CONNECT) and bounded handshake; webapi must switch `wsConnect` to it (webapi/TODO.md).
+- [Top 2] DONE: Transport MaxConnsPerHost=6 and loader-wide caps (pools.go: 6/host/pool, 64/host, 256 total) plus webapi's per-page request scheduler (webapi/netbudget.go).
+- [Top 7] DONE (2026-12-22): Fetch bad ports on every hop, local network access decided on the connected IP in the dialer (four class transports with separate pools), cloud metadata blocking, `AllowPrivateNetwork` option (localnet.go). Strict egress mode (`StrictEgress`, `SetStrictEgress`, `-strict-egress`): DONE.
+- [Top 10, netload half] DONE (2026-12-22): `Loader.DialWebSocket` (websocket.go) with the same policy, proxy (CONNECT) and bounded handshake; webapi switched `wsConnect` to it (DONE, webapi/network_ws.go).
 
 ## Local network access: known limits
 - `Response.AddressSpace` reports the address a response came from; the
@@ -405,21 +406,23 @@ neon_review_test.go (and engine/addrspace_test.go, internal/origin).
   run before each attempt and again in ControlContext on every connect.
   When every address fails the error is the first failure and names how
   the others ended (`raceError`): without IPv6 the first failure is
-  always "network is unreachable", whatever happened to IPv4. Left: no
-  Resolution Delay (the resolvers answer with both families at once), no
-  memory of which family or address worked last for a host, and the
-  WebSocket fallback dialer of a loader with a custom Client
-  (websocket.go) still lets net.Dialer pick.
+  always "network is unreachable", whatever happened to IPv4. Last
+  working address/family remembered per (partition, host) in
+  `NetworkState.addrPrefs`: DONE (2026-12-25, happyeyeballs.go/localnet.go).
+  Left: no Resolution Delay (the resolvers answer with both families at
+  once), and the WebSocket fallback dialer of a loader with a custom
+  Client (websocket.go) still lets net.Dialer pick.
 - TLS session resumption: class transports set `DialTLSContext`
   (guardDialer.dialTLS, the transport's TLSClientConfig, own handshake
   timeout); the session cache view is per network partition
-  (`TLSSessionCache`, one LRU of 1024 keyed "partition\x00server name");
-  off when `NetworkState.TLS` is nil (private profiles). Proxied requests
-  are TLS'd by the transport through the tunnel, without resumption.
+  (`TLSSessionCache`, one LRU of 1024 keyed by partition, port,
+  destination IP, privacy mode, UA identity and server name); off when
+  `NetworkState.TLS` is nil (private profiles). Proxied requests are
+  TLS'd by the transport through the tunnel, without resumption.
 - Network partition key (`netPartition`): top-level site + " cross-site"
   when the frame (or iframe target) is another site; mirrors Chromium's
-  NetworkAnonymizationKey. Chromium's session key also has the
-  destination IP and privacy mode (not here).
+  NetworkAnonymizationKey. Destination IP and privacy mode in the TLS
+  session key: DONE (2026-12-25, localnet.go/resolver.go).
 - Profile: one `NetworkState` per profile (`ConfigureLoader` sets
   `Loader.Net`), without TLS resumption for in-memory profiles;
   `Profile.ClearNetworkState` (also from ClearSiteData/ClearAllSiteData and
@@ -461,7 +464,8 @@ neon_review_test.go (and engine/addrspace_test.go, internal/origin).
   - Preconnect does not open a second socket for HTTP/1.1 servers
     (Chromium may), and the transport's own dial is not joined with a
     preconnect that starts after it.
-  - No TTLs (would need our own resolver; see the TLS/DNS decision below).
+  - No TTLs from the OS resolver (doh.Resolver returns real TTLs,
+    clamped 10 s..10 min; see the TLS/DNS decision below).
   - The brotli Reader is ~1.5x slower than Decode (580 vs 890 MB/s on
     the html vector, laptop: per-literal ring writes); fine for documents.
 
@@ -495,8 +499,9 @@ Use our implementation where it is the more secure one.
   request's/document's SiteForCookies is cross-site with the cookie URL
   (top-level navigations stay first-party). Set by
   `profile.ConfigureLoader` from `Prefs.ThirdPartyCookies == "block"`.
-  Open: no CHIPS (Partitioned cookies) yet, so blocking is all-or-nothing
-  for third-party contexts; no per-site exceptions.
+  CHIPS (`Partitioned`), Total Cookie Protection, per-site exceptions
+  and Storage Access API grants: DONE (cookiepartition.go,
+  profile/privacy.go).
 - `Loader.GPC func() bool`: true adds `Sec-GPC: 1` to every http(s)
   request and WebSocket handshake (set from `Prefs.GPC`).
 
