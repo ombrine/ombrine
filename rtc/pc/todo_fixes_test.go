@@ -119,3 +119,44 @@ func TestTransceiverStoppedReceiverParamsAndReducedSize(t *testing.T) {
 		t.Fatalf("CurrentDirection() after negotiation = %q, want stopped", tr.CurrentDirection())
 	}
 }
+
+// TestNegotiationNeededRestartIceAndSetStreams verifies WPT negotiationneeded rules:
+//   - restartIce() before initial negotiation does not fire negotiationneeded
+//   - restartIce() in initial have-remote-offer does not fire negotiationneeded
+//   - setStreams with same stream set (reordered/duplicates) does not fire negotiationneeded
+func TestNegotiationNeededRestartIceAndSetStreams(t *testing.T) {
+	t.Run("restartIce-before-initial", func(t *testing.T) {
+		a, _, _ := newPeers(t, probeAll)
+		a.RestartICE()
+		if a.o.nn != 0 {
+			t.Fatalf("RestartICE before initial negotiation fired negotiationneeded (%d times)", a.o.nn)
+		}
+	})
+
+	t.Run("restartIce-initial-have-remote-offer", func(t *testing.T) {
+		a, b, _ := newPeers(t, probeAll)
+		_, err := a.AddTransceiver(mstream.Audio, nil, pc.TransceiverInit{Direction: "sendrecv"})
+		must(t, err)
+		o := offer(t, a)
+		must(t, setLocal(a, "offer", o))
+		must(t, setRemote(b, "offer", o))
+		b.RestartICE()
+		ans := answer(t, b)
+		must(t, setLocal(b, "answer", ans))
+		if b.o.nn != 0 {
+			t.Fatalf("RestartICE in initial have-remote-offer fired negotiationneeded (%d times)", b.o.nn)
+		}
+	})
+
+	t.Run("setStreams-same-set", func(t *testing.T) {
+		a, b, _ := newPeers(t, probeAll)
+		tr, err := a.AddTransceiver(mstream.Audio, nil, pc.TransceiverInit{Direction: "sendrecv", Streams: []string{"s1", "s2"}})
+		must(t, err)
+		negotiate(t, a, b)
+		before := a.o.nn
+		must(t, tr.Sender().SetStreams("s2", "s1", "s2"))
+		if a.o.nn != before {
+			t.Fatalf("SetStreams with equivalent stream set fired negotiationneeded (%d -> %d)", before, a.o.nn)
+		}
+	})
+}

@@ -150,6 +150,7 @@ func (p *PeerConnection) commitCredentials(s *sdp.Session) {
 	if u := firstUfrag(s); u == p.nextUfrag {
 		p.ufrag, p.pwd = p.nextUfrag, p.nextPwd
 		p.nextUfrag, p.nextPwd = "", ""
+		p.restartPending = false
 		p.gathered, p.gatheredDone, p.reemit = nil, false, false
 		if p.tc != nil {
 			p.tc.restartICE(p.ufrag, p.pwd)

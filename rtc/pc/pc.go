@@ -402,7 +402,7 @@ func (p *PeerConnection) GetConfiguration() Configuration {
 // RestartICE marks the next offer as an ICE restart.
 func (p *PeerConnection) RestartICE() {
 	p.mu.Lock()
-	if p.closed {
+	if p.closed || (p.curLocal == nil && p.pendLocal == nil) {
 		p.mu.Unlock()
 		return
 	}
@@ -764,7 +764,7 @@ func (p *PeerConnection) updateNegotiationNeeded() {
 // checkNegotiationNeeded is the spec's "check if negotiation is needed"
 // (mu held).
 func (p *PeerConnection) checkNegotiationNeeded() bool {
-	if p.restartPending {
+	if p.restartPending && p.curLocal != nil {
 		return true
 	}
 	local := p.curLocal
@@ -878,15 +878,23 @@ func (p *PeerConnection) remoteDirectionOf(mid string) string {
 }
 
 func sameStreams(ms []sdp.Msid, s *Sender) bool {
-	want := s.streams
-	if len(want) == 0 {
-		return len(ms) <= 1 && (len(ms) == 0 || ms[0].Stream == "-")
+	want := map[string]bool{}
+	for _, id := range s.streams {
+		if id != "" && id != "-" {
+			want[id] = true
+		}
 	}
-	if len(ms) != len(want) {
+	have := map[string]bool{}
+	for _, m := range ms {
+		if m.Stream != "" && m.Stream != "-" {
+			have[m.Stream] = true
+		}
+	}
+	if len(have) != len(want) {
 		return false
 	}
-	for i := range want {
-		if ms[i].Stream != want[i] {
+	for id := range want {
+		if !have[id] {
 			return false
 		}
 	}

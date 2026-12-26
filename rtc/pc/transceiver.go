@@ -378,7 +378,13 @@ func (s *Sender) SetStreams(ids ...string) error {
 		p.mu.Unlock()
 		return errState("The transceiver is stopped.")
 	}
-	s.streams = append([]string(nil), ids...)
+	dedup := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !slices.Contains(dedup, id) {
+			dedup = append(dedup, id)
+		}
+	}
+	s.streams = dedup
 	p.mu.Unlock()
 	p.updateNegotiationNeeded()
 	return nil

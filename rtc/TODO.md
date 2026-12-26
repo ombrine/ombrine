@@ -322,9 +322,7 @@ assertion in webapi/rtc_backend.go, so adding a method is enough:
 - `Encoding.Codec *CodecCapability` (per-encoding codec; WPT RTCRtpParameters-codec). The binding
   validates sendEncodings[].codec against getCapabilities and setParameters codecs against the
   negotiated list already, but cannot pass it on.
-- negotiationneeded: restartIce() before the first negotiation and in have-remote-offer must not
-  fire it; setStreams with the same set (duplicates, other order) must not fire it (WPT restartIce,
-  setStreams).
+- DONE (2026-12-25): `PeerConnection.NegotiationNeeded() bool` added; `RestartICE()` ignored before initial local description / in initial `have-remote-offer` and cleared on remote ICE restart; `SetStreams` / `sameStreams` compares as a deduplicated set (`TestNegotiationNeededRestartIceAndSetStreams`).
 - Certificates: the offer must carry a=fingerprint for every configured certificate (WPT
   RTCCertificate). rtcpMuxPolicy "require": SRD without a=rtcp-mux must reject InvalidAccessError.
   bundlePolicy balanced/max-compat: gather candidates per transport (WPT bundlePolicy).
