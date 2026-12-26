@@ -96,3 +96,6 @@
   the project website's buttons). Reserve the marker's cells in the box
   width, or put the marker outside the box. The interactive -text view
   has no markers and is fine.
+- `about:passkeys` header nav (`aria-label` and `aria-current="page"`):
+  done (2026-12-25); note `tui/tui.go` does not wire a password vault
+  into `engine.Config` yet.

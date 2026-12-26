@@ -137,4 +137,38 @@ func TestInternalPagesLandmarksAndCurrent(t *testing.T) {
 	if strings.TrimSpace(navLabel) == "" {
 		t.Error("about:passwords navigation has no aria-label")
 	}
+
+	// about:passkeys: nav must have an accessible name and mark the Passkeys link aria-current="page".
+	p.Navigate("about:passkeys")
+	navLabel, curAttr = "", ""
+	gotPK := false
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		p.Do(ctx, func(d *Doc) {
+			if d.URL() == "about:passkeys" && d.Document() != nil {
+				if nav, _ := d.Document().QuerySelector("header nav"); nav != nil {
+					gotPK = true
+					navLabel, _ = nav.GetAttribute("aria-label")
+					if a, _ := d.Document().QuerySelector(`header nav a[href="about:passkeys"]`); a != nil {
+						curAttr, _ = a.GetAttribute("aria-current")
+					}
+				}
+			}
+		})
+		cancel()
+		if gotPK {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !gotPK {
+		t.Fatal("about:passkeys did not load")
+	}
+	if curAttr != "page" {
+		t.Errorf(`about:passkeys navigation aria-current=%q, want "page"`, curAttr)
+	}
+	if strings.TrimSpace(navLabel) == "" {
+		t.Error("about:passkeys navigation has no aria-label")
+	}
 }
