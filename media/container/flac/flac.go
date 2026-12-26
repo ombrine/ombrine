@@ -85,8 +85,10 @@ type Demuxer struct {
 	refCh, refBps, refRate int
 	eof                    bool
 
-	durCache time.Duration
-	durDone  bool
+	durCache    time.Duration
+	durDone     bool
+	rawFirstEnd int64         // >0 when opened as a raw stream (end of verified first frame)
+	rawFirstDur time.Duration // duration of the verified first raw frame
 }
 
 // Open parses the metadata of a FLAC file. It returns media.ErrNeedMore
@@ -109,61 +111,74 @@ func Open(src media.Source) (*Demuxer, error) {
 	if err != nil {
 		return nil, headerErr(err)
 	}
-	if string(b) != "fLaC" {
+	haveInfo := false
+	raw := false
+	if string(b) == "fLaC" {
+		off += 4
+		for i := 0; ; i++ {
+			if i >= maxMetadataBlocks {
+				return nil, errors.Join(media.ErrTooLarge, errors.New("flac: too many metadata blocks"))
+			}
+			b, err := d.w.get(off, 4)
+			if err != nil {
+				return nil, headerErr(err)
+			}
+			last := b[0]&0x80 != 0
+			typ := b[0] & 0x7f
+			n := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
+			body := off + 4
+			switch {
+			case typ == flac.BlockStreamInfo && !haveInfo:
+				if n < flac.StreamInfoSize {
+					return nil, errors.Join(media.ErrInvalid, errors.New("flac: short STREAMINFO"))
+				}
+				sb, err := d.w.get(body, flac.StreamInfoSize)
+				if err != nil {
+					return nil, headerErr(err)
+				}
+				if d.info, err = flac.ParseStreamInfo(sb); err != nil {
+					return nil, errors.Join(media.ErrInvalid, err)
+				}
+				d.track.Config = slices.Clone(sb)
+				haveInfo = true
+			case typ == flac.BlockSeekTable && d.seek == nil:
+				cnt := min(n/18, maxSeekPoints)
+				sb, err := d.w.get(body, cnt*18)
+				if err != nil {
+					return nil, headerErr(err)
+				}
+				d.seek = parseSeekTable(sb)
+			case typ == 127:
+				return nil, errors.Join(media.ErrInvalid, errors.New("flac: invalid metadata block type"))
+			}
+			off = body + int64(n)
+			if last {
+				break
+			}
+		}
+	} else if b[0] == 0xFF && b[1]&0xFE == 0xF8 {
+		raw = true
+	} else {
 		return nil, errors.Join(media.ErrInvalid, errors.New("flac: missing fLaC marker"))
 	}
-	off += 4
-	haveInfo := false
-	for i := 0; ; i++ {
-		if i >= maxMetadataBlocks {
-			return nil, errors.Join(media.ErrTooLarge, errors.New("flac: too many metadata blocks"))
-		}
-		b, err := d.w.get(off, 4)
-		if err != nil {
-			return nil, headerErr(err)
-		}
-		last := b[0]&0x80 != 0
-		typ := b[0] & 0x7f
-		n := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
-		body := off + 4
-		switch {
-		case typ == flac.BlockStreamInfo && !haveInfo:
-			if n < flac.StreamInfoSize {
-				return nil, errors.Join(media.ErrInvalid, errors.New("flac: short STREAMINFO"))
-			}
-			sb, err := d.w.get(body, flac.StreamInfoSize)
-			if err != nil {
-				return nil, headerErr(err)
-			}
-			if d.info, err = flac.ParseStreamInfo(sb); err != nil {
-				return nil, errors.Join(media.ErrInvalid, err)
-			}
-			d.track.Config = slices.Clone(sb)
-			haveInfo = true
-		case typ == flac.BlockSeekTable && d.seek == nil:
-			cnt := min(n/18, maxSeekPoints)
-			sb, err := d.w.get(body, cnt*18)
-			if err != nil {
-				return nil, headerErr(err)
-			}
-			d.seek = parseSeekTable(sb)
-		case typ == 127:
-			return nil, errors.Join(media.ErrInvalid, errors.New("flac: invalid metadata block type"))
-		}
-		off = body + int64(n)
-		if last {
-			break
-		}
-	}
 	d.firstFrame, d.off = off, off
+	d.strategy = -1
+	var firstHdr flac.FrameHeader
+	haveFirstHdr := false
 	// The first frame header is the ground truth: STREAMINFO may be
-	// missing or wrong (channels, bit depth) in damaged files.
+	// missing or wrong (channels, bit depth) in damaged files, and raw
+	// streams carry no metadata blocks at all.
 	if hb, err := d.w.get(off, flac.MaxHeaderSize); err == nil || err == io.EOF {
 		if h, herr := flac.ParseFrameHeader(hb); herr == nil {
+			firstHdr, haveFirstHdr = h, true
 			if !haveInfo {
-				d.info = flac.StreamInfo{SampleRate: h.SampleRate, Channels: h.Channels, BitsPerSample: h.BitsPerSample}
 				if h.SampleRate == 0 || h.BitsPerSample == 0 {
 					return nil, errors.Join(media.ErrInvalid, errors.New("flac: no STREAMINFO"))
+				}
+				d.info = flac.StreamInfo{SampleRate: h.SampleRate, Channels: h.Channels, BitsPerSample: h.BitsPerSample}
+				if !h.VariableBlockSize && h.BlockSize >= 16 && h.BlockSize <= 65535 {
+					d.info.MinBlockSize = h.BlockSize
+					d.info.MaxBlockSize = h.BlockSize
 				}
 				d.track.Config = d.info.Bytes()
 				haveInfo = true
@@ -183,9 +198,26 @@ func Open(src media.Source) (*Demuxer, error) {
 	if si.Channels > media.MaxChannels || si.SampleRate > media.MaxSampleRate || si.BitsPerSample > 32 {
 		return nil, errors.Join(media.ErrUnsupported, errors.New("flac: stream parameters out of range"))
 	}
-	d.strategy = -1
 	if si.MinBlockSize == si.MaxBlockSize && si.MinBlockSize >= 16 {
 		d.nominal = si.MinBlockSize
+	}
+	if raw {
+		if !haveFirstHdr {
+			return nil, errors.Join(media.ErrInvalid, errors.New("flac: invalid raw frame header"))
+		}
+		d.learn(firstHdr)
+		// Require a CRC-16-verified first frame before accepting a raw
+		// stream without the "fLaC" marker, so arbitrary data that
+		// happens to pass the 8-bit header CRC is rejected.
+		end, _, err := d.frameEnd(off, firstHdr)
+		if err != nil {
+			return nil, err
+		}
+		if end < 0 {
+			return nil, errors.Join(media.ErrInvalid, errors.New("flac: corrupt raw first frame"))
+		}
+		d.rawFirstEnd = end
+		d.rawFirstDur = samplesDur(d.firstSample(firstHdr)+int64(firstHdr.BlockSize), firstHdr.SampleRate)
 	}
 	d.track.ID = 1
 	d.track.Kind = media.KindAudio
@@ -263,6 +295,9 @@ func (d *Demuxer) Duration() time.Duration {
 				return d.durCache
 			}
 		}
+	}
+	if d.rawFirstEnd > 0 && d.rawFirstEnd == n {
+		d.durCache = d.rawFirstDur
 	}
 	return d.durCache
 }

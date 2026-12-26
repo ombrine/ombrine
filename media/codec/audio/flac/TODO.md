@@ -18,6 +18,6 @@ the part matching the first frame.
 ## Leftovers
 
 - Sample rates above media.MaxSampleRate (e.g. 768 kHz) are rejected.
-- Raw FLAC streams without the "fLaC" marker (starting at a frame header)
-  are not opened by the container.
+- DONE (2026-12-25): Raw FLAC streams without the "fLaC" marker (starting at a frame header,
+  verified by frame CRC-16) are now opened by media/container/flac (`flac.go`).
 - MD5 of STREAMINFO is not verified during playback (tests do it).
