@@ -6,8 +6,8 @@
   as the document up to textgrid.MaxCols, as long as the rows fit in
   MaxCells (very long and very wide documents get the viewport width).
 - File inputs and contenteditable regions cannot be edited.
-- Reader view (v, -text -reader): the -reader flag's usage text in
-  cmd/browser/reader.go still says "-dump:" only (fs-reader's file).
+- Reader view (v, -text -reader): done (2026-12-25): updated `-reader`
+  flag usage in `cmd/browser/reader.go` to cover `-dump` and `-text`.
 - Inline images: kitty placements are redone on every scroll step (the
   stored image is reused); kitty's Unicode placeholders would survive
   scrolling without redraws. Sixel uses a fixed 216-colour cube, no

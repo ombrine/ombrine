@@ -10,9 +10,9 @@ import (
 	"browser/reader"
 )
 
-// Reader view flags of -dump.
+// Reader view flags of -dump and -text.
 var (
-	readerDump  = flag.Bool("reader", false, "-dump: print the page's article in reader view (no navigation, ads or comments)")
+	readerDump  = flag.Bool("reader", false, "-dump / -text: open or print the page's article in reader view (no navigation, ads or comments)")
 	markdownOut = flag.Bool("markdown", false, "-dump -reader: print the article as Markdown")
 )
 
