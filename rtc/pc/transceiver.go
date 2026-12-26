@@ -423,9 +423,30 @@ func (r *Receiver) Parameters() SendParameters {
 
 // SetJitterBufferTarget sets the receiver's minimum playout delay.
 func (r *Receiver) SetJitterBufferTarget(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
 	r.mu.Lock()
 	r.bufferDelay = d
 	r.mu.Unlock()
+	if r.t == nil || r.t.pc == nil {
+		return
+	}
+	p := r.t.pc
+	p.mu.Lock()
+	tc := p.tc
+	p.mu.Unlock()
+	if tc == nil {
+		return
+	}
+	p.loop.do(func() {
+		if tc.closed {
+			return
+		}
+		if rx := tc.rx[r.t]; rx != nil && rx.neteq != nil {
+			rx.neteq.SetMinimumDelay(d)
+		}
+	})
 }
 
 // remoteSource is the mstream.Source of a remote track: the receive path

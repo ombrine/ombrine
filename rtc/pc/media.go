@@ -38,7 +38,7 @@ const (
 
 // sendExts are the negotiated header extension ids for a sender.
 type sendExts struct {
-	mid, absSend, twcc, audioLevel, rid, rrid, dd uint8
+	mid, absSend, twcc, audioLevel, playoutDelay, rid, rrid, dd uint8
 }
 
 func extsFrom(list []sdp.Extmap) sendExts {
@@ -56,6 +56,8 @@ func extsFrom(list []sdp.Extmap) sendExts {
 			e.twcc = uint8(x.ID)
 		case extAudioLevel:
 			e.audioLevel = uint8(x.ID)
+		case extPlayoutDelay:
+			e.playoutDelay = uint8(x.ID)
 		case extRID:
 			e.rid = uint8(x.ID)
 		case extRepairedRID:
@@ -241,14 +243,15 @@ type pipeline interface {
 // rxState is the receive side of a transceiver (transport loop, except
 // the goroutine-safe neteq/vjb streams and the decode worker).
 type rxState struct {
-	t       *Transceiver
-	kind    mstream.Kind
-	ssrc    uint32
-	rtxSSRC uint32
-	codecs  map[uint8]negCodec
-	rtxApt  map[uint8]uint8
-	midExt  uint8
-	twccExt uint8 // transport-cc extension id (feedback, cc.go)
+	t               *Transceiver
+	kind            mstream.Kind
+	ssrc            uint32
+	rtxSSRC         uint32
+	codecs          map[uint8]negCodec
+	rtxApt          map[uint8]uint8
+	midExt          uint8
+	twccExt         uint8 // transport-cc extension id (feedback, cc.go)
+	playoutDelayExt uint8 // playout-delay extension id (vjb)
 
 	// SSRC simulcast received (a=ssrc-group:SIM in the remote
 	// description): one layer is decoded, the highest one flowing.
@@ -574,8 +577,10 @@ func (tc *transportController) updateMedia() {
 				rx.rtxApt[c.RTXPT] = c.PT
 			}
 		}
-		rx.midExt = extsFrom(w.rext).mid
-		rx.twccExt = extsFrom(w.rext).twcc
+		re := extsFrom(w.rext)
+		rx.midExt = re.mid
+		rx.twccExt = re.twcc
+		rx.playoutDelayExt = re.playoutDelay
 		for _, ss := range w.remote {
 			tc.bindSignalled(ss, rx)
 		}
@@ -1175,7 +1180,8 @@ func (tc *transportController) handleRTP(b []byte) {
 				rx.dec.stop()
 			}
 			cfg := vjb.Config{Codec: c.desc.Name, Clock: tc.p.env.Clock, Limits: tc.p.limits,
-				Fmtp: sdp.FmtpParams(c.Fmtp), ClockRate: c.desc.ClockRate}
+				Fmtp: sdp.FmtpParams(c.Fmtp), ClockRate: c.desc.ClockRate,
+				PlayoutDelayExtID: rx.playoutDelayExt}
 			if c.desc.RTPFormat != "" {
 				if dp, err := rtp.NewDepacketizerLimits(c.desc.RTPFormat, cfg.Fmtp, rtp.LimitsFrom(tc.p.limits)); err == nil {
 					cfg.Depacketizer = dp
@@ -1258,7 +1264,7 @@ func (tc *transportController) newNetEq(rx *rxState) *neteq.Stream {
 			red = pt
 		}
 	}
-	return neteq.New(neteq.Config{
+	st := neteq.New(neteq.Config{
 		Decoder: func(pt uint8) audio.Decoder {
 			c, ok := codecs[pt]
 			if !ok {
@@ -1288,6 +1294,13 @@ func (tc *transportController) newNetEq(rx *rxState) *neteq.Stream {
 		Limits:         tc.p.limits,
 		REDPayloadType: red,
 	})
+	rx.t.receiver.mu.Lock()
+	minDelay := rx.t.receiver.bufferDelay
+	rx.t.receiver.mu.Unlock()
+	if minDelay > 0 {
+		st.SetMinimumDelay(minDelay)
+	}
+	return st
 }
 
 // pollRx sends the jitter buffer's NACK/PLI feedback and schedules the
