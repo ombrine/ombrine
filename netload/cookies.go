@@ -26,6 +26,7 @@ const (
 	maxCookiePathLen           = 1024
 	maxCookieAge               = 400 * 24 * time.Hour
 	cookieSafeAge              = 30 * 24 * time.Hour // Chromium kSafeFromGlobalPurgeDays
+	laxAllowUnsafeMaxAge       = 2 * time.Minute     // Chromium kLaxAllowUnsafeMaxAge (Lax+POST)
 )
 
 // CookiePriority is the Priority attribute of a cookie (Chromium): the
@@ -56,6 +57,7 @@ type Cookie struct {
 	// cookie was set under, "https://example.com"; cookiepartition.go),
 	// "" for unpartitioned cookies.
 	Partition string
+	laxPostAt time.Time // last set/update time for the 2-minute Lax+POST window
 	seq       uint64
 }
 
@@ -449,7 +451,8 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	}
 	nc := &Cookie{Name: c.Name, Value: c.Value, Domain: domain, Path: path, HostOnly: hostOnly,
 		Secure: c.Secure, HttpOnly: c.HttpOnly, SameSite: c.SameSite, Persistent: persistent,
-		Priority: httpCookiePriority(c), Expires: expires, Created: now, LastAccess: now, Partition: partition}
+		Priority: httpCookiePriority(c), Expires: expires, Created: now, LastAccess: now,
+		Partition: partition, laxPostAt: now}
 	if old != nil {
 		nc.Created, nc.seq = old.Created, old.seq
 	} else {
@@ -710,6 +713,25 @@ func safeMethod(m string) bool {
 	return false
 }
 
+// laxAllowUnsafe reports whether a cookie with no explicit SameSite
+// attribute qualifies for Chromium's 2-minute Lax+POST intervention on
+// cross-site top-level unsafe navigations (e.g. SAML/OAuth/3DS POST
+// callbacks).
+func (c *Cookie) laxAllowUnsafe(ctx CookieContext, now time.Time) bool {
+	if (c.SameSite != 0 && c.SameSite != http.SameSiteDefaultMode) || !ctx.TopLevelNav || ctx.FromScript {
+		return false
+	}
+	base := c.laxPostAt
+	if base.IsZero() {
+		base = c.Created
+	}
+	if base.IsZero() {
+		return false
+	}
+	age := now.Sub(base)
+	return age >= 0 && age <= laxAllowUnsafeMaxAge
+}
+
 // matching returns the cookies to send to u in ctx, in RFC order.
 func (j *CookieJar) matching(u *url.URL, ctx CookieContext) []*Cookie {
 	if u == nil {
@@ -777,7 +799,7 @@ func (j *CookieJar) matchBucket(out []*Cookie, bucket map[string]*Cookie, host, 
 			case http.SameSiteStrictMode:
 				continue
 			default: // Lax (explicit or by default)
-				if !ctx.TopLevelNav || !safeMethod(ctx.Method) {
+				if !ctx.TopLevelNav || (!safeMethod(ctx.Method) && !c.laxAllowUnsafe(ctx, now)) {
 					continue
 				}
 			}
@@ -934,6 +956,7 @@ func (j *CookieJar) Import(cookies []Cookie) {
 		if nc.Created.IsZero() || nc.Created.After(now) {
 			nc.Created = now
 		}
+		nc.laxPostAt = nc.Created
 		if nc.LastAccess.IsZero() || nc.LastAccess.After(now) {
 			nc.LastAccess = nc.Created
 		}

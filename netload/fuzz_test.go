@@ -266,7 +266,7 @@ func FuzzSetCookie(f *testing.F) {
 							t.Fatalf("HttpOnly cookie %q visible to script", c.Name)
 						}
 						if !SameSite(target, rc.SiteForCookies) && c.SameSite != http.SameSiteNoneMode {
-							if c.SameSite == http.SameSiteStrictMode || !rc.TopLevelNav || !safeMethod(rc.Method) {
+							if c.SameSite == http.SameSiteStrictMode || !rc.TopLevelNav || (!safeMethod(rc.Method) && !c.laxAllowUnsafe(rc, fuzzNow)) {
 								t.Fatalf("SameSite=%v cookie %q sent cross-site", c.SameSite, c.Name)
 							}
 						}

@@ -213,3 +213,67 @@ func TestCookieDomainPurgeOrder(t *testing.T) {
 		t.Errorf("not least recently used first: %s", h)
 	}
 }
+
+// Chromium's 2-minute Lax+POST exception: cookies without an explicit
+// SameSite attribute are sent on cross-site top-level unsafe navigations
+// (e.g. SAML/OAuth/3DS POST callbacks) for 2 minutes after creation.
+func TestCookieLaxPostException(t *testing.T) {
+	j := NewCookieJar()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	j.now = func() time.Time { return now }
+	target := mustURL(t, "https://shop.test/callback")
+	other := mustURL(t, "https://idp.test/login")
+	first := CookieContext{SiteForCookies: target, TopLevelNav: true, TopLevelSite: target}
+
+	jarSet(t, j, target.String(), "def=1; Path=/", first)
+	jarSet(t, j, target.String(), "lax=2; Path=/; SameSite=Lax", first)
+	jarSet(t, j, target.String(), "strict=3; Path=/; SameSite=Strict", first)
+	jarSet(t, j, target.String(), "none=4; Path=/; SameSite=None; Secure", first)
+	jarSet(t, j, target.String(), "badss=5; Path=/; SameSite=Bogus", first)
+
+	postNav := CookieContext{SiteForCookies: other, TopLevelNav: true, Method: "POST", TopLevelSite: target}
+	// Within 2 minutes: unspecified/invalid SameSite + SameSite=None are sent;
+	// explicit SameSite=Lax and SameSite=Strict are withheld.
+	if got := j.CookieHeader(target, postNav); got != "def=1; none=4; badss=5" {
+		t.Fatalf("at 0s cross-site top-level POST: got %q, want %q", got, "def=1; none=4; badss=5")
+	}
+	now = now.Add(2 * time.Minute)
+	if got := j.CookieHeader(target, postNav); got != "def=1; none=4; badss=5" {
+		t.Fatalf("at 2m cross-site top-level POST: got %q, want %q", got, "def=1; none=4; badss=5")
+	}
+	// Subresource / iframe POST and script access never get Lax+POST.
+	subPost := CookieContext{SiteForCookies: other, TopLevelNav: false, Method: "POST", TopLevelSite: other}
+	if got := j.CookieHeader(target, subPost); got != "none=4" {
+		t.Fatalf("cross-site subresource POST: got %q, want %q", got, "none=4")
+	}
+	scriptPost := CookieContext{SiteForCookies: other, TopLevelNav: true, Method: "POST", FromScript: true, TopLevelSite: other}
+	if got := j.CookieHeader(target, scriptPost); got != "none=4" {
+		t.Fatalf("cross-site script access: got %q, want %q", got, "none=4")
+	}
+	// After 2 minutes, default-Lax cookies are no longer sent on unsafe POST.
+	now = now.Add(time.Second)
+	if got := j.CookieHeader(target, postNav); got != "none=4" {
+		t.Fatalf("at 2m1s cross-site top-level POST: got %q, want %q", got, "none=4")
+	}
+	// Top-level GET still sends both default-Lax and explicit SameSite=Lax.
+	getNav := CookieContext{SiteForCookies: other, TopLevelNav: true, Method: "GET", TopLevelSite: target}
+	if got := j.CookieHeader(target, getNav); got != "def=1; lax=2; none=4; badss=5" {
+		t.Fatalf("at 2m1s cross-site top-level GET: got %q, want %q", got, "def=1; lax=2; none=4; badss=5")
+	}
+	// Re-setting an existing default-Lax cookie refreshes its 2-minute window
+	// while keeping its original sort order (def before none).
+	jarSet(t, j, target.String(), "def=refreshed; Path=/", first)
+	if got := j.CookieHeader(target, postNav); got != "def=refreshed; none=4" {
+		t.Fatalf("after overwrite cross-site top-level POST: got %q, want %q", got, "def=refreshed; none=4")
+	}
+	// Imported old cookies keep their old Created timestamp and do not get a fresh window.
+	j2 := NewCookieJar()
+	j2.now = func() time.Time { return now }
+	j2.Import([]Cookie{{
+		Name: "old", Value: "1", Domain: "shop.test", Path: "/", HostOnly: true,
+		Created: now.Add(-5 * time.Minute), LastAccess: now.Add(-5 * time.Minute),
+	}})
+	if got := j2.CookieHeader(target, postNav); got != "" {
+		t.Fatalf("imported old cookie sent on cross-site POST: %q", got)
+	}
+}
