@@ -342,7 +342,21 @@ func (n *Node) WalkShadowIncluding(fn func(*Node) bool) {
 	if n == nil {
 		return
 	}
-	stack := []*Node{n}
+	sr := n.ShadowRoot()
+	if n.FirstChild == nil && sr == nil {
+		fn(n)
+		return
+	}
+	var buf [16]*Node
+	stack := buf[:0]
+	if fn(n) {
+		for c := n.LastChild; c != nil; c = c.PrevSibling {
+			stack = append(stack, c)
+		}
+		if sr != nil {
+			stack = append(stack, sr)
+		}
+	}
 	for len(stack) > 0 {
 		x := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -352,8 +366,8 @@ func (n *Node) WalkShadowIncluding(fn func(*Node) bool) {
 		for c := x.LastChild; c != nil; c = c.PrevSibling {
 			stack = append(stack, c)
 		}
-		if sr := x.ShadowRoot(); sr != nil {
-			stack = append(stack, sr)
+		if xsr := x.ShadowRoot(); xsr != nil {
+			stack = append(stack, xsr)
 		}
 	}
 }

@@ -137,12 +137,8 @@
   O(depth)); moving doctype/PI-only fields of Node (Target, Name,
   PublicID, SystemID, TemplateContent, Host) to rareData would shrink
   Node from 272 to ~190 bytes (cross-package API change).
-- From style (:has() invalidation work): `WalkShadowIncluding` allocates
-  its stack slice on every call (`[]*Node{n}` grown by append); style's
-  invalidation walks (`applyDesc`, `dropTree`, `scanInserted`,
-  `insArgNodes`) call it once per mutation record, mostly on one-node
-  subtrees. A small fixed array for the first levels (or a fast path for
-  leaves) would make those calls allocation-free.
+- (done, 2026-12-25) `WalkShadowIncluding` now fast-paths leaf nodes and uses a
+  stack-allocated `[16]*Node` buffer (0 allocs/op for leaves and small subtrees).
 
 ## Request from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
 - DONE (engine compositor round 2, small hunk in events.go, for review): `(*Node).ListenersIfAny()`

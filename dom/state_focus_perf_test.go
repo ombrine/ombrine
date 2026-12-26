@@ -1,6 +1,7 @@
 package dom_test
 
 import (
+	"strings"
 	"testing"
 
 	"browser/dom"
@@ -115,5 +116,69 @@ func TestMediaControlsFocusableByDefault(t *testing.T) {
 	vt := doc.GetElementByID("vt")
 	if !vt.IsFocusable() || vt.TabIndex() != -1 {
 		t.Errorf("<video controls tabindex=-1>: focusable=%v tabIndex=%d, want true/-1", vt.IsFocusable(), vt.TabIndex())
+	}
+}
+
+func TestWalkShadowIncludingOrderAndZeroAllocs(t *testing.T) {
+	doc := dom.NewDocument()
+	host := doc.CreateElement("div")
+	host.SetID("host")
+	sr, err := host.AttachShadow(dom.ShadowRootInit{Mode: dom.ShadowOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1 := doc.CreateElement("span")
+	s1.SetID("s1")
+	sr.AppendChild(s1)
+	c1 := doc.CreateElement("p")
+	c1.SetID("c1")
+	c2 := doc.CreateElement("b")
+	c2.SetID("c2")
+	host.AppendChild(c1)
+	host.AppendChild(c2)
+
+	var order []string
+	host.WalkShadowIncluding(func(x *dom.Node) bool {
+		if x.IsShadowRoot() {
+			order = append(order, "#shadow")
+		} else {
+			order = append(order, x.ID())
+		}
+		return true
+	})
+	if got := strings.Join(order, ","); got != "host,#shadow,s1,c1,c2" {
+		t.Fatalf("WalkShadowIncluding order = %q, want host,#shadow,s1,c1,c2", got)
+	}
+
+	// Early stop skips shadow root and children of the skipped node.
+	var stopped []string
+	host.WalkShadowIncluding(func(x *dom.Node) bool {
+		stopped = append(stopped, x.ID())
+		return false
+	})
+	if got := strings.Join(stopped, ","); got != "host" {
+		t.Fatalf("early stop = %q, want host", got)
+	}
+
+	leafAllocs := testing.AllocsPerRun(100, func() {
+		c1.WalkShadowIncluding(func(*dom.Node) bool { return true })
+	})
+	if leafAllocs != 0 {
+		t.Errorf("leaf WalkShadowIncluding allocs = %.1f, want 0", leafAllocs)
+	}
+	subAllocs := testing.AllocsPerRun(100, func() {
+		host.WalkShadowIncluding(func(*dom.Node) bool { return true })
+	})
+	if subAllocs != 0 {
+		t.Errorf("small-subtree WalkShadowIncluding allocs = %.1f, want 0", subAllocs)
+	}
+}
+
+func BenchmarkWalkShadowIncludingLeaf(b *testing.B) {
+	doc := dom.NewDocument()
+	leaf := doc.CreateElement("span")
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		leaf.WalkShadowIncluding(func(*dom.Node) bool { return true })
 	}
 }
