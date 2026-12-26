@@ -879,41 +879,52 @@ func clipBlitAxis(s0, s1, d0, d1, n int32) (ns0, ns1, nd0, nd1 int32, ok bool) {
 
 // readDefault reads the drawing buffer (RGBA8 as rendered, bottom-up)
 // into dst, top row first; flags PresentPreserve keeps the buffer, else
-// the helper clears it.
-func (m *gpuMirror) readDefault(dst []byte, stride int, flags proto.PresentFlag) bool {
+// the helper clears it. When norm is true, each row is normalized in
+// place for presentation while hot in L1 cache and opaque reports
+// whether every pixel had alpha 255.
+func (m *gpuMirror) readDefault(dst []byte, stride int, flags proto.PresentFlag, norm bool) (ok, opaque bool) {
 	c := m.c
 	w, h := c.db.w, c.db.h
 	n := w * h * 4
 	if n == 0 {
-		return true
+		return true, !c.attrs.Alpha
 	}
-	if n > gpuDLChunk {
-		return m.readDefaultStrips(dst, stride, flags)
+	if n <= gpuPresentMax {
+		if ref, reserved := m.tryReserve(n); reserved {
+			m.op(proto.OpPresent, ref.Off, ref.Len, uint32(flags))
+			// opPresent saves and restores every GL binding and clear mask in
+			// the helper, so the mirror's cached state stays valid.
+			if _, synced := m.sync(); !synced {
+				return false, false
+			}
+			b := m.conn.Downloaded(ref)
+			if len(b) != n {
+				m.fail("download: short read")
+				return false, false
+			}
+			row := w * 4
+			opaque = true
+			for yy := 0; yy < h; yy++ {
+				dstRow := dst[yy*stride : yy*stride+row]
+				copy(dstRow, b[(h-1-yy)*row:(h-yy)*row])
+				if norm && !normalizePresentRow(dstRow, c.attrs.Alpha, c.attrs.PremultipliedAlpha) {
+					opaque = false
+				}
+			}
+			return true, opaque
+		}
+		if m.failed {
+			return false, false
+		}
 	}
-	ref, ok := m.reserve(n)
-	if !ok {
-		return false
-	}
-	m.op(proto.OpPresent, ref.Off, ref.Len, uint32(flags))
-	m.valid, m.fvalid = false, false // the helper used its own state to read (and clear)
-	if _, ok := m.sync(); !ok {
-		return false
-	}
-	b := m.conn.Downloaded(ref)
-	if len(b) != n {
-		m.fail("download: short read")
-		return false
-	}
-	row := w * 4
-	for yy := 0; yy < h; yy++ {
-		copy(dst[yy*stride:yy*stride+row], b[(h-1-yy)*row:(h-yy)*row])
-	}
-	return true
+	return m.readDefaultStrips(dst, stride, flags, norm)
 }
 
 // readDefaultStrips is readDefault for drawing buffers larger than the
-// download chunk: read in strips of rows, then cleared unless preserved.
-func (m *gpuMirror) readDefaultStrips(dst []byte, stride int, flags proto.PresentFlag) bool {
+// single-shot download limit (or when the shared download area is tight):
+// read in strips of rows directly from shared memory into dst, then
+// cleared unless preserved.
+func (m *gpuMirror) readDefaultStrips(dst []byte, stride int, flags proto.PresentFlag, norm bool) (ok, opaque bool) {
 	c := m.c
 	w, h := c.db.w, c.db.h
 	row := w * 4
@@ -923,25 +934,37 @@ func (m *gpuMirror) readDefaultStrips(dst []byte, stride int, flags proto.Presen
 		m.s.defRead = BACK
 		m.op(proto.OpReadBuffer, BACK)
 	}
-	buf := make([]byte, min(rows, h)*row)
+	opaque = true
 	for y0 := 0; y0 < h; y0 += rows {
 		cnt := min(rows, h-y0)
-		b := buf[:cnt*row]
-		if !m.download(b, func(ref proto.Ref) {
-			m.op(proto.OpReadPixels, 0, uint32(y0), uint32(w), uint32(cnt), RGBA, UNSIGNED_BYTE, ref.Off, ref.Len)
-		}) {
-			return false
+		need := cnt * row
+		ref, reserved := m.reserve(need)
+		if !reserved {
+			return false, false
+		}
+		m.op(proto.OpReadPixels, 0, uint32(y0), uint32(w), uint32(cnt), RGBA, UNSIGNED_BYTE, ref.Off, ref.Len)
+		if _, synced := m.sync(); !synced {
+			return false, false
+		}
+		b := m.conn.Downloaded(ref)
+		if len(b) != need {
+			m.fail("download: short read")
+			return false, false
 		}
 		for r := 0; r < cnt; r++ { // bottom-up rows into a top-down image
 			yy := h - 1 - (y0 + r)
-			copy(dst[yy*stride:yy*stride+row], b[r*row:(r+1)*row])
+			dstRow := dst[yy*stride : yy*stride+row]
+			copy(dstRow, b[r*row:(r+1)*row])
+			if norm && !normalizePresentRow(dstRow, c.attrs.Alpha, c.attrs.PremultipliedAlpha) {
+				opaque = false
+			}
 		}
 	}
 	if flags&proto.PresentPreserve == 0 {
 		m.clearDefault()
 	}
 	m.valid, m.fvalid = false, false
-	return true
+	return true, opaque
 }
 
 // clearedImage returns the cleared drawing buffer as presented.
@@ -953,46 +976,25 @@ func (m *gpuMirror) clearedImage(dst *image.RGBA) *image.RGBA {
 	}
 	clear(dst.Pix)
 	if !c.attrs.Alpha {
-		for i := 3; i < len(dst.Pix); i += 4 {
-			dst.Pix[i] = 255
-		}
+		normalizePresentRow(dst.Pix, false, false)
 	}
 	return dst
 }
 
 // readImage reads the drawing buffer as a premultiplied top-down image
-// (convertDrawingBuffer's conversions).
-func (m *gpuMirror) readImage(dst *image.RGBA, flags proto.PresentFlag) *image.RGBA {
+// (convertDrawingBuffer's conversions) and reports whether every pixel
+// has alpha 255.
+func (m *gpuMirror) readImage(dst *image.RGBA, flags proto.PresentFlag) (*image.RGBA, bool) {
 	c := m.c
 	w, h := c.db.w, c.db.h
 	if dst == nil || dst.Rect.Dx() != w || dst.Rect.Dy() != h {
 		dst = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
-	if !m.readDefault(dst.Pix, dst.Stride, flags) {
-		return m.clearedImage(dst)
+	ok, opaque := m.readDefault(dst.Pix, dst.Stride, flags, true)
+	if !ok {
+		return m.clearedImage(dst), !c.attrs.Alpha
 	}
-	p := dst.Pix
-	switch {
-	case !c.attrs.Alpha:
-		for i := 3; i < len(p); i += 4 {
-			p[i] = 255
-		}
-	case c.attrs.PremultipliedAlpha:
-		for i := 0; i+3 < len(p); i += 4 {
-			a := p[i+3]
-			p[i] = min(p[i], a)
-			p[i+1] = min(p[i+1], a)
-			p[i+2] = min(p[i+2], a)
-		}
-	default:
-		for i := 0; i+3 < len(p); i += 4 {
-			a := uint32(p[i+3])
-			p[i] = uint8((uint32(p[i])*a + 127) / 255)
-			p[i+1] = uint8((uint32(p[i+1])*a + 127) / 255)
-			p[i+2] = uint8((uint32(p[i+2])*a + 127) / 255)
-		}
-	}
-	return dst
+	return dst, opaque
 }
 
 // present implements Present in GPU mode (same semantics: without
@@ -1006,10 +1008,11 @@ func (m *gpuMirror) present() *image.RGBA {
 		switch {
 		case !c.db.dirty || !alive:
 			c.db.presented = m.clearedImage(c.db.presented)
+			c.db.opaque = !c.attrs.Alpha
 		case c.attrs.PreserveDrawingBuffer:
-			c.db.presented = m.readImage(c.db.presented, proto.PresentPreserve)
+			c.db.presented, c.db.opaque = m.readImage(c.db.presented, proto.PresentPreserve)
 		default:
-			c.db.presented = m.readImage(c.db.presented, 0)
+			c.db.presented, c.db.opaque = m.readImage(c.db.presented, 0)
 			c.db.clearPending = true
 			m.cleared = true
 		}
@@ -1044,7 +1047,8 @@ func (m *gpuMirror) snapshot() *image.RGBA {
 	if !m.begin() {
 		return m.clearedImage(nil)
 	}
-	return m.readImage(nil, proto.PresentPreserve)
+	img, _ := m.readImage(nil, proto.PresentPreserve)
+	return img
 }
 
 // snapshotStraight implements SnapshotStraight in GPU mode.
@@ -1055,7 +1059,7 @@ func (m *gpuMirror) snapshotStraight() *image.NRGBA {
 	if c.db.clearPending || (!c.db.dirty && c.db.presented == nil) || !m.begin() {
 		return dst
 	}
-	if !m.readDefault(dst.Pix, dst.Stride, proto.PresentPreserve) {
+	if ok, _ := m.readDefault(dst.Pix, dst.Stride, proto.PresentPreserve, false); !ok {
 		clear(dst.Pix)
 	}
 	return dst

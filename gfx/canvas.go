@@ -886,7 +886,11 @@ func (c *Canvas) FillRect(r geom.Rect, paint Paint) {
 	}
 	m := c.st.ctm
 	if m.B == 0 && m.C == 0 {
-		cv, ok := c.rectCoverage(m.TransformRect(r))
+		d := m.TransformRect(r)
+		if c.fillRectSolidFast(d, paint) {
+			return
+		}
+		cv, ok := c.rectCoverage(d)
 		if ok {
 			c.paint(cv, paint)
 		} else if c.st.op.Unbounded() {
@@ -927,6 +931,58 @@ func (c *Canvas) ClearRect(r geom.Rect) {
 	c.st.alpha, c.st.op, c.st.shadow = 1, Clear, Shadow{}
 	c.FillRect(r, color.NRGBA{0, 0, 0, 255})
 	c.st = saved
+}
+
+// fillRectSolidFast fills an axis-aligned device rectangle directly when
+// the clip is a plain rectangle, every clipped pixel has full coverage
+// (no antialiased fractional edges inside the clip), and paint is a solid
+// SourceOver color without a shadow.
+func (c *Canvas) fillRectSolidFast(d geom.Rect, p Paint) bool {
+	if c.st.shadow.active() || c.st.op != SourceOver || c.st.clip.masked() {
+		return false
+	}
+	col, sh, solid := resolvePaint(p, c.st.ctm)
+	if sh != nil {
+		return false
+	}
+	if !solid {
+		col = premul{}
+	}
+	col = scalePremul(col, c.alpha8())
+	if col[3] == 0 {
+		return true
+	}
+	if !finitePt(d.Min) || !finitePt(d.Max) || d.Empty() {
+		return true
+	}
+	cbox := c.clipBox()
+	if cbox.Empty() {
+		return true
+	}
+	x0, y0 := clampCoord(d.Min.X), clampCoord(d.Min.Y)
+	x1, y1 := clampCoord(d.Max.X), clampCoord(d.Max.Y)
+	b := image.Rect(int(math.Floor(x0)), int(math.Floor(y0)), int(math.Ceil(x1)), int(math.Ceil(y1)))
+	box := b.Intersect(cbox)
+	if box.Empty() {
+		return true
+	}
+	if x0 > float64(box.Min.X) || x1 < float64(box.Max.X) || y0 > float64(box.Min.Y) || y1 < float64(box.Max.Y) {
+		return false
+	}
+	dst := c.dst
+	w := box.Dx()
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		if c.shouldStop(w) {
+			return true
+		}
+		off := dst.PixOffset(box.Min.X, y)
+		if col[3] == 255 {
+			fillSolid(dst.Pix[off:off+4*w], col)
+		} else {
+			srcOverSolidRun(dst.Pix[off:off+4*w], col, w)
+		}
+	}
+	return true
 }
 
 // clearRectFast zeroes the rows of r directly when an axis-aligned

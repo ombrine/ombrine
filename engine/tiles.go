@@ -876,7 +876,8 @@ func (tc *tileCache) ensureAll(ds *docState, tree *layout.Tree, first, last int,
 				jobs = append(jobs, bandRegion{sl, i, b, b.img.Rect})
 				tc.stats.bandsPainted++
 			case len(b.dirty) > 0:
-				tc.own(b, false, &ds.p.comp)
+				full := len(b.dirty) == 1 && b.dirty[0] == b.img.Rect
+				tc.own(b, full, &ds.p.comp)
 				for _, r := range b.dirty {
 					jobs = append(jobs, bandRegion{sl, i, b, r})
 					tc.stats.regionsPainted++
@@ -958,19 +959,8 @@ func (tc *tileCache) paintRegions(ds *docState, tree *layout.Tree, jobs []bandRe
 		tc.scratch = make([]uint8, n)
 	}
 	img := &image.RGBA{Pix: tc.scratch[:4*w*hh], Stride: 4 * w, Rect: image.Rect(0, 0, w, hh)}
-	// the scratch starts as the bands' current pixels (white where there
-	// is no band): painting sees what a band paint would see outside its
-	// region
 	sl := jobs[0].sl
 	fill := bandFill(sl)
-	for i := i0; i <= i1; i++ {
-		rows := img.Pix[(i-i0)*tileBandDev*img.Stride : (i-i0+1)*tileBandDev*img.Stride]
-		if b := tc.bands[bandKey(sl, i)]; b != nil && len(b.img.Pix) == len(rows) {
-			copy(rows, b.img.Pix)
-		} else {
-			fillBytes(rows, fill)
-		}
-	}
 	var clip gfx.Path
 	var u image.Rectangle
 	area := 0
@@ -979,9 +969,6 @@ func (tc *tileCache) paintRegions(ds *docState, tree *layout.Tree, jobs []bandRe
 		if r.Empty() {
 			continue
 		}
-		for y := r.Min.Y; y < r.Max.Y; y++ {
-			fillBytes(img.Pix[img.PixOffset(r.Min.X, y):img.PixOffset(r.Max.X, y)], fill)
-		}
 		clip.Rect(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))
 		u = u.Union(r)
 		area += r.Dx() * r.Dy()
@@ -989,12 +976,40 @@ func (tc *tileCache) paintRegions(ds *docState, tree *layout.Tree, jobs []bandRe
 	if u.Empty() {
 		return true
 	}
+	rectClip := area == u.Dx()*u.Dy()
+	if !rectClip {
+		// Non-rectangular union: seed scratch with the bands' existing
+		// pixels so painting sees the surrounding band pixels outside
+		// the dirty sub-regions.
+		for i := i0; i <= i1; i++ {
+			rows := img.Pix[(i-i0)*tileBandDev*img.Stride : (i-i0+1)*tileBandDev*img.Stride]
+			if b := tc.bands[bandKey(sl, i)]; b != nil && len(b.img.Pix) == len(rows) {
+				copy(rows, b.img.Pix)
+			} else {
+				fillBytes(rows, fill)
+			}
+		}
+		for _, j := range jobs {
+			r := j.r.Intersect(j.b.img.Rect).Add(image.Pt(0, (j.i-i0)*tileBandDev))
+			for y := r.Min.Y; y < r.Max.Y; y++ {
+				fillBytes(img.Pix[img.PixOffset(r.Min.X, y):img.PixOffset(r.Max.X, y)], fill)
+			}
+		}
+	} else if u == img.Rect {
+		fillBytes(img.Pix, fill)
+	} else {
+		// Disjoint regions tile their bounding rectangle u and c.ClipRect(u)
+		// confines all reads and writes to u: skip copying unchanged bands.
+		for y := u.Min.Y; y < u.Max.Y; y++ {
+			fillBytes(img.Pix[img.PixOffset(u.Min.X, y):img.PixOffset(u.Max.X, y)], fill)
+		}
+	}
 	dpr := tc.dpr
 	c := gfx.NewCanvas(img)
 	c.SetMipCache(ds.mipCache())
 	switch {
-	case area == u.Dx()*u.Dy() && u == img.Rect:
-	case area == u.Dx()*u.Dy():
+	case rectClip && u == img.Rect:
+	case rectClip:
 		// the regions (disjoint) tile their bounds: a rectangle
 		c.ClipRect(geom.Rect{Min: geom.Pt(float64(u.Min.X), float64(u.Min.Y)), Max: geom.Pt(float64(u.Max.X), float64(u.Max.Y))})
 	default:

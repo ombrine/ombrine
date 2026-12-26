@@ -66,3 +66,35 @@ func checkRAFPainted(t *testing.T, page string) {
 		t.Errorf("%d animation frames ran but only %d frames were painted", raf, painted)
 	}
 }
+
+// TestRAFExpensivePaintDoesNotDropFrames verifies that after parsing
+// finishes, a slow render step (cost > frameInterval) does not turn the
+// next rAF tick into a callbacks-only lightStep (which discards canvas/
+// WebGL draws and halves presented FPS), and does not insert an artificial
+// idle backoff delay when no tasks are waiting on the event loop.
+func TestRAFExpensivePaintDoesNotDropFrames(t *testing.T) {
+	u := imgServer(t, `<!doctype html><body><script>
+function tick() { requestAnimationFrame(tick); }
+requestAnimationFrame(tick);
+</script>`, nil)
+	tp := newTestPage(t, true)
+	tp.load(u + "/p")
+	tp.do(func(d *Doc) {
+		p := tp.Page
+		p.sched.cost = 20 * time.Millisecond
+		p.sched.end = time.Now()
+		p.lastFrame = time.Now().Add(-frameInterval)
+		if p.wantsLightFrame() {
+			t.Errorf("wantsLightFrame()=true after parsing with active rAF; would run rAF without painting")
+		}
+		if d := p.layoutDelay(); d > 0 {
+			t.Errorf("layoutDelay()=%v with empty task queue; expected 0", d)
+		}
+		// With queued work waiting, backoff still yields time to tasks.
+		p.post("test", func() {})
+		if d := p.layoutDelay(); d <= 0 {
+			t.Errorf("layoutDelay()=%v with queued tasks; expected backoff > 0", d)
+		}
+		p.pop()
+	})
+}

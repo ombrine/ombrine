@@ -35,6 +35,14 @@ type MediaFrameOpaquer interface {
 	MediaFrameOpaque(n *dom.Node) bool
 }
 
+// CanvasOpaquer is optionally implemented by a resource.Provider:
+// whether canvas element n currently paints an opaque bitmap over its
+// whole object-fit rectangle, along with its pixel dimensions, without
+// triggering a GPU readback.
+type CanvasOpaquer interface {
+	CanvasOpaque(n *dom.Node) (opaque bool, w, h int)
+}
+
 // occlusionMinRows: a covered part lower than this is not worth the
 // extra passes.
 const occlusionMinRows = 32
@@ -52,14 +60,15 @@ type occlusion struct {
 	encl     map[int]bool
 }
 
-// planOcclusion looks for a video covering the canvas clip among items
-// (the items of one paintLayer call; vp/want as there).
+// planOcclusion looks for an opaque video or canvas covering the canvas
+// clip among items (the items of one paintLayer call; vp/want as there).
 func (p *painter) planOcclusion(items []ditem, vp []bool, want bool) (occlusion, bool) {
 	if p.c.VectorSink() != nil {
 		return occlusion{}, false
 	}
-	mp, ok := p.t.res.(MediaFrameOpaquer)
-	if !ok {
+	mp, hasVideo := p.t.res.(MediaFrameOpaquer)
+	cp, hasCanvas := p.t.res.(CanvasOpaquer)
+	if !hasVideo && !hasCanvas {
 		return occlusion{}, false
 	}
 	cb := p.c.ClipBounds()
@@ -90,11 +99,33 @@ func (p *painter) planOcclusion(items []ditem, vp []bool, want bool) (occlusion,
 			continue
 		}
 		b := it.box
-		if b == nil || b.repl == nil || b.repl.kind != replVideo || b.Node == nil || b.repl.vidW <= 0 || b.repl.vidH <= 0 || !visible(b) {
+		if b == nil || b.repl == nil || b.Node == nil || !visible(b) {
 			continue
 		}
-		cov, ok := p.videoCover(it, cb)
-		if !ok || !mp.MediaFrameOpaque(b.Node) {
+		var cov geom.Rect
+		var ok bool
+		switch b.repl.kind {
+		case replVideo:
+			if !hasVideo || b.repl.vidW <= 0 || b.repl.vidH <= 0 {
+				continue
+			}
+			cov, ok = p.replacedCover(it, cb, b.repl.vidW, b.repl.vidH)
+			if !ok || !mp.MediaFrameOpaque(b.Node) {
+				continue
+			}
+		case replCanvas:
+			if !hasCanvas {
+				continue
+			}
+			opaque, cw, ch := cp.CanvasOpaque(b.Node)
+			if !opaque || cw <= 0 || ch <= 0 {
+				continue
+			}
+			cov, ok = p.replacedCover(it, cb, float64(cw), float64(ch))
+			if !ok {
+				continue
+			}
+		default:
 			continue
 		}
 		clean := true
@@ -132,11 +163,11 @@ func (p *painter) planOcclusion(items []ditem, vp []bool, want bool) (occlusion,
 	return o, true
 }
 
-// videoCover returns the part of cb (device pixels, whole numbers) where
-// the frame of video item it covers every pixel: inside its object-fit
-// rectangle, its content box and its clip chain, in the rows away from
-// the rounded corners of the clips.
-func (p *painter) videoCover(it *ditem, cb geom.Rect) (geom.Rect, bool) {
+// replacedCover returns the part of cb (device pixels, whole numbers)
+// where the frame (natW x natH) of replaced item it covers every pixel:
+// inside its object-fit rectangle, its content box and its clip chain,
+// in the rows away from the rounded corners of the clips.
+func (p *painter) replacedCover(it *ditem, cb geom.Rect, natW, natH float64) (geom.Rect, bool) {
 	b := it.box
 	cs := b.Style
 	m := p.world(it.sp)
@@ -147,7 +178,7 @@ func (p *painter) videoCover(it *ditem, cb geom.Rect) (geom.Rect, bool) {
 	if !g.rContent.IsZero() {
 		return geom.Rect{}, false
 	}
-	fr := objectRect(cs, g.content, b.repl.vidW, b.repl.vidH).Intersect(g.content)
+	fr := objectRect(cs, g.content, natW, natH).Intersect(g.content)
 	cov := m.TransformRect(fr)
 	y0, y1 := cov.Min.Y, cov.Max.Y
 	for c, n := it.clip, 0; c != nil; c, n = c.parent, n+1 {

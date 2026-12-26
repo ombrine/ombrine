@@ -1039,6 +1039,18 @@ func (pr provider) Canvas(n *dom.Node) *image.RGBA {
 	return pr.ds.win.CanvasBitmap(n)
 }
 
+func (pr provider) CanvasOpaque(n *dom.Node) (bool, int, int) {
+	if pr.ds.unloaded || pr.ds.pdf != nil {
+		return false, 0, 0
+	}
+	if co, ok := pr.ds.win.(interface {
+		CanvasOpaque(n *dom.Node) (bool, int, int)
+	}); ok {
+		return co.CanvasOpaque(n)
+	}
+	return false, 0, 0
+}
+
 func (pr provider) Fonts() *text.FontDB { return pr.ds.fontDB() }
 
 // PaintFrame implements resource.FrameProvider: layout paints the

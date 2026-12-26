@@ -285,6 +285,14 @@ func (h *glHost) resize(width, height int) {
 	h.ctx.Resize(bw, bh)
 }
 
+// flushWebGLGPU flushes any buffered GPU WebGL commands for this window
+// without blocking, overlapping GPU execution with layout and paint.
+func (w *Window) flushWebGLGPU() {
+	if w.cv != nil && w.cv.glPage != nil {
+		w.cv.glPage.FlushGPU()
+	}
+}
+
 // glBitmap implements CanvasBitmap for a WebGL canvas: the presented
 // frame (premultiplied, top row first).
 func (w *Window) glBitmap(s *surface) *image.RGBA {

@@ -513,6 +513,25 @@ func (w *Window) canvasBitmapOf(n *dom.Node) *image.RGBA {
 	return b
 }
 
+// CanvasOpaque reports whether canvas element n currently paints an
+// opaque bitmap over its whole content box, along with that bitmap's
+// pixel dimensions, without triggering a GPU readback.
+func (w *Window) CanvasOpaque(n *dom.Node) (opaque bool, width, height int) {
+	s := w.surfaceOf(n, false)
+	if s == nil || s.gl == nil {
+		return false, 0, 0
+	}
+	s.syncSize()
+	if !s.gl.ctx.Opaque() {
+		return false, 0, 0
+	}
+	bw, bh := s.gl.ctx.DrawingBufferSize()
+	if bw <= 0 || bh <= 0 {
+		return false, 0, 0
+	}
+	return true, bw, bh
+}
+
 // CanvasBitmap returns the current bitmap of a <canvas> element (nil if
 // it has no 2D context). The engine paints it as the canvas content. The
 // returned image is the live backing store (premultiplied RGBA): the

@@ -39,10 +39,13 @@ type GPUConn = proto.Conn
 // are split.
 const gpuChunk = 8 << 20
 
-// gpuDLChunk bounds one download: the helper's download area is shared
-// by every context and a context keeps its last download reserved until
-// its next Sync.
-const gpuDLChunk = 4 << 20
+// gpuDLChunk bounds one general download; readDefault prefers a single
+// OpPresent up to gpuPresentMax (1/4 of the 64 MiB download area) so a
+// 1080p/1440p canvas needs one round trip instead of multiple strips.
+const (
+	gpuDLChunk    = 4 << 20
+	gpuPresentMax = 16 << 20
+)
 
 // gpuMaxUnits is the number of GL texture units the mirror uses: one per
 // sampler slot of the emitted program (16 vertex + 16 fragment).
@@ -171,6 +174,20 @@ func (p *Page) GPUStats() (live, gpu int) {
 		}
 	}
 	return live, gpu
+}
+
+// FlushGPU flushes pending commands of every live GPU context on p
+// without blocking, so the helper starts rendering before layout and paint.
+func (p *Page) FlushGPU() {
+	var buf [MaxContextsPerPage]*Context
+	p.mu.Lock()
+	n := copy(buf[:], p.contexts)
+	p.mu.Unlock()
+	for _, c := range buf[:n] {
+		if c.gpu != nil && !c.lost && c.gpu.encoded && !c.gpu.failed {
+			c.gpu.flush()
+		}
+	}
 }
 
 // begin prepares an entry point; false: the mirror is dead (the caller
@@ -429,6 +446,31 @@ func (m *gpuMirror) putFn(n int, fill func([]byte)) (proto.Ref, bool) {
 // reserve reserves n bytes of the download area. When it is full, one
 // Sync releases this context's previous download and the reservation is
 // retried.
+// tryReserve reserves n bytes of the download area, retrying once after
+// a Sync to release this context's previous download. Unlike reserve, it
+// does not fail the mirror on ErrNoSpace so callers can fall back to
+// smaller strips.
+func (m *gpuMirror) tryReserve(n int) (proto.Ref, bool) {
+	ref, err := m.conn.Download(n)
+	if err != nil && !m.conn.Lost() {
+		if _, ok := m.sync(); !ok {
+			return proto.Ref{}, false
+		}
+		ref, err = m.conn.Download(n)
+	}
+	if err != nil {
+		if m.conn.Lost() {
+			m.failErr("download", err)
+		}
+		return proto.Ref{}, false
+	}
+	if ref.Len != uint32(n) {
+		m.fail("download: bad reservation")
+		return proto.Ref{}, false
+	}
+	return ref, true
+}
+
 func (m *gpuMirror) reserve(n int) (proto.Ref, bool) {
 	ref, err := m.conn.Download(n)
 	if err != nil && !m.conn.Lost() {

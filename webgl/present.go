@@ -1,6 +1,7 @@
 package webgl
 
 import (
+	"encoding/binary"
 	"image"
 
 	"browser/webgl/raster"
@@ -16,6 +17,7 @@ type dbState struct {
 	charged   int64
 	dirty     bool // drawn to since the last presentation
 	cleared   bool // contents are the cleared state (nothing drawn since)
+	opaque    bool // presented has alpha == 255 on every pixel
 	presented *image.RGBA
 	// clearPending: the frame was presented with preserveDrawingBuffer
 	// false; the buffer is cleared before the next operation using it.
@@ -167,6 +169,19 @@ func (c *Context) markDrawn() {
 // presentation.
 func (c *Context) Dirty() bool { return !c.lost && c.db.dirty }
 
+// Opaque reports whether the next Present is guaranteed to return an
+// image whose every pixel has alpha 255 (always true when created with
+// alpha: false, or when the already-presented frame is clean and opaque).
+func (c *Context) Opaque() bool {
+	if c.lost {
+		return false
+	}
+	if !c.attrs.Alpha {
+		return true
+	}
+	return !c.db.dirty && c.db.presented != nil && c.db.opaque
+}
+
 // Present returns the frame to composite (premultiplied RGBA, top row
 // first) and, when the drawing buffer changed, makes it the presented
 // frame; without preserveDrawingBuffer the drawing buffer is then cleared
@@ -180,7 +195,7 @@ func (c *Context) Present() *image.RGBA {
 		return c.gpu.present()
 	}
 	if c.db.dirty || c.db.presented == nil {
-		c.db.presented = c.convertDrawingBuffer(c.db.presented)
+		c.db.presented, c.db.opaque = c.convertDrawingBuffer(c.db.presented)
 		if c.db.dirty && !c.attrs.PreserveDrawingBuffer {
 			c.db.clearPending = true
 		}
@@ -215,7 +230,8 @@ func (c *Context) snapshot() *image.RGBA {
 	// after a presentation without preserveDrawingBuffer the drawing
 	// buffer reads as cleared (as in other browsers, and the CTS)
 	if c.db.dirty || c.db.presented == nil || c.db.clearPending {
-		return c.convertDrawingBuffer(nil)
+		img, _ := c.convertDrawingBuffer(nil)
+		return img
 	}
 	return c.db.presented
 }
@@ -256,9 +272,101 @@ func flipRows(p []byte, stride, h int) {
 	}
 }
 
+// presentAlpha64 is a variable (not a constant) so the compiler keeps
+// PutUint64 as one 64-bit store instead of splitting it into byte stores.
+var presentAlpha64 uint64 = 0xFF000000FF000000
+
+// normalizePresentRow converts an RGBA8 pixel slice in place into a
+// valid premultiplied image matching the context's alpha and
+// premultipliedAlpha attributes, returning whether every pixel is opaque.
+func normalizePresentRow(row []byte, alpha, premul bool) (opaque bool) {
+	a := presentAlpha64
+	switch {
+	case !alpha:
+		i := 0
+		for ; i+8 <= len(row); i += 8 {
+			binary.LittleEndian.PutUint64(row[i:i+8], binary.LittleEndian.Uint64(row[i:i+8])|a)
+		}
+		if i+4 <= len(row) {
+			row[i+3] = 255
+		}
+		return true
+	case premul:
+		opaque = true
+		i := 0
+		for ; i+32 <= len(row); i += 32 {
+			p := row[i : i+32 : i+32]
+			v0 := binary.LittleEndian.Uint64(p[0:8])
+			v1 := binary.LittleEndian.Uint64(p[8:16])
+			v2 := binary.LittleEndian.Uint64(p[16:24])
+			v3 := binary.LittleEndian.Uint64(p[24:32])
+			if (v0&v1&v2&v3)&a == a {
+				continue
+			}
+			opaque = false
+			if (v0 | v1 | v2 | v3) == 0 {
+				continue
+			}
+			for k := 0; k < 32; k += 4 {
+				al := p[k+3]
+				if al < 255 {
+					p[k] = min(p[k], al)
+					p[k+1] = min(p[k+1], al)
+					p[k+2] = min(p[k+2], al)
+				}
+			}
+		}
+		for ; i+4 <= len(row); i += 4 {
+			al := row[i+3]
+			if al < 255 {
+				opaque = false
+				row[i] = min(row[i], al)
+				row[i+1] = min(row[i+1], al)
+				row[i+2] = min(row[i+2], al)
+			}
+		}
+		return opaque
+	default:
+		opaque = true
+		i := 0
+		for ; i+32 <= len(row); i += 32 {
+			p := row[i : i+32 : i+32]
+			v0 := binary.LittleEndian.Uint64(p[0:8])
+			v1 := binary.LittleEndian.Uint64(p[8:16])
+			v2 := binary.LittleEndian.Uint64(p[16:24])
+			v3 := binary.LittleEndian.Uint64(p[24:32])
+			if (v0&v1&v2&v3)&a == a {
+				continue
+			}
+			opaque = false
+			if (v0 | v1 | v2 | v3) == 0 {
+				continue
+			}
+			for k := 0; k < 32; k += 4 {
+				al := uint32(p[k+3])
+				if al < 255 {
+					p[k] = uint8((uint32(p[k])*al + 127) / 255)
+					p[k+1] = uint8((uint32(p[k+1])*al + 127) / 255)
+					p[k+2] = uint8((uint32(p[k+2])*al + 127) / 255)
+				}
+			}
+		}
+		for ; i+4 <= len(row); i += 4 {
+			al := uint32(row[i+3])
+			if al < 255 {
+				opaque = false
+				row[i] = uint8((uint32(row[i])*al + 127) / 255)
+				row[i+1] = uint8((uint32(row[i+1])*al + 127) / 255)
+				row[i+2] = uint8((uint32(row[i+2])*al + 127) / 255)
+			}
+		}
+		return opaque
+	}
+}
+
 // convertDrawingBuffer converts the drawing buffer to a premultiplied,
 // top-down RGBA image (reusing dst when it has the right size).
-func (c *Context) convertDrawingBuffer(dst *image.RGBA) *image.RGBA {
+func (c *Context) convertDrawingBuffer(dst *image.RGBA) (*image.RGBA, bool) {
 	w, h := c.db.w, c.db.h
 	if dst == nil || dst.Rect.Dx() != w || dst.Rect.Dy() != h {
 		dst = image.NewRGBA(image.Rect(0, 0, w, h))
@@ -267,11 +375,9 @@ func (c *Context) convertDrawingBuffer(dst *image.RGBA) *image.RGBA {
 	if src == nil || c.db.clearPending {
 		clear(dst.Pix)
 		if !c.attrs.Alpha {
-			for i := 3; i < len(dst.Pix); i += 4 {
-				dst.Pix[i] = 255
-			}
+			normalizePresentRow(dst.Pix, false, false)
 		}
-		return dst
+		return dst, !c.attrs.Alpha
 	}
 	// Read RGBA8 rows bottom-up, then flip to top-down.
 	ps := &tex.PixelStore{Alignment: 1}
@@ -279,27 +385,6 @@ func (c *Context) convertDrawingBuffer(dst *image.RGBA) *image.RGBA {
 		clear(dst.Pix)
 	}
 	flipRows(dst.Pix, dst.Stride, h)
-	p := dst.Pix
-	switch {
-	case !c.attrs.Alpha:
-		for i := 3; i < len(p); i += 4 {
-			p[i] = 255
-		}
-	case c.attrs.PremultipliedAlpha:
-		// keep the result a valid premultiplied color
-		for i := 0; i+3 < len(p); i += 4 {
-			a := p[i+3]
-			p[i] = min(p[i], a)
-			p[i+1] = min(p[i+1], a)
-			p[i+2] = min(p[i+2], a)
-		}
-	default:
-		for i := 0; i+3 < len(p); i += 4 {
-			a := uint32(p[i+3])
-			p[i] = uint8((uint32(p[i])*a + 127) / 255)
-			p[i+1] = uint8((uint32(p[i+1])*a + 127) / 255)
-			p[i+2] = uint8((uint32(p[i+2])*a + 127) / 255)
-		}
-	}
-	return dst
+	opaque := normalizePresentRow(dst.Pix, c.attrs.Alpha, c.attrs.PremultipliedAlpha)
+	return dst, opaque
 }

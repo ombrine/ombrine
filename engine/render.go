@@ -282,10 +282,10 @@ func (p *Page) layoutDelay() time.Duration {
 		}
 	case parsing:
 		gap = max(parseRenderGap, parseRenderScale*p.sched.cost)
-	case p.sched.cost > frameInterval:
-		// only a step that takes longer than a frame backs off: a cheap
-		// one right after expensive animation frame callbacks (excluded
-		// from cost) must not turn the next frame into a light step
+	case p.sched.cost > frameInterval && p.queueLen() > 0:
+		// Only back off after an expensive full step when tasks are
+		// waiting on the queue; sleeping while the loop is idle wastes
+		// frame budget and drops animation frames.
 		gap = p.sched.cost / idleRenderBackoff
 	}
 	gap = min(gap, maxRenderBackoff)
@@ -313,17 +313,30 @@ func (p *Page) frameWait() time.Duration {
 }
 
 // wantsLightFrame reports whether animation frame callbacks or CSS
-// animations want frames at the normal rate.
+// animations want a light (callbacks-only) step while layout is backed
+// off. After parsing, documents with animation frame callbacks wait for
+// a full step instead of running rAF without painting (which discards
+// canvas/WebGL draws and halves presented FPS).
 func (p *Page) wantsLightFrame() bool {
 	if p.hidden {
 		return false // hiddentrim.go
 	}
+	_, parsing := p.parsingDoc()
+	want := false
 	for _, ds := range p.allDocs() {
-		if !ds.renderThrottled && (ds.win.HasAnimationFrameCallbacks() || ds.animationsRunning() || ds.hasSmoothScrolls()) {
-			return true
+		if ds.renderThrottled {
+			continue
+		}
+		if ds.win.HasAnimationFrameCallbacks() {
+			if !parsing {
+				return false
+			}
+			want = true
+		} else if ds.animationsRunning() || ds.hasSmoothScrolls() {
+			want = true
 		}
 	}
-	return false
+	return want
 }
 
 // maybeRender runs a rendering step if one is due.

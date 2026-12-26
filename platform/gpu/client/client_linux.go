@@ -432,26 +432,33 @@ type helperProc struct {
 	exited    chan struct{}
 	exitState *os.ProcessState
 
-	mu         sync.Mutex
-	dead       bool
-	deadCause  string
-	deadCh     chan struct{}
-	doneCh     chan struct{} // closed once a death is fully processed (callbacks run, policy updated)
-	unmapped   bool
-	seq        uint64 // messages sent
-	ackedSeq   uint64 // highest message seq acknowledged by a reply
-	siteSeq    map[string]uint64
-	tok        uint32
-	pending    map[uint32]*waiter
-	ring       ring
-	ringCh     chan struct{} // closed and replaced when ring space is freed
-	dl         dlAlloc
-	sinceAck   int
-	ackPending bool
-	conns      map[uint32]*ctxConn
-	nextCtx    uint32
-	dropped    int // replies with unknown tokens
-	msgBuf     []byte
+	mu        sync.Mutex
+	dead      bool
+	deadCause string
+	deadCh    chan struct{}
+	doneCh    chan struct{} // closed once a death is fully processed (callbacks run, policy updated)
+	unmapped  bool
+	seq       uint64 // messages sent
+	ackedSeq  uint64 // highest message seq acknowledged by a reply
+	siteSeq   map[string]uint64
+	tok       uint32
+	pending   map[uint32]*waiter
+	ring      ring
+	ringCh    chan struct{} // closed and replaced when ring space is freed
+	dl        dlAlloc
+	// Download-area ownership tracking: when only one context has ever
+	// written into the download area since it was clean (fresh memfd or
+	// cleared up to dlHighWater), its slots cannot contain another
+	// context's bytes, avoiding a full-frame memset on every present.
+	dlSoleOwner uint32 // 0: untouched since start; else sole context id
+	dlMulti     bool   // true: multiple contexts touched dl; always clear
+	dlHighWater uint32 // highest byte offset allocated in dl
+	sinceAck    int
+	ackPending  bool
+	conns       map[uint32]*ctxConn
+	nextCtx     uint32
+	dropped     int // replies with unknown tokens
+	msgBuf      []byte
 }
 
 func (h *helperProc) isDead() bool {
@@ -897,7 +904,30 @@ func (c *ctxConn) Download(n int) (proto.Ref, error) {
 	if !ok {
 		return proto.Ref{}, ErrNoSpace
 	}
-	clear(h.shm[h.up+off : h.up+off+uint32(n)])
+	end := off + uint32(n)
+	switch {
+	case !h.dlMulti && h.dlSoleOwner == 0:
+		// Fresh memfd: kernel-zeroed, no other context has allocated yet.
+		h.dlSoleOwner = c.id
+	case !h.dlMulti && h.dlSoleOwner == c.id:
+		// Same sole context reusing its own download area: no cross-context leak.
+	case len(h.conns) == 1 && len(h.dl.iv) == 1:
+		// Sole remaining context taking over from closed context(s): scrub
+		// everything previously touched once, then track this context as sole owner.
+		if h.dlHighWater > 0 {
+			clear(h.shm[h.up : h.up+h.dlHighWater])
+		}
+		h.dlSoleOwner = c.id
+		h.dlMulti = false
+		h.dlHighWater = 0
+	default:
+		// Multiple contexts share the download area: always scrub the slot.
+		h.dlMulti = true
+		clear(h.shm[h.up+off : h.up+end])
+	}
+	if end > h.dlHighWater {
+		h.dlHighWater = end
+	}
 	r := proto.Ref{Off: h.up + off, Len: uint32(n)}
 	c.dlCur = append(c.dlCur, r)
 	return r, nil

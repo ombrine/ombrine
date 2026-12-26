@@ -216,12 +216,27 @@ func srcOverSpan(dst, src []uint8, m []uint8, n int) {
 	}
 	dst, src = dst[:4*n], src[:4*n]
 	if m == nil {
+		const alphaMask64 = 0xFF000000FF000000
 		for i := 0; i < n; i++ {
 			sv := binary.LittleEndian.Uint32(src[4*i:])
 			sa := sv >> 24
 			if sa == 255 && spanRuns {
-				// a run of opaque pixels is copied
+				// a run of opaque pixels is copied (8 pixels per SWAR step)
 				j := i + 1
+				for j+8 <= n {
+					p := src[4*j : 4*j+32 : 4*j+32]
+					v0 := binary.LittleEndian.Uint64(p[0:8])
+					v1 := binary.LittleEndian.Uint64(p[8:16])
+					v2 := binary.LittleEndian.Uint64(p[16:24])
+					v3 := binary.LittleEndian.Uint64(p[24:32])
+					if (v0&v1&v2&v3)&alphaMask64 != alphaMask64 {
+						break
+					}
+					j += 8
+				}
+				for j+2 <= n && binary.LittleEndian.Uint64(src[4*j:])&alphaMask64 == alphaMask64 {
+					j += 2
+				}
 				for j < n && src[4*j+3] == 255 {
 					j++
 				}

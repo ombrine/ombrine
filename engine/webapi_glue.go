@@ -174,6 +174,15 @@ func (w *webWindow) CanvasBitmap(n *dom.Node) *image.RGBA {
 	return nil
 }
 
+func (w *webWindow) CanvasOpaque(n *dom.Node) (bool, int, int) {
+	if co, ok := any(w.Window).(interface {
+		CanvasOpaque(n *dom.Node) (bool, int, int)
+	}); ok {
+		return co.CanvasOpaque(n)
+	}
+	return false, 0, 0
+}
+
 func (w *webWindow) SetParser(p *htmlp.Parser) { w.Window.SetParser(p) }
 
 // FirePopState is used by same-document history traversal.

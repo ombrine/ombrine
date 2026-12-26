@@ -347,7 +347,12 @@ func (w *Window) RunAnimationFrameCallbacks(ts float64) {
 	w.raf.list = nil
 	w.stopPass.Store(false)
 	w.raf.running = list // cancelAnimationFrame applies to them too
-	defer func() { w.raf.running = nil }()
+	defer func() {
+		w.raf.running = nil
+		// Flush GPU WebGL commands drawn during rAF right away so the
+		// GPU helper executes them in parallel with layout and paint.
+		w.flushWebGLGPU()
+	}()
 	for i, e := range list {
 		if w.halted() {
 			return
