@@ -34,8 +34,8 @@
   vets but is untested).
 
 ## Features
-- VP9/AV1 through OS decoders: needs pre-validators (uncompressed headers, sequence header OBUs) first;
-  until then the pure-Go decoders handle them (hw.SetFallback).
+- PARTIAL (2026-12-25, stale): VP9/AV1 pre-validators (`vp9.go`, `av1.go`) and VA-API/MF wiring are done;
+  only VideoToolbox VP9/AV1 remains (needs macOS hardware).
 - HEVC Main10 / H.264 High 10: P010 readback into 16-bit frames.
 - Zero-copy GPU surfaces (D3D11 textures, IOSurface) instead of CPU readback.
 
@@ -57,7 +57,7 @@ HWCODEC owners please keep them when refactoring:
 - all/all.go: helper processes never call hw.Install from init (`helperRole`); all_linux.go imports
   platform/mediahelper and calls `mediahelper.Dispatch()` from init (the helper role runs there, after
   every backend registered).
-- Open: Windows (MF) and macOS (VT) still run in-process; their helpers are phases 3 and 4.
+- DONE (2026-12-25, stale): Windows (`all_windows.go`) and macOS (`all_darwin.go`) helpers are wired through `platform/mediahelper`.
 
 ## remote: server read a reused receive buffer (fixed 2026-12-24 by vcgate, coordinator's approval)
 - remote/server.go serve() reads every message into one buffer, and dispatch() queued a reader over it

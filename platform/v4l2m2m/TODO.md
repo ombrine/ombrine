@@ -7,7 +7,7 @@
   - The first device offering a codec serves it. The encoder opens the device at its first
     Configure.
   - Tested over fake devices (backend_test.go). No lab host has a real m2m device.
-- hw/all/all_linux.go must blank-import this package once seat 10 creates hw/all.
+- DONE (2026-12-25, stale): `media/codec/video/hw/all/all_linux.go` already blank-imports this package.
 - DONE (2026-12-25): `hwBackend.Probe` now advertises codec `Profiles` and `BitDepths` (previously `nil`, causing `hw.Capability.hasProfile` to reject every H.264/HEVC stream).
 - The probe opens every /dev/videoN node (bounded at 64 nodes and 10 s). Webcams are opened
   briefly and closed.
@@ -20,7 +20,7 @@
 - Stateless (Request API) decoders: separate package or mode; needs the
   h264/hevc parsed headers as controls.
 - Fast path on resolution change (reuse buffers when big enough).
-- ARCHITECTURE.md has no row for this package yet (lead to add).
+- DONE (2026-12-25, stale): `ARCHITECTURE.md` already has a row for `platform/vaapi`, `platform/v4l2m2m`.
 
 ## Media helper (2026-12-24)
 Since the owner decision of 2026-12-24 this backend runs only inside the sandboxed media helper

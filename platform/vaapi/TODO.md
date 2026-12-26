@@ -29,8 +29,7 @@ Owner: seat 9 (LINUX-HWCODEC).
   HPCV_BRCM_A and HPCVNL_BRCM_A. It didn't reproduce in 6 stressed reruns. Watch for it: a
   surface used before its decode finished, or a driver issue.
 
-- hw/all: seat 10 creates the package. Then add `hw/all/all_linux.go` with
-  `import _ "browser/platform/vaapi"` and `_ "browser/platform/v4l2m2m"` (seat 9 owns that file).
+- DONE (2026-12-25, stale): `media/codec/video/hw/all/all_linux.go` already blank-imports `platform/vaapi` and `platform/v4l2m2m`.
 - Switch the header writer to h264syntax's once it lands, and delete h264hdr.go (needs approval:
   no deleting files without the user).
 - HEVC decode: needs an HEVC syntax layer (VPS/SPS/PPS, slice header, RPS, DPB). Seat 10's
