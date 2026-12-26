@@ -187,6 +187,8 @@ type workerConfig struct {
 	creatorOrigin origin.Origin        // request origin of the script fetch
 	creatorBlob   blobClient           // the creator's storage identity (blob: script URLs, network_blob.go)
 	creatorURL    *url.URL             // initiator / referrer of the script fetch
+	creatorRefURL *url.URL             // ReferrerSourceHost override (about:srcdoc)
+	creatorNoRef  bool                 // opaque origin / no referrer
 	creatorSpace  netload.AddressSpace // the creator's IP address space (Window.addrSpace)
 	topURL        *url.URL             // top-level document URL
 	siteCookies   *url.URL             // the creator's site for cookies (document.go)
@@ -295,8 +297,9 @@ func (w *Window) installWorker() {
 			return js.Undefined
 		}
 		start := grp.acquire()
+		refURL, noRef := w.referrerSource()
 		cfg := workerConfig{url: u, module: typ == "module", name: name, credentials: secfetch.CredSameOrigin,
-			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), creatorSpace: w.addrSpace(), topURL: w.topDocURL(),
+			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), creatorRefURL: refURL, creatorNoRef: noRef, creatorSpace: w.addrSpace(), topURL: w.topDocURL(),
 			secure: w.secureContext(), loader: w.host.Loader(), fonts: w.host.Fonts(),
 			nb: w.netBudget(), creatorCSP: w.CSPList(), creatorRefPolicy: w.docReferrerPolicy(),
 			useGPU: w.webglGPUAllowed(), noPlatformVideo: w.noPlatformVideo(), clusterID: w.clusterID}

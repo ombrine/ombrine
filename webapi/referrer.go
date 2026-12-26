@@ -35,6 +35,19 @@ type ReferrerSourceHost interface {
 	ReferrerSource() (u *url.URL, none bool)
 }
 
+// referrerSource returns the referrer source URL override (nil: use the
+// document URL) and whether no referrer should be sent at all (opaque
+// origin or host-signaled none).
+func (w *Window) referrerSource() (*url.URL, bool) {
+	if w.effOrigin().IsOpaque() {
+		return nil, true
+	}
+	if h, ok := w.host.(ReferrerSourceHost); ok {
+		return h.ReferrerSource()
+	}
+	return nil, false
+}
+
 // clientReferrer maps a request's referrer ("client", "" or a URL) to
 // what the loader sends for it: "client" becomes the document's
 // referrer source when the host names another one, or "" (none).

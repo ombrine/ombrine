@@ -73,7 +73,16 @@ func (w *Window) scriptFetcher(u *url.URL, module bool, cors CORSSetting) func(c
 // scriptFetcherCSP is scriptFetcher with the CSP request (directive,
 // nonce, parser metadata) its redirect hops are checked with.
 func (w *Window) scriptFetcherCSP(u *url.URL, module bool, cors CORSSetting, base csp.Request) func(ctx context.Context) (*scriptFetch, error) {
+	refURL, noRef := w.referrerSource()
+	if module && u != nil && !noRef {
+		if r := w.scriptOpts[u.String()].referrer; r != "" {
+			if ru, err := netload.ParseURL(r); err == nil && (strings.EqualFold(ru.Scheme, "http") || strings.EqualFold(ru.Scheme, "https")) {
+				refURL = ru
+			}
+		}
+	}
 	sc := scriptFetchCtx{ld: w.host.Loader(), org: w.effOrigin(), blob: w.blobClient(), initiator: w.docURL(), top: w.topDocURL(), space: w.addrSpace(),
+		referrer: refURL, noReferrer: noRef,
 		allow: w.opts.ScriptURLAllowed, crossSite: w.crossSiteAncestor(),
 		coep: w.opts.EmbedderPolicy, coiReport: w.coiReporter()} // coi.go
 	if u != nil { // the script element's referrer policy, inherited by imports (referrer.go)
@@ -100,6 +109,8 @@ type scriptFetchCtx struct {
 	org            origin.Origin
 	blob           blobClient // the global's storage identity (blob: URLs, network_blob.go)
 	initiator, top *url.URL
+	referrer       *url.URL
+	noReferrer     bool
 	space          netload.AddressSpace
 	allow          func(*url.URL) bool // Options.ScriptURLAllowed
 	crossSite      bool                // netload.Request.CrossSiteAncestor (crosssite.go)
@@ -220,7 +231,7 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 	}
 	sr := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.NoCORS, Origin: org,
 		Initiator: sc.initiator, TopLevel: sc.top, InitiatorAddressSpace: sc.space, CrossSiteAncestor: sc.crossSite,
-		ReferrerPolicy: sc.refPolicy, NoReferrer: org.IsOpaque()}
+		Referrer: sc.referrer, ReferrerPolicy: sc.refPolicy, NoReferrer: sc.noReferrer || org.IsOpaque()}
 	if module || cors != CORSNone {
 		sr.Mode = secfetch.CORS
 		if cors == CORSUseCredentials {

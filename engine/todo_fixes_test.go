@@ -95,3 +95,28 @@ func TestReferrerCSSImportUsesSheetURLAndPolicy(t *testing.T) {
 		"c2":  "SELF/mid.css?k=mid",
 	})
 }
+
+// TestReferrerModuleImportAndSrcdoc verifies that static module imports
+// send the importing module's URL as Referer (not the document URL), and
+// that module/script/worker fetches from about:srcdoc use the container
+// document's URL as referrer source.
+func TestReferrerModuleImportAndSrcdoc(t *testing.T) {
+	var s *refServer
+	s = newRefServer(t, map[string]refPage{
+		"/dir/a.js": {body: `import "/dir/b.js?k=b";`},
+		"/dir/b.js": {body: `export const b = 1;`},
+		"/dir/c.js": {body: `export const c = 2;`},
+	})
+	s.pages["/p"] = refPage{body: `<!doctype html><body>
+<script type="module" src="/dir/a.js?k=a"></script>
+<iframe srcdoc="<script type='module'>import '` + s.URL + `/dir/c.js?k=c';</script>"></iframe>
+</body>`}
+	tp := newWebPage(t)
+	tp.load(s.URL + "/p?q=1")
+	tp.waitRef(s, "a", "b", "c")
+	s.expect(t, map[string]string{
+		"a": "SELF/p?q=1",
+		"b": "SELF/dir/a.js?k=a",
+		"c": "SELF/p?q=1",
+	})
+}

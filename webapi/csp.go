@@ -343,6 +343,8 @@ type cspScriptOpts struct {
 	parser bool // parser-inserted
 	// refPolicy: the script element's referrer policy (referrer.go)
 	refPolicy string
+	// referrer: the importing module's URL (for static module imports)
+	referrer string
 }
 
 // maxCSPScriptOpts bounds the remembered script fetch options per window.
@@ -412,7 +414,11 @@ func (w *Window) setScriptOpts(url string, o cspScriptOpts) {
 // inheritScriptOpts records that the module at child is imported by the
 // script at referrer (moduleLoader.ResolveModule). Loop goroutine.
 func (w *Window) inheritScriptOpts(child, referrer string) {
-	if o, ok := w.scriptOpts[referrer]; ok {
+	o := w.scriptOpts[referrer]
+	if referrer != "" {
+		o.referrer = referrer
+	}
+	if o != (cspScriptOpts{}) {
 		w.setScriptOpts(child, o)
 	}
 }

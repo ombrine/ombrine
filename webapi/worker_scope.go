@@ -402,6 +402,7 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 	defer cancel()
 	wsr := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.SameOrigin,
 		Credentials: cfg.credentials, Origin: cfg.creatorOrigin, Initiator: cfg.creatorURL, TopLevel: cfg.topURL,
+		Referrer: cfg.creatorRefURL, NoReferrer: cfg.creatorNoRef,
 		InitiatorAddressSpace: cfg.creatorSpace, CrossSiteAncestor: cfg.crossSite || cfg.siteCookies == nil || cfg.siteCookies.Scheme == "data",
 		ReferrerPolicy: cfg.creatorRefPolicy}
 	if cl := cfg.creatorCSP; !cl.Empty() {
