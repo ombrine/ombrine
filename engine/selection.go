@@ -151,6 +151,29 @@ func (ds *docState) textLayoutOf(t *layout.Tree, n *dom.Node) *textLayout {
 	return tl
 }
 
+// isBlockByStyle reports whether n is a block-level boundary for
+// selection (triple-click) based on its computed display value.
+func (ds *docState) isBlockByStyle(n *dom.Node) bool {
+	if n == nil || n.Type != dom.ElementNode {
+		return false
+	}
+	if cs := ds.res.Style(n); cs != nil {
+		if cs.Display.IsBlockLevel() {
+			return true
+		}
+		if cs.Display.IsInlineLevel() || cs.Display.IsContents() {
+			return false
+		}
+		if cs.Display.IsInternal() {
+			switch cs.Display.Inner {
+			case css.DisplayTableCell, css.DisplayTableCaption:
+				return true
+			}
+		}
+	}
+	return isBlockish(n)
+}
+
 func isBlockish(n *dom.Node) bool {
 	if n.Type != dom.ElementNode {
 		return false
@@ -371,7 +394,8 @@ func (ds *docState) selectionMouseDown(target *dom.Node) {
 		in.selDragging = false
 	case in.clickCount >= 3:
 		blk := pos.node.Parent
-		for blk != nil && blk.Type == dom.ElementNode && !isBlockish(blk) && blk.Parent != nil && blk.Parent.Type == dom.ElementNode {
+		host := editingHost(pos.node)
+		for blk != nil && blk.Type == dom.ElementNode && blk != host && !ds.isBlockByStyle(blk) && blk.Parent != nil && blk.Parent.Type == dom.ElementNode {
 			blk = blk.Parent
 		}
 		if blk != nil {

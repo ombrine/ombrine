@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -154,5 +155,31 @@ document.getElementById("blocked").addEventListener("mousedown", function(e) {
 	tp.do(func(d *Doc) { blockedVal = d.Document().GetElementByID("blocked").Value() })
 	if blockedVal != "ab" {
 		t.Fatalf("blocked input value = %q, want %q (preventDefault ignored)", blockedVal, "ab")
+	}
+}
+
+// TestTripleClickUsesComputedDisplay verifies that triple-click selects
+// the nearest block-level ancestor by computed display, not by tag name.
+func TestTripleClickUsesComputedDisplay(t *testing.T) {
+	tp := loadPage(t, `<div id=outer style="font-size:20px;line-height:24px"><span id=blk style="display:block">first block</span><div id=inl style="display:inline">inline div</div> tail</div>`)
+	tripleClick := func(id string) string {
+		x, y := tp.center(id)
+		tp.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseMove})
+		for i := 0; i < 3; i++ {
+			tp.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseDown, Button: platform.ButtonLeft, Buttons: 1})
+			tp.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseUp, Button: platform.ButtonLeft})
+		}
+		tp.idle()
+		var got string
+		tp.do(func(d *Doc) { got = d.ds.selectedText() })
+		return got
+	}
+	if got := tripleClick("blk"); got != "first block" {
+		t.Errorf("triple-click on display:block span selected %q, want %q", got, "first block")
+	}
+	// Wait past dblClickTime (500ms) so the next click starts at clickCount=1.
+	time.Sleep(550 * time.Millisecond)
+	if got := tripleClick("inl"); !strings.Contains(got, "inline div") || !strings.Contains(got, "tail") {
+		t.Errorf("triple-click on display:inline div selected %q, want it to include both 'inline div' and 'tail'", got)
 	}
 }
