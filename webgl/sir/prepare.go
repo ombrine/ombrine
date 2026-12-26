@@ -34,24 +34,24 @@ type xop uint16
 // form of that IR opcode; the rest are variants.
 const (
 	xScalar    xop = xop(NumOps) + iota // scalar op sop on slots d <- a, b, c (sp: also splat d to vector row sp)
-	xFBcast                     // vector d <- scalar slot a
-	xIBcast                     //
-	xIfS                        // If with a scalar (uniform) condition in slot a
-	xFAddVS                     // d = a + s(b)
-	xFSubVS                     // d = a - s(b)
-	xFSubSV                     // d = s(a) - b
-	xFMulVS                     // d = a * s(b)
-	xFDivVS                     // d = a / s(b)
-	xFMadVSV                    // d = a*s(b) + c
-	xFMadVVS                    // d = a*b + s(c)
-	xFMadVSS                    // d = a*s(b) + s(c)
-	xFMinVS                     // d = min(a, s(b))
-	xFMinSV                     // d = min(s(a), b)
-	xFMaxVS                     //
-	xFMaxSV                     //
-	xFClampVSS                  // d = clamp(a, s(b), s(c))
-	xFMixVVS                    // d = mix(a, b, s(c))
-	xFLtVS                      // I d = a < s(b)
+	xFBcast                             // vector d <- scalar slot a
+	xIBcast                             //
+	xIfS                                // If with a scalar (uniform) condition in slot a
+	xFAddVS                             // d = a + s(b)
+	xFSubVS                             // d = a - s(b)
+	xFSubSV                             // d = s(a) - b
+	xFMulVS                             // d = a * s(b)
+	xFDivVS                             // d = a / s(b)
+	xFMadVSV                            // d = a*s(b) + c
+	xFMadVVS                            // d = a*b + s(c)
+	xFMadVSS                            // d = a*s(b) + s(c)
+	xFMinVS                             // d = min(a, s(b))
+	xFMinSV                             // d = min(s(a), b)
+	xFMaxVS                             //
+	xFMaxSV                             //
+	xFClampVSS                          // d = clamp(a, s(b), s(c))
+	xFMixVVS                            // d = mix(a, b, s(c))
+	xFLtVS                              // I d = a < s(b)
 	xFLeVS
 	xFGtVS
 	xFGeVS
@@ -67,7 +67,13 @@ const (
 	xILeVS
 	xIGtVS
 	xIGeVS
-	xFPowVS // d = pow(a, s(b))
+	xULtVS
+	xULeVS
+	xUGtVS
+	xUGeVS
+	xFPowVS  // d = pow(a, s(b))
+	xFStepSV // d = step(s(a), b)
+	xFStepVS // d = step(a, s(b))
 )
 
 const (
@@ -137,25 +143,25 @@ type xtex struct {
 }
 
 type xcode struct {
-	stage    Stage
-	body     []xinst
-	pro      []xinst // per-batch scalar prologue
-	proSplat []xsplat
-	proCache bool        // the prologue reads only proKey words: reuse it while they are unchanged
-	proKey   [][2]uint32 // uniform word ranges [lo, hi) the prologue reads
-	proKeyN  int         // words in proKey
-	consts   []xconst // filled once per Machine
-	cSplat   []xsplat // constant splats filled once per Machine
-	nVF, nVI int      // vector rows per file
-	nSF, nSI int      // scalar slots
-	arrF     [2]int32 // row offset range of F arrays (zeroed per batch)
-	arrI     [2]int32
-	scrF     int32 // blend scratch row offsets
-	scrI     int32
-	dumF     int32 // dummy rows (unused inputs)
-	dumI     int32
-	tex      []xtex
-	maxDepth int
+	stage      Stage
+	body       []xinst
+	pro        []xinst // per-batch scalar prologue
+	proSplat   []xsplat
+	proCache   bool        // the prologue reads only proKey words: reuse it while they are unchanged
+	proKey     [][2]uint32 // uniform word ranges [lo, hi) the prologue reads
+	proKeyN    int         // words in proKey
+	consts     []xconst    // filled once per Machine
+	cSplat     []xsplat    // constant splats filled once per Machine
+	nVF, nVI   int         // vector rows per file
+	nSF, nSI   int         // scalar slots
+	arrF       [2]int32    // row offset range of F arrays (zeroed per batch)
+	arrI       [2]int32
+	scrF       int32 // blend scratch row offsets
+	scrI       int32
+	dumF       int32 // dummy rows (unused inputs)
+	dumI       int32
+	tex        []xtex
+	maxDepth   int
 	inF, inI   []int32
 	outF, outI []int32
 }
@@ -825,6 +831,15 @@ func selectVariant(xi *xinst, in *tinst, uni []bool, slot []int32, vec func(int3
 			xi.op, xi.a, xi.b = xFPowVS, vec(a), slot[b]
 			return
 		}
+	case FStep:
+		if ua && !ub {
+			xi.op, xi.a, xi.b = xFStepSV, slot[a], vec(b)
+			return
+		}
+		if ub && !ua {
+			xi.op, xi.a, xi.b = xFStepVS, vec(a), slot[b]
+			return
+		}
 	case FMix:
 		if !ua && !ub && uc {
 			xi.op, xi.a, xi.b, xi.c = xFMixVVS, vec(a), vec(b), slot[c]
@@ -841,7 +856,7 @@ func selectVariant(xi *xinst, in *tinst, uni []bool, slot []int32, vec func(int3
 			xi.op, xi.a, xi.b = cmpVS(op), vec(a), slot[b]
 			return
 		}
-	case IAdd, ISub, IMul, IAnd, IEq, INe, ILt, ILe, IGt, IGe:
+	case IAdd, ISub, IMul, IAnd, IEq, INe, ILt, ILe, IGt, IGe, ULt, ULe, UGt, UGe:
 		op := in.op
 		if ua && !ub && op != ISub {
 			a, b = b, a
@@ -875,6 +890,14 @@ func swapCmp(op Op) Op {
 		return IGe
 	case IGe:
 		return ILe
+	case ULt:
+		return UGt
+	case UGt:
+		return ULt
+	case ULe:
+		return UGe
+	case UGe:
+		return ULe
 	}
 	return op // commutative
 }
@@ -915,8 +938,16 @@ func intVS(op Op) xop {
 		return xILeVS
 	case IGt:
 		return xIGtVS
+	case IGe:
+		return xIGeVS
+	case ULt:
+		return xULtVS
+	case ULe:
+		return xULeVS
+	case UGt:
+		return xUGtVS
 	}
-	return xIGeVS
+	return xUGeVS
 }
 
 // maxProKeyWords bounds the per-batch comparison that decides whether the

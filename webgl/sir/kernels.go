@@ -164,6 +164,10 @@ func (m *Machine) vecOp(xi *xinst, do int32) {
 		kFMixVVS(fr(do), fr(xi.a), fr(xi.b), m.sf[xi.c])
 	case xFPowVS:
 		kFPowVS(fr(do), fr(xi.a), m.sf[xi.b])
+	case xFStepSV:
+		kFStepSV(fr(do), m.sf[xi.a], fr(xi.b))
+	case xFStepVS:
+		kFStepVS(fr(do), fr(xi.a), m.sf[xi.b])
 	case xFLtVS:
 		kFLtVS(ir(do), fr(xi.a), m.sf[xi.b])
 	case xFLeVS:
@@ -196,6 +200,14 @@ func (m *Machine) vecOp(xi *xinst, do int32) {
 		kIGtVS(ir(do), ir(xi.a), m.si[xi.b])
 	case xIGeVS:
 		kIGeVS(ir(do), ir(xi.a), m.si[xi.b])
+	case xULtVS:
+		kULtVS(ir(do), ir(xi.a), m.si[xi.b])
+	case xULeVS:
+		kULeVS(ir(do), ir(xi.a), m.si[xi.b])
+	case xUGtVS:
+		kUGtVS(ir(do), ir(xi.a), m.si[xi.b])
+	case xUGeVS:
+		kUGeVS(ir(do), ir(xi.a), m.si[xi.b])
 
 	// ---- moves and constants
 	case xop(FMov):

@@ -1345,3 +1345,103 @@ func kFToI(d []int32, a []float32) {
 		d, a = d[8:], a[8:]
 	}
 }
+
+func kFStepSV(d []float32, a float32, b []float32) {
+	for len(d) >= 8 && len(b) >= 8 {
+		dd := (*[8]float32)(d)
+		bb := (*[8]float32)(b)
+		dd[0] = fstepG(a, bb[0])
+		dd[1] = fstepG(a, bb[1])
+		dd[2] = fstepG(a, bb[2])
+		dd[3] = fstepG(a, bb[3])
+		dd[4] = fstepG(a, bb[4])
+		dd[5] = fstepG(a, bb[5])
+		dd[6] = fstepG(a, bb[6])
+		dd[7] = fstepG(a, bb[7])
+		d, b = d[8:], b[8:]
+	}
+}
+
+func kFStepVS(d []float32, a []float32, b float32) {
+	for len(d) >= 8 && len(a) >= 8 {
+		dd := (*[8]float32)(d)
+		aa := (*[8]float32)(a)
+		dd[0] = fstepG(aa[0], b)
+		dd[1] = fstepG(aa[1], b)
+		dd[2] = fstepG(aa[2], b)
+		dd[3] = fstepG(aa[3], b)
+		dd[4] = fstepG(aa[4], b)
+		dd[5] = fstepG(aa[5], b)
+		dd[6] = fstepG(aa[6], b)
+		dd[7] = fstepG(aa[7], b)
+		d, a = d[8:], a[8:]
+	}
+}
+
+func kULtVS(d []int32, a []int32, b int32) {
+	ub := uint32(b)
+	for len(d) >= 8 && len(a) >= 8 {
+		dd := (*[8]int32)(d)
+		aa := (*[8]int32)(a)
+		dd[0] = b2i(uint32(aa[0]) < ub)
+		dd[1] = b2i(uint32(aa[1]) < ub)
+		dd[2] = b2i(uint32(aa[2]) < ub)
+		dd[3] = b2i(uint32(aa[3]) < ub)
+		dd[4] = b2i(uint32(aa[4]) < ub)
+		dd[5] = b2i(uint32(aa[5]) < ub)
+		dd[6] = b2i(uint32(aa[6]) < ub)
+		dd[7] = b2i(uint32(aa[7]) < ub)
+		d, a = d[8:], a[8:]
+	}
+}
+
+func kULeVS(d []int32, a []int32, b int32) {
+	ub := uint32(b)
+	for len(d) >= 8 && len(a) >= 8 {
+		dd := (*[8]int32)(d)
+		aa := (*[8]int32)(a)
+		dd[0] = b2i(uint32(aa[0]) <= ub)
+		dd[1] = b2i(uint32(aa[1]) <= ub)
+		dd[2] = b2i(uint32(aa[2]) <= ub)
+		dd[3] = b2i(uint32(aa[3]) <= ub)
+		dd[4] = b2i(uint32(aa[4]) <= ub)
+		dd[5] = b2i(uint32(aa[5]) <= ub)
+		dd[6] = b2i(uint32(aa[6]) <= ub)
+		dd[7] = b2i(uint32(aa[7]) <= ub)
+		d, a = d[8:], a[8:]
+	}
+}
+
+func kUGtVS(d []int32, a []int32, b int32) {
+	ub := uint32(b)
+	for len(d) >= 8 && len(a) >= 8 {
+		dd := (*[8]int32)(d)
+		aa := (*[8]int32)(a)
+		dd[0] = b2i(uint32(aa[0]) > ub)
+		dd[1] = b2i(uint32(aa[1]) > ub)
+		dd[2] = b2i(uint32(aa[2]) > ub)
+		dd[3] = b2i(uint32(aa[3]) > ub)
+		dd[4] = b2i(uint32(aa[4]) > ub)
+		dd[5] = b2i(uint32(aa[5]) > ub)
+		dd[6] = b2i(uint32(aa[6]) > ub)
+		dd[7] = b2i(uint32(aa[7]) > ub)
+		d, a = d[8:], a[8:]
+	}
+}
+
+func kUGeVS(d []int32, a []int32, b int32) {
+	ub := uint32(b)
+	for len(d) >= 8 && len(a) >= 8 {
+		dd := (*[8]int32)(d)
+		aa := (*[8]int32)(a)
+		dd[0] = b2i(uint32(aa[0]) >= ub)
+		dd[1] = b2i(uint32(aa[1]) >= ub)
+		dd[2] = b2i(uint32(aa[2]) >= ub)
+		dd[3] = b2i(uint32(aa[3]) >= ub)
+		dd[4] = b2i(uint32(aa[4]) >= ub)
+		dd[5] = b2i(uint32(aa[5]) >= ub)
+		dd[6] = b2i(uint32(aa[6]) >= ub)
+		dd[7] = b2i(uint32(aa[7]) >= ub)
+		d, a = d[8:], a[8:]
+	}
+}

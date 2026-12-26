@@ -46,8 +46,10 @@ builder.go). The contract files ir.go / texture.go are unchanged.
   instructions per operand slice (bounds checks and pointer masking). Next
   steps: vec4-grouped instructions (one dispatch for the 4 component ops of
   a vector op), or kernels taking row offsets into one backing array.
-- More VS/SV variants (IDiv/IMod by a constant, the unsigned compares, FPow
-  with a constant exponent, FStep with a scalar edge).
+- More VS/SV variants: FPow with a scalar exponent (xFPowVS, already done),
+  FStep with a scalar edge or value (xFStepSV/xFStepVS, done 2026-12-25)
+  and unsigned compares (xULtVS..xUGeVS, done 2026-12-25); IDiv/IMod by a
+  constant remain.
 - pow, exp, exp2, log, log2 use own float64 polynomial kernels (pow.go,
   powkern.go): within 1 ulp of the math package after rounding (differing
   results are rare, see TestPowAccuracy; SIR_DENSE=1 for the exhaustive
