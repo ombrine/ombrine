@@ -3,23 +3,18 @@
 Notes for the pdfread owner:
 
 - Output is 1 = black (native JBIG2). PDF readers invert it for an image in
-  DeviceGray with the default Decode array (pdf.js does `data[i] ^= 0xFF`).
+  DeviceGray with the default Decode array (done: inverted in pdfread/filter_bilevel.go).
 - Display the returned page even when `err != nil`. If err is ErrTooLarge, the
   page may be blank. The page can be shorter than the image /Height (striped
-  pages that end early), so pad or crop it to the image dimensions.
+  pages that end early), so pad or crop it to the image dimensions (done:
+  handled by pdfread/filter_bilevel.go and pdfrender/image.go).
 - Consider deriving `Options.MaxPixels` from the image dictionary,
-  e.g. `max(Width*Height, 1<<24)` capped at the default. That caps the CPU a
-  hostile stream can cost: decoding costs about 10-35 ns per pixel, and the
-  total budget is 4*MaxPixels pixels. At the default (64M) the worst case is
-  several seconds per image; with 1<<24 it is about 2 s.
+  e.g. `max(Width*Height, 1<<24)` capped at the default (done in
+  pdfread/filter_bilevel.go).
 - When several pages (images) share one JBIG2Globals stream, decode it once
-  with `DecodeGlobals` and call `DecodeWithGlobals` per page. The result is
-  immutable and safe to share across goroutines. Scanned books often keep a
-  large symbol dictionary there: in one 185 KB sample the globals cost ~150 ms
-  and each page ~25 ms.
-- `zz_dbg_test.go` in this directory is a leftover one-line file (just
-  `package jbig2`). The no-delete rule stopped me removing it, so please
-  delete it. `zz*` is gitignored, so it won't be committed by accident.
+  with `DecodeGlobals` and call `DecodeWithGlobals` per page (done: cached
+  in pdfread/filter_bilevel.go jbig2GlobalsCache).
+- `zz_dbg_test.go` in this directory (done: already removed).
 
 Known divergences from other decoders, checked with oracle_test.go:
 
