@@ -95,3 +95,30 @@ func TestAndroidClientHints(t *testing.T) {
 		}
 	}
 }
+
+func TestIOSUA(t *testing.T) {
+	ua := IOSUA()
+	if ua != IOSSafariUA()+" "+ProductToken {
+		t.Fatalf("IOSUA = %q", ua)
+	}
+	if !UAMobile(ua) || UAPlatformOf(ua) != "iOS" {
+		t.Errorf("IOSUA hints: mobile=%v platform=%q", UAMobile(ua), UAPlatformOf(ua))
+	}
+	if p := NavigatorPlatformOf(ua, "arm64"); p != "iPhone" {
+		t.Errorf("NavigatorPlatformOf(IOSUA) = %q, want iPhone", p)
+	}
+	pr := UAProfileOf(ua)
+	if pr.Family != UAFamilyWebKit || pr.ClientHints || !pr.FetchMetadata || !pr.Mobile || pr.OS != UAOSIOS {
+		t.Errorf("UAProfileOf(IOSUA) = %+v", pr)
+	}
+	// iPad UA also identifies as iOS with ProductToken.
+	ipad := IPadUA()
+	if UAPlatformOf(ipad) != "iOS" || !UAMobile(ipad) {
+		t.Errorf("IPadUA = %q", ipad)
+	}
+	// Desktop site on iOS resolves to macOS Chrome + ProductToken.
+	desk := UAIdentity{}.resolveOn(UAOSIOS, "arm64", true)
+	if desk.UA != BrowserUA("darwin") || desk.Mobile {
+		t.Errorf("iOS desktop site = %q (mobile=%v), want %q", desk.UA, desk.Mobile, BrowserUA("darwin"))
+	}
+}

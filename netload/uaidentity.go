@@ -10,6 +10,7 @@ import (
 
 	"browser/internal/androidenv"
 	"browser/internal/brand"
+	"browser/internal/iosenv"
 )
 
 // Browser identities: the browser and operating system the browser
@@ -134,10 +135,14 @@ func (id UAIdentity) String() string {
 }
 
 // DeviceUAOS is the operating system of this device as an identity sees
-// it: Android under the Android app, else the build's GOOS.
+// it: Android under the Android app, iOS under the iOS app, else the
+// build's GOOS.
 func DeviceUAOS() UAOS {
 	if androidenv.Active() {
 		return UAOSAndroid
+	}
+	if iosenv.Active() {
+		return UAOSIOS
 	}
 	return uaOSOfGOOS(runtime.GOOS)
 }
@@ -240,7 +245,7 @@ func uaCombo(b UABrowser, o UAOS) bool {
 	case UABrowserSafari:
 		return o == UAOSMacOS || o == UAOSIOS
 	case UABrowserAuto:
-		return o != UAOSIOS // no iOS build
+		return true
 	case UABrowserCurl, UABrowserWget:
 		return o == UAOSAuto
 	}
@@ -512,6 +517,10 @@ func buildUAProfile(b UABrowser, o UAOS, goarch string) *UAProfile {
 	}
 	switch b {
 	case UABrowserAuto:
+		if o == UAOSIOS {
+			webKitProfile(p, IOSUA())
+			return p
+		}
 		firefoxProfile(p, o, goarch, true)
 		return p
 	case UABrowserChrome, UABrowserEdge:

@@ -6,6 +6,7 @@ import (
 
 	"browser/engine"
 	"browser/internal/gctune"
+	"browser/internal/iosenv"
 	"browser/platform"
 )
 
@@ -62,10 +63,15 @@ func (b *Browser) handleMemoryPressure(e platform.MemoryPressureEvent) {
 	}
 	// after the pages' loops have dropped their buffers, and again once
 	// the discards (a state capture on each page first) have closed
-	// their pages
-	time.AfterFunc(time.Second, gctune.ReleaseMemory)
+	// their pages. iOS Jetsam leaves very little time after a memory
+	// warning, so release sooner there.
+	firstDelay, secondDelay := time.Second, 6*time.Second
+	if iosenv.Active() {
+		firstDelay, secondDelay = 200*time.Millisecond, time.Second
+	}
+	time.AfterFunc(firstDelay, gctune.ReleaseMemory)
 	if critical {
-		time.AfterFunc(6*time.Second, gctune.ReleaseMemory)
+		time.AfterFunc(secondDelay, gctune.ReleaseMemory)
 	}
 }
 

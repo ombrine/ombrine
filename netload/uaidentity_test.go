@@ -14,7 +14,7 @@ import (
 // string, client hints and navigator values agree with the browser and
 // system named.
 func TestUAIdentityCombinations(t *testing.T) {
-	devs := []UAOS{UAOSLinux, UAOSWindows, UAOSMacOS, UAOSAndroid}
+	devs := []UAOS{UAOSLinux, UAOSWindows, UAOSMacOS, UAOSAndroid, UAOSIOS}
 	n := 0
 	for _, dev := range devs {
 		for _, id := range ValidUAIdentities(dev) {
@@ -168,6 +168,7 @@ func TestUAIdentityStrings(t *testing.T) {
 		"curl":            "curl/" + UAVersions.Curl,
 		"wget":            "Wget/" + UAVersions.Wget,
 		"auto-android":    AndroidUA(),
+		"auto-ios":        IOSUA(),
 		"auto-linux":      firefoxUA("linux", "amd64") + " " + ProductToken,
 		"auto-windows":    BrowserUA("windows"),
 		"auto-macos":      BrowserUA("darwin"),
@@ -183,7 +184,7 @@ func TestUAIdentityStrings(t *testing.T) {
 		}
 	}
 	// combinations that do not exist
-	for _, bad := range []string{"safari-windows", "safari-linux", "safari-android", "auto-ios", "curl-linux", "wget-ios", "opera", "chrome-beos", strings.Repeat("a", 100)} {
+	for _, bad := range []string{"safari-windows", "safari-linux", "safari-android", "curl-linux", "wget-ios", "opera", "chrome-beos", strings.Repeat("a", 100)} {
 		if id, ok := ParseUAIdentity(bad); ok {
 			t.Errorf("%q parsed as %v", bad, id)
 		}

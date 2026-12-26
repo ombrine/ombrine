@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"browser/internal/androidenv"
+	"browser/internal/iosenv"
 )
 
 // Android (under the Java shell, internal/androidenv). Phones have no
@@ -68,10 +69,14 @@ func mobileConfig(c Config, total int64) Config {
 
 // BudgetScale is the factor (0 < f <= 1) by which memory budgets sized
 // for desktops (per-page tile caches, decoded images, the back/forward
-// cache) should shrink on this device: 1 except under the Android shell,
-// where it follows the RAM class: 1/8 on low-RAM devices and up to 3 GB,
-// 1/6 up to 6 GB, 1/4 above.
+// cache) should shrink on this device: 1 except under the Android or
+// iOS shell, where it follows the device's memory tier: 1/8 on low-RAM
+// devices and up to 3 GB (or <= 1 GB iOS budget), 1/6 up to 6 GB (or
+// <= 2 GB iOS budget), 1/4 above.
 func BudgetScale() float64 {
+	if iosenv.Active() {
+		return iosBudgetScale(iosenv.MemLimitBytes())
+	}
 	total := mobileMemory()
 	if total <= 0 {
 		return 1

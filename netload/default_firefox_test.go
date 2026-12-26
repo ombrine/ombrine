@@ -136,9 +136,12 @@ func TestDefaultFirefoxByGOOS(t *testing.T) {
 		t.Errorf("DefaultUserAgent = %q, want BrowserUA(%s)=%q", DefaultUserAgent, runtime.GOOS, BrowserUA(runtime.GOOS))
 	}
 
-	// iOS is left unchanged: auto-ios is not offered, firefox-ios stays WebKit.
-	if _, ok := ParseUAIdentity("auto-ios"); ok {
-		t.Error("auto-ios should remain invalid (iOS is WebKit-only)")
+	// iOS is left unchanged: its automatic identity is Safari's (every iOS
+	// browser uses WebKit), and firefox-ios stays WebKit.
+	if ai, ok := ParseUAIdentity("auto-ios"); !ok {
+		t.Error("auto-ios does not parse")
+	} else if ap := ai.resolveOn(UAOSIOS, "arm64", false); ap.Family != UAFamilyWebKit || ap.UA != IOSUA() {
+		t.Errorf("auto-ios = %+v, want WebKit with IOSUA()", ap)
 	}
 	fi, _ := ParseUAIdentity("firefox-ios")
 	if fp := fi.resolveOn(UAOSLinux, "amd64", false); fp.Family != UAFamilyWebKit || !strings.Contains(fp.UA, "FxiOS/") {

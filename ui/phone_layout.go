@@ -7,6 +7,7 @@ import (
 	"browser/internal/androidenv"
 	"browser/internal/geom"
 	"browser/internal/i18n"
+	"browser/internal/iosenv"
 	"browser/platform"
 )
 
@@ -70,7 +71,7 @@ func (b *Browser) phoneLayout() bool { return b.ph.on }
 func (b *Browser) phoneSync() {
 	if !b.ph.touchOK && b.win != nil {
 		_, te := b.win.(platform.TouchEventer)
-		b.ph.touch = te || androidenv.Active()
+		b.ph.touch = te || androidenv.Active() || iosenv.Active()
 		b.ph.touchOK = true
 	}
 	on := false
@@ -471,9 +472,9 @@ func (b *Browser) phoneBack() bool {
 }
 
 // singleWindowPlatform reports whether the platform has one window per
-// application (Android): no new-window menu items, no second window
+// application (Android, iOS): no new-window menu items, no second window
 // (windows.go newApp). A variable for tests.
-var singleWindowPlatform = androidenv.Active
+var singleWindowPlatform = func() bool { return androidenv.Active() || iosenv.Active() }
 
 // windowsPossible reports whether new-window items belong in menus at
 // all (they are shown disabled while the window limit is reached).

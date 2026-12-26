@@ -34,16 +34,35 @@ func AndroidFirefoxUA() string {
 // followed by ProductToken.
 func AndroidUA() string { return AndroidFirefoxUA() + " " + ProductToken }
 
+// IOSSafariUA returns Safari on iPhone's reduced User-Agent string
+// (frozen iPhone OS version), without the product token.
+func IOSSafariUA() string {
+	return iosPrefix() + " Version/" + UAVersions.Safari + " Mobile/15E148 Safari/604.1"
+}
+
+// IOSUA is the default User-Agent of the iOS app on iPhone: IOSSafariUA
+// followed by ProductToken, matching the Android app's UA policy.
+func IOSUA() string { return IOSSafariUA() + " " + ProductToken }
+
+// IPadUA returns the mobile User-Agent string for iPad with ProductToken.
+func IPadUA() string {
+	return "Mozilla/5.0 (iPad; CPU OS " + UAVersions.SafariIOSFrozen + " like Mac OS X) " + iosWebKit + " Version/" + UAVersions.Safari + " Mobile/15E148 Safari/604.1 " + ProductToken
+}
+
 // DesktopSiteUA is the User-Agent of pages shown as "Desktop site" in the
 // Android app: Firefox's desktop Linux string with the product token, as
 // Firefox for Android uses for desktop sites.
 func DesktopSiteUA() string { return BrowserUA("linux") }
 
 // defaultUserAgent picks DefaultUserAgent: the Android string under the
-// Android shell, else Firefox's string for the host OS.
+// Android shell, the iOS string on GOOS=ios, else Firefox's string for
+// the host OS.
 func defaultUserAgent() string {
 	if androidenv.Active() {
 		return AndroidUA()
+	}
+	if runtime.GOOS == "ios" {
+		return IOSUA()
 	}
 	return BrowserUA(runtime.GOOS)
 }

@@ -81,6 +81,7 @@ import (
 	"time"
 
 	"browser/internal/androidenv"
+	"browser/internal/iosenv"
 	"browser/internal/scratch"
 )
 
@@ -161,9 +162,17 @@ func Start(c Config) {
 	if !started.CompareAndSwap(false, true) {
 		return
 	}
-	mobile := mobileMemory() // Android (android.go); 0 elsewhere
-	if mobile > 0 {
-		c = mobileConfig(c, mobile)
+	iosMode := iosenv.Active()
+	var iosSoft, iosHard int64
+	var mobile int64
+	if iosMode {
+		iosSoft, iosHard = iosLimitPair(iosenv.MemLimitBytes())
+		c = iosConfig(c, iosHard)
+	} else {
+		mobile = mobileMemory() // Android (android.go); 0 elsewhere
+		if mobile > 0 {
+			c = mobileConfig(c, mobile)
+		}
 	}
 	if c.Floor <= 0 {
 		c.Floor = 32 << 20
@@ -220,7 +229,10 @@ func Start(c Config) {
 	// heap does not fit (limit.go)
 	follow := false
 	if os.Getenv("GOMEMLIMIT") == "" {
-		if mobile > 0 {
+		if iosMode {
+			installLimit(iosSoft, float64(iosHard)/float64(iosSoft), iosHard)
+			follow = true
+		} else if mobile > 0 {
 			installLimit(mobileLimit(mobile, androidenv.MemoryClassMB(), androidenv.LowRAM()), mobileHardRatio, mobile/100*mobileHardPct)
 			follow = true
 		} else if total := physicalMemory(); total > 0 {

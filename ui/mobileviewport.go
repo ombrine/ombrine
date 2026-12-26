@@ -2,6 +2,7 @@ package ui
 
 import (
 	"browser/internal/androidenv"
+	"browser/internal/iosenv"
 	"browser/platform"
 )
 
@@ -13,7 +14,7 @@ import (
 // mobileViewport reports whether the window's pages get a mobile
 // viewport (engine.Config.MobileViewport).
 func (b *Browser) mobileViewport() bool {
-	if androidenv.Active() {
+	if androidenv.Active() || iosenv.Active() {
 		return true
 	}
 	_, touch := b.win.(platform.TouchEventer)

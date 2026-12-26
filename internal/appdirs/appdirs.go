@@ -33,6 +33,7 @@ import (
 
 	"browser/internal/androidenv"
 	"browser/internal/brand"
+	"browser/internal/iosenv"
 )
 
 // Name is the browser's directory name on Linux and BSDs (lowercase, as
@@ -51,6 +52,9 @@ type env struct {
 	// androidFiles and androidCache are the app's private directories
 	// under the Android shell ("" elsewhere).
 	androidFiles, androidCache string
+	// iosData and iosCache are the app's directories passed to
+	// OmbrineStart on iOS ("" elsewhere).
+	iosData, iosCache string
 }
 
 func osEnv() env {
@@ -58,6 +62,9 @@ func osEnv() env {
 	e := env{goos: runtime.GOOS, getenv: os.Getenv, home: h}
 	if androidenv.Active() {
 		e.androidFiles, e.androidCache = androidenv.FilesDir(), androidenv.CacheDir()
+	}
+	if iosenv.Active() {
+		e.iosData, e.iosCache = iosenv.DataDir(), iosenv.CacheDir()
 	}
 	return e
 }
@@ -112,6 +119,9 @@ func (e env) dataRoot(n string) (string, error) {
 	if e.androidFiles != "" {
 		return filepath.Join(e.androidFiles, n), nil
 	}
+	if e.iosData != "" && n == e.name() {
+		return e.iosData, nil
+	}
 	switch e.goos {
 	case "darwin", "ios":
 		return e.homeJoin("Library", "Application Support", n)
@@ -134,6 +144,9 @@ func (e env) xdgDataRoot(n string) (string, error) {
 func (e env) cacheRoot(n string) (string, error) {
 	if e.androidCache != "" {
 		return filepath.Join(e.androidCache, n), nil
+	}
+	if e.iosCache != "" && n == e.name() {
+		return e.iosCache, nil
 	}
 	switch e.goos {
 	case "darwin", "ios":
@@ -231,6 +244,12 @@ func (e env) protectedRoots() []string {
 		for _, d := range []string{"shared_prefs", "databases", "no_backup", "code_cache"} {
 			add(filepath.Join(app, d), nil)
 		}
+	}
+	if e.iosData != "" {
+		add(e.iosData, nil)
+	}
+	if e.iosCache != "" {
+		add(e.iosCache, nil)
 	}
 	return out
 }

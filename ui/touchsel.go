@@ -10,6 +10,7 @@ import (
 	"browser/internal/androidenv"
 	"browser/internal/geom"
 	"browser/internal/i18n"
+	"browser/internal/iosenv"
 	"browser/platform"
 )
 
@@ -96,7 +97,7 @@ type tindState struct {
 // touchConfigure wires a tab's page for touch screens.
 func (b *Browser) touchConfigure(t *tab, cfg *engine.Config) {
 	_, touch := b.win.(platform.TouchEventer)
-	if !touch && !androidenv.Active() {
+	if !touch && !androidenv.Active() && !iosenv.Active() {
 		return
 	}
 	cfg.OnScrollIndicator = func(s engine.ScrollIndicator) { t.post(func(b *Browser) { b.tindReport(t, s) }) }

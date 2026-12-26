@@ -9,6 +9,8 @@ import (
 
 	"browser/download"
 	"browser/internal/androidenv"
+	"browser/internal/gctune"
+	"browser/internal/iosenv"
 	"browser/platform"
 )
 
@@ -44,6 +46,12 @@ func (b *Browser) handleBack() {
 func (b *Browser) handleLifecycle(e platform.LifecycleEvent) {
 	t := b.cur()
 	switch e.State {
+	case platform.LifecyclePaused:
+		// On iOS, applicationWillResignActive precedes backgrounding:
+		// save the session eagerly in case suspension follows quickly.
+		if iosenv.Active() {
+			b.saveSession(false)
+		}
 	case platform.LifecycleStopped:
 		b.vlStopped = true
 		b.syncVideoLayers()
@@ -58,10 +66,23 @@ func (b *Browser) handleLifecycle(e platform.LifecycleEvent) {
 		}
 		b.saveSession(false)
 		if b.prof != nil {
-			go b.prof.Flush()
+			if iosenv.Active() {
+				// On iOS the kernel freezes the process shortly after
+				// backgrounding: flush synchronously and drop transient
+				// memory before suspension.
+				b.prof.Flush()
+				b.trimSharedCaches(false)
+				gctune.ReleaseMemory()
+			} else {
+				go b.prof.Flush()
+			}
 		}
 	case platform.LifecycleStarted:
 		b.vlStopped = false
+		if iosenv.Active() && b.prof != nil {
+			// iOS silently reclaims TCP sockets while suspended.
+			b.prof.NetworkState().CloseConnections()
+		}
 		if t != nil {
 			t.page.SetVisible(!b.winHidden) // winstate.go
 		}
@@ -70,6 +91,9 @@ func (b *Browser) handleLifecycle(e platform.LifecycleEvent) {
 	case platform.LifecycleResumed:
 		if b.vlStopped {
 			b.vlStopped = false
+			if iosenv.Active() && b.prof != nil {
+				b.prof.NetworkState().CloseConnections()
+			}
 			if t != nil {
 				t.page.SetVisible(!b.winHidden)
 			}
@@ -181,7 +205,7 @@ func utf16Len(s string) int {
 // background apps at will (memory, updates, the phantom-process limit),
 // so a session left "running" is the normal case there, not a crash; and
 // users expect their tabs back, as in other mobile browsers.
-func mobileRestore() bool { return androidenv.Active() }
+func mobileRestore() bool { return androidenv.Active() || iosenv.Active() }
 
 func (b *Browser) hideTextInput() {
 	if ts, ok := b.textInput.(platform.TextInputStater); ok {

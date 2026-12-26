@@ -55,7 +55,7 @@ func fontDirsFor(goos string, getenv func(string) string, home string) []string 
 		if local != "" {
 			dirs = append(dirs, filepath.Join(local, "Microsoft", "Windows", "Fonts"))
 		}
-	case "darwin", "ios":
+	case "darwin":
 		dirs = append(dirs, "/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts")
 		if home != "" {
 			dirs = append(dirs, filepath.Join(home, "Library", "Fonts"))
@@ -63,6 +63,11 @@ func fontDirsFor(goos string, getenv func(string) string, home string) []string 
 		// Fonts downloaded on demand by the OS (PingFang and other CJK
 		// faces live here on recent macOS versions).
 		dirs = append(dirs, "/System/Library/AssetsV2/com_apple_MobileAsset_Font*")
+	case "ios":
+		// iOS ships its system fonts in subdirectories of /System/Library/Fonts
+		// (Core, CoreAddition, CoreUI, AppFonts, LanguageSupport, UnicodeSupport,
+		// WebFonts) plus optional MobileAsset downloads.
+		dirs = append(dirs, "/System/Library/Fonts", "/System/Library/AssetsV2/com_apple_MobileAsset_Font*")
 	case "android": // also the GOOS=linux build under the Android shell (hostFontOS)
 		dirs = append(dirs, "/system/fonts", "/product/fonts", "/system_ext/fonts", "/vendor/fonts")
 	default: // Linux, BSDs, ...
@@ -293,10 +298,10 @@ func buildPlatformFonts(goos string) *platformFonts {
 		gen = map[string][]string{
 			"serif":      {"Times", "Times New Roman"},
 			"sans-serif": {"Helvetica", "Arial"},
-			"monospace":  {"Menlo", "Courier New", "Courier", "Monaco"},
+			"monospace":  {"Menlo", "Courier New", "Courier", "Monaco", ".SFUI Mono", "SF Mono"},
 			"cursive":    {"Apple Chancery", "Snell Roundhand"},
 			"fantasy":    {"Papyrus", "Impact"},
-			"system-ui":  {".AppleSystemUIFont", "System Font", "SF Pro", "SF NS", ".SF NS", "Helvetica Neue", "Helvetica"},
+			"system-ui":  {".AppleSystemUIFont", ".SFUI", ".SF UI Text", ".SF UI", "System Font", "SF Pro", "SF NS", ".SF NS", "Helvetica Neue", "Helvetica"},
 			"math":       {"STIX Two Math", "STIX Two Text"},
 			"emoji":      {"Apple Color Emoji", "Apple Symbols"},
 			"fangsong":   {"STFangsong"},

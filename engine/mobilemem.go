@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"sync"
 	"time"
 
 	"browser/internal/gctune"
@@ -18,7 +19,84 @@ import (
 // initialise in name order: bfbudget.go, imagebudget.go and
 // membudget.go come first).
 
-func init() { scaleBudgets(gctune.BudgetScale()) }
+var (
+	budgetBaseOnce sync.Once
+	budgetMu       sync.Mutex
+	budgetBase     struct {
+		scratchQuiet    time.Duration
+		tileBudget      int
+		lowBudget       int
+		paintCacheMax   int64
+		bfProcBudget    int64
+		bfMobileBase    int64
+		bfPressureLow   bool
+		bfMaxEntries    int
+		bfTimeout       time.Duration
+		pageImageBudget int64
+		procImageBudget int64
+		pageFontBudget  int64
+		procFontBudget  int64
+		hiddenTrimAfter time.Duration
+		layoutPaintDoc  int
+		layoutPaintProc int64
+	}
+)
+
+func saveDesktopBudgets() {
+	budgetBaseOnce.Do(func() {
+		budgetBase.scratchQuiet = scratchQuiet
+		budgetBase.tileBudget = tileBudget
+		budgetBase.lowBudget = lowBudget
+		budgetBase.paintCacheMax = paintCacheMax
+		budgetBase.bfProcBudget = bfProcBudget
+		budgetBase.bfMobileBase = bfMobileBase
+		budgetBase.bfPressureLow = bfPressureLowers
+		budgetBase.bfMaxEntries = bfMaxEntries
+		budgetBase.bfTimeout = bfTimeout
+		budgetBase.pageImageBudget = pageImageBudget.Load()
+		budgetBase.procImageBudget = procImageBudget.Load()
+		budgetBase.pageFontBudget = pageFontBudget.Load()
+		budgetBase.procFontBudget = procFontBudget.Load()
+		budgetBase.hiddenTrimAfter = hiddenTrimAfter
+		budgetBase.layoutPaintDoc, budgetBase.layoutPaintProc = layout.PaintCacheBudgets()
+	})
+}
+
+func init() {
+	saveDesktopBudgets()
+	scaleBudgets(gctune.BudgetScale())
+}
+
+// ApplyMobileBudgets idempotently sets the process memory budgets from
+// the desktop baseline scaled by f (gctune.BudgetScale). Safe to call
+// after init (e.g. from OmbrineStart / OmbrineSetMemLimit on iOS) when
+// the host's memory limit arrives or changes.
+func ApplyMobileBudgets(f float64) {
+	saveDesktopBudgets()
+	budgetMu.Lock()
+	defer budgetMu.Unlock()
+	scratchQuiet = budgetBase.scratchQuiet
+	tileBudget = budgetBase.tileBudget
+	lowBudget = budgetBase.lowBudget
+	paintCacheMax = budgetBase.paintCacheMax
+	bfProcBudget = budgetBase.bfProcBudget
+	bfMobileBase = budgetBase.bfMobileBase
+	bfPressureLowers = budgetBase.bfPressureLow
+	bfMaxEntries = budgetBase.bfMaxEntries
+	bfTimeout = budgetBase.bfTimeout
+	pageImageBudget.Store(budgetBase.pageImageBudget)
+	procImageBudget.Store(budgetBase.procImageBudget)
+	pageFontBudget.Store(budgetBase.pageFontBudget)
+	procFontBudget.Store(budgetBase.procFontBudget)
+	hiddenTrimAfter = budgetBase.hiddenTrimAfter
+	layout.SetPaintCacheBudgets(budgetBase.layoutPaintDoc, budgetBase.layoutPaintProc)
+	if f > 0 && f < 1 {
+		hiddenTrimAfter = 10 * time.Second
+		scaleBudgets(f)
+	} else {
+		js.SetCodeCacheLimit(codeCacheBudget)
+	}
+}
 
 // EmulateMobileBudgets shrinks the process' memory budgets as on a phone
 // whose budget scale is f (gctune.BudgetScale: 1/8 for a 3 GB phone),
