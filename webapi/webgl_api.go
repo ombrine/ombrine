@@ -1124,9 +1124,10 @@ var glExtConsts = map[string][][2]any{
 
 var glExtNames = []string{"ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_color_buffer_float", "EXT_color_buffer_half_float",
 	"EXT_float_blend", "EXT_frag_depth", "EXT_shader_texture_lod", "EXT_sRGB", "EXT_texture_filter_anisotropic",
-	"KHR_parallel_shader_compile", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear",
-	"OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float",
-	"WEBGL_debug_renderer_info", "WEBGL_depth_texture", "WEBGL_draw_buffers", "WEBGL_lose_context"}
+	"KHR_parallel_shader_compile", "OES_element_index_uint", "OES_fbo_render_mipmap", "OES_standard_derivatives",
+	"OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float", "OES_texture_half_float_linear",
+	"OES_vertex_array_object", "WEBGL_color_buffer_float", "WEBGL_debug_renderer_info", "WEBGL_depth_texture",
+	"WEBGL_draw_buffers", "WEBGL_lose_context"}
 
 func (w *Window) installGLExtensions() {
 	u := js.Undefined

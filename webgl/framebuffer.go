@@ -223,7 +223,7 @@ func (c *Context) FramebufferTexture2D(target, attach, textarget uint32, t *Text
 		c.setError(INVALID_OPERATION)
 		return
 	}
-	if level < 0 || level > log2i(maxSizeFor(bind)) || (c.version == WebGL1 && level != 0) {
+	if level < 0 || level > log2i(maxSizeFor(bind)) || (c.version == WebGL1 && level != 0 && !c.ext["OES_fbo_render_mipmap"]) {
 		c.setError(INVALID_VALUE)
 		return
 	}
