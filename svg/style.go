@@ -512,27 +512,24 @@ func (st *styler) compute(n *dom.Node, parent *css.ComputedStyle) *css.ComputedS
 				st.storeShared(n, parent, cs, decls)
 			}
 		}
-		// CSS animations/transitions (style.Resolver.Override).
-		if st.r.Override != nil {
-			if o := st.r.Override(n, cs); o != nil {
-				cs = o
-			}
-		}
 		// SMIL animated properties and presentation attributes override
 		// everything at author level.
 		if st.rd != nil && st.rd.anim != nil {
-			if ad := st.animatedDecls(n, cs); len(ad) > 0 {
+			base := cs
+			if st.r.Override != nil {
+				if o := st.r.Override(n, base); o != nil {
+					base = o
+				}
+			}
+			if ad := st.animatedDecls(n, base); len(ad) > 0 {
 				all := make([]css.Declaration, 0, len(decls)+len(ad))
 				all = append(all, decls...)
 				all = append(all, ad...)
 				cs = st.r.Engine.Compute(el, all, parent, css.PseudoNone)
-				if st.r.Override != nil {
-					if o := st.r.Override(n, cs); o != nil {
-						cs = o
-					}
-				}
 			}
 		}
+		// CSS animations/transitions (Override) and forced dark mode.
+		cs = st.r.PostCompute(n, cs)
 	}
 	if st.r != nil && st.r.ForcedColors {
 		cs = st.r.ForcedColorsPass(n, cs, parent) // style/forced.go
