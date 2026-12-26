@@ -4,14 +4,12 @@
 - Threads (done 2026-12-24, coi-wasm): shared memories (sharedmem.Buffer
   reserved at the effective maximum), atomics, wait/notify across Stores,
   agent interrupts, growth seen by other agents, threads spec suite and a
-  wazero differential with threads. Open: the webapi bindings (coi):
-  WebAssembly.Memory({shared:true}) (TypeError without maximum, Chromium:
-  "If shared is true, maximum property should be defined."), memory.buffer
-  as a frozen, non-growable SharedArrayBuffer at the current length (a new
-  object after each grow with delta > 0 in this agent: the grow hook;
-  also re-check SharedBuffer().Len() on each .buffer read for growth by
-  other agents; grow(0) keeps the object), Config.Agent = rt.Agent(),
-  structured clone of shared memories (NewSharedMemory in the receiver).
+  wazero differential with threads. Webapi bindings also done (verified
+  2026-12-25: `webapi/wasm.go` and `webapi/wasm_classes.go` implement
+  `WebAssembly.Memory({shared:true})` maximum check, frozen fixed-length
+  and resizable `SharedArrayBuffer` buffers with grow-hook and cross-agent
+  length refresh, `grow(0)` identity, `Config.Agent = rt.Agent()`, and
+  structured clone via `NewSharedMemory`).
 - Milestone 2 (2026-12-24, wasm2): SIMD and relaxed SIMD, exception
   handling (exnref and legacy), tail calls, typed function references, GC,
   extended-const, multi-memory and memory64/table64 are implemented and on
