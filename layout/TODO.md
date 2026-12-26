@@ -1560,13 +1560,13 @@ whole on one page.
   browsing context (engine/frames.go isFrameElement, engine/pdfview.go
   isPDFEmbed), like an iframe. Layout still paints replEmbed as a white
   box and treats `<object>` as an ordinary container (its fallback
-  content shows). Needed: (1) paintrepl.go: call
-  `resource.FrameProvider.PaintFrame` for replEmbed too; (2) query.go
-  frameOf / hit testing: route input into replEmbed frames; (3) bands.go
-  volatileSig: frameSig for replEmbed; (4) replaced.go: `<object>` is a
-  replaced element (default 300x150, like replEmbed, children not
-  rendered) when the engine reports a nested browsing context for it
-  (e.g. a `resource.FrameProvider.HasFrame(n)` query), else fallback
+  content shows). Status: (1) paintrepl.go (`PaintFrame` for replEmbed)
+  and (3) bands.go (`frameSig` for replEmbed) Done (2026-12-25,
+  TestEmbedPaintFrameAndVolatileSig); still needed: (2) query.go
+  frameOf / hit testing: route input into replEmbed frames; (4) replaced.go:
+  `<object>` is a replaced element (default 300x150, like replEmbed,
+  children not rendered) when the engine reports a nested browsing context
+  for it (e.g. a `resource.FrameProvider.HasFrame(n)` query), else fallback
   content as today.
 
 ## Media (media pipeline agent, 2026-12-23)

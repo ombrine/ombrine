@@ -181,9 +181,9 @@ func (p *painter) paintReplaced(b *Box) {
 			p.c.Fill(path, gfx.NonZero, solid(css.Color{R: 255, G: 255, B: 255, A: 255}))
 		}
 	case replIframe, replEmbed:
-		if r.kind == replIframe && b.Node != nil {
+		if b.Node != nil {
 			// nested browsing context: the embedder paints the child
-			// document (resource.FrameProvider)
+			// document (resource.FrameProvider, including PDF <embed>)
 			if fp, ok := p.t.res.(resource.FrameProvider); ok && content.W() > 0 && content.H() > 0 {
 				p.clipContent(g)
 				if fp.PaintFrame(p.c, b.Node, content) {

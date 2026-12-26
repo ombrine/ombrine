@@ -1509,7 +1509,7 @@ func (t *Tree) volatileSig(it *ditem, gen int) uint64 {
 		replRange, replColor, replMeter, replProgress:
 	case replSVG:
 		return t.svgSig(it, gen)
-	case replIframe:
+	case replIframe, replEmbed:
 		return t.frameSig(it, gen)
 	case replVideo, replAudio:
 		return t.mediaSig(it, gen) // media.go
