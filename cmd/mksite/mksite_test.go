@@ -306,7 +306,7 @@ func TestSiteUSEnglishAndReleaseContent(t *testing.T) {
 	home := strings.Join(strings.Fields(pages["index.html"]), " ")
 	for _, want := range []string{
 		"early public release (0.2)",
-		`Cloudflare's "Verify you are human" check doesn't`,
+		`"Verify you are human" check doesn't`,
 	} {
 		if !strings.Contains(home, want) {
 			t.Errorf("index.html: missing %q", want)
@@ -327,7 +327,7 @@ func TestSiteUSEnglishAndReleaseContent(t *testing.T) {
 		"resizable thumbnails and outline sidebar",
 		"private tabs on Android",
 		"client-side window controls",
-		`Cloudflare's "Verify you are human" check doesn't`,
+		`"Verify you are human" check doesn't`,
 	} {
 		if !strings.Contains(feat, want) {
 			t.Errorf("features.html: missing %q", want)

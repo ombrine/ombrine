@@ -185,9 +185,9 @@ by the engine, not by an operating-system sandbox. Only video codecs and
 GPU drivers run in sandboxed helper processes.</li>
 <li>JavaScript and WebAssembly are interpreted, without a JIT, so large web
 apps and games can be slower than in Chrome.</li>
-<li>Sites behind Cloudflare and similar bot checks can take much longer
-than in Chrome to get through the check, and on some sites Cloudflare's
-"Verify you are human" check doesn't complete. This is being worked on.</li>
+<li>Ombrine presents itself as Firefox, which gets through Cloudflare's bot
+checks on the sites we tested; if a "Verify you are human" check doesn't
+complete, please report the site.</li>
 <li>WebGL renders in software by default; GPU rendering runs in a sandboxed
 helper only for sites you allow, on Linux.</li>
 <li>No extensions, by design, and no sync.</li>
@@ -197,6 +197,9 @@ video.</li>
 automatic updates, both by design.</li>
 <li>Android is an early preview: a signed APK you install yourself, with no
 app store and no automatic updates.</li>
+<li>iPhone and iPad are an early preview too: an unsigned <code>.ipa</code>
+you sign yourself, for now without sound, camera, microphone or GPU
+WebGL.</li>
 </ul>
 
 <h2 id="drm">No DRM, by design</h2>
@@ -216,6 +219,7 @@ Video and Spotify don't play. See the <a href="docs/faq.html#why-cant-i-watch-ne
 <tr><td>Windows</td><td>10 and later, amd64 and arm64</td><td></td></tr>
 <tr><td>macOS</td><td>12 and later, Apple silicon and Intel</td><td>One universal app, not notarized: allow it once with Open Anyway.</td></tr>
 <tr><td>Android</td><td>10 and later, 64-bit (arm64 and x86_64)</td><td>An early preview, installed from the APK file. Not on any app store. Includes private tabs, hardware video layers, and camera and microphone for video calls.</td></tr>
+<tr><td>iPhone and iPad</td><td>iOS and iPadOS 15 and later, 64-bit (arm64)</td><td>An early preview, published as an unsigned <code>.ipa</code> that you sign yourself (AltStore, SideStore, Sideloadly or Xcode). See the <a href="docs/ios-install.html">installation guide</a>.</td></tr>
 </tbody>
 </table>
 </div>

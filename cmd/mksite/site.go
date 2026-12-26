@@ -49,7 +49,7 @@ var manual = []docGroup{
 	{"Using Ombrine", []string{"getting-started", "ios-install", "browsing", "files-and-printing", "shortcuts", "command-line"}},
 	{"Privacy and security", []string{"privacy-security", "javascript", "content-blocker", "passwords", "profiles-containers", "updates", "privacy"}},
 	{"More features", []string{"calls", "text-mode", "assistant", "mcp"}},
-	{"Help", []string{"troubleshooting", "faq"}},
+	{"Help", []string{"troubleshooting", "faq", "roadmap"}},
 }
 
 // excludedDocs are neither rendered nor linked to.
