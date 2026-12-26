@@ -536,17 +536,17 @@ Use our implementation where it is the more secure one.
   carry the document as Initiator, TopLevel and InitiatorAddressSpace (they used the `<base>` URL
   and no TopLevel). Hardening asked by the review, for netload: in `cookieContext` treat a
   non-document request with an Initiator but no TopLevel as cross-site (only requests with neither
-  are browser-initiated), and make `cachePartition` (http.go) fail closed the same way. A
-  `DestTrack` destination would give `<track>` its Chromium `Sec-Fetch-Dest: track` (it uses
-  DestEmpty now).
+  are browser-initiated), and make `cachePartition` (http.go) fail closed the same way (needs
+  owner decision: conflicts with `Request.TopLevel` documented fallback to `Initiator` used by
+  existing callers/tests). A `DestTrack` destination would give `<track>` its Chromium
+  `Sec-Fetch-Dest: track` (it uses DestEmpty now).
 
 ## Requests from LEAD-PC / ICE (WebRTC, 2026-12-23; design e.5)
 - `Blocker` kind `webrtc` (STUN/TURN server URLs named by a page are checked against the content
   blocker before any packet is sent).
-- Access for the real `rtc.Net` (rtc/pc/netreal.go): the loader's resolver with its partitioned
-  state, the configured proxy (to switch ICE to TURN-over-TCP/TLS through CONNECT), and the
-  bad-port list and private/loopback address-space checks of localnet.go as exported helpers, so
-  WebRTC applies exactly the same rules (checked on the resolved IP at connect time).
+- Done (stale, verified 2026-12-25): `netload.DialContext`, `LookupNetIP`, `IsBadPort`,
+  `ClassifyIP` and `IsCloudMetadataIP` are exported and `rtc/pc/netreal.go` uses them with
+  `http.ProxyFromEnvironment` + CONNECT tunnels.
 
 ## Observer (observer.go)
 - `Loader.Observer` was added for the built-in MCP server's network
@@ -610,14 +610,11 @@ Use our implementation where it is the more secure one.
 
 ## Requests from contentblock (blocker review, 2026-12-23)
 
-- Preconnects ask the Blocker with `context.Background()` (preconnect.go,
-  around L176): pass the caller's ctx so the document's contentblock Page
-  (contentblock.WithPage) is there; rules with `$domain=`/`$third-party`
-  are decided without it today.
-- fetchHTTP asks the Blocker before the mixed-content / HSTS upgrade:
-  rules written for `https://` (`|https://ads.example/`) miss requests
-  that are upgraded afterwards. Upgrade first, then ask the Blocker with
-  the final URL (or ask again after an upgrade).
+- Done (stale, verified 2026-12-25): `preconnectTarget` already forwards
+  the caller's `ctx` to `Blocker` (`TestSecBlockerRewriteAndPreconnect`).
+- Done (stale, verified 2026-12-25): `fetchHTTP` and `preconnectTarget`
+  already re-check the `Blocker` after Mixed Content / HSTS / HTTPS-Only
+  upgrades (`TestSecBlockerRewriteAndPreconnect`).
 - No destination for pings: sendBeacon and `<a ping>` would need e.g. a
   `DestPing` (or an initiator type) so contentblock can apply `$ping` /
   `$beacon` rules (it maps the destination to TypePing in typeFor).
@@ -672,10 +669,9 @@ Use our implementation where it is the more secure one.
   preemptive HTTP auth, and get a cross-site cache ("xs:" frame marker)
   and network partition. about: initiators without the flag still count
   as the top-level document's own (the engine must set the flag).
-  **engine needs**: set `CrossSiteAncestor` in `docState.subRequest`,
-  frame navigations, workers, beacons, WebSocket/EventSource and the
-  secfetch requests (fetch/XHR) from the frame-chain walk that
-  `document.cookie` already does, and for sandboxed (opaque) documents.
+  **engine needs**: done (stale, verified 2026-12-25: engine sets
+  `CrossSiteAncestor` across `engine/isolation.go`, `resfetch.go`,
+  `scripts.go`, `frames.go`, `downloads.go`, `svgres.go`).
 - Done: subresource/frame redirect chains through another site lose
   SameSite Strict/Lax on the later hops (`Request.crossSiteChain`).
 - Done: unsafe-method invalidation only in the request's own cache
@@ -693,8 +689,8 @@ Use our implementation where it is the more secure one.
   gone). **profile needs**: clear paths that should forget preflights
   call `NetworkState.Clear` (they already do for DNS/TLS).
 - New: `HSTS.RemoveSite(site) int` (dynamic entries of the registrable
-  domain and its subdomains). **profile needs**: call it from
-  `Profile.ClearSite`.
+  domain and its subdomains). **profile needs**: done (stale, verified
+  2026-12-25: called from `profile/privacy.go` `ClearSiteData`).
 
 ## External TLS fuzzing findings (2026-12-24, tlsfix)
 
@@ -712,8 +708,8 @@ Use our implementation where it is the more secure one.
   `errors.Is(err, syscall.ECONNREFUSED)` does not match; the engine error
   page says "Unable to load page" instead of "Unable to connect" there
   (it never matched before either). A per-OS helper here would fix it.
-- **webapi needs** (already listed): `wsConnect` switching to
-  `Loader.DialWebSocket` gets ECH and the handshake bound for free.
+- **webapi needs**: done (stale, verified 2026-12-25: `webapi/network_ws.go`
+  uses `Loader.DialWebSocket`).
 
 ## Android (android-fixes, 2026-12-24)
 Under the Android shell (`internal/androidenv.Active()`; the x86_64
