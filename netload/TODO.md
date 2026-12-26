@@ -531,8 +531,7 @@ Use our implementation where it is the more secure one.
 
 ## Media streams (media pipeline agent, 2026-12-23)
 - Done (2026-12-25): `DestMedia` streams (`FetchStream`, non-Live, non-Download) now reset their `fetchTimer` on every chunk read (`Stream.idleTimeout` in stream.go/download.go/netload.go), so active progressive `<video>/<audio>` downloads outlive `Loader.Timeout` while stalled ones still time out with `ErrTimeout`.
-- Media requests carry `Range: bytes=0-` like Chromium (206 responses);
-  check that the HTTP cache stores and serves them (not verified).
+- Done (2026-12-25): verified HTTP cache does not store 206 responses (`storable` in cache.go), and `httpHop` (http.go) now bypasses cache lookup when the request carries a `Range` header so a cached 200 never breaks media seek/resume or script Range fetches.
 - Security review CK-1..CK-3 (fixed on the webapi side): `<video>/<audio>/<track>` requests now
   carry the document as Initiator, TopLevel and InitiatorAddressSpace (they used the `<base>` URL
   and no TopLevel). Hardening asked by the review, for netload: in `cookieContext` treat a

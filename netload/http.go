@@ -535,7 +535,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, earlier 
 	if opaquePartition(basePartition) {
 		cache = nil // opaque top-level documents share no cache (isolation.go)
 	}
-	if cache != nil && method == "GET" && mode != CacheNoStore && mode != CacheReload {
+	if cache != nil && method == "GET" && mode != CacheNoStore && mode != CacheReload && hreq.Header.Get("Range") == "" {
 		cached = cache.lookupIn(partition, u, hreq.Header)
 	}
 	now := time.Now

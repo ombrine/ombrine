@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"weak"
@@ -223,5 +227,60 @@ func TestMediaStreamIdleTimeout(t *testing.T) {
 	_, err = readAllStream(resp, st)
 	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		t.Fatalf("stalled media stream: err=%v, want ErrTimeout / DeadlineExceeded", err)
+	}
+}
+
+// Fix 4 (19b): a cached 200 response must not answer a Range request
+// (such as media resume/seek or script Range fetches).
+func TestCacheDoesNotServe200ToRangeRequest(t *testing.T) {
+	const payload = "0123456789abcdefghij"
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Cache-Control", "max-age=3600")
+		w.Header().Set("Accept-Ranges", "bytes")
+		if rng := r.Header.Get("Range"); strings.HasPrefix(rng, "bytes=") {
+			startStr, _, _ := strings.Cut(strings.TrimPrefix(rng, "bytes="), "-")
+			start, err := strconv.Atoi(startStr)
+			if err == nil && start >= 0 && start < len(payload) {
+				part := payload[start:]
+				w.Header().Set("Content-Range", "bytes "+strconv.Itoa(start)+"-"+strconv.Itoa(len(payload)-1)+"/"+strconv.Itoa(len(payload)))
+				w.WriteHeader(http.StatusPartialContent)
+				io.WriteString(w, part)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, payload)
+	}))
+	defer srv.Close()
+
+	l := NewLoader()
+	u := mustURL(t, srv.URL+"/video.mp4")
+
+	// First: plain GET caches the 200 OK response.
+	r1, err := l.Fetch(context.Background(), Request{URL: u, Dest: DestMedia})
+	if err != nil || r1.Status != 200 || string(r1.Body) != payload {
+		t.Fatalf("initial GET: err=%v status=%d body=%q", err, r1.Status, r1.Body)
+	}
+
+	// Second: Range request must bypass the cached 200 and get 206 from offset 10.
+	r2, err := l.Fetch(context.Background(), Request{
+		URL:    u,
+		Dest:   DestMedia,
+		Header: http.Header{"Range": {"bytes=10-"}},
+	})
+	if err != nil || r2.Status != http.StatusPartialContent || string(r2.Body) != payload[10:] || r2.FromCache {
+		t.Fatalf("Range GET: err=%v status=%d fromCache=%v body=%q, want 206 %q",
+			err, r2.Status, r2.FromCache, r2.Body, payload[10:])
+	}
+
+	// Third: 206 was not stored over the 200; a plain GET still hits the 200 cache.
+	r3, err := l.Fetch(context.Background(), Request{URL: u, Dest: DestMedia})
+	if err != nil || r3.Status != 200 || string(r3.Body) != payload || !r3.FromCache {
+		t.Fatalf("subsequent plain GET: err=%v status=%d fromCache=%v body=%q", err, r3.Status, r3.FromCache, r3.Body)
+	}
+	if hits.Load() != 2 {
+		t.Errorf("server hits = %d, want 2", hits.Load())
 	}
 }
