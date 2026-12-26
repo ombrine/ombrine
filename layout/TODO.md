@@ -1551,7 +1551,9 @@ whole on one page.
 - Leftover: an iframe whose used scheme differs from its embedder should
   get a transparent canvas only when both match (css-color-adjust "opaque
   canvas" rule); today a dark iframe document always paints #121212.
-- Leftover: <meter> low/high/optimum regions all paint the "good" colour.
+- Done (2026-12-25): `<meter>` low/high/optimum regions paint optimum,
+  suboptimal and even-less-good colours in light and dark schemes
+  (`colorscheme.go`, `paintrepl.go` `meterRegionColor`; TestMeterRegions).
 
 ## PDF viewer in `<embed>`/`<object>` (feat-pdfview, 2026-12-23)
 - The engine gives `<embed>`/`<object>` elements showing a PDF a nested

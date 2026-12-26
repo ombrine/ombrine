@@ -31,6 +31,8 @@ type ctlColors struct {
 	trackBorder css.Color // range and progress track border
 	meterBorder css.Color
 	meterGood   css.Color // meter optimum value
+	meterWarn   css.Color // meter suboptimal value
+	meterBad    css.Color // meter even-less-good value
 }
 
 var (
@@ -44,6 +46,8 @@ var (
 		trackBorder: css.Color{R: 0xb2, G: 0xb2, B: 0xb2, A: 255},
 		meterBorder: css.Color{R: 0xcb, G: 0xcb, B: 0xcb, A: 255},
 		meterGood:   css.Color{R: 0x10, G: 0x7c, B: 0x10, A: 255},
+		meterWarn:   css.Color{R: 0xf7, G: 0xa0, B: 0x00, A: 255},
+		meterBad:    css.Color{R: 0xd1, G: 0x34, B: 0x38, A: 255},
 	}
 	ctlDark = ctlColors{
 		border:      css.Color{R: 0x85, G: 0x85, B: 0x85, A: 255},
@@ -55,6 +59,8 @@ var (
 		trackBorder: css.Color{R: 0x85, G: 0x85, B: 0x85, A: 255},
 		meterBorder: css.Color{R: 0x85, G: 0x85, B: 0x85, A: 255},
 		meterGood:   css.Color{R: 0x74, G: 0xb3, B: 0x74, A: 255},
+		meterWarn:   css.Color{R: 0xe6, G: 0xc2, B: 0x5c, A: 255},
+		meterBad:    css.Color{R: 0xe5, G: 0x73, B: 0x73, A: 255},
 	}
 )
 

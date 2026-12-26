@@ -633,19 +633,33 @@ func (p *painter) paintRange(b *Box, r geom.Rect) {
 }
 
 func (p *painter) paintMeter(b *Box, r geom.Rect) {
-	mn := attrFloat(b, "min", 0)
-	mx := attrFloat(b, "max", 1)
-	if mx <= mn {
-		mx = mn + 1
-	}
-	val := attrFloat(b, "value", mn)
-	t := math.Max(0, math.Min(1, (val-mn)/(mx-mn)))
 	// Chromium: a pill half the box height, centred, with a 1px border
 	pal := p.t.ctl(b.Style)
-	col, border := pal.meterGood, pal.meterBorder
 	progress := b.repl.kind == replProgress
+	var t float64
+	var col, border css.Color
 	if progress {
+		mx := attrFloat(b, "max", 1)
+		if !(mx > 0) {
+			mx = 1
+		}
+		val := attrFloat(b, "value", 0)
+		t = math.Max(0, math.Min(1, val/mx))
 		col, border = pal.accentOf(b.Style), pal.trackBorder
+	} else {
+		mn := attrFloat(b, "min", 0)
+		mx := attrFloat(b, "max", 1)
+		if mx < mn {
+			mx = mn
+		}
+		val := math.Max(mn, math.Min(mx, attrFloat(b, "value", 0)))
+		if mx > mn {
+			t = (val - mn) / (mx - mn)
+		}
+		low := math.Max(mn, math.Min(mx, attrFloat(b, "low", mn)))
+		high := math.Max(low, math.Min(mx, attrFloat(b, "high", mx)))
+		opt := math.Max(mn, math.Min(mx, attrFloat(b, "optimum", (mn+mx)/2)))
+		col, border = meterRegionColor(pal, val, low, high, opt), pal.meterBorder
 	}
 	cy, bh := r.Min.Y+r.H()/2, r.H()/2
 	bar := geom.Rect{Min: geom.Pt(r.Min.X, cy-bh/2), Max: geom.Pt(r.Max.X, cy+bh/2)}
@@ -670,6 +684,33 @@ func (p *painter) paintMeter(b *Box, r geom.Rect) {
 		p.c.Fill(roundRectPath(bar, radii), gfx.NonZero, solid(col))
 		p.c.Restore()
 	}
+}
+
+// meterRegionColor selects the optimum, suboptimal or even-less-good
+// bar colour for a <meter> (HTML §4.10.14 / Blink GetGaugeRegion).
+func meterRegionColor(pal *ctlColors, val, low, high, opt float64) css.Color {
+	if opt < low {
+		if val <= low {
+			return pal.meterGood
+		}
+		if val <= high {
+			return pal.meterWarn
+		}
+		return pal.meterBad
+	}
+	if opt > high {
+		if val >= high {
+			return pal.meterGood
+		}
+		if val >= low {
+			return pal.meterWarn
+		}
+		return pal.meterBad
+	}
+	if val >= low && val <= high {
+		return pal.meterGood
+	}
+	return pal.meterWarn
 }
 
 // ---------------------------------------------------------------------------
