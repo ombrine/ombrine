@@ -70,11 +70,18 @@ func (ds *docState) dispatch(target *dom.Node, ev *dom.Event) bool {
 	if kd, isKey := ev.Detail.(*KeyDetail); isKey && ev.Type == "keydown" {
 		key = kd.Key
 	}
+	middleDown := false
+	if md, isMouse := ev.Detail.(*MouseDetail); isMouse && md.Button == 1 && (ev.Type == "mousedown" || ev.Type == "pointerdown") {
+		middleDown = true
+	}
 	if AdaptEvent != nil {
 		AdaptEvent(ev)
 	}
 	ok := true
 	ds.p.safely("dispatch "+ev.Type, func() { ok = ds.win.DispatchEvent(target, ev) })
+	if middleDown && ev.DefaultPrevented() {
+		ds.p.plat.middle = nil // preventDefault() on middle mousedown suppresses PRIMARY paste
+	}
 	ds.smilTrigger(target, ev.Type, key) // SMIL event-based begin/end (smil.go)
 	if ds.ipage != nil {
 		ds.ipageEvent(target, ev, key) // internal page channel (internalchannel.go)

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"browser/internal/gctune"
+	"browser/platform"
 )
 
 // TestShowOutOfMemoryRecountAfterForceGC verifies that showOutOfMemory
@@ -119,4 +120,39 @@ func TestReferrerModuleImportAndSrcdoc(t *testing.T) {
 		"b": "SELF/dir/a.js?k=a",
 		"c": "SELF/p?q=1",
 	})
+}
+
+// TestMiddleClickPasteRespectsPreventDefault verifies that calling
+// preventDefault() on a middle-button mousedown suppresses PRIMARY paste.
+func TestMiddleClickPasteRespectsPreventDefault(t *testing.T) {
+	s := newServer(t, map[string]string{
+		"/p": `<!doctype html><body style="margin:0;font-size:20px">
+<input id=blocked value="ab" style="font-size:20px">
+<input id=allowed value="cd" style="font-size:20px">
+<script>
+document.getElementById("blocked").addEventListener("mousedown", function(e) {
+  if (e.button === 1) e.preventDefault();
+});
+</script></body>`,
+	})
+	ps := &fakePrimary{read: "PASTE"}
+	tp := newWebPage(t, func(c *Config) { c.Primary = ps })
+	tp.load(s.URL + "/p")
+
+	x, y := tp.center("blocked")
+	tp.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseMove})
+	tp.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseDown, Button: platform.ButtonMiddle, Buttons: 4})
+	tp.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseUp, Button: platform.ButtonMiddle})
+	tp.idle()
+	// Also test unblocked field right after to confirm PRIMARY paste works and gives the goroutine time.
+	x2, y2 := tp.center("allowed")
+	tp.SendInput(platform.MouseEvent{X: x2, Y: y2, Kind: platform.MouseMove})
+	tp.SendInput(platform.MouseEvent{X: x2, Y: y2, Kind: platform.MouseDown, Button: platform.ButtonMiddle, Buttons: 4})
+	tp.SendInput(platform.MouseEvent{X: x2, Y: y2, Kind: platform.MouseUp, Button: platform.ButtonMiddle})
+	tp.waitFor("allowed paste", func(d *Doc) bool { return d.Document().GetElementByID("allowed").Value() == "cdPASTE" })
+	var blockedVal string
+	tp.do(func(d *Doc) { blockedVal = d.Document().GetElementByID("blocked").Value() })
+	if blockedVal != "ab" {
+		t.Fatalf("blocked input value = %q, want %q (preventDefault ignored)", blockedVal, "ab")
+	}
 }
