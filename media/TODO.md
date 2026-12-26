@@ -50,7 +50,7 @@ frame processor already trimmed with DiscardFront).
   block at -6.5 ms). Chromium's WebM byte stream parser keeps block timestamps (buffered 0–1.021 s
   for testdata/oracle/media/tone.webm; ours 0–1.0145 s after partial append window trimming) and
   discards the codec delay in the decoder. Oracle case media/mse-opus shows the difference.
-- media/codec/audio: the Decoder interface does not say who owns the returned *Buffer; the Opus
+- DONE (2026-12-25: documented on Decoder.Decode and Concealer.Conceal in media/codec/audio/audio.go): media/codec/audio: the Decoder interface does not say who owns the returned *Buffer; the Opus
   decoder reuses it across Decode calls (the pipeline queued aliases, so playback skipped 60% of
   the audio and ended early). The pipeline now copies each buffer; please document the contract
   ("valid until the next Decode call") in audio.go.

@@ -61,6 +61,9 @@ type Decoder interface {
 	// Decode decodes one sample. It may return nil with no error (decoder
 	// priming, e.g. the first Opus pre-skip or AAC/MP3 encoder delay).
 	// Output PTS is the sample's PTS adjusted for trimmed priming.
+	// The returned Buffer and its Data slice may be reused by the decoder
+	// and stay valid only until the next Decode, Conceal, Flush, Configure
+	// or Close call; callers that retain them must copy.
 	Decode(s media.Sample) (*Buffer, error)
 	// Flush resets inter-sample state (before a seek).
 	Flush()
@@ -192,6 +195,8 @@ func (b *Buffer) LayoutOf() Layout {
 // Concealer is optionally implemented by decoders that can synthesise
 // audio for a lost or undecodable sample (Opus PLC). The pipeline calls
 // it instead of leaving a gap when Decode fails or a sample is missing.
+// The returned Buffer and its Data slice follow the same ownership rules
+// as Decoder.Decode (valid until the next decoder call).
 type Concealer interface {
 	Conceal(d time.Duration) (*Buffer, error)
 }
