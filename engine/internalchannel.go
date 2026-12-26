@@ -452,6 +452,8 @@ func (ds *docState) ipageMorph(src string, scope *dom.Node, auto, toast bool) {
 		return
 	}
 	m := &morpher{ds: ds, scope: scope, auto: auto}
+	prevFocus := ds.doc.Focused()
+	fb := captureFocusFallback(prevFocus)
 	if or.LocalName != nr.LocalName {
 		m.replace(or, nr)
 	} else {
@@ -470,9 +472,17 @@ func (ds *docState) ipageMorph(src string, scope *dom.Node, auto, toast bool) {
 		// content: hold input for a moment (channelInputOK)
 		ds.ipage.shiftAt = time.Now()
 	}
-	// focus and editing state
+	// focus and editing state: if the focused control was removed (dom's
+	// RemoveChild clears Document.Focused when an ancestor leaves), move
+	// focus to the matching control of the next (or previous) surviving
+	// sibling row as Chromium does.
 	if f := ds.doc.Focused(); f != nil && !f.IsConnected() {
 		ds.doc.SetFocus(nil, false)
+	}
+	if prevFocus != nil && !prevFocus.IsConnected() && ds.doc.Focused() == nil && m.autofocus == nil && fb != nil {
+		if target := fb.resolve(); target != nil {
+			ds.focus(target, fb.visible)
+		}
 	}
 	if n := ds.in.editNode; n != nil {
 		if !n.IsConnected() || ds.doc.Focused() != n {
@@ -489,6 +499,106 @@ func (ds *docState) ipageMorph(src string, scope *dom.Node, auto, toast bool) {
 		ds.ipageToast()
 	}
 	ds.p.dirty = true
+}
+
+type focusLevel struct {
+	next []*dom.Node
+	prev []*dom.Node
+}
+
+type focusFallback struct {
+	tag, name, val string
+	visible        bool
+	levels         []focusLevel
+}
+
+// captureFocusFallback records the sibling elements around f's ancestors
+// before an in-place morph so focus can move to the next (or previous)
+// surviving row if f is removed.
+func captureFocusFallback(f *dom.Node) *focusFallback {
+	if f == nil || !f.IsConnected() {
+		return nil
+	}
+	fb := &focusFallback{
+		tag:     f.LocalName,
+		name:    f.GetAttr("name"),
+		val:     f.GetAttr("value"),
+		visible: f.HasState(dom.StateFocusVisible),
+	}
+	for anc, depth := f, 0; anc != nil && depth < 16; anc, depth = anc.Parent, depth+1 {
+		if anc.Parent == nil || anc.Parent.Type != dom.ElementNode || anc.LocalName == "body" {
+			break
+		}
+		var lvl focusLevel
+		for c := anc.NextSibling; c != nil && len(lvl.next) < 8; c = c.NextSibling {
+			if c.Type == dom.ElementNode {
+				lvl.next = append(lvl.next, c)
+			}
+		}
+		for c := anc.PrevSibling; c != nil && len(lvl.prev) < 8; c = c.PrevSibling {
+			if c.Type == dom.ElementNode {
+				lvl.prev = append(lvl.prev, c)
+			}
+		}
+		if len(lvl.next) > 0 || len(lvl.prev) > 0 {
+			fb.levels = append(fb.levels, lvl)
+		}
+	}
+	return fb
+}
+
+// resolve finds the best focusable control in the nearest surviving
+// next (else previous) sibling row recorded before morphing.
+func (fb *focusFallback) resolve() *dom.Node {
+	for _, lvl := range fb.levels {
+		for _, sibs := range [][]*dom.Node{lvl.next, lvl.prev} {
+			for _, sib := range sibs {
+				if !sib.IsConnected() {
+					continue
+				}
+				if t := fb.pickControl(sib); t != nil {
+					return t
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (fb *focusFallback) pickControl(root *dom.Node) *dom.Node {
+	var exact, sameKind, first *dom.Node
+	steps := 0
+	root.Walk(func(n *dom.Node) bool {
+		steps++
+		if exact != nil || steps > 512 {
+			return false
+		}
+		if n.Type != dom.ElementNode || n.IsDisabled() || !n.IsFocusable() {
+			return true
+		}
+		if first == nil {
+			first = n
+		}
+		if n.LocalName == fb.tag {
+			if fb.name != "" || fb.val != "" {
+				if n.GetAttr("name") == fb.name && n.GetAttr("value") == fb.val {
+					exact = n
+					return false
+				}
+			}
+			if sameKind == nil && (fb.name == "" || n.GetAttr("name") == fb.name) {
+				sameKind = n
+			}
+		}
+		return true
+	})
+	if exact != nil {
+		return exact
+	}
+	if sameKind != nil {
+		return sameKind
+	}
+	return first
 }
 
 // replace swaps old for the (foreign) node nw.
