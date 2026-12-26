@@ -453,6 +453,60 @@ func sniffWebM(b []byte) bool {
 	return false
 }
 
+var (
+	mp3Rates       = [16]int{0, 32000, 40000, 48000, 56000, 64000, 80000, 96000, 112000, 128000, 160000, 192000, 224000, 256000, 320000, 0}
+	mp25Rates      = [16]int{0, 8000, 16000, 24000, 32000, 40000, 48000, 56000, 64000, 80000, 96000, 112000, 128000, 144000, 160000, 0}
+	mp3SampleRates = [4]int{44100, 48000, 32000, 0}
+)
+
+// matchMP3Header implements WHATWG mimesniff §6.2.1 "match an mp3 header".
+func matchMP3Header(b []byte, s int) bool {
+	if len(b)-s < 4 {
+		return false
+	}
+	if b[s] != 0xff || b[s+1]&0xe0 != 0xe0 {
+		return false
+	}
+	layer := (b[s+1] & 0x06) >> 1
+	if layer == 0 {
+		return false
+	}
+	if (b[s+2]&0xf0)>>4 == 15 {
+		return false
+	}
+	if (b[s+2]&0x0c)>>2 == 3 {
+		return false
+	}
+	return (4-layer)&3 == 3
+}
+
+// sniffMP3 implements WHATWG mimesniff §6.2.1 "matches the signature for
+// MP3 without ID3".
+func sniffMP3(b []byte) bool {
+	if !matchMP3Header(b, 0) {
+		return false
+	}
+	version := (b[1] & 0x18) >> 3
+	bitrateIdx := (b[2] & 0xf0) >> 4
+	var bitrate int
+	if version&0x01 == 0 {
+		bitrate = mp25Rates[bitrateIdx]
+	} else {
+		bitrate = mp3Rates[bitrateIdx]
+	}
+	freq := mp3SampleRates[(b[2]&0x0c)>>2]
+	pad := int((b[2] & 0x02) >> 1)
+	scale := 144
+	if version == 1 {
+		scale = 72
+	}
+	skip := (bitrate*scale)/freq + pad
+	if skip < 4 || skip > len(b) {
+		return false
+	}
+	return matchMP3Header(b, skip)
+}
+
 func sniffAV(b []byte) string {
 	if m := matchTable(avPatterns, b); m != "" {
 		return m
@@ -462,6 +516,9 @@ func sniffAV(b []byte) string {
 	}
 	if sniffWebM(b) {
 		return "video/webm"
+	}
+	if sniffMP3(b) {
+		return "audio/mpeg"
 	}
 	return ""
 }

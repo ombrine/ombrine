@@ -112,3 +112,53 @@ func TestSniffMIME(t *testing.T) {
 		t.Error("SniffFont/SniffImage")
 	}
 }
+
+// WHATWG MIME Sniffing §6.2.1: MP3 without ID3 tag (two consecutive
+// valid MPEG Layer III frame headers at the computed frame boundary).
+func TestSniffMP3WithoutID3(t *testing.T) {
+	makeFrames := func(hdr [4]byte, frameLen int, second [4]byte) []byte {
+		b := make([]byte, frameLen+4)
+		copy(b[0:4], hdr[:])
+		copy(b[frameLen:frameLen+4], second[:])
+		return b
+	}
+	// MPEG-1 (version=3 -> 0xFB), Layer III (layer=1), 128 kbps (idx=9),
+	// 44100 Hz (idx=0), pad=0 -> floor(128000*144/44100)+0 = 417 bytes.
+	hdr128 := [4]byte{0xff, 0xfb, 0x90, 0x00}
+	mp3 := makeFrames(hdr128, 417, hdr128)
+
+	// Same with padding=1 -> 418 bytes.
+	hdrPad := [4]byte{0xff, 0xfb, 0x92, 0x00}
+	mp3Pad := makeFrames(hdrPad, 418, hdr128)
+
+	// MPEG-2 (version=2 -> 0xF3), Layer III (layer=1), 64 kbps (idx=8 -> mp25Rates[8]=64000),
+	// 44100 Hz (idx=0), pad=0 -> floor(64000*144/44100) = 208 bytes.
+	hdrV2 := [4]byte{0xff, 0xf3, 0x80, 0x00}
+	mp3V2 := makeFrames(hdrV2, 208, hdrV2)
+
+	for _, tc := range []struct {
+		name, header string
+		noSniff      bool
+		data         []byte
+		want         string
+	}{
+		{"mp3 no type", "", false, mp3, "audio/mpeg"},
+		{"mp3 padded", "", false, mp3Pad, "audio/mpeg"},
+		{"mp3 mpeg2", "", false, mp3V2, "audio/mpeg"},
+		{"mp3 audio context", "audio/ogg", false, mp3, "audio/mpeg"},
+		{"mp3 apache text/plain", "text/plain", false, mp3, "audio/mpeg"},
+		{"mp3 nosniff audio", "audio/ogg", true, mp3, "audio/ogg"},
+		{"mp3 octet-stream kept", "application/octet-stream", false, mp3, "application/octet-stream"},
+		{"truncated single frame", "", false, mp3[:417], "application/octet-stream"},
+		{"bad second sync", "", false, makeFrames(hdr128, 417, [4]byte{0x00, 0x00, 0x00, 0x00}), "application/octet-stream"},
+		{"layer II rejected", "", false, makeFrames([4]byte{0xff, 0xfd, 0x90, 0x00}, 417, [4]byte{0xff, 0xfd, 0x90, 0x00}), "application/octet-stream"},
+		{"reserved bitrate", "", false, makeFrames([4]byte{0xff, 0xfb, 0xf0, 0x00}, 417, hdr128), "application/octet-stream"},
+		{"reserved samplerate", "", false, makeFrames([4]byte{0xff, 0xfb, 0x9c, 0x00}, 417, hdr128), "application/octet-stream"},
+		{"zero bitrate", "", false, makeFrames([4]byte{0xff, 0xfb, 0x00, 0x00}, 4, hdr128), "application/octet-stream"},
+		{"short 3 bytes", "", false, []byte{0xff, 0xfb, 0x90}, "text/plain"},
+	} {
+		if got := SniffMIME(tc.header, tc.noSniff, tc.data); got != tc.want {
+			t.Errorf("%s: SniffMIME = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
