@@ -68,11 +68,13 @@ func (ds *docState) fetchSubPrio(u *url.URL, dest netload.Destination, prio int)
 		return cspBlockedFuture(u)
 	}
 	pk := preloadKey{dest, preloadKeyURL(u)}
-	if f, ok := ds.preloads[pk]; ok && ds.preloadRefOK(f) && // fetched with this referrer policy (referrer.go)
-		ds.preloadSRIOK(f, ri.integrity) { // and integrity metadata (sri.go)
-		delete(ds.preloads, pk)
-		ds.untrackPreload(f)
-		return f
+	if ds.ref.nextRef == nil {
+		if f, ok := ds.preloads[pk]; ok && ds.preloadRefOK(f) && // fetched with this referrer policy (referrer.go)
+			ds.preloadSRIOK(f, ri.integrity) { // and integrity metadata (sri.go)
+			delete(ds.preloads, pk)
+			ds.untrackPreload(f)
+			return f
+		}
 	}
 	if ds.resCount >= maxResourcesPerDoc || ds.resBytes >= maxBytesPerDoc {
 		f := newFuture(key)
@@ -98,10 +100,11 @@ func (ds *docState) fetchSubPrio(u *url.URL, dest netload.Destination, prio int)
 // TopLevel lets netload apply the mixed content rules of the top-level
 // document to about:blank/srcdoc frames, whose own URL is not https.
 func (ds *docState) subRequest(u *url.URL, dest netload.Destination) netload.Request {
+	refURL, noRef := ds.reqRefURL()
 	return netload.Request{URL: u, Dest: dest, Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace,
 		CrossSiteAncestor: ds.crossSiteAncestor(), // isolation.go
 		ReferrerPolicy:    ds.reqRefPolicy(""),    // referrer.go
-		Referrer:          ds.refURL(), NoReferrer: ds.refNone(),
+		Referrer:          refURL, NoReferrer: noRef,
 	}
 }
 

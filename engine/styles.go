@@ -42,6 +42,9 @@ type sheetLoad struct {
 	provKnown bool
 	finalURL  string
 	clean     bool
+	// refPolicy is the response's Referrer-Policy header ("" = default
+	// strict-origin-when-cross-origin), used for @import requests from this sheet.
+	refPolicy string
 	// integrity is the <link>'s SRI metadata when the fetch started (sri.go)
 	integrity string
 }
@@ -66,6 +69,9 @@ func (ds *docState) recordSheetProv(sl *sheetLoad, sheet *css.Stylesheet) {
 		}
 		if resp != nil && resp.URL != nil {
 			sl.finalURL = resp.URL.String()
+		}
+		if resp != nil && resp.Header != nil {
+			sl.refPolicy = netload.ParseReferrerPolicy(strings.Join(resp.Header.Values("Referrer-Policy"), ","))
 		}
 	}
 	if sheet == nil {
@@ -330,13 +336,13 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 		}
 		sl.sheet = sheet
 		ds.res.SetLinkedSheet(sl.link, sheet)
-		ds.loadImports(sheet, sl.depth+1, []string{sl.href})
+		ds.loadImportsFrom(sheet, sl.depth+1, []string{sl.href}, sl.finalURL, sl.refPolicy, true)
 		ds.sheetsChanged()
 		ds.fireSimple(sl.link, "load")
 		return
 	} else if sl.imp != nil {
 		sl.imp.Sheet = sheet
-		ds.loadImports(sheet, sl.depth+1, append(sl.chain[:len(sl.chain):len(sl.chain)], sl.href))
+		ds.loadImportsFrom(sheet, sl.depth+1, append(sl.chain[:len(sl.chain):len(sl.chain)], sl.href), sl.finalURL, sl.refPolicy, true)
 		ds.res.Engine.Invalidate()
 		ds.res.Invalidate()
 	}
@@ -349,11 +355,34 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 // loaded (a sheet importing itself k times used to cost k+k^2+...+k^5
 // fetches and parses).
 func (ds *docState) loadImports(sheet *css.Stylesheet, depth int, chain []string) {
+	if sl := ds.sheetProv[sheet]; sl != nil {
+		ds.loadImportsFrom(sheet, depth, chain, sl.finalURL, sl.refPolicy, true)
+		return
+	}
+	ds.loadImportsFrom(sheet, depth, chain, "", "", false)
+}
+
+func (ds *docState) loadImportsFrom(sheet *css.Stylesheet, depth int, chain []string, refRaw, refPol string, hasRef bool) {
 	if sheet == nil || depth > maxImportDepth {
 		return
 	}
 	if sheet.BaseURL != "" {
 		chain = append(chain[:len(chain):len(chain)], sheet.BaseURL)
+	}
+	var refU *url.URL
+	if hasRef {
+		raw := refRaw
+		if raw == "" {
+			raw = sheet.BaseURL
+		}
+		if raw != "" {
+			if pu, err := netload.ParseURL(raw); err == nil && (strings.EqualFold(pu.Scheme, "http") || strings.EqualFold(pu.Scheme, "https")) {
+				refU = pu
+			}
+		}
+		if refU != nil {
+			defer ds.pushRefSource(refU, refPol)()
+		}
 	}
 	for _, imp := range sheet.Imports {
 		if imp == nil || imp.Sheet != nil || ds.imports[imp] != nil || imp.URL == "" {

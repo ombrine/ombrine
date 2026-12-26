@@ -45,9 +45,14 @@ import (
 type refState struct {
 	policy   string // the document's referrer policy ("" = strict-origin-when-cross-origin)
 	referrer string // document.referrer
-	// next is the policy of the element whose fetch is being started
-	// (withRefPolicy); "" outside one
-	next string
+	// next is the policy of the element or stylesheet whose fetch is being
+	// started (withRefPolicy / pushRefSource); when nextSet is true, next
+	// overrides the document policy even when empty (default policy).
+	next    string
+	nextSet bool
+	// nextRef, when non-nil, overrides the request's referrer URL (e.g. an
+	// external stylesheet's URL for its @import requests).
+	nextRef *url.URL
 }
 
 // Referrer implements webapi.Referrerer (document.referrer).
@@ -69,16 +74,40 @@ func canonRefPolicy(p string) string {
 }
 
 // reqRefPolicy is the referrer policy of a request of ds: explicit if
-// set, else the policy of the element whose fetch is being started, else
-// the document's.
+// set, else the policy of the element or stylesheet whose fetch is being
+// started, else the document's.
 func (ds *docState) reqRefPolicy(explicit string) string {
 	if explicit != "" {
 		return explicit
+	}
+	if ds.ref.nextSet {
+		return ds.ref.next
 	}
 	if ds.ref.next != "" {
 		return ds.ref.next
 	}
 	return ds.ref.policy
+}
+
+// reqRefURL returns the referrer URL override and no-referrer flag for a
+// subresource request of ds.
+func (ds *docState) reqRefURL() (*url.URL, bool) {
+	if ds.refNone() {
+		return nil, true
+	}
+	if ds.ref.nextRef != nil {
+		return ds.ref.nextRef, false
+	}
+	return ds.refURL(), false
+}
+
+// pushRefSource sets an explicit referrer URL and policy ("" = default
+// strict-origin-when-cross-origin, not the document's policy) for a
+// stylesheet's subresource fetches, returning a restore function.
+func (ds *docState) pushRefSource(refURL *url.URL, policy string) func() {
+	oldNext, oldSet, oldRef := ds.ref.next, ds.ref.nextSet, ds.ref.nextRef
+	ds.ref.next, ds.ref.nextSet, ds.ref.nextRef = policy, true, refURL
+	return func() { ds.ref.next, ds.ref.nextSet, ds.ref.nextRef = oldNext, oldSet, oldRef }
 }
 
 // withRefPolicy runs fn (which starts the fetches of one element) with p

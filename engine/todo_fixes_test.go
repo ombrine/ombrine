@@ -58,3 +58,40 @@ func TestAbandonInterruptsLayout(t *testing.T) {
 		t.Fatal("document did not report Interrupted after Abandon (layout would not abort)")
 	}
 }
+
+// TestReferrerCSSImportUsesSheetURLAndPolicy verifies WPT
+// referrer-policy/css-integration/child-css behavior: @import fetches
+// from an external stylesheet use the importing sheet's URL and its
+// response's Referrer-Policy header rather than the document's.
+func TestReferrerCSSImportUsesSheetURLAndPolicy(t *testing.T) {
+	s := newRefServer(t, map[string]refPage{
+		"/p1": {body: `<!doctype html><head><meta name="referrer" content="origin"><link rel=stylesheet href="/ext.css?k=ext"></head><body>x</body>`},
+		"/ext.css": {
+			hdr:  map[string]string{"Referrer-Policy": "no-referrer"},
+			body: `@import url("/c1.css?k=c1");`,
+		},
+		"/c1.css": {body: `body{color:red}`},
+
+		"/p2": {body: `<!doctype html><head><meta name="referrer" content="no-referrer"><style>@import url("/mid.css?k=mid");</style></head><body>x</body>`},
+		"/mid.css": {
+			body: `@import url("/c2.css?k=c2");`,
+		},
+		"/c2.css": {body: `body{color:blue}`},
+	})
+
+	tp1 := newWebPage(t)
+	tp1.load(s.URL + "/p1?q=1")
+	tp1.waitRef(s, "ext", "c1")
+	s.expect(t, map[string]string{
+		"ext": "SELF/",
+		"c1":  "-",
+	})
+
+	tp2 := newWebPage(t)
+	tp2.load(s.URL + "/p2?q=1")
+	tp2.waitRef(s, "mid", "c2")
+	s.expect(t, map[string]string{
+		"mid": "-",
+		"c2":  "SELF/mid.css?k=mid",
+	})
+}
