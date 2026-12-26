@@ -68,18 +68,12 @@
   iframe.contentDocument is wrapped by the parent's realm, so exceptions its
   methods throw come from the wrong global (WPT
   dom/nodes/Document-createElementNS.html, ParentNode-querySelector-All-xht.xht).
-- ARCHITECTURE.md (`xml` row and the `### xml` contract) still says
-  "no DTD/entity expansion beyond predefined". The parser now expands internal
-  general entities from the internal subset, within strict budgets
-  (`Limits.MaxEntity*`), because Illustrator SVG exports need them. Whoever
-  owns ARCHITECTURE.md should update that text. The public API is a superset
-  of the contract: Limits, DefaultLimits, Options, SyntaxError, Parse,
-  ParseBytes, ParseString.
-- The `dom.Document.CharacterSet` doc comment says it is always "UTF-8". For
-  XML documents the parser stores the real source encoding (see above).
-- html (from the encoding work): the tokenizer's isStripped drops C1
-  controls, so Shift_JIS byte 0x80 (U+0080) is lost in documents (WPT
-  encoding/legacy-mb-japanese/shift_jis, 8 subtests).
+- (done) ARCHITECTURE.md (`xml` row and `### xml` contract) has been updated to
+  describe internal-subset general entity expansion and the current public API.
+- (done, 2026-12-25) `dom.Document.CharacterSet` doc comment updated to reflect
+  detected encodings.
+- (done) html: `StripControlChars` is now off by default, so C1 controls
+  (Shift_JIS 0x80) are preserved.
 - html: html5lib tests1 "<test attribute---...>" (a very long attribute
   name) fails in html5lib_write(_single) now that document.write into a
   frame works; probably a deliberate length bound in the tokenizer.

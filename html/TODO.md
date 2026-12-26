@@ -104,14 +104,10 @@ All of these are configurable through `ParseOptions.Limits`:
 
 ## Request (docs/security-status.md top 9, from the interruptibility work)
 
-- Fragment/document parsing driven by script (innerHTML/outerHTML setters,
-  insertAdjacentHTML, DOMParser, document.write) cannot be interrupted:
-  `'<div class=a><span>x</span><b>y</b></div>'.repeat(4e5)` as innerHTML
-  takes ~4.5 s in one call, and the cost grows with the string (up to the
-  JS max string length). Please poll `dom.Document.InterruptHook` through a
-  `dom.Poller` (dom/interrupt.go) every N tokens/nodes in the tree builder
-  and stop early (the partially built fragment is still a valid tree; the
-  webapi binding then terminates the script).
+- (done) Fragment and document parsing (`ParseChecked`, `ParseFragmentChecked`,
+  `Parser.pollStop`, `ErrInterrupted`, `ErrDOMBudget`) now poll
+  `ParseOptions.Interrupt` / `dom.Document.InterruptHook` and the DOM budget
+  every 2048 tokenizer steps (covered by `html/interrupt_test.go`).
 
 ## Throughput (perf round, 2026-12-23)
 Done: input preprocessed straight into the rune buffer (no intermediate

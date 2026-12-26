@@ -1,23 +1,8 @@
 # dom — known gaps and cross-package notes
 
 ## Cross-package needs
-- **css adapter**: `dom.ElementAdapter` has the method set of `css.Element`, but
-  Go has no covariant return types: its navigation methods return
-  `*dom.ElementAdapter`, not `css.Element`, and `State` takes
-  `dom.ElementState`. Glue code (engine/layout) needs a small wrapper, e.g.
-  `type cssEl struct{ a *dom.ElementAdapter }` whose `Parent()` returns
-  `css.Element`. It should map css state constants with `dom.StateByName(name)`.
-  `Node.Adapter()` caches one adapter per element.
-- **querySelector**: `dom.CompileSelector` (a `func(sel string, scope *Node) (Selector, error)`
-  variable) has to be set by engine/webapi, wrapping `css.ParseSelector` and
-  the adapter above. Until it is set, `QuerySelector`/`QuerySelectorAll`/
-  `Matches`/`Closest` return a `NotSupportedError` DOMException.
-- **Window**: `Document.Window` (an `EventTarget`) is the top of the event
-  path. webapi should set it. `Document.ActivationHook` receives click
-  activation for links, submit buttons, and labels. webapi/engine has to
-  implement navigation, form submission, and label forwarding there.
-- The HTML parser stores the form owner pointer in `UserData("formOwner")`.
-  `FormOwner()` uses it when there is no `form` attribute.
+- (done) **css adapter**, **querySelector**, **Window**, **formOwner**: wired in
+  `style/style.go`, `style/query.go`, `webapi`, `engine`, and `html`.
 
 ## Not implemented / simplified
 - Shadow DOM (shadow.go) follows the DOM spec for attachment, slot
@@ -28,15 +13,14 @@
   shadow roots (attachShadow throws NotSupportedError beyond it). Custom
   element state lives in dom (CEState, is value, custom state set), and the
   reactions themselves are in webapi (`Document.CustomElements` hooks).
-- MutationObserver queuing semantics (microtasks, subtree/attributeFilter
-  options). `AddObserver` delivers records synchronously, and webapi has to
-  buffer and filter them. Records are only built when an observer exists.
+- (done) MutationObserver queuing semantics (microtasks, subtree/attributeFilter
+  options): `AddObserver` delivers records synchronously; `webapi` buffers and
+  filters them. Records are only built when an observer exists.
 - Live `HTMLCollection`s are snapshot-cached by `Document.Version`. Every
   mutation, including attribute changes, invalidates all collections.
-- Range: Ranges work within one document. Ranges whose boundary points move
-  across documents through adopt are not updated. Recursion in
-  Extract/CloneContents is capped at depth 4096: deeper partially-contained
-  subtrees are truncated.
+- (done) Range: Ranges work within one document, move across documents on
+  `adopt` (`mutate.go`), and Extract/CloneContents run iteratively with no
+  4096-level depth cap (see Interruptible host work below).
 - Selection (`Document.Selection()`) holds at most one range, as in
   browsers. Selection painting and mouse selection are in the engine.
 - NodeIterator/TreeWalker are complete, but filter exceptions are only
@@ -49,7 +33,7 @@
 - Focus: `IsFocusable` approximates the spec (tabindex, links, form
   controls, contenteditable, summary). There is no sequential navigation order.
 - `Lang()` doesn't consult the HTTP Content-Language header or `<meta http-equiv>`.
-- XML documents: `NewXMLDocument` exists, but there is no XML parser or serializer.
+- (done) XML documents: parsed by package `xml` and serialized by `webapi.XMLString`.
 - Pre-insertion validity walks ancestors (O(depth)), as the spec does. It
   has a fast path for inserting leaf nodes.
 

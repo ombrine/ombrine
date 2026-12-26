@@ -53,7 +53,8 @@ type Document struct {
 	IsHTML bool
 	// Mode is the quirks mode set by the parser from the DOCTYPE.
 	Mode QuirksMode
-	// CharacterSet is the document encoding name (always "UTF-8" after netload decoding).
+	// CharacterSet is the document encoding name (WHATWG casing; "UTF-8" by
+	// default, or the detected source encoding set by the HTML/XML parser).
 	CharacterSet string
 	// ReadyState is "loading", "interactive" or "complete".
 	ReadyState string
