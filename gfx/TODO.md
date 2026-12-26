@@ -338,7 +338,11 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
 - Lighting ignores kernelUnitLength; light positions must be in pixel space.
 - ToLinearRGB/ToSRGB use 8-bit LUTs (precision loss in darks).
 - Turbulence verified by sanity tests only (no reference image).
-- Single-threaded; Morphology vertical pass is cache-unfriendly.
+- Parallelization / Morphology (done 2026-12-25): GaussianBlur/BlurAlpha already
+  parallelize via `parallelFor` (parallel.go); Morphology now parallelizes both
+  passes using block-based van Herk/Gil-Werman with O(radius) per-worker scratch
+  (at most ~125 KiB) and 16-pixel (64-byte) cache-friendly vertical strips
+  (morph.go). Other primitives remain single-threaded.
 - No feImage, filter region or primitive-chain resolution (svg package).
 
 ## Performance notes (engine pipeline benchmark)

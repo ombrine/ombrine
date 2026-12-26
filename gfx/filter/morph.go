@@ -40,69 +40,227 @@ func Morphology(src *image.RGBA, r image.Rectangle, op MorphOp, rx, ry int) *ima
 	rowLen := w * 4
 	buf := make([]uint8, rowLen*bh)
 	pw := w + 2*rx
-	f := make([]uint8, pw*4)
-	L := make([]uint8, pw*4)
-	R := make([]uint8, pw*4)
-	for yy := 0; yy < bh; yy++ {
-		y := r.Min.Y - ry + yy
-		for j := 0; j < pw; j++ {
-			cr, cg, cb, ca := at(src, r.Min.X-rx+j, y, EdgeNone)
-			f[j*4], f[j*4+1], f[j*4+2], f[j*4+3] = cr, cg, cb, ca
+	if rx == 0 {
+		horizCopy := func(yLo, yHi int) {
+			for yy := yLo; yy < yHi; yy++ {
+				y := r.Min.Y - ry + yy
+				if src != nil && y >= src.Rect.Min.Y && y < src.Rect.Max.Y {
+					x0 := max(r.Min.X, src.Rect.Min.X)
+					x1 := min(r.Max.X, src.Rect.Max.X)
+					if x1 > x0 {
+						si := src.PixOffset(x0, y)
+						di := yy*rowLen + (x0-r.Min.X)*4
+						copy(buf[di:di+(x1-x0)*4], src.Pix[si:si+(x1-x0)*4])
+					}
+				}
+			}
 		}
-		vhgw(f, L, R, buf[yy*rowLen:yy*rowLen+rowLen], w, rx, 4, isMax)
+		if bh*w >= parallelMin {
+			parallelFor(bh, max(1, parallelMin/max(w, 1)), horizCopy)
+		} else {
+			horizCopy(0, bh)
+		}
+	} else {
+		// Horizontal block-based van Herk/Gil-Werman: each worker allocates
+		// only O(rx) scratch (at most 3*(2*MaxMorphRadius+1)*4 ~ 24 KiB)
+		// regardless of image width, keeping scratch in L1 cache and
+		// preventing large temporary allocations on wide-thin regions.
+		winX := 2*rx + 1
+		nx := w + 2*rx
+		horiz := func(yLo, yHi int) {
+			cur := make([]uint8, winX*4)
+			next := make([]uint8, winX*4)
+			R := make([]uint8, winX*4)
+			for yy := yLo; yy < yHi; yy++ {
+				y := r.Min.Y - ry + yy
+				out := buf[yy*rowLen : yy*rowLen+rowLen]
+				hasRow := src != nil && y >= src.Rect.Min.Y && y < src.Rect.Max.Y
+				loadBlock := func(dst []uint8, t0, m int) {
+					clear(dst[:m*4])
+					if !hasRow {
+						return
+					}
+					sx0 := r.Min.X - rx + t0
+					x0 := max(sx0, src.Rect.Min.X)
+					x1 := min(sx0+m, src.Rect.Max.X)
+					if x1 > x0 {
+						si := src.PixOffset(x0, y)
+						di := (x0 - sx0) * 4
+						copy(dst[di:di+(x1-x0)*4], src.Pix[si:si+(x1-x0)*4])
+					}
+				}
+				loadBlock(cur, 0, winX)
+				for xStart := 0; xStart < w; xStart += winX {
+					blockW := min(winX, w-xStart)
+					copy(R[(winX-1)*4:winX*4], cur[(winX-1)*4:winX*4])
+					if isMax {
+						for k := winX - 2; k >= 0; k-- {
+							c := R[k*4 : k*4+4]
+							n := R[(k+1)*4 : (k+1)*4+4]
+							s := cur[k*4 : k*4+4]
+							c[0] = max(n[0], s[0])
+							c[1] = max(n[1], s[1])
+							c[2] = max(n[2], s[2])
+							c[3] = max(n[3], s[3])
+						}
+					} else {
+						for k := winX - 2; k >= 0; k-- {
+							c := R[k*4 : k*4+4]
+							n := R[(k+1)*4 : (k+1)*4+4]
+							s := cur[k*4 : k*4+4]
+							c[0] = min(n[0], s[0])
+							c[1] = min(n[1], s[1])
+							c[2] = min(n[2], s[2])
+							c[3] = min(n[3], s[3])
+						}
+					}
+					copy(out[xStart*4:xStart*4+4], R[0:4])
+					if blockW == 1 {
+						break
+					}
+					nextT0 := xStart + winX
+					nextM := min(winX, nx-nextT0)
+					loadBlock(next, nextT0, nextM)
+					a0, a1, a2, a3 := next[0], next[1], next[2], next[3]
+					if isMax {
+						o := out[(xStart+1)*4 : (xStart+1)*4+4]
+						o[0] = max(R[4], a0)
+						o[1] = max(R[5], a1)
+						o[2] = max(R[6], a2)
+						o[3] = max(R[7], a3)
+						for k := 2; k < blockW; k++ {
+							p := next[(k-1)*4 : k*4]
+							a0 = max(a0, p[0])
+							a1 = max(a1, p[1])
+							a2 = max(a2, p[2])
+							a3 = max(a3, p[3])
+							rk := R[k*4 : k*4+4]
+							ok := out[(xStart+k)*4 : (xStart+k)*4+4]
+							ok[0] = max(rk[0], a0)
+							ok[1] = max(rk[1], a1)
+							ok[2] = max(rk[2], a2)
+							ok[3] = max(rk[3], a3)
+						}
+					} else {
+						o := out[(xStart+1)*4 : (xStart+1)*4+4]
+						o[0] = min(R[4], a0)
+						o[1] = min(R[5], a1)
+						o[2] = min(R[6], a2)
+						o[3] = min(R[7], a3)
+						for k := 2; k < blockW; k++ {
+							p := next[(k-1)*4 : k*4]
+							a0 = min(a0, p[0])
+							a1 = min(a1, p[1])
+							a2 = min(a2, p[2])
+							a3 = min(a3, p[3])
+							rk := R[k*4 : k*4+4]
+							ok := out[(xStart+k)*4 : (xStart+k)*4+4]
+							ok[0] = min(rk[0], a0)
+							ok[1] = min(rk[1], a1)
+							ok[2] = min(rk[2], a2)
+							ok[3] = min(rk[3], a3)
+						}
+					}
+					cur, next = next, cur
+				}
+			}
+		}
+		if bh*pw >= parallelMin {
+			parallelFor(bh, max(1, parallelMin/max(pw, 1)), horiz)
+		} else {
+			horiz(0, bh)
+		}
 	}
-	// vertical pass: treat columns; gather each column into a line
-	col := make([]uint8, bh*4)
-	CL := make([]uint8, bh*4)
-	CR := make([]uint8, bh*4)
-	out := make([]uint8, h*4)
-	for x := 0; x < w; x++ {
-		for yy := 0; yy < bh; yy++ {
-			copy(col[yy*4:yy*4+4], buf[yy*rowLen+x*4:yy*rowLen+x*4+4])
-		}
-		vhgw(col, CL, CR, out, h, ry, 4, isMax)
+	if ry == 0 {
 		for y := 0; y < h; y++ {
-			di := y*dst.Stride + x*4
-			copy(dst.Pix[di:di+4], out[y*4:y*4+4])
+			copy(dst.Pix[y*dst.Stride:y*dst.Stride+rowLen], buf[y*rowLen:y*rowLen+rowLen])
 		}
+		return dst
+	}
+	// Vertical pass: process up to 16-pixel (64-byte) horizontal strips in
+	// vertical blocks of win = 2*ry+1 rows, parallelized across strips.
+	// Per-worker scratch is O(ry * min(16, w)) <= 125 KiB regardless of h,
+	// avoiding huge allocations on thin-tall filter regions.
+	const stripW = 16
+	maxSW := min(stripW, w)
+	nStrips := (w + stripW - 1) / stripW
+	win := 2*ry + 1
+	vert := func(sLo, sHi int) {
+		R := make([]uint8, win*maxSW*4)
+		acc := make([]uint8, maxSW*4)
+		for s := sLo; s < sHi; s++ {
+			x0 := s * stripW
+			sw := min(stripW, w-x0)
+			nb := sw * 4
+			xOff := x0 * 4
+			for yStart := 0; yStart < h; yStart += win {
+				blockH := min(win, h-yStart)
+				lastRow := yStart + win - 1
+				copy(R[(win-1)*nb:win*nb], buf[lastRow*rowLen+xOff:lastRow*rowLen+xOff+nb])
+				if isMax {
+					for k := win - 2; k >= 0; k-- {
+						srcRow := buf[(yStart+k)*rowLen+xOff : (yStart+k)*rowLen+xOff+nb]
+						curR := R[k*nb : (k+1)*nb]
+						nextR := R[(k+1)*nb : (k+2)*nb]
+						for j := 0; j < nb; j++ {
+							curR[j] = max(nextR[j], srcRow[j])
+						}
+					}
+				} else {
+					for k := win - 2; k >= 0; k-- {
+						srcRow := buf[(yStart+k)*rowLen+xOff : (yStart+k)*rowLen+xOff+nb]
+						curR := R[k*nb : (k+1)*nb]
+						nextR := R[(k+1)*nb : (k+2)*nb]
+						for j := 0; j < nb; j++ {
+							curR[j] = min(nextR[j], srcRow[j])
+						}
+					}
+				}
+				copy(dst.Pix[yStart*dst.Stride+xOff:yStart*dst.Stride+xOff+nb], R[0:nb])
+				if blockH == 1 {
+					continue
+				}
+				copy(acc[:nb], buf[(yStart+win)*rowLen+xOff:(yStart+win)*rowLen+xOff+nb])
+				d1 := dst.Pix[(yStart+1)*dst.Stride+xOff : (yStart+1)*dst.Stride+xOff+nb]
+				r1 := R[nb : 2*nb]
+				if isMax {
+					for j := 0; j < nb; j++ {
+						d1[j] = max(r1[j], acc[j])
+					}
+					for k := 2; k < blockH; k++ {
+						srcRow := buf[(yStart+win+k-1)*rowLen+xOff : (yStart+win+k-1)*rowLen+xOff+nb]
+						rRow := R[k*nb : (k+1)*nb]
+						dRow := dst.Pix[(yStart+k)*dst.Stride+xOff : (yStart+k)*dst.Stride+xOff+nb]
+						for j := 0; j < nb; j++ {
+							a := max(acc[j], srcRow[j])
+							acc[j] = a
+							dRow[j] = max(rRow[j], a)
+						}
+					}
+				} else {
+					for j := 0; j < nb; j++ {
+						d1[j] = min(r1[j], acc[j])
+					}
+					for k := 2; k < blockH; k++ {
+						srcRow := buf[(yStart+win+k-1)*rowLen+xOff : (yStart+win+k-1)*rowLen+xOff+nb]
+						rRow := R[k*nb : (k+1)*nb]
+						dRow := dst.Pix[(yStart+k)*dst.Stride+xOff : (yStart+k)*dst.Stride+xOff+nb]
+						for j := 0; j < nb; j++ {
+							a := min(acc[j], srcRow[j])
+							acc[j] = a
+							dRow[j] = min(rRow[j], a)
+						}
+					}
+				}
+			}
+		}
+	}
+	if w*bh >= parallelMin {
+		parallelFor(nStrips, max(1, parallelCols/stripW), vert)
+	} else {
+		vert(0, nStrips)
 	}
 	return dst
-}
-
-// vhgw computes out[i] = op(f[i .. i+2rad]) for i in [0,n), on interleaved
-// data with nch channels. f, L, R have length (n+2rad)*nch.
-func vhgw(f, L, R, out []uint8, n, rad, nch int, isMax bool) {
-	if rad == 0 {
-		copy(out[:n*nch], f[:n*nch])
-		return
-	}
-	win := 2*rad + 1
-	N := n + 2*rad
-	op := func(a, b uint8) uint8 {
-		if isMax == (a > b) {
-			return a
-		}
-		return b
-	}
-	for c := 0; c < nch; c++ {
-		for i := 0; i < N; i++ {
-			if i%win == 0 {
-				L[i*nch+c] = f[i*nch+c]
-			} else {
-				L[i*nch+c] = op(L[(i-1)*nch+c], f[i*nch+c])
-			}
-		}
-		for i := N - 1; i >= 0; i-- {
-			if i == N-1 || (i+1)%win == 0 {
-				R[i*nch+c] = f[i*nch+c]
-			} else {
-				R[i*nch+c] = op(R[(i+1)*nch+c], f[i*nch+c])
-			}
-		}
-		for i := 0; i < n; i++ {
-			out[i*nch+c] = op(R[i*nch+c], L[(i+win-1)*nch+c])
-		}
-	}
 }
 
 // MaxConvolveKernel caps orderX*orderY for ConvolveMatrix.
