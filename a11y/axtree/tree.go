@@ -555,6 +555,13 @@ type builder struct {
 	oldSubtree  map[*entry]bool
 	rowIdx      map[*dom.Node]int32
 	colIdx      map[*dom.Node]int32 // cell -> column (colIndex)
+	posCache    map[posKey][2]int32 // (node, role) -> (pos, size)
+	posOverflow map[*dom.Node]bool  // parents exceeding sibling scan limit
+}
+
+type posKey struct {
+	n    *dom.Node
+	role a11y.Role
 }
 
 func (b *builder) style(d *Doc, n *dom.Node) *css.ComputedStyle {
@@ -1880,61 +1887,93 @@ func (b *builder) rowIndex(t, tr *dom.Node) int32 {
 }
 
 // posInSet counts same-role siblings (Chromium computes posinset/setsize
-// for list items, options, tabs, radios of a group, ...).
+// for list items, options, tabs, radios of a group, ...), cached per
+// builder pass so large lists and groups scale linearly instead of
+// quadratically.
 func (b *builder) posInSet(n *dom.Node, role a11y.Role) (pos, size int32) {
 	p := n.Parent
 	if p == nil {
 		return 0, 0
 	}
+	if b.posCache == nil {
+		b.posCache = map[posKey][2]int32{}
+	}
+	if v, ok := b.posCache[posKey{n, role}]; ok {
+		return v[0], v[1]
+	}
 	if role == a11y.RoleRadio && n.IsHTMLElement("input") {
 		grp := n.RadioGroup()
 		if len(grp) > 10000 {
+			for _, r := range grp {
+				b.posCache[posKey{r, role}] = [2]int32{}
+			}
 			return 0, 0
 		}
+		sz := int32(len(grp))
 		for i, r := range grp {
-			if r == n {
-				pos = int32(i + 1)
-			}
+			b.posCache[posKey{r, role}] = [2]int32{int32(i + 1), sz}
 		}
-		return pos, int32(len(grp))
+		v := b.posCache[posKey{n, role}]
+		return v[0], v[1]
 	}
 	if role == a11y.RoleOption && n.IsHTMLElement("option") {
 		if s := n.OwnerSelect(); s != nil {
-			p = s
-			i := int32(0)
-			for _, o := range s.Options() {
-				i++
-				if o == n {
-					pos = i
-				}
-				if i > 100000 {
-					break
-				}
+			opts := s.Options()
+			limit := len(opts)
+			if limit > 100001 {
+				limit = 100001
 			}
-			return pos, i
+			sz := int32(limit)
+			for i := 0; i < limit; i++ {
+				b.posCache[posKey{opts[i], role}] = [2]int32{int32(i + 1), sz}
+			}
+			for i := limit; i < len(opts); i++ {
+				b.posCache[posKey{opts[i], role}] = [2]int32{0, sz}
+			}
+			v := b.posCache[posKey{n, role}]
+			return v[0], v[1]
 		}
 	}
-	i := int32(0)
+	if b.posOverflow[p] {
+		return 0, 0
+	}
+	var matched []*dom.Node
+	fallbackUsed := false
 	cnt := 0
 	for c := p.FirstChild; c != nil; c = c.NextSibling {
 		if cnt++; cnt > 100000 {
+			if b.posOverflow == nil {
+				b.posOverflow = map[*dom.Node]bool{}
+			}
+			b.posOverflow[p] = true
 			return 0, 0
 		}
 		if !c.IsElement() {
 			continue
 		}
-		if b.roleForName(nil, c) != role && !(c.LocalName == n.LocalName && c.Namespace == n.Namespace && !c.HasAttribute("role")) {
-			continue
+		if b.roleForName(nil, c) != role {
+			if !(c.LocalName == n.LocalName && c.Namespace == n.Namespace && !c.HasAttribute("role")) {
+				continue
+			}
+			fallbackUsed = true
 		}
 		if strings.EqualFold(c.GetAttr("aria-hidden"), "true") {
 			continue
 		}
-		i++
+		matched = append(matched, c)
+	}
+	size = int32(len(matched))
+	for i, c := range matched {
+		// Cache every sibling whose query produces the same sibling set:
+		// either no tag-fallback matched, or c shares n's tag and namespace.
+		if !fallbackUsed || (c.LocalName == n.LocalName && c.Namespace == n.Namespace) {
+			b.posCache[posKey{c, role}] = [2]int32{int32(i + 1), size}
+		}
 		if c == n {
-			pos = i
+			pos = int32(i + 1)
 		}
 	}
-	return pos, i
+	return pos, size
 }
 
 func resolveURL(n *dom.Node, ref string) string {
