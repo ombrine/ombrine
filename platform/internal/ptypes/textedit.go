@@ -1,5 +1,7 @@
 package ptypes
 
+import "image"
+
 // Direct edits from a soft keyboard (Android InputConnection), which
 // works on the focused editable's text by offset rather than by key
 // presses. Offsets count UTF-16 code units from the start of the
@@ -48,4 +50,13 @@ func (TextEditEvent) isEvent() {}
 // in Chrome (transient user activation).
 type TextInputGesturer interface {
 	TextInputGesture()
+}
+
+// PageTextInput is optionally implemented by windows whose soft keyboard
+// must know which page it types into. SetPageTextInputRect is
+// TextInput.SetTextInputRect for an editable of a page that
+// TextInputStater.SetTextInputState can't describe; doc is its
+// TextInputState.Doc.
+type PageTextInput interface {
+	SetPageTextInputRect(r image.Rectangle, doc uint64)
 }

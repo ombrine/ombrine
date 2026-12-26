@@ -52,6 +52,7 @@ type textInputTrack struct {
 	seq     uint64
 	gesture bool
 	action  platform.TextInputAction
+	login   platform.LoginHint // textinput_login.go
 	// contenteditable (textinput_ce.go): the host's text model and a
 	// pending setComposingRegion
 	ceModel  *ceTIModel
@@ -111,10 +112,12 @@ func (p *Page) textInputReport() TextInputReport {
 		st.seq++
 		st.gesture = kd.hasTransientActivation() // activation.go
 		st.action = kd.imeDefaultAction(f)
+		st.login = kd.loginHint(f) // textinput_login.go
 	}
 	rep := TextInputReport{Focused: true, FocusSeq: st.seq, Gesture: st.gesture}
 	s := &rep.State
 	s.Rect, s.CompStart, s.CompEnd = r, -1, -1
+	s.Doc = kd.top().textInputDoc() // textinput_login.go
 	s.Kind, s.Multiline = imeKind(f)
 	s.Signed = imeSigned(f)
 	if text && (f.IsReadOnly() || f.IsDisabled()) {
@@ -128,6 +131,7 @@ func (p *Page) textInputReport() TextInputReport {
 	}
 	rep.HasText = true
 	kd.fillTextInput(s, f, s.Kind == platform.TextInputPassword)
+	s.Login = st.login
 	return rep
 }
 

@@ -71,7 +71,13 @@ func (p *Page) platInputPre(ev platform.Event) bool {
 	case platform.TextEditEvent:
 		p.handleTextEdit(e) // textinput.go
 		return true
+	case platform.LoginFillEvent:
+		p.handleLoginFill(e) // textinput_login.go
+		return true
 	case platform.KeyEvent:
+		if e.Login != 0 && !p.loginTextFits(e.Login) { // textinput_login.go
+			return true
+		}
 		if !e.Down && e.Key == "Escape" && st.fsEscapeUp {
 			st.fsEscapeUp = false
 			return true

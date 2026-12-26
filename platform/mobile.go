@@ -28,6 +28,9 @@ type (
 	TextInputAction     = ptypes.TextInputAction
 	TextInputState      = ptypes.TextInputState
 	TextInputStater     = ptypes.TextInputStater
+	LoginField          = ptypes.LoginField
+	LoginHint           = ptypes.LoginHint
+	LoginFillEvent      = ptypes.LoginFillEvent
 	VideoLayer          = ptypes.VideoLayer
 	VideoLayerer        = ptypes.VideoLayerer
 	WindowSecurer       = ptypes.WindowSecurer
@@ -81,6 +84,10 @@ const (
 	ActionDone     = ptypes.ActionDone
 
 	MaxTextInputText = ptypes.MaxTextInputText
+
+	LoginNone     = ptypes.LoginNone
+	LoginUsername = ptypes.LoginUsername
+	LoginPassword = ptypes.LoginPassword
 )
 
 // ErrNoHostService: the platform offers no such service (desktop systems).

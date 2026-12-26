@@ -93,6 +93,10 @@ type KeyEvent struct {
 	// zero for synthetic events. Useful for debugging.
 	Keycode uint32
 	Keysym  uint32
+	// Login, when not zero, is the LoginHint.Seq of the sign-in field the
+	// text was meant for. A field of the same document that took the focus
+	// meanwhile gets it; on another page or tab the event is dropped.
+	Login uint32
 }
 
 // MouseKind distinguishes mouse events.

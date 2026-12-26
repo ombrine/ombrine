@@ -8,6 +8,7 @@ type (
 	TextEditEvent     = ptypes.TextEditEvent
 	TextEditKind      = ptypes.TextEditKind
 	TextInputGesturer = ptypes.TextInputGesturer
+	PageTextInput     = ptypes.PageTextInput
 )
 
 const (

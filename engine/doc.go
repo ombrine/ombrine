@@ -31,6 +31,7 @@ type docState struct {
 	consoleDropped bool
 	p              *Page
 	gen            uint64
+	loginText      loginTextDoc // textinput_login.go
 	ctx            context.Context
 	stopC          context.CancelFunc // cancels ctx
 	url            *url.URL

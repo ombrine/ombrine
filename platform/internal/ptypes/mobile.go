@@ -246,7 +246,49 @@ type TextInputState struct {
 	// CompStart..CompEnd the composing region (-1, -1 when none).
 	SelStart, SelEnd   int
 	CompStart, CompEnd int
+	// Login is the field's part in a sign-in form (zero: none).
+	Login LoginHint
+	// Doc identifies the page document (the top one of a frame tree) the
+	// editable is in, unique in the process; zero: a field of the browser.
+	Doc uint64
 }
+
+// LoginField is a field of a sign-in form.
+type LoginField uint8
+
+const (
+	LoginNone LoginField = iota
+	LoginUsername
+	LoginPassword
+)
+
+// LoginHint describes a focused sign-in field to the system's password
+// managers (iOS AutoFill).
+type LoginHint struct {
+	Field LoginField
+	// Pair: the form's other field (the password of a user name, the
+	// user name of a password) can be filled too, with a LoginFillEvent.
+	Pair bool
+	// Origin is the page's origin ("https://example.org"), so that the
+	// password manager can list the site's logins first.
+	Origin string
+	// Seq identifies this focus; it is unique in the process.
+	Seq uint32
+}
+
+// LoginFillEvent: the user picked a login in the system's password
+// manager. The keyboard types the focused field's part; this event
+// carries the part of the form's other field. Seq is the LoginHint's.
+type LoginFillEvent struct {
+	Seq   uint32
+	Field LoginField
+	Value string
+}
+
+func (LoginFillEvent) isEvent() {}
+
+// MaxLoginValue bounds LoginFillEvent.Value.
+const MaxLoginValue = 4 << 10
 
 // MaxTextInputText bounds TextInputState.Text.
 const MaxTextInputText = 8 << 10
