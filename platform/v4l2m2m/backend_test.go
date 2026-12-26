@@ -4,11 +4,13 @@ package v4l2m2m
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"browser/media"
 	"browser/media/codec/video"
+	"browser/media/codec/video/h264"
 	"browser/media/codec/video/hw"
 )
 
@@ -91,5 +93,62 @@ func TestHWAdapter(t *testing.T) {
 
 	if _, err := (hwBackend{}).NewEncoder(hw.Capability{Codec: media.CodecAV1, Encode: true}); !errors.Is(err, video.ErrUnsupported) {
 		t.Fatalf("unknown cap: %v", err)
+	}
+}
+
+// TestHWAdapterProfilesAndSelection verifies that v4l2m2m advertises
+// codec profiles so hw.NewDecoder actually selects it for H.264/HEVC
+// streams (a nil Profiles slice causes Capability.hasProfile to reject
+// every stream).
+func TestHWAdapterProfilesAndSelection(t *testing.T) {
+	old := adapterDev
+	t.Cleanup(func() {
+		adapterDev = old
+		hw.Replace(hwBackend{})
+	})
+
+	dec := newFakeDecoder(true, "H264", "NV12")
+	adapterDev = multiBackend(map[string]*fakeDev{"/dev/video10": dec}, []string{"/dev/video10"})
+	hw.Replace(hwBackend{})
+
+	caps, err := (hwBackend{}).Probe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h264Cap, hevcCap *hw.Capability
+	for i := range caps {
+		if !caps[i].Encode && caps[i].Codec == media.CodecH264 {
+			h264Cap = &caps[i]
+		}
+		if !caps[i].Encode && caps[i].Codec == media.CodecHEVC {
+			hevcCap = &caps[i]
+		}
+	}
+	if h264Cap == nil || !slices.Contains(h264Cap.Profiles, 66) || !slices.Contains(h264Cap.Profiles, 77) || !slices.Contains(h264Cap.Profiles, 100) {
+		t.Fatalf("H.264 decode profiles = %v, want 66/77/100", h264Cap)
+	}
+	if hevcCap == nil || !slices.Contains(hevcCap.Profiles, 1) {
+		t.Fatalf("HEVC decode profiles = %v, want profile 1", hevcCap)
+	}
+
+	d, err := hw.NewDecoder(media.CodecH264, hw.DecoderOptions{Backend: "v4l2m2m"})
+	if err != nil {
+		t.Fatalf("hw.NewDecoder: %v", err)
+	}
+	defer d.Close()
+	if err := d.Configure(nil, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	pic := video.NewI420(32, 32)
+	au := (&h264.PCMWriter{W: 32, H: 32}).AppendAccessUnit(nil, pic.Y, pic.U, pic.V, pic.YStride, pic.UVStride, true)
+	if _, err := d.Decode(media.Sample{Data: au, Key: true}); err != nil {
+		t.Fatalf("hw.NewDecoder did not open v4l2m2m: %v", err)
+	}
+	rep, ok := d.(video.ImplementationReporter)
+	if !ok {
+		t.Fatal("decoder does not report implementation")
+	}
+	if name, isHW := rep.Implementation(); name != "v4l2m2m" || !isHW {
+		t.Errorf("Implementation = (%q, %v), want (\"v4l2m2m\", true)", name, isHW)
 	}
 }

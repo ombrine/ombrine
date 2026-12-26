@@ -37,10 +37,24 @@ func hwCodec(c Codec, encode bool) bool {
 	switch c {
 	case media.CodecH264, media.CodecHEVC:
 		return true
-	case media.CodecVP8, media.CodecVP9, media.CodecAV1:
+	case media.CodecVP8, media.CodecVP9:
 		return encode
 	}
 	return false
+}
+
+// codecProfiles returns the profile numbers advertised to hw.Capability.
+// hw.Capability.hasProfile rejects every stream when Profiles is nil.
+func codecProfiles(c Codec) []int {
+	switch c {
+	case media.CodecH264:
+		return []int{66, 77, 100}
+	case media.CodecHEVC:
+		return []int{1}
+	case media.CodecVP8, media.CodecVP9:
+		return []int{0}
+	}
+	return nil
 }
 
 // Probe implements hw.Backend.
@@ -55,8 +69,16 @@ func (hwBackend) Probe() ([]hw.Capability, error) {
 			return
 		}
 		paths[k] = d.Path
-		cp := hw.Capability{Codec: c, Encode: encode, Accel: hw.AccelHardware, MaxWidth: d.MaxW, MaxHeight: d.MaxH,
-			MaxTemporalLayers: 1}
+		cp := hw.Capability{
+			Codec:             c,
+			Encode:            encode,
+			Accel:             hw.AccelHardware,
+			Profiles:          codecProfiles(c),
+			BitDepths:         []int{8},
+			MaxWidth:          d.MaxW,
+			MaxHeight:         d.MaxH,
+			MaxTemporalLayers: 1,
+		}
 		if !encode {
 			cp.Framing = hw.FramingAnnexB
 		}
