@@ -14,7 +14,6 @@ import (
 	"browser/netload"
 	"browser/profile"
 	"browser/style"
-	"browser/webapi"
 )
 
 // host implements webapi.Host for one document. All methods except
@@ -162,15 +161,6 @@ func (h *host) ElementScroll(n *dom.Node) (x, y float64) {
 }
 
 func (h *host) SetElementScroll(n *dom.Node, x, y float64) { h.ds.setElementScroll(n, x, y) }
-
-// ScrollViewport / ScrollElement implement webapi.SmoothScroller.
-func (h *host) ScrollViewport(x, y float64, hasX, hasY, rel bool, b webapi.ScrollBehavior) {
-	h.ds.scrollViewportOpts(x, y, hasX, hasY, rel, b)
-}
-
-func (h *host) ScrollElement(n *dom.Node, x, y float64, hasX, hasY, rel bool, b webapi.ScrollBehavior) {
-	h.ds.scrollElementOpts(n, x, y, hasX, hasY, rel, b)
-}
 
 // ScrollIntoView: see scrollintoview.go.
 

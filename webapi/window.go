@@ -239,7 +239,6 @@ type Window struct {
 	inlineModules    int
 	name, status     string
 	pendingScroll    map[*dom.Node]bool
-	pendingScrollEnd map[*dom.Node]bool
 	historyStateJS   js.Value
 	scrollRestore    string
 	sheetListDirty   bool

@@ -204,17 +204,41 @@ func (w *Window) installElement() {
 	})
 	scrollTo := func(c *Call, rel bool) {
 		n := el(c)
-		x, y, hasX, hasY, beh := w.parseScrollArgs(c)
-		w.scrollElement(n, x, y, hasX, hasY, rel, beh)
+		x, y := w.elementScroll(n)
+		nx, ny := x, y
+		if o := c.Arg(0).Object(); o != nil {
+			if v := c.Get(o, "left"); !v.IsUndefined() {
+				nx = w.toNum(v)
+				if rel {
+					nx += x
+				}
+			}
+			if v := c.Get(o, "top"); !v.IsUndefined() {
+				ny = w.toNum(v)
+				if rel {
+					ny += y
+				}
+			}
+		} else if len(c.Args) >= 2 {
+			nx, ny = c.Num(0), c.Num(1)
+			if rel {
+				nx, ny = nx+x, ny+y
+			}
+		}
+		w.setElementScroll(n, finiteOr(nx, x), finiteOr(ny, y))
 	}
 	e.Method("scroll", 0, func(c *Call) js.Value { scrollTo(c, false); return js.Undefined })
 	e.Method("scrollTo", 0, func(c *Call) js.Value { scrollTo(c, false); return js.Undefined })
 	e.Method("scrollBy", 0, func(c *Call) js.Value { scrollTo(c, true); return js.Undefined })
 	e.Prop("scrollTop", func(c *Call) js.Value { _, y := w.elementScroll(el(c)); return Num(y) }, func(c *Call, v js.Value) {
-		w.scrollElement(el(c), 0, finiteOr(w.toNum(v), 0), false, true, false, ScrollBehaviorAuto)
+		n := el(c)
+		x, _ := w.elementScroll(n)
+		w.setElementScroll(n, x, finiteOr(w.toNum(v), 0))
 	})
 	e.Prop("scrollLeft", func(c *Call) js.Value { x, _ := w.elementScroll(el(c)); return Num(x) }, func(c *Call, v js.Value) {
-		w.scrollElement(el(c), finiteOr(w.toNum(v), 0), 0, true, false, false, ScrollBehaviorAuto)
+		n := el(c)
+		_, y := w.elementScroll(n)
+		w.setElementScroll(n, finiteOr(w.toNum(v), 0), y)
 	})
 	e.Getter("scrollWidth", func(c *Call) js.Value { sw, _, _, _ := w.scrollInfo(el(c)); return Num(math.Round(sw)) })
 	e.Getter("scrollHeight", func(c *Call) js.Value { _, sh, _, _ := w.scrollInfo(el(c)); return Num(math.Round(sh)) })
@@ -930,9 +954,6 @@ func (w *Window) isViewportScroller(n *dom.Node) bool {
 }
 
 func (w *Window) elementScroll(n *dom.Node) (float64, float64) {
-	if dw := w.docWindow(n); dw != nil {
-		return dw.elementScroll(n)
-	}
 	if w.isViewportScroller(n) {
 		return w.host.Scroll()
 	}
@@ -946,46 +967,9 @@ func (w *Window) elementScroll(n *dom.Node) (float64, float64) {
 	return t.ScrollPosition(n)
 }
 
-func (w *Window) scrollElement(n *dom.Node, x, y float64, hasX, hasY, rel bool, b ScrollBehavior) {
-	if dw := w.docWindow(n); dw != nil {
-		dw.scrollElement(n, x, y, hasX, hasY, rel, b)
-		return
-	}
-	if ss, ok := w.host.(SmoothScroller); ok {
-		if w.isViewportScroller(n) {
-			ss.ScrollViewport(x, y, hasX, hasY, rel, b)
-		} else {
-			ss.ScrollElement(n, x, y, hasX, hasY, rel, b)
-		}
-		return
-	}
-	cx, cy := w.elementScroll(n)
-	nx, ny := cx, cy
-	if hasX {
-		if rel {
-			nx = cx + x
-		} else {
-			nx = x
-		}
-	}
-	if hasY {
-		if rel {
-			ny = cy + y
-		} else {
-			ny = y
-		}
-	}
-	w.setElementScroll(n, nx, ny)
-}
-
 func (w *Window) setElementScroll(n *dom.Node, x, y float64) {
 	if w.isViewportScroller(n) {
-		cx, cy := w.host.Scroll()
 		w.host.ScrollTo(x, y)
-		if ax, ay := w.host.Scroll(); ax != cx || ay != cy {
-			w.queueScrollEvent(nil)
-			w.queueScrollEndEvent(nil)
-		}
 		return
 	}
 	if es, ok := w.host.(ElementScroller); ok {
@@ -1002,7 +986,6 @@ func (w *Window) setElementScroll(n *dom.Node, x, y float64) {
 	if nx != ox || ny != oy {
 		w.host.RequestRender()
 		w.queueScrollEvent(n)
-		w.queueScrollEndEvent(n)
 	}
 }
 

@@ -27,19 +27,10 @@ const (
 	ScrollAlignCenterIfNeeded
 )
 
-// ScrollBehavior is the CSSOM View ScrollBehavior enum (auto, instant, smooth).
-type ScrollBehavior uint8
-
-const (
-	ScrollBehaviorAuto ScrollBehavior = iota
-	ScrollBehaviorInstant
-	ScrollBehaviorSmooth
-)
-
-// ScrollIntoViewOptions are the parsed scrollIntoView() options.
+// ScrollIntoViewOptions are the parsed scrollIntoView() options. behavior
+// is not represented: smooth scrolling is performed instantly.
 type ScrollIntoViewOptions struct {
 	Block, Inline ScrollAlign
-	Behavior      ScrollBehavior
 	// NearestContainer (container: "nearest") scrolls only the nearest
 	// scroll container ancestor (or the viewport).
 	NearestContainer bool
@@ -112,58 +103,6 @@ func scrollAlignOf(s string) (ScrollAlign, bool) {
 	return 0, false
 }
 
-func scrollBehaviorOf(s string) (ScrollBehavior, bool) {
-	switch s {
-	case "auto":
-		return ScrollBehaviorAuto, true
-	case "instant":
-		return ScrollBehaviorInstant, true
-	case "smooth":
-		return ScrollBehaviorSmooth, true
-	}
-	return 0, false
-}
-
-// parseScrollArgs parses the arguments of window/Element scroll(), scrollTo(),
-// and scrollBy(): either (options?: ScrollToOptions) or (x, y). Non-finite
-// numeric coordinates are normalized to 0 per CSSOM View. Invalid dictionary
-// or ScrollBehavior enum values throw a TypeError via c.
-func (w *Window) parseScrollArgs(c *Call) (x, y float64, hasX, hasY bool, b ScrollBehavior) {
-	if len(c.Args) == 0 {
-		return 0, 0, false, false, ScrollBehaviorAuto
-	}
-	if len(c.Args) >= 2 {
-		x, y = finiteOr(c.Num(0), 0), finiteOr(c.Num(1), 0)
-		return x, y, true, true, ScrollBehaviorAuto
-	}
-	a0 := c.Arg(0)
-	if a0.IsNullish() {
-		return 0, 0, false, false, ScrollBehaviorAuto
-	}
-	o := a0.Object()
-	if o == nil {
-		c.TypeError("The provided value is not of type 'ScrollToOptions'.")
-	}
-	// dictionary members are read in lexicographic order: behavior, left, top
-	if v := c.Get(o, "behavior"); !v.IsUndefined() {
-		s := w.toStr(v)
-		sb, ok := scrollBehaviorOf(s)
-		if !ok {
-			c.TypeError("Failed to read the 'behavior' property from 'ScrollOptions': The provided value '%s' is not a valid enum value of type ScrollBehavior.", s)
-		}
-		b = sb
-	}
-	if v := c.Get(o, "left"); !v.IsUndefined() {
-		x = finiteOr(w.toNum(v), 0)
-		hasX = true
-	}
-	if v := c.Get(o, "top"); !v.IsUndefined() {
-		y = finiteOr(w.toNum(v), 0)
-		hasY = true
-	}
-	return x, y, hasX, hasY, b
-}
-
 // parseScrollIntoViewArg converts scrollIntoView's argument (boolean or
 // ScrollIntoViewOptions dictionary); bad enum values are a TypeError
 // (error message returned) when strict.
@@ -199,14 +138,10 @@ func (w *Window) parseScrollIntoViewArg(opt js.Value) (ScrollIntoViewOptions, st
 	}
 	isAlign := func(s string) bool { _, ok := scrollAlignOf(s); return ok }
 	// dictionary members are read in lexicographic order
-	s, msg := enum("behavior", func(s string) bool { _, ok := scrollBehaviorOf(s); return ok })
-	if msg != "" {
+	if _, msg := enum("behavior", func(s string) bool { return s == "auto" || s == "smooth" || s == "instant" }); msg != "" {
 		return o, msg
 	}
-	if s != "" {
-		o.Behavior, _ = scrollBehaviorOf(s)
-	}
-	s, msg = enum("block", isAlign)
+	s, msg := enum("block", isAlign)
 	if msg != "" {
 		return o, msg
 	}

@@ -135,11 +135,8 @@ func (ds *docState) scrollRectIntoView(from *dom.Node, r geom.Rect, o webapi.Scr
 	}
 	port := geom.RectXYWH(ds.scrollX, ds.scrollY, cw, ch)
 	dx, dy := alignDeltas(r, port, rcs, o)
-	vpX, vpY := ds.scrollX, ds.scrollY
 	if dx != 0 || dy != 0 {
-		vpX, vpY = ds.scrollViewportOpts(ds.scrollX+dx, ds.scrollY+dy, true, true, false, o.Behavior)
-	} else if !ds.shouldSmooth(ds.viewportSmoothBehavior(), o.Behavior) {
-		ds.cancelSmoothScroll(nil, true)
+		ds.scrollTo(ds.scrollX+dx, ds.scrollY+dy)
 	}
 	// the embedding document (same origin only: a frame does not scroll
 	// a cross-origin parent)
@@ -151,7 +148,7 @@ func (ds *docState) scrollRectIntoView(from *dom.Node, r geom.Rect, o webapi.Scr
 	if !ok {
 		return
 	}
-	r = r.Translate(fr.Min.X-vpX, fr.Min.Y-vpY)
+	r = r.Translate(fr.Min.X-ds.scrollX, fr.Min.Y-ds.scrollY)
 	r = r.Intersect(fr)
 	if r.Empty() {
 		return
@@ -206,14 +203,12 @@ func (ds *docState) alignIn(t *layout.Tree, n *dom.Node, cs *css.ComputedStyle, 
 	port := geom.RectXYWH(bb.Min.X+cs.BorderLeftWidth, bb.Min.Y+cs.BorderTopWidth, cw, ch)
 	dx, dy := alignDeltas(*r, port, cs, o)
 	if dx == 0 && dy == 0 {
-		if !ds.shouldSmooth(ds.elementSmoothBehavior(n), o.Behavior) {
-			ds.cancelSmoothScroll(n, true)
-		}
 		return true
 	}
 	ox, oy := t.ScrollPosition(n)
-	tx, ty := ds.scrollElementOpts(n, ox+dx, oy+dy, true, true, false, o.Behavior)
-	*r = r.Translate(-(tx - ox), -(ty - oy))
+	ds.setElementScroll(n, ox+dx, oy+dy)
+	nx, ny := t.ScrollPosition(n)
+	*r = r.Translate(-(nx - ox), -(ny - oy))
 	return true
 }
 

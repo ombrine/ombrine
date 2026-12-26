@@ -106,11 +106,9 @@ type compositor struct {
 
 	// pend: root scroll (CSS px, vertical) applied by the compositor and
 	// not yet taken by the loop; infl: taken by the loop, not yet in a
-	// commit. The compositor shows c.sy + infl + pend. endDS is set when
-	// a compositor scroll finishes (scrollend event).
+	// commit. The compositor shows c.sy + infl + pend.
 	pend, infl float64
 	pendDS     *docState // document pend belongs to
-	endDS      *docState // document whose compositor scroll finished
 	has        atomic.Bool
 
 	drag *compDrag // viewport scrollbar thumb drag handled here
@@ -424,9 +422,7 @@ type compRegion struct {
 
 // compDrag is a viewport scrollbar thumb drag handled by the compositor.
 type compDrag struct {
-	ds                        *docState
 	startPtr, startScr, ratio float64
-	moved                     bool
 }
 
 // threadedScroll reports whether compositor-side scrolling is enabled.
@@ -470,10 +466,10 @@ func (cp *compositor) invalidate() {
 // the loop's own scrollbar dragging (loop goroutine): the following
 // moves and the release go to the loop.
 func (cp *compositor) handOver(d *compDrag) {
-	if d == nil || cp.p.cur == nil || (d.ds != nil && d.ds != cp.p.cur) {
+	if d == nil || cp.p.cur == nil {
 		return
 	}
-	cp.p.cur.in.drag = &scrollDrag{vertical: true, startPos: d.startPtr, startScr: d.startScr, ratio: d.ratio, moved: d.moved}
+	cp.p.cur.in.drag = &scrollDrag{vertical: true, startPos: d.startPtr, startScr: d.startScr, ratio: d.ratio}
 }
 
 // ---------------------------------------------------------------------------
@@ -500,7 +496,7 @@ func (cp *compositor) wheel(e platform.WheelEvent) bool {
 	if c.ds == cp.latchDS && time.Now().Before(cp.latch) {
 		// the rest of a scroll sequence the page let through: not
 		// cancelable, so listeners no longer hold it
-		if cp.scrollWheelLocked(c, e, true, false) {
+		if cp.scrollWheelLocked(c, e, true) {
 			cp.latch = time.Now().Add(wheelLatch)
 			return true
 		}
@@ -510,7 +506,7 @@ func (cp *compositor) wheel(e platform.WheelEvent) bool {
 		cp.stats.decline("blocking listener")
 		return false
 	}
-	return cp.scrollWheelLocked(c, e, false, false)
+	return cp.scrollWheelLocked(c, e, false)
 }
 
 // wheelLatch is how long after a wheel event the next one continues its
@@ -537,7 +533,7 @@ func (cp *compositor) ackedWheel(ds *docState, e platform.WheelEvent) bool {
 	if c == nil || c.noFast != "" || cp.drag != nil || c.ds != ds || cp.pend != 0 || c.sy+cp.infl != ds.scrollY || c.sx != ds.scrollX {
 		return false
 	}
-	if !cp.scrollWheelLocked(c, e, true, false) {
+	if !cp.scrollWheelLocked(c, e, true) {
 		return false
 	}
 	cp.latch, cp.latchDS = time.Now().Add(wheelLatch), ds
@@ -546,10 +542,8 @@ func (cp *compositor) ackedWheel(ds *docState, e platform.WheelEvent) bool {
 
 // scrollWheelLocked scrolls the root by wheel event e if the commit c
 // can show it; acked: the loop already dispatched e (listener regions
-// are ignored); fromTouch: touch scroll steps (interrupt a running
-// wheel animation at the current offset rather than adding to its
-// target). cp.mu is held.
-func (cp *compositor) scrollWheelLocked(c *compCommit, e platform.WheelEvent, acked, fromTouch bool) bool {
+// are ignored). cp.mu is held.
+func (cp *compositor) scrollWheelLocked(c *compCommit, e platform.WheelEvent, acked bool) bool {
 	decline := func(why string) bool {
 		if !acked { // (an acked event was counted when it was declined first)
 			cp.stats.decline(why)
@@ -572,13 +566,11 @@ func (cp *compositor) scrollWheelLocked(c *compCommit, e platform.WheelEvent, ac
 	if c.inRegion(vx, vy, c.sx+vx, cur+vy, acked) {
 		return decline("region")
 	}
-	smooth := !fromTouch && cp.smoothLocked(dy)
+	smooth := cp.smoothLocked(dy)
 	animOn := cp.anim.on && cp.anim.ds == c.ds
 	base := cur
-	if animOn && !fromTouch {
-		// Any wheel event arriving during a running wheel smooth scroll
-		// adds to its target so the remaining distance is never lost.
-		base = cp.anim.to
+	if smooth && animOn {
+		base = cp.anim.to // a notch during the animation adds to its target
 	}
 	ny := math.Max(0, math.Min(base+dy, c.maxY))
 	if d := ny * c.dpr; d != math.Trunc(d) {
@@ -608,14 +600,10 @@ func (cp *compositor) scrollWheelLocked(c *compCommit, e platform.WheelEvent, ac
 		return true
 	}
 	if animOn {
-		cp.anim = scrollAnim{}
+		cp.anim = scrollAnim{} // (a touchpad scroll takes over from here)
 	}
 	if ny != cur {
 		cp.scrollLocked(c, ny-cur)
-	} else if animOn {
-		cp.endDS = c.ds
-		cp.has.Store(true)
-		cp.wakeLoop()
 	}
 	return true
 }
@@ -759,7 +747,6 @@ func (cp *compositor) animateLocked(c *compCommit, cur, to float64) {
 		slope = math.Max(0, math.Min(slope, 3))
 	}
 	*a = scrollAnim{on: true, ds: c.ds, from: cur, to: to, start: now, dur: smoothDuration(to - cur), slope: slope}
-	cp.endDS = nil
 	cp.stats.animated++
 	cp.compAnims, cp.compAnimsGen = nil, 0
 	cp.want = true
@@ -789,18 +776,16 @@ func (cp *compositor) stepAnimLocked(now time.Time) time.Duration {
 			if shown := c.sy + cp.infl + cp.pend; a.to != shown {
 				cp.pend += a.to - shown
 				cp.pendDS = a.ds
+				cp.has.Store(true)
+				cp.wakeLoop()
 			}
-			cp.endDS = a.ds
-			cp.has.Store(true)
-			cp.wakeLoop()
 		} else if c == nil && cp.lastSY.ds == a.ds && (cp.pendDS == nil || cp.pendDS == a.ds) {
 			if shown := cp.lastSY.y + cp.pend; a.to != shown {
 				cp.pend += a.to - shown
 				cp.pendDS = a.ds
+				cp.has.Store(true)
+				cp.wakeLoop()
 			}
-			cp.endDS = a.ds
-			cp.has.Store(true)
-			cp.wakeLoop()
 		}
 		*a = scrollAnim{}
 		cp.lastSY.ds = nil
@@ -819,9 +804,6 @@ func (cp *compositor) stepAnimLocked(now time.Time) time.Duration {
 		cp.wakeLoop() // (scroll events, script: the loop takes each step)
 	}
 	if done {
-		cp.endDS = c.ds
-		cp.has.Store(true)
-		cp.wakeLoop()
 		*a = scrollAnim{}
 		return 0
 	}
@@ -835,44 +817,6 @@ func (cp *compositor) wakeLoop() {
 	case cp.p.wake <- struct{}{}:
 	default:
 	}
-}
-
-// takeWheelAnimTarget atomically returns the viewport Y offset a
-// loop-side wheel scroll should add to: if a compositor wheel smooth
-// scroll is running for ds, its target (cancelling the animation and
-// clearing any un-synced intermediate pend/endDS); otherwise, curY plus
-// any un-synced pend that arrived since the last syncCompositorScroll.
-// consumed reports whether compositor animation or pending scroll state
-// was taken over.
-func (cp *compositor) takeWheelAnimTarget(ds *docState, curY float64) (baseY float64, consumed bool) {
-	cp.mu.Lock()
-	defer cp.mu.Unlock()
-	if cp.anim.on && cp.anim.ds == ds {
-		baseY = cp.anim.to
-		cp.anim = scrollAnim{}
-		cp.lastSY.ds = nil
-		if cp.pendDS == ds {
-			cp.pend = 0
-			cp.pendDS = nil
-		}
-		if cp.endDS == ds {
-			cp.endDS = nil
-		}
-		cp.has.Store(cp.pendDS != nil || cp.endDS != nil)
-		return baseY, true
-	}
-	if cp.pendDS == ds && cp.pend != 0 {
-		baseY = curY + cp.pend
-		cp.infl += cp.pend
-		cp.pend = 0
-		cp.pendDS = nil
-		if cp.endDS == ds {
-			cp.endDS = nil
-		}
-		cp.has.Store(cp.endDS != nil)
-		return baseY, true
-	}
-	return curY, false
 }
 
 // cancelAnim stops a smooth scroll where it is (the loop scrolled the
@@ -897,9 +841,6 @@ func (cp *compositor) scrollLocked(c *compCommit, d float64) {
 	cp.noteMoveLocked(d*c.dpr, time.Now())
 	cp.pend += d
 	cp.pendDS = c.ds
-	if cp.drag == nil {
-		cp.endDS = c.ds
-	}
 	cp.has.Store(true)
 	cp.compAnims, cp.compAnimsGen = nil, 0
 	cp.want = true
@@ -922,14 +863,8 @@ func (cp *compositor) mouse(e platform.MouseEvent) bool {
 		switch e.Kind {
 		case platform.MouseMove:
 			if c == nil {
-				moved, ds := d.moved, d.ds
 				cp.drag = nil
 				cp.wakeCompAnimLocked()
-				if moved && ds != nil {
-					cp.endDS = ds
-					cp.has.Store(true)
-					cp.wakeLoop()
-				}
 				return true // the drag ends with the commit; swallow the move
 			}
 			v := d.startScr + (float64(e.Y)/c.dpr-d.startPtr)*d.ratio
@@ -944,20 +879,13 @@ func (cp *compositor) mouse(e platform.MouseEvent) bool {
 				return false
 			}
 			if cur := c.sy + cp.infl + cp.pend; ny != cur {
-				d.moved = true
 				cp.scrollLocked(c, ny-cur)
 				cp.stats.drags++
 			}
 			return true
 		case platform.MouseUp:
-			moved, ds := d.moved, d.ds
 			cp.drag = nil
 			cp.wakeCompAnimLocked()
-			if moved && ds != nil {
-				cp.endDS = ds
-				cp.has.Store(true)
-				cp.wakeLoop()
-			}
 			return true
 		}
 		return false
@@ -979,9 +907,7 @@ func (cp *compositor) mouse(e platform.MouseEvent) bool {
 	th := math.Max(20, track*track/total)
 	tpos := (track - th) * cur / (total - track)
 	if vy >= tpos && vy <= tpos+th {
-		cp.anim = scrollAnim{}
-		cp.lastSY.ds = nil
-		cp.drag = &compDrag{ds: c.ds, startPtr: vy, startScr: cur, ratio: (total - track) / math.Max(1, track-th)}
+		cp.drag = &compDrag{startPtr: vy, startScr: cur, ratio: (total - track) / math.Max(1, track-th)}
 		return true
 	}
 	page := track * 0.875
@@ -993,11 +919,8 @@ func (cp *compositor) mouse(e platform.MouseEvent) bool {
 	if d := ny * c.dpr; d != math.Trunc(d) || ny < c.lo || ny > c.hi {
 		return false
 	}
-	cp.anim = scrollAnim{}
-	cp.lastSY.ds = nil
 	if ny != cur {
 		cp.scrollLocked(c, ny-cur)
-		cp.wakeLoop()
 	}
 	return true
 }
@@ -1042,33 +965,34 @@ func (p *Page) syncCompositorScroll() {
 		return
 	}
 	cp.mu.Lock()
-	d, ds, endDS := cp.pend, cp.pendDS, cp.endDS
-	cp.pend, cp.pendDS, cp.endDS = 0, nil, nil
+	d, ds := cp.pend, cp.pendDS
+	cp.pend, cp.pendDS = 0, nil
 	cp.has.Store(false)
 	if ds == p.cur && ds != nil {
 		cp.infl += d
 	}
 	cp.mu.Unlock()
-	if d != 0 && ds != nil && ds == p.cur && !ds.unloaded {
-		ds.applyCompositorScroll(d)
+	if d == 0 || ds == nil || ds != p.cur || ds.unloaded {
+		return
 	}
-	if endDS != nil && endDS == p.cur && !endDS.unloaded {
-		endDS.pendingScrollEnd(nil)
-	}
+	ds.applyCompositorScroll(d)
 }
 
 // applyCompositorScroll moves the viewport by dy CSS px without bringing
 // layout up to date (the loop may be in the middle of loading: a later
 // layout keeps the offset, clamped then).
 func (ds *docState) applyCompositorScroll(dy float64) {
-	ds.cancelRestoreScroll()          // the user scrolled
-	ds.cancelSmoothScroll(nil, false) // user scroll interrupts programmatic smooth scroll
+	ds.cancelRestoreScroll() // the user scrolled
 	t := ds.tree
 	if t == nil {
 		return
 	}
-	_, maxY := ds.viewportMaxScroll(t)
-	y := clampScrollAxis(ds.scrollY+dy, maxY)
+	vp := ds.viewport()
+	_, h := t.DocumentSize()
+	y := math.Max(0, math.Min(ds.scrollY+dy, h-vp.H))
+	if math.IsNaN(y) {
+		y = 0
+	}
 	t.SetScroll(nil, ds.scrollX, y)
 	x, y := t.ScrollPosition(nil)
 	if x == ds.scrollX && y == ds.scrollY {
@@ -1094,7 +1018,6 @@ func (p *Page) mainScrolled() {
 // for: non-cancelable, at the element under the pointer, nothing
 // scrolls (loop goroutine).
 func (ds *docState) asyncWheel(e platform.WheelEvent) {
-	ds.cancelSmoothScroll(nil, true) // user wheel interrupts programmatic smooth scroll
 	in := &ds.in
 	dpr := ds.p.dpr
 	in.mx, in.my = float64(e.X)/dpr, float64(e.Y)/dpr
