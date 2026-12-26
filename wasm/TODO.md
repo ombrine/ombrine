@@ -33,17 +33,16 @@
     ones are charged in shared groups of 32 objects or 4 KiB), and the
     charge is released when Go's collector frees them. Wasm has no
     finalizers, so nothing runs code at collection.
-  - RuntimeError messages that differ from V8 for the same trap (found by
-    the V8 differential): rem by zero ("remainder by zero"), float to int
-    ("float unrepresentable in integer range"), div_s INT_MIN/-1 ("divide
-    result unrepresentable"), call_indirect null / signature / index
-    ("null function", "function signature mismatch", "table index is out
-    of bounds"), table.init and memory.init ("element segment out of
-    bounds", "data segment out of bounds"), throw_ref null ("rethrowing
-    null value"). Several share one TrapCode today, so they need new codes.
-    The trap order also differs from V8 in two cases where both engines
-    trap: array.copy with a null source and an out-of-bounds destination,
-    and array.init_elem with both ranges out of bounds. Our order follows
+  - RuntimeError messages matching V8 (done 2026-12-25): added distinct
+    TrapCodes and V8 messages for rem by zero ("remainder by zero"),
+    div_s INT_MIN/-1 ("divide result unrepresentable"), float to int
+    overflow ("float unrepresentable in integer range"), call_indirect
+    null / signature / index ("null function", "function signature
+    mismatch", "table index is out of bounds"), table.init / memory.init
+    / GC segment ops ("element segment out of bounds", "data segment out
+    of bounds"), and throw_ref / rethrow null ("rethrowing null value").
+    Remaining intentional difference: trap order in `array.copy` (null
+    source + OOB dst) and `array.init_elem` (both ranges OOB) follows
     the spec.
 - Performance (wasmperf, 2026-12-24): done are superinstructions (fuse.go),
   the hot SIMD ops plus same-instance calls and returns inside fast,

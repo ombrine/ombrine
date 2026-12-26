@@ -276,8 +276,8 @@ func (s *Store) gcOp(fc *fastCtx, inst *Instance, in *instr, r []uint64, rr []an
 		if in.op == opArrayNewData {
 			data := inst.data[in.c]
 			es := uint64(elemSize(d.elem))
-			if off+n*es > uint64(len(data)) || n > maxArrayLen {
-				return trap(TrapMemoryOutOfBounds)
+			if off+n*es > uint64(len(data)) {
+				return trap(TrapDataSegmentOutOfBounds)
 			}
 			arr, err := s.newArray(d, n)
 			if err != nil {
@@ -288,7 +288,7 @@ func (s *Store) gcOp(fc *fastCtx, inst *Instance, in *instr, r []uint64, rr []an
 		} else {
 			seg := inst.elems[in.c]
 			if off+n > uint64(len(seg)) {
-				return trap(TrapTableOutOfBounds)
+				return trap(TrapElemSegmentOutOfBounds)
 			}
 			arr, err := s.newArray(d, n)
 			if err != nil {
@@ -393,13 +393,13 @@ func (s *Store) gcOp(fc *fastCtx, inst *Instance, in *instr, r []uint64, rr []an
 			data := inst.data[in.c]
 			es := uint64(elemSize(arr.def.elem))
 			if so+n*es > uint64(len(data)) {
-				return trap(TrapMemoryOutOfBounds)
+				return trap(TrapDataSegmentOutOfBounds)
 			}
 			arr.fillFromBytes(d, data[so:so+n*es])
 		} else {
 			seg := inst.elems[in.c]
 			if so+n > uint64(len(seg)) {
-				return trap(TrapTableOutOfBounds)
+				return trap(TrapElemSegmentOutOfBounds)
 			}
 			copy(arr.r[d:d+n], seg[so:so+n])
 		}

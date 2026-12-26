@@ -492,8 +492,11 @@ func (inst *Instance) evalConst(e *rawwasm.ConstantExpression, t ValType) (Value
 func (inst *Instance) tableInit(table, seg, dst, src, n uint32) error {
 	t := inst.tables[table]
 	refs := inst.elems[seg]
-	if uint64(src)+uint64(n) > uint64(len(refs)) || uint64(dst)+uint64(n) > uint64(len(t.elems)) {
+	if uint64(dst)+uint64(n) > uint64(len(t.elems)) {
 		return trap(TrapTableOutOfBounds)
+	}
+	if uint64(src)+uint64(n) > uint64(len(refs)) {
+		return trap(TrapElemSegmentOutOfBounds)
 	}
 	d64, s64, n64 := uint64(dst), uint64(src), uint64(n)
 	copy(t.elems[d64:d64+n64], refs[s64:s64+n64])
@@ -515,8 +518,11 @@ func (inst *Instance) memoryInitAt(mi, seg uint32, dst uint64, src, n uint32) er
 		mem = m.data
 	}
 	n64 := uint64(n)
-	if uint64(src)+n64 > uint64(len(d)) || dst > uint64(len(mem)) || n64 > uint64(len(mem))-dst {
+	if dst > uint64(len(mem)) || n64 > uint64(len(mem))-dst {
 		return trap(TrapMemoryOutOfBounds)
+	}
+	if uint64(src)+n64 > uint64(len(d)) {
+		return trap(TrapDataSegmentOutOfBounds)
 	}
 	s64 := uint64(src)
 	copy(mem[dst:dst+n64], d[s64:s64+n64])

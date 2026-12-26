@@ -268,8 +268,11 @@ func (s *Store) memBulkX(fc *fastCtx, inst *Instance, in *instr, r []uint64) err
 			return err
 		}
 		msize, ssize := uint64(len(m.data)), uint64(len(seg))
-		if sa > ssize || n > ssize-sa || d > msize || n > msize-d {
+		if d > msize || n > msize-d {
 			return trap(TrapMemoryOutOfBounds)
+		}
+		if sa > ssize || n > ssize-sa {
+			return trap(TrapDataSegmentOutOfBounds)
 		}
 		copy(m.data[d:d+n], seg[sa:sa+n])
 	}

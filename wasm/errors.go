@@ -55,31 +55,41 @@ const (
 	TrapCastFailure
 	TrapArrayOutOfBounds
 	TrapArrayTooLarge
+	TrapRemainderByZero
+	TrapDivideUnrepresentable
+	TrapDataSegmentOutOfBounds
+	TrapElemSegmentOutOfBounds
+	TrapRethrowNull
 	trapCount
 )
 
 var trapMessages = [...]string{
-	TrapUnreachable:          "unreachable",
-	TrapMemoryOutOfBounds:    "memory access out of bounds",
-	TrapTableOutOfBounds:     "table index is out of bounds",
-	TrapIndirectCallNull:     "null function or function signature mismatch",
-	TrapIndirectCallType:     "null function or function signature mismatch",
-	TrapIntegerDivideByZero:  "divide by zero",
-	TrapIntegerOverflow:      "integer overflow",
-	TrapInvalidConversion:    "float unrepresentable in integer range",
-	TrapUndefinedElement:     "undefined element",
-	TrapUninitializedElement: "uninitialized element",
-	TrapNullReference:        "null reference",
-	TrapDataSegmentDropped:   "data segment dropped",
-	TrapElemSegmentDropped:   "element segment dropped",
-	TrapTooComplex:           "function too large to run",
-	TrapUnalignedAtomic:      "unaligned atomic",
-	TrapWaitUnshared:         "Atomics.wait cannot be called in this context",
-	TrapInterrupted:          "instance is unusable: an earlier call into it was interrupted",
-	TrapNullDeref:            "dereferencing a null pointer",
-	TrapCastFailure:          "illegal cast",
-	TrapArrayOutOfBounds:     "array element access out of bounds",
-	TrapArrayTooLarge:        "requested new array is too large",
+	TrapUnreachable:            "unreachable",
+	TrapMemoryOutOfBounds:      "memory access out of bounds",
+	TrapTableOutOfBounds:       "table index is out of bounds",
+	TrapIndirectCallNull:       "null function",
+	TrapIndirectCallType:       "function signature mismatch",
+	TrapIntegerDivideByZero:    "divide by zero",
+	TrapIntegerOverflow:        "float unrepresentable in integer range",
+	TrapInvalidConversion:      "float unrepresentable in integer range",
+	TrapUndefinedElement:       "undefined element",
+	TrapUninitializedElement:   "uninitialized element",
+	TrapNullReference:          "null reference",
+	TrapDataSegmentDropped:     "data segment dropped",
+	TrapElemSegmentDropped:     "element segment dropped",
+	TrapTooComplex:             "function too large to run",
+	TrapUnalignedAtomic:        "unaligned atomic",
+	TrapWaitUnshared:           "Atomics.wait cannot be called in this context",
+	TrapInterrupted:            "instance is unusable: an earlier call into it was interrupted",
+	TrapNullDeref:              "dereferencing a null pointer",
+	TrapCastFailure:            "illegal cast",
+	TrapArrayOutOfBounds:       "array element access out of bounds",
+	TrapArrayTooLarge:          "requested new array is too large",
+	TrapRemainderByZero:        "remainder by zero",
+	TrapDivideUnrepresentable:  "divide result unrepresentable",
+	TrapDataSegmentOutOfBounds: "data segment out of bounds",
+	TrapElemSegmentOutOfBounds: "element segment out of bounds",
+	TrapRethrowNull:            "rethrowing null value",
 }
 
 // Trap is a WebAssembly trap (WebAssembly.RuntimeError).

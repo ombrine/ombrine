@@ -706,7 +706,7 @@ func fast(fc *fastCtx, code []instr, pc int, r []uint64, mem []byte) int {
 				return fc.trap(pc, TrapIntegerDivideByZero)
 			}
 			if int32(x) == math.MinInt32 && int32(y) == -1 {
-				return fc.trap(pc, TrapIntegerOverflow)
+				return fc.trap(pc, TrapDivideUnrepresentable)
 			}
 			r[in.a] = uint64(uint32(int32(x) / int32(y)))
 		case opI32DivU:
@@ -718,7 +718,7 @@ func fast(fc *fastCtx, code []instr, pc int, r []uint64, mem []byte) int {
 		case opI32RemS:
 			x, y := uint32(r[in.b]), uint32(r[in.c])
 			if y == 0 {
-				return fc.trap(pc, TrapIntegerDivideByZero)
+				return fc.trap(pc, TrapRemainderByZero)
 			}
 			if int32(y) == -1 {
 				r[in.a] = 0
@@ -728,7 +728,7 @@ func fast(fc *fastCtx, code []instr, pc int, r []uint64, mem []byte) int {
 		case opI32RemU:
 			x, y := uint32(r[in.b]), uint32(r[in.c])
 			if y == 0 {
-				return fc.trap(pc, TrapIntegerDivideByZero)
+				return fc.trap(pc, TrapRemainderByZero)
 			}
 			r[in.a] = uint64(x % y)
 		case opI32And:
@@ -809,7 +809,7 @@ func fast(fc *fastCtx, code []instr, pc int, r []uint64, mem []byte) int {
 				return fc.trap(pc, TrapIntegerDivideByZero)
 			}
 			if int64(x) == math.MinInt64 && int64(y) == -1 {
-				return fc.trap(pc, TrapIntegerOverflow)
+				return fc.trap(pc, TrapDivideUnrepresentable)
 			}
 			r[in.a] = uint64(int64(x) / int64(y))
 		case opI64DivU:
@@ -821,7 +821,7 @@ func fast(fc *fastCtx, code []instr, pc int, r []uint64, mem []byte) int {
 		case opI64RemS:
 			x, y := r[in.b], r[in.c]
 			if y == 0 {
-				return fc.trap(pc, TrapIntegerDivideByZero)
+				return fc.trap(pc, TrapRemainderByZero)
 			}
 			if int64(y) == -1 {
 				r[in.a] = 0
@@ -831,7 +831,7 @@ func fast(fc *fastCtx, code []instr, pc int, r []uint64, mem []byte) int {
 		case opI64RemU:
 			x, y := r[in.b], r[in.c]
 			if y == 0 {
-				return fc.trap(pc, TrapIntegerDivideByZero)
+				return fc.trap(pc, TrapRemainderByZero)
 			}
 			r[in.a] = x % y
 		case opI64And:
@@ -2353,11 +2353,11 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 				t := inst.tables[in.c]
 				i := uint64(uint32(r[int(in.a)+len(et.Params)]))
 				if i >= uint64(len(t.elems)) {
-					return trap(TrapUndefinedElement)
+					return trap(TrapTableOutOfBounds)
 				}
 				e := t.elems[i]
 				if e == nil {
-					return trap(TrapUninitializedElement)
+					return trap(TrapIndirectCallNull)
 				}
 				var ok bool
 				if callee, ok = e.(*Func); !ok || !callee.def.subOf(inst.module.defs[in.b]) {
@@ -2474,11 +2474,11 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 				t := inst.tables[in.c]
 				i := uint64(uint32(r[int(in.a)+np]))
 				if i >= uint64(len(t.elems)) {
-					return trap(TrapUndefinedElement)
+					return trap(TrapTableOutOfBounds)
 				}
 				e := t.elems[i]
 				if e == nil {
-					return trap(TrapUninitializedElement)
+					return trap(TrapIndirectCallNull)
 				}
 				var ok bool
 				if callee, ok = e.(*Func); !ok || !callee.def.subOf(inst.module.defs[in.b]) {
@@ -2557,14 +2557,14 @@ func (s *Store) run(f *Func, cf *compiledFunc, fp int) error {
 		case opThrowRef:
 			e, _ := rr[in.a].(*Exception)
 			if e == nil {
-				return trap(TrapNullDeref)
+				return trap(TrapRethrowNull)
 			}
 			exc = e
 			goto unwind
 		case opRethrow:
 			exc, _ = rr[in.a].(*Exception)
 			if exc == nil {
-				return trap(TrapNullDeref)
+				return trap(TrapRethrowNull)
 			}
 			goto unwind
 		case opRefAsNonNull:
