@@ -89,7 +89,7 @@ func (sh *shaper) shape(face Face, size float64, s string, opts ShapeOptions) Gl
 		return out
 	}
 	sh.features(opts)
-	runs := sh.itemize(face)
+	runs := sh.itemize(face, opts.Language)
 	for _, r := range runs {
 		out = sh.shapeRun(out, r, size, s, opts)
 	}
@@ -212,9 +212,10 @@ func faceCovers(f Face, cl []rune) bool {
 }
 
 // itemize splits the text into runs of one face and one script.
-func (sh *shaper) itemize(face Face) []shapeRun {
+func (sh *shaper) itemize(face Face, lang string) []shapeRun {
 	rs := sh.runes
 	mf, _ := face.(*MatchedFace)
+	cjkLang := cjkFallbackLang(lang)
 	var list []Face
 	if mf != nil {
 		list = mf.list
@@ -258,7 +259,7 @@ func (sh *shaper) itemize(face Face) []shapeRun {
 		}
 		if f == nil {
 			if mf != nil {
-				f = mf.FaceForRune(base)
+				f = mf.faceForRuneCJK(base, cjkLang)
 			} else {
 				f = face
 			}

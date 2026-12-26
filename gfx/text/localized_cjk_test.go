@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
@@ -135,5 +136,78 @@ func TestLocalizedFamilyAndLocalNames(t *testing.T) {
 		if fam == "微软雅黑" || fam == "ヒラギノ角ゴ ProN" {
 			t.Errorf("Families() should list canonical English family, got %q", fam)
 		}
+	}
+}
+
+func TestCJKFallbackByLanguage(t *testing.T) {
+	dir := t.TempDir()
+	const han = '骨'    // U+9AA8
+	const hangul = '한' // U+D55C
+	const bopomofo = 'ㄅ'
+	const hwKata = 'ｱ' // U+FF71
+	for _, spec := range []struct {
+		file, fam string
+	}{
+		{"sc.ttf", "Noto Sans CJK SC"},
+		{"jp.ttf", "Noto Sans CJK JP"},
+		{"kr.ttf", "Noto Sans CJK KR"},
+		{"tc.ttf", "Noto Sans CJK TC"},
+	} {
+		data := buildTestFontWithNamesAndRunes(t, []testNameRec{
+			{0x0409, 1, spec.fam},
+			{0x0409, 2, "Regular"},
+			{0x0409, 4, spec.fam},
+			{0x0409, 6, spec.fam},
+		}, []rune{han, hangul, bopomofo, hwKata})
+		writeFile(t, filepath.Join(dir, spec.file), data)
+	}
+
+	db := newFontDB("linux", []string{dir})
+	mf := db.Match([]string{"Go"}, 400, StyleNormal, 100)
+
+	cases := []struct {
+		lang string
+		r    rune
+		want string
+	}{
+		{"", han, "Noto Sans CJK SC"},
+		{"zh-CN", han, "Noto Sans CJK SC"},
+		{"zh-Hans", han, "Noto Sans CJK SC"},
+		{"zh-x-tw", han, "Noto Sans CJK SC"}, // private-use subtag must not trigger Traditional
+		{"ja", han, "Noto Sans CJK JP"},
+		{"ja-JP", han, "Noto Sans CJK JP"},
+		{"ja", hwKata, "Noto Sans CJK JP"},
+		{"ko", han, "Noto Sans CJK KR"},
+		{"ko-KR", han, "Noto Sans CJK KR"},
+		{"ko", hangul, "Noto Sans CJK KR"},
+		{"zh-Hant", han, "Noto Sans CJK TC"},
+		{"zh-TW", han, "Noto Sans CJK TC"},
+		{"zh-TW", bopomofo, "Noto Sans CJK TC"},
+		{"zh-HK", han, "Noto Sans CJK TC"},
+		{"yue", han, "Noto Sans CJK TC"},
+	}
+	for _, tc := range cases {
+		gs := Shape(mf, 16, string(tc.r), ShapeOptions{Language: tc.lang})
+		if len(gs) != 1 {
+			t.Fatalf("lang=%q rune=%U: shaped %d glyphs, want 1", tc.lang, tc.r, len(gs))
+		}
+		got := baseFace(gs[0].Face).Family()
+		if got != tc.want {
+			t.Errorf("lang=%q rune=%U: fallback font = %q, want %q", tc.lang, tc.r, got, tc.want)
+		}
+	}
+
+	// Hostile unbounded lang attribute: cjkFallbackLang must be allocation-free
+	// and bounded in inspected length.
+	hugeLang := "zh-x-" + strings.Repeat("a", 100_000) + "-tw"
+	if got := cjkFallbackLang(hugeLang); got != 's' {
+		t.Errorf("cjkFallbackLang(huge) = %q, want 's'", got)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = cjkFallbackLang(hugeLang)
+		_ = cjkFallbackLang("ja-JP")
+		_ = cjkFallbackLang("zh-Hant-TW")
+	}); allocs != 0 {
+		t.Errorf("cjkFallbackLang allocated %.1f times per run, want 0", allocs)
 	}
 }

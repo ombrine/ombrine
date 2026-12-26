@@ -77,15 +77,131 @@ func fontDirsFor(goos string, getenv func(string) string, home string) []string 
 // platformFonts holds the family tables used for CSS generic families,
 // aliases of common web font names, and per-character fallback.
 type platformFonts struct {
-	generic  map[string][]string
-	aliases  map[string][]string
-	fallback []string
+	generic     map[string][]string
+	aliases     map[string][]string
+	fallback    []string
+	cjkFallback map[byte][]string // 'j', 'k', 't', 's' -> preferred CJK fallback families
 	// genericAliases maps vendor names of the system UI font family to
 	// generic families. Chromium on Linux supports none of them (an
 	// unknown family is skipped).
 	genericAliases map[string]string
 	// fileRefs: entries may name font files (fileRefPrefix, Android)
 	fileRefs bool
+}
+
+// baseCJKFallback holds the Linux/fallback per-language CJK family orders.
+var baseCJKFallback = map[byte][]string{
+	'j': {"Noto Sans CJK JP", "Noto Serif CJK JP", "IPAexGothic", "IPAGothic", "VL Gothic", "TakaoPGothic"},
+	'k': {"Noto Sans CJK KR", "Noto Serif CJK KR", "UnDotum", "NanumGothic"},
+	't': {"Noto Sans CJK TC", "Noto Serif CJK TC", "AR PL UMing TW"},
+	's': {"Noto Sans CJK SC", "Noto Serif CJK SC", "WenQuanYi Zen Hei", "AR PL UMing CN"},
+}
+
+// maxLangTagInspect caps how many bytes of a BCP 47 language tag
+// cjkFallbackLang scans so hostile/huge HTML lang attributes stay O(1).
+const maxLangTagInspect = 64
+
+// cjkFallbackLang maps a BCP 47 language tag to a CJK script preference:
+// 'j' (Japanese), 'k' (Korean), 't' (Traditional Chinese), 's' (Simplified
+// Chinese), or 0 for none. Allocation-free and bounded against long tags.
+func cjkFallbackLang(tag string) byte {
+	if tag == "" {
+		return 0
+	}
+	if len(tag) > maxLangTagInspect {
+		tag = tag[:maxLangTagInspect]
+	}
+	nextSubtag := func(s string) (sub, rest string) {
+		for len(s) > 0 && (s[0] == '-' || s[0] == '_') {
+			s = s[1:]
+		}
+		i := 0
+		for i < len(s) && s[i] != '-' && s[i] != '_' {
+			i++
+		}
+		return s[:i], s[i:]
+	}
+	eqFoldASCII := func(s, lower string) bool {
+		if len(s) != len(lower) {
+			return false
+		}
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lower[i] {
+				return false
+			}
+		}
+		return true
+	}
+	primary, rest := nextSubtag(tag)
+	switch {
+	case eqFoldASCII(primary, "ja") || eqFoldASCII(primary, "jpn"):
+		return 'j'
+	case eqFoldASCII(primary, "ko") || eqFoldASCII(primary, "kor"):
+		return 'k'
+	case eqFoldASCII(primary, "zh") || eqFoldASCII(primary, "zho"):
+		for len(rest) > 0 {
+			var sub string
+			sub, rest = nextSubtag(rest)
+			if len(sub) == 1 {
+				// Private-use ("x-...") or singleton extension subtags do not
+				// carry script/region identifiers.
+				break
+			}
+			switch {
+			case eqFoldASCII(sub, "hant") || eqFoldASCII(sub, "tw") || eqFoldASCII(sub, "hk") || eqFoldASCII(sub, "mo"):
+				return 't'
+			case eqFoldASCII(sub, "hans") || eqFoldASCII(sub, "cn") || eqFoldASCII(sub, "sg"):
+				return 's'
+			}
+		}
+		return 's'
+	case eqFoldASCII(primary, "yue"):
+		for len(rest) > 0 {
+			var sub string
+			sub, rest = nextSubtag(rest)
+			if len(sub) == 1 {
+				break
+			}
+			if eqFoldASCII(sub, "hans") || eqFoldASCII(sub, "cn") || eqFoldASCII(sub, "sg") {
+				return 's'
+			}
+		}
+		return 't'
+	}
+	return 0
+}
+
+// isCJKFallbackRune reports whether r is a Han ideograph, CJK radical,
+// Kana, Hangul, Bopomofo, or CJK/halfwidth/fullwidth punctuation character
+// whose fallback font should follow the content language.
+func isCJKFallbackRune(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x11FF: // Hangul Jamo
+		return true
+	case r >= 0x2E80 && r <= 0x33FF: // CJK radicals/punctuation, Kana, Bopomofo, Hangul Compat Jamo, Kanbun, CJK strokes/compat
+		return true
+	case r >= 0x3400 && r <= 0x4DBF: // CJK Unified Ideographs Extension A
+		return true
+	case r >= 0x4E00 && r <= 0x9FFF: // CJK Unified Ideographs
+		return true
+	case r >= 0xA960 && r <= 0xA97F: // Hangul Jamo Extended-A
+		return true
+	case r >= 0xAC00 && r <= 0xD7FF: // Hangul Syllables & Hangul Jamo Extended-B
+		return true
+	case r >= 0xF900 && r <= 0xFAFF: // CJK Compatibility Ideographs
+		return true
+	case r >= 0xFE30 && r <= 0xFE4F: // CJK Compatibility Forms
+		return true
+	case r >= 0xFF01 && r <= 0xFF9F: // Fullwidth ASCII/punctuation & Halfwidth CJK/Katakana
+		return true
+	case r >= 0x20000 && r <= 0x323AF: // CJK Extensions B..I, Compatibility Supplement
+		return true
+	}
+	return false
 }
 
 var platformCache = map[string]*platformFonts{}
@@ -232,7 +348,27 @@ func buildPlatformFonts(goos string) *platformFonts {
 // (Linux) tables.
 func assemblePlatformFonts(goos string, gen, ali map[string][]string, fb []string) *platformFonts {
 	p := &platformFonts{generic: map[string][]string{}, aliases: map[string][]string{}, genericAliases: map[string]string{},
-		fileRefs: goos == "android"}
+		cjkFallback: map[byte][]string{}, fileRefs: goos == "android"}
+	var nativeCJK map[byte][]string
+	switch goos {
+	case "windows":
+		nativeCJK = map[byte][]string{
+			'j': {"Yu Gothic", "Meiryo", "MS Gothic", "Yu Mincho"},
+			'k': {"Malgun Gothic", "Gulim", "Batang"},
+			't': {"Microsoft JhengHei", "PMingLiU"},
+			's': {"Microsoft YaHei", "SimSun"},
+		}
+	case "darwin":
+		nativeCJK = map[byte][]string{
+			'j': {"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Hiragino Mincho ProN"},
+			'k': {"Apple SD Gothic Neo"},
+			't': {"PingFang TC", "Songti TC"},
+			's': {"PingFang SC", "Hiragino Sans GB", "Songti SC"},
+		}
+	}
+	for k, base := range baseCJKFallback {
+		p.cjkFallback[k] = mergeFamilies(nativeCJK[k], base)
+	}
 	if goos == "windows" || goos == "darwin" {
 		for k, v := range map[string]string{"ui-sans-serif": "sans-serif", "ui-serif": "serif", "ui-monospace": "monospace",
 			"ui-rounded": "sans-serif", "-apple-system": "system-ui", "blinkmacsystemfont": "system-ui"} {

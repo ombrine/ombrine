@@ -102,6 +102,7 @@ type fallbackKey struct {
 	r      rune
 	weight int
 	style  Style
+	lang   byte // CJK language preference ('j', 'k', 't', 's', or 0)
 }
 
 // Generic family preferences (first available wins). These are the Linux
@@ -685,9 +686,27 @@ func (db *FontDB) Match(families []string, weight int, style Style, stretch int)
 
 // fallbackFor finds a face for rune r not covered by the matched list.
 func (db *FontDB) fallbackFor(r rune, weight int, style Style, stretch int) Face {
+	return db.fallbackForCJK(r, weight, style, stretch, 0)
+}
+
+// fallbackForLang is fallbackFor preferring the CJK fallback fonts of lang
+// (a BCP 47 tag) for Han ideographs and CJK scripts/symbols.
+func (db *FontDB) fallbackForLang(r rune, weight int, style Style, stretch int, lang string) Face {
+	var lc byte
+	if lang != "" && isCJKFallbackRune(r) {
+		lc = cjkFallbackLang(lang)
+	}
+	return db.fallbackForCJK(r, weight, style, stretch, lc)
+}
+
+// fallbackForCJK is fallbackFor with a pre-parsed CJK script tag ('j', 'k', 't', 's', or 0).
+func (db *FontDB) fallbackForCJK(r rune, weight int, style Style, stretch int, lc byte) Face {
+	if lc != 0 && !isCJKFallbackRune(r) {
+		lc = 0
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	k := fallbackKey{r, weight, style}
+	k := fallbackKey{r, weight, style, lc}
 	if e, ok := db.fallback[k]; ok {
 		if e == nil {
 			return nil
@@ -711,9 +730,18 @@ func (db *FontDB) fallbackFor(r rune, weight int, style Style, stretch int) Face
 		return matchInFamily(cov, weight, style, stretch)
 	}
 	var found *faceEntry
-	for _, fam := range db.plat.fallback {
-		if found = try(db.byKey[db.famKey(fam)]); found != nil {
-			break
+	if lc != 0 {
+		for _, fam := range db.plat.cjkFallback[lc] {
+			if found = try(db.byKey[db.famKey(fam)]); found != nil {
+				break
+			}
+		}
+	}
+	if found == nil {
+		for _, fam := range db.plat.fallback {
+			if found = try(db.byKey[db.famKey(fam)]); found != nil {
+				break
+			}
 		}
 	}
 	if found == nil {
@@ -883,6 +911,20 @@ func (m *MatchedFace) Faces() []Face { return m.list }
 // a glyph, else a system fallback face, else the primary (which renders
 // .notdef).
 func (m *MatchedFace) FaceForRune(r rune) Face {
+	return m.FaceForRuneLang(r, "")
+}
+
+// FaceForRuneLang is FaceForRune using BCP 47 language tag lang to pick
+// the locale-appropriate CJK fallback font for CJK characters.
+func (m *MatchedFace) FaceForRuneLang(r rune, lang string) Face {
+	var lc byte
+	if lang != "" && isCJKFallbackRune(r) {
+		lc = cjkFallbackLang(lang)
+	}
+	return m.faceForRuneCJK(r, lc)
+}
+
+func (m *MatchedFace) faceForRuneCJK(r rune, lc byte) Face {
 	blocked := false
 	cl := []rune{r}
 	for _, f := range m.list {
@@ -897,7 +939,7 @@ func (m *MatchedFace) FaceForRune(r rune) Face {
 	}
 	var out Face = m.primary
 	if m.db != nil {
-		if f := m.db.fallbackFor(r, m.weight, m.style, m.stretch); f != nil {
+		if f := m.db.fallbackForCJK(r, m.weight, m.style, m.stretch, lc); f != nil {
 			out = f
 		}
 	}

@@ -240,8 +240,9 @@
   32 per face) are indexed under `db.byKey` so CSS font-family matches localized
   CJK names ("微软雅黑", "ＭＳ ゴシック", "ヒラギノ角ゴ ProN") without duplicating
   canonical `Families()`.
-- Gap: CJK fallback does not depend on `lang`; Han characters always use the
-  Simplified Chinese font first.
+- Done (2026-12-25): CJK fallback follows `ShapeOptions.Language` (`ja`, `ko`,
+  `zh-Hant`/`tw`/`hk`/`mo`, `zh-Hans`/`cn`/`sg`, `yue`) via per-OS CJK fallback
+  lists (`FaceForRuneLang`, `fontdisco.go`).
 - Gap: on Linux, fontconfig configuration (fonts.conf aliases, extra
   directories) is ignored.
 
