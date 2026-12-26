@@ -218,3 +218,36 @@ func TestReaderUntrustedClick(t *testing.T) {
 		}
 	})
 }
+
+func TestReaderEngineComputedFixedAndBlockified(t *testing.T) {
+	body := strings.Repeat("<p>The committee met on Tuesday to review the budget for the coming year and voted to expand the transit line across the river with two new stations.</p>", 4)
+	page := `<!doctype html><html><head><title>Computed style reader hooks test</title><style>
+.x-ov { position: fixed; bottom: 0; left: 0; right: 0; }
+.x-stack { display: flex; flex-direction: column; }
+</style></head><body><main><article>
+<div class="x-stack"><span>alpha</span><span>beta</span></div>` + body + `
+<div class="x-ov"><p>Subscribe to our weekly newsletter overlay notice.</p></div>
+</article></main></body></html>`
+	s := newServer(t, map[string]string{"/p": page})
+	tp := newTestPage(t, false)
+	tp.load(s.URL + "/p")
+	var txt string
+	var err error
+	tp.do(func(d *Doc) {
+		a, e := d.ReaderArticle()
+		if e != nil {
+			err = e
+			return
+		}
+		txt = a.Text(0)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(txt, "weekly newsletter overlay") {
+		t.Errorf("computed position:fixed overlay kept:\n%s", txt)
+	}
+	if !strings.Contains(txt, "alpha beta") || strings.Contains(txt, "alphabeta") {
+		t.Errorf("flex-blockified inline spans glued together:\n%s", txt)
+	}
+}

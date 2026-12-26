@@ -9,6 +9,7 @@ import (
 	"time"
 	"weak"
 
+	"browser/css"
 	"browser/dom"
 	htmlp "browser/html"
 	"browser/netload"
@@ -159,13 +160,32 @@ func readerEligible(ds *docState) bool {
 }
 
 // extractArticle runs the extractor on the live DOM, with computed
-// display: none as the hidden test.
+// display: none, position: fixed/sticky and blockified inline styles.
 func (ds *docState) extractArticle() (*reader.Article, error) {
 	o := reader.Options{URL: ds.baseURL()}
 	if res := ds.res; res != nil {
 		o.Hidden = func(n *dom.Node) bool {
 			cs := res.Style(n)
 			return cs != nil && cs.Display.IsNone()
+		}
+		o.Fixed = func(n *dom.Node) bool {
+			cs := res.Style(n)
+			return cs != nil && (cs.Position == css.PositionFixed || cs.Position == css.PositionSticky)
+		}
+		o.Blockified = func(n *dom.Node) bool {
+			cs := res.Style(n)
+			if cs == nil {
+				return false
+			}
+			if cs.Display.IsBlockLevel() {
+				return true
+			}
+			if p := n.Parent; p != nil && p.Type == dom.ElementNode {
+				if pcs := res.Style(p); pcs != nil && (pcs.Display.IsFlexContainer() || pcs.Display.IsGridContainer()) {
+					return true
+				}
+			}
+			return false
 		}
 	}
 	a, err := reader.Extract(ds.doc, o)

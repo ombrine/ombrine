@@ -720,10 +720,10 @@ func (e *ex) removableBoilerplate(n *node, bodyLen int) bool {
 }
 
 // removableOverlay guards the removal of fixed overlays (banners, cookie
-// bars, chat widgets, sticky headers): a container, not a paragraph or
-// heading of the text, short, and not around the article.
+// bars, chat widgets, sticky headers): a container, not a paragraph,
+// heading or table part, short, and not around the article.
 func (e *ex) removableOverlay(n *node) bool {
-	return !textBlocks[n.tag] && !e.textAtLeast(n, 2000) && !e.hasDesc(n, isArticleContainer)
+	return !textBlocks[n.tag] && n.tag != "table" && !hasAncestorTag(n, "table", 0, nil) && !e.textAtLeast(n, 2000) && !e.hasDesc(n, isArticleContainer)
 }
 
 func isArticleContainer(x *node) bool {
@@ -1323,6 +1323,12 @@ func (e *ex) spaceInlines(root *node) {
 			continue
 		}
 		la, fb := e.edgeRune(a, true), e.edgeRune(b, false)
+		if a.blockified || b.blockified {
+			if la != 0 && fb != 0 && !unicode.IsSpace(la) && !unicode.IsSpace(fb) {
+				a.parent.insertBefore(&node{text: " "}, b)
+			}
+			continue
+		}
 		if !(unicode.IsLower(la) || strings.ContainsRune(".,:;!?)", la)) || !(unicode.IsUpper(fb) || unicode.IsDigit(fb)) {
 			continue
 		}

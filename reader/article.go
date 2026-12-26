@@ -20,7 +20,13 @@ type Options struct {
 	// engine passes computed display: none); the hidden, aria-hidden
 	// and inline display:none checks apply regardless.
 	Hidden func(*dom.Node) bool
-	Limits Limits
+	// Fixed, when set, reports elements with computed position: fixed
+	// or sticky (overlays named by utility classes or stylesheets).
+	Fixed func(*dom.Node) bool
+	// Blockified, when set, reports inline elements laid out as blocks
+	// (e.g. flex or grid items) so adjacent siblings get separated.
+	Blockified func(*dom.Node) bool
+	Limits     Limits
 }
 
 // Article is an extracted article. Content is a sanitized, freshly
@@ -94,7 +100,7 @@ func Extract(doc *dom.Document, o Options) (a *Article, err error) {
 	var best attempt
 	truncated := false
 	for {
-		c := &copier{lim: lim, hidden: o.Hidden}
+		c := &copier{lim: lim, hidden: o.Hidden, fixed: o.Fixed, blockified: o.Blockified}
 		tree := c.copyTree(body)
 		truncated = truncated || c.full
 		e.flags = flags

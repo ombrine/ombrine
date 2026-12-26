@@ -3,6 +3,9 @@ package reader
 import (
 	"strings"
 	"testing"
+
+	"browser/dom"
+	htmlp "browser/html"
 )
 
 func TestReaderSrOnlyRemovedFromHeadings(t *testing.T) {
@@ -64,5 +67,34 @@ func TestReaderRecipeJSONLDIngredients(t *testing.T) {
 	}
 	if n := strings.Count(a2.Text(0), "150g unsalted butter"); n != 1 {
 		t.Errorf("existing ingredients duplicated (%d times):\n%s", n, a2.Text(0))
+	}
+}
+
+func TestReaderOptionsFixedAndBlockified(t *testing.T) {
+	src := `<html><head><title>Computed style hooks test title</title></head><body>
+<main><article>
+<div class="stack"><span class="blk">alpha</span><span class="blk">beta</span></div>
+<p>` + para + `</p><p>` + para + `</p>
+<div class="u-ov"><p>Sign up for our daily newsletter overlay notice here right now.</p></div>
+</article></main></body></html>`
+	doc := htmlp.ParseString(src, htmlp.ParseOptions{URL: "https://site.example/post"})
+	a, err := Extract(doc, Options{
+		URL: mustURL("https://site.example/post"),
+		Fixed: func(n *dom.Node) bool {
+			return n.HasClass("u-ov")
+		},
+		Blockified: func(n *dom.Node) bool {
+			return n.HasClass("blk")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt := a.Text(0)
+	if strings.Contains(txt, "daily newsletter overlay") {
+		t.Errorf("computed fixed overlay kept:\n%s", txt)
+	}
+	if !strings.Contains(txt, "alpha beta") || strings.Contains(txt, "alphabeta") {
+		t.Errorf("blockified inline spans glued together:\n%s", txt)
 	}
 }

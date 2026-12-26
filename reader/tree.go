@@ -18,9 +18,12 @@ type node struct {
 
 	parent, first, last, prev, next *node
 
-	// fixed is set for elements with an inline position: fixed style
-	// (overlays: banners, cookie bars, chat widgets)
+	// fixed is set for elements with position: fixed/sticky (inline or
+	// computed: overlays such as banners, cookie bars, chat widgets).
 	fixed bool
+	// blockified is set for inline elements laid out as block/flex/grid
+	// items (from computed styles).
+	blockified bool
 
 	// content signature (dedupe, extract.go): a hash of the subtree's
 	// text and image sources, the base power it carries, its text length
@@ -232,12 +235,14 @@ var skipTags = map[string]bool{
 
 // copier builds the private tree from a DOM subtree.
 type copier struct {
-	lim    Limits
-	nodes  int
-	text   int
-	hidden func(*dom.Node) bool
-	full   bool // a limit was reached
-	visits int  // source nodes looked at, skipped ones included
+	lim        Limits
+	nodes      int
+	text       int
+	hidden     func(*dom.Node) bool
+	fixed      func(*dom.Node) bool
+	blockified func(*dom.Node) bool
+	full       bool // a limit was reached
+	visits     int  // source nodes looked at, skipped ones included
 
 	pend    *node           // text node whose merged text is in pendBuf
 	pendBuf strings.Builder // (see flushText)
@@ -371,6 +376,12 @@ func (c *copier) copyTree(root *dom.Node) *node {
 				}
 				n.attrs = append(n.attrs, attr{a.Name, a.Value})
 			}
+		}
+		if !n.fixed && c.fixed != nil && c.fixed(s) {
+			n.fixed = true
+		}
+		if c.blockified != nil && c.blockified(s) {
+			n.blockified = true
 		}
 		c.nodes++
 		f.dst.appendChild(n)

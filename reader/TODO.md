@@ -43,12 +43,9 @@ still open.
     annotated lyric link) on one line.
   - Visually hidden labels (`.sr-only`, `.visually-hidden`, etc. in
     headings): done (2026-12-25): filtered during DOM copy.
-  - The engine passes only computed display: none (Options.Hidden).
-    Computed position: fixed/sticky (overlays) and blockified inline
-    elements (flex/grid items, which the reader now separates only by a
-    case-change heuristic) would let the extractor drop overlays named
-    by utility classes and space stacked spans exactly; needs an
-    Options hook filled by engine/reader.go extractArticle (engine).
+  - Computed `position: fixed`/`sticky` overlays and blockified inline
+    elements: done (2026-12-25): `Options.Fixed` and `Options.Blockified`
+    filled by `engine/reader.go` `extractArticle`.
 
 ## Features
 - No reader defaults in about:settings (the page's own toolbar stores
