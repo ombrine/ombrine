@@ -139,6 +139,58 @@ func scriptURLsAllowed(allow func(*url.URL) bool, urls ...*url.URL) bool {
 	return true
 }
 
+// isBlockedClassicScriptMIME reports the MIME essences Chrome always
+// blocks for classic scripts (image/*, audio/*, video/*, text/csv).
+func isBlockedClassicScriptMIME(mime string) bool {
+	return strings.HasPrefix(mime, "image/") || strings.HasPrefix(mime, "audio/") ||
+		strings.HasPrefix(mime, "video/") || mime == "text/csv"
+}
+
+// classicScriptMIMEBlocked mirrors engine/mimecheck.go scriptMIMEBlocked:
+// image/*, audio/*, video/* and text/csv are always blocked; with
+// X-Content-Type-Options: nosniff, any non-JavaScript MIME type is blocked.
+func classicScriptMIMEBlocked(resp *netload.Response) (bool, string) {
+	mime := ""
+	if resp != nil && resp.Header != nil {
+		vals := resp.Header.Values("Content-Type")
+		empty := true
+		for _, v := range vals {
+			if strings.TrimSpace(v) != "" {
+				empty = false
+				break
+			}
+		}
+		if !empty {
+			if mt, ok := netload.ExtractMIMEType(vals); ok {
+				mime = strings.ToLower(mt.Essence())
+			} else {
+				mime = "invalid"
+			}
+		}
+	}
+	if isBlockedClassicScriptMIME(mime) {
+		return true, mime
+	}
+	if resp != nil && resp.NoSniff && !secfetch.IsJavaScriptMIME(mime) {
+		return true, mime
+	}
+	return false, mime
+}
+
+// blobClassicMIMEBlocked reports whether a blob's MIME type is blocked
+// for a classic script.
+func blobClassicMIMEBlocked(typ string) (bool, string) {
+	if typ == "" {
+		return false, ""
+	}
+	m, ok := netload.ParseMIMEType(typ)
+	if !ok {
+		return false, ""
+	}
+	mime := strings.ToLower(m.Essence())
+	return isBlockedClassicScriptMIME(mime), mime
+}
+
 func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cors CORSSetting) (*scriptFetch, error) {
 	ld, org := sc.ld, sc.org
 	if !scriptURLsAllowed(sc.allow, u) {
@@ -156,6 +208,8 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 			if m, ok := netload.ParseMIMEType(e.blob.typ); !ok || !secfetch.IsJavaScriptMIME(m.Essence()) {
 				return nil, fmt.Errorf("Failed to load module script: The server responded with a non-JavaScript MIME type of %q.", e.blob.typ)
 			}
+		} else if blocked, mime := blobClassicMIMEBlocked(e.blob.typ); blocked {
+			return nil, fmt.Errorf("Refused to execute script because its MIME type (%q) is not executable.", mime)
 		}
 		if err := checkIntegrity(sc.integrity, e.blob.data, true, u, sc.logErr); err != nil {
 			sc.logErr(err.Error())
@@ -198,8 +252,12 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 	if !resp.OK() {
 		return nil, fmt.Errorf("%s: HTTP %d", redactForConsole(u), resp.Status)
 	}
-	if module && !secfetch.ScriptMIMEOK(resp.Response) {
-		return nil, fmt.Errorf("Failed to load module script: Expected a JavaScript module script but the server responded with a MIME type of %q. Strict MIME type checking is enforced for module scripts per HTML spec.", resp.Header.Get("Content-Type"))
+	if module {
+		if !secfetch.ScriptMIMEOK(resp.Response) {
+			return nil, fmt.Errorf("Failed to load module script: Expected a JavaScript module script but the server responded with a MIME type of %q. Strict MIME type checking is enforced for module scripts per HTML spec.", resp.Header.Get("Content-Type"))
+		}
+	} else if blocked, mime := classicScriptMIMEBlocked(resp.Response); blocked {
+		return nil, fmt.Errorf("Refused to execute script because its MIME type (%q) is not executable.", mime)
 	}
 	if err := checkIntegrity(sc.integrity, resp.Body, resp.Tainting != secfetch.Opaque, resp.URL, sc.logErr); err != nil {
 		sc.logErr(err.Error())

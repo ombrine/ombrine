@@ -386,6 +386,8 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 			if m, ok := netload.ParseMIMEType(e.blob.typ); !ok || !secfetch.IsJavaScriptMIME(m.Essence()) {
 				return "", nil, fmt.Errorf("the blob has a non-JavaScript MIME type %q", e.blob.typ)
 			}
+		} else if blocked, mime := blobClassicMIMEBlocked(e.blob.typ); blocked {
+			return "", nil, fmt.Errorf("the blob has a blocked MIME type %q", mime)
 		}
 		c := *u
 		w.setWorkerCSP(cfg.creatorCSP)                  // a local scheme: the creator's policies
@@ -426,6 +428,10 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 	httpish := resp.URL != nil && (strings.EqualFold(resp.URL.Scheme, "http") || strings.EqualFold(resp.URL.Scheme, "https"))
 	if (cfg.module || httpish) && !secfetch.ScriptMIMEOK(resp.Response) {
 		return "", nil, fmt.Errorf("the server responded with a non-JavaScript MIME type of %q", resp.Header.Get("Content-Type"))
+	} else if !cfg.module && !httpish {
+		if blocked, mime := classicScriptMIMEBlocked(resp.Response); blocked {
+			return "", nil, fmt.Errorf("the server responded with a blocked MIME type of %q", mime)
+		}
 	}
 	final := resp.URL
 	if final == nil {
@@ -523,6 +529,9 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 		if e == nil {
 			return "", "", false, fmt.Errorf("blob URL not found")
 		}
+		if blocked, mime := blobClassicMIMEBlocked(e.blob.typ); blocked {
+			return "", "", false, fmt.Errorf("blocked MIME type %q", mime)
+		}
 		return decodeUTF8BOM(e.blob.data), u.String(), false, nil
 	}
 	ld := w.host.Loader()
@@ -563,6 +572,10 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 	httpish := resp.URL != nil && (strings.EqualFold(resp.URL.Scheme, "http") || strings.EqualFold(resp.URL.Scheme, "https"))
 	if httpish && !secfetch.ScriptMIMEOK(resp.Response) {
 		return "", "", false, fmt.Errorf("non-JavaScript MIME type %q", resp.Header.Get("Content-Type"))
+	} else if !httpish {
+		if blocked, mime := classicScriptMIMEBlocked(resp.Response); blocked {
+			return "", "", false, fmt.Errorf("blocked MIME type %q", mime)
+		}
 	}
 	final := u.String()
 	muted := resp.Tainting == secfetch.Opaque
