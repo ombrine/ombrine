@@ -43,8 +43,8 @@ still open.
     title, track list, description) would be steadier.
   - Markdown renders a link that spans several lines (a <br> inside an
     annotated lyric link) on one line.
-  - Visually hidden labels (.sr-only icon labels: "comment Reviews")
-    stay in headings.
+  - Visually hidden labels (`.sr-only`, `.visually-hidden`, etc. in
+    headings): done (2026-12-25): filtered during DOM copy.
   - The engine passes only computed display: none (Options.Hidden).
     Computed position: fixed/sticky (overlays) and blockified inline
     elements (flex/grid items, which the reader now separates only by a

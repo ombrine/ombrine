@@ -422,8 +422,34 @@ func (c *copier) isHidden(s *dom.Node, tag string) bool {
 			}
 		}
 	}
+	if cls := s.GetAttr("class"); cls != "" && isScreenReaderOnlyClass(cls) {
+		return true
+	}
 	if c.hidden != nil && tag != "body" {
 		return c.hidden(s)
+	}
+	return false
+}
+
+// srOnlyClasses are standard CSS utility classes that visually hide
+// icon labels and skip links for screen readers only.
+var srOnlyClasses = map[string]bool{
+	"sr-only":            true,
+	"sr_only":            true,
+	"sr-only-focusable":  true,
+	"visually-hidden":    true,
+	"visuallyhidden":     true,
+	"screen-reader-text": true,
+	"screen-reader-only": true,
+	"u-visually-hidden":  true,
+	"a11y-hidden":        true,
+}
+
+func isScreenReaderOnlyClass(cls string) bool {
+	for _, f := range strings.Fields(cls) {
+		if srOnlyClasses[strings.ToLower(f)] {
+			return true
+		}
 	}
 	return false
 }
