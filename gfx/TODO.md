@@ -57,14 +57,16 @@
   layout's text-shadow offset rounding) can see the difference.
 - Pooled pixel buffers (bufpool.go): layers, shadow temporaries and stripe scratch come from
   power-of-two sync.Pools. A layer's image returned by Target is invalid after PopLayer.
-- Compositing kernels (SIMD write-up, no assembly per the project rules): after the
+- Compositing kernels (won't do, owner decision 2026-12-26: SIMD/assembly kernels only
+  in the experimental GOEXPERIMENT=simd variant, never in the normal build): after the
   parallel replay, srcOverSpan/srcOverSolid with unpack4/pack4/mul4 are ~25-30% of stripe
   CPU on amazon.fr (bilinearRow ~9%, rasterizer.render ~15%). Measured on a Zen3 lab
   host (1024-px rows in L1): srcOverSpan 4.8 ns/px for translucent sources, 6.0 ns/px with
   a coverage mask, 1.8 ns/px for opaque/transparent runs (after the 32-bit load/store
   rewrite, which made the run case 1.7x faster; scratch benchmark, not in the repo). An
   SSE2/AVX2 kernel does 4-8 pixels per multiply (pmullw + the same /255 rounding) at
-  well under 1 ns/px: >5x on those loops, ~1.2-1.4x on total stripe time. Not written.
+  well under 1 ns/px: >5x on those loops, ~1.2-1.4x on total stripe time. Won't do in
+  the normal build.
 - Done (2026-12-25): recorded canvas shadows (SetShadow) now bound `recDraw` to
   `box ∪ shadowBox` and compute the blurred alpha once per multi-stripe op
   (`sharedShadow` with `sync.Once`, released after `Flush`) when within
@@ -85,10 +87,10 @@
 - Shadow offsets are rounded to whole device pixels; shadow blur uses gfx/filter.BlurAlpha,
   on a downsampled grid with bilinear upsampling above sigma 32 (within 3/255 of the full
   resolution blur; Skia downsamples large blurs too).
-- DrawImage mipmaps are rebuilt per call (no cache across calls; the reduction covers only
-  the part of the source around the clip box, `mipWindow`); box-filter reduction only. A
-  cache keyed by image would need to know which images are immutable (decoded images
-  are, canvas bitmaps are not).
+- DrawImage mipmaps: cached across calls when a MipCache is installed (SetMipCache,
+  mipcache.go, and ScaledCache, scalecache.go; stale note updated 2026-12-25); rebuilt
+  per call only without a cache (windowed to the clip box, `mipWindow`); box-filter
+  reduction only.
 - Blend modes and non-source-over Porter-Duff ops use a float32 per-pixel path (correct but
   ~5-10x slower than source-over); source-over uses SWAR integer kernels.
 - No conic gradient color-space interpolation options beyond premultiplied/unpremultiplied;
@@ -153,7 +155,8 @@
 - Small text (< 24px) gets a gamma/contrast boost on glyph masks
   (`SmallTextContrast`, default 0.25, 0 = linear coverage), so stems look
   closer to Skia on Linux. Path-rendered (rotated) text is not boosted.
-  There is no hinting and no LCD AA.
+  Font hinting and LCD subpixel AA: won't do (owner decision 2026-12-26:
+  never run TrueType bytecode).
 - Glyph masks are positioned at 1/4 px horizontally and whole pixels vertically for
   unrotated text (path rendering otherwise); cache is a global 8192-entry map, cleared when full.
 - Synthetic bold does not widen advances.
