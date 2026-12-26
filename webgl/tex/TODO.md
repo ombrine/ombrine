@@ -9,5 +9,5 @@
 - Compressed texture formats: not in M1.
 - 16-bit normalised formats (EXT_texture_norm16) are not in the extension allowlist.
 - Done (2026-12-25): texelFetch on an incomplete texture returns (0,0,0,0), matching ANGLE and GPU mode (glslgen).
-- DOM image sources reach UploadImage as the engine's premultiplied 8-bit *image.RGBA. That loses colour at alpha 0 (gl-teximage zero-alpha.png) and the 10/16-bit precision tex-image-10bpc needs. The engine would have to hand WebGL the decoded straight-alpha image (NRGBA/NRGBA64); UploadImage's generic path already handles those.
-- png-image-types (2 asserts, 16-bit PNG with alpha 0x4040 reads G=123 instead of 127). imagecodec, engine ImageForWebGL and tex.UploadImage all give 127, checked with imagecodec.DecodeBytes on the CTS PNG. The loss comes from the ImageBitmap built from the <img>: createImageBitmap goes through the premultiplied 8-bit bitmap (G 0x7F7F with A 0x4040 becomes 31/64) and unpremultiplies to 123. Fix belongs in webapi createImageBitmap: build from ImageForWebGL when premultiplyAlpha is none/default.
+- Done: DOM <img> sources reach WebGL straight-alpha and full-precision through WebGLImageHost.ImageForWebGL (webapi/webgl_conv.go).
+- png-image-types (2 asserts, 16-bit PNG with alpha 0x4040 reads G=123 instead of 127): createImageBitmap premultiplyAlpha "none" already uses ImageForWebGL (webapi/canvas_image.go straightImage); "default" still goes through the premultiplied 8-bit bitmap (fix belongs in webapi/canvas_image.go).

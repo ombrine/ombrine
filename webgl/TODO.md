@@ -15,8 +15,9 @@ own notes.
   - Still missing: WEBGL_multi_draw, OES_draw_buffers_indexed,
     EXT_disjoint_timer_query(_webgl2), WEBGL_provoking_vertex,
     EXT_texture_norm16.
-- UNPACK_COLORSPACE_CONVERSION_WEBGL, drawingBufferColorSpace and
-  unpackColorSpace are stored but never applied (only sRGB content exists).
+- UNPACK_COLORSPACE_CONVERSION_WEBGL and drawingBufferColorSpace are
+  stored but never applied (only sRGB drawing buffers exist;
+  unpackColorSpace is done in webapi/webgl_unpackcs.go).
 - The pipeline does not cache shaded vertices across chunks: a long indexed
   draw re-shades a vertex that appears in more than one 48K-index chunk.
   Transform feedback with instancing shades one instance per group, which is
@@ -56,10 +57,11 @@ The real fix for core utilisation; design in webgl/raster/TODO.md
   canvas is collected while the window stays open are still not released:
   they stay on the Page's live list until evicted (16 per page) and keep
   their memory until then (at most the page budget).
-- HTMLCanvasElement.transferControlToOffscreen works on the main thread
-  (the placeholder shows the OffscreenCanvas frames), but an OffscreenCanvas
-  cannot be transferred to a worker by postMessage, and commit() is not
-  implemented. transferToImageBitmap works and always clears the buffer.
+- Done: HTMLCanvasElement.transferControlToOffscreen works on the main
+  thread and OffscreenCanvas can be transferred to/from dedicated workers
+  by postMessage with implicit task/rAF commits to the placeholder
+  (webapi/offscreen_xfer.go; commit() was removed from the HTML spec).
+  transferToImageBitmap works and always clears the buffer.
 - drawImage/texImage/toDataURL of a canvas read the drawing buffer, which
   reads as cleared after a presentation without preserveDrawingBuffer.
   A same-size resize keeps the drawing buffer.
