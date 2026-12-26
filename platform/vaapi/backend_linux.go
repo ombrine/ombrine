@@ -39,10 +39,17 @@ func (backend) Probe() ([]hw.Capability, error) {
 		return nil, ErrUnavailable
 	}
 	var out []hw.Capability
+	// owner records which render node claimed each "codec/encode" key so
+	// profiles on the same node merge while later nodes do not mix into an
+	// earlier node's capability (FindDevice opens the first matching node).
 	seen := map[string]int{}
-	add := func(c hw.Capability, profiles []int) {
+	owner := map[string]int{}
+	add := func(nodeIdx int, c hw.Capability, profiles []int) {
 		key := fmt.Sprintf("%s/%v", c.Codec, c.Encode)
 		if i, ok := seen[key]; ok {
+			if owner[key] != nodeIdx {
+				return
+			}
 			out[i].Profiles = append(out[i].Profiles, profiles...)
 			out[i].MaxWidth = max(out[i].MaxWidth, c.MaxWidth)
 			out[i].MaxHeight = max(out[i].MaxHeight, c.MaxHeight)
@@ -50,11 +57,13 @@ func (backend) Probe() ([]hw.Capability, error) {
 		}
 		c.Profiles = append([]int(nil), profiles...)
 		seen[key] = len(out)
+		owner[key] = nodeIdx
 		out = append(out, c)
 	}
-	for _, info := range infos[:1] { // the first render node serves everything
+	for idx := range infos {
+		info := &infos[idx]
 		if vp9DecodeReady {
-			if m := vp9DeviceProfiles(&info); len(m) > 0 {
+			if m := vp9DeviceProfiles(info); len(m) > 0 {
 				c := hw.Capability{Codec: media.CodecVP9, Accel: hw.AccelHardware, LowLatency: true,
 					MinWidth: vp9MinSize, MinHeight: vp9MinSize, BitDepths: []int{8}}
 				var profiles []int
@@ -67,30 +76,30 @@ func (backend) Probe() ([]hw.Capability, error) {
 						}
 					}
 				}
-				add(c, profiles)
+				add(idx, c, profiles)
 			}
 		}
 		if av1DecodeReady {
-			if m := av1DeviceProfiles(&info); m[8].Decode {
+			if m := av1DeviceProfiles(info); m[8].Decode {
 				c := hw.Capability{Codec: media.CodecAV1, Accel: hw.AccelHardware, LowLatency: true,
 					MinWidth: av1MinSize, MinHeight: av1MinSize, BitDepths: []int{8},
 					MaxWidth: m[8].MaxWidth, MaxHeight: m[8].MaxHeight}
 				if m[10].Decode {
 					c.BitDepths = []int{8, 10}
 				}
-				add(c, []int{0})
+				add(idx, c, []int{0})
 			}
 		}
 		for _, c := range info.Caps {
 			if c.Codec != media.CodecH264 {
-				continue // HEVC/VP9/AV1: not wired up yet
+				continue // VP9/AV1 handled above; HEVC not wired up yet
 			}
 			if c.Decode && h264DecodeReady {
-				add(hw.Capability{Codec: c.Codec, Accel: hw.AccelHardware, MaxWidth: c.MaxWidth, MaxHeight: c.MaxHeight,
+				add(idx, hw.Capability{Codec: c.Codec, Accel: hw.AccelHardware, MaxWidth: c.MaxWidth, MaxHeight: c.MaxHeight,
 					Framing: hw.FramingAnnexB, LowLatency: true}, h264ProfileIDCs(c.Profile))
 			}
 			if c.Encode || c.EncodeLP {
-				add(hw.Capability{Codec: c.Codec, Encode: true, Accel: hw.AccelHardware, MaxWidth: c.MaxWidth, MaxHeight: c.MaxHeight,
+				add(idx, hw.Capability{Codec: c.Codec, Encode: true, Accel: hw.AccelHardware, MaxWidth: c.MaxWidth, MaxHeight: c.MaxHeight,
 					MaxTemporalLayers: 2, LowLatency: true}, h264ProfileIDCs(c.Profile))
 			}
 		}

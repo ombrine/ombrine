@@ -55,8 +55,7 @@ Owner: seat 9 (LINUX-HWCODEC).
     it is off for every driver; turn it on per driver once one is known to work (Intel iHD).
   - AV1 monochrome (VA has mono_chrome; untested) and VP9 streams starting with an intra-only
     frame (the context is created only at a key frame) go to Go.
-  - Only the first render node is used; frames are read back synchronously (one surface
-    sync per shown frame, no pipelining).
+  - DONE (2026-12-25): `backend.Probe` now scans all render nodes (first node per codec/direction, matching `FindDevice`); frames are still read back synchronously (no pipelining).
 - HEVC and AV1 encode (radeonsi offers both): only if WebRTC needs them.
 - Max slice size (packetization-mode 0): VAEncMiscParameterTypeMaxSliceSize, then advertise
   SliceSizeLimit.
