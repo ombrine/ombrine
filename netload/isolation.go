@@ -1,6 +1,7 @@
 package netload
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -99,6 +100,28 @@ func (c *Cache) invalidateIn(base string, u *url.URL) {
 	}
 	for _, k := range keys {
 		c.Store.Delete(k)
+	}
+}
+
+// invalidateUnsafe applies RFC 9111 §4.4 cache invalidation after a
+// non-error response to an unsafe request method: the target URI and
+// any same-origin Location or Content-Location URI are invalidated
+// within the request's own cache partition.
+func (c *Cache) invalidateUnsafe(base string, u *url.URL, status int, h http.Header) {
+	if c == nil || status < 200 || status >= 400 {
+		return
+	}
+	c.invalidateIn(base, u)
+	for _, hdr := range []string{"Location", "Content-Location"} {
+		v := strings.TrimSpace(h.Get(hdr))
+		if v == "" {
+			continue
+		}
+		ref, err := Resolve(u, v)
+		if err != nil || !SameOrigin(u, ref) {
+			continue
+		}
+		c.invalidateIn(base, ref)
 	}
 }
 

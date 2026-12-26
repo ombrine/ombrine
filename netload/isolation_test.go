@@ -190,6 +190,95 @@ func TestUnsafeMethodInvalidatesOwnPartition(t *testing.T) {
 	}
 }
 
+// RFC 9111 §4.4: a non-error response to an unsafe method invalidates
+// same-origin Location and Content-Location URIs within the request's
+// own cache partition, never across origins or partitions, and safe
+// methods (OPTIONS) do not invalidate.
+func TestUnsafeMethodInvalidatesLocationAndContentLocation(t *testing.T) {
+	var cartVer, itemVer, otherVer atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cart":
+			v := cartVer.Add(1)
+			w.Header().Set("Cache-Control", "max-age=3600")
+			w.Write([]byte("cart-v" + itoaIso(int(v))))
+		case "/cart/add":
+			w.Header().Set("Location", "/cart")
+			w.WriteHeader(http.StatusSeeOther)
+		case "/item/1":
+			v := itemVer.Add(1)
+			w.Header().Set("Cache-Control", "max-age=3600")
+			w.Write([]byte("item-v" + itoaIso(int(v))))
+		case "/edit":
+			w.Header().Set("Content-Location", "/item/1")
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte("edited"))
+		case "/other":
+			v := otherVer.Add(1)
+			w.Header().Set("Cache-Control", "max-age=3600")
+			w.Write([]byte("other-v" + itoaIso(int(v))))
+		case "/cross-loc":
+			w.Header().Set("Location", "http://other.test/other")
+			w.Header().Set("Content-Location", "http://other.test/other")
+			w.WriteHeader(http.StatusCreated)
+		case "/opt":
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+	l := isoLoader(t, srv.Listener.Addr().String())
+	siteA := isoURL(t, "http://shop.test/")
+	siteB := isoURL(t, "http://other-top.test/")
+
+	// Prime cache in siteA (document + subresource partitions) and siteB.
+	rCart := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/cart"), Dest: DestDocument, Initiator: siteA})
+	if string(rCart.Body) != "cart-v1" {
+		t.Fatalf("prime cart: %q", rCart.Body)
+	}
+	if r := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/cart"), Dest: DestDocument, Initiator: siteA}); !r.FromCache {
+		t.Fatal("cart not cached")
+	}
+	isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/cart"), Dest: DestEmpty, Initiator: siteB, TopLevel: siteB})
+	if r := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/cart"), Dest: DestEmpty, Initiator: siteB, TopLevel: siteB}); !r.FromCache {
+		t.Fatal("siteB cart not cached")
+	}
+
+	// POST /cart/add -> 303 Location: /cart must invalidate /cart in siteA
+	// before following the redirect, so the final response is fresh.
+	rPost := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/cart/add"), Method: "POST", Dest: DestDocument, Initiator: siteA})
+	if rPost.FromCache || string(rPost.Body) != "cart-v3" {
+		t.Errorf("POST->303 Location /cart: fromCache=%v body=%q, want fresh cart-v3", rPost.FromCache, rPost.Body)
+	}
+	// Partition B's cached /cart must stay intact.
+	if r := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/cart"), Dest: DestEmpty, Initiator: siteB, TopLevel: siteB}); !r.FromCache {
+		t.Error("POST in siteA invalidated siteB's cached /cart")
+	}
+
+	// PUT /edit with Content-Location: /item/1 invalidates /item/1 in siteA.
+	isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/item/1"), Dest: DestEmpty, Initiator: siteA, TopLevel: siteA})
+	isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/other"), Dest: DestEmpty, Initiator: siteA, TopLevel: siteA})
+	isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/edit"), Method: "PUT", Dest: DestEmpty, Initiator: siteA, TopLevel: siteA})
+	if r := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/item/1"), Dest: DestEmpty, Initiator: siteA, TopLevel: siteA}); r.FromCache {
+		t.Error("PUT with Content-Location: /item/1 did not invalidate /item/1")
+	}
+	if r := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/other"), Dest: DestEmpty, Initiator: siteA, TopLevel: siteA}); !r.FromCache {
+		t.Error("PUT invalidated unrelated /other")
+	}
+
+	// Safe method OPTIONS must not invalidate /item/1.
+	isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/item/1"), Method: "OPTIONS", Dest: DestEmpty, Initiator: siteA, TopLevel: siteA})
+	if r := isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/item/1"), Dest: DestEmpty, Initiator: siteA, TopLevel: siteA}); !r.FromCache {
+		t.Error("safe OPTIONS request invalidated /item/1")
+	}
+
+	// Cross-origin Location / Content-Location must not invalidate another origin.
+	isoFetch(t, l, Request{URL: isoURL(t, "http://other.test/other"), Dest: DestEmpty, Initiator: siteA, TopLevel: siteA})
+	isoFetch(t, l, Request{URL: isoURL(t, "http://shop.test/cross-loc"), Method: "POST", Dest: DestEmpty, Initiator: siteA, TopLevel: siteA})
+	if r := isoFetch(t, l, Request{URL: isoURL(t, "http://other.test/other"), Dest: DestEmpty, Initiator: siteA, TopLevel: siteA}); !r.FromCache {
+		t.Error("cross-origin Location/Content-Location invalidated other.test")
+	}
+}
+
 type isoStore struct {
 	mu      sync.Mutex
 	deleted []string

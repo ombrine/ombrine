@@ -640,8 +640,8 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, earlier 
 				}
 				return nil, fmt.Errorf("netload: %s: %w", u.Redacted(), err)
 			}
-			if cache != nil && method != "GET" && method != "HEAD" && hresp.StatusCode < 400 {
-				cache.invalidateIn(basePartition, u)
+			if cache != nil && !safeMethod(method) {
+				cache.invalidateUnsafe(basePartition, u, hresp.StatusCode, hresp.Header)
 			}
 			h := &hop{status: hresp.StatusCode, statusText: http.StatusText(hresp.StatusCode), header: hresp.Header, body: pre, proto: hresp.Proto,
 				space: di.space(), stream: st}
@@ -676,8 +676,8 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, earlier 
 		switch {
 		case method == "GET" && mode != CacheNoStore:
 			cache.storeSpace(partition, u, hreq.Header, h.status, h.header, h.body, reqTime, respTime, h.space)
-		case method != "GET" && method != "HEAD" && h.status < 400:
-			cache.invalidateIn(basePartition, u)
+		case !safeMethod(method):
+			cache.invalidateUnsafe(basePartition, u, h.status, h.header)
 		}
 	}
 	return h, nil
