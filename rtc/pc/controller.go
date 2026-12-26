@@ -10,6 +10,7 @@ import (
 	"browser/rtc/datachannel"
 	"browser/rtc/ice"
 	"browser/rtc/sctp"
+	"browser/rtc/vjb"
 )
 
 // transportController owns the bundle transport of a peer connection and
@@ -47,6 +48,7 @@ type transportController struct {
 	pacer       *cc.Pacer                        // created with the first transport-cc stream (pace.go)
 	paceStop    func() bool
 	paceAt      time.Time
+	avSync      map[string]*vjb.Sync // lip sync per remote msid stream id (media.go)
 
 	sec *secureTransport // production transport (nil with Env.NewTransport)
 }

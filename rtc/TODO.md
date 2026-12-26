@@ -114,8 +114,7 @@ Left for M1 (LEAD-PC):
   Chromium 156's; testdata/rtc/sdp README): they used to answer the rids as recv, which brought
   every layer onto one receiver and reset it on each SSRC switch. Open: SSRC-group SIM munging (older Jitsi) is not done; one encoder per layer (no shared
   analysis); temporal layers / scalabilityMode L1T2/L1T3 not wired to the encoders.
-- PlayoutDelayExtID; lip sync (vjb.Sync, see RX notes below);
-  jitterBufferTarget -> neteq.SetMinimumDelay.
+- DONE (2026-12-25): PlayoutDelayExtID wired from negotiated extmap to `vjb.Config`; lip sync (`vjb.Sync`) wired in `sendReports()` per remote msid stream; `Receiver.SetJitterBufferTarget` forwarded to `neteq.SetMinimumDelay` (on creation and live). Tests: `TestPlayoutDelayAndJitterBufferTargetWiring`, `TestLipSyncWiring`.
 - DTLS: ErrVerifyLater/ConfirmPeer path for DTLS arriving before the remote description (today
   early DTLS datagrams are parked, 8 at most, until the fingerprint is known).
 - Unbundled descriptions (several transports) get OperationError; max-compat bundle policy.

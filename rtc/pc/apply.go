@@ -665,6 +665,12 @@ func (p *PeerConnection) completeNegotiation(local, remote *desc, weOffered bool
 				t.remoteSSRCs = append(t.remoteSSRCs, s.ID)
 			}
 		}
+		t.remoteStreamIDs = t.remoteStreamIDs[:0]
+		for _, ms := range rm.Msids() {
+			if ms.Stream != "" && ms.Stream != "-" && !slices.Contains(t.remoteStreamIDs, ms.Stream) && len(t.remoteStreamIDs) < 16 {
+				t.remoteStreamIDs = append(t.remoteStreamIDs, ms.Stream)
+			}
+		}
 		t.remoteRIDs = t.remoteRIDs[:0]
 		for _, r := range rm.RIDs() {
 			if r.Direction == "send" && len(t.remoteRIDs) < p.limits.MaxSimulcastLayers {

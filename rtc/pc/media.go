@@ -253,6 +253,7 @@ type rxState struct {
 	twccExt         uint8 // transport-cc extension id (feedback, cc.go)
 	playoutDelayExt uint8 // playout-delay extension id (vjb)
 	firSeq          uint8 // RFC 5104 FIR sequence number
+	streamIDs       []string
 
 	// SSRC simulcast received (a=ssrc-group:SIM in the remote
 	// description): one layer is decoded, the highest one flowing.
@@ -392,22 +393,23 @@ func (tc *transportController) updateMedia() {
 	}
 	p := tc.p
 	type want struct {
-		t      *Transceiver
-		track  *mstream.Track
-		send   *negCodec
-		recv   []negCodec
-		exts   []sdp.Extmap
-		rext   []sdp.Extmap
-		mid    string
-		ssrc   uint32
-		rtx    uint32
-		remote []uint32
-		rsim   []uint32
-		rsimTX []uint32
-		rids   []string
-		sim    []uint32
-		simRTX []uint32
-		encs   []Encoding
+		t             *Transceiver
+		track         *mstream.Track
+		send          *negCodec
+		recv          []negCodec
+		exts          []sdp.Extmap
+		rext          []sdp.Extmap
+		mid           string
+		ssrc          uint32
+		rtx           uint32
+		remote        []uint32
+		rsim          []uint32
+		rsimTX        []uint32
+		remoteStreams []string
+		rids          []string
+		sim           []uint32
+		simRTX        []uint32
+		encs          []Encoding
 	}
 	p.mu.Lock()
 	var ws []want
@@ -427,6 +429,7 @@ func (tc *transportController) updateMedia() {
 		w.remote = append([]uint32(nil), t.remoteSSRCs...)
 		w.rsim = append([]uint32(nil), t.remoteSim...)
 		w.rsimTX = append([]uint32(nil), t.remoteSimRTX...)
+		w.remoteStreams = append([]string(nil), t.remoteStreamIDs...)
 		w.rids = append([]string(nil), t.sendRIDs...)
 		w.sim = append([]uint32(nil), t.sender.sim...)
 		w.simRTX = append([]uint32(nil), t.sender.simRTX...)
@@ -582,6 +585,7 @@ func (tc *transportController) updateMedia() {
 		rx.midExt = re.mid
 		rx.twccExt = re.twcc
 		rx.playoutDelayExt = re.playoutDelay
+		rx.streamIDs = w.remoteStreams
 		for _, ss := range w.remote {
 			tc.bindSignalled(ss, rx)
 		}
@@ -1399,11 +1403,12 @@ func (tc *transportController) scheduleRTCP() {
 	})
 }
 
-// sendReports sends SR (or RR) + SDES.
+// sendReports sends SR (or RR) + SDES and runs periodic lip sync.
 func (tc *transportController) sendReports() {
 	if len(tc.sends) == 0 && len(tc.rx) == 0 {
 		return
 	}
+	tc.updateLipSync()
 	now := tc.p.env.now()
 	var reports []rtcp.ReceptionReport
 	for _, rx := range tc.rx {
@@ -1438,6 +1443,67 @@ func (tc *transportController) sendReports() {
 	}
 	pkts = append(pkts, sdes)
 	tc.writeRTCP(pkts...)
+}
+
+const audioOutputLatencyEstimate = 20 * time.Millisecond
+
+// updateLipSync pairs audio and video receivers sharing a remote msid
+// stream id and applies vjb.Sync playout adjustments (~1 Hz, transport loop).
+func (tc *transportController) updateLipSync() {
+	var audioByStream map[string]*rxState
+	for _, rx := range tc.rx {
+		if rx.kind != mstream.Audio || rx.neteq == nil || len(rx.streamIDs) == 0 {
+			continue
+		}
+		if audioByStream == nil {
+			audioByStream = make(map[string]*rxState)
+		}
+		for _, id := range rx.streamIDs {
+			if _, ok := audioByStream[id]; !ok {
+				audioByStream[id] = rx
+			}
+		}
+	}
+	if len(audioByStream) == 0 {
+		return
+	}
+	for _, rxV := range tc.rx {
+		if rxV.kind != mstream.Video || rxV.vjb == nil || len(rxV.streamIDs) == 0 {
+			continue
+		}
+		for _, id := range rxV.streamIDs {
+			rxA := audioByStream[id]
+			if rxA == nil {
+				continue
+			}
+			if tc.avSync == nil {
+				tc.avSync = make(map[string]*vjb.Sync)
+			}
+			s := tc.avSync[id]
+			if s == nil {
+				if len(tc.avSync) >= maxRxPerPC {
+					continue
+				}
+				s = &vjb.Sync{}
+				tc.avSync[id] = s
+			}
+			ap := rxA.neteq.Playout()
+			at := vjb.StreamTiming{
+				RTPTimestamp: ap.RTPTimestamp,
+				At:           ap.At,
+				ClockRate:    ap.ClockRate,
+				Valid:        ap.Valid,
+				SRNTP:        ap.SRNTP,
+				SRRTP:        ap.SRRTP,
+				HaveSR:       ap.HaveSR,
+			}
+			if aDelay, vDelay, ok := s.Update(at, rxV.vjb.Playout().Timing(), audioOutputLatencyEstimate); ok {
+				rxA.neteq.SetSyncDelay(aDelay)
+				rxV.vjb.SetSyncOffset(vDelay)
+			}
+			break
+		}
+	}
 }
 
 // handleRTCP processes an incoming compound RTCP packet.

@@ -43,6 +43,7 @@ type Transceiver struct {
 	recvExt          []sdp.Extmap
 	rtcpReducedSize  bool
 	remoteSSRCs      []uint32
+	remoteStreamIDs  []string
 	remoteRIDs       []string
 	remoteSim        []uint32 // a=ssrc-group:SIM of the remote description (video)
 	remoteSimRTX     []uint32
