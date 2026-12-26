@@ -17,6 +17,13 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Android: private tabs (kept in memory only, screenshots blocked while
   one is open), and microphone and camera for video calls, asked for only
   when a page uses them.
+- iOS: native app for iPhone and iPad (iOS 15 or later), published as an
+  unsigned `.ipa` (`ombrine-VERSION-ios-unsigned.ipa`, covered by
+  `SHA256SUMS`) for sideloading (including in the EU) by signing it
+  yourself with AltStore Classic, SideStore, Sideloadly or Xcode; first
+  version limits: no sound, camera, microphone, system notifications
+  (in-browser toasts are used instead), downloads to the Files app, GPU
+  WebGL (software WebGL only), or H.264/HEVC video.
 
 ### Changed
 

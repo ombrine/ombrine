@@ -43,10 +43,13 @@ Targets:
                    (-keystore, see below) into ombrine-V-android.apk; with
                    -debug-key, signed with the development key into
                    debug/ombrine-V-android-debug.apk (never publish it)
+  ios              ombrine-V-ios-unsigned.ipa (ios/arm64, unsigned; runs
+                   only on macOS with Xcode; not part of all; users sign
+                   it themselves)
   desktop          linux-amd64 linux-arm64 windows-amd64 windows-arm64
                    macos-universal
-  all              desktop + android-unsigned (web is separate: for the
-                   iPhone/iPad setup, which waits for pairing and HTTPS)
+  all              desktop + android-unsigned (ios runs on macOS with
+                   Xcode; web is separate)
 
 Options:
   -v VERSION   release version, e.g. 0.1.0 (default: git describe of the
@@ -58,7 +61,8 @@ Options:
   -f           write into an existing OUTDIR: overwrite files of the same
                name in place, add this run to BUILDINFO.txt (same commit
                only) and refresh SHA256SUMS; other files are kept
-  -c CODE      Android versionCode (default: MAJOR*10000+MINOR*100+PATCH)
+  -c CODE      Android versionCode / iOS CFBundleVersion
+               (default: MAJOR*10000+MINOR*100+PATCH)
   -debug-key   android: sign with the development key (a debug build)
   -keystore FILE, -alias NAME, -pass-file FILE
                android and sign-apk: the release signing key, its alias
@@ -276,7 +280,7 @@ add_target() {
 }
 for t in "$@"; do
 	case $t in
-	linux-amd64 | linux-arm64 | windows-amd64 | windows-arm64 | macos-universal | macos-arm64 | macos-amd64 | web | android-unsigned | android)
+	linux-amd64 | linux-arm64 | windows-amd64 | windows-arm64 | macos-universal | macos-arm64 | macos-amd64 | web | android-unsigned | android | ios)
 		add_target "$t" ;;
 	desktop | all)
 		for d in linux-amd64 linux-arm64 windows-amd64 windows-arm64 macos-universal; do add_target "$d"; done
@@ -298,6 +302,8 @@ want_prefix() {
 }
 android=0
 if want android || want android-unsigned; then android=1; fi
+ios=0
+if want ios; then ios=1; fi
 
 # ---- prerequisites ----------------------------------------------------
 
@@ -361,6 +367,17 @@ if [ "$android" = 1 ]; then
 	fi
 fi
 
+xcodever=
+if [ "$ios" = 1 ]; then
+	[ "$(uname -s)" = Darwin ] ||
+		die "the ios target runs only on macOS with Xcode (see docs/building.md#ios)"
+	need xcodebuild "Xcode on macOS, for the ios target"
+	need xcrun "Xcode command-line tools, for the ios target"
+	need python3 "Python 3, for packaging the .ipa"
+	xcodever=$(xcodebuild -version 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g; s/ $//')
+	[ -n "$xcodever" ] || die "xcodebuild -version failed: install Xcode and select it with xcode-select"
+fi
+
 # ---- version, commit, dates -------------------------------------------
 
 if [ -z "$version" ]; then
@@ -378,14 +395,16 @@ export SOURCE_DATE_EPOCH="$epoch"
 dirty=false
 if [ -n "$(git -C "$repo" status --porcelain)" ]; then dirty=true; fi
 
-if [ "$android" = 1 ] && [ -z "$vcode" ]; then
-	core=${version%%[-+]*}
-	maj=${core%%.*}; rest=${core#*.}; min=${rest%%.*}; pat=${rest#*.}
-	if [ "$min" -ge 100 ] || [ "$pat" -ge 100 ]; then
-		die "cannot derive the Android versionCode from $version: pass -c CODE"
+if [ "$android" = 1 ] || [ "$ios" = 1 ]; then
+	if [ -z "$vcode" ]; then
+		core=${version%%[-+]*}
+		maj=${core%%.*}; rest=${core#*.}; min=${rest%%.*}; pat=${rest#*.}
+		if [ "$min" -ge 100 ] || [ "$pat" -ge 100 ]; then
+			die "cannot derive the mobile versionCode from $version: pass -c CODE"
+		fi
+		vcode=$((maj * 10000 + min * 100 + pat))
+		[ "$vcode" -gt 0 ] || vcode=1
 	fi
-	vcode=$((maj * 10000 + min * 100 + pat))
-	[ "$vcode" -gt 0 ] || vcode=1
 fi
 if [ -n "$vcode" ]; then
 	case $vcode in *[!0-9]*) die "-c needs a positive integer" ;; esac
@@ -725,6 +744,42 @@ EOF
 	esac
 }
 
+iosipa=
+build_ios() {
+	iout=$run/ios
+	mkdir -p "$iout"
+	# ios/build.sh compiles libombrine.a with its own -ldflags; this go
+	# wrapper swaps in the release ones (version, commit, date).
+	wrap=$run/bin/go-release
+	if [ ! -x "$wrap" ]; then
+		cat >"$wrap" <<'EOF'
+#!/bin/sh
+# go wrapper written by scripts/release.sh: release -ldflags for go build
+if [ "${1:-}" = build ]; then
+	n=$#
+	for a do
+		case $a in -ldflags=*) a="-ldflags=$OMBRINE_RELEASE_LDFLAGS" ;; esac
+		set -- "$@" "$a"
+	done
+	shift "$n"
+fi
+exec "$OMBRINE_RELEASE_GO" "$@"
+EOF
+		chmod 755 "$wrap"
+	fi
+	OMBRINE_RELEASE_GO=$(command -v "$GO")
+	OMBRINE_RELEASE_LDFLAGS=$ldbase
+	export OMBRINE_RELEASE_GO OMBRINE_RELEASE_LDFLAGS
+	note "ios/build.sh (TARGETS=device, VERSION_NAME $version, VERSION_CODE $vcode)"
+	logcmd env TARGETS=device OUT="$iout" VERSION_NAME="$version" VERSION_CODE="$vcode" \
+		GO="go, with -ldflags=$ldbase" sh ios/build.sh
+	(cd "$repo" && TARGETS=device OUT="$iout" VERSION_NAME="$version" \
+		VERSION_CODE="$vcode" GO="$wrap" sh ios/build.sh) >&2
+	[ -f "$iout/Ombrine-unsigned.ipa" ] || die "ios/build.sh wrote no unsigned IPA"
+	iosipa=$(sha256 "$iout/Ombrine-unsigned.ipa" | cut -d' ' -f1)
+	publish "$iout/Ombrine-unsigned.ipa" "ombrine-$version-ios-unsigned.ipa"
+}
+
 note "Ombrine $version, commit $commit, SOURCE_DATE_EPOCH $epoch"
 note "targets:$targets"
 note "work directory $run (not removed)"
@@ -741,6 +796,7 @@ for t in $targets; do
 	android-unsigned) build_android unsigned ;;
 	android)
 		if [ "$debugkey" = 1 ]; then build_android debug; else build_android release; fi ;;
+	ios) build_ios ;;
 	esac
 done
 
@@ -783,9 +839,17 @@ fi
 		fi
 		printf '\n'
 	fi
+	if [ "$ios" = 1 ]; then
+		printf 'iOS version %s (build %s), %s\n' "$version" "$vcode" "$xcodever"
+		printf 'unsigned IPA SHA-256 %s (ios/arm64, CODE_SIGNING_ALLOWED=NO; users self-sign)\n' "$iosipa"
+		printf 'note: built with CGO_ENABLED=1 (cmd/browser/ios.go c-archive) and Xcode; .ipa zip\n'
+		printf '  entries are sorted and stamped with SOURCE_DATE_EPOCH, while the compiled Swift\n'
+		printf '  and linker output depends on the Xcode version (%s)\n' "$xcodever"
+		printf '\n'
+	fi
 	sed -e 's/^/  /' "$cmdlog"
 } >"$run/section.txt"
-hlines=$(wc -l <"$run/header.txt")
+hlines=$(wc -l <"$run/header.txt" | tr -d ' ')
 if [ -f "$outdir/BUILDINFO.txt" ]; then
 	head -n "$hlines" "$outdir/BUILDINFO.txt" | cmp -s - "$run/header.txt" ||
 		die "$outdir/BUILDINFO.txt describes another build (commit, version or toolchain): use a fresh OUTDIR (the archives are written, BUILDINFO.txt and SHA256SUMS are not)"

@@ -46,7 +46,7 @@ type docGroup struct {
 }
 
 var manual = []docGroup{
-	{"Using Ombrine", []string{"getting-started", "browsing", "files-and-printing", "shortcuts", "command-line"}},
+	{"Using Ombrine", []string{"getting-started", "ios-install", "browsing", "files-and-printing", "shortcuts", "command-line"}},
 	{"Privacy and security", []string{"privacy-security", "javascript", "content-blocker", "passwords", "profiles-containers", "updates", "privacy"}},
 	{"More features", []string{"calls", "text-mode", "assistant", "mcp"}},
 	{"Help", []string{"troubleshooting", "faq"}},

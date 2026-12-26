@@ -71,7 +71,7 @@ func TestSiteBuildsAndChecks(t *testing.T) {
 	for _, want := range []string{
 		"index.html", "features.html", "download.html", "privacy.html", "security.html",
 		"changelog.html", "licence.html", "404.html", "docs/index.html",
-		"docs/getting-started.html", "docs/updates.html", "docs/faq.html", "docs/privacy.html",
+		"docs/getting-started.html", "docs/ios-install.html", "docs/updates.html", "docs/faq.html", "docs/privacy.html",
 	} {
 		if _, ok := pages[want]; !ok {
 			t.Errorf("missing page %s", want)

@@ -94,6 +94,23 @@ keep no history and block screenshots while open, and the camera and
 microphone work for video calls (asked for only when a page uses them).
 <a href="docs/getting-started.html#android">Step-by-step instructions</a>.</p>
 </section>
+
+<section class="os" aria-labelledby="ios">
+<h2 id="ios">iPhone and iPad</h2>
+<p>An early preview for iOS and iPadOS 15 or later (64-bit <code>arm64</code>).
+It is not on the App Store: each release ships an <strong>unsigned
+<code>.ipa</code></strong> (<code>ombrine-VERSION-ios-unsigned.ipa</code>),
+and you sign it yourself with your own Apple ID using AltStore Classic,
+SideStore, Sideloadly or Xcode (works anywhere, including in the EU).</p>
+<ul>
+<li>Download <code>ombrine-VERSION-ios-unsigned.ipa</code> and verify it
+against <code>SHA256SUMS</code> before signing.</li>
+<li>First-version limits: no sound, camera, microphone, system notifications
+(in-browser toasts are used instead), downloads to the Files app, GPU WebGL
+(software WebGL only), or H.264/HEVC video.</li>
+</ul>
+<p><a href="docs/ios-install.html">Step-by-step installation guide</a>.</p>
+</section>
 </div>
 
 <h2 id="verify">Check your download</h2>
@@ -140,8 +157,8 @@ cd ombrine
 go build -o ombrine ./cmd/browser
 ./ombrine</code></pre>
 <p>See <a href="{{.Blob}}docs/building.md">Building</a>
-for cross-compiling, the static Linux build, the macOS app bundle and the
-Android APK. Release builds are reproducible: each release's
+for cross-compiling, the static Linux build, the macOS app bundle, the
+Android APK and the iOS IPA. Release builds are reproducible: each release's
 <code>BUILDINFO.txt</code> has the exact build commands.</p>
 
 <h2 id="next">After installing</h2>

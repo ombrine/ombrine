@@ -1,15 +1,16 @@
 <!-- DRAFT for a later release: not linked from the manual. The LAN setup needs pairing and HTTPS
      first (the relay token must not be readable by other devices on the network). -->
 
-# Ombrine on an iPhone or iPad
+# Ombrine on an iPhone or iPad (WebAssembly preview)
 
-There is no Ombrine app for iOS or iPadOS. You can still use Ombrine on
-an iPhone or iPad: the web version of Ombrine runs inside a Safari tab,
-served by a computer on your home network. Nothing is installed on the
-iPhone or iPad, and nothing goes through the App Store.
+The main way to use Ombrine on an iPhone or iPad is now the native iOS
+app, published as an unsigned `.ipa` that you sign yourself: see
+[Installing Ombrine on iPhone and iPad](ios-install.md).
 
-This is a preview. It is slower than Ombrine on a computer, and it keeps
-nothing once you close the tab.
+This page describes the older web-version alternative, where Ombrine runs
+inside a Safari tab served by a computer on your home network, with
+nothing installed on the iPhone or iPad. It is slower than the native app
+and keeps nothing once you close the tab.
 
 ## How it works
 

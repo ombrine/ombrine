@@ -17,8 +17,10 @@ For the rules a change must follow, see
 - **Internet access once,** to download four modules: `golang.org/x/image`,
   `golang.org/x/net`, `golang.org/x/text` and `github.com/ebitengine/purego`.
   After `go mod download`, builds work offline.
-- **`CGO_ENABLED=0`.** Ombrine never uses cgo. Set it once for your shell
-  or your Go environment:
+- **`CGO_ENABLED=0`.** Desktop, Android and WebAssembly builds never use
+  cgo (the sole cgo exception in the repository is `cmd/browser/ios.go`
+  for the iOS app, below). Set it once for your shell or your Go
+  environment:
 
   ```sh
   export CGO_ENABLED=0          # this shell
@@ -336,6 +338,69 @@ gives a byte-identical signed APK.
   browser's stderr. The shell logs the frame rate and input-to-frame
   latency every 5 s while frames are drawn, and the time to the first
   frame at start.
+
+## iOS
+
+The iOS app embeds the Go browser as a static C archive (`libombrine.a`)
+linked into a small Swift UIKit shell (`ios/shell/`, zero third-party
+dependencies). The two talk over an in-process Unix `socketpair` using
+the protocol of [android/PROTOCOL.md](../android/PROTOCOL.md), with
+off-heap `mmap` frame buffers passed by address instead of file
+descriptors.
+
+Unlike desktop and Android builds, `GOOS=ios` requires cgo: Go cannot
+link for iOS without external linking, and iOS apps cannot spawn a
+separate Go executable. `cmd/browser/ios.go` (`//go:build ios`) is the
+sole file in the repository that imports `"C"`, exporting only
+`OmbrineStart`, `OmbrineMemoryWarning` and `OmbrineSetMemLimit`. All
+other platforms remain `CGO_ENABLED=0`.
+
+You need:
+
+- a Mac running macOS with **Xcode** (no signing identity or paid
+  developer account is needed to build the unsigned `.ipa` or run in the
+  Simulator; minimum deployment target is iOS 15.0);
+- Go (the version in `go.mod`) and `python3` (for deterministic `.ipa`
+  zip packaging).
+
+Build:
+
+```sh
+ios/build.sh                    # unsigned device .ipa (arm64) + simulator .app
+TARGETS=device ios/build.sh     # unsigned device .ipa only
+TARGETS=sim ios/build.sh        # simulator .app only
+```
+
+`ios/build.sh` compiles `libombrine.a` + `libombrine.h` with
+`CGO_ENABLED=1 GOOS=ios go build -buildmode=c-archive` (using Xcode's
+`clang` wrapper for the target SDK), builds `Ombrine.app` from
+`ios/Ombrine.xcodeproj` with `xcodebuild` and `CODE_SIGNING_ALLOWED=NO`,
+and packs `Payload/Ombrine.app` with sorted entries and
+`SOURCE_DATE_EPOCH` timestamps into `ios/out/Ombrine-unsigned.ipa` (plus
+`ios/out/build/iphonesimulator/Ombrine.app` for the Simulator).
+
+Variables: `TARGETS` (`"device sim"`), `STUB` (`1` to link the C
+protocol stub `ios/stub/ombrine_stub.c` instead of Go), `MIN_IOS`
+(`15.0`), `SIM_ARCH` (default `uname -m`), `CONFIGURATION` (`Release` or
+`Debug`), `OUT` (default `ios/out`, git-ignored), `VERSION_NAME`,
+`VERSION_CODE`, `GO`, and `SOURCE_DATE_EPOCH`.
+
+To run the Swift unit tests and the Simulator end-to-end test:
+
+```sh
+swiftc -parse-as-library -o ios/out/shell_tests \
+  ios/shell/Sources/Wire.swift ios/shell/Sources/TextState.swift \
+  ios/shell/Sources/KeychainVault.swift ios/shell/Sources/KeyMap.swift \
+  ios/shell/Sources/Presenter.swift ios/shell/Tests/ShellTests.swift
+./ios/out/shell_tests
+
+TARGETS=sim ios/build.sh && ios/test_sim.sh
+```
+
+See [ios/README.md](../ios/README.md) for shell details,
+[ios-install.md](ios-install.md) to sign and install the `.ipa` on an
+iPhone or iPad, and [releasing.md](releasing.md#the-ios-ipa) for the
+release `ios` target.
 
 ## Ombrine in a web page (WebAssembly)
 

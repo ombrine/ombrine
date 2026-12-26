@@ -8,8 +8,9 @@ contacts a release server, so there is no update manifest to publish and
 nothing to keep fresh between releases. A release is:
 
 - the archives, published as a GitHub Release of the repository
-  (https://github.com/ombrine/ombrine/releases), and the Android APK
-  (`ombrine-VERSION-android.apk`) when the release has one;
+  (https://github.com/ombrine/ombrine/releases), the Android APK
+  (`ombrine-VERSION-android.apk`) and the unsigned iOS IPA
+  (`ombrine-VERSION-ios-unsigned.ipa`) when the release has them;
 - `BUILDINFO.txt`, the exact build commands, so anyone can rebuild and
   compare;
 - `SHA256SUMS`, the SHA-256 of every file above, in `sha256sum` format.
@@ -69,14 +70,15 @@ Android targets zip and the SDK and JDK of
 | `web` | `ombrine-V-web-linux-amd64.tar.gz`, `ombrine-V-web-linux-arm64.tar.gz`, `ombrine-V-web-macos.zip` (universal tools) and `ombrine-V-web-windows-amd64.zip` (`browser.wasm.gz`, `wasmdemo`, `wsproxy`, `README.txt`) |
 | `android-unsigned` | `unsigned/ombrine-V-android-unsigned.apk` (to sign with `sign-apk`) |
 | `android` | `ombrine-V-android.apk`, signed with `-keystore FILE` on this machine; with `-debug-key`, `debug/ombrine-V-android-debug.apk` |
+| `ios` | `ombrine-V-ios-unsigned.ipa` (`ios/arm64`, unsigned; runs only on macOS with Xcode; not part of `all`) |
 | `desktop` | the five desktop targets: Linux and Windows on both architectures, universal macOS |
-| `all` | `desktop` and `android-unsigned` (`web` is not published yet: the iPhone/iPad setup waits for pairing and HTTPS) |
+| `all` | `desktop` and `android-unsigned` (`ios` runs separately on macOS with Xcode; `web` is separate) |
 
 - **Upload the top level of OUTDIR**, and nothing else: the archives,
-  the signed APK, `BUILDINFO.txt` and `SHA256SUMS`. `SHA256SUMS` lists
-  exactly those files (sorted, `sha256sum` format). `unsigned/` and
-  `debug/` are never uploaded. A debug APK is signed with the
-  development key: users who installed it can't update to the
+  the signed APK, the unsigned iOS IPA, `BUILDINFO.txt` and `SHA256SUMS`.
+  `SHA256SUMS` lists exactly those files (sorted, `sha256sum` format).
+  `unsigned/` and `debug/` are never uploaded. A debug APK is signed with
+  the development key: users who installed it can't update to the
   release-signed APK without uninstalling, which deletes their data.
 - **Archives.** The Linux tar.gz and the Windows zip unpack to the
   program (`ombrine`, `ombrine.exe`), `LICENSE`, `README.md` and
@@ -243,6 +245,40 @@ This APK signing key has nothing to do with `SHA256SUMS`: it is what
 Android itself checks, and it is required whatever the checksum file
 says.
 
+## The iOS IPA
+
+Ombrine for iPhone and iPad is not submitted to the App Store and is not
+signed by the project: each release ships an **unsigned** `arm64` `.ipa`
+(`ombrine-VERSION-ios-unsigned.ipa`) listed in `SHA256SUMS`, and users
+sign it themselves with AltStore Classic, SideStore, Sideloadly or Xcode
+([ios-install.md](ios-install.md)).
+
+Because building the Swift shell and linking the Go `c-archive` require
+Xcode, `ios` is not part of `all` (which runs on Linux). Run it on a Mac
+with Xcode and the Go version of `go.mod` on the same release tag:
+
+```sh
+# Copy OUTDIR from the Linux release machine to the Mac, then add the IPA:
+scripts/release.sh -f -o ~/ombrine-release/0.2.0 ios
+```
+
+The `ios` target calls `ios/build.sh` with `TARGETS=device`, injects the
+release `-ldflags` (`Version`, `Commit`, `BuildDate`), writes
+`ombrine-VERSION-ios-unsigned.ipa` at the top of `OUTDIR`, appends the
+Xcode version, SHA-256 and exact command to `BUILDINFO.txt`, and refreshes
+`SHA256SUMS`.
+
+- **Reproducibility.** `ios/build.sh` sorts the `.ipa` zip entries and
+  stamps them with `SOURCE_DATE_EPOCH`, and builds `libombrine.a` with
+  `-trimpath -buildvcs=false -ldflags="-s -w -buildid="`. However,
+  `xcodebuild` compiles the Swift shell and links the Mach-O binary with
+  the installed Xcode toolchain, so byte-for-byte reproduction requires
+  the same Xcode version recorded in `BUILDINFO.txt`.
+- **No signing secrets.** `ios/build.sh` builds with
+  `CODE_SIGNING_ALLOWED=NO` and no team or signing identity. Check with
+  `codesign -dv Payload/Ombrine.app` after unzipping: it should report
+  "code object is not signed at all".
+
 ## Every release
 
 First check for known vulnerabilities in the Go toolchain and modules
@@ -279,22 +315,24 @@ V=0.2.0
 # 1. on the build machine: every archive, BUILDINFO.txt, SHA256SUMS and the
 #    unsigned APK
 scripts/release.sh -o ~/ombrine-release/$V all
-# 2. on your own machine, with the release keystore: the signed APK, then
+# 2. on a Mac with Xcode (same release tag): add the unsigned iOS IPA
+scripts/release.sh -f -o ~/ombrine-release/$V ios
+# 3. on your own machine, with the release keystore: the signed APK, then
 #    SHA256SUMS again
 scripts/release.sh sign-apk -keystore ombrine-release.p12 -alias ombrine \
     ~/ombrine-release/$V/unsigned/ombrine-$V-android-unsigned.apk
-# 3. check it exactly as users will
+# 4. check it exactly as users will
 (cd ~/ombrine-release/$V && sha256sum -c SHA256SUMS)
 ```
 
 For a release without an APK, build `desktop` instead of `all` and skip
-step 2. Upload only the files at the top of the directory, never
-`unsigned/` or `debug/`.
+step 3; without an iOS IPA, skip step 2. Upload only the files at the top
+of the directory, never `unsigned/` or `debug/`.
 
 ### Publishing
 
-Upload to the GitHub Release: the archives, the APK and `BUILDINFO.txt`,
-then `SHA256SUMS`. In the release notes, say plainly whether the release
+Upload to the GitHub Release: the archives, the APK, the unsigned iOS IPA
+and `BUILDINFO.txt`, then `SHA256SUMS`. In the release notes, say plainly whether the release
 fixes security problems (users have no other way of hearing about it),
 give the APK's certificate fingerprint, and, if you like, paste the
 contents of `SHA256SUMS`. Users who want to hear about releases use
