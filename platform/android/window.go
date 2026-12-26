@@ -1,22 +1,27 @@
-//go:build linux
+//go:build linux || ios
 
-// Package android is the platform backend of the Android app: the Go
-// browser runs as a child process of a small Java shell (android/shell),
-// and this package implements platform.Window and the platform services
-// over the shell's Unix socket. Frames go through memfd shared memory
-// that the shell copies into its Surface (ImageWriter); touch, keys,
-// soft-keyboard input, lifecycle and system services travel as messages.
-// The protocol is specified in android/PROTOCOL.md.
+// Package android is the platform backend of the mobile shell protocol:
+// on Android the Go browser runs as a child process of the Java shell
+// (android/shell), and on iOS it runs in-process inside the Swift shell.
+// This package implements platform.Window and the platform services over
+// one Unix stream socket (android/PROTOCOL.md).
 //
-// The package builds for GOOS=linux too: the x86_64 Android build (for
-// emulators and Chromebooks) is a static GOOS=linux binary, because
-// android/amd64 needs cgo. platform.Open picks this backend when
+// On Android, frames go through memfd shared memory that the shell
+// copies into its Surface (ImageWriter); the package builds for
+// GOOS=linux too because the x86_64 Android build is a static
+// GOOS=linux binary, and platform.Open picks this backend when
 // $OMBRINE_ANDROID_SOCK is set (internal/androidenv).
+//
+// On iOS, the shell passes one end of a socketpair to OmbrineStart
+// (cmd/browser/ios.go) and OpenFD attaches to it with anonymous mmap
+// frame buffers (buffers.go): BUFFERS carries per-buffer memory
+// addresses and sizes instead of a memfd, and old generations are
+// unmapped only once the shell acknowledges a frame from a newer one.
 //
 // The shell is part of our own app, but its messages are still parsed
 // defensively: every message and string is bounded, fds are checked
 // with fstat, geometry is validated, and a malformed stream closes the
-// connection (the shell then restarts the browser).
+// connection.
 package android
 
 import (
@@ -24,7 +29,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -32,7 +36,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode/utf16"
 
@@ -43,10 +46,37 @@ import (
 	"browser/platform/internal/ptypes"
 )
 
-// Window is the app's single window: the shell's SurfaceView.
+// OpenOptions configures an in-process shell window opened via OpenFD
+// (iOS and unit tests).
+type OpenOptions struct {
+	// InProcess selects anonymous mmap frame buffers (BUFFERS carries
+	// per-buffer address+size pairs, nfds=0), accepts HELLO in-band
+	// without a stdin token, and never calls os.Exit on disconnect.
+	InProcess bool
+	// CacheDir overrides the directory used for temporary upload copies.
+	CacheDir string
+	// Languages returns the system's preferred BCP 47 locales.
+	Languages func() []string
+	// OnLocales is called when the shell sends a LOCALES message.
+	OnLocales func([]string)
+	// OnNetwork is called when the shell sends a NETWORK message.
+	OnNetwork func(dns, private string, metered bool)
+	// KeyringName is the Protector.Name() reported for shell keystore
+	// requests (default "iOS Keychain" when InProcess, else "Android Keystore").
+	KeyringName string
+	// InitialScale is the fallback display scale factor before CONFIG
+	// provides a valid dpi.
+	InitialScale float64
+}
+
+// Window is the app's single window: the shell's SurfaceView (Android)
+// or Metal/UIKit view (iOS).
 type Window struct {
-	c   *conn
-	sdk int
+	c          *conn
+	sdk        int
+	inProcess  bool
+	exitOnLoss bool
+	opts       OpenOptions
 
 	evMu     sync.Mutex
 	events   chan ptypes.Event
@@ -61,7 +91,7 @@ type Window struct {
 	haveCfg  chan struct{}
 	cfgOnce  sync.Once
 	gen      uint32
-	shm      []byte
+	bufs     frameBufferPool
 	bw, bh   int // buffer size
 	stride   int
 	free     chan int
@@ -100,44 +130,48 @@ const numBuffers = 2
 // eventQueue is the size of the event channel.
 const eventQueue = 4096
 
-// exitAfterLoss is how long the process may live once the shell is gone
-// (the ui saves the session on CloseEvent); an orphaned browser would
-// only drain the battery. 0 disables it (tests).
-var exitAfterLoss atomic.Int64
+// activeWindow holds the current connected shell Window so out-of-band
+// callbacks (iOS OmbrineMemoryWarning) can deliver pressure events.
+var activeWindow atomic.Pointer[Window]
 
-func init() { exitAfterLoss.Store(int64(10 * time.Second)) }
-
-// Open connects to the shell (the socket path is in
-// $OMBRINE_ANDROID_SOCK, the authentication token on stdin) and waits for
-// the first CONFIG, so that Size is known when it returns.
-func Open() (*Window, error) {
-	if !opened.CompareAndSwap(false, true) {
-		return nil, errors.New("android: the app has a single window")
+// NotifyMemoryWarning delivers a critical memory-pressure event to the
+// active shell window (if connected) and triggers memory release.
+func NotifyMemoryWarning() {
+	if w := activeWindow.Load(); w != nil {
+		w.MemoryWarning()
+		return
 	}
-	return openAt(os.Getenv(androidenv.EnvSock), os.Stdin)
+	gctune.ReleaseMemory()
 }
 
-// opened: Open was called (the shell's socket and token are single-use).
-var opened atomic.Bool
+// MemoryWarning emits a critical MemoryPressureEvent immediately (iOS
+// UIApplication didReceiveMemoryWarning).
+func (w *Window) MemoryWarning() {
+	w.emit(ptypes.MemoryPressureEvent{Level: ptypes.MemoryCritical})
+}
 
-func openAt(path string, stdin io.Reader) (*Window, error) {
-	if path == "" || !strings.HasPrefix(path, "/") || len(path) > 100 {
-		return nil, errors.New("android: $OMBRINE_ANDROID_SOCK is not a socket path")
-	}
-	c, h, err := listenShell(path, stdin)
+// OpenFD attaches to an already-connected Unix stream socketpair fd
+// (used by the iOS Swift shell and unit tests) and waits for the first
+// CONFIG from the shell so Size is known when it returns.
+func OpenFD(fd int, opts OpenOptions) (*Window, error) {
+	c, err := dialFD(fd)
 	if err != nil {
 		return nil, err
 	}
 	w := &Window{
-		c:        c,
-		sdk:      h.sdk,
-		events:   make(chan ptypes.Event, eventQueue),
-		runDone:  make(chan struct{}),
-		haveCfg:  make(chan struct{}),
-		visible:  true,
-		notifEvs: map[uint32]func(int){},
+		c:          c,
+		inProcess:  opts.InProcess,
+		exitOnLoss: false,
+		opts:       opts,
+		bufs:       newMmapPool(),
+		events:     make(chan ptypes.Event, eventQueue),
+		runDone:    make(chan struct{}),
+		haveCfg:    make(chan struct{}),
+		visible:    true,
+		notifEvs:   map[uint32]func(int){},
 	}
 	w.gest = newGestures(w.emit, func() { w.c.send(gHaptic, new(enc).u32(1).b) })
+	activeWindow.Store(w)
 	go w.run()
 	select {
 	case <-w.haveCfg:
@@ -147,15 +181,15 @@ func openAt(path string, stdin io.Reader) (*Window, error) {
 		c.c.Close()
 		return nil, errors.New("android: no CONFIG from the shell")
 	}
-	hostsvc.Set(w.host())
-	androidenv.SetMediaStarter(mediaStarter{c}) // the media service (media.go); may fix the video capabilities
-	w.logf("android: connected (shell API %d, protocol %d)", h.sdk, ProtocolVersion)
+	hostsvc.Set(w.inProcessHost())
+	w.logf("ios: connected (protocol %d)", ProtocolVersion)
 	return w, nil
 }
 
 func (w *Window) run() {
 	defer close(w.runDone)
 	err := w.c.readLoop(w.handle)
+	activeWindow.CompareAndSwap(w, nil)
 	hostsvc.Set(nil)
 	w.gest.stop()
 	fmt.Fprintln(os.Stderr, "android: shell connection lost:", err)
@@ -164,9 +198,12 @@ func (w *Window) run() {
 	w.evClosed = true
 	close(w.events)
 	w.evMu.Unlock()
-	if d := time.Duration(exitAfterLoss.Load()); d > 0 {
-		time.AfterFunc(d, func() { os.Exit(0) })
+	w.mu.Lock()
+	if w.bufs != nil {
+		w.bufs.close()
 	}
+	w.mu.Unlock()
+	w.onDisconnected()
 }
 
 // emit queues an event without ever blocking the connection goroutine
@@ -219,6 +256,13 @@ func (w *Window) handle(m msg) {
 		closeFDs(m.fds)
 	}
 	switch m.typ {
+	case sHello:
+		if w.inProcess {
+			if h, ok := parseHello(m.p); ok {
+				w.sdk = h.sdk
+				w.c.send(gHello, new(enc).u32(ProtocolVersion).u32(uint32(os.Getpid())).b)
+			}
+		}
 	case sConfig:
 		if c, ok := parseConfig(m.p); ok {
 			w.config(c)
@@ -293,6 +337,9 @@ func (w *Window) handle(m msg) {
 			return
 		}
 		w.mu.Lock()
+		if w.bufs != nil && g > 0 {
+			w.bufs.onAck(uint32(g))
+		}
 		if uint32(g) == w.gen && b >= 0 && b < numBuffers && w.free != nil {
 			select {
 			case w.free <- b:
@@ -316,17 +363,25 @@ func (w *Window) handle(m msg) {
 		}
 	case sNetwork:
 		if n, ok := parseNetwork(m.p); ok {
-			net := androidenv.ParseNetwork(n.dns, n.private)
-			net.Metered = n.metered
-			androidenv.SetNetwork(net)
+			if w.opts.OnNetwork != nil {
+				w.opts.OnNetwork(n.dns, n.private, n.metered)
+			} else {
+				net := androidenv.ParseNetwork(n.dns, n.private)
+				net.Metered = n.metered
+				androidenv.SetNetwork(net)
+			}
 		}
 	case sLocales:
 		if s, ok := parseString(m.p, 4096); ok {
-			androidenv.SetLocales(strings.Split(s, ","))
+			if w.opts.OnLocales != nil {
+				w.opts.OnLocales(strings.Split(s, ","))
+			} else {
+				androidenv.SetLocales(strings.Split(s, ","))
+			}
 		}
 	case sOOMAdj:
 		if v, ok := parseU32(m.p); ok {
-			w.setOOMAdj(int(int32(v)))
+			w.applyOOMAdj(int(int32(v)))
 		}
 	case sNotifyEv:
 		if id, ev, ok := parsePair(m.p); ok {
@@ -373,34 +428,21 @@ func (w *Window) config(c config) {
 	}
 }
 
-// allocLocked creates numBuffers frame buffers of w×h in a new memfd
-// and announces them (BUFFERS) before any frame of the new generation.
+// allocLocked creates numBuffers frame buffers of w×h through the
+// active frameBufferPool and announces them (BUFFERS) before any frame
+// of the new generation.
 func (w *Window) allocLocked(bw, bh int) error {
 	stride := bw * 4
-	size := numBuffers * bh * stride
-	fd, err := memfdCreate("ombrine-frames", size)
-	if err != nil {
+	nextGen := w.gen + 1
+	if err := w.bufs.alloc(w.c, bw, bh, stride, nextGen); err != nil {
 		return err
 	}
-	mem, err := syscall.Mmap(fd, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
-	if err != nil {
-		syscall.Close(fd)
-		return err
-	}
-	if w.shm != nil {
-		syscall.Munmap(w.shm)
-	}
-	w.gen++
-	w.shm, w.bw, w.bh, w.stride = mem, bw, bh, stride
+	w.gen = nextGen
+	w.bw, w.bh, w.stride = bw, bh, stride
 	w.free = make(chan int, numBuffers)
 	for i := 0; i < numBuffers; i++ {
 		w.free <- i
 		w.damage[i] = image.Rect(0, 0, bw, bh)
-	}
-	ok := w.c.send(gBuffers, new(enc).i32(bw).i32(bh).i32(stride).u32(w.gen).u32(numBuffers).i32(size).b, fd)
-	syscall.Close(fd) // the shell has its own copy now
-	if !ok {
-		return errClosed
 	}
 	return nil
 }
@@ -523,14 +565,17 @@ func (w *Window) Size() (int, int) {
 }
 
 // ScaleFactor is densityDpi/160 (Android's density: 2.625 on a 420 dpi
-// phone).
+// phone; iOS's UIScreen.scale: 2.0 or 3.0).
 func (w *Window) ScaleFactor() float64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.cfg.dpi <= 0 {
-		return 1
+	if w.cfg.dpi > 0 {
+		return w.cfg.dpi / 160
 	}
-	return w.cfg.dpi / 160
+	if w.opts.InitialScale > 0 {
+		return w.opts.InitialScale
+	}
+	return 1
 }
 
 // Present copies the damaged part of img into a free shared buffer and
@@ -538,7 +583,7 @@ func (w *Window) ScaleFactor() float64 {
 // a buffer back; while the app is not visible it only records damage.
 func (w *Window) Present(img *image.RGBA, dirty image.Rectangle) error {
 	w.mu.Lock()
-	if w.shm == nil {
+	if w.bufs == nil || w.bufs.pixelBuf(0) == nil {
 		w.mu.Unlock()
 		return nil
 	}
@@ -560,17 +605,21 @@ func (w *Window) Present(img *image.RGBA, dirty image.Rectangle) error {
 		return nil // the shell is not drawing (surface gone): drop, damage kept
 	}
 	w.mu.Lock()
-	if gen != w.gen || bi < 0 || bi >= numBuffers {
+	if gen != w.gen || bi < 0 || bi >= numBuffers || w.bufs == nil {
+		w.mu.Unlock()
+		return nil
+	}
+	dst := w.bufs.pixelBuf(bi)
+	if dst == nil {
 		w.mu.Unlock()
 		return nil
 	}
 	r := w.damage[bi].Intersect(img.Rect).Intersect(image.Rect(0, 0, w.bw, w.bh))
-	base := bi * w.bh * w.stride
 	n := r.Dx() * 4
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		so := img.PixOffset(r.Min.X, y)
-		do := base + y*w.stride + r.Min.X*4
-		copy(w.shm[do:do+n], img.Pix[so:so+n])
+		do := y*w.stride + r.Min.X*4
+		copy(dst[do:do+n], img.Pix[so:so+n])
 	}
 	w.damage[bi] = image.Rectangle{}
 	seq := w.lastSeq
@@ -861,58 +910,6 @@ func (w *Window) WriteClipboard(s string) error {
 		return errClosed
 	}
 	return nil
-}
-
-// setOOMAdj mirrors the shell's oom_score_adj (OOM_ADJ): Android
-// adjusts the app process (0 in the foreground, 700+ cached) but not its
-// children, so without this the low-memory killer would rank a cached
-// app's browser like a foreground process. The browser cannot read the
-// shell's /proc entry (SELinux), so the shell sends its value.
-func (w *Window) setOOMAdj(v int) {
-	if v < -1000 || v > 1000 {
-		return
-	}
-	w.mu.Lock()
-	same := v == w.oomAdj
-	w.oomAdj = v
-	w.mu.Unlock()
-	if same {
-		return
-	}
-	if err := os.WriteFile("/proc/self/oom_score_adj", []byte(fmt.Sprint(v)), 0); err != nil && !w.oomWarned {
-		w.oomWarned = true
-		w.logf("android: oom_score_adj: %v", err)
-	}
-}
-
-func readSmallInt(path string) (int, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, false
-	}
-	defer f.Close()
-	b := make([]byte, 16)
-	n, _ := f.Read(b)
-	s := strings.TrimSpace(string(b[:n]))
-	v := 0
-	neg := false
-	for i, c := range s {
-		if i == 0 && c == '-' {
-			neg = true
-			continue
-		}
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		v = v*10 + int(c-'0')
-	}
-	if s == "" || s == "-" {
-		return 0, false
-	}
-	if neg {
-		v = -v
-	}
-	return v, true
 }
 
 // Interface checks.

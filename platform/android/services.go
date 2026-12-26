@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || ios
 
 package android
 
@@ -101,7 +101,10 @@ func validMIME(m string) bool {
 // copyUploads copies picked documents into a fresh cache directory,
 // under their display names (sanitised). Every fd is closed.
 func (w *Window) copyUploads(names []string, fds []int) ([]string, error) {
-	base := androidenv.CacheDir()
+	base := w.opts.CacheDir
+	if base == "" {
+		base = androidenv.CacheDir()
+	}
 	if base == "" {
 		base = os.TempDir()
 	}
@@ -182,23 +185,31 @@ func copyCapped(path string, src io.Reader) error {
 
 // Services for hostsvc (keyring, notifications, opening things).
 
-func (w *Window) host() *hostsvc.Host {
+func (w *Window) inProcessHost() *hostsvc.Host {
+	name := w.opts.KeyringName
+	if name == "" {
+		name = "iOS Keychain"
+	}
 	return &hostsvc.Host{
-		Keyring:   keystore{w},
-		Notifier:  notifier{w},
+		Keyring:   keystore{w: w, name: name},
 		Opener:    opener{w},
-		Publisher: publisher{w},
-		Languages: androidenv.Locales,
-		Audio:     w.openAudio, // audio.go
-		Capture:   androidCapture{w},
+		Languages: w.opts.Languages,
 	}
 }
 
-// keystore wraps the vault key with a non-exportable AES-GCM key in the
-// Android Keystore, held by the shell.
-type keystore struct{ w *Window }
+// keystore wraps the vault key with a non-exportable key in the host
+// credential store (Android Keystore or iOS Keychain), held by the shell.
+type keystore struct {
+	w    *Window
+	name string
+}
 
-func (keystore) Name() string { return "Android Keystore" }
+func (k keystore) Name() string {
+	if k.name != "" {
+		return k.name
+	}
+	return "Android Keystore"
+}
 
 func (k keystore) Protect(id string, key []byte) ([]byte, error) {
 	return k.call(reqProtect, id, key)

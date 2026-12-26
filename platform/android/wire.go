@@ -55,7 +55,7 @@ const (
 // Message types, Go to shell.
 const (
 	gHello       = 101 // version u32, pid u32
-	gBuffers     = 102 // w, h, stride, gen, nbuf, size; 1 fd (memfd)
+	gBuffers     = 102 // Android: w, h, stride, gen, nbuf, size + 1 fd (memfd); iOS: w, h, stride, gen, nbuf, size + nbuf × {addr u64, bufSize u64} (0 fds)
 	gFrame       = 103 // gen, buf, x0, y0, x1, y1, seq, renderMicros
 	gTitle       = 104 // str
 	gTextInput   = 105 // see textInputPayload
@@ -174,6 +174,7 @@ func encode(typ uint32, nfd int, p []byte) []byte {
 type enc struct{ b []byte }
 
 func (e *enc) u32(v uint32) *enc { e.b = binary.BigEndian.AppendUint32(e.b, v); return e }
+func (e *enc) u64(v uint64) *enc { e.b = binary.BigEndian.AppendUint64(e.b, v); return e }
 func (e *enc) i32(v int) *enc {
 	if v > math.MaxInt32 {
 		v = math.MaxInt32
@@ -222,6 +223,16 @@ func (d *dec) u32() uint32 {
 	}
 	v := binary.BigEndian.Uint32(d.b)
 	d.b = d.b[4:]
+	return v
+}
+
+func (d *dec) u64() uint64 {
+	if !d.ok || len(d.b) < 8 {
+		d.ok = false
+		return 0
+	}
+	v := binary.BigEndian.Uint64(d.b)
+	d.b = d.b[8:]
 	return v
 }
 

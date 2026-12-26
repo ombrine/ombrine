@@ -54,3 +54,57 @@ func memfdCreate(name string, size int) (int, error) {
 	}
 	return int(fd), nil
 }
+
+// memfdPool is the Android frameBufferPool backed by a Linux memfd
+// passed to the shell over SCM_RIGHTS.
+type memfdPool struct {
+	shm    []byte
+	bh     int
+	stride int
+}
+
+func newMemfdPool() *memfdPool { return &memfdPool{} }
+
+func (p *memfdPool) alloc(c *conn, bw, bh, stride int, gen uint32) error {
+	size := numBuffers * bh * stride
+	fd, err := memfdCreate("ombrine-frames", size)
+	if err != nil {
+		return err
+	}
+	mem, err := syscall.Mmap(fd, 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		syscall.Close(fd)
+		return err
+	}
+	if p.shm != nil {
+		_ = syscall.Munmap(p.shm)
+	}
+	p.shm, p.bh, p.stride = mem, bh, stride
+	ok := c.send(gBuffers, new(enc).i32(bw).i32(bh).i32(stride).u32(gen).u32(numBuffers).i32(size).b, fd)
+	syscall.Close(fd) // the shell has its own copy now
+	if !ok {
+		return errClosed
+	}
+	return nil
+}
+
+func (p *memfdPool) pixelBuf(bi int) []byte {
+	if p.shm == nil || bi < 0 || bi >= numBuffers {
+		return nil
+	}
+	bufSize := p.bh * p.stride
+	off := bi * bufSize
+	if off+bufSize > len(p.shm) {
+		return nil
+	}
+	return p.shm[off : off+bufSize]
+}
+
+func (p *memfdPool) onAck(uint32) {}
+
+func (p *memfdPool) close() {
+	if p.shm != nil {
+		_ = syscall.Munmap(p.shm)
+		p.shm = nil
+	}
+}

@@ -120,7 +120,7 @@ Validation on the Go side (`messages.go`):
 | type | name | payload |
 |---|---|---|
 | 101 | HELLO | version u32, pid u32 |
-| 102 | BUFFERS | w i32, h i32, stride i32, gen u32, nbuf u32, size i32; 1 fd: memfd holding nbuf RGBA buffers of h×stride bytes |
+| 102 | BUFFERS | w i32, h i32, stride i32, gen u32, nbuf u32, size i32; Android: 1 fd (memfd holding nbuf RGBA buffers of h×stride bytes); iOS: 0 fds, followed by nbuf × { addr u64, bufSize u64 } (see iOS variant below) |
 | 103 | FRAME | gen u32, buf u32, dirty x0 y0 x1 y1 i32, seq u32, reserved u32 |
 | 104 | TITLE | str |
 | 105 | TEXT_INPUT | kind u32, action u32, flags u32 (1 show, 2 multiline, 4 no-learning, 8 text and selection fields valid), caret rect x0 y0 x1 y1 i32, selStart, selEnd, compStart, compEnd, textStart i32, text str. Kind 0 hides the keyboard. Flag 1 is set only when the editable got the focus within 800 ms of a finger lift (a tap): focus from script, autofocus or a page load updates the editor without opening the keyboard, as in Chrome. When another kind of editor takes the focus without a tap (or the keyboard's Next/Previous), the browser first sends kind 0, so the keyboard closes. A tap within 24 dp of the caret's row re-sends the description with flag 1 after 150 ms, unless a new description came meanwhile (a tap on the focused field reopens the keyboard the user closed). The shell closes the keyboard itself after the Go, Search, Send and Done editor actions |
@@ -355,3 +355,65 @@ all active captures and release camera/microphone devices.
   profile is in use by another browser instance: ...". The shell then
   shows a notice: Retry quits that session, stops the holder and starts
   again; Continue keeps the temporary session.
+
+## iOS variant
+
+On iOS, the Go browser is linked directly into the Swift shell as a
+static archive (`libombrine.a` + `libombrine.h`, built with
+`go build -buildmode=c-archive` from `cmd/browser/ios.go`). There is no
+child process and no helper processes (no GPU helper, no media helper).
+
+### Start-up and exported C entry points
+
+The Swift shell creates an in-process `socketpair(AF_UNIX, SOCK_STREAM)`
+and calls:
+
+    int32_t OmbrineStart(int32_t fd, const char *dataDir, const char *cacheDir,
+                         const char *lang, int64_t memLimitBytes, double scale);
+    void OmbrineMemoryWarning(void);
+    void OmbrineSetMemLimit(int64_t memLimitBytes);
+
+- `OmbrineStart` validates `fd` (must be a connected stream socket),
+  copies the C strings, configures the iOS environment and memory
+  budget, starts the browser in goroutines, and returns `0` immediately
+  (non-zero on bad arguments or duplicate start). Go takes ownership of
+  `fd`.
+- There is no socket path, stdin token, or `SO_PEERCRED` check. The
+  shell sends `HELLO` (`version=1`, iOS major version or `0` in `sdk`,
+  empty token), to which Go replies with `HELLO(ProtocolVersion, pid)`,
+  followed by `CONFIG` (sending `CONFIG` directly is also accepted).
+- `OmbrineMemoryWarning` triggers an immediate critical memory-pressure
+  pass (dropping shared caches, trimming tabs, discarding background
+  tabs, and returning free heap pages to the OS).
+- `OmbrineSetMemLimit` updates `GOMEMLIMIT` and mobile cache budgets
+  when `os_proc_available_memory()` changes.
+- When the socketpair closes, Go emits `CloseEvent`, closes the profile
+  cleanly, unmaps frame buffers, and returns without calling `os.Exit`.
+
+### Frame buffers (`BUFFERS`, type 102)
+
+On iOS, `BUFFERS` carries `nfds = 0` and extends the 24-byte header with
+per-buffer addresses in the shared process address space (all fields
+big-endian):
+
+    w i32 | h i32 | stride i32 | gen u32 | nbuf u32 | size i32
+    nbuf × { addr u64 | bufSize u64 }
+
+- Pixel format is premultiplied RGBA8888 (`h × stride` bytes,
+  `stride = w × 4`), matching Android and Go's `image.RGBA` (compatible
+  with CoreGraphics `kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast`
+  and Metal `MTLPixelFormatRGBA8Unorm` without copying or swizzling).
+- Each buffer is allocated outside the Go heap via anonymous
+  `syscall.Mmap` (`MAP_ANON | MAP_PRIVATE`), so each `addr` is
+  page-aligned and the Go garbage collector never moves or frees it.
+- After a resize, Go keeps the old generation's mappings alive until the
+  shell sends `ACK` for a frame from a newer generation (`ack.gen > old.gen`),
+  at which point Go unmaps all older retired generations. The shell must
+  finish reading any old buffer before acknowledging a frame from the
+  new generation, and must stop reading all buffers before closing the
+  socketpair.
+- All other messages (`CONFIG`, `FRAME`, `ACK`, `TOUCH`, `KEY`,
+  `COMMIT`, `COMPOSE`, `FINISH`, `DELETE`, `ACTION`, `SELECT`, `REGION`,
+  `BACK`, `LIFECYCLE`, `TRIM`, `INTENT`, `REQUEST`/`REPLY`, `NETWORK`,
+  `LOCALES`, `TEXT_INPUT`, `CLIP_SET`, `SECURE`, `HAPTIC`, etc.) keep
+  the exact wire format defined above. `OOM_ADJ` is ignored on iOS.
