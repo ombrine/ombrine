@@ -95,8 +95,9 @@
   options if it shows up: a required-literal prefilter (reject in O(n) when
   a mandatory literal/set never occurs after pos), or scaling the budget
   with input length in package js.
-- No `RegExp.escape` / `lastIndex` / `flags` / `source` escaping. Those belong to
-  the JS engine's RegExp builtin.
+- `RegExp.escape` / `lastIndex` / `flags` / `source` escaping live in the JS
+  engine's RegExp builtin (`js/builtins_regexp.go`, already implemented;
+  verified 2026-12-25).
 
 ## Notes for the JS engine (package js)
 - `*SyntaxError` → throw SyntaxError with `err.Error()`. Its text is
