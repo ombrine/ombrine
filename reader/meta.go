@@ -18,6 +18,7 @@ type metadata struct {
 	title, byline, date, siteName, excerpt, image, lang, dir string
 	jsonLDArticle                                            bool // JSON-LD names an article type
 	ldName, ldHeadline                                       string
+	recipeIngredients                                        []string
 }
 
 const (
@@ -218,6 +219,46 @@ func isArticleType(t any) bool {
 	return false
 }
 
+func isRecipeType(t any) bool {
+	switch v := t.(type) {
+	case string:
+		return v == "Recipe"
+	case []any:
+		for _, x := range v {
+			if s, ok := x.(string); ok && s == "Recipe" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+const maxRecipeIngredients = 200
+
+func parseRecipeIngredients(v any) []string {
+	var out []string
+	add := func(s string) {
+		s = clip(cleanSpace(unescape(s)), 500)
+		if s != "" && len(out) < maxRecipeIngredients {
+			out = append(out, s)
+		}
+	}
+	switch t := v.(type) {
+	case string:
+		add(t)
+	case []any:
+		for _, x := range t {
+			if len(out) >= maxRecipeIngredients {
+				break
+			}
+			if s, ok := x.(string); ok {
+				add(s)
+			}
+		}
+	}
+	return out
+}
+
 func fillFromJSONLD(o map[string]any, m *metadata) {
 	m.jsonLDArticle = true
 	str := func(v any) string {
@@ -274,6 +315,9 @@ func fillFromJSONLD(o map[string]any, m *metadata) {
 	}
 	if p, ok := o["publisher"].(map[string]any); ok {
 		m.siteName = str(p["name"])
+	}
+	if isRecipeType(o["@type"]) && len(m.recipeIngredients) == 0 {
+		m.recipeIngredients = parseRecipeIngredients(o["recipeIngredient"])
 	}
 	switch im := o["image"].(type) {
 	case string:

@@ -128,6 +128,9 @@ func Extract(doc *dom.Document, o Options) (a *Article, err error) {
 	}
 	bld := newBuilder(o.URL)
 	content := bld.build(best.art)
+	if len(meta.recipeIngredients) >= 2 {
+		maybeAppendRecipeIngredients(bld, content, meta.recipeIngredients)
+	}
 	a = &Article{
 		Title: title, SiteName: meta.siteName, Lang: meta.lang, Dir: meta.dir,
 		Content: content, Doc: bld.doc, Truncated: truncated || bld.nodes >= bld.max,
@@ -220,6 +223,55 @@ func firstParagraph(content *dom.Node) string {
 		}
 	}
 	return ""
+}
+
+// maybeAppendRecipeIngredients adds an Ingredients section from JSON-LD
+// Recipe.recipeIngredient when the extracted article text misses most of
+// the ingredients (e.g. ingredient lists built by script or in a tab).
+func maybeAppendRecipeIngredients(bld *builder, content *dom.Node, ingredients []string) {
+	existing := strings.ToLower(textOf(content, 1<<20))
+	missing := 0
+	for _, ing := range ingredients {
+		if !ingredientPresent(existing, ing) {
+			missing++
+		}
+	}
+	if missing*2 <= len(ingredients) {
+		return
+	}
+	h2 := bld.doc.CreateElement("h2")
+	bld.append(h2, bld.doc.CreateTextNode("Ingredients"))
+	bld.append(content, h2)
+	ul := bld.doc.CreateElement("ul")
+	for _, ing := range ingredients {
+		if bld.nodes >= bld.max {
+			break
+		}
+		li := bld.doc.CreateElement("li")
+		bld.append(li, bld.doc.CreateTextNode(ing))
+		bld.append(ul, li)
+	}
+	bld.append(content, ul)
+}
+
+func ingredientPresent(existing, ing string) bool {
+	low := strings.ToLower(ing)
+	if strings.Contains(existing, low) {
+		return true
+	}
+	words, matched := 0, 0
+	for _, f := range strings.FieldsFunc(low, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if utf8.RuneCountInString(f) < 3 {
+			continue
+		}
+		words++
+		if strings.Contains(existing, f) {
+			matched++
+		}
+	}
+	return words > 0 && matched*2 >= words
 }
 
 // hasElementChild reports whether n has an element child.

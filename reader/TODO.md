@@ -15,11 +15,9 @@ still open.
   table, and no common ancestor wins. Stack Exchange keeps the question
   and the accepted answer at best. A forum mode (repeat units of the same
   shape) would be the fix.
-- Recipes whose ingredient list is built by script or lives in a tab
-  (BBC Good Food brownies) lose the ingredients, although JSON-LD Recipe
-  carries `recipeIngredient` and `recipeInstructions`: synthesise an
-  Ingredients list from JSON-LD when the extracted text misses most of
-  the ingredients.
+- Recipes whose ingredient list is built by script or lives in a tab:
+  done (2026-12-25): JSON-LD `Recipe.recipeIngredient` synthesises an
+  Ingredients list when the extracted text misses most ingredients.
 - Short news items (under ~150 words) and portal-style pages (NHK) are
   not offered (Probe false), as in Firefox; `SetReader(true)`, `v` in
   text mode and `-dump -reader` still extract them.
