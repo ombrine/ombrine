@@ -134,8 +134,10 @@ no mutation observers are registered (`dom` `insertSingle`/`queueChildAdded`).
 - Done: SerializeChildren (innerHTML) sizes its builder from a walk of
   the subtree (childrenSizeHint) instead of growing it by doubling
   (amazon.fr handlers read innerHTML of large subtrees: ~0.6 GB of
-  builder growth per run). Serialize (outerHTML) and the XML serializer
-  still grow from empty.
+  builder growth per run).
+- (done, 2026-12-25) `Serialize` (outerHTML) and `GetHTML` now pre-size their
+  builders with size hints (`nodeSizeHint`, `childrenSizeHint`). The XML
+  serializer still grows from empty.
 
 ## Script-free fix-up heuristics (html/jsoff.go)
 

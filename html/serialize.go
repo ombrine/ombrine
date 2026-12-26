@@ -16,8 +16,10 @@ func Serialize(n *dom.Node) string {
 	var sb strings.Builder
 	switch n.Type {
 	case dom.DocumentNode, dom.DocumentFragmentNode:
+		sb.Grow(childrenSizeHint(n))
 		serializeChildren(&sb, n)
 	default:
+		sb.Grow(nodeSizeHint(n))
 		serializeNode(&sb, n)
 	}
 	return sb.String()
@@ -64,6 +66,30 @@ func childrenSizeHint(n *dom.Node) int {
 			break
 		}
 		c = c.NextSibling
+	}
+	return min(size+size/16, maxHint)
+}
+
+// nodeSizeHint estimates the outer serialization length of n so Serialize
+// allocates its builder once rather than growing by doubling.
+func nodeSizeHint(n *dom.Node) int {
+	const maxHint = 64 << 20
+	size := 0
+	switch n.Type {
+	case dom.ElementNode:
+		size = 2*len(n.LocalName) + 5
+		for i := range n.Attrs {
+			size += len(n.Attrs[i].Name) + len(n.Attrs[i].Value) + 4
+		}
+		if !serializesAsVoid(n) {
+			size += childrenSizeHint(n)
+		}
+	case dom.DocumentTypeNode:
+		size = len(n.Name) + 12
+	case dom.ProcessingInstructionNode:
+		size = len(n.Target) + len(n.Data) + 5
+	default:
+		size = len(n.Data) + 7
 	}
 	return min(size+size/16, maxHint)
 }
@@ -195,6 +221,7 @@ func GetHTML(n *dom.Node, opts SerializeOptions) string {
 		return ""
 	}
 	var sb strings.Builder
+	sb.Grow(childrenSizeHint(n))
 	serializeChildrenOpts(&sb, n, &opts)
 	return sb.String()
 }
@@ -242,7 +269,9 @@ func serializeChildrenOpts(sb *strings.Builder, n *dom.Node, opts *SerializeOpti
 		next *dom.Node // next child to serialize
 		tmpl bool      // a declarative shadow root template: end tag </template>
 	}
-	stack := []frame{{nil, childrenRoot(n).FirstChild, false}}
+	var stackBuf [16]frame
+	stackBuf[0] = frame{nil, childrenRoot(n).FirstChild, false}
+	stack := stackBuf[:1]
 	if opts != nil && n.Type == dom.ElementNode {
 		if sr := n.ShadowRoot(); opts.includes(sr) {
 			writeShadowTemplate(sb, sr.Shadow())
