@@ -49,6 +49,10 @@ type Config struct {
 	// RenderDelay is the time from handing a frame to the sinks to it being
 	// on screen (0: 10 ms).
 	RenderDelay time.Duration
+	// KeyFrame optionally identifies key frames in raw fallback mode (no
+	// depacketizer). When nil, raw mode treats the first frame and the
+	// first complete frame arriving after a PLI as key frames.
+	KeyFrame func(payload []byte) bool
 }
 
 // Feedback is what the transport loop must send for this stream. Nack
@@ -160,6 +164,9 @@ type Stream struct {
 	h264        bool
 	h264SeenSPS bool
 	h264SeenPPS bool
+	rawAwaitKey bool
+	rawKeySince time.Time
+	rawKeySeq   int64
 
 	needKey    bool
 	stuckSince time.Time
@@ -483,8 +490,14 @@ func (s *Stream) assembleLocked(now time.Time, seq int64) {
 			s.requestKeyLocked()
 		}
 	}
-	if s.raw && !s.delivered && len(s.frames) == 0 {
-		f.key = true // keyUnknown: the first frame starts the stream
+	if s.raw {
+		if s.cfg.KeyFrame != nil {
+			f.key = s.cfg.KeyFrame(f.data)
+		} else if (!s.delivered && len(s.frames) == 0) ||
+			(s.rawAwaitKey && first > s.rawKeySeq && !f.lastArrival.Before(s.rawKeySince)) {
+			f.key = true // keyUnknown: first frame or recovery frame after a PLI
+			s.rawAwaitKey = false
+		}
 	}
 	s.stats.FramesReceived++
 	if f.key {
@@ -664,6 +677,9 @@ func (s *Stream) Poll(now time.Time) (fb Feedback, next time.Time) {
 			s.stats.PliCount++
 			s.lastKeyReq, s.haveKeyReq = now, true
 			s.needKey = false
+			if s.raw {
+				s.rawAwaitKey, s.rawKeySince, s.rawKeySeq = true, now, s.highest
+			}
 			due = now.Add(s.lim.KeyFrameRequestInterval)
 		}
 		if next.IsZero() || due.Before(next) {

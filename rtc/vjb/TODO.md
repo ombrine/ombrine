@@ -15,8 +15,4 @@ Open:
 - FIR when negotiated instead of PLI (Feedback.KeyFrameRequest is codec-neutral; rtc/pc picks).
 
 ## From LEAD-PC (2026-12-23)
-- Raw fallback (no depacketizer): once a frame is lost for good (NACK expired) or RequestKeyFrame
-  is called, no later frame is decodable because raw mode cannot recognise key frames; delivery
-  stops for the rest of the stream. rtc/pc avoids it (test codecs now travel as VP8 payloads), but
-  a hint would help: e.g. Config.KeyFrame func(payload []byte) bool, or treat a frame whose
-  timestamp follows a PLI sent by Poll as a key frame in raw mode.
+- DONE (2026-12-25): raw fallback mode supports optional `Config.KeyFrame` and treats the first complete frame arriving after a PLI emitted by `Poll` as a recovery key frame (`TestRawFallbackRecoveryAfterPLI`).

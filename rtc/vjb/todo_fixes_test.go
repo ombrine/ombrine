@@ -155,3 +155,32 @@ func TestVP8LayerSyncAnd7BitPictureID(t *testing.T) {
 		}
 	})
 }
+
+// TestRawFallbackRecoveryAfterPLI verifies that raw fallback mode (no
+// depacketizer) does not stall permanently after a lost frame once a PLI
+// has been emitted.
+func TestRawFallbackRecoveryAfterPLI(t *testing.T) {
+	s := New(Config{Codec: "x-unknown"})
+	now := time.Unix(1000, 0)
+	// Frame 0 (seq 1).
+	s.Insert(now, &rtp.Header{SequenceNumber: 1, Timestamp: 3000, Marker: true}, []byte{1, 2, 3}, false)
+	if f, _ := s.NextFrame(now.Add(time.Second)); f == nil {
+		t.Fatal("initial raw frame not delivered")
+	}
+	// Frame 1 (seq 2) lost permanently; frame 2 (seq 3) arrives -> gap.
+	now = now.Add(66 * time.Millisecond)
+	s.Insert(now, &rtp.Header{SequenceNumber: 3, Timestamp: 9000, Marker: true}, []byte{4, 5, 6}, false)
+	// Request key frame (simulates NACK expiry or decoder error) and Poll emits PLI.
+	s.RequestKeyFrame()
+	fb, _ := s.Poll(now)
+	if !fb.KeyFrameRequest {
+		t.Fatalf("expected PLI: %+v", fb)
+	}
+	// Frame 3 arrives after the PLI was sent -> raw mode resumes decoding.
+	now = now.Add(100 * time.Millisecond)
+	s.Insert(now, &rtp.Header{SequenceNumber: 4, Timestamp: 18000, Marker: true}, []byte{7, 8, 9}, false)
+	f, _ := s.NextFrame(now.Add(time.Second))
+	if f == nil || len(f.Sample.Data) != 3 || f.Sample.Data[0] != 7 {
+		t.Fatalf("raw mode stalled after PLI: %+v", f)
+	}
+}
