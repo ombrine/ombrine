@@ -116,7 +116,7 @@ func (m *Machine) callTex(slot int, active uint64, integer bool) {
 		return
 	}
 	def := [4]int32{0, 0, 0, 1}
-	if q.Kind == TexSize {
+	if q.Kind == TexSize || q.Kind == TexFetch {
 		def[3] = 0
 	}
 	for k := 0; k < 4; k++ {

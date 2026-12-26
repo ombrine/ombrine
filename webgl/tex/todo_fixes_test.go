@@ -101,3 +101,40 @@ func TestSeamlessCubeCorner(t *testing.T) {
 		}
 	}
 }
+
+// TestTexelFetchIncompleteZero checks that texelFetch on an incomplete
+// texture (or mismatched sampler kind) returns (0,0,0,0), matching ANGLE
+// and GPU mode (glslgen).
+func TestTexelFetchIncompleteZero(t *testing.T) {
+	// Empty (incomplete) texture.
+	tx := NewTexture(Target2D)
+	s := DefaultSampler()
+	b := Bind(tx, &s, Caps{WebGL2: true})
+	qf := query(sir.TexFetch, sir.TSampler2D, 1)
+	b.Sample(qf)
+	for k := 0; k < 4; k++ {
+		if qf.Out[k][0] != 0 {
+			t.Errorf("incomplete float texelFetch chan %d = %v want 0", k, qf.Out[k][0])
+		}
+	}
+	qi := query(sir.TexFetch, sir.TISampler2D, 1)
+	b.Sample(qi)
+	for k := 0; k < 4; k++ {
+		if qi.OutI[k][0] != 0 {
+			t.Errorf("incomplete int texelFetch chan %d = %v want 0", k, qi.OutI[k][0])
+		}
+	}
+
+	// Texture present, but sampler/format integer mismatch.
+	img, _ := tx.Allocate(0, 0, Lookup(RGBA8), RGBA8, 2, 2, 1)
+	img.Data[0], img.Data[3] = 255, 255
+	s.MinFilter = NEAREST
+	b = Bind(tx, &s, Caps{WebGL2: true})
+	qi2 := query(sir.TexFetch, sir.TISampler2D, 1)
+	b.Sample(qi2)
+	for k := 0; k < 4; k++ {
+		if qi2.OutI[k][0] != 0 {
+			t.Errorf("mismatched int texelFetch chan %d = %v want 0", k, qi2.OutI[k][0])
+		}
+	}
+}

@@ -178,7 +178,7 @@ func refTex(p *Program, t *TexOp, env *refEnv, regs []uint32) {
 	var out [4]uint32
 	if tx == nil {
 		def := [4]int32{0, 0, 0, 1}
-		if t.Kind == TexSize {
+		if t.Kind == TexSize || t.Kind == TexFetch {
 			def[3] = 0
 		}
 		for k := range out {

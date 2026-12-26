@@ -894,9 +894,9 @@ func (b *Bound) texFetch(q *sir.TexQuery, n int) {
 		}
 		if !b.complete || intS != b.f.IsInteger() {
 			if intS {
-				putI(q, i, [4]int32{0, 0, 0, 1})
+				putI(q, i, [4]int32{})
 			} else {
-				putF(q, i, [4]float32{0, 0, 0, 1})
+				putF(q, i, [4]float32{})
 			}
 			continue
 		}
