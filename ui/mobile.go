@@ -161,9 +161,13 @@ func (b *Browser) addrTextInputState(r image.Rectangle) bool {
 		return false
 	}
 	b.clampAddrSel()
+	kind := platform.TextInputURL
+	if iosenv.Active() {
+		kind = platform.TextInputSearch // the iOS URL keyboard has no space key
+	}
 	u16 := func(rs []rune) int { return utf16Len(string(rs)) }
 	st := platform.TextInputState{
-		Kind:       platform.TextInputURL,
+		Kind:       kind,
 		Action:     platform.ActionGo,
 		NoLearning: b.curPrivate(),
 		Rect:       r,

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"testing"
 
 	"browser/internal/iosenv"
@@ -32,4 +33,28 @@ func TestIOSMobileHooksAndLifecycle(t *testing.T) {
 			t.Error("vlStopped = true after LifecycleStarted")
 		}
 	})
+}
+
+// The iOS URL keyboard has no space key, so the address bar asks for the
+// search layout there; the action key stays Go.
+func TestIOSAddressBarKeyboard(t *testing.T) {
+	for _, ios := range []bool{false, true} {
+		restore := iosenv.SetActiveForTest(ios)
+		win := &kbdWindow{}
+		b := &Browser{textInput: win}
+		if !b.addrTextInputState(image.Rect(0, 0, 1, 10)) {
+			t.Fatal("no state sent")
+		}
+		restore()
+		win.kmu.Lock()
+		st := win.states[len(win.states)-1]
+		win.kmu.Unlock()
+		want := platform.TextInputURL
+		if ios {
+			want = platform.TextInputSearch
+		}
+		if st.Kind != want || st.Action != platform.ActionGo {
+			t.Errorf("ios %v: kind %v action %v, want kind %v and Go", ios, st.Kind, st.Action, want)
+		}
+	}
 }

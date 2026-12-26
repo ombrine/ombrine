@@ -372,7 +372,7 @@ final class BrowserView: UIView, UITextInput, UITextInputTraits {
             if st.noLearning { return .no }
             switch st.kind {
             case TextState.kindText, TextState.kindSearch:
-                return .yes
+                return st.isAddress ? .no : .yes
             default:
                 return .no
             }

@@ -168,6 +168,20 @@ do {
     checkThrows({ try BufferSet.parse(huge.done()) }, "excessive pixel count rejected")
 }
 
+// 4b. The address bar
+do {
+    func state(_ kind: Int, _ action: Int) throws -> TextState {
+        let enc = WireEnc()
+        enc.u32(UInt32(kind)).u32(UInt32(action)).u32(0)
+            .i32(0).i32(0).i32(0).i32(0).i32(0).i32(0).i32(-1).i32(-1).i32(0).str("")
+        var dec = WireDec(enc.done())
+        return try TextState.decode(from: &dec)
+    }
+    check(try state(TextState.kindSearch, TextState.actionGo).isAddress, "search layout with Go is the address bar")
+    check(try !state(TextState.kindSearch, TextState.actionSearch).isAddress, "a search field is not the address bar")
+    check(try !state(TextState.kindURL, TextState.actionGo).isAddress, "a page's URL field is not the address bar")
+}
+
 // 5. TextState & EditableMirror (autocorrect, IME marked text, emoji surrogate pairs)
 do {
     let enc = WireEnc()
