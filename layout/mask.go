@@ -3,6 +3,7 @@ package layout
 import (
 	"image"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,10 @@ import (
 
 // maxMaskPixels bounds the device area of one mask.
 const maxMaskPixels = 16 << 20
+
+// maskParallel enables striped parallel rasterization for large CSS
+// mask-image layers (tests turn it off to verify pixel identity).
+var maskParallel = true
 
 // groupMask computes the coverage mask of the effect group it (current
 // canvas transform = the box's space). It may narrow the canvas clip to the
@@ -182,6 +187,11 @@ func (p *painter) maskLayerAlpha(b *Box, l css.MaskLayer, g *boxGeom, m geom.Mat
 	img := image.NewRGBA(rc)
 	c := gfx.NewCanvas(img)
 	c.SetTransform(m)
+	if maskParallel && rc.Dy() >= 32 && rc.Dx()*rc.Dy() >= 4096 {
+		if n := runtime.GOMAXPROCS(0); n > 1 {
+			c.BeginParallel(n)
+		}
+	}
 	sub := &painter{t: p.t, c: c, base: p.base, gen: p.gen, dirty: p.dirty, sel: p.sel, selCache: p.selCache, hl: p.hl}
 	clipR, clipRadii := maskArea(g, l.Clip)
 	posR, _ := maskArea(g, l.Origin)
@@ -191,6 +201,7 @@ func (p *painter) maskLayerAlpha(b *Box, l css.MaskLayer, g *boxGeom, m geom.Mat
 	bl := css.BackgroundLayer{Image: l.Image, Position: l.Position, Size: l.Size, Repeat: l.Repeat,
 		Attachment: css.BackgroundAttachmentScroll, Origin: l.Origin, Clip: l.Clip, BlendMode: css.BlendModeNormal}
 	sub.paintBgLayer(b, bl, clipR, clipRadii, posR)
+	c.Flush()
 	if l.Mode == css.MaskModeLuminance {
 		return gfx.LuminanceToAlpha(img)
 	}

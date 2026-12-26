@@ -1,13 +1,17 @@
 package layout
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"strings"
 	"testing"
 
 	"browser/gfx"
+	"browser/html"
 	"browser/internal/geom"
+	"browser/resource"
+	"browser/style"
 )
 
 // TestHitIndexInverseCache verifies that repeated hit tests at the same scroll
@@ -122,5 +126,49 @@ html,body{margin:0;background:#fff}
 	}
 	if got := at(15, 82); got != [3]uint8{255, 255, 255} {
 		t.Errorf("triangle outside = %v, want white", got)
+	}
+}
+
+// TestMaskLayerParallel verifies that parallel striped rasterization of large
+// CSS mask-image layers produces bit-identical pixels to serial rasterization
+// across radial, linear and conic gradients in alpha and luminance modes.
+func TestMaskLayerParallel(t *testing.T) {
+	src := `<!doctype html><style>
+html,body{margin:0;background:#fff}
+.m1{width:240px;height:120px;background:#123456;mask-image:radial-gradient(circle at 40% 50%, #000 20%, transparent 90%)}
+.m2{width:240px;height:120px;background:#cc3300;mask-image:linear-gradient(45deg, #fff, #888, #000);mask-mode:luminance}
+.m3{width:240px;height:120px;background:#22aa44;mask-image:conic-gradient(from 30deg, #000, transparent 70%, #000)}
+</style><div class=m1></div><div class=m2></div><div class=m3></div>`
+	doc := html.ParseString(src, html.ParseOptions{})
+	r := style.NewResolver(doc)
+	vp := Viewport{W: 240, H: 360, DPR: 2}
+	tr := Layout(doc, r, resource.Null{}, vp)
+	if tr.err != nil {
+		t.Fatalf("layout: %v", tr.err)
+	}
+	render := func(par bool) []byte {
+		old := maskParallel
+		maskParallel = par
+		defer func() { maskParallel = old }()
+		img := image.NewRGBA(image.Rect(0, 0, 480, 720))
+		c := gfx.NewCanvas(img)
+		c.SetTransform(geom.Scale(2, 2))
+		tr.Paint(c, geom.RectXYWH(0, 0, 240, 360))
+		return img.Pix
+	}
+	gotPar := render(true)
+	gotSer := render(false)
+	if !bytes.Equal(gotPar, gotSer) {
+		t.Fatalf("parallel mask rasterization differs from serial rasterization")
+	}
+	// Sanity: the masked gradients actually painted non-white pixels.
+	nonWhite := 0
+	for i := 0; i < len(gotPar); i += 4 {
+		if gotPar[i] != 255 || gotPar[i+1] != 255 || gotPar[i+2] != 255 {
+			nonWhite++
+		}
+	}
+	if nonWhite < 10000 {
+		t.Errorf("expected masked pixels, got only %d non-white pixels", nonWhite)
 	}
 }

@@ -1008,11 +1008,8 @@ layout's own work while recording (amazon.fr results page, lab, par 16):
   now multi-threaded inside gfx/filter). Outer shadows now come from the
   per-document shadow mask cache (shadowcache.go, below), so only the
   first paint of a shadow blurs; inset shadows still blur every paint.
-- `maskLayerAlpha` (mask.go) paints CSS mask images on its own canvas,
-  directly at record time (apple.com at DPR 2: radial-gradient masks are
-  ~30% of a band paint). `c.BeginParallel(n)` after `gfx.NewCanvas(img)` and
-  `c.Flush()` before reading the pixels would stripe it (n from the caller's
-  canvas or GOMAXPROCS; pixel-identical).
+- Done (2026-12-25): `maskLayerAlpha` (mask.go) now runs `BeginParallel`/`Flush`
+  for large mask canvases (>= 32 rows, >= 4096 px); pixel-identical (TestMaskLayerParallel).
 - Concurrency: `Tree.Paint` must not run on two goroutines at once (painter
   caches), so tiles are still painted one band after the other; a
   concurrency-safe Paint (read-only tree during paint) would let the
