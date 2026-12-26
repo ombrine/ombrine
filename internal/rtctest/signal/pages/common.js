@@ -161,12 +161,37 @@ class VideoCheck {
     try { this.g.drawImage(v, 0, 0, w, rows, 0, 0, w, rows); } catch (e) { return null; }
     const d = this.g.getImageData(0, 0, w, rows).data;
     const lum = (x, y) => { const i = (Math.floor(y) * w + Math.floor(x)) * 4; return (d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10; };
-    let value = 0, sync = true;
+    // Average the central half of each block (up to 5x5 points) and derive the
+    // threshold from the sync row, matching internal/rtctest/check/marker.go.
+    const blockMean = (col, row) => {
+      const x0 = col * b + b / 4, y0 = row * b + b / 4, span = b / 2;
+      const n = Math.max(1, Math.min(5, Math.floor(span)));
+      let sum = 0;
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          const fx = n > 1 ? x0 + span * i / (n - 1) * 0.999 : x0 + span / 2;
+          const fy = n > 1 ? y0 + span * j / (n - 1) * 0.999 : y0 + span / 2;
+          sum += lum(fx, fy);
+        }
+      }
+      return sum / (n * n);
+    };
+    const syncMeans = new Array(16);
+    let white = 0, black = 0;
     for (let i = 0; i < 16; i++) {
-      const cx = i * b + b / 2;
-      value = (value << 1) | (lum(cx, b / 2) > 128 ? 1 : 0);
-      const s = lum(cx, b + b / 2) > 128;
-      if (s !== ((i & 1) === 0)) sync = false;
+      syncMeans[i] = blockMean(i, 1);
+      if ((i & 1) === 0) white += syncMeans[i];
+      else black += syncMeans[i];
+    }
+    white /= 8; black /= 8;
+    const thr = (white + black) / 2;
+    let sync = (white - black) >= 40;
+    for (let i = 0; i < 16 && sync; i++) {
+      if ((syncMeans[i] > thr) !== ((i & 1) === 0)) sync = false;
+    }
+    let value = 0;
+    for (let i = 0; i < 16; i++) {
+      value = (value << 1) | (blockMean(i, 0) > thr ? 1 : 0);
     }
     let hash = 0;
     if (withHash) for (let i = 0; i < d.length; i += 64) hash = (hash * 31 + d[i]) | 0;

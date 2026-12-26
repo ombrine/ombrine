@@ -347,10 +347,7 @@ assertion in webapi/rtc_backend.go, so adding a method is enough:
 - SDP: `hw.Capabilities()` lists decode/encode profiles per codec for the offer (only add H.264 when an
   encoder or decoder exists). Temporal layers (L1T2/L1T3) are not available from the OS encoders yet
   (MaxTemporalLayers 1 on Windows and macOS).
-- VideoCheck.readMarker samples one pixel per block: with AV1 on loopback the receivers report
-  misordered counters (up to 24 per 400 frames) and 25-33 % "missing", most likely misreads:
-  screenshots of the same remote <video> decode 6/6 with internal/rtctest/check (average of the
-  block centre, threshold from the sync row). Averaging the central half of each block should fix it.
+- DONE (2026-12-25): `VideoCheck.readMarker` in `internal/rtctest/signal/pages/common.js` now averages the central half of each block (up to 5x5 points) and derives the threshold from the sync row, matching `internal/rtctest/check/marker.go`.
 
 ## From PERM-UI (engine wiring, 2026-12-23)
 - `webHost.RTCEnv` (engine/rtc.go) returns nil until a real network is installed with
