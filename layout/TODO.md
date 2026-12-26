@@ -1590,12 +1590,10 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
   delete it.
 
 ## Request from engine (autofill security fixes, 2026-12-23)
-- engine/autofill.go `afUncovered` hit-tests a field to tell whether an opaque element covers it
-  (address autofill must not fill companion fields the user cannot see; the dropdown must not open
-  for a covered field). `Tree.HitTest` skips boxes with `pointer-events:none`, so an opaque overlay
-  with `pointer-events:none` is not seen. Wanted: a paint-order "visual" hit test (same clip chain
-  and stacking order, but ignoring `pointer-events`), e.g. `Tree.VisualHitTest(x, y)`, returning
-  the topmost painted box (with a non-transparent background, border or content if possible).
+- Done (2026-12-25): `Tree.VisualHitTest(x, y)` (visualhit.go) performs a paint-order
+  visual hit test honoring clips and stacking order while ignoring `pointer-events`
+  and skipping transparent/opacity:0 boxes. Left: wire `engine/autofill.go` `afUncovered`
+  to call `t.VisualHitTest`.
 
 ## Allocation (gcgap, 2026-12-23)
 
