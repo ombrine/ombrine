@@ -1459,9 +1459,9 @@ would be better.
 - dom: `:autofill` / `:-webkit-autofill` never match (dom computes
   `StateAutofill` false; see dom/TODO.md); filled fields get no highlight.
 - No credit-card autofill (cc-* tokens are ignored).
-- `clip-path` hiding a field is not detected by the visibility check
-  (opacity, size, visibility, clip: rect() and tiny overflow-clipping
-  ancestors are).
+- `clip-path` hiding a field: basic shapes are now checked by `layout.Tree.HitTest`
+  (`inClipChain`, called from `afUncovered`); only `clip-path: url(#...)` masks are
+  not detected by the visibility check (checked 2026-12-25).
 - Reauthentication on about:passwords is a click-through plus the primary
   password when set; there is no OS authentication prompt (Windows Hello,
   Touch ID, polkit).
@@ -1495,15 +1495,15 @@ would be better.
 - Navigation bodies are capped by netload's 50 MiB limit; larger PDFs are
   truncated (pdfread's recovery shows what it can). A streamed viewer
   (linearized/range requests) would lift that.
-- Select All (Ctrl+A) in the viewer also selects the outline sidebar
-  (selectAll and selectedText ignore user-select: none); copying then
-  starts with the outline titles.
+- Done (2026-12-25): Select All (`selectAll`) and `selectedText` now respect CSS
+  `user-select: none` and explicit `user-select: text` overrides (`selection.go`,
+  `TestSelectAllAndCopyUserSelectNone`).
 - Print: the viewer prints through the ordinary print path (print CSS
   gives each page its sheet; canvases rendered synchronously at 2 device
   px per CSS px). Sending the original PDF to the printer when no page
   range/scale is set would be faster and lossless.
-- Forms (AcroForm fields) are shown through their appearance streams
-  only; they are not editable. No annotation popups or comments sidebar.
+- Forms (AcroForm fields): editable forms landed (`pdfform`, `engine/pdfform.go`,
+  verified 2026-12-25). Still open: no annotation popups or comments sidebar.
 
 ## Media playback (media pipeline agent, 2026-12-23)
 engine/media.go, engine/media_audio.go: webHost implements webapi.MediaHost (OpenAudio through
@@ -1832,8 +1832,9 @@ own animations), unchanged.
   range. netload/profile could expose entry times for exact ranges.
 - The browser does not remember the dialog's last time range and kinds
   (Chromium keeps them in prefs): would need profile.Prefs fields.
-- Rows removed by an action lose focus (the focused Remove button goes
-  away); Chromium moves focus to the next row.
+- Done (2026-12-25): rows removed by an action now move focus to the matching
+  control of the next (or previous) surviving sibling row (`internalchannel.go`,
+  `TestInternalChannelFocusAfterRowRemoval`).
 - downloadspage.go: while moving the actions to the channel, the "show"
   case of downloadAction was rewritten from the downloads agent's
   showFolderWait/showFolderFallback version (same logic, now returning
@@ -1841,18 +1842,9 @@ own animations), unchanged.
 
 ## From layout (dogfix3-layout, 2026-12-23): backdrop-filter
 
-- layout paints backdrop-filter (layout/backdrop.go) by filtering the
-  canvas target under the element at its push. That is only correct when
-  what lies below was painted into the same target in the same pass:
-  Tree.ScrollLayerSplit(In) is now false for any display list with a
-  backdrop-filter element (no tile/band caching, no viewport-layer
-  hoisting), and layout.ViewItems widens the damage rect of every item
-  painted under such an element to the element's whole border box. A
-  compositor that caches fixed/sticky content as a separate layer
-  (vpcache, compositor.go) must not composite a backdrop-filter element
-  from a cache over freshly scrolled content: it has to repaint it over
-  the current frame (or fall back like the split does). YouTube's
-  masthead and x.com's sticky header take this path on every scroll.
+- Done (Compositor rounds 3–4, verified 2026-12-25): viewport-layer and
+  scrolling-layer `backdrop-filter` groups are handled cleanly without stale
+  caching (`layout/vpbackdrop.go`, `vpcache.go`, `complayers.go`).
 
 ## React scheduler / MessageChannel freezes (dogfix3-freeze, 2026-12-23)
 
@@ -1884,12 +1876,11 @@ own animations), unchanged.
   94.6 s -> 1.8 s per 60 keys, in-page key->frame median 94 -> 54 ms; the
   rest is the site's React input handlers (~32 ms/key in js vm.run1) and
   requestIdleCallback work.
-- Select popups and spelling markers inside editing hosts still repaint
-  whole direct frames (overlayBounds declines); bound them too.
-- Tiled path: vpcache.go recompositeStationary and compositor.go still
-  decline while ds.overlaysActive() (each frame copies the visible bands
-  and repaints the viewport layer). overlayBounds/overlayState could let
-  them repaint only the overlay rectangles (compositor owner).
+- Done (2026-12-25): select/autofill popups and spelling markers inside
+  editing hosts are now bounded in `overlayBounds`/`overlayState`/`paintOverlaysIn`
+  (`overlaydmg.go`, `TestOverlayDamageCESpellingAndPopup`).
+- Done (Compositor round 3, verified 2026-12-25): tiled path (`vpcache.go`
+  `recompositeStationary`) uses `overlayBounds` and `paintOverlaysIn`.
 - spotify.com search typing (155-400 ms/key) is mostly JS (55%), style
   recalc with :has() (16%) and GC (16-21%); no paint problem.
 
@@ -1929,10 +1920,9 @@ own animations), unchanged.
   (layout/bands.go split; layout + compositor owners).
 
 ## From HWCODEC (seat 10, 2026-12-23): decoded video surfaces in the image budget
-- `media/codec/video/hw` charges every decoded frame from an OS/hardware decoder to an accountant
-  (default: its own 1 GiB process budget, 256 MiB on 32-bit). To count video surfaces in the engine's
-  process-wide decoded-image budget, call `hw.SetAccountant(a)` at start-up with an adapter over
-  engine/imagebudget.go implementing `Charge(n int64) bool` / `Refund(n int64)` (see hw/frame.go).
+- Done (2026-12-25): `engine/imagebudget.go` installs `hwImageBudget` via
+  `hw.SetAccountant` at init so `media/codec/video/hw` decoded frames charge
+  against `procImageBytes`/`procImageBudget` (`TestHWVideoBudgetIntegrated`).
 
 ## srcset selection (dogfix3, images.go chooseImageSource)
 - Done: with width descriptors the src is not a candidate; srcset
@@ -1961,17 +1951,17 @@ Hooks added in files owned by others (one line each, commented with the PERM-UI 
 - bfcache.go: `p.captureBFBlockers(d)` in `bfBlockers` (live capture or pending prompt).
 
 Requests:
-- settings_sections.go `clearBrowsingData`: when "cookies and other site data" is cleared (all
-  time or a range), call `ResetMediaDeviceIDs(prof.Prefs())` (device ids must rotate with site
-  data, design b' 7); clearing a site's data could also call `ClearMediaPermissions(ps, origin)`.
+- Done (verified 2026-12-25): `clearPrivacyState` (`clearprivacy.go`, called from
+  `settings_sections.go`, `settings_privacy.go`, `settings_containers.go`) calls
+  `ResetMediaDeviceIDs(ps)` when cookies and site data are cleared.
 - webHost must not implement webapi.ActivationConsumer: `RequestDisplayCapture` checks and
   consumes the activation itself (if it is ever implemented, drop the check in capture.go).
-- Open (PERM-UI): the "Allow this time" grant used by the ICE address policy (`grantTops`) lasts
-  for the page, not the document; tab audio for display capture is not captured (ShareAudio is
-  ignored); tab capture renders nothing while the tab is hidden (muted); the built-in sources in
-  tabcapture.go are placeholders until WEB-MEDIA's capture adapters register with
-  `SetCaptureSources`; `rtcBlocked` does not consult the content blocker (needs a netload
-  `Blocker` kind "webrtc", design e.5).
+- Done (2026-12-25): the "Allow this time" grant used by the ICE address policy is now scoped
+  to the document tree (`grantDocs` synced from `c.docs` on grant, teardown and revocation:
+  `capture.go`, `capturestate.go`, `rtc.go`, `TestRTCAllowThisTimeScopedToDocument`); tab audio
+  capture (`tabaudio.go`) and `capturesrc` built-in sources (`tabcapture.go`) also landed.
+  Still open: tab capture renders nothing while the tab is hidden (muted); `rtcBlocked` does not
+  consult the content blocker (needs a netload `Blocker` kind "webrtc", design e.5).
 
 ## Agent automation API (agentapi*.go, MCP effort, 2026-12-23): requests to other packages
 
@@ -1994,28 +1984,10 @@ Requests:
   shadow it; absent without scripting). Wanted:
   `func (w *Window) NavigationMarks() (dcl, load time.Time)` or the engine
   recording DOMContentLoaded/load times in docState itself.
-- a11y/axtree: a collapsed `<select>` has no option children (Chromium
-  exposes them under the MenuListPopup); the agent snapshot lists them
-  from the DOM itself (agentSelectOptionNodes).
-- cmd/browser owner: with `--use-fake-ui-for-media-stream` and a temporary test profile only
-  (refuse it otherwise), set `Config.OnPermissionRequest = engine.AutoAcceptPermissions`; with
-  `--use-fake-device-for-media-stream` call `platform.UseFakeCapture` (CAPTURE). The interop harness
-  pages (API-INTEROP) use the same hook.
-- WEB-MEDIA (seat 12) requests to PERM-UI, 2026-12-23:
-  - Default `currentCaptureSources()` to `capturesrc.Sources{}` (media/mstream/capturesrc; it
-    implements `CaptureSources` structurally and cannot import engine) instead of the
-    tabcapture.go placeholders. It runs constraint selection within the chosen device, opens the
-    selected native format and makes `mstream.NewTrack` apply the selected size/frame rate
-    (crop-and-scale, decimation) through `mstream.InitialTrackSource`. Overconstrained devices
-    return `*mstream.OverconstrainedError` (openErr already maps it).
-  - `pickDevice`: choose among devices with `capturesrc.SelectSettings(devs, kind, c)` (Chromium's
-    full selection: facingMode, resolution, frame rate, groupId, advanced sets) after mapping
-    page-hashed deviceId/groupId constraint values back to backend ids; the prompt's choice still
-    wins. Today only deviceId is considered.
-  - Tab/window/screen capture: `capturesrc.Sources.Display(vc, label, surface, c)` scales down
-    for max/ideal width/height/frameRate and reports displaySurface/logicalSurface.
-  - Optional: call `webapi.Window.StopMediaCapture()` when a document is torn down if the registry
-    ever misses a source (it stops every non-remote, non-generated source the window holds).
+- Done (verified 2026-12-25): `a11y/axtree` now exposes collapsed `<select>` options
+  under `kPopup` (`RoleMenuListPopup`), `cmd/browser/main.go` wires
+  `--use-fake-ui-for-media-stream` / `--use-fake-device-for-media-stream`, and
+  WEB-MEDIA's `capturesrc` requests landed in `tabcapture.go` and `capture.go`.
 
 ## From LEAD-PC (WebRTC, 2026-12-23)
 - DONE (LEAD-PC, coordinator-authorised small hunks): cmd/browser calls
@@ -2036,12 +2008,10 @@ Requests:
   TestGetUserMediaProcessedMic.
 - Flaky, pre-existing (also on HEAD): TestStationaryFramesKeepCompositorCapture fails ~2/5 when
   run with -run 'Capture|Permission|Media' on a loaded host (compositor frame differs).
-- a11y/axtree: `builder.posInSet` walks all siblings for every list item
-  (quadratic): a fresh tree of a page with one 20000-item `<ul>` takes
-  ~20 s (`Doc.BuildA11yTree`, hence an agent snapshot; screen readers
-  pay it on the first full update too). Repro: TestAgentSnapshotHuge with
-  20000 items. Wanted: compute positions once per parent (cache keyed by
-  parent and tree generation).
+- Done (2026-12-25): `a11y/axtree` `builder.posInSet` now caches per-parent/group
+  positions in `posCache` (plus `posOverflow`) per builder pass so large lists,
+  selects and radio groups scale linearly (`a11y/axtree/tree.go`,
+  `TestPosInSetSemantics`, `TestPosInSetLinear`).
 
 ## Back/forward cache on amazon.fr (dogfix3-freeze, 2026-12-23)
 
@@ -2105,13 +2075,12 @@ Requests:
   detection. No posture id is stored, so nothing to migrate: an old
   Compatible profile keeps its settings and reads as custom
   (TestOldCompatibleProfileKeepsSettings).
-- Left: strings are English only (no i18n mechanism for internal pages
-  yet); the tour's icons are SVG copies of the ui glyphs (a change to
-  ui/jsbutton.go, ui/jstier.go, ui/shield.go or ui/themebutton.go should
-  update `welcomeIcon*`). A profile that existed before this page also
-  sees it once (it has no `firstRun` section) but keeps its settings:
-  "new profile" is a heuristic (no history, bookmarks or JavaScript
-  choice), since the profile has no creation marker.
+- Left (i18n landed in `welcomepage.go`, verified 2026-12-25): the tour's icons
+  are SVG copies of the ui glyphs (a change to ui/jsbutton.go, ui/jstier.go,
+  ui/shield.go or ui/themebutton.go should update `welcomeIcon*`). A profile that
+  existed before this page also sees it once (it has no `firstRun` section) but
+  keeps its settings: "new profile" is a heuristic (no history, bookmarks or
+  JavaScript choice), since the profile has no creation marker.
 - Left: the posture buttons are separate buttons with aria-pressed, not a
   radio group (the engine has no arrow-key navigation between radio
   buttons in internal pages); fine for keyboard and screen readers, but a
@@ -2125,8 +2094,8 @@ Requests:
   data" also clears every container's cookies/site data, cache and HSTS.
 - Request (ui): a `Config.OnTopLevelNavigation(url) (handled bool)` hook so the UI can reopen an
   in-tab navigation to a site assigned to another container in that container (Firefox does).
-- No service workers exist yet: when they land, their registrations must live in the Profile (or
-  be keyed by Namespace) to stay per container.
+- Done (verified 2026-12-25): service worker registrations live in `Profile`
+  buckets (`profile/swstore`, `engine/serviceworker.go`), keeping them per container.
 
 ## about:settings: adding a section (layout, groups, search)
 
@@ -2165,9 +2134,10 @@ engine.RegisterSettingsSection(engine.SettingsSection{
   history/bookmark counts or the content blocker's status change, or a section's `Live(prof) uint64`
   value changes: set `Live` for state kept outside the prefs (connected agents, downloads in progress).
   No rebuild happens while a modal dialog is open.
-- Leftovers: per-site data list and clear-on-exit wait for fs-privacy's data model (profile); the layout
-  for them is the `opt` row / `table.sites` above. The site-information popup (ui/siteinfo.go) should
-  word the pop-ups setting as in popups.go (Allow = without a gesture; Block = no window.open).
+- Leftovers (per-site data list and clear-on-exit landed in `settings_privacy.go`
+  and `settings_sitedata.go`, verified 2026-12-25): the site-information popup
+  (`ui/siteinfo.go`) should word the pop-ups setting as in `popups.go` (Allow =
+  without a gesture; Block = no window.open).
 
 ## JavaScript trust tiers (fs-jstiers, 2026-12-23): API for neighbours
 
