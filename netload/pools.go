@@ -315,7 +315,7 @@ func (c *countedConn) Close() error {
 // network class class, credentialed or not, with the default identity's
 // HTTP/2 profile.
 func (l *Loader) pool(part string, class netClass, anon bool) *connPool {
-	return l.poolFor(part, class, anon, h2ProfileChromium, "")
+	return l.poolFor(part, class, anon, h2ProfilePlain, "")
 }
 
 // poolFor is pool for the HTTP/2 profile h2 (h2shape.go) and UA identity ua:

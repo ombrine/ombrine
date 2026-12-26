@@ -3,6 +3,7 @@ package webapi_test
 import (
 	"testing"
 
+	"browser/netload"
 	"browser/webapi"
 	"browser/webapi/webapitest"
 )
@@ -62,9 +63,13 @@ func TestNavigatorLanguagesSameObject(t *testing.T) {
 }
 
 // TestWindowChrome checks window.chrome for a Chromium-family user agent
-// (the default) and its absence for another identity.
+// and its absence for the Firefox default and explicit Firefox identities.
 func TestWindowChrome(t *testing.T) {
-	e := newEnv(t, `<p>x</p>`)
+	def := newEnv(t, `<p>x</p>`)
+	check(t, def, `typeof chrome`, "undefined")
+
+	e := webapitest.New(t, `<p>x</p>`, webapitest.Options{Window: webapi.Options{
+		UserAgent: netload.ChromeUA("linux")}})
 	check(t, e,
 		`[typeof chrome, Object.keys(chrome).join('|'), typeof chrome.loadTimes, typeof chrome.csi, typeof chrome.runtime].join()`,
 		"object,loadTimes|csi|app,function,function,undefined",

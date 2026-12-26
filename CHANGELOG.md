@@ -13,6 +13,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one is open), and microphone and camera for video calls, asked for only
   when a page uses them.
 
+### Changed
+
+- The default browser identity is now Firefox (with `Ombrine/x.y` appended
+  and without Chrome client hints); Chrome, Edge and Safari stay available
+  in Site compatibility.
+
 ### Fixed
 
 - Android: the screen no longer stays black after the app is updated.

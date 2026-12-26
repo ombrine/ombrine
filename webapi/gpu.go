@@ -84,8 +84,8 @@ func (w *Window) installGPU() {
 	// the swap chain format Chromium prefers: BGRA on Windows and macOS,
 	// RGBA elsewhere (Linux, ChromeOS on ARM, Android)
 	format := "rgba8unorm"
-	switch netload.UAProfileOf(w.navigatorUA()).CHPlatform {
-	case "Windows", "macOS":
+	switch netload.UAProfileOf(w.navigatorUA()).OS {
+	case netload.UAOSWindows, netload.UAOSMacOS:
 		format = "bgra8unorm"
 	}
 	g.Method("getPreferredCanvasFormat", 0, func(c *Call) js.Value {

@@ -67,15 +67,22 @@ func TestAcceptLanguage(t *testing.T) {
 	if _, err := l.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
 		t.Fatal(err)
 	}
-	if want := AcceptLanguageOf(SystemLanguages()); got != want {
-		t.Errorf("default Accept-Language %q, want the process-wide %q", got, want)
+	if want := geckoAcceptLanguage(SystemLanguages()); got != want {
+		t.Errorf("default Accept-Language %q, want the Firefox format %q", got, want)
 	}
 	l.AcceptLanguage = "de-DE,de;q=0.9"
 	if _, err := l.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
 		t.Fatal(err)
 	}
-	if got != "de-DE,de;q=0.9" || !reflect.DeepEqual(l.Languages(), []string{"de-DE", "de"}) {
-		t.Errorf("explicit Accept-Language: header %q, Languages %v", got, l.Languages())
+	if got != "de-DE,de;q=0.5" || !reflect.DeepEqual(l.Languages(), []string{"de-DE", "de"}) {
+		t.Errorf("explicit Accept-Language (Firefox default): header %q, Languages %v", got, l.Languages())
+	}
+	lc := &Loader{UserAgent: ChromeUA("linux"), AcceptLanguage: "de-DE,de;q=0.9"}
+	if _, err := lc.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
+		t.Fatal(err)
+	}
+	if got != "de-DE,de;q=0.9" {
+		t.Errorf("explicit Accept-Language (Chrome): header %q", got)
 	}
 }
 
@@ -110,7 +117,7 @@ func TestSystemLanguages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
-		if got != "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7" || !reflect.DeepEqual(l.Languages(), []string{"fr-FR", "fr", "en-US", "en"}) {
+		if got != "fr-FR,fr;q=0.8,en-US;q=0.5,en;q=0.3" || !reflect.DeepEqual(l.Languages(), []string{"fr-FR", "fr", "en-US", "en"}) {
 			t.Errorf("OS locale fr_FR: Accept-Language %q, Languages %v", got, l.Languages())
 		}
 	}
@@ -145,7 +152,7 @@ func TestChromeUA(t *testing.T) {
 		if strings.Contains(strings.ToLower(ua), brand.ID) {
 			t.Errorf("product token in ChromeUA %q", ua)
 		}
-		if b := BrowserUA(goos); b != want+" "+brand.Name+"/"+ProductVersion {
+		if b := BrowserUA(goos); b != FirefoxUA(goos)+" "+brand.Name+"/"+ProductVersion {
 			t.Errorf("BrowserUA(%s) = %q", goos, b)
 		}
 	}
@@ -185,7 +192,7 @@ func TestProductVersion(t *testing.T) {
 	if !strings.HasSuffix(DefaultUserAgent, " "+brand.Name+"/"+ProductVersion) || ProductMajor == "" || strings.Contains(ProductMajor, ".") {
 		t.Errorf("DefaultUserAgent %q, ProductMajor %q", DefaultUserAgent, ProductMajor)
 	}
-	if UAMobile(DefaultUserAgent) || UAPlatformOf(DefaultUserAgent) == "Unknown" || ChromeMajorOf(DefaultUserAgent) != ChromeMajor {
+	if UAMobile(DefaultUserAgent) || UAPlatformOf(DefaultUserAgent) == "Unknown" {
 		t.Errorf("token confuses the UA parsers: %q", DefaultUserAgent)
 	}
 }

@@ -3,6 +3,7 @@ package netload
 import (
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -13,29 +14,28 @@ import (
 // User-Agent and request metadata headers.
 //
 // Sites (and bot-detection services in front of them) classify browsers by
-// the User-Agent string and the headers Chromium sends with it. An unknown
-// UA ("browser-go/0.1 (like Gecko)") gets "Browser not supported" pages,
-// so the default UA is desktop Chrome's string for the host OS in
-// Chromium's frozen format (UA reduction: minor version zeroed, fixed
-// platform string) followed by a product token, the way Edge, Opera and
-// Vivaldi name themselves:
+// the User-Agent string and the headers that go with it. An unknown UA
+// ("browser-go/0.1 (like Gecko)") gets "Browser not supported" pages, so
+// the default UA is Firefox's string for the host OS followed by a product
+// token:
 //
-//	Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Ombrine/0.1
+//	Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0 Ombrine/0.1
 //
-// The token (owner decision, 2026-12-23) is a small, rare-browser
-// fingerprinting signal, kept coarse (major.minor only); see
-// engine/SECURITY.md. Some servers react to any extra token (twitch.tv
-// once redirected "... Safari/537.36 browser-go/0.1" to m.twitch.tv);
-// ChromeUA is the string without it. The client-hints brand list names
-// the product too, next to the Chromium and GREASE brands, as Edge's does
-// ("Google Chrome" is left out: this is not Chrome). Chromium also sends
-// the low-entropy User-Agent client hints and the Fetch Metadata headers
-// to potentially trustworthy origins; a Chromium UA without them is an
-// inconsistency that bot checks look for, so they are sent here with the
-// same rules.
+// The token (owner decision, 2026-12-23; Firefox default decision,
+// 2026-12-26) is a small, rare-browser fingerprinting signal, kept coarse
+// (major.minor only); see engine/SECURITY.md. Firefox does not send
+// Sec-CH-UA* client hints or expose navigator.userAgentData, so the
+// default identity omits them too and sends Fetch Metadata headers and
+// Upgrade-Insecure-Requests alongside Firefox's Accept and Accept-Language
+// formats.
+//
+// ChromeUA, ChromeMajor, ChromeFullVersion and UABrands stay for the
+// explicit Chrome and Edge identities (uaidentity.go) and for custom
+// Chromium-format User-Agent strings, which still send low- and
+// high-entropy User-Agent client hints with the same rules Chromium uses.
 
-// ChromeMajor is the Chromium major version the default UA claims
-// compatibility with.
+// ChromeMajor is the Chromium major version the Chrome and Edge identities
+// claim compatibility with.
 const ChromeMajor = "156"
 
 // ChromeFullVersion is the full Chrome 156 build version the Chrome and
@@ -90,9 +90,31 @@ func defaultBrands(major string) []UABrand {
 // UABrand is one entry of the client-hints brand list.
 type UABrand struct{ Brand, Version string }
 
-// BrowserUA returns the default User-Agent string for an OS: ChromeUA
+// BrowserUA returns the default User-Agent string for an OS: FirefoxUA
 // followed by ProductToken.
-func BrowserUA(goos string) string { return ChromeUA(goos) + " " + ProductToken }
+func BrowserUA(goos string) string { return FirefoxUA(goos) + " " + ProductToken }
+
+// FirefoxUA returns Firefox's User-Agent string for an OS (runtime.GOOS
+// values; unknown systems get the Linux string), without the product
+// token.
+func FirefoxUA(goos string) string { return firefoxUA(goos, runtime.GOARCH) }
+
+func firefoxUA(goos, goarch string) string {
+	ff := UAVersions.Firefox
+	switch goos {
+	case "windows":
+		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:" + ff + ") Gecko/20100101 Firefox/" + ff
+	case "darwin":
+		return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:" + ff + ") Gecko/20100101 Firefox/" + ff
+	case "android":
+		return AndroidFirefoxUA()
+	}
+	linuxArch := "Linux x86_64"
+	if goarch == "arm64" {
+		linuxArch = "Linux aarch64"
+	}
+	return "Mozilla/5.0 (X11; " + linuxArch + "; rv:" + ff + ") Gecko/20100101 Firefox/" + ff
+}
 
 // ChromeUA returns desktop Chrome's reduced User-Agent string for an OS
 // (runtime.GOOS values; unknown systems get the Linux string), without
@@ -262,12 +284,13 @@ func effectivePort(u *url.URL) string {
 // setClientHintHeaders adds the User-Agent client hints and Fetch Metadata
 // headers. Both are only sent to potentially trustworthy URLs
 // (Upgrade-Insecure-Requests goes with every navigation). What is sent
-// follows the UA string's profile (uaidentity.go): Chromium strings get
-// all of them, Firefox and Safari identities the Fetch Metadata headers
-// and Upgrade-Insecure-Requests but no client hints, the command-line
-// tools and custom strings that do not claim Chromium neither. Headers
-// the caller already set (for example the real Sec-Fetch-Mode of a
-// fetch()) are kept.
+// follows the UA string's profile (uaidentity.go): Chromium strings
+// (Chrome, Edge, custom "Chrome/" UAs) get all of them, the default
+// (Firefox), Firefox and Safari identities get the Fetch Metadata headers
+// and Upgrade-Insecure-Requests with no client hints, and the
+// command-line tools and other custom strings get neither. Headers the
+// caller already set (for example the real Sec-Fetch-Mode of a fetch())
+// are kept.
 func (l *Loader) setClientHintHeaders(h http.Header, req *Request, earlier []*url.URL, u *url.URL) {
 	ua := h.Get("User-Agent") // the loader's, or the fetch's (WithUserAgent)
 	p := UAProfileOf(ua)

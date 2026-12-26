@@ -43,10 +43,10 @@ No. There's no telemetry, no crash upload and no account. The requests that
 Ombrine makes on its own, such as downloading filter lists or secure DNS
 lookups, are listed in [Privacy](privacy.md).
 
-### Why does Ombrine say it's Chrome?
+### Why does Ombrine say it's Firefox?
 
 Many sites check the browser's User-Agent and turn away browsers they don't
-know. Ombrine sends a Chrome-compatible User-Agent with an `Ombrine/x.y`
+know. Ombrine sends a Firefox-compatible User-Agent with an `Ombrine/x.y`
 token at the end, so sites work and can still tell it apart.
 
 ### Can I sync my bookmarks and passwords between computers?

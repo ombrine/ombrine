@@ -7,15 +7,14 @@ import (
 	"browser/internal/androidenv"
 )
 
-// The Android app (internal/androidenv) sends Chrome for Android's
-// reduced User-Agent string, with the same version logic and product
-// token as the desktop one:
+// The Android app (internal/androidenv) sends Firefox for Android's
+// User-Agent string with the product token appended, matching the desktop
+// default:
 //
-//	Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36 Ombrine/0.1
+//	Mozilla/5.0 (Android 10; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0 Ombrine/0.1
 //
-// Its client hints follow from the string (clienthints.go):
-// Sec-CH-UA-Mobile ?1, Sec-CH-UA-Platform "Android", and
-// navigator.userAgentData.mobile true. Desktop builds keep BrowserUA.
+// Like desktop Firefox, it sends no Sec-CH-UA* client hints and does not
+// expose navigator.userAgentData. Desktop builds keep BrowserUA.
 
 // AndroidChromeUA returns Chrome for Android's reduced User-Agent string
 // (UA reduction freezes the Android version at 10 and the model at "K"),
@@ -24,16 +23,24 @@ func AndroidChromeUA() string {
 	return "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ChromeMajor + ".0.0.0 Mobile Safari/537.36"
 }
 
-// AndroidUA is the default User-Agent of the Android app: AndroidChromeUA
+// AndroidFirefoxUA returns Firefox for Android's User-Agent string,
+// without the product token.
+func AndroidFirefoxUA() string {
+	ff := UAVersions.Firefox
+	return "Mozilla/5.0 (Android 10; Mobile; rv:" + ff + ") Gecko/" + ff + " Firefox/" + ff
+}
+
+// AndroidUA is the default User-Agent of the Android app: AndroidFirefoxUA
 // followed by ProductToken.
-func AndroidUA() string { return AndroidChromeUA() + " " + ProductToken }
+func AndroidUA() string { return AndroidFirefoxUA() + " " + ProductToken }
 
 // DesktopSiteUA is the User-Agent of pages shown as "Desktop site" in the
-// Android app: Chrome's desktop Linux string, as Chrome for Android uses.
+// Android app: Firefox's desktop Linux string with the product token, as
+// Firefox for Android uses for desktop sites.
 func DesktopSiteUA() string { return BrowserUA("linux") }
 
 // defaultUserAgent picks DefaultUserAgent: the Android string under the
-// Android shell, else desktop Chrome's string for the host OS.
+// Android shell, else Firefox's string for the host OS.
 func defaultUserAgent() string {
 	if androidenv.Active() {
 		return AndroidUA()

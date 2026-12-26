@@ -11,9 +11,9 @@ import (
 // navigator.userAgentData (User-Agent Client Hints, NavigatorUAData).
 //
 // Exposed like Chromium does: only in secure contexts, and only when the
-// UA string is Chromium-format (the default, netload.DefaultUserAgent, and
-// the Chrome and Edge identities: netload/uaidentity.go; Firefox, Safari,
-// iOS browsers and the command-line tools have none). The
+// UA string is Chromium-format (the Chrome and Edge identities and custom
+// "Chrome/" strings: netload/uaidentity.go; the default Firefox identity,
+// Firefox, Safari, iOS browsers and the command-line tools have none). The
 // brand list and platform match the Sec-CH-UA* headers netload sends
 // (netload/clienthints.go), so script and server see the same values.
 

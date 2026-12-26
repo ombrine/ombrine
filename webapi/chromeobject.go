@@ -12,10 +12,10 @@ import (
 // ordinary pages a `chrome` object with loadTimes(), csi() and app, and
 // pages (and bot detectors) treat a "Chrome/NNN" user agent without it
 // as a mismatch. With the switch on, a window whose user agent is of
-// the Chromium family (netload.UAFamilyChromium: the default identity
-// and the Chrome/Edge identities) gets that object; windows with any
-// other identity (Firefox, Safari, tools, custom strings without
-// "Chrome/") never do. Nothing in it is invented: loadTimes() and csi()
+// the Chromium family (netload.UAFamilyChromium: the Chrome and Edge
+// identities and custom "Chrome/" strings) gets that object; windows with
+// any other identity (the default Firefox identity, Firefox, Safari, tools,
+// custom strings without "Chrome/") never do. Nothing in it is invented: loadTimes() and csi()
 // report this page's own load timings (the PerformanceTiming values in
 // Chromium's legacy shapes) and chrome.app says, truthfully, that no
 // Chrome app is installed. chrome.runtime and the other extension APIs

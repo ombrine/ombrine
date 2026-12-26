@@ -690,10 +690,9 @@ func (w *Window) installNavigator(win *Class) {
 	lang := langs[0]
 	w.rt.SetDefaultLocale(lang) // Intl follows navigator.language, as in Chromium
 	str := func(name, v string) { n.Getter(name, func(c *Call) js.Value { return Str(v) }) }
-	// the navigator values that go with the UA string: Chromium's
-	// shape for the default (vendor "Google Inc.", no Gecko-only
-	// oscpu), the named browser's for an identity
-	// (netload/uaidentity.go)
+	// the navigator values that go with the UA string: Firefox's shape
+	// for the default (empty vendor, Gecko oscpu and productSub), or
+	// the named browser's for another identity (netload/uaidentity.go)
 	prof := netload.UAProfileOf(ua)
 	str("userAgent", ua)
 	str("appVersion", prof.AppVersion)

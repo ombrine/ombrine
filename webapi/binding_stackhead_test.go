@@ -1,6 +1,12 @@
 package webapi_test
 
-import "testing"
+import (
+	"testing"
+
+	"browser/netload"
+	"browser/webapi"
+	"browser/webapi/webapitest"
+)
 
 // TestBindingErrorStackHead checks the first line of the stack of the
 // errors bindings throw, as measured in Chromium 156: a TypeError's stack
@@ -17,7 +23,8 @@ func TestBindingErrorStackHead(t *testing.T) {
 		`var d = new DOMException('m', 'X'); [String(d.stack), 'stack' in d, Object.getOwnPropertyNames(d).length].join()`,
 		"undefined,false,0",
 	)
-	e.Run(`var rej = ''; navigator.userAgentData.getHighEntropyValues.call({}).catch(function(e){ rej = e.message + ' # ' + e.stack.split('\n')[0] })`)
-	e.RunTasks()
-	check(t, e, `rej`, "Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation # TypeError: Illegal invocation")
+	ec := webapitest.New(t, `<p>x</p>`, webapitest.Options{URL: "https://example.test/", Window: webapi.Options{UserAgent: netload.ChromeUA("linux")}})
+	ec.Run(`var rej = ''; navigator.userAgentData.getHighEntropyValues.call({}).catch(function(e){ rej = e.message + ' # ' + e.stack.split('\n')[0] })`)
+	ec.RunTasks()
+	check(t, ec, `rej`, "Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation # TypeError: Illegal invocation")
 }

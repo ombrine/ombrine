@@ -265,13 +265,24 @@ func TestScaleFrame(t *testing.T) {
 }
 
 func TestMobileUserAgentScript(t *testing.T) {
+	// Default Android UA is Firefox for Android + Ombrine token: no userAgentData,
+	// Linux aarch64 platform/oscpu, empty vendor.
 	tp := newWebPage(t, func(c *Config) { c.UserAgent = netload.AndroidUA() })
 	s := newServer(t, map[string]string{"/p": `<!doctype html><title>ua</title>`})
 	tp.load(s.URL + "/p")
 	wantJS(t, tp, `navigator.userAgent`, strconv.Quote(netload.AndroidUA()))
-	wantJS(t, tp, `navigator.userAgentData.mobile`, `true`)
-	wantJS(t, tp, `navigator.userAgentData.platform`, `"Android"`)
-	wantJS(t, tp, `navigator.platform`, strconv.Quote(netload.NavigatorPlatformOf(netload.AndroidUA(), runtime.GOARCH)))
+	wantJS(t, tp, `typeof navigator.userAgentData`, `"undefined"`)
+	wantJS(t, tp, `navigator.platform`, `"Linux aarch64"`)
+	wantJS(t, tp, `navigator.oscpu`, `"Linux aarch64"`)
+	wantJS(t, tp, `navigator.vendor`, `""`)
+
+	// Explicit Chrome on Android keeps userAgentData and Chrome's platform.
+	tpc := newWebPage(t, func(c *Config) { c.UserAgent = netload.AndroidChromeUA() })
+	tpc.load(s.URL + "/p")
+	wantJS(t, tpc, `navigator.userAgent`, strconv.Quote(netload.AndroidChromeUA()))
+	wantJS(t, tpc, `navigator.userAgentData.mobile`, `true`)
+	wantJS(t, tpc, `navigator.userAgentData.platform`, `"Android"`)
+	wantJS(t, tpc, `navigator.platform`, strconv.Quote(netload.NavigatorPlatformOf(netload.AndroidChromeUA(), runtime.GOARCH)))
 }
 
 func TestMobileViewportDesktopSite(t *testing.T) {

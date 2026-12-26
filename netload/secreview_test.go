@@ -505,6 +505,7 @@ func TestSecCriticalCHDoesNotLeakAuthPending(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok-200"))}
 	})
 	var prompted atomic.Int32
+	l.UserAgent = ChromeUA("linux")
 	l.AuthPrompt = func(ctx context.Context, p *AuthPrompt) AuthAnswer {
 		prompted.Add(1)
 		return AuthAnswer{}

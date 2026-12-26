@@ -193,8 +193,10 @@ func (p *Page) versionRender(b buildinfo.Info, text bool) (string, string) {
 	if b.Race {
 		d.Build = append(d.Build, versionRow{"Race detector", onOff(true)})
 	}
-	ua := netload.DefaultUserAgent
-	if l := p.cfg.Loader; l != nil && l.UserAgent != "" {
+	ua := defaultIdentityUA(p.identityPrefs())
+	if p.cfg.UserAgent != "" {
+		ua = p.cfg.UserAgent
+	} else if l := p.cfg.Loader; l != nil && l.UserAgent != "" {
 		ua = l.UserAgent
 	}
 	d.Build = append(d.Build, versionRow{"User agent", ua})

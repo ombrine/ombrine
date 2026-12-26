@@ -25,14 +25,18 @@ import (
 // Accept-Language and Accept-Encoding formats of the browser named. The
 // engine, TLS, cookies, CORS and every security check stay the same.
 //
-// The default (Automatic) is the Chrome-compatible string with the product
-// token and the product's client-hints brand (clienthints.go); its headers
-// are exactly those of a loader without an identity. The other identities
-// use the named browser's current format with no product token.
+// The default (Automatic) is the Firefox-compatible string for this
+// device's system (Windows, macOS, Linux or Android) with the product
+// token appended (Ombrine/<major.minor>), and Firefox's headers and
+// navigator shape (no Sec-CH-UA* client hints, no navigator.userAgentData,
+// Firefox Accept/Accept-Language, navigator.oscpu/productSub/vendor). The
+// other identities use the named browser's current format with no product
+// token.
 //
 // Combinations offered are the ones that exist: Safari only on macOS and
-// iOS, the product's own string not on iOS (there is no iOS build), and the
-// command-line tools (curl, wget) without an operating system. Every
+// iOS, the product's own string not on iOS (there is no iOS build yet;
+// Firefox on iOS is WebKit-based, so the iOS app work decides later), and
+// the command-line tools (curl, wget) without an operating system. Every
 // browser on iOS is WebKit, so Chrome, Edge and Firefox on iOS have no
 // client hints and Apple's navigator values. A mobile system implies a
 // mobile string; Desktop site (the Android app) turns Android into Linux
@@ -279,8 +283,8 @@ type UAFamily uint8
 
 const (
 	UAFamilyOther    UAFamily = iota // a custom string of no known family
-	UAFamilyChromium                 // Chrome, Edge, the product's own string, custom "Chrome/" strings
-	UAFamilyGecko                    // Firefox (not on iOS)
+	UAFamilyChromium                 // Chrome, Edge, custom "Chrome/" strings
+	UAFamilyGecko                    // Firefox (not on iOS) and the default identity
 	UAFamilyWebKit                   // Safari and every iOS browser
 	UAFamilyTool                     // curl, wget
 )
@@ -508,13 +512,8 @@ func buildUAProfile(b UABrowser, o UAOS, goarch string) *UAProfile {
 	}
 	switch b {
 	case UABrowserAuto:
-		ua := BrowserUA(goosOfUAOS(o))
-		if o == UAOSAndroid {
-			ua = AndroidUA()
-		}
-		lp := legacyUAProfile(ua, goarch) // the loader's default headers, unchanged
-		lp.Exact, lp.OS, lp.Mobile, lp.TouchPoints = true, o, p.Mobile, p.TouchPoints
-		return lp
+		firefoxProfile(p, o, goarch, true)
+		return p
 	case UABrowserChrome, UABrowserEdge:
 		if o == UAOSIOS {
 			ua := iosPrefix() + " CriOS/" + full + " Mobile/15E148 Safari/604.1"
@@ -554,30 +553,7 @@ func buildUAProfile(b UABrowser, o UAOS, goarch string) *UAProfile {
 			webKitProfile(p, iosPrefix()+" FxiOS/"+ff+" Mobile/15E148 Safari/605.1.15")
 			return p
 		}
-		var plat, oscpu, navPlat, appVer string
-		gecko := "Gecko/20100101"
-		linuxArch := "Linux x86_64"
-		if goarch == "arm64" {
-			linuxArch = "Linux aarch64"
-		}
-		switch o {
-		case UAOSWindows:
-			plat, oscpu, navPlat, appVer = "Windows NT 10.0; Win64; x64", "Windows NT 10.0; Win64; x64", "Win32", "5.0 (Windows)"
-		case UAOSMacOS:
-			plat, oscpu, navPlat, appVer = "Macintosh; Intel Mac OS X 10.15", "Intel Mac OS X 10.15", "MacIntel", "5.0 (Macintosh)"
-		case UAOSAndroid:
-			plat, oscpu, navPlat, appVer = "Android 10; Mobile", "Linux aarch64", "Linux aarch64", "5.0 (Android 10)"
-			gecko = "Gecko/" + ff
-		default:
-			plat, oscpu, navPlat, appVer = "X11; "+linuxArch, linuxArch, linuxArch, "5.0 (X11)"
-		}
-		p.UA = "Mozilla/5.0 (" + plat + "; rv:" + ff + ") " + gecko + " Firefox/" + ff
-		p.Family = UAFamilyGecko
-		p.NavPlatform, p.OSCPU, p.HasOSCPU, p.AppVersion = navPlat, oscpu, true, appVer
-		p.ProductSub = "20100101"
-		p.accept, p.acceptAll = acceptGecko, "*/*"
-		p.langFmt = uaLangGecko
-		p.encoding = "gzip, deflate, br, zstd"
+		firefoxProfile(p, o, goarch, false)
 		return p
 	case UABrowserSafari:
 		if o == UAOSIOS {
@@ -603,7 +579,41 @@ func buildUAProfile(b UABrowser, o UAOS, goarch string) *UAProfile {
 		p.langFmt = uaLangNone
 		return p
 	}
-	return legacyUAProfile(BrowserUA(goosOfUAOS(o)), goarch)
+	firefoxProfile(p, o, goarch, true)
+	return p
+}
+
+// firefoxProfile fills p for a non-iOS Firefox identity, optionally
+// appending ProductToken (the Automatic default).
+func firefoxProfile(p *UAProfile, o UAOS, goarch string, withToken bool) {
+	ff := UAVersions.Firefox
+	var plat, oscpu, navPlat, appVer string
+	gecko := "Gecko/20100101"
+	linuxArch := "Linux x86_64"
+	if goarch == "arm64" {
+		linuxArch = "Linux aarch64"
+	}
+	switch o {
+	case UAOSWindows:
+		plat, oscpu, navPlat, appVer = "Windows NT 10.0; Win64; x64", "Windows NT 10.0; Win64; x64", "Win32", "5.0 (Windows)"
+	case UAOSMacOS:
+		plat, oscpu, navPlat, appVer = "Macintosh; Intel Mac OS X 10.15", "Intel Mac OS X 10.15", "MacIntel", "5.0 (Macintosh)"
+	case UAOSAndroid:
+		plat, oscpu, navPlat, appVer = "Android 10; Mobile", "Linux aarch64", "Linux aarch64", "5.0 (Android 10)"
+		gecko = "Gecko/" + ff
+	default:
+		plat, oscpu, navPlat, appVer = "X11; "+linuxArch, linuxArch, linuxArch, "5.0 (X11)"
+	}
+	p.UA = "Mozilla/5.0 (" + plat + "; rv:" + ff + ") " + gecko + " Firefox/" + ff
+	if withToken {
+		p.UA += " " + ProductToken
+	}
+	p.Family = UAFamilyGecko
+	p.NavPlatform, p.OSCPU, p.HasOSCPU, p.AppVersion = navPlat, oscpu, true, appVer
+	p.ProductSub = "20100101"
+	p.accept, p.acceptAll = acceptGecko, "*/*"
+	p.langFmt = uaLangGecko
+	p.encoding = "gzip, deflate, br, zstd"
 }
 
 func safariMajor() string {

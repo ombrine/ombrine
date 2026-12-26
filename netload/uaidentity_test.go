@@ -102,11 +102,15 @@ func checkUAProfile(t *testing.T, name string, id UAIdentity, dev UAOS, desk boo
 		if wp := map[UAOS]string{UAOSIOS: "iPhone", UAOSMacOS: "MacIntel"}[os]; p.NavPlatform != wp {
 			t.Errorf("%s: platform %q", name, p.NavPlatform)
 		}
-	case id.Browser == UABrowserFirefox:
+	case id.Browser == UABrowserFirefox || id.Browser == UABrowserAuto:
 		if p.Family != UAFamilyGecko || p.ClientHints || !p.FetchMetadata || p.Vendor != "" || !p.HasOSCPU || p.OSCPU == "" || p.ProductSub != "20100101" {
 			t.Errorf("%s: Gecko profile %+v", name, p)
 		}
-		if !strings.Contains(ua, "rv:"+UAVersions.Firefox+") ") || !strings.HasSuffix(ua, " Firefox/"+UAVersions.Firefox) {
+		wantSuffix := " Firefox/" + UAVersions.Firefox
+		if id.Browser == UABrowserAuto {
+			wantSuffix += " " + ProductToken
+		}
+		if !strings.Contains(ua, "rv:"+UAVersions.Firefox+") ") || !strings.HasSuffix(ua, wantSuffix) {
 			t.Errorf("%s: %q", name, ua)
 		}
 		if got := p.AcceptLanguage([]string{"fr-FR", "fr", "en-US", "en"}, ""); got != "fr-FR,fr;q=0.8,en-US;q=0.5,en;q=0.3" {
@@ -115,7 +119,10 @@ func checkUAProfile(t *testing.T, name string, id UAIdentity, dev UAOS, desk boo
 		if !strings.HasPrefix(p.AppVersion, "5.0 (") {
 			t.Errorf("%s: appVersion %q", name, p.AppVersion)
 		}
-	default: // Chromium: the product's string, Chrome, Edge
+		if p.Accept(DestDocument) != acceptGecko[DestDocument] || p.AcceptEncoding(DestScript) != "gzip, deflate, br, zstd" {
+			t.Errorf("%s: Accept %q Accept-Encoding %q", name, p.Accept(DestDocument), p.AcceptEncoding(DestScript))
+		}
+	default: // Chromium: Chrome, Edge
 		if p.Family != UAFamilyChromium || !p.ClientHints || !p.FetchMetadata || p.Vendor != "Google Inc." || p.HasOSCPU {
 			t.Errorf("%s: Chromium profile %+v", name, p)
 		}
@@ -125,7 +132,7 @@ func checkUAProfile(t *testing.T, name string, id UAIdentity, dev UAOS, desk boo
 		if p.CHPlatform != map[UAOS]string{UAOSWindows: "Windows", UAOSMacOS: "macOS", UAOSLinux: "Linux", UAOSAndroid: "Android"}[os] {
 			t.Errorf("%s: CH platform %q", name, p.CHPlatform)
 		}
-		wantBrand := map[UABrowser]string{UABrowserAuto: "Ombrine", UABrowserChrome: "Google Chrome", UABrowserEdge: "Microsoft Edge"}[id.Browser]
+		wantBrand := map[UABrowser]string{UABrowserChrome: "Google Chrome", UABrowserEdge: "Microsoft Edge"}[id.Browser]
 		var brands []string
 		for _, b := range p.Brands {
 			brands = append(brands, b.Brand)
@@ -139,12 +146,7 @@ func checkUAProfile(t *testing.T, name string, id UAIdentity, dev UAOS, desk boo
 		if p.AppVersion != strings.TrimPrefix(ua, "Mozilla/") {
 			t.Errorf("%s: appVersion %q", name, p.AppVersion)
 		}
-		if id.Browser == UABrowserAuto {
-			// the default's header formats are the loader's own
-			if p.Accept(DestDocument) != acceptFor(DestDocument) || p.AcceptEncoding(DestScript) != acceptEncodingFor(DestScript) {
-				t.Errorf("%s: default formats changed", name)
-			}
-		} else if p.Accept(DestDocument) != acceptChromium[DestDocument] {
+		if p.Accept(DestDocument) != acceptChromium[DestDocument] {
 			t.Errorf("%s: Accept %q", name, p.Accept(DestDocument))
 		}
 	}
@@ -166,7 +168,9 @@ func TestUAIdentityStrings(t *testing.T) {
 		"curl":            "curl/" + UAVersions.Curl,
 		"wget":            "Wget/" + UAVersions.Wget,
 		"auto-android":    AndroidUA(),
-		"auto-linux":      BrowserUA("linux"),
+		"auto-linux":      firefoxUA("linux", "amd64") + " " + ProductToken,
+		"auto-windows":    BrowserUA("windows"),
+		"auto-macos":      BrowserUA("darwin"),
 	}
 	for name, want := range cases {
 		id, ok := ParseUAIdentity(name)
@@ -204,15 +208,15 @@ func TestChromiumBrands(t *testing.T) {
 		{131, `"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"`},
 		{124, `"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"`},
 	}
-	// the default list follows the same algorithm, with the product's brand
+	// custom Chromium UAs follow the same algorithm, with the product's brand
 	if ChromeMajor == "156" {
 		want := `"Not:A-Brand";v="8", "Chromium";v="156", "Ombrine";v="` + ProductMajor + `"`
 		if got := brandHeader(UABrands); got != want {
 			t.Errorf("default brands %s, want %s", got, want)
 		}
 		wantFull := `"Not:A-Brand";v="8.0.0.0", "Chromium";v="156.0.0.0", "Ombrine";v="` + ProductVersion + `.0.0"`
-		if got := brandHeader(UAProfileOf(DefaultUserAgent).FullBrands); got != wantFull {
-			t.Errorf("default full brands %s, want %s", got, wantFull)
+		if got := brandHeader(UAProfileOf(ChromeUA("linux") + " " + ProductToken).FullBrands); got != wantFull {
+			t.Errorf("custom Chrome full brands %s, want %s", got, wantFull)
 		}
 	}
 	for _, c := range cases {
@@ -293,17 +297,18 @@ func TestUAIdentityHeaders(t *testing.T) {
 			t.Errorf("%s: Accept-Encoding %q", tool, h.Get("Accept-Encoding"))
 		}
 	}
-	// the default is unchanged: the loader's formats and the product's brand
+	// the default is Firefox-compatible: no Sec-CH-UA, Firefox Accept and Accept-Language
 	h = get("auto", DestDocument)
-	if !strings.Contains(h.Get("Sec-Ch-Ua"), `"Ombrine"`) || h.Get("Accept") != acceptFor(DestDocument) || h.Get("Accept-Language") != "fr-FR,fr;q=0.9,en;q=0.8" {
+	if h.Get("Sec-Ch-Ua") != "" || h.Get("Sec-Fetch-Mode") != "navigate" || h.Get("Upgrade-Insecure-Requests") != "1" ||
+		h.Get("Accept") != acceptGecko[DestDocument] || h.Get("Accept-Language") != "fr-FR,fr;q=0.7,en;q=0.3" {
 		t.Errorf("default: %v", h)
 	}
 }
 
-// Firefox, Safari and the tools ignore Accept-CH and Critical-CH: no
+// Default (Firefox), Firefox, Safari and the tools ignore Accept-CH and Critical-CH: no
 // retry, nothing remembered for the origin; a Chromium identity retries.
 func TestUAIdentityIgnoresAcceptCH(t *testing.T) {
-	for _, name := range []string{"firefox-windows", "safari-macos", "safari-ios", "chrome-ios", "curl", "wget", "chrome-linux"} {
+	for _, name := range []string{"auto", "firefox-windows", "safari-macos", "safari-ios", "chrome-ios", "curl", "wget", "chrome-linux"} {
 		var mu sync.Mutex
 		n := 0
 		var arch []string

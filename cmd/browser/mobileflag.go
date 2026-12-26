@@ -13,11 +13,11 @@ import (
 // Headless mobile emulation, for reproducing what the Android app shows
 // on a desktop (as Chromium's device emulation does): -mobile lays the
 // page out with a mobile viewport (<meta name="viewport">, 980 px
-// default layout width), as a touch screen, and sends Chrome for
-// Android's User-Agent unless -ua says otherwise.
+// default layout width), as a touch screen, and sends Firefox for
+// Android's User-Agent (with the product token) unless -ua says otherwise.
 var (
-	uaFlag     = flag.String("ua", "", "headless and -mcp: browser identity or User-Agent for this run: an identity name such as chrome-windows, edge-macos, firefox-linux, safari-ios, auto-android (\"android\" = the Android app's string), chrome (this device's system), curl or wget (see about:settings, Site compatibility), or any other string sent as is; default: the profile's setting, else desktop Chrome's string for the host OS")
-	mobileFlag = flag.Bool("mobile", false, "headless: emulate the Android app's phone page setup (mobile viewport, touch screen, Chrome for Android User-Agent unless -ua is given); use with -w 412 -h 915 -dpr 2.625")
+	uaFlag     = flag.String("ua", "", "headless and -mcp: browser identity or User-Agent for this run: an identity name such as chrome-windows, edge-macos, firefox-linux, safari-ios, auto-android (\"android\" = the Android app's string), chrome (this device's system), curl or wget (see about:settings, Site compatibility), or any other string sent as is; default: the profile's setting, else Firefox's string for the host OS")
+	mobileFlag = flag.Bool("mobile", false, "headless: emulate the Android app's phone page setup (mobile viewport, touch screen, Firefox for Android User-Agent unless -ua is given); use with -w 412 -h 915 -dpr 2.625")
 )
 
 // headlessUA is the User-Agent of a headless run ("": the loader's

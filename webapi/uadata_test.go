@@ -12,36 +12,53 @@ import (
 
 func TestUserAgentData(t *testing.T) {
 	doc := "<!doctype html><html><body></body></html>"
-	e := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/"})
-	check(t, e,
+	// Default identity is Firefox + Ombrine/x.y: no navigator.userAgentData,
+	// empty vendor, productSub "20100101", Gecko oscpu present.
+	eDef := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/"})
+	check(t, eDef,
 		`navigator.userAgent === `+jsQuote(netload.DefaultUserAgent), "true",
-		`/^Mozilla\/5\.0 \((X11; Linux x86_64|Windows NT 10\.0; Win64; x64|Macintosh; Intel Mac OS X 10_15_7)\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36 Ombrine\/\d+\.\d+$/.test(navigator.userAgent)`, "true",
+		`/^Mozilla\/5\.0 \((X11; Linux (x86_64|aarch64)|Windows NT 10\.0; Win64; x64|Macintosh; Intel Mac OS X 10\.15); rv:\d+\.\d+\) Gecko\/20100101 Firefox\/\d+\.\d+ Ombrine\/\d+\.\d+$/.test(navigator.userAgent)`, "true",
+		`navigator.vendor + ',' + navigator.productSub + ',' + ('oscpu' in navigator)`, ",20100101,true",
+		`typeof navigator.userAgentData + ',' + typeof NavigatorUAData`, "undefined,undefined",
+		`typeof SharedArrayBuffer + ',' + typeof Atomics + ',' + crossOriginIsolated`, "undefined,object,false", // Atomics stays, as in Chromium
+		`/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID())`, "true",
+	)
+
+	// Chromium UA (custom Chrome with Ombrine token) exposes navigator.userAgentData
+	chromeUA := netload.ChromeUA(runtime.GOOS) + " " + netload.ProductToken
+	e := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/", Window: webapi.Options{UserAgent: chromeUA}})
+	check(t, e,
+		`navigator.userAgent === `+jsQuote(chromeUA), "true",
 		`navigator.vendor + ',' + ('oscpu' in navigator)`, "Google Inc.,false",
 		`navigator.userAgentData instanceof NavigatorUAData`, "true",
 		`navigator.userAgentData === navigator.userAgentData && navigator.userAgentData.brands === navigator.userAgentData.brands`, "true",
 		`navigator.userAgentData.brands.map(b => b.brand + '/' + b.version).join()`, brandsJoined(netload.UABrands),
 		`Object.isFrozen(navigator.userAgentData.brands) && Object.isFrozen(navigator.userAgentData.brands[0])`, "true",
-		`navigator.userAgentData.mobile + ',' + navigator.userAgentData.platform`, "false,"+netload.UAPlatform,
-		`JSON.stringify(navigator.userAgentData)`, `{"brands":[`+brandsJSON(netload.UABrands)+`],"mobile":false,"platform":"`+netload.UAPlatform+`"}`,
+		`navigator.userAgentData.mobile + ',' + navigator.userAgentData.platform`, "false,"+netload.UAPlatformOf(chromeUA),
+		`JSON.stringify(navigator.userAgentData)`, `{"brands":[`+brandsJSON(netload.UABrands)+`],"mobile":false,"platform":"`+netload.UAPlatformOf(chromeUA)+`"}`,
 		`var hev; navigator.userAgentData.getHighEntropyValues(['bitness', 'uaFullVersion', 'bogus']).then(v => hev = v); 0`, "0",
 		`Object.keys(hev).join() + '|' + hev.bitness + '|' + hev.uaFullVersion`, "brands,mobile,platform,bitness,uaFullVersion|64|"+netload.ChromeMajor+".0.0.0",
 		`var fvl; navigator.userAgentData.getHighEntropyValues(['fullVersionList']).then(v => fvl = v.fullVersionList); 0`, "0",
-		`fvl.map(b => b.brand + '/' + b.version).join()`, brandsJoined(netload.UAProfileOf(netload.DefaultUserAgent).FullBrands),
+		`fvl.map(b => b.brand + '/' + b.version).join()`, brandsJoined(netload.UAProfileOf(chromeUA).FullBrands),
 		`navigator.userAgentData.brands.some(b => b.brand == 'Google Chrome')`, "false",
-		`typeof SharedArrayBuffer + ',' + typeof Atomics + ',' + crossOriginIsolated`, "undefined,object,false", // Atomics stays, as in Chromium
-		`/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID())`, "true",
 	)
 
-	// insecure context: no userAgentData (Chromium: [SecureContext])
-	e2 := webapitest.New(t, doc)
+	// insecure context: no userAgentData even under Chromium UA (Chromium: [SecureContext])
+	e2 := webapitest.New(t, doc, webapitest.Options{Window: webapi.Options{UserAgent: chromeUA}})
 	check(t, e2,
 		`typeof navigator.userAgentData + ',' + typeof NavigatorUAData`, "undefined,undefined",
+	)
+
+	// Default Android UA (Firefox for Android + Ombrine token): no userAgentData, Linux aarch64
+	eaf := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/", Window: webapi.Options{UserAgent: netload.AndroidUA()}})
+	check(t, eaf,
+		`typeof navigator.userAgentData + ',' + navigator.platform + ',' + navigator.oscpu + ',' + navigator.vendor`, "undefined,Linux aarch64,Linux aarch64,",
 	)
 
 	// Chrome for Android's UA: mobile, "Android", and an empty
 	// architecture and bitness (as Chrome on Android phones reports, and
 	// the Sec-CH-UA-Arch/-Bitness headers say: netload.UAArchBitness)
-	ea := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/", Window: webapi.Options{UserAgent: netload.AndroidUA()}})
+	ea := webapitest.New(t, doc, webapitest.Options{URL: "https://example.test/", Window: webapi.Options{UserAgent: netload.AndroidChromeUA()}})
 	check(t, ea,
 		`navigator.userAgentData.mobile + ',' + navigator.userAgentData.platform + ',' + navigator.platform`, "true,Android,Linux armv81",
 		`var hea; navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'formFactors']).then(v => hea = v); 0`, "0",

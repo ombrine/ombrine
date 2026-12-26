@@ -262,16 +262,17 @@ own: during a call, only the servers named by the site are contacted. See
 
 ### What sites see: the browser identity
 
-Every site you visit sees a User-Agent: by default a Chrome-compatible
-string that ends in `Ombrine/x.y` (major and minor version only), the
-matching client hints, and your preferred languages. In **Settings › Site
-settings › Site compatibility**, or for one site from the site information
-button, you can make Ombrine present itself as Chrome, Edge, Firefox,
-Safari, curl or wget on another system, for sites that break with the
-default. This changes only what sites are told, not how Ombrine works.
-With the default identity, Chrome or Edge, HTTP/2 connections are also
-set up the way Chrome sets them up (settings, header order, request
-priorities); the Firefox, Safari, curl and wget identities don't change
+Every site you visit sees a User-Agent: by default a Firefox-compatible
+string that ends in `Ombrine/x.y` (major and minor version only), without
+Chrome client hints (`Sec-CH-UA`, `navigator.userAgentData`), and your
+preferred languages. In **Settings › Site settings › Site compatibility**,
+or for one site from the site information button, you can make Ombrine
+present itself as Chrome, Edge, Firefox, Safari, curl or wget on another
+system, for sites that break with the default. This changes only what sites
+are told, not how Ombrine works.
+With the Chrome or Edge identities, HTTP/2 connections are also set up the
+way Chrome sets them up (settings, header order, request priorities); the
+default (Firefox), Firefox, Safari, curl and wget identities don't change
 them, so a site that inspects connections can tell those apart from the
 real programs.
 Keep **Automatic** unless a site needs another identity: a rare

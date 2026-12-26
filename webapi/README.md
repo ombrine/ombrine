@@ -537,18 +537,20 @@ queued events.
 
 ## Navigator identity and cross-origin isolation
 
-- `navigator.userAgent` defaults to `netload.DefaultUserAgent`, desktop
-  Chrome's frozen UA followed by an `Ombrine/<major.minor>` product token;
-  `navigator.userAgentData.brands` lists Chromium, the GREASE brand and
-  Ombrine (netload/clienthints.go,
-  which also sends the matching `Sec-CH-UA*` and `Sec-Fetch-*` headers;
-  fetch/XHR pass the real request mode as `Sec-Fetch-Mode`). With a
-  Chromium-format UA, `navigator.vendor` is `"Google Inc."` and the
-  Gecko-only `navigator.oscpu` is absent; a custom UA (`Options.UserAgent`)
-  keeps the generic shape.
+- `navigator.userAgent` defaults to `netload.DefaultUserAgent`, Firefox's
+  UA for the host OS followed by an `Ombrine/<major.minor>` product token
+  (netload/clienthints.go, netload/uaidentity.go): no `Sec-CH-UA*` client
+  hints, no `navigator.userAgentData`, no `window.chrome`, empty
+  `navigator.vendor`, `productSub` `"20100101"`, and Gecko's
+  `navigator.oscpu`. With a Chromium-format UA (the explicit Chrome and
+  Edge identities, or a custom `"Chrome/"` string), `navigator.vendor` is
+  `"Google Inc."`, `navigator.oscpu` is absent, and `Sec-CH-UA*` /
+  `navigator.userAgentData` are enabled.
 - `navigator.userAgentData` (uadata.go, `NavigatorUAData`): secure
   contexts and Chromium-format UAs only; `brands` (frozen, same object on
-  every get) and `platform` mirror `netload.UABrands`/`UAPlatform`;
+  every get) and `platform` follow `UAProfile` (`netload.UABrands`/
+  `UAPlatform` for custom Chrome strings, `Google Chrome` / `Microsoft Edge`
+  for the explicit identities);
   `getHighEntropyValues` answers architecture, bitness, formFactors,
   fullVersionList, model, platformVersion (empty), uaFullVersion and
   wow64; `toJSON`.

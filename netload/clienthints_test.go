@@ -22,19 +22,20 @@ func TestClientHintHeaders(t *testing.T) {
 	defer srv.Close()
 	hdr := func() http.Header { mu.Lock(); defer mu.Unlock(); return got }
 	l := &Loader{}
-	if !strings.Contains(DefaultUserAgent, "Chrome/"+ChromeMajor+".0.0.0 Safari/537.36") {
-		t.Fatalf("default UA %q is not in Chromium's frozen format", DefaultUserAgent)
+	if !strings.Contains(DefaultUserAgent, "Firefox/"+UAVersions.Firefox+" "+ProductToken) {
+		t.Fatalf("default UA %q is not in Firefox format with product token", DefaultUserAgent)
 	}
 
-	// typed navigation to a loopback (potentially trustworthy) origin
+	// typed navigation with default (Firefox) identity: Fetch Metadata and
+	// Upgrade-Insecure-Requests, no Sec-CH-UA* client hints
 	if _, err := l.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
 		t.Fatal(err)
 	}
 	h := hdr()
 	want := map[string]string{
-		"Sec-Ch-Ua":                 brandHeader(UABrands),
-		"Sec-Ch-Ua-Mobile":          "?0",
-		"Sec-Ch-Ua-Platform":        `"` + UAPlatform + `"`,
+		"Sec-Ch-Ua":                 "",
+		"Sec-Ch-Ua-Mobile":          "",
+		"Sec-Ch-Ua-Platform":        "",
 		"Sec-Fetch-Site":            "none",
 		"Sec-Fetch-Mode":            "navigate",
 		"Sec-Fetch-Dest":            "document",
@@ -45,6 +46,30 @@ func TestClientHintHeaders(t *testing.T) {
 	for k, v := range want {
 		if h.Get(k) != v {
 			t.Errorf("navigation %s = %q, want %q", k, h.Get(k), v)
+		}
+	}
+
+	// Chromium UA sends low-entropy Sec-CH-UA* client hints alongside Fetch Metadata
+	chromeUA := ChromeUA("linux") + " " + ProductToken
+	lc := &Loader{UserAgent: chromeUA}
+	if _, err := lc.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
+		t.Fatal(err)
+	}
+	h = hdr()
+	wantChrome := map[string]string{
+		"Sec-Ch-Ua":                 brandHeader(UABrands),
+		"Sec-Ch-Ua-Mobile":          "?0",
+		"Sec-Ch-Ua-Platform":        `"Linux"`,
+		"Sec-Fetch-Site":            "none",
+		"Sec-Fetch-Mode":            "navigate",
+		"Sec-Fetch-Dest":            "document",
+		"Sec-Fetch-User":            "?1",
+		"Upgrade-Insecure-Requests": "1",
+		"User-Agent":                chromeUA,
+	}
+	for k, v := range wantChrome {
+		if h.Get(k) != v {
+			t.Errorf("chrome navigation %s = %q, want %q", k, h.Get(k), v)
 		}
 	}
 

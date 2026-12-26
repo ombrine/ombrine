@@ -474,7 +474,6 @@ func TestHTTP2ChromiumWireFingerprint(t *testing.T) {
 	}{
 		{"chrome-linux", "chrome-linux"},
 		{"edge-windows", "edge-windows"},
-		{"default-auto", "auto"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l, base, getConns := startH2CaptureServer(t, "h2fp.test", nil, nil)
@@ -669,7 +668,7 @@ func TestHTTP2ChromiumWireFingerprint(t *testing.T) {
 }
 
 func TestHTTP2NonChromiumIdentitiesUnshaped(t *testing.T) {
-	for _, name := range []string{"firefox-linux", "safari-macos", "curl", "wget"} {
+	for _, name := range []string{"auto", "firefox-linux", "safari-macos", "curl", "wget"} {
 		t.Run(name, func(t *testing.T) {
 			l, base, getConns := startH2CaptureServer(t, "h2other.test", nil, nil)
 			id, ok := ParseUAIdentity(name)

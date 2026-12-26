@@ -48,9 +48,9 @@ const (
 	http2MaxReadFrame = 64 << 10
 )
 
-// DefaultUserAgent is desktop Chrome's UA string for the host OS
-// followed by the product token (clienthints.go); Chrome for Android's
-// in the Android app (mobileua.go).
+// DefaultUserAgent is Firefox's UA string for the host OS followed by
+// the product token (clienthints.go); Firefox for Android's in the
+// Android app (mobileua.go).
 var DefaultUserAgent = defaultUserAgent()
 
 // Destination is the Fetch request destination; it selects Accept

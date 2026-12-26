@@ -451,7 +451,7 @@ func UAIdentityLabel(id netload.UAIdentity) string {
 
 // UAIdentityHelp is the help text shown with the choice.
 func UAIdentityHelp() string {
-	return i18n.T("uaid.help", "If a site doesn't work, it may work when {name} presents itself as another browser or system. This only changes how {name} identifies itself to sites (its user agent): pages are still shown by {name}'s own engine, so a feature it lacks stays missing. A rare identity can make you easier to recognize across sites. The command-line tools (curl, wget) make sites send text-only or very different pages, if anything.", "name", brand.Name)
+	return i18n.T("uaid.help", "By default, {name} sends a Firefox-compatible user agent with its own name at the end. If a site doesn't work, it may work when {name} presents itself as another browser or system. This only changes how {name} identifies itself to sites (its user agent): pages are still shown by {name}'s own engine, so a feature it lacks stays missing. A rare identity can make you easier to recognize across sites. The command-line tools (curl, wget) make sites send text-only or very different pages, if anything.", "name", brand.Name)
 }
 
 // ---------------------------------------------------------------------------

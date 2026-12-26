@@ -29,9 +29,8 @@ import (
 // :path values added to the HPACK dynamic table. HTTPConfig and Transport
 // options cannot change any of these.
 //
-// For Chromium identities (UAFamilyChromium: Chrome, Edge, the default
-// identity, custom "Chrome/" strings) the connection pools are separate
-// (poolKey.h2) and:
+// For Chromium identities (UAFamilyChromium: Chrome, Edge, custom
+// "Chrome/" strings) the connection pools are separate (poolKey.h2) and:
 //  1. the transport's own HTTP/2 configuration carries Chromium's decoder
 //     table size, stream window and connection window
 //     (configureChromiumHTTP2), so the flow-control and HPACK state the
@@ -60,9 +59,11 @@ import (
 type h2Profile uint8
 
 const (
-	// h2ProfileChromium is the zero value: the default identity's.
-	h2ProfileChromium h2Profile = iota
-	h2ProfilePlain              // net/http's own (Firefox, Safari, curl, wget, other strings)
+	// h2ProfilePlain is the zero value: net/http's own (the default
+	// Firefox identity, Firefox, Safari, curl, wget, other non-Chromium
+	// strings).
+	h2ProfilePlain h2Profile = iota
+	h2ProfileChromium
 )
 
 func h2ProfileFor(p *UAProfile) h2Profile {

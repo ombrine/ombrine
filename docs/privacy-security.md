@@ -605,22 +605,22 @@ see
 Sites can recognize a browser by the details it reveals. Here is what
 Ombrine does and doesn't do:
 
-- **The User-Agent names Ombrine.** It is the same string as desktop Chrome
-  plus a product token, as Edge, Opera and Vivaldi do:
+- **The User-Agent names Ombrine.** It is the same string as Firefox for
+  your operating system plus a product token:
 
   ```
-  Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Ombrine/0.2
+  Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0 Ombrine/0.2
   ```
 
-  The client hints (`Sec-CH-UA`, `navigator.userAgentData`) list an
-  "Ombrine" brand next to "Chromium". Ombrine never claims to be Google
-  Chrome. The token gives only the major and minor version, the same for
-  every user of a release. Still, few people use Ombrine, so the token makes
-  you stand out among Chrome users. For sites that mishandle extra tokens or
-  require another browser, you can change the identity for one site from
-  **Browser identity for this site** in the site information popup, or for
-  all sites in **Settings › Site settings › Site compatibility** (Chrome,
-  Edge, Firefox, Safari, curl or wget; see
+  Like Firefox, the default identity sends no `Sec-CH-UA` client hints and
+  does not expose `navigator.userAgentData`. The token gives only the major
+  and minor version, the same for every user of a release. Still, few people
+  use Ombrine, so the token makes you stand out among Firefox users. For
+  sites that mishandle extra tokens or require another browser (such as
+  Chrome), you can change the identity for one site from **Browser identity
+  for this site** in the site information popup, or for all sites in
+  **Settings › Site settings › Site compatibility** (Chrome, Edge, Firefox,
+  Safari, curl or wget; see
   [Troubleshooting](troubleshooting.md#a-page-doesnt-work)). Keep
   **Automatic** unless a site needs another identity: a rare combination can
   make you easier to recognize across sites.

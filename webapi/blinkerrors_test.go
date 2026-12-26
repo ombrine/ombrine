@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"browser/netload"
+	"browser/webapi"
 	"browser/webapi/webapitest"
 )
 
@@ -109,8 +110,10 @@ func blinkEnv(t *testing.T) *webapitest.Env {
 		fmt.Fprint(w, f)
 	}))
 	t.Cleanup(srv.Close)
+	// The blinkerrors oracle was captured in Chromium 156 (including
+	// NavigatorUAData), so run the comparison under a Chromium UA.
 	e := webapitest.New(t, `<!doctype html><html><head><meta charset="utf-8"><title>probe</title><style id="st">p { color: red }</style></head><body>`+string(body)+`</body></html>`,
-		webapitest.Options{URL: srv.URL + "/probe.html?name=test", Loader: netload.NewLoader()})
+		webapitest.Options{URL: srv.URL + "/probe.html?name=test", Loader: netload.NewLoader(), Window: webapi.Options{UserAgent: netload.ChromeUA("linux")}})
 	t.Cleanup(e.W.Close)
 	e.Run(files["/prelude.js"])
 	// the virtual clock is stepped by blinkWait: a shorter "still pending" delay

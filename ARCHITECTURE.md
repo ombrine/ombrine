@@ -1525,9 +1525,9 @@ applied between the engine's frames and `Config.OnFrame`. `PinchZoom`/
 re-renders at the new scale; `DoubleTapZoom`, `PageScale`. devicePixelRatio,
 resolution and screen use the base DPR. `SetDesktopSite` ignores the meta
 and gives the page's fetches and navigator the desktop form of its
-browser identity. Under the Android shell `netload.DefaultUserAgent` is Chrome
-for Android's reduced UA (netload/mobileua.go; Sec-CH-UA-Mobile ?1,
-platform "Android").
+browser identity. Under the Android shell `netload.DefaultUserAgent` is Firefox
+for Android's UA with the product token (netload/mobileua.go; no client hints,
+platform "Linux aarch64").
 
 Script-free page fix-ups (engine/jsoff.go, heuristics in html/jsoff.go:
 `html.LazyEdits`, `html.DetectShell`): only for documents whose scripts the
