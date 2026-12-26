@@ -35,14 +35,18 @@ const (
 )
 
 type hitIndex struct {
-	dl     *displayList
-	gen    int
-	groups []hitGroup
-	byGrp  map[*spatial]int32
-	lists  []hitList    // query scratch: candidate lists
-	heap   []int32      // query scratch: lists by their last candidate
-	lps    []geom.Point // per group: the query point in local coordinates
-	oks    []bool       // per group: the world matrix was invertible
+	dl           *displayList
+	gen          int
+	groups       []hitGroup
+	byGrp        map[*spatial]int32
+	lists        []hitList     // query scratch: candidate lists
+	heap         []int32       // query scratch: lists by their last candidate
+	lps          []geom.Point  // per group: the query point in local coordinates
+	invs         []geom.Matrix // per group: cached inverted world matrix
+	oks          []bool        // per group: the world matrix was invertible
+	invValid     bool
+	invScrollGen uint64
+	invSX, invSY float64
 }
 
 type hitGroup struct {
@@ -94,6 +98,7 @@ func buildHitIndex(dl *displayList) *hitIndex {
 		h.groups[gi].build(items)
 	}
 	h.lps = make([]geom.Point, len(h.groups))
+	h.invs = make([]geom.Matrix, len(h.groups))
 	h.oks = make([]bool, len(h.groups))
 	return h
 }
@@ -260,19 +265,24 @@ func applyInv(inv geom.Matrix, p geom.Point) geom.Point {
 // hitBoxIndexed is hitBox through the index.
 func (t *Tree) hitBoxIndexed(x, y float64) (*Box, geom.Point, *dom.Node) {
 	h := t.hitIndexFor()
-	gen := t.queryGen()
+	gen := 0
+	if !h.invValid || h.invScrollGen != t.scrollGen || h.invSX != t.scrollX || h.invSY != t.scrollY {
+		gen = t.queryGen()
+		for gi := range h.groups {
+			h.invs[gi], h.oks[gi] = invertFast(h.groups[gi].sp.worldMatrix(gen))
+		}
+		h.invValid = true
+		h.invScrollGen, h.invSX, h.invSY = t.scrollGen, t.scrollX, t.scrollY
+	}
 	pt := geom.Pt(x, y)
 	lists := h.lists[:0]
 	for gi := range h.groups {
-		g := &h.groups[gi]
-		inv, ok := invertFast(g.sp.worldMatrix(gen))
-		h.oks[gi] = ok
-		if !ok {
+		if !h.oks[gi] {
 			continue // the scan skips each of its items
 		}
-		lp := applyInv(inv, pt)
+		lp := applyInv(h.invs[gi], pt)
 		h.lps[gi] = lp
-		lists = g.candidates(lists, int32(gi), lp)
+		lists = h.groups[gi].candidates(lists, int32(gi), lp)
 	}
 	h.lists = lists
 	// Paint order, topmost first: the lists (each in paint order;
@@ -291,7 +301,7 @@ func (t *Tree) hitBoxIndexed(x, y float64) (*Box, geom.Point, *dom.Node) {
 		li := h.heap[0]
 		l := &h.lists[li]
 		idx := l.ents[len(l.ents)-1]
-		if b, local, inner, ok := t.hitItem(&items[idx], pt, h.lps[l.grp], gen); ok {
+		if b, local, inner, ok := t.hitItem(&items[idx], pt, h.lps[l.grp], &gen); ok {
 			return b, local, inner
 		}
 		l.ents = l.ents[:len(l.ents)-1]
@@ -307,7 +317,7 @@ func (t *Tree) hitBoxIndexed(x, y float64) (*Box, geom.Point, *dom.Node) {
 
 // hitItem tests display item it (hit-testable, with a box) at document
 // point pt, lp being pt in the item's local coordinates.
-func (t *Tree) hitItem(it *ditem, pt, lp geom.Point, gen int) (*Box, geom.Point, *dom.Node, bool) {
+func (t *Tree) hitItem(it *ditem, pt, lp geom.Point, gen *int) (*Box, geom.Point, *dom.Node, bool) {
 	if !rectContains(it.rect, lp) {
 		return nil, geom.Point{}, nil, false
 	}
@@ -333,8 +343,13 @@ func (t *Tree) hitItem(it *ditem, pt, lp geom.Point, gen int) (*Box, geom.Point,
 			return nil, geom.Point{}, nil, false
 		}
 	}
-	if !t.inClipChain(it.clip, pt, gen) {
-		return nil, geom.Point{}, nil, false
+	if it.clip != nil {
+		if *gen == 0 {
+			*gen = t.queryGen()
+		}
+		if !t.inClipChain(it.clip, pt, *gen) {
+			return nil, geom.Point{}, nil, false
+		}
 	}
 	local := geom.Pt(lp.X-b.ax, lp.Y-b.ay)
 	if it.kind == dReplaced && b.repl != nil && b.repl.kind == replSVG && SVGHitTest != nil && b.Node != nil {

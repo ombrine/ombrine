@@ -1205,9 +1205,9 @@ profiled yet).
   compares with the linear scan (`LAYOUT_HIT_SEED`, `LAYOUT_HIT_N`).
   Lab probe (1000 cards): HitTest 230 us -> 1.1 us, mousemove with cursor
   and link lookups 690 us -> 3.2 us. On amazon.fr search results,
-  scripts call elementFromPoint during scroll; what is left there is the
-  per-group worldMatrix/inverse (pages with hundreds of spatial nodes):
-  caching each group's inverse per spatial generation would remove it.
+  scripts call elementFromPoint during scroll; (Done 2026-12-25: per-group
+  inverted world matrices are cached in `hitIndex.invs` per `scrollGen`,
+  TestHitIndexInverseCache).
 - paintborder.go: uniform rings go through `gfx.Canvas.FillRing` (straight
   runs as rectangles, only the rounded corners rasterized; pixel-identical
   to the even-odd fill for sides of at least one device pixel). Square
