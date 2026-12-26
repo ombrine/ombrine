@@ -38,8 +38,9 @@
   layout time.
 - Reading order follows the 2D layout; a linear/source-order dump
   (-linear) would help sidebars and card grids (dogfood 4, B.4 #8).
-- HTTP sign-in prompts (authprompt.go) of background tabs wait silently
-  in the queue with only a status-line note; a tab-bar marker would help.
+- HTTP sign-in prompts (authprompt.go) of background tabs: done
+  (2026-12-25): tabs waiting in `authQueue` now show a `! ` marker in the
+  tab bar and tab list (`tui/tabs.go`).
 - Bidi (vt/bidi.go): the logical-order output for Terminal.app/Konsole
   inverts the bidi algorithm with a run heuristic (RTL runs reversed,
   numbers kept, brackets mirrored, LRM marks); lines mixing nested

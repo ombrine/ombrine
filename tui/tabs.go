@@ -304,6 +304,17 @@ func (a *app) tabKey(ev vt.Event) bool {
 	return true
 }
 
+// tabNeedsAuth reports whether tab t has an HTTP sign-in prompt waiting
+// in authQueue.
+func (a *app) tabNeedsAuth(t *tabState) bool {
+	for _, d := range a.authQueue {
+		if d.auth != nil && d.auth.tab == t {
+			return true
+		}
+	}
+	return false
+}
+
 // tabLabel is the bar and list text of tab t.
 func tabLabel(t *tabState) string {
 	s := t.title
@@ -315,6 +326,15 @@ func tabLabel(t *tabState) string {
 	}
 	if t.loading {
 		s = "… " + s
+	}
+	return s
+}
+
+// tabBarLabel adds a marker when tab t has a waiting sign-in prompt.
+func (a *app) tabBarLabel(t *tabState) string {
+	s := tabLabel(t)
+	if a.tabNeedsAuth(t) {
+		return "! " + s
 	}
 	return s
 }
@@ -339,7 +359,7 @@ func (a *app) drawTabBar() {
 	}
 	x := 0
 	for i := first; i < n && x < a.cols; i++ {
-		label := truncate(strconv.Itoa(i+1)+":"+tabLabel(a.tabs[i]), w-2)
+		label := truncate(strconv.Itoa(i+1)+":"+a.tabBarLabel(a.tabs[i]), w-2)
 		attr := vt.AttrReverse
 		if i == cur {
 			attr = vt.AttrBold
@@ -378,7 +398,7 @@ func (a *app) openTabList() {
 	opts := make([]textgrid.Option, len(a.tabs))
 	cur := a.tabIndex(a.tabState)
 	for i, t := range a.tabs {
-		label := strconv.Itoa(i+1) + ": " + tabLabel(t)
+		label := strconv.Itoa(i+1) + ": " + a.tabBarLabel(t)
 		if t.url != "" && t.title != "" {
 			label += "  (" + originText(t.url) + ")"
 		}
