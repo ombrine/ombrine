@@ -45,11 +45,16 @@ import (
 var errNoAndroidDNS = errors.New("netload: the active network has no DNS server")
 
 func init() {
+	androidenv.OnNetworkChange(onAndroidNetworkChange)
 	if androidenv.Active() {
 		net.DefaultResolver.PreferGo = true
 		net.DefaultResolver.Dial = androidDNS.dial
-		androidenv.OnNetworkChange(func(androidenv.Network) { androidDNS.reset() })
 	}
+}
+
+func onAndroidNetworkChange(androidenv.Network) {
+	androidDNS.reset()
+	flushAllDNS()
 }
 
 // androidDNS is the process's Android DNS dialer.

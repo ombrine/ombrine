@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"runtime"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"testing"
 	"time"
 	"weak"
+
+	"browser/internal/androidenv"
 )
 
 // Fix 1 (25d): contentblock $redirect local stubs must not be served for
@@ -282,5 +285,24 @@ func TestCacheDoesNotServe200ToRangeRequest(t *testing.T) {
 	}
 	if hits.Load() != 2 {
 		t.Errorf("server hits = %d, want 2", hits.Load())
+	}
+}
+
+// Fix 9 (29d): Android network changes must flush NetworkState DNS caches
+// in addition to resetting androidDNS's DoT pool.
+func TestAndroidNetworkChangeFlushesDNSCaches(t *testing.T) {
+	st := NewNetworkState(false)
+	_, err := st.DNS.lookup(context.Background(), "https://a.test", "example.test", func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
+	})
+	if err != nil || st.DNS.Len() != 1 {
+		t.Fatalf("seed DNS cache: err=%v len=%d", err, st.DNS.Len())
+	}
+
+	// Simulate the Android network change handler.
+	t.Cleanup(func() { androidenv.SetNetwork(androidenv.Network{}) })
+	androidenv.SetNetwork(androidenv.Network{DNS: []netip.Addr{netip.MustParseAddr("192.0.2.53")}})
+	if st.DNS.Len() != 0 {
+		t.Fatalf("DNS cache still has %d entries after Android network change", st.DNS.Len())
 	}
 }

@@ -737,8 +737,10 @@ build is GOOS=linux, so never test runtime.GOOS):
   crypto/x509 users unless the shell set SSL_CERT_DIR/SSL_CERT_FILE.
 - Not done: user-disabled system CAs (/data/misc/user/0/cacerts-removed:
   unreadable for apps), Android's opportunistic DoT, link-local IPv6
-  DNS servers (androidenv drops the zone), flushing NetworkState DNS
-  caches on a network change (only the DoT connections are reset).
+  DNS servers (androidenv drops the zone). Done (2026-12-25): Android
+  network changes (`androidenv.OnNetworkChange`) now also flush every
+  live `NetworkState.DNS` cache (`flushAllDNS` in netstate.go,
+  `onAndroidNetworkChange` in androiddns.go).
 
 ## Stopped timers and closed pages (fixed 2026-12-24, soak harness)
 - Since Go 1.23 a stopped timer stays in its P's timer heap until the

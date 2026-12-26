@@ -56,7 +56,54 @@ func NewNetworkState(resumption bool) *NetworkState {
 	if resumption {
 		s.TLS = NewTLSSessionCache(0)
 	}
+	registerNetworkState(s)
 	return s
+}
+
+// liveStates tracks active NetworkStates weakly so OS network changes
+// (Android) can flush every profile's DNS cache without retaining closed
+// states.
+var liveStates struct {
+	mu   sync.Mutex
+	list []weak.Pointer[NetworkState]
+}
+
+const maxLiveStates = 256
+
+func registerNetworkState(s *NetworkState) {
+	liveStates.mu.Lock()
+	defer liveStates.mu.Unlock()
+	live := liveStates.list[:0]
+	for _, w := range liveStates.list {
+		if w.Value() != nil {
+			live = append(live, w)
+		}
+	}
+	clear(liveStates.list[len(live):])
+	liveStates.list = live
+	if len(liveStates.list) < maxLiveStates {
+		liveStates.list = append(liveStates.list, weak.Make(s))
+	}
+}
+
+// flushAllDNS clears the DNS cache of every live NetworkState (called on
+// an Android network change, androiddns.go).
+func flushAllDNS() {
+	liveStates.mu.Lock()
+	var states []*NetworkState
+	live := liveStates.list[:0]
+	for _, w := range liveStates.list {
+		if s := w.Value(); s != nil {
+			live = append(live, w)
+			states = append(states, s)
+		}
+	}
+	clear(liveStates.list[len(live):])
+	liveStates.list = live
+	liveStates.mu.Unlock()
+	for _, s := range states {
+		s.DNS.Clear()
+	}
 }
 
 const maxStateLoaders = 256
