@@ -14,6 +14,7 @@ import (
 	"browser/gfx"
 	"browser/imagecodec"
 	"browser/internal/geom"
+	"browser/media/codec/video/hw"
 	"browser/netload"
 )
 
@@ -88,6 +89,33 @@ func init() {
 	pageFontBudget.Store(pick64(pageFontBudget64, pageFontBudget32))
 	procFontBudget.Store(pick64(procFontBudget64, procFontBudget32))
 	maxImageDecodedBytes.Store(defaultMaxImageDecoded)
+	hw.SetAccountant(hwImageBudget{})
+}
+
+// hwImageBudget charges OS/hardware-decoded video surfaces
+// (media/codec/video/hw) against the process-wide decoded-image budget.
+type hwImageBudget struct{}
+
+func (hwImageBudget) Charge(n int64) bool {
+	if n <= 0 {
+		return true
+	}
+	lim := procImageBudget.Load()
+	if n > lim {
+		return false
+	}
+	if procImageBytes.Add(n) > lim {
+		procImageBytes.Add(-n)
+		return false
+	}
+	return true
+}
+
+func (hwImageBudget) Release(n int64) {
+	if n <= 0 {
+		return
+	}
+	procImageBytes.Add(-n)
 }
 
 // pageMem is the page-wide part of the budgets (Page.mem).
