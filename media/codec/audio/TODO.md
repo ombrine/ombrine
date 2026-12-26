@@ -45,7 +45,7 @@ output (`platform/internal/ptypes/audio.go`, `platform/audio*.go`, `platform/pul
   as `Track.CodecDelay`, with the trailing padding as DiscardPadding on the last sample; the decoders
   trim it through `audio.CodecDelaySetter`. Three FFmpeg comparison files differ by exactly 1024
   samples until then.
-- media.go: the `CodecPCM` comment names a nonexistent "PCMFormat"; the record is `pcm.Format`
+- DONE (2026-12-25: updated in media/media.go): media.go: the `CodecPCM` comment names a nonexistent "PCMFormat"; the record is `pcm.Format`
   (`pcm.ParseConfig` / `Format.Encode`).
 
 ## Known gaps (audio)

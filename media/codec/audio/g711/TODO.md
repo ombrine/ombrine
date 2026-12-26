@@ -17,7 +17,7 @@ Decoder: defaults to 8000 Hz mono; accepts other rates/channel counts
 
 ## Cross-package needs
 
-- media: add `CodecPCMU = "pcmu"` and `CodecPCMA = "pcma"` constants (this
+- DONE (2026-12-25: added in media/media.go): media: add `CodecPCMU = "pcmu"` and `CodecPCMA = "pcma"` constants (this
   package uses the same strings locally). Note media/codec/audio/pcm also
   decodes A-law/mu-law via its Format config record (container use);
   the RTP path should use these names.

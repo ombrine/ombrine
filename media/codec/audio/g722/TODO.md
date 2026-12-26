@@ -27,6 +27,6 @@ Missing / thresholds:
 
 ## Cross-package needs
 
-- media: add `CodecG722 = "g722"` (used locally).
+- DONE (2026-12-25: added in media/media.go): media: add `CodecG722 = "g722"` (used locally).
 - RTP/SDP owner: a=rtpmap:9 G722/8000 although audio is 16 kHz; the RTP
   timestamp advances by 1 per byte (8000 Hz), not per PCM sample.

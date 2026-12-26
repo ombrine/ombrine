@@ -24,5 +24,5 @@ Open:
 
 ## Cross-package needs
 
-- media: add `CodecCN = "cn"` (RTP payload type 13 at 8000 Hz; dynamic
+- DONE (2026-12-25: added in media/media.go): media: add `CodecCN = "cn"` (RTP payload type 13 at 8000 Hz; dynamic
   for 16000/32000/48000).

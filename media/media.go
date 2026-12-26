@@ -51,7 +51,11 @@ const (
 	CodecAAC    = "aac"
 	CodecMP3    = "mp3"
 	CodecFLAC   = "flac"
-	CodecPCM    = "pcm" // Config: PCMConfig encoded by the container (see PCMFormat)
+	CodecPCM    = "pcm" // Config: pcm.Format record (media/codec/audio/pcm: Format.Encode / ParseConfig)
+	CodecPCMU   = "pcmu"
+	CodecPCMA   = "pcma"
+	CodecG722   = "g722"
+	CodecCN     = "cn"
 	CodecWebVTT = "webvtt"
 )
 

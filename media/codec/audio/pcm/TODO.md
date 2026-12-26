@@ -24,7 +24,7 @@ count passed to Configure. Container owners map their formats as follows
 
 ## Cross-package needs
 
-- media/media.go (media agent): the CodecPCM comment says "PCMConfig ...
+- DONE (2026-12-25: updated in media/media.go): media/media.go (media agent): the CodecPCM comment says "PCMConfig ...
   (see PCMFormat)"; there is no such type. Please point it at
   `pcm.Format` / `pcm.ParseConfig` in media/codec/audio/pcm.
 - media/codec/audio/audio.go (audio agent): mp3, flac and pcm decoders
