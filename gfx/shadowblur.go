@@ -3,6 +3,8 @@ package gfx
 import (
 	"image"
 	"math"
+	"sync"
+	"sync/atomic"
 
 	"browser/gfx/filter"
 )
@@ -67,6 +69,44 @@ func shadowReach(sigma float64) int {
 	return (filter.BlurMargin(shadowSigmaLow(sigma, f)) + 3) * f
 }
 
+// maxSharedShadowBytes caps total blurred alpha bytes retained simultaneously
+// across all sharedShadow ops of one parallel recording (deferred.go). Ops
+// beyond this budget fall back to per-stripe rendering, which frees temporary
+// buffers after each op. Variable for tests.
+var maxSharedShadowBytes int64 = 16 << 20
+
+// sharedShadow caches the blurred shadow alpha of one recorded drawing op
+// across parallel stripes (deferred.go), so a shadow crossing several
+// stripes is rendered and blurred once instead of once per stripe.
+type sharedShadow struct {
+	fullBox image.Rectangle // recording canvas' clipBox at record time
+	once    sync.Once
+	alpha   *image.Alpha // blurred shadow alpha in shadow space (Pix from getPix)
+	ok      bool         // true when alpha is authoritative (nil means empty shadow)
+}
+
+func reserveShadowBudget(b *atomic.Int64, need int64) bool {
+	if b == nil || need <= 0 {
+		return true
+	}
+	lim := maxSharedShadowBytes
+	for {
+		cur := b.Load()
+		if cur+need > lim {
+			return false
+		}
+		if b.CompareAndSwap(cur, cur+need) {
+			return true
+		}
+	}
+}
+
+func releaseShadowBudget(b *atomic.Int64, need int64) {
+	if b != nil && need > 0 {
+		b.Add(-need)
+	}
+}
+
 // compositeShadow draws shadow B: the alpha of a, blurred, colored and
 // offset by (ox, oy) (fractional offsets are rounded to whole pixels). a
 // must cover the shape within shadowReach of the clip box moved by
@@ -86,15 +126,62 @@ func (c *Canvas) compositeShadow(a *image.RGBA, sigma float64, ox, oy int) {
 	b := newPooledRGBA(o.Add(off))
 	defer putPix(b.Pix)
 	sc := toPremul(c.st.shadow.Color)
+	emit := func(x0, y int, row []uint8) {
+		shadowRow(b, x0, y, ox, oy, row, sc)
+	}
 	var ok bool
 	if f := shadowFactor(sigma); f > 1 {
-		ok = c.shadowLow(a, b, o, sigma, f, sc)
+		ok = c.shadowLowRows(a, o, sigma, f, emit)
 	} else {
-		ok = c.shadowExact(a, b, o, sigma, sc)
+		ok = c.shadowExactRows(a, o, sigma, emit)
 	}
 	if ok {
 		c.compositeImage(b, c.alpha8(), c.st.op, nil, c.st.clip)
 	}
+}
+
+// computeShadowAlpha computes the blurred alpha of a over shadow-space
+// rectangle o into a pooled *image.Alpha. ok is false when interrupted.
+func (c *Canvas) computeShadowAlpha(a *image.RGBA, o image.Rectangle, sigma float64) (*image.Alpha, bool) {
+	out := &image.Alpha{Pix: getPix(o.Dx() * o.Dy()), Stride: o.Dx(), Rect: o}
+	emit := func(x0, y int, row []uint8) {
+		copy(out.Pix[out.PixOffset(x0, y):], row)
+	}
+	var ok bool
+	if f := shadowFactor(sigma); f > 1 {
+		ok = c.shadowLowRows(a, o, sigma, f, emit)
+	} else {
+		ok = c.shadowExactRows(a, o, sigma, emit)
+	}
+	if !ok {
+		putPix(out.Pix)
+		return nil, false
+	}
+	return out, true
+}
+
+// compositeShadowAlpha colors and composites the visible rows of a
+// precomputed shadow alpha onto the canvas.
+func (c *Canvas) compositeShadowAlpha(alpha *image.Alpha, ox, oy int) {
+	off := image.Pt(ox, oy)
+	var o image.Rectangle
+	if alpha != nil && !alpha.Rect.Empty() {
+		o = c.clipBox().Sub(off).Intersect(alpha.Rect)
+	}
+	if o.Empty() {
+		if c.st.op.Unbounded() {
+			c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
+		}
+		return
+	}
+	b := newPooledRGBA(o.Add(off))
+	defer putPix(b.Pix)
+	sc := toPremul(c.st.shadow.Color)
+	for y := o.Min.Y; y < o.Max.Y; y++ {
+		mo := alpha.PixOffset(o.Min.X, y)
+		shadowRow(b, o.Min.X, y, ox, oy, alpha.Pix[mo:mo+o.Dx()], sc)
+	}
+	c.compositeImage(b, c.alpha8(), c.st.op, nil, c.st.clip)
 }
 
 // shadowRow colors one row of shadow alpha into b at shadow-space (x0, y).
@@ -112,11 +199,10 @@ func shadowRow(b *image.RGBA, x0, y int, ox, oy int, alpha []uint8, sc premul) {
 	}
 }
 
-// shadowExact computes B over o (shadow space) at full resolution, in
-// bands of rows; false when interrupted.
-func (c *Canvas) shadowExact(a, b *image.RGBA, o image.Rectangle, sigma float64, sc premul) bool {
+// shadowExactRows computes shadow alpha over o (shadow space) at full
+// resolution, in bands of rows, calling emit per row; false when interrupted.
+func (c *Canvas) shadowExactRows(a *image.RGBA, o image.Rectangle, sigma float64, emit func(x0, y int, row []uint8)) bool {
 	pad := shadowPad(sigma)
-	ox, oy := b.Rect.Min.X-o.Min.X, b.Rect.Min.Y-o.Min.Y
 	// beyond pad of the shape the blur (reach <= pad) is zero
 	lim := a.Rect.Inset(-pad)
 	rw := max(1, min(o.Dx()+2*pad, lim.Dx()))
@@ -153,20 +239,18 @@ func (c *Canvas) shadowExact(a, b *image.RGBA, o image.Rectangle, sigma float64,
 		}
 		for y := band.Min.Y; y < band.Max.Y; y++ {
 			mo := alpha.PixOffset(band.Min.X, y)
-			shadowRow(b, band.Min.X, y, ox, oy, alpha.Pix[mo:mo+band.Dx()], sc)
+			emit(band.Min.X, y, alpha.Pix[mo:mo+band.Dx()])
 		}
 		putPix(alpha.Pix)
 	}
 	return true
 }
 
-// shadowLow computes B over o (shadow space) on a grid downsampled by f:
-// low pixel (i, j) is the average of a over device pixels [i*f, (i+1)*f) x
-// [j*f, (j+1)*f); false when interrupted.
-func (c *Canvas) shadowLow(a, b *image.RGBA, o image.Rectangle, sigma float64, f int, sc premul) bool {
+// shadowLowRows computes shadow alpha over o (shadow space) on a grid
+// downsampled by f, calling emit per row; false when interrupted.
+func (c *Canvas) shadowLowRows(a *image.RGBA, o image.Rectangle, sigma float64, f int, emit func(x0, y int, row []uint8)) bool {
 	sl := shadowSigmaLow(sigma, f)
 	m := filter.BlurMargin(sl)
-	ox, oy := b.Rect.Min.X-o.Min.X, b.Rect.Min.Y-o.Min.Y
 	f2 := 2 * f
 	// device pixel x samples the low grid at (2x+1-f)/(2f): between low
 	// pixels floor of that and the next
@@ -242,7 +326,7 @@ func (c *Canvas) shadowLow(a, b *image.RGBA, o image.Rectangle, sigma float64, f
 				(uint32(f2)-wx[k])*wy*at(i, j+1) + wx[k]*wy*at(i+1, j+1)
 			row[k] = uint8((v + half) / ff)
 		}
-		shadowRow(b, o.Min.X, y, ox, oy, row, sc)
+		emit(o.Min.X, y, row)
 	}
 	return true
 }

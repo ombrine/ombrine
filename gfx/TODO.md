@@ -65,12 +65,12 @@
   rewrite, which made the run case 1.7x faster; scratch benchmark, not in the repo). An
   SSE2/AVX2 kernel does 4-8 pixels per multiply (pmullw + the same /255 rounding) at
   well under 1 ns/px: >5x on those loops, ~1.2-1.4x on total stripe time. Not written.
-- Not done: a canvas shadow (SetShadow) crossing several stripes is rendered and blurred
-  by each stripe for its rows plus the blur reach (3 sigma above and below), so a 16 px
-  blur on 33-row stripes blurs ~4x the rows of a direct paint (BenchmarkPageParallel:
-  only 2.3x faster on 12 threads, compositeShadow 59% of CPU). Computing the blurred
-  alpha of a recorded shadow op once (sync.Once per op, shared like lazy clips) would fix
-  it. Memory is bounded (shadowblur.go): only the clip box's part of a shadow is computed,
+- Done (2026-12-25): recorded canvas shadows (SetShadow) now bound `recDraw` to
+  `box ∪ shadowBox` and compute the blurred alpha once per multi-stripe op
+  (`sharedShadow` with `sync.Once`, released after `Flush`) when within
+  `shadowBandPixels` and a per-recording 16 MiB shared-shadow budget, avoiding
+  redundant per-stripe blurs without unbounded memory retention; single-stripe
+  and over-budget/large shadows keep the per-stripe banded path. Memory is bounded (shadowblur.go): only the clip box's part of a shadow is computed,
   in row bands of at most 4 M pixels, and blurs above sigma 32 run on a grid downsampled
   to sigma ~16 (a 1000 px text-shadow used to need ~150 MiB of temporaries per stripe). layout's box-shadows don't use SetShadow (blurredFill blurs at record time), so this
   matters for canvas 2D and text-shadow. Without a mip cache (SetMipCache), every stripe

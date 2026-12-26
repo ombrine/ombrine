@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync/atomic"
 
 	"browser/internal/geom"
 )
@@ -91,6 +92,13 @@ type Canvas struct {
 	// sharedLayer, while replaying a layer push, is the image the layer
 	// must use (deferred.go)
 	sharedLayer *image.RGBA
+	// opShadow, while replaying a shadowed op in parallel stripes, caches
+	// the blurred shadow alpha across stripes (deferred.go, shadowblur.go)
+	opShadow     *sharedShadow
+	shadowBudget *atomic.Int64 // per-recording sharedShadow alpha byte counter
+	// lastShadowSharedBytes/Ops record the last Flush's shared shadow usage (tests)
+	lastShadowSharedBytes int64
+	lastShadowSharedOps   int
 	// vec receives the drawing operations in vector mode (vector.go)
 	vec VectorSink
 }
@@ -534,6 +542,9 @@ func (c *Canvas) paintUnbounded(cv coverage, col premul, sh shader, alpha uint32
 // paintWithShadow renders the shape into an offscreen image A, draws the
 // blurred, colored, offset shadow B, then A, each with the current operator.
 func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
+	if ss := c.opShadow; ss != nil && c.paintWithSharedShadow(ss, cv, col, sh) {
+		return
+	}
 	s := c.st.shadow
 	cbox := c.clipBox()
 	if cbox.Empty() {
@@ -601,6 +612,97 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 	}
 	c.compositeShadow(a, sigma, ox, oy)
 	c.compositeImage(a, c.alpha8(), c.st.op, nil, c.st.clip)
+}
+
+// paintWithSharedShadow executes a shadowed draw during parallel stripe
+// replay by computing the blurred shadow alpha once across stripes in ss.
+// It returns false when the shadow is too large to share and the caller
+// should fall back to per-stripe rendering.
+func (c *Canvas) paintWithSharedShadow(ss *sharedShadow, cv coverage, col premul, sh shader) bool {
+	s := c.st.shadow
+	cbox := c.clipBox()
+	if cbox.Empty() {
+		return true
+	}
+	sigma := s.Blur / 2
+	ox, oy := int(math.Round(s.OffsetX)), int(math.Round(s.OffsetY))
+	off := image.Pt(ox, oy)
+	reach := shadowReach(sigma)
+	ss.once.Do(func() {
+		fullShadowSrc := ss.fullBox.Sub(off).Inset(-reach)
+		shadowArea := cv.bounds.Intersect(fullShadowSrc)
+		if shadowArea.Empty() {
+			ss.ok = true
+			return
+		}
+		oFull := ss.fullBox.Sub(off).Intersect(shadowArea.Inset(-reach))
+		if oFull.Empty() {
+			ss.ok = true
+			return
+		}
+		if rectPixels(shadowArea) > shadowBandPixels || rectPixels(oFull) > shadowBandPixels {
+			return
+		}
+		need := int64(oFull.Dx()) * int64(oFull.Dy())
+		if !reserveShadowBudget(c.shadowBudget, need) {
+			return
+		}
+		kept := false
+		defer func() {
+			if !kept {
+				releaseShadowBudget(c.shadowBudget, need)
+			}
+		}()
+		a := newPooledRGBA(shadowArea)
+		defer putPix(a.Pix)
+		_, sb := c.bufs(shadowArea.Dx())
+		cv.emit(shadowArea, func(y, x int, cov []uint8) {
+			n := len(cov)
+			offA := a.PixOffset(x, y)
+			var src []uint8
+			if sh != nil {
+				sh.shade(x, y, n, sb)
+				src = sb
+			}
+			blendBounded(SourceOver, a.Pix[offA:offA+4*n], col, src, cov, n)
+		})
+		if c.stopping {
+			return
+		}
+		al, ok := c.computeShadowAlpha(a, oFull, sigma)
+		if !ok {
+			return
+		}
+		ss.alpha = al
+		ss.ok = true
+		kept = true
+	})
+	if !ss.ok {
+		return false
+	}
+	c.compositeShadowAlpha(ss.alpha, ox, oy)
+	direct := cv.bounds.Intersect(cbox)
+	if !direct.Empty() {
+		a := newPooledRGBA(direct)
+		_, sb := c.bufs(direct.Dx())
+		cv.emit(direct, func(y, x int, cov []uint8) {
+			n := len(cov)
+			offA := a.PixOffset(x, y)
+			var src []uint8
+			if sh != nil {
+				sh.shade(x, y, n, sb)
+				src = sb
+			}
+			blendBounded(SourceOver, a.Pix[offA:offA+4*n], col, src, cov, n)
+		})
+		if !c.stopping {
+			c.compositeImage(a, c.alpha8(), c.st.op, nil, c.st.clip)
+		}
+		putPix(a.Pix)
+	} else if c.st.op.Unbounded() {
+		c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
+	}
+	return true
 }
 
 func rectPixels(r image.Rectangle) float64 {

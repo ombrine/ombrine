@@ -1,6 +1,7 @@
 package gfx
 
 import (
+	"image"
 	"image/color"
 	"math"
 	"testing"
@@ -98,6 +99,134 @@ func TestGradientHardStopsExact(t *testing.T) {
 		}
 		if got := img4.RGBAAt(xR, 1); got != want {
 			t.Errorf("stripe %d right edge x=%d: got %v, want %v", i, xR, got, want)
+		}
+	}
+}
+
+// TestParallelShadowMatchesDirect verifies pixel-exact parity between parallel
+// striped painting and direct painting for shadows crossing many stripes,
+// including large blurs (downsampled path), layers, offsets, and unbounded ops.
+func TestParallelShadowMatchesDirect(t *testing.T) {
+	oldMin := minParallelCost
+	minParallelCost = 1
+	defer func() { minParallelCost = oldMin }()
+
+	cases := []struct {
+		name string
+		draw func(c *Canvas)
+	}{
+		{
+			name: "multi-stripe-exact-blur",
+			draw: func(c *Canvas) {
+				c.FillRect(geom.RectXYWH(0, 0, 256, 256), color.NRGBA{240, 240, 240, 255})
+				c.SetShadow(Shadow{OffsetX: 6, OffsetY: 8, Blur: 24, Color: color.NRGBA{20, 40, 80, 160}})
+				p := &Path{}
+				p.RoundRect(40, 30, 160, 180, UniformRadii(16))
+				c.Fill(p, NonZero, color.NRGBA{255, 120, 40, 220})
+			},
+		},
+		{
+			name: "large-downsampled-blur",
+			draw: func(c *Canvas) {
+				c.FillRect(geom.RectXYWH(0, 0, 256, 256), color.NRGBA{255, 255, 255, 255})
+				c.SetShadow(Shadow{OffsetX: -10, OffsetY: 12, Blur: 120, Color: color.NRGBA{0, 0, 0, 180}})
+				c.FillRect(geom.RectXYWH(60, 50, 120, 120), color.NRGBA{0, 128, 255, 255})
+			},
+		},
+		{
+			name: "shadow-with-clip-and-alpha",
+			draw: func(c *Canvas) {
+				p := &Path{}
+				p.Circle(128, 128, 100)
+				c.ClipPath(p, NonZero)
+				c.SetGlobalAlpha(0.7)
+				c.SetShadow(Shadow{OffsetX: 4, OffsetY: 4, Blur: 16, Color: color.NRGBA{100, 0, 100, 200}})
+				c.FillRect(geom.RectXYWH(50, 50, 150, 150), color.NRGBA{200, 200, 0, 255})
+			},
+		},
+		{
+			name: "shadow-unbounded-op",
+			draw: func(c *Canvas) {
+				c.FillRect(geom.RectXYWH(0, 0, 256, 256), color.NRGBA{20, 100, 200, 255})
+				c.SetCompositeOp(SourceIn)
+				c.SetShadow(Shadow{OffsetX: 5, OffsetY: 5, Blur: 12, Color: color.NRGBA{255, 0, 0, 200}})
+				c.FillRect(geom.RectXYWH(60, 60, 120, 120), color.NRGBA{0, 255, 0, 200})
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			directImg := image.NewRGBA(image.Rect(0, 0, 256, 256))
+			cd := NewCanvas(directImg)
+			tc.draw(cd)
+
+			parImg := image.NewRGBA(image.Rect(0, 0, 256, 256))
+			cp := NewCanvas(parImg)
+			cp.BeginParallel(8)
+			tc.draw(cp)
+			cp.Flush()
+
+			if cp.lastShadowSharedOps != 1 {
+				t.Errorf("expected 1 shared multi-stripe shadow op, got %d", cp.lastShadowSharedOps)
+			}
+
+			for i := range directImg.Pix {
+				if directImg.Pix[i] != parImg.Pix[i] {
+					x := (i / 4) % 256
+					y := (i / 4) / 256
+					t.Fatalf("mismatch at (%d,%d): direct=%v parallel=%v", x, y, directImg.RGBAAt(x, y), parImg.RGBAAt(x, y))
+				}
+			}
+		})
+	}
+}
+
+// TestParallelShadowBudgetBounded verifies that many large shadowed ops in one
+// recording never retain more than maxSharedShadowBytes simultaneously, fall
+// back to per-stripe rendering for excess ops, and match direct painting
+// bit-for-bit.
+func TestParallelShadowBudgetBounded(t *testing.T) {
+	oldMin := minParallelCost
+	minParallelCost = 1
+	defer func() { minParallelCost = oldMin }()
+
+	oldCap := maxSharedShadowBytes
+	maxSharedShadowBytes = 256 << 10 // 256 KiB cap for a fast, strict test
+	defer func() { maxSharedShadowBytes = oldCap }()
+
+	drawMany := func(c *Canvas) {
+		c.FillRect(geom.RectXYWH(0, 0, 256, 256), color.NRGBA{250, 250, 250, 255})
+		// 24 multi-stripe shadowed ops (~30-45 KiB each -> >800 KiB total > 256 KiB cap).
+		for i := 0; i < 24; i++ {
+			c.SetShadow(Shadow{OffsetX: float64(i%5 - 2), OffsetY: float64(i%3 + 1), Blur: 16, Color: color.NRGBA{0, 0, 0, 40}})
+			c.FillRect(geom.RectXYWH(float64(20+i*4), 24, 140, 180), color.NRGBA{uint8(40 + i*8), 100, 200, 80})
+		}
+	}
+
+	directImg := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	drawMany(NewCanvas(directImg))
+
+	parImg := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	cp := NewCanvas(parImg)
+	cp.BeginParallel(8)
+	drawMany(cp)
+	cp.Flush()
+
+	if cp.lastShadowSharedBytes <= 0 {
+		t.Errorf("expected some shadows to share within budget, got %d bytes", cp.lastShadowSharedBytes)
+	}
+	if cp.lastShadowSharedBytes > maxSharedShadowBytes {
+		t.Errorf("retained shared shadow bytes %d exceeded cap %d", cp.lastShadowSharedBytes, maxSharedShadowBytes)
+	}
+	if cp.lastShadowSharedOps >= 24 {
+		t.Errorf("expected budget cap to force fallback on excess ops, shared %d/24", cp.lastShadowSharedOps)
+	}
+	for i := range directImg.Pix {
+		if directImg.Pix[i] != parImg.Pix[i] {
+			x := (i / 4) % 256
+			y := (i / 4) / 256
+			t.Fatalf("mismatch at (%d,%d): direct=%v parallel=%v", x, y, directImg.RGBAAt(x, y), parImg.RGBAAt(x, y))
 		}
 	}
 }

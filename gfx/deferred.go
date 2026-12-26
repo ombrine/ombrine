@@ -37,6 +37,7 @@ import (
 // they may touch (y0 <= y < y1); state operations run on every stripe.
 type recOp struct {
 	fn     func(c *Canvas)
+	shadow *sharedShadow // non-nil when recorded with an active shadow
 	y0, y1 int
 	draw   bool
 	cost   int // estimated pixels
@@ -63,6 +64,11 @@ type recorder struct {
 	// temps are TempAlpha masks the operations read (ReleaseTemp),
 	// returned to the pool once they ran
 	temps [][]uint8
+	// shadows are sharedShadow caches whose pooled alpha buffers are
+	// returned to the pool after run finishes; shadowBytes bounds their
+	// total live alpha bytes to maxSharedShadowBytes.
+	shadows     []*sharedShadow
+	shadowBytes atomic.Int64
 }
 
 // minParallelCost is the estimated pixel work below which Flush
@@ -92,8 +98,12 @@ var recOpsPool sync.Pool
 const maxPooledOps = 1 << 16
 
 // recOpBytes is the estimated fixed size of a recorded operation (the
-// recOp and its closure).
-const recOpBytes = 128
+// recOp and its closure); recShadowBytes is the extra metadata of a
+// recorded shadowed op (sharedShadow struct).
+const (
+	recOpBytes     = 128
+	recShadowBytes = 64
+)
 
 // BeginParallel starts deferred mode with up to workers goroutines (see
 // above). It does nothing when workers < 2, the canvas has layers pushed,
@@ -173,6 +183,17 @@ func (c *Canvas) endRecording(resume bool) {
 		putPix(b)
 		r.temps[i] = nil
 	}
+	c.lastShadowSharedBytes = r.shadowBytes.Load()
+	sharedOps := 0
+	for i, s := range r.shadows {
+		if s.alpha != nil {
+			sharedOps++
+			putPix(s.alpha.Pix)
+			s.alpha = nil
+		}
+		r.shadows[i] = nil
+	}
+	c.lastShadowSharedOps = sharedOps
 	if ops := r.ops; cap(ops) <= maxPooledOps {
 		clear(ops) // (drop the closures)
 		ops = ops[:0]
@@ -195,25 +216,31 @@ func (c *Canvas) endRecording(resume bool) {
 
 // canvas returns a canvas on img in the recording's initial state.
 func (r *recorder) canvas(img *image.RGBA) *Canvas {
-	sc := &Canvas{base: img, dst: img, st: r.st0, stack: append([]state(nil), r.stack0...), extraSaves: r.extra0, mips: r.mips}
+	sc := &Canvas{base: img, dst: img, st: r.st0, stack: append([]state(nil), r.stack0...), extraSaves: r.extra0, mips: r.mips, shadowBudget: &r.shadowBytes}
 	return sc
 }
 
 // replay runs the operations on sc, skipping drawing operations outside
-// rows [y0, y1).
-func (r *recorder) replay(sc *Canvas, y0, y1 int) {
+// rows [y0, y1). When parallel is true, recorded shadow operations that
+// cross a stripe boundary share their blurred alpha across stripes.
+func (r *recorder) replay(sc *Canvas, y0, y1 int, parallel bool) {
 	for i := range r.ops {
 		op := &r.ops[i]
 		if op.draw && (op.y1 <= y0 || op.y0 >= y1) {
 			continue
 		}
+		if parallel && op.shadow != nil && (op.y0 < y0 || op.y1 > y1) {
+			sc.opShadow = op.shadow
+		}
 		if img := r.shared[i]; img != nil {
 			sc.sharedLayer = img
 			op.fn(sc)
 			sc.sharedLayer = nil
+			sc.opShadow = nil
 			continue
 		}
 		op.fn(sc)
+		sc.opShadow = nil
 	}
 }
 
@@ -227,7 +254,7 @@ func (r *recorder) run(img *image.RGBA) {
 	cuts := r.stripes(lo, hi)
 	if len(cuts) <= 2 {
 		sc := r.canvas(img)
-		r.safeReplay(func() { r.replay(sc, math.MinInt, math.MaxInt) })
+		r.safeReplay(func() { r.replay(sc, math.MinInt, math.MaxInt, false) })
 		return
 	}
 	n := len(cuts) - 1
@@ -254,7 +281,7 @@ func (r *recorder) run(img *image.RGBA) {
 				sub := img.SubImage(image.Rect(img.Rect.Min.X, y0, img.Rect.Max.X, y1)).(*image.RGBA)
 				sc := r.canvas(sub)
 				scr := sc.borrowScratch()
-				r.safeReplay(func() { r.replay(sc, y0, y1) })
+				r.safeReplay(func() { r.replay(sc, y0, y1, true) })
 				sc.returnScratch(scr)
 			}
 		}()
@@ -434,20 +461,40 @@ func paintBytes(p Paint) int {
 // is then in direct mode, fn runs directly.
 func (c *Canvas) recDraw(fn func(c *Canvas), box image.Rectangle, all bool, extra int) {
 	cb := c.clipBox()
-	if all || c.st.shadow.active() || c.st.op.Unbounded() {
+	shadowActive := c.st.shadow.active()
+	if all || c.st.op.Unbounded() {
 		box = cb
+	} else if shadowActive {
+		if !box.Empty() {
+			s := c.st.shadow
+			ox, oy := int(math.Round(s.OffsetX)), int(math.Round(s.OffsetY))
+			reach := shadowReach(s.Blur / 2)
+			sbox := box.Add(image.Pt(ox, oy)).Inset(-reach)
+			box = box.Union(sbox).Intersect(cb)
+		} else {
+			box = image.Rectangle{}
+		}
 	} else {
 		box = box.Intersect(cb)
 	}
 	if box.Empty() {
 		return // cannot touch any pixel
 	}
-	if !c.recReserve(extra) {
+	var sh *sharedShadow
+	shadowExtra := 0
+	if shadowActive {
+		sh = &sharedShadow{fullBox: cb}
+		shadowExtra = recShadowBytes
+	}
+	if !c.recReserve(extra + shadowExtra) {
 		fn(c)
 		return
 	}
 	r := c.rec
-	r.ops = append(r.ops, recOp{fn: fn, y0: box.Min.Y, y1: box.Max.Y, draw: true, cost: box.Dx() * box.Dy()})
+	if sh != nil {
+		r.shadows = append(r.shadows, sh)
+	}
+	r.ops = append(r.ops, recOp{fn: fn, shadow: sh, y0: box.Min.Y, y1: box.Max.Y, draw: true, cost: box.Dx() * box.Dy()})
 	r.minY, r.maxY = min(r.minY, box.Min.Y), max(r.maxY, box.Max.Y)
 }
 
