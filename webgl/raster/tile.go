@@ -1,6 +1,7 @@
 package raster
 
 import (
+	"encoding/binary"
 	"math"
 	"math/bits"
 
@@ -588,6 +589,14 @@ func (w *worker) testDS(x, y int, z float32, front bool) bool {
 			pass = cmpZ(ds.depthFunc, zq, uint32(p[0])|uint32(p[1])<<8)
 			if pass && ds.depthWrite {
 				p[0], p[1] = byte(zq), byte(zq>>8)
+			}
+		case dk32f:
+			o := ds.dlayer + (y*ds.dimg.W+x)*ds.df.Bytes
+			p := ds.dimg.Data[o : o+4 : o+4]
+			cur := clamp01(math.Float32frombits(binary.LittleEndian.Uint32(p)))
+			pass = cmpFn(ds.depthFunc, z, cur)
+			if pass && ds.depthWrite {
+				binary.LittleEndian.PutUint32(p, math.Float32bits(z))
 			}
 		default:
 			o := ds.dlayer + (y*ds.dimg.W+x)*ds.df.Bytes

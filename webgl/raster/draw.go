@@ -196,6 +196,7 @@ const (
 	dkFloat uint8 = iota
 	dk16
 	dk24
+	dk32f
 )
 
 // drawCtx is the per-draw compiled state.
@@ -408,6 +409,8 @@ func (r *Rasterizer) prepare(d *Draw) *drawCtx {
 			ds.dkind = dk16
 		case tex.DEPTH_COMPONENT24, tex.DEPTH24_STENCIL8:
 			ds.dkind = dk24
+		case tex.DEPTH_COMPONENT32F, tex.DEPTH32F_STENCIL8:
+			ds.dkind = dk32f
 		}
 	}
 	dc.offR = 1.0 / (1 << 24)
