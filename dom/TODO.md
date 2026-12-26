@@ -173,3 +173,34 @@
 - Slot assignment (assignSlottables, AssignSlot) now calls notifyState(slot, StateFlatTree) and
   bumps the unrecorded version only when no state observer is registered, like shadow root
   attachment (styleperf3).
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, bounded work). Gain
+figures are study estimates to confirm with benchmarks before landing.
+
+- **Per-node 64-bit descendant Bloom summary for invalidation and `:has()`**:
+  Add a monotonic OR-only `descBloom uint64` on `dom.Node` summarizing
+  class and ASCII-lowercased attribute names present anywhere below the
+  node, propagated up ancestors on insert and attribute writes (stopping at
+  the first ancestor already holding those bits, amortized O(1); never
+  cleared on removal) (`dom/node.go`, `dom/mutate.go`, consumed by
+  `css/invalidation.go`, `css/match.go`, `style/invalidate.go`). Subtree
+  invalidation and `:has()` walks skip entire subtrees whenever
+  `(descBloom & requiredMask) != requiredMask`. Estimated gain: 2x–6x
+  faster body/container class toggles, hover descendant invalidations, and
+  `:has()` evaluation on large DOMs, for 8 B/node (estimate). Effort:
+  small–medium. Risk: low (monotonic OR-only cannot cause false negatives;
+  propagate across shadow slots or skip Bloom pruning at shadow
+  boundaries). Idea from: Ladybird (LibWeb).
+
+- **`dom.Node` struct diet (272 B -> ~190 B) and cached `connected` bit**:
+  Move doctype, processing-instruction, template, and shadow-host fields
+  (`Target`, `Name`, `PublicID`, `SystemID`, `TemplateContent`, `Host`)
+  into `rareData`, and maintain a `connected` bitflag on attach/detach so
+  `IsConnected()` is O(1) instead of walking to the root (`dom/node.go`,
+  `dom/mutate.go`, plus callers in `html/`, `xml/`, `webapi/`). Estimated
+  gain: ~30% smaller DOM nodes (~8 MB saved per 100k nodes), lower Go GC
+  mark work, and elimination of quadratic insertion on deep trees
+  (estimate). Effort: small (`connected` bit) to small–medium (moving
+  exported fields). Risk: low. Idea from: Blitz, NetSurf (LibCSS).

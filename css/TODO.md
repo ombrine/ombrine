@@ -1194,3 +1194,107 @@ and the cache must export `css.TrimSharedSheets()` for the pressure path
 (`engine.TrimSharedCaches`, engine/mobilemem.go). The per-parser pools of
 this package (`declScratchPool`, `selScratchPool`) are sync.Pools with
 size caps: the garbage collector empties them.
+
+## Ideas from other engines (2026-12-26)
+
+Merged from studies of independent rendering engines (covering both `css/`
+and `style/`; pure Go, partitioned against cross-site leaks). Gain figures
+are study estimates to confirm with benchmarks before landing.
+
+- **Pre-matching style sharing cache (siblings and cousins)**: Before
+  matching or cascading, probe a bounded per-pass LRU (~32 entries) of
+  recently styled siblings and cousins (up to ~8 levels) keyed by parent
+  style identity, tag/namespace, states, selector-tested classes
+  (`TestedNames`), inline style, hints, and a small revalidation-selector
+  bitvector (`style/style.go`, `css/ruleindex.go`, `css/cascade.go`, new
+  `css/stylesharing.go` and `css/revalidation.go`). Full pointer sharing
+  also needs `layout/incremental.go`'s `carrier.swap` decoupled from
+  `*ComputedStyle` (and a `shared` guard on `RebaseCustom`), though shallow
+  copies sharing all sub-groups already skip matching and cascading.
+  Estimated gain: 25–60% faster cold style on repetitive pages and 30–60%
+  lower `ComputedStyle` live heap (estimate). Effort: medium–high. Risk:
+  medium (conservative revalidation for `:nth-*`, `:has()`, `@scope`,
+  `@container`, `::part()`, `attr()`, `sibling-index()`, quirks mode;
+  differential-fuzz against uncached `Compute`). Idea from: Stylo (Servo),
+  Ladybird (LibWeb), NetSurf (LibCSS).
+
+- **Fine-grained `RestyleHint` bitflags and selector-match bypass**: Widen
+  `style/invalidate.go`'s `restyle` map from `bool` to a bitmask
+  (`hintMatchSelf`, `hintPseudo`, `hintStyleAttr`, `hintAnimation`,
+  `hintRecascadeSelf`, `hintRecascadeDesc`) and retain each element's
+  matched rule list or shared rule-trie node (dropped on `indexGen` bumps)
+  (`style/invalidate.go`, `style/style.go`, `css/cascade.go`,
+  `css/matchcache.go`). Animation ticks then call `Resolver.Override` on
+  the cached base style with zero matching/cascading, and inline `style` or
+  inherited changes recascade without re-running `collect` + `sortEntries`.
+  Estimated gain: 60–90% less style CPU during CSS animations and
+  `el.style.*` edits, and 40–70% faster inherited-property subtree restyles
+  (estimate). Effort: small–medium. Risk: low–medium (fall back when sheets
+  use `[style]`, `:has()`, or `@container style()`). Idea from: Stylo
+  (Servo).
+
+- **Cross-element matched declarations cache and content-hash sub-group
+  interning**: Add a bounded per-`Engine` cache (~2k–4k entries, dropped on
+  `envGen`) keyed by matched rule IDs, inline/hint blocks,
+  `parent.InheritedStyle` pointer, and dependency flags (plus an SVG
+  geometry fast path) so non-siblings skip cascading/computing, and intern
+  `RareResetStyle`/`ResetStyle`/`InheritedStyle` sub-groups by generated
+  content hashes scoped per document/partition (`css/matchcache.go`,
+  `css/cascade.go`, `css/raresharing.go`, `css/resetshare.go`,
+  `css/inhshare.go`, `css/styldiff_gen.go`). Estimated gain: 20–40% faster
+  cold style on component/SVG pages and 15–35% lower live style heap
+  (cutting ~53 MB of rare groups on 10 tabs) (estimate). Effort:
+  small–medium. Risk: low–medium (never share intern tables across sites).
+  Idea from: Ladybird (LibWeb), Stylo (Servo), NetSurf (LibCSS), Dillo.
+
+- **`RareResetStyle` struct diet, reverse-order bitset cascade, and
+  precomputed static values**: Split the 3,184 B `RareResetStyle` into ~5
+  usage-clustered sub-groups (effects/transform, grid, animation, mask/SVG,
+  scroll/misc) and skip `ownRare`/`ownReset` on no-op writes; precompute
+  context-independent static declarations at compile time to bypass
+  `d.compute`/`any` boxing; walk declarations highest-precedence-first with
+  a `[8]uint64` seen-longhand bitmask after priority properties
+  (`css/computed.go`, `css/raresharing.go`, `css/cascade.go`,
+  `css/declblock.go`, `css/styldiff_gen.go`, `layout/stylehash_gen.go`).
+  Estimated gain: 15–30% lower style allocations (~25–40 MB on 10 tabs) and
+  10–20% faster cold cascade CPU (estimate). Effort: medium. Risk:
+  low–medium (guarded by generated diff/hash tests). Idea from: Stylo
+  (Servo), Ladybird (LibWeb), NetSurf (LibCSS).
+
+- **Stack counting ancestor Bloom filter, attribute/single-`:is()` hashes,
+  and negative reject caches**: Replace per-parent heap-allocated
+  `bloomFilter`s with one reusable 4 KiB `[4096]uint8` counting filter +
+  LCA push/pop stack, hash attribute local names and single-selector
+  `:is()`/`:where()` compounds in `ancestorHashes`, and add a small inline
+  `[16]rejectEntry` cache plus per-pass preorder negative ancestor memo
+  for quirks mode and deep `<table>` trees (`css/cascade.go`, `css/match.go`,
+  `css/ruleindex.go`; pairs with per-node descendant Bloom summaries in
+  `dom/TODO.md`). Estimated gain: 5–15% faster attribute/quirks matching,
+  zero bloom-cache churn, and huge speedups on deep nested DOMs (estimate).
+  Effort: small. Risk: low (saturating counters; clear on
+  `ResetAncestorCache`). Idea from: Stylo (Servo), Ladybird (LibWeb),
+  NetSurf (LibCSS), Dillo.
+
+- **Streaming zero-token-array CSS parser and partition-scoped compiled
+  `SheetCache`**: Replace whole-sheet `[]rune` + `[]Token` allocation in
+  `ParseStylesheet` with a streaming UTF-8 tokenizer with a small lookahead
+  ring buffer, and share immutable parsed selectors, `lazyDecls`, and
+  per-sheet compiled `SheetIndex`/`RuleFeatureSet` via weak pointers keyed
+  strictly per `(profileNamespace, topLevelSite, privateMode)`
+  (`css/token.go`, `css/parser.go`, `css/stylesheet.go`, `css/cascade.go`,
+  `css/invalidation.go`, `style/style.go`, `style/shadow.go`,
+  `engine/styles.go`). Estimated gain: 60–85% fewer CSS parse allocations
+  (210 MB -> ~25–40 MB on a 2 MB sheet), 20–35% faster cold parse, and
+  50–80% lower multi-tab/Shadow DOM CSS heap (estimate). Effort: medium.
+  Risk: low–medium (strict site partitioning; verify error recovery with
+  `FuzzCompactDecls`). Idea from: NetSurf (LibCSS), Stylo (Servo).
+
+- **Coarse-grained parallel cold/subtree style traversal**: Split immutable
+  `RuleIndex` from per-worker scratch (`winners`, `touched`, `matchedBuf`,
+  counting Bloom filter, sharing cache) and style large dirty subtrees
+  (>= 64–256 elements) across `min(GOMAXPROCS, 4..8)` goroutines, merging
+  results into `Resolver.cache` after join (`css/cascade.go`,
+  `style/style.go`). Estimated gain: 2x–3.5x faster wall-clock cold style on
+  4–8 cores (estimate). Effort: high. Risk: medium–high (pre-warm/guard
+  lazy state like `Node.Adapter()` and `lazyDecls`; verify under `-race`).
+  Idea from: Stylo (Servo), Ladybird (LibWeb).

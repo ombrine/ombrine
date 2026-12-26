@@ -899,3 +899,35 @@ build is GOOS=linux, so never test runtime.GOOS):
   client_max_window_bits), in its own order. Add the first four in
   Chrome's order for the Chrome identities; advertise permessage-deflate
   only once it is implemented (RFC 7692, with bounded inflate).
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, strictly partitioned by
+site and bounded against starvation). Gain figures are study estimates to
+confirm with benchmarks before landing.
+
+- **In-flight HTTP cache waiter coalescing and background stale
+  revalidation**: When a cacheable `GET` misses while an identical
+  `(partition, url, credentials, cacheMode)` fetch is already in flight,
+  wait on the leader's cache entry instead of opening a duplicate request,
+  bounded by a progress-stall timeout, a hard max-wait timeout, and an
+  in-flight map cap (waking waiters immediately on `no-store`/`Vary`
+  mismatch/error), and support `stale-while-revalidate` background refresh
+  (`netload/cache.go`, `netload/http.go`). Estimated gain: eliminates 100%
+  of duplicate concurrent fetches for preload races, repeated image/font
+  URLs, and same-site iframes, cutting cold load latency and connection
+  pool pressure (estimate). Effort: small. Risk: low. Idea from: Ladybird
+  (RequestServer).
+
+- **Read-only zero-copy HTTP cache hits and small-block disk cache
+  packing**: Return immutable read-only `[]byte` slices on HTTP cache hits
+  (and between the memory cache and disk write queue) instead of copying
+  multi-megabyte bodies per caller (copying only at mutating boundaries
+  like `ArrayBuffer`), and optionally pack tiny disk-cache entries
+  (`< 8 KiB`) into fixed-size block files to avoid inode churn on slow
+  flash/SD storage (`netload/cache.go`, `netload/http.go`,
+  `profile/diskcache.go`). Estimated gain: eliminates N-fold memory
+  amplification on repeated large cache hits and speeds up warm disk-cache
+  loads on flash/SBC devices (estimate). Effort: small–medium (zero-copy) /
+  medium (block files). Risk: low–medium (audit `Response.Body` callers
+  for read-only discipline). Idea from: NetSurf.

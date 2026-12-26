@@ -1183,3 +1183,238 @@ Not done:
   hit js drops it and keeps the cache's). Handing js the bytes, or
   looking the cache up by hash before decoding, would avoid the
   transient copy: an engine/netload change.
+
+## Ideas from other engines (2026-12-26)
+
+Merged from studies of independent pure-Go/Rust/C/C++ engines (skipping
+JITs, assembly interpreters, custom GCs, and ideas that conflict with
+pure Go). Gain figures below are study estimates to confirm with
+benchmarks before landing.
+
+- **Compact `Value` (16 or 24 bytes)**: Pure 8-byte NaN-boxing of pointers
+  does not fit Go because Go's precise GC cannot trace pointers hidden in
+  a `uint64` without replacing Go pointers with arena indices and a custom
+  GC. Instead, shrink `Value` (`js/value.go`, `vm*.go`, `object.go`,
+  `memacct.go`) to a GC-safe 16-byte `{bits uint64; ptr unsafe.Pointer}`
+  (confined to `value.go` with canonicalized NaNs — directly related to
+  the NaN-boxing experiment) or a zero-`unsafe` 24-byte `{ref any; num
+  float64}`. Estimated gain: 15–30% lower JS heap/GC time and 8–30% faster
+  corpus/DOM JS for 16 B, or 5–15% for 24 B (estimate). Effort: large.
+  Risk: medium for 16 B (NaN canonicalization and tag/pointer invariants),
+  low for 24 B. Idea from: QuickJS-ng, Hermes, Boa, goja.
+
+- **Prototype in `Shape` + prototype-chain watchpoints / epoch**: Move
+  `proto` onto `Shape` (or give each `js.Class` its own root shape) so
+  `o.shape == ic.shape` proves prototype identity too (stopping DOM
+  wrappers from colliding on `rt.emptyShape`), and replace the 4-level
+  prototype arrays in `protoIC`/`transIC`/`polyIC` with a single
+  watchpoint or `protoEpoch` check covering arbitrary chain depth
+  (`js/object.go`, `api.go`, `bytecode.go`, `vm.go`, `vm_ops.go`,
+  `runtime.go`). Estimated gain: 15–45% faster prototype/DOM reads and
+  constructor adds, 3–8% overall JS corpus, ~10–20 MB less IC/polyIC heap
+  across 10 tabs (estimate). Effort: medium–large. Risk: medium (every
+  prototype mutation path must fire the watchpoint or bump the epoch).
+  Idea from: Ladybird (LibJS), Hermes, QuickJS-ng, Boa.
+
+- **Weak forward shape transitions**: Store `Shape.trans1` and
+  `Shape.trans` values as `weak.Pointer[Shape]` and prune dead entries on
+  growth (`js/object.go`, `memacct.go`), letting GC reclaim abandoned
+  one-off shape branches instead of pinning them from root shapes (keep
+  `Shape.tail` sticky since children share `props` arrays without a parent
+  pointer). Estimated gain: 20–60% less retained shape heap on long-lived
+  SPA tabs, ~0% read/write cost (estimate). Effort: small. Risk: low.
+  Idea from: Ladybird (LibJS), Hermes, goja, Boa.
+
+- **Split and slim `propIC` (64 B -> 24 B)**: Keep monomorphic own-slot
+  fields (`shape`, `version`, `slot`) inline and move cold fields
+  (`holder`/`hshape`/`hver`, `trans`, `deep`, `poly`) behind one lazy side
+  pointer, optionally splitting read and write ICs (`js/bytecode.go`,
+  `compiler_expr.go`, `vm.go`, `vm_ops.go`). Estimated gain: ~15–22 MB
+  less IC memory on 10 tabs (~60% of `allocICs`) and 2–5% lower GC scan
+  CPU with better L1d locality (estimate). Effort: small–medium. Risk:
+  low. Idea from: Ladybird (LibJS), Hermes, NetSurf (LibCSS).
+
+- **Template object literals and constant primitive arrays**: Compile plain
+  object literals (non-computed, non-duplicate, non-index, non-`__proto__`,
+  up to ~16 fields) to one `opObjectLit` backed by a lazily cached final
+  `*Shape` that bulk-copies evaluated values into `slots` (dropping N
+  dispatches, transitions, and `propIC`s), and clone constant primitive
+  arrays in one `opArrayConstLit` (`js/compiler_expr.go`, `bytecode.go`,
+  `vm.go`, `codecache.go`). Estimated gain: 8–30% faster object-literal
+  code (`vdom`, `typical`, React) and 5–20% fewer `propIC`s (estimate).
+  Effort: small. Risk: very low. Idea from: Ladybird (LibJS), Hermes, Boa.
+
+- **Pointer-free numeric arrays and sparse `map[uint32]Value`**: Back dense
+  numeric arrays with Go `noscan` slices (`[]int32` / `[]float64`, hung off
+  unused `Object.internal` under an `ofNumElems` flag so `Object` stays
+  120 B), widening on `-0`/overflow/holes/non-numbers, and keep sparse
+  indices in `map[uint32]Value` instead of stringifying keys into `Shape`
+  (`js/object.go`, `vm.go`, `builtins_array.go`, `builtins_json.go`,
+  `memacct.go`). Estimated gain: 4x–8x smaller numeric arrays with zero Go
+  GC scan work and 10–30% faster numeric-array loops/JSON arrays
+  (estimate). Effort: medium–large. Risk: medium (audit all `o.elems`
+  readers/writers and materialize on generic paths). Idea from: Boa,
+  Hermes.
+
+- **Dedicated `opGetLength` and `str[i]` fast paths**: Emit `opGetLength`
+  (plus fused local/arg forms) for static `.length` accesses, handling
+  `KindString`, `classArray`, and pristine `classTypedArray` inline in
+  `run1` without a `propIC` or `slowGetProp` call, and add a flat-ASCII
+  `KindString` branch in `opGetElem`/`opFLocalGetElem` (`js/bytecode.go`,
+  `compiler_expr.go`, `vm.go`). Estimated gain: 10–25% faster string loops
+  and 3–8% faster array/TypedArray loops (estimate). Effort: small. Risk:
+  very low (guard `TypedArray.prototype.length` pristine). Idea from:
+  Ladybird (LibJS), QuickJS-ng, Boa.
+
+- **Lazy / frame-backed `arguments` and zero-alloc `f(...rest)`**: When
+  scope analysis proves `arguments` never escapes and is only read via
+  `.length`, `[i]`, or `fn.apply(thisArg, arguments)` (no direct `eval`;
+  strict or unmutated formals), skip `opArguments`, wire unused `opArgc`
+  plus a direct `opGetArgElem`, and forward unmodified `...rest` from the
+  frame slice (`js/scope.go`, `compiler.go`, `compiler_expr.go`, `vm.go`).
+  Estimated gain: 2x–6x faster variadic wrappers with zero `arguments`
+  allocations and 1–4% on ES5/transpiled bundles (estimate). Effort:
+  small–medium. Risk: low–medium (restrict to proven non-escaping reads;
+  check `rt.noIndexedProto` out of bounds). Idea from: Ladybird (LibJS),
+  Hermes.
+
+- **Zero-cost PC-range exception handler tables**: Replace runtime
+  `opTryEnter`/`opTryExit` (cold `runSlow` ops that spill `run1` twice per
+  `try` block) with a static PC-range table on `funcBody` scanned only on
+  throw, also removing `vm.handlers` cleanup from `opReturn`
+  (`js/bytecode.go`, `compiler.go`, `vm.go`). Estimated gain: 3–8% faster
+  on `try`/`finally`-heavy frameworks and slightly faster returns
+  (estimate). Effort: medium. Risk: low (verify nested `try`/`finally`,
+  `with`, `for-of`, and generator suspend/resume). Idea from: Boa.
+
+- **`JSON.parse` shape prediction, key/shape cache, and string dedup**:
+  Inside non-reviver `JSON.parse`, track per-depth `PredictedObjectShape`
+  (matching raw byte prefixes like `,"id":` verbatim against the prior
+  object at that depth to skip key scanning and transitions), backed by a
+  parse-local key/shape cache and a ~512-entry short string value dedup
+  table (`js/builtins_json.go`). Estimated gain: 25–45% faster `JSON.parse`
+  and 30–50% fewer allocations on homogeneous JSON payloads (estimate).
+  Effort: small. Risk: low (scope caches to one parse; fall back on
+  escapes, duplicate keys, or index keys). Idea from: Ladybird (LibJS).
+
+- **Cached `CopyPlan` for `Object.assign` and `{...obj}` spread**: Cache a
+  small `(fromShape, targetShape) -> (resultShape, moves)` plan on `Shape`
+  (slot 0 reserved for empty `{}` targets) so `{...src}` and
+  `Object.assign({}, src)` jump straight to the final shape and bulk-copy
+  `slots` (`js/object.go`, `builtins_object.go`, `vm_ops.go`). Estimated
+  gain: 3x–8x faster `Object.assign`/spread and 3–10% on VDOM/React
+  workloads (estimate). Effort: small–medium. Risk: low (decline exotic,
+  dictionary, index-key, accessor, or prototype-setter targets).
+  Idea from: Ladybird (LibJS).
+
+- **Unified keyed property cache for `o[k]` and `o[k] = v`**: Expand
+  `vm.pcache` into a 2-way associative `(shape, key.hashCode(), flat)`
+  table serving both `keyedGet` (matching by cached hash/value rather than
+  `*jsString` pointer identity) and `putElem` (existing writable slots and
+  epoch-guarded adds) (`js/vm_ops.go`, `vm.go`). Estimated gain: 25–50%
+  (up to 2x–4x on microbenchmarks) faster string-keyed reads/writes and
+  3–8% on framework/obfuscated code (estimate). Effort: small–medium.
+  Risk: low (keep `noteKeyedAdd`; clear/weaken so dead shapes aren't
+  pinned). Idea from: Ladybird (LibJS), Hermes.
+
+- **String and `numconv` allocation diet**: Shrink `jsString` to 64 B
+  (`int32` lengths), add a 96 B single-alloc `jsStringInline` (header +
+  32 B ASCII), a pre-hashed static common-string pool, and a lazy
+  `utf8Leaf` for trusted UTF-8 Go strings; fast-path `"s" + int` and
+  stack-buffer `numberToString`/`toFixed`/`toPrecision` (falling back to
+  `big.Float` only on exact midpoint ties) (`js/jsstring.go`, `numconv.go`,
+  `vm_ops.go`, `value.go`). Estimated gain: 25–50% faster string+number
+  loops, 5x–20x faster `toFixed`/`toPrecision`, and 10–25% fewer string
+  allocations (estimate). Effort: small–medium. Risk: low. Idea from:
+  Ladybird (LibJS), goja, Boa.
+
+- **Per-window realm and object struct diets**: Combine `&Object` +
+  `&objExtra` into a single-alloc `hostObject` in `NewHostObject`, use
+  `closure2` in `newNativeFunc`, build builtin/host prototypes in pre-sized
+  dictionary/`UniqueShape` mode (trimmed after setup), extend `lazyprop.go`
+  to JS built-ins and remaining `Class.Static`/`Const`, and drop redundant
+  `enumCache.keys` (`js/api.go`, `function.go`, `object.go`, `realm.go`,
+  `lazyprop.go`). Estimated gain: 30–50% smaller per-window realm heap
+  (~2–4 MB saved per window/iframe), 15–25% faster wrapper creation, and
+  ~40% smaller `enumCache` (estimate). Effort: small–medium. Risk: low.
+  Idea from: goja, Boa, Hermes, QuickJS-ng.
+
+- **Setter ICs, `super.x` ICs, and `#private` field ICs**: Cache accessor
+  setters in property ICs and invoke plain JS setters inline
+  (`pushSetterFrame`), add an IC for non-computed `super.x`, and cache
+  `#private` field slots (or store them in `Shape` slots under a skipped
+  `pPrivate` flag) instead of scanning `o.x.priv` in `runSlow` (`js/vm.go`,
+  `vm_ops.go`, `bytecode.go`, `object.go`). Estimated gain: 5–15% on
+  setter/class-heavy code and 3x–6x on `#private` accesses (estimate).
+  Effort: small–medium. Risk: low–medium (skip `pPrivate` in all
+  enumeration/spread/JSON paths if stored in `Shape`). Idea from: Boa,
+  Ladybird (LibJS).
+
+- **Zero-reentry `Array.prototype` callbacks and lightweight `fastGet` host
+  getters**: Run plain JS callbacks of dense `Array.prototype.{forEach,map,
+  filter,find,some,every,reduce}` without nested `enterCall`/`run1`
+  re-entry, and add an optional panic-free `fastGet func(*Runtime, any)
+  (Value, bool)` on `funcData` for hot read-only DOM getters bypassing
+  `Call`/defer setup (`js/builtins_array.go`, `vm_fastcall.go`,
+  `function.go`, `vm_ops.go`, `api.go`, plus `webapi/binding.go`).
+  Estimated gain: 30–60% faster array-callback pipelines and 2x–4x faster
+  hot DOM getter reads (estimate). Effort: medium. Risk: low–medium (hide
+  internal helper frames from `Error.stack`; fall back on brand mismatch).
+  Idea from: Ladybird (LibJS).
+
+- **Small flat `Map`/`Set` and 32-bit `Shape` Bloom filter**: Defer
+  allocating `orderedMap.buckets` until `len(entries) > 8` (linear scan for
+  tiny maps/sets) and keep a 32-bit `bloom` key mask on `Shape` checked
+  before scanning or probing `shapeLineage` (`js/builtins_collections.go`,
+  `object.go`). Estimated gain: 20–40% faster and ~35% smaller small
+  `Map`/`Set`s, and 2x–4x faster negative `Shape.lookup` (estimate).
+  Effort: very small. Risk: very low. Idea from: Ladybird (LibJS).
+
+- **Expanded `ctorProtoCache`, inline `opNew`, and shallow `opGetEnv0`/`1`**:
+  Grow `ctorProtoCache` from 2 to 32–64 weak/clearable entries, inline
+  monomorphic plain-constructor `opNew` in `run1`, and add `opGetEnv0`/
+  `opGetEnv1` (or flat `upvals` past depth 2) to skip env-chain loops
+  (`js/function.go`, `vm.go`, `compiler.go`, `bytecode.go`). Estimated
+  gain: 5–15% on constructor-heavy code and 2–5% on closure-heavy code
+  (estimate). Effort: small. Risk: very low. Idea from: Ladybird (LibJS),
+  QuickJS-ng.
+
+- **Cold bytecode flushing, `[]uint16` bytecode, delta `pc2line`, and
+  module/disk code caching**: Flush idle non-active `FuncCode` bodies/ICs
+  back to `lazyFunc` on idle/memory pressure (preserving `funcs` and
+  `templates`, with exponential backoff), pack `FuncCode.code` into
+  `[]uint16` (wide escape) with delta-encoded `pc2line`, and extend
+  `codecache.go` to ES modules plus an optional verified, fuzzed disk cache
+  (`js/bytecode.go`, `lazy.go`, `codecache.go`, `module.go`, `compiler*.go`,
+  `vm.go`, `stacktrace.go`). Estimated gain: 30–60% less idle code heap
+  (-60–110 MB on 10 tabs), 40–65% smaller bytecode/line tables (-18–25 MB),
+  and 10x–40x faster repeat cold-start compiles with disk caching
+  (estimate). Effort: medium (flushing/modules) to large (`[]uint16`/disk
+  codec). Risk: medium (never flush active/generator frames; strict
+  bounds verification and fuzzing on disk decode). Idea from: Ladybird
+  (LibJS), QuickJS-ng, Hermes.
+
+- **Per-compile string interner, broader constant folding, and
+  `SpecialPropertyCache`**: Intern identifiers/literals per compile unit
+  as `uint32` IDs, extend `foldNumber` to strings/booleans/logical/comma
+  expressions (bounded string length; preserve `(0, eval)`), and add a
+  watchpoint-invalidated per-`Shape` cache for `toJSON`/`then`/
+  `@@toPrimitive`/`@@toStringTag` (`js/syntax/`, `scope.go`,
+  `compiler_expr.go`, `object.go`, `builtins_json.go`, `promise.go`,
+  `conv.go`). Estimated gain: 10–20% faster bundle compile with 15–25%
+  fewer compile allocs, 2–5% CPU on bundled/obfuscated JS, and 15–40%
+  faster meta-protocol ops (estimate). Effort: small (folding/special
+  cache) to medium–large (interner). Risk: low. Idea from: Boa, Ladybird
+  (LibJS), goja.
+
+- **Interned `PropertyKey` atoms and zero-overhead sampling JS profiler**:
+  Interning property keys to 32-bit atoms (with bit-31 tagged array
+  indices) or `unique.Handle[string]` shrinks `shapeProp` 32 B -> 8 B
+  (`js/object.go`, `bytecode.go`, `runtime.go`); separately, piggybacking
+  a `flagProfile` bit onto `rt.interruptFlag` gives a 0%-off-overhead
+  sampling JS profiler outputting pprof (`js/runtime.go`, `vm.go`, new
+  `profiler.go`). Estimated gain: ~25–35 MB less shape heap on shape-heavy
+  pages and 5–12% faster miss/dictionary ops for atoms, plus real JS
+  flamegraphs for freezes (estimate). Effort: large (atoms) / small
+  (profiler). Risk: medium (atoms with cross-runtime `codecache.go`) /
+  very low (profiler). Idea from: QuickJS-ng, Hermes, goja.

@@ -207,3 +207,30 @@ x/image/webp, x/image/bmp). Stdlib encoders/decoders appear only in
   shows rotated).
 - DecodeAll does not orient animation frames (APNG/animated WebP with
   EXIF); the engine shows them unrotated.
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, bounded limits before
+allocation). Gain figures are study estimates to confirm with benchmarks
+before landing.
+
+- **Streaming / progressive scanline decoding for JPEG and PNG**: Add an
+  optional chunk-fed incremental decoder API alongside whole-buffer
+  `DecodeBytes` so JPEG and interlaced PNG images emit completed scanlines
+  and progressive passes as network chunks arrive, tracking completed rows
+  in a bitmask so `engine` can repaint new strips at <= 5–10 Hz on slow
+  links (`imagecodec/imagecodec.go`, `internal/jpeg/`, `internal/png/`).
+  Estimated gain: noticeably faster perceived First Paint / LCP on slow or
+  mobile connections, neutral on fast LANs (estimate). Effort: medium–high.
+  Risk: low–medium (preserve existing 16-scan progressive limit and
+  pre-allocation pixel/memory caps). Idea from: Dillo.
+
+- **Optional 1/2, 1/4, 1/8 JPEG IDCT downscaled decoding**: Add an opt-in
+  reduced-scale IDCT mode for baseline and progressive JPEGs displayed much
+  smaller than their natural dimensions, avoiding full-resolution IDCT CPU
+  and transient full-size pixel buffers (`imagecodec/internal/jpeg/`,
+  `imagecodec.go`; pairs with target-size retention in `engine/TODO.md`).
+  Estimated gain: 50–90% lower transient decode RAM and 2x–4x faster decode
+  for oversized thumbnail JPEGs (estimate). Effort: medium. Risk:
+  low–medium (verify reduced-IDCT pixels against oracle tolerances; never
+  use for canvas, WebGL, or print). Idea from: Dillo.

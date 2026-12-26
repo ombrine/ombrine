@@ -2649,3 +2649,81 @@ worker frame).
   features page). Before a full-page capture, treat the whole page as in
   the viewport for lazy-loading (as Chrome's full-page capture does) and
   wait for those images.
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, bounded work, skipping
+separate GPU compositor processes). Gain figures are study estimates to
+confirm with benchmarks before landing.
+
+- **Header-only image ingestion deferred to viewport**: Instead of eagerly
+  decoding every downloaded image on visible pages (even 10 viewports below
+  the fold), ingest headers only (`imagecodec.DecodeInfo` + existing
+  `placeholderRGBA`) by default and decode pixels eagerly only when
+  `size <= speculativeImageBytes` (e.g. 256 KiB desktop / 64 KiB low-RAM)
+  or `fetchpriority="high"` / box already within `[scrollY - 0.5H,
+  scrollY + 1.5H]`, letting `prepareImages`, `img.decode()`, and
+  `drawImage` decode on demand (`engine/imagebudget.go`, `images.go`,
+  `mobilemem.go`). Estimated gain: 30–70% lower peak decoded-image RAM and
+  20–50% less total image-decode CPU on long/catalog pages, aiding FCP and
+  JS on 2–4 core machines (estimate). Effort: small. Risk: low (decode
+  above-the-fold heroes up to a cap before first paint to avoid pop-in).
+  Idea from: NetSurf.
+
+- **Solid-color (`OneColor` / clear) and opaque bands, 2D tiles, and
+  desktop compositor surfaces**: (A) Classify empty, uniform solid-color,
+  and fully opaque bands so clear/solid bands allocate zero RGBA buffers
+  (4-byte color only) and opaque bands copy instead of alpha-blending;
+  (B) split bands into 2D tiles (e.g. `512x256` device px) so horizontal
+  scrolls reuse tiles; (C) extend `VideoLayerer`/`companim.go` so desktop
+  `<video>` and opaque `<canvas>` composite directly on the compositor
+  goroutine with cutout checks (`engine/tiles.go`, `compositor.go`,
+  `layout/bands.go`, `layout/videolayer.go`). Estimated gain: 20–40% lower
+  tile RAM and 15–30% faster compositing on sparse/multi-layer pages (A),
+  no horizontal-scroll cache drops (B), and large main-loop paint savings
+  during desktop video playback (C) (estimate). Effort: small (A), medium
+  (B), medium–high (C). Risk: low (A) / medium (B–C; fix `gfx/text/draw.go`
+  half-pixel rounding before 2D tiles). Idea from: Ladybird (Compositor),
+  WebRender (Servo).
+
+- **Compositor `opacity` animations, caret overlay, and read-only off-loop
+  hover**: Extend `companim.go` to animate pure `opacity` (and `transform`
+  + `opacity`) sprites on the compositor goroutine; move text caret blinks
+  to a tiny `compCaret` overlay on `compCommit` (like `compBar`) so 500 ms
+  blinks never wake `renderStep` or disable compositor animations; add a
+  read-only cursor/hover check when no hit-chain element matches `:hover`
+  or pointer listeners (`engine/companim.go`, `compositor.go`, `render.go`,
+  `input.go`, `layout/companim.go`). Estimated gain: near-100% reduction in
+  main-loop frame work for pure `opacity` animations and caret blinks, plus
+  snappier cursor updates during JS stalls (estimate). Effort: small
+  (caret), small–medium (`opacity`), medium (off-loop hover). Risk: low
+  (caret/`opacity`; fall back on `0 <-> >0` hit-test/backdrop edges) /
+  medium (hover). Idea from: WebRender (Servo), Ladybird (LibWeb /
+  Compositor).
+
+- **Auto-detected low-RAM mode, abandoned-graph GC hints, and non-script
+  layout abort**: Activate `mobilemem.go` budget scaling automatically on
+  desktop/SBC machines with `<= 4 GiB` RAM (and expose scaling for
+  `layout/shadowcache.go` and `internal/scratch` caps), skip layout for
+  hidden tabs until visible or queried, poll a page-level abort flag in
+  `layout`/`style` outside script so `StopOutOfMemory`/close stops
+  pathological layouts immediately, and signal `internal/gctune` on
+  navigation/tab close/allocation-rate drop (under its 5 s rate limiter)
+  while flushing idle JS caches (`engine/mobilemem.go`, `render.go`,
+  `nav.go`, `layout/interrupt.go`, `internal/gctune`). Estimated gain:
+  stable operation without OOM on 512 MiB–2 GiB devices, lower post-nav
+  RSS / `memWalker` stalls, and no multi-second uninterruptible layout
+  hangs (estimate). Effort: small. Risk: low. Idea from: NetSurf, Dillo,
+  Ladybird (LibGC).
+
+- **Target-size decoded-image retention and early header dimension sizing**:
+  Downsample oversized photos shown at <= half natural size on decode and
+  retain only the target-sized bitmap (keying `paintCache` so it survives
+  full-bitmap eviction while `enc` re-decodes full resolution on zoom,
+  canvas, WebGL, or print), and sniff `(w, h)` from the first 4–16 KiB of
+  `netload.FetchStream` for large `<img>` fetches to reserve layout space
+  early (`engine/images.go`, `imagebudget.go`, `paintcache.go`). Estimated
+  gain: 50–90% less RAM for oversized/thumbnail photos and zero late layout
+  shift for unsized `<img>` tags on slow links (estimate). Effort: small
+  (early sniff) / medium (target-size retention). Risk: low. Idea from:
+  Dillo.

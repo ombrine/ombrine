@@ -439,3 +439,46 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
   playback profile. A cache shared across canvases (a SetClipCache like
   SetMipCache, keyed as now; the engine would keep one per document and
   lock it if bands paint in parallel) would make them hits.
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, no SIMD assembly, no
+in-process GPU drivers, never execute TrueType bytecode). Gain figures
+are study estimates to confirm with benchmarks before landing.
+
+- **9-patch rounded-rect clip segmentation and shared clip cache**:
+  Decompose axis-aligned rounded-rect clips into 9 segments so only the
+  4 small corner rects rasterize alpha masks while the center and straight
+  edge bands use unmasked rect clips, and add a per-document `SetClipCache`
+  (like `SetMipCache`) so tile-band canvases reuse rounded clip masks
+  across frames (`gfx/clip.go`, `lazyclip.go`, `canvas.go`,
+  `engine/paintcache.go`; pairs with 9-patch box shadows in
+  `layout/TODO.md`). Estimated gain: 8–11% CPU reduction on rounded-corner
+  video/card repaint frames and major drop in `lazyMask` allocations
+  (~0.5 GB in perfbench) (estimate). Effort: small–medium. Risk: low (fall
+  back for non-axis-aligned transforms or overlapping radii; verify with
+  `TestLazyClipMatchesEager`). Idea from: WebRender (Servo).
+
+- **Pointer-free compact `text.Glyph` struct diet (80 B -> ~28–32 B)**:
+  Move the 16-byte `Face` interface and `Size` off every `text.Glyph` to
+  the enclosing run/segment and pack `X`, `Y`, `Advance`, `XOffset`,
+  `YOffset` as `float32` plus `int32` `Cluster` and `uint32` `ID`
+  (`gfx/text/shape.go`, `shapecache.go`, `layout/inline.go`,
+  `layout/painttext.go`). Putting `[]Glyph` in Go `noscan` spans removes
+  GC scanning and triples `shapeCache` capacity. Estimated gain: 2.5x–2.8x
+  smaller glyph heap (~115 MB -> ~40 MB on 70k-element pages), 2.5x–3x
+  higher `shapeCache` hit rate on Wikipedia, and 15–25% lower text-layout
+  GC CPU (estimate). Effort: medium. Risk: low (verify `float32` accuracy
+  against oracle tests; keep multi-face splitting and `aliased` sharing).
+  Idea from: NetSurf (LibCSS), Blitz.
+
+- **Compact opaque pixel storage (`RGB24` / `Gray8`) with opaque blitting**:
+  Add a pure-Go `gfx.RGB24` (3 B/px) and native `*image.Gray` (1 B/px)
+  source path alongside `*image.RGBA` for opaque images >= 64 KiB, using
+  an opaque copy/resample path with zero alpha premultiplication or
+  `srcOver` blending (`gfx/image.go`, `draw.go`, `mip.go`, and
+  `engine/imagebudget.go`). Estimated gain: 25% less decoded-image RAM for
+  opaque photos (75% for grayscale) and 5–15% faster image-heavy raster
+  stripes (estimate). Effort: medium. Risk: low (benchmark 3-byte stride
+  loads vs 4-byte aligned opaque RGBA for small icons before opting them
+  in). Idea from: Dillo.

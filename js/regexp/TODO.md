@@ -111,3 +111,43 @@
   because a lastIndex inside a surrogate pair is moved back one unit.
 - `SetStepLimit`, `SetInterrupt` and `SetStackLimit` mutate the Regexp. Call them
   before sharing it across goroutines.
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, no JIT, bounded compile
+and execution). Gain figures are study estimates to confirm with
+benchmarks before landing.
+
+- **Compact 16-byte regexp bytecode with side tables**: Replace the
+  ~200-byte `inst` struct with a 16-byte fixed struct (`op`, `flags`,
+  `a`, `b`, `c` int32 indices) or packed byte stream backed by side tables
+  on `Regexp` (`classes`, `strs`, `charSets`, `stars`, `refs`, `altTables`),
+  keeping the first literal code unit inline for fast rejection
+  (`js/regexp/compile.go`, `vm.go`, `regexp.go`). Estimated gain: 8x–12x
+  smaller compiled programs (shrinking the 2M-instruction worst-case cap
+  from ~360 MB to ~30 MB) and 15–35% faster VM throughput from cache
+  density (estimate). Effort: medium. Risk: low. Idea from: Ladybird
+  (LibRegex), QuickJS-ng (libregexp), Hermes.
+
+- **Required-literal prefilter, trailing anchor reject, and
+  `LiteralAlternatives` dispatch table**: Extract a bounded common
+  required literal across disjunctions (`strings.Index` O(n) prefilter),
+  trailing literals/ASCII bitmaps for `$`-anchored patterns, a 128-entry
+  ASCII jump table (`opAltTable`) replacing split chains of >= 8 literal
+  branches, and `same_matcher_suffix_min` on `opStar` for consecutive
+  identical loops (`a+a+`) (`js/regexp/compile.go`, `ascii.go`, `vm.go`).
+  Estimated gain: 10x–1000x faster on non-matching inputs (making patterns
+  like `,\S+(@|%40)\S+` linear on misses) and 15–40% faster multi-branch
+  tokenizers (estimate). Effort: medium. Risk: low (bound LCS intersection
+  to e.g. 64 code units / 16 runs). Idea from: Ladybird (LibRegex).
+
+- **Lazy capture-slot reset, loop-entry constraints, `Validate`, and batch
+  `FindAll`**: Reset only capture slots dirtied since the previous start
+  position instead of zeroing all `m.slots` on every miss, attach
+  `firstSet`/`NonASCII` constraint bits to loop entries (`opRepStart`) so
+  ASCII runs skip non-ASCII branches in O(1), add a validate-only
+  `Validate(pattern, flags)` entry for `js/scope.go`, and add an internal
+  `FindAll` loop for pristine `/g` operations (`js/regexp/vm.go`,
+  `compile.go`, `regexp.go`). Estimated gain: 15–35% faster multi-group
+  tokenizers and less compile work on unused regexp literals (estimate).
+  Effort: small–medium. Risk: low. Idea from: Ladybird (LibRegex), Hermes.

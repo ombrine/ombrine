@@ -80,6 +80,27 @@ go run ./cmd/browser -headless -dump-dom https://example.com/ > dom.html
 For timings per phase, `cmd/perfbench` records engine spans through
 `engine.Config.Tracer` and CPU profiles (see `internal/perfbench/doc.go`).
 
+## Performance work and package TODOs
+
+Open performance and memory work lives in each package's `TODO.md` alongside
+its profiling notes and invariants — start with `js/TODO.md`,
+`js/regexp/TODO.md`, `css/TODO.md` (which also covers `style/`),
+`layout/TODO.md`, `gfx/TODO.md`, `engine/TODO.md`, `imagecodec/TODO.md`,
+`dom/TODO.md`, `netload/TODO.md`, and `webapi/TODO.md`. Each has an
+"Ideas from other engines" section merging pure-Go, no-JIT techniques
+studied from independent browsers and JS engines.
+
+Because Ombrine runs on Go's precise garbage collector with no JIT and no
+C libraries in the browser process, the highest-leverage levers differ from
+C++/Rust engines: cutting Go GC pointer-scan density and allocations
+(compact values and structs, `noscan` numeric and glyph slices, weak shape
+transitions, deferred viewport image decoding), improving interpreter
+inline caches and watchpoints, caching style/layout/clip/shadow work, and
+coarse-grained goroutine parallelism. Techniques that do not fit our rules
+or runtime — JIT compilers, assembly interpreters, hiding Go pointers in
+8-byte NaN-boxed integers, custom moving GCs, in-process GPU rendering
+drivers, and TrueType bytecode hinting — are intentionally left out.
+
 ## Debugging
 
 ### In the browser

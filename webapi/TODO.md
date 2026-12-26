@@ -1797,3 +1797,24 @@ in chromeshells.go.
   code/HTML/attribute sinks. Skipped rules are counted in
   `Window.ScriptletStats().SkippedExecutable` and reported via
   `Options.OnSkippedScriptlet`.
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, no `unsafe` struct-offset
+reads). Gain figures are study estimates to confirm with benchmarks before
+landing.
+
+- **Opt hot read-only DOM getters into `js` lightweight `fastGet`**: Once
+  `js` adds an optional panic-free `fastGet func(*Runtime, any) (Value,
+  bool)` hook on `funcData` (see `js/TODO.md`), opt the top ~20–30 trivial
+  read-only DOM getters (`nodeType`, `nodeName`, `parentNode`,
+  `firstChild`, `lastChild`, `nextSibling`, `previousSibling`,
+  `ownerDocument`, `tagName`, `id`, `className`, simple `textContent`) into
+  it, bypassing `wrapFn` (`defer recover()`, `Call` struct, native stack
+  frame) and returning `(_, false)` on brand mismatch to throw the normal
+  WebIDL `TypeError` (`webapi/binding.go`, `dom_node.go`,
+  `dom_element.go`). Estimated gain: 2x–4x faster per DOM property read in
+  traversal-heavy frameworks when paired with prototype watchpoints
+  (estimate). Effort: medium. Risk: low (keep anything that can throw,
+  allocate unboundedly, or panic on the normal `wrapFn` path). Idea from:
+  Ladybird (LibJS / LibWeb).

@@ -1921,3 +1921,116 @@ animation frame on that page (lab Zen3, 60 steps/s):
 - The memo costs 56 bytes per display item of a painted tree. The engine
   drops it when a page is hidden and when a tree is replaced
   (DropPaintMemos).
+
+## Ideas from other engines (2026-12-26)
+
+Merged from independent-engine studies (pure Go, bounded work, skipping
+fixed-point rewrites and GPU-only paths). Gain figures are study estimates
+to confirm with benchmarks before landing.
+
+- **9-patch box-shadow mask cache (outer and inset)**: Key cached blurred
+  box-shadow masks by `(radii, blurSigma, clipMode, dpr)` over a minimal
+  `2*(maxRadius + 3σ) + 2` rectangle rather than full box `(w, h)`,
+  stretching the 4 edges and skipping the hollow center for outer shadows,
+  and cache inset shadows the same way (`layout/shadowcache.go`,
+  `layout/paintborder.go`; pairs with 9-patch rounded clips in
+  `gfx/TODO.md`). Estimated gain: 5x–30x lower box-shadow blur CPU and
+  10x–50x lower shadow-cache memory across differently sized cards/panels
+  (estimate). Effort: small–medium. Risk: low (fall back to full-size blur
+  when `2*(maxR + 3σ) >= w` or `h`, or under non-axis-aligned transforms;
+  verify with `TestShadowCacheMatchesUncached`). Idea from: WebRender
+  (Servo).
+
+- **Partial relayout boundaries (subtree-isolated relayout)**: Classify
+  layout-isolated roots (definite-size `contain: layout size` / clipped
+  BFCs, abspos/fixed boxes with saved inputs, in-flow `<svg>` viewports,
+  with no escaping abspos/fixed descendants or anchor fallbacks); when all
+  dirty nodes stay inside one root, relayout only that root from its saved
+  `Box.lc` inputs and splice overflow and display items in place
+  (`layout/incremental.go`, `prebuild.go`, `overflow.go`, `display.go`).
+  Estimated gain: 5x–20x faster forced relayouts (~10–25 ms -> 1–3 ms on
+  13k-element pages) inside modals, panels, and virtualized lists
+  (estimate). Effort: large. Risk: high (escaping abspos, counters,
+  baselines, and ancestor overflow; fall back to full `Relayout` whenever
+  isolation breaks). Idea from: Ladybird (LibWeb), Servo.
+
+- **Cached width-independent `PreparedInlineContent` and tail-only wrap**:
+  Separate inline formatting into cached width-independent preparation
+  (whitespace collapse, UAX #14 breaks, bidi, OpenType shaping, baseline
+  extents) surviving across intrinsic probes, flex/grid retries, scrollbar
+  passes, and resizes, plus width-dependent line breaking; keep `mmCache`
+  on height-only edits and optionally rewrap only from `wrapRef` when
+  appending to simple float-free LTR blocks (`layout/inline.go`,
+  `intrinsic.go`, `box.go`, `incremental.go`). Estimated gain: 25–45%
+  faster resizes and multi-pass text layouts, 15–30% faster initial
+  flex/grid layouts, and 2x–5x faster streaming appends (estimate). Effort:
+  medium (`PreparedInlineContent`/`extremesDirty`) to high (tail-only
+  wrap). Risk: low–medium (invalidate on font/text/style/`::first-line`;
+  bound cache bytes; keep tail wrap off for floats/bidi/justify).
+  Idea from: Ladybird (LibWeb), Dillo.
+
+- **Multi-slot observation-driven layout/intrinsic caches and `FlowMemo`**:
+  Keep a dedicated `final` layout slot separate from a lazily allocated
+  4–8 slot measure cache with clock-hand LRU (ending 2-state measure vs
+  row-height thrashing in table cells and flex/grid items), add a 1-byte
+  observed-input mask on `layoutEntry` and intrinsic caches so unobserved
+  `cbW`/`cbH` changes still hit, and add a compact `FlowMemo` for O(1)
+  vertical repositioning of unchanged non-BFC blocks (`layout/incremental.go`,
+  `fcglue.go`, `sizecache.go`, `intrinsic.go`, `block.go`,
+  `table/layout.go`). Estimated gain: 15–50% faster layout and incremental
+  relayout on nested grid/flex/table and scroll-linked pages (estimate).
+  Effort: small–medium. Risk: low–medium (guard every unobserved bit with
+  `FuzzIncremental`). Idea from: Taffy, Ladybird (LibWeb).
+
+- **Spatial Y-bucket band index, memoized `groupBounds`, and chunked
+  display lists**: Build a lazy per-spatial-node Y-bucket index of
+  top-level display items/effect groups (like `hitindex.go`) and memoize
+  `painter.groupBounds` per `(dl.gen, transform, spatialGen)` so band
+  paints stop scanning the whole list; retain per-stacking-context display
+  chunks and hoisted stacking-context lists on carried boxes so
+  `buildDisplayList` copies clean subtrees verbatim (`layout/display.go`,
+  `paint.go`, `bands.go`, `spatial.go`). Estimated gain: 40–60% faster
+  sequential band recording, ~8% CPU saved on frequent-repaint pages, and
+  30–80% faster incremental display-list rebuilds (estimate). Effort:
+  small–medium (Y-buckets/`groupBounds`) to medium–large (chunks). Risk:
+  low–medium (cut chunks at stacking contexts / self-contained BFCs to keep
+  CSS Appendix E paint order). Idea from: WebRender (Servo), Ladybird
+  (LibWeb), Blitz.
+
+- **General front-to-back opaque rectangle occlusion culling**: Extend
+  `layout/occlude.go` beyond playing `<video>` frames to collect up to
+  16–32 large, opaque, axis-aligned `dBox` (inscribed inner rect for
+  rounded corners) and opaque `dReplaced` images outside effect groups,
+  skipping earlier items hidden behind modals, banners, sticky headers, and
+  full-bleed sections (`layout/occlude.go`, `layout/paint.go`). Estimated
+  gain: 10–30% faster viewport/band rasterization on layered pages, <0.1 ms
+  overhead when capped (estimate). Effort: small. Risk: low (strictly
+  require `alpha == 255`, `opacity == 1`, no filter/mask/blend/backdrop
+  above, axis-aligned transform). Idea from: WebRender (Servo).
+
+- **Coarse-grained parallel text shaping and independent-subtree layout**:
+  Phase 1: pre-shape dirty IFCs across `min(GOMAXPROCS, 4..8)` goroutines
+  when >= 16 IFCs or >= 8 KiB text need shaping (with concurrency-safe
+  `gfx/text` shape cache). Phase 2: fork independent BFC, flex, grid, and
+  table-cell subtrees once `subtreeSize >= 64–128` and `activeFloats == 0`,
+  merging per-worker `absq` and atomic `work` budgets in DOM order after
+  join (`layout/layout.go`, `inline.go`, `block.go`, `flex/flex.go`,
+  `grid/grid.go`, `table/layout.go`, `gfx/text/shapecache.go`). Estimated
+  gain: 1.5x–2.5x faster cold shaping and 1.4x–2.5x faster cold layout on
+  4–8 cores (estimate). Effort: medium (Phase 1) / large (Phase 2). Risk:
+  medium–high (data races, deterministic ordering, interrupt polling; test
+  with `-race -cpu 1,2,8`). Idea from: Blitz, Servo, Ladybird (LibWeb),
+  Ekioh Flow.
+
+- **Display-list (`dl.items`) recycling and modest `Box` slab allocation**:
+  Recycle `dl.items` slices via an explicit `Tree.Release()` into
+  `internal/scratch` / lineage spare slot once the engine drops old trees
+  (and move rare `dPush` effect fields to a side table, shrinking `ditem`
+  128 B -> ~96 B), and allocate fresh `Box`es from 32–64-box slabs copying
+  lone carried survivors out of mostly-dead slabs (`layout/display.go`,
+  `build.go`, `engine/render.go`, `internal/scratch`). Estimated gain:
+  15–30% fewer layout allocations (~2 GB `dl.items` + ~1.1 GB `newBox` in
+  perfbench) and 10–15% lower Layout + GC CPU (estimate). Effort: medium.
+  Risk: low–medium (only release after tiles/compositor/vpcache drop old
+  trees; prevent slab pinning on carried boxes). Idea from: NetSurf, Dillo,
+  Blitz.
