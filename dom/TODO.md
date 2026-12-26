@@ -152,9 +152,9 @@
 
 ## Requests from engine (password manager, engine/autofill.go)
 
-- An element state for autofilled fields so `:autofill` and
-  `:-webkit-autofill` can match: the engine would set it when it fills a
-  field and clear it on the next user or script edit of the value.
+- (done, 2026-12-25) `dom.StateAutofill` is now a stored state flag settable
+  via `SetState(dom.StateAutofill, true/false)` (mapped in `style/invalidate.go`
+  `stateMap`), and automatically cleared by `SetValue` and `ResetFormControl`.
 
 ## Request from media pipeline (2026-12-23)
 - `IsFocusableByDefault`: `<video controls>` / `<audio controls>` should be focusable (Chromium:

@@ -1458,6 +1458,7 @@ var stateMap = [...]struct {
 	{dom.StateTarget, []css.ElementState{css.StateTarget}},
 	{dom.StateDefined, []css.ElementState{css.StateDefined}},
 	{dom.StateModal, []css.ElementState{css.StateModal}},
+	{dom.StateAutofill, []css.ElementState{css.StateAutofill}},
 	{dom.StateFullscreen, []css.ElementState{css.StateFullscreen}},
 }
 

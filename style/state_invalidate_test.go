@@ -38,3 +38,36 @@ func TestFullscreenIncrementalInvalidation(t *testing.T) {
 		t.Fatalf("after fullscreen off color = %v, want rgb(1,1,1)", got)
 	}
 }
+
+func TestAutofillIncrementalInvalidation(t *testing.T) {
+	src := `<!DOCTYPE html><style>
+		#inp { color: rgb(2,2,2); }
+		#inp:autofill { color: rgb(40,50,60); }
+		#inp:-webkit-autofill { padding-right: 11px; }
+		#wrap:has(#inp:autofill) { margin-bottom: 13px; }
+	</style><body><div id=wrap><input id=inp value="a"></div></body>`
+	doc := html.ParseString(src, html.ParseOptions{})
+	r := newFullyTracked(doc)
+	styleAll(doc, r)
+
+	inp := doc.GetElementByID("inp")
+	u0 := doc.UnrecordedVersion()
+
+	inp.SetState(dom.StateAutofill, true)
+	if doc.UnrecordedVersion() != u0 {
+		t.Fatal("SetState(StateAutofill) bumped UnrecordedVersion")
+	}
+	styleAll(doc, r)
+	compareAll(t, "autofill on", doc, r)
+	if got := r.Style(inp).Color; got.R != 40 || got.G != 50 || got.B != 60 {
+		t.Fatalf(":autofill color = %v, want rgb(40,50,60)", got)
+	}
+
+	// Clearing via SetValue clears :autofill and incrementally restyles.
+	_ = inp.SetValue("user-edit")
+	styleAll(doc, r)
+	compareAll(t, "autofill cleared by SetValue", doc, r)
+	if got := r.Style(inp).Color; got.R != 2 || got.G != 2 || got.B != 2 {
+		t.Fatalf("after SetValue color = %v, want rgb(2,2,2)", got)
+	}
+}

@@ -340,12 +340,18 @@ func (n *Node) SetValue(v string) error {
 			f := n.formData()
 			f.value = n.sanitizeInputValue(t, v)
 			f.valueDirty = true
+			if n.State&StateAutofill != 0 {
+				n.SetState(StateAutofill, false)
+			}
 			n.OwnerDocument.formStateChanged(n, formValueStates)
 		}
 	case "textarea":
 		f := n.formData()
 		f.value = normalizeNewlines(v)
 		f.valueDirty = true
+		if n.State&StateAutofill != 0 {
+			n.SetState(StateAutofill, false)
+		}
 		n.OwnerDocument.formStateChanged(n, formValueStates)
 	case "select":
 		found := false
@@ -358,6 +364,9 @@ func (n *Node) SetValue(v string) error {
 			} else {
 				f.selected = false
 			}
+		}
+		if n.State&StateAutofill != 0 {
+			n.SetState(StateAutofill, false)
 		}
 		n.OwnerDocument.formStateChanged(n, StateChecked|StateValid|StateInvalid)
 	default:
@@ -408,6 +417,9 @@ func (n *Node) ResetFormControl() {
 			f.selectedDirty = false
 		}
 		n.formData().needsSelectedness = true
+	}
+	if n.State&StateAutofill != 0 {
+		n.SetState(StateAutofill, false)
 	}
 	n.OwnerDocument.formStateChanged(n, StateChecked|StateIndeterminate|formValueStates)
 }

@@ -36,3 +36,51 @@ func TestFullscreenState(t *testing.T) {
 		t.Fatal("StateFullscreen not cleared")
 	}
 }
+
+func TestAutofillState(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html><div id=d><input id=i value="a"><textarea id=ta>b</textarea><select id=s><option value="1">1</option><option value="2">2</option></select></div>`, html.ParseOptions{})
+	inp := doc.GetElementByID("i")
+	ta := doc.GetElementByID("ta")
+	sel := doc.GetElementByID("s")
+
+	if st, ok := dom.StateByName("autofill"); !ok || st != dom.StateAutofill {
+		t.Fatalf("StateByName(autofill) = (%v, %v), want (%v, true)", st, ok, dom.StateAutofill)
+	}
+
+	var notified []dom.ElementState
+	doc.AddStateObserver(func(_ *dom.Node, ch dom.ElementState) {
+		notified = append(notified, ch)
+	})
+	u0 := doc.UnrecordedVersion()
+
+	inp.SetState(dom.StateAutofill, true)
+	if !inp.HasState(dom.StateAutofill) || !inp.Adapter().StateByName("autofill") {
+		t.Fatal("StateAutofill not set")
+	}
+	if doc.UnrecordedVersion() != u0 {
+		t.Errorf("observed SetState(StateAutofill) bumped UnrecordedVersion")
+	}
+	if len(notified) != 1 || notified[0] != dom.StateAutofill {
+		t.Errorf("autofill notifications = %v, want [StateAutofill]", notified)
+	}
+	// Editing or resetting a form control clears autofill state.
+	_ = inp.SetValue("typed")
+	if inp.HasState(dom.StateAutofill) {
+		t.Error("SetValue on input did not clear StateAutofill")
+	}
+	ta.SetState(dom.StateAutofill, true)
+	_ = ta.SetValue("edited")
+	if ta.HasState(dom.StateAutofill) {
+		t.Error("SetValue on textarea did not clear StateAutofill")
+	}
+	sel.SetState(dom.StateAutofill, true)
+	_ = sel.SetValue("2")
+	if sel.HasState(dom.StateAutofill) {
+		t.Error("SetValue on select did not clear StateAutofill")
+	}
+	inp.SetState(dom.StateAutofill, true)
+	inp.ResetFormControl()
+	if inp.HasState(dom.StateAutofill) {
+		t.Error("ResetFormControl did not clear StateAutofill")
+	}
+}

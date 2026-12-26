@@ -63,7 +63,7 @@ const (
 )
 
 const storedStates = StateHover | StateActive | StateFocus | StateFocusVisible |
-	StateFocusWithin | StateVisited | StateTarget | StateFullscreen
+	StateFocusWithin | StateVisited | StateTarget | StateAutofill | StateFullscreen
 
 var stateNames = map[string]ElementState{
 	"hover": StateHover, "active": StateActive, "focus": StateFocus,
@@ -90,7 +90,7 @@ func StateByName(name string) (ElementState, bool) {
 // Stored flags are read from Node.State; the others are computed.
 func (n *Node) HasState(s ElementState) bool {
 	switch s {
-	case StateHover, StateActive, StateFocus, StateFocusVisible, StateFocusWithin, StateTarget, StateFullscreen:
+	case StateHover, StateActive, StateFocus, StateFocusVisible, StateFocusWithin, StateTarget, StateAutofill, StateFullscreen:
 		return n.State&s != 0
 	}
 	return n.Type == ElementNode && n.computedState(s)
