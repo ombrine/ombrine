@@ -206,7 +206,7 @@ type cpdPattern struct {
 	end, begin   string // end chars of the first part, begin chars of the second
 	endF, beginF flag   // optional flag conditions
 	endZero      bool   // "0": the first part is an unaffixed stem
-	repl         string // replacement (simplified patterns are not supported: such entries are skipped)
+	repl         string // optional replacement for simplified compound forms
 }
 
 type ruleItem struct {
@@ -315,6 +315,7 @@ type aff struct {
 	checkCase       bool
 	moreSuffixes    bool
 	cpdPatterns     []cpdPattern
+	hasCpdRepl      bool
 	cpdRules        [][]ruleItem
 	ruleFlags       map[flag]bool
 	fullStrip       bool
@@ -910,9 +911,7 @@ func (a *aff) addCpdPattern(f []string) {
 	}
 	if len(f) >= 3 && !strings.HasPrefix(f[2], "#") {
 		p.repl = f[2]
-	}
-	if p.repl != "" {
-		return // simplified compound forms are not supported
+		a.hasCpdRepl = true
 	}
 	a.cpdPatterns = append(a.cpdPatterns, p)
 }

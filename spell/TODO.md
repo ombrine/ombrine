@@ -5,8 +5,10 @@ suite_test.go, run with SPELL_HUNSPELL_TESTS=<hunspell tests dir>):
 
 - COMPLEXPREFIXES (right-to-left affixing: complexprefixes, complexprefixes2,
   complexprefixesutf).
-- CHECKCOMPOUNDPATTERN replacements (the optional third field) and the
-  remaining checkcompoundpattern2/3/4/6/7 edge cases.
+- CHECKCOMPOUNDPATTERN replacements (the optional third field): done
+  (2026-12-25) in `spell/aff.go` and `spell/check.go`; remaining
+  checkcompoundpattern2/3/4/6/7 edge cases still need verification against
+  the Hunspell suite.
 - Hungarian-specific compounding (hu), the nepali case, alias3 (AM morphology
   aliases combined with complex prefixes).
 - Morphological analysis/generation (st:, is:, ... fields are parsed and

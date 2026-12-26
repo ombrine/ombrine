@@ -698,6 +698,31 @@ func (d *Dict) compoundCheck(st *checkState, word string, wordnum, wnum int, two
 			}
 		}
 	}
+	if a.hasCpdRepl {
+		for ri := 1; ri < n; ri++ {
+			if st.budget <= 0 {
+				return hit{}, false
+			}
+			i := offs[ri]
+			for idx := range a.cpdPatterns {
+				p := &a.cpdPatterns[idx]
+				if p.repl == "" || !strings.HasPrefix(word[i:], p.repl) {
+					continue
+				}
+				part := word[:i] + p.end
+				rest := p.begin + word[i+len(p.repl):]
+				if len(part)+len(rest) > maxWordBytes || len(rest) >= len(word) {
+					continue
+				}
+				if runeCount(part) < cmin || runeCount(rest) < cmin {
+					continue
+				}
+				if h, ok := d.compoundSplitParts(st, word, part, rest, i, i, p, wordnum, wnum, twoOnly); ok {
+					return h, true
+				}
+			}
+		}
+	}
 	return hit{}, false
 }
 
@@ -708,8 +733,14 @@ func (d *Dict) compoundSplit(st *checkState, word string, i, wordnum, wnum int, 
 // compoundSplitAt checks word[:i] as a compound part and word[j:] as the
 // rest (j < i for simplified triple letters).
 func (d *Dict) compoundSplitAt(st *checkState, word string, i, j, wordnum, wnum int, twoOnly bool) (hit, bool) {
+	return d.compoundSplitParts(st, word, word[:i], word[j:], i, j, nil, wordnum, wnum, twoOnly)
+}
+
+// compoundSplitParts checks part as a compound part and rest as the
+// remaining compound. When replPat is non-nil, the split comes from a
+// 3-field CHECKCOMPOUNDPATTERN replacement at byte offset i.
+func (d *Dict) compoundSplitParts(st *checkState, word, part, rest string, i, j int, replPat *cpdPattern, wordnum, wnum int, twoOnly bool) (hit, bool) {
 	a := d.a
-	part := word[:i]
 	var first hit
 	found := false
 	stop := false
@@ -785,6 +816,14 @@ func (d *Dict) compoundSplitAt(st *checkState, word string, i, j, wordnum, wnum 
 			return hit{}, false
 		}
 	}
+	if replPat != nil {
+		if replPat.endF != 0 && !joinHas(first, replPat.endF) {
+			return hit{}, false
+		}
+		if replPat.endZero && !(first.root != "" && strings.HasSuffix(part, first.root)) {
+			return hit{}, false
+		}
+	}
 	if first.fs.has(a.compoundRoot) {
 		wordnum++
 	}
@@ -794,15 +833,22 @@ func (d *Dict) compoundSplitAt(st *checkState, word string, i, j, wordnum, wnum 
 	if !okFirst {
 		return hit{}, false
 	}
-	if a.checkTriple && i < len(word) && word[i-1] == word[i] && ((i > 1 && word[i-1] == word[i-2]) || (i+1 < len(word) && word[i-1] == word[i+1])) && i == j {
-		return hit{}, false
+	if replPat == nil {
+		if a.checkTriple && i < len(word) && word[i-1] == word[i] && ((i > 1 && word[i-1] == word[i-2]) || (i+1 < len(word) && word[i-1] == word[i+1])) && i == j {
+			return hit{}, false
+		}
+		if a.checkCase && i < len(word) && cpdCaseBad(word, i, a.turkic) {
+			return hit{}, false
+		}
 	}
-	if a.checkCase && i < len(word) && cpdCaseBad(word, i, a.turkic) {
-		return hit{}, false
-	}
-	rest := word[j:]
 	if rest == "" {
 		return hit{}, false
+	}
+	patOK := func(h2 hit) bool {
+		if replPat != nil {
+			return replPat.beginF == 0 || joinHas(h2, replPat.beginF)
+		}
+		return !d.cpdPatBad(word, i, first, h2)
 	}
 	maxOK := func(wn int) bool { return a.compoundWordMax == -1 || wn+1 < a.compoundWordMax }
 	// the rest as a single dictionary word
@@ -825,7 +871,7 @@ func (d *Dict) compoundSplitAt(st *checkState, word string, i, j, wordnum, wnum 
 	if sfound && (second.fs.has(a.forbidden) || second.fs.has(a.onlyUpcase)) {
 		return hit{}, false
 	}
-	if sfound && maxOK(wordnum) && !d.cpdPatBad(word, i, first, second) && !(a.checkDup && second.root == first.root) {
+	if sfound && maxOK(wordnum) && patOK(second) && !(a.checkDup && second.root == first.root) {
 		if (a.checkRep && d.cpdRepBad(st, word)) || bad || d.cpdWordPairBad(st, word) {
 			return hit{}, false
 		}
@@ -840,7 +886,7 @@ func (d *Dict) compoundSplitAt(st *checkState, word string, i, j, wordnum, wnum 
 	if !ok2 && a.compoundEnd != 0 {
 		h2, ok2 = d.affixCheck(st, rest, a.compoundEnd, cpdEnd, 0)
 	}
-	if ok2 && d.cpdPatBad(word, i, first, h2) {
+	if ok2 && !patOK(h2) {
 		ok2 = false
 	}
 	if ok2 && affixHas(h2, a.compoundForbid) {
@@ -865,13 +911,13 @@ func (d *Dict) compoundSplitAt(st *checkState, word string, i, j, wordnum, wnum 
 	// three or more parts
 	if !twoOnly && wordnum+2 < 100 && wnum+1 < 100 {
 		if h3, ok3 := d.compoundCheck(st, rest, wordnum+1, wnum+1, false); ok3 {
-			if d.cpdPatBad(word, i, first, h3) {
+			if !patOK(h3) {
 				return hit{}, false
 			}
 			if (a.checkRep && d.cpdRepBad(st, word)) || d.cpdWordPairBad(st, word) {
 				return hit{}, false
 			}
-			if h3.root != "" && strings.HasPrefix(rest, h3.root) {
+			if replPat == nil && h3.root != "" && strings.HasPrefix(rest, h3.root) {
 				// the first two parts alone must not be a REP fault or a word pair
 				two := word[:j+len(h3.root)]
 				if (a.checkRep && d.cpdRepBad(st, two)) || d.cpdWordPairBad(st, two) {
