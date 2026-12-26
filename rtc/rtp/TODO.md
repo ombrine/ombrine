@@ -18,9 +18,7 @@
 - Simulcast/SVC captures (three rids; L1T3 VP9/AV1 with the dependency descriptor) for the corpus.
 
 ## Requests to other seats
-- LEAD-PC (rtc/pc): demux incoming RTP with rtp.StreamBinder (MID/RID/repaired-RID learning, plus
-  AddStatic for SDP a=ssrc-group:SIM / FID bindings, which Webex-style SSRC munging needs);
-  build retransmissions with rtp.RTXPacket (it swaps rid for repaired-rid).
+- LEAD-PC (rtc/pc): `rtp.RTXPacket` is wired (verified 2026-12-25, stale); `rtc/pc` uses its own SSRC/MID/SIM binder instead of `rtp.StreamBinder`.
 - RX (rtc/vjb): PacketInfo gained EndOfPicture (VP9 spatial layers: EndOfFrame ends a layer
   frame, EndOfPicture the superframe), LayerSync, NonReference, InterLayerPredicted, Flexible,
   RefDiffs/NumRefDiffs, H264NALTypes (bit n set for NAL type n) and NewSequence (AV1 N bit).

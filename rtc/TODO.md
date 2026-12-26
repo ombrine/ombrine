@@ -405,10 +405,7 @@ rtc/pc/controller.go:
   OperationError (bufferedAmount over 16 MiB). `assoc.SetMaxMessageSize` updates the peer's limit
   on renegotiation; `assoc.Streams()` gives RTCSctpTransport.maxChannels (min of both).
 - Graceful close: `assoc.Shutdown()` exists (SHUTDOWN handshake); `Close()` sends ABORT.
-- Placeholders: a duplicate turnd sub-agent of seat 4 left nine files containing only
-  `package turnd` and a comment in internal/rtctest/turnd (auth.go, impair.go, netreal.go,
-  stun.go, stun_test.go, testca.go, transport.go, turn.go, vnet.go). Seat 2 owns turnd: delete
-  them (needs rm approval) or reuse the names.
+- DONE (verified 2026-12-25, stale): the nine placeholder files in `internal/rtctest/turnd` are already removed.
 
 ## From DTLS-SRTP (seat 3), 2026-12-23: rtc/dtls and rtc/srtp landed
 Integration notes for the transport controller (no b.6 signature changed; additions only):

@@ -1,8 +1,7 @@
 # rtc/cc — TODO
 
 ## Housekeeping
-- zz_dbg_test.go is a stray empty file (only `package cc`) created by mistake; the owner may not
-  delete files: whoever can, please delete it.
+- DONE (verified 2026-12-25, stale): `zz_dbg_test.go` is already deleted.
 
 ## Owner (RTP-CC) next steps
 - Loss-based v2 (libwebrtc's LossBasedBweV2) is not implemented; v1 (2 %/10 % thresholds) is.

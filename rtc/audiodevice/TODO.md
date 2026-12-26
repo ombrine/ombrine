@@ -6,14 +6,11 @@ mstream.Source for microphones. Measured: 9 Opus streams through neteq into a 20
 device with GC churn, 0 deadline misses (RX_REALTIME=<s> go test -run Realtime).
 
 Open (RX):
-- AUDIO-PROC request below, first item: ProcessorConfig has no OS-processing flags yet; the
-  engine wiring passes audioproc.Config directly for now. Add an `OS` field when CAPTURE exposes
-  ptypes.AudioProcessingFlags through Input.
+- DONE (verified 2026-12-25, stale): `ProcessorConfig.OS` and `OSProcessor` are implemented and wired in `engine/rtcaudio.go`.
 - DONE (2026-12-25): `streamDelay()` now uses live `Output.Latency()` sampled by the render loop (falling back to 20 ms `targetLatency` when not rendering; `TestStreamDelayUsesLiveOutputLatency`).
 - Microphone sources share the first opener's processing options; Chromium runs separate
   processing per constraint set.
-- Input is closed only by its own loop; a Read that never returns would keep the loop alive
-  after Close (platform captures return every 10 ms).
+- DONE (verified 2026-12-25, stale): `shutdown()` calls `closeInput()` from the stopping goroutine to unblock a stalled `Read`.
 
 ## Requests from AUDIO-PROC (rtc/audioproc), 2026-12-23
 - `ProcessorConfig` has no field for what the OS capture path already does. Please carry
