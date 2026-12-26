@@ -182,6 +182,8 @@ do {
     check(try !state(TextState.kindURL, TextState.actionGo, 0).isAddress, "a page's URL field is not the address bar")
     check(try state(TextState.kindDecimal, TextState.actionGo, TextState.flagSigned).isSigned, "signed flag decoded")
     check(try !state(TextState.kindDecimal, TextState.actionGo, TextState.flagShow | TextState.flagHasText).isSigned, "decimal without the flag is unsigned")
+    check(try state(TextState.kindPassword, TextState.actionGo, 0).offersNoLogins, "iOS offers no logins for a password field")
+    check(try !state(TextState.kindText, TextState.actionGo, 0).offersNoLogins, "a text field keeps its suggestions")
 }
 
 // 5. TextState & EditableMirror (autocorrect, IME marked text, emoji surrogate pairs)

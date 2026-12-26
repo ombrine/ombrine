@@ -60,6 +60,8 @@ struct TextState: Equatable {
     /// must not be corrected.
     var isAddress: Bool { kind == Self.kindSearch && action == Self.actionGo }
     var isMultiline: Bool { (flags & Self.flagMultiline) != 0 }
+    /// iOS must not offer saved logins here (BrowserView.textContentType).
+    var offersNoLogins: Bool { kind == Self.kindPassword }
     var noLearning: Bool { (flags & Self.flagNoLearning) != 0 || kind == Self.kindPassword }
 
     static func decode(from d: inout WireDec) throws -> TextState {
