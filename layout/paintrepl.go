@@ -373,12 +373,16 @@ func (p *painter) paintInputText(b *Box, r geom.Rect, label string, placeholder,
 		return
 	}
 	rtl := cs.Direction == css.DirectionRtl
+	sx, sy := 0.0, 0.0
+	if multi {
+		sx, sy = b.scrollX(), b.scrollY()
+	}
 	// value and placeholder are laid out like a line of text: bidi
 	// reordering and shaping (Arabic joining) in the field's direction,
 	// aligned by text-align relative to it
 	draw := func(s string, y float64) {
 		runs, w := p.t.lc.shapeBidiLine(cs, f, s, rtl)
-		x := r.Min.X + FieldAlignOffset(cs, r.W()-w)
+		x := r.Min.X - sx + FieldAlignOffset(cs, r.W()-w)
 		for _, g := range runs {
 			text.DrawText(p.c, g, geom.Pt(x, y), solid(col))
 			x += g.Width()
@@ -389,7 +393,7 @@ func (p *painter) paintInputText(b *Box, r geom.Rect, label string, placeholder,
 		return
 	}
 	lh := p.t.lc.lineHeight(cs, f)
-	y := r.Min.Y + (lh-(f.ascent+f.descent))/2 + f.ascent
+	y := r.Min.Y - sy + (lh-(f.ascent+f.descent))/2 + f.ascent
 	// only the lines that start inside the field are drawn: wrapping the
 	// rest (a code view's whole file in a hidden textarea) is wasted
 	maxLines := maxWrapLines
@@ -408,11 +412,27 @@ func (p *painter) paintInputText(b *Box, r geom.Rect, label string, placeholder,
 			maxLines = 1
 		}
 	}
-	for _, line := range wrapText(p, cs, label, r.W(), maxLines) {
+	var lines []string
+	if m := b.repl.text; m.matches(label, b.contentW(), cs, f) {
+		// wrapped by the layout already (fieldtext.go)
+		first := 0
+		if k := sy/lh - 1; lh > 0 && k > 0 {
+			first = min(int(k), len(m.lines)) // scrolled out above
+		}
+		for _, ln := range m.lines[first:max(first, min(maxLines, len(m.lines)))] {
+			lines = append(lines, label[ln[0]:ln[1]])
+		}
+		y += float64(first) * lh
+	} else {
+		lines = wrapText(p, cs, label, r.W(), maxLines)
+	}
+	for _, line := range lines {
 		if y-f.ascent > r.Max.Y {
 			break
 		}
-		draw(line, y)
+		if y+f.descent+lh >= r.Min.Y { // (else scrolled out above)
+			draw(line, y)
+		}
 		y += lh
 	}
 }

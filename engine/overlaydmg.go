@@ -185,6 +185,7 @@ type overlayState struct {
 	cb, win           bool
 	caret, anchor     int
 	value, validation string
+	scroll            [2]float64 // of the edited field
 	ime               bool
 	imeText           string
 	imeCursor         int
@@ -206,6 +207,7 @@ func (ds *docState) overlayState() overlayState {
 	if n := in.editNode; n != nil {
 		st.value = n.EditText()
 		st.validation = in.validation
+		st.scroll = ds.elemScroll[n]
 	}
 	if im := &ds.p.plat.ime; im.active && im.ds == ds {
 		st.ime, st.imeText, st.imeCursor = true, im.text, im.cursor

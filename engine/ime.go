@@ -417,6 +417,7 @@ func (ds *docState) compositionReplace(im *imeState, t string, cur int, inputTyp
 	ds.dispatch(f, ie)
 	if ds.current() {
 		ds.afEdited(f) // password manager: provisional login (autofill.go)
+		ds.revealFieldCaret(f)
 	}
 }
 

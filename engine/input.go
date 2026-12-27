@@ -478,6 +478,7 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 				in.caret = idx
 				in.blinkStart = time.Now()
 				p.dirty = true
+				ds.revealFieldCaret(in.editNode)
 			}
 		} else if in.selDragging && e.Buttons&1 != 0 {
 			ds.selectionMouseMove()

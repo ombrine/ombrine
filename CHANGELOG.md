@@ -14,6 +14,16 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   counted loops, property and element updates, array pushes, string
   joins and short eval bodies take shorter paths.
 
+## [Unreleased]
+
+### Fixed
+
+- Keep the text cursor of form fields in step with the text when the page
+  sets letter-spacing, word-spacing or font features.
+- Textareas report the height of their text in `scrollHeight`, so message
+  boxes that grow with their content do, and scroll when the text does
+  not fit.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

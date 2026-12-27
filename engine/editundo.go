@@ -213,6 +213,7 @@ func (ds *docState) tcHistory(n *dom.Node, redo bool) {
 	ds.dispatch(n, ie)
 	if ds.current() {
 		ds.afEdited(n) // password manager (autofill.go)
+		ds.revealFieldCaret(n)
 	}
 }
 

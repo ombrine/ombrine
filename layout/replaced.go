@@ -67,9 +67,10 @@ type replaced struct {
 	hasW, hasH bool
 	ratio      float64
 	sized      bool
-	label      string // text shown by buttons/inputs/selects
-	isPlace    bool   // label is a placeholder
-	dom        string // DOM content the natural size depends on (incremental.go replDOM)
+	label      string     // text shown by buttons/inputs/selects
+	isPlace    bool       // label is a placeholder
+	text       *fieldText // a textarea's wrapped label (fieldtext.go)
+	dom        string     // DOM content the natural size depends on (incremental.go replDOM)
 	// vidW, vidH: intrinsic size of a <video>'s media (MediaProvider)
 	vidW, vidH float64
 }
@@ -527,7 +528,7 @@ func (l *lctx) natural(b *Box) *replaced {
 	case replTextarea:
 		cols := attrInt(n, "cols", 20, 1, 10000)
 		rows := attrInt(n, "rows", 2, 1, 10000)
-		set(math.Round(float64(cols)*charW)+15, lineH*float64(rows))
+		set(math.Round(float64(cols)*charW)+15, l.lineHeight(cs, f)*float64(rows))
 		r.ratio = 0
 	case replMeter:
 		set(80, 16)

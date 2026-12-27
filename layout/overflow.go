@@ -256,6 +256,15 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		r := b.vmat().TransformRect(geom.Rect{Min: geom.Pt(content.x0, content.y0), Max: geom.Pt(content.x1, content.y1)})
 		content = geom4{r.Min.X, r.Min.Y, r.Max.X, r.Max.Y}
 	}
+	if r, ok := t.fieldOverflow(b); ok { // a textarea's text (fieldtext.go)
+		if b.clipsOverflow() {
+			content = content.union(r)
+		} else {
+			// overflow: visible: painting clips the text all the same, so
+			// it is not overflow of the ancestors; only ScrollInfo has it
+			b.setScrollSize(clampf(r.x1-b.border.Left+b.padding.Right), clampf(r.y1-b.border.Top+b.padding.Bottom))
+		}
+	}
 	if b.isScrollContainer() && b.Parent != nil {
 		// scrollable area: content plus the end padding, from the padding
 		// box origin (extending in the scrollable overflow direction on each
@@ -536,7 +545,7 @@ func (t *Tree) ScrollInfo(n *dom.Node) (scrollW, scrollH, clientW, clientH float
 		sw = math.Max(sw, b.ovfl.x1-b.border.Left)
 		sh = math.Max(sh, b.ovfl.y1-b.border.Top)
 	}
-	if b.clipsOverflow() && b.Parent != nil {
+	if (b.clipsOverflow() || isTextarea(b)) && b.Parent != nil {
 		sw, sh = math.Max(sw, b.scrollW()), math.Max(sh, b.scrollH())
 	}
 	return sw, sh, cw, ch

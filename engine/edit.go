@@ -141,6 +141,8 @@ func (ds *docState) edit(n *dom.Node, r []rune, s string, inputType string, delS
 	ds.dispatch(n, ie)
 	if ds.current() {
 		ds.afEdited(n) // password manager: provisional login (autofill.go)
+		// after the input event: the page may have resized the field
+		ds.revealFieldCaret(n)
 	}
 }
 
@@ -235,6 +237,7 @@ func (ds *docState) editKey(n *dom.Node, k platform.KeyEvent, isChar bool) bool 
 		in.blinkStart = time.Now()
 		ds.undoSeal()
 		ds.p.dirty = true
+		ds.revealFieldCaret(n) // fieldscroll.go
 	}
 	multi := n.IsHTMLElement("textarea")
 	password := n.IsHTMLElement("input") && n.InputType() == "password"
@@ -433,6 +436,9 @@ type fieldGeom struct {
 	align   css.TextAlign
 	cs      *css.ComputedStyle
 	wrap    *fieldWrapMemo // last textarea wrap, shared by copies
+	// sx, sy is the scroll offset of a textarea: its text starts at
+	// content.Min minus it
+	sx, sy float64
 }
 
 // fieldWrapMemo keeps the visual lines of the last text wrapped with a
@@ -485,6 +491,16 @@ func (ds *docState) fieldGeometry(n *dom.Node) (fieldGeom, bool) {
 		if v := cs.LineHeight.Px(g.size); v > 0 {
 			g.lineH = v
 		}
+	}
+	if m, ok := t.FieldMetrics(n); ok {
+		// what layout paints the text with (letter-spacing, rounded font
+		// metrics, scrollbar gutters, ...)
+		g.face, g.size, g.opts = m.Face, m.Size, m.Opts
+		g.asc, g.desc, g.lineH = m.Ascent, m.Descent, m.LineHeight
+		g.content = bb.Inset(m.Top, m.Right, m.Bottom, m.Left)
+	}
+	if n.IsHTMLElement("textarea") {
+		g.sx, g.sy = t.ScrollPosition(n)
 	}
 	g.align = cs.TextAlign
 	g.cs = cs
@@ -558,7 +574,7 @@ func buildFieldBidiLine(g *fieldGeom, line []rune) *fieldBidiLine {
 	runeByte[len(line)] = len(s)
 	bl := &fieldBidiLine{runeByte: runeByte}
 	if len(s) == 0 || g.face == nil {
-		bl.startX = g.content.Min.X + layout.FieldAlignOffset(g.cs, g.content.W())
+		bl.startX = g.content.Min.X - g.sx + layout.FieldAlignOffset(g.cs, g.content.W())
 		return bl
 	}
 	base := text.LTR
@@ -621,7 +637,7 @@ func buildFieldBidiLine(g *fieldGeom, line []rune) *fieldBidiLine {
 		x += w
 	}
 	bl.totalW = x
-	bl.startX = g.content.Min.X + layout.FieldAlignOffset(g.cs, g.content.W()-bl.totalW)
+	bl.startX = g.content.Min.X - g.sx + layout.FieldAlignOffset(g.cs, g.content.W()-bl.totalW)
 	return bl
 }
 
@@ -700,7 +716,7 @@ func (ds *docState) caretRect(n *dom.Node, g fieldGeom, r []rune, i int) geom.Re
 	}
 	if n.IsHTMLElement("textarea") {
 		lines := wrapLines(&g, r)
-		y := g.content.Min.Y
+		y := g.content.Min.Y - g.sy
 		for li, ln := range lines {
 			if i >= ln[0] && i <= ln[1] {
 				if i == ln[1] && li+1 < len(lines) && lines[li+1][0] == i {
@@ -711,7 +727,7 @@ func (ds *docState) caretRect(n *dom.Node, g fieldGeom, r []rune, i int) geom.Re
 				if bl := buildFieldBidiLine(&g, r[ln[0]:ln[1]]); bl != nil {
 					x = bl.caretX(i - ln[0])
 				} else {
-					x = g.content.Min.X + g.measure(string(r[ln[0]:i]))
+					x = g.content.Min.X - g.sx + g.measure(string(r[ln[0]:i]))
 				}
 				top := y + (g.lineH-(g.asc+g.desc))/2
 				return geom.RectXYWH(x, top, 1, g.asc+g.desc)
@@ -782,7 +798,10 @@ func (ds *docState) caretFromPoint(n *dom.Node) (int, bool) {
 	lo, hi := 0, len(r)
 	if n.IsHTMLElement("textarea") {
 		lines := wrapLines(&g, r)
-		li := int((y - g.content.Min.Y) / g.lineH)
+		li := 0
+		if g.lineH > 0 {
+			li = int((y - g.content.Min.Y + g.sy) / g.lineH)
+		}
 		if li < 0 {
 			li = 0
 		}
@@ -793,7 +812,7 @@ func (ds *docState) caretFromPoint(n *dom.Node) (int, bool) {
 		if bl := buildFieldBidiLine(&g, r[lo:hi]); bl != nil {
 			return lo + bl.hitRune(x), true
 		}
-		x -= g.content.Min.X
+		x -= g.content.Min.X - g.sx
 		return nearestIndex(&g, r, lo, hi, x), true
 	}
 	if bl := buildFieldBidiLine(&g, r); bl != nil {
