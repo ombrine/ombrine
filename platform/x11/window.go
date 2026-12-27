@@ -64,6 +64,7 @@ type Window struct {
 	extraButtons int // DOM buttons for back/forward (not in core state)
 	exposeAcc    image.Rectangle
 	lastTime     atomic.Uint32
+	smooth       smoothState // XInput2 scrolling (xinput2.go)
 
 	clip clipState
 	dnd  dndState // XDND drops (xdnd.go), event goroutine
@@ -288,6 +289,11 @@ func newWindow(c *conn, title string, w, h int, o ptypes.OpenOptions) (*Window, 
 	c.changeProperty(propModeReplace, win.id, a.wmHints, a.wmHints, 32, u32list(1|2, 1, 1, 0, 0, 0, 0, 0, 0))
 
 	win.initXDND()
+	if xinput2Wanted() {
+		if err := c.enableXInput2(); err != nil {
+			c.logf("x11: no XInput2 smooth scrolling: %v", err)
+		}
+	}
 	if err := c.sendVoid(newReq(opMapWindow, 0, 4).u32(win.id)); err != nil {
 		return nil, err
 	}
@@ -689,8 +695,9 @@ func (w *Window) handle(ev [32]byte) {
 		state := le.Uint16(ev[28:])
 		x, y := i16at(ev[24:]), i16at(ev[26:])
 		mods := w.keymap().mods(state)
+		w.smooth.pointer(true, x, y, mods)
 		if detail >= 4 && detail <= 7 {
-			if code == evButtonPress {
+			if code == evButtonPress && !w.smooth.emulated(le.Uint32(ev[4:])) {
 				we := ptypes.WheelEvent{X: x, Y: y, DeltaMode: ptypes.DeltaPixel, Mods: mods}
 				switch detail {
 				case 4:
@@ -731,13 +738,21 @@ func (w *Window) handle(ev [32]byte) {
 			return
 		}
 		state := le.Uint16(ev[28:])
-		w.emit(ptypes.MouseEvent{X: i16at(ev[24:]), Y: i16at(ev[26:]), Buttons: w.buttonsFromState(state),
-			Mods: w.keymap().mods(state), Kind: ptypes.MouseMove})
+		x, y, mods := i16at(ev[24:]), i16at(ev[26:]), w.keymap().mods(state)
+		w.smooth.pointer(true, x, y, mods)
+		w.emit(ptypes.MouseEvent{X: x, Y: y, Buttons: w.buttonsFromState(state),
+			Mods: mods, Kind: ptypes.MouseMove})
 	case evEnterNotify, evLeaveNotify:
-		if le.Uint32(ev[12:]) != w.id || ev[30] != 0 /* mode Normal */ || ev[1] == 2 /* Inferior */ {
+		if le.Uint32(ev[12:]) != w.id || ev[1] == 2 /* Inferior */ {
 			return
 		}
 		state := le.Uint16(ev[28:])
+		// Also for grabs: raw scrolling goes on while another client has
+		// the pointer.
+		w.smooth.pointer(code == evEnterNotify, i16at(ev[24:]), i16at(ev[26:]), w.keymap().mods(state))
+		if ev[30] != 0 /* mode Normal */ {
+			return
+		}
 		kind := ptypes.MouseEnter
 		if code == evLeaveNotify {
 			kind = ptypes.MouseLeave
@@ -753,6 +768,7 @@ func (w *Window) handle(ev [32]byte) {
 			w.pressed = [256]bool{}
 			w.repeatNext = [256]bool{}
 			w.compose.Reset()
+			w.smooth.mods = 0 // key releases go elsewhere
 		}
 		w.emit(ptypes.FocusEvent{Focused: code == evFocusIn})
 	case evExpose:
@@ -799,6 +815,8 @@ func (w *Window) handle(ev [32]byte) {
 			const substructureNotify, substructureRedirect = 1 << 19, 1 << 20
 			w.c.sendEvent(false, root, substructureNotify|substructureRedirect, reply)
 		}
+	case evGenericEvent:
+		w.handleXI(ev)
 	case evMappingNotify:
 		if ev[4] == 0 || ev[4] == 1 { // Modifier or Keyboard
 			w.reloadKeymap()
@@ -865,6 +883,7 @@ func (w *Window) handleKey(ev [32]byte) {
 			mods &^= m
 		}
 	}
+	w.smooth.mods = mods
 	var key, text string
 	if down {
 		key, text = w.compose.KeyDown(ks, mods)

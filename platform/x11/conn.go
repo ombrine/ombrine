@@ -179,6 +179,8 @@ type conn struct {
 	xkbEventBase byte // first XKEYBOARD event code (valid if xkbEvents)
 	xkbEvents    bool // XKB map change events selected
 
+	xi atomic.Pointer[xiState] // XInput2 scrolling (xinput2.go), nil when off
+
 	intercept func(ev *[32]byte) bool // called by the reader (under mu); true consumes the event
 
 	logf func(format string, args ...any)
@@ -771,6 +773,7 @@ func (c *conn) sync() error {
 
 func (c *conn) readLoop() {
 	var hdr [32]byte
+	var xiBuf []byte // variable part of XInput2 events
 	br := bufio.NewReaderSize(c.nc, 64<<10)
 	for {
 		if _, err := io.ReadFull(br, hdr[:]); err != nil {
@@ -827,6 +830,20 @@ func (c *conn) readLoop() {
 				if extra > maxReplyBytes {
 					c.shutdown(errors.New("x11: generic event too large"))
 					return
+				}
+				if st := c.xi.Load(); st != nil && hdr[1] == st.major && extra <= xiMaxEvent {
+					if int64(cap(xiBuf)) < extra {
+						xiBuf = make([]byte, extra)
+					}
+					xiBuf = xiBuf[:extra]
+					if _, err := io.ReadFull(br, xiBuf); err != nil {
+						c.shutdown(fmt.Errorf("x11: read: %w", err))
+						return
+					}
+					if ev, ok := st.queueEntry(&hdr, xiBuf); ok {
+						c.pushEvent(ev)
+					}
+					continue
 				}
 				if _, err := io.CopyN(io.Discard, br, extra); err != nil {
 					c.shutdown(fmt.Errorf("x11: read: %w", err))
@@ -939,6 +956,9 @@ func (c *conn) pushEvent(ev [32]byte) {
 		le.Uint32(c.evq[n-1][12:]) == le.Uint32(ev[12:]) && le.Uint16(c.evq[n-1][28:]) == le.Uint16(ev[28:]) {
 		// Coalesce consecutive motion with identical button/modifier state.
 		c.evq[n-1] = ev
+		return
+	}
+	if n := len(c.evq); n > 0 && mergeXI(&c.evq[n-1], &ev) {
 		return
 	}
 	if len(c.evq) >= maxQueuedEvts {

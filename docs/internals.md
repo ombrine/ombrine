@@ -149,6 +149,7 @@ for debugging and test setups, not for everyday use.
 |---|---|
 | `BROWSER_PLATFORM` | `x11` or `wayland`: force a backend on Linux and BSD (default: Wayland when `$WAYLAND_DISPLAY` works, else X11) |
 | `BROWSER_SCALE` | A number: overrides the monitor's scale factor (X11 and Windows) |
+| `BROWSER_USE_XINPUT2` | `1`: smooth scrolling through XInput2 on X11 (needs XInput 2.1; default: wheel clicks only) |
 | `BROWSER_X11_NOSHM` | Any value: never use MIT-SHM (pixels go through the X11 socket) |
 | `BROWSER_X11_QUIET`, `BROWSER_WAYLAND_QUIET` | Any value: silence the backend's protocol error log |
 | `BROWSER_WAYLAND_DEBUG` | Any value: log every Wayland event |

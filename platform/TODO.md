@@ -117,8 +117,9 @@ Set `BROWSER_X11_QUIET=1` / `BROWSER_WAYLAND_QUIET=1` to silence logging,
   on (core MappingNotify otherwise). The core keymap is still read with
   GetKeyboardMapping; no full XKB interpretation. KeyEvent.Code assumes
   evdev keycodes (Xorg, Xvfb, Xwayland).
-- No XInput2: no smooth/high-resolution scrolling, no touch, no tablet
-  pressure. Wheel = 48px per notch (DeltaPixel).
+- XInput2 (xinput2.go) only for smooth/high-resolution scrolling, and only
+  with `$BROWSER_USE_XINPUT2=1`; no touch, no tablet pressure. Wheel = 48px
+  per notch (DeltaPixel).
 - HiDPI: `ScaleFactor()` = Xft.dpi/96 from RESOURCE_MANAGER (clamped 0.5–8,
   `$BROWSER_SCALE` overrides); live changes emit `ScaleEvent`. RANDR
   per-monitor DPI is not used.
@@ -787,7 +788,8 @@ Status per backend is kept in the subsections below.
   populated by Wayland (`axis_source` finger/continuous + `axis_stop`),
   macOS (`hasPreciseScrollingDeltas` + `ClassifyWheelPhase`), and Windows
   (fractional `WHEEL_DELTA` in `input_windows.go`); X11 core buttons 4–7
-  leave `Precise: false` (XI2 smooth-scroll valuators still open). Event
+  leave `Precise: false`; XI2 scroll valuators (`$BROWSER_USE_XINPUT2=1`)
+  set it for movement other than whole notches, without a `Phase`. Event
   queue coalescing preserves distinct `Precise`/`Phase`. `engine/input.go`
   can switch from its `<40px` heuristic to `ev.Precise`.
 
