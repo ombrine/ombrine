@@ -292,6 +292,10 @@ func (it *item) layout(w, h, cbW, cbH float64) fc.Result {
 		r := l.natural(b)
 		bpw := b.border.H() + b.padding.H()
 		bph := b.border.V() + b.padding.V()
+		if isTextarea(b) { // as in replacedSizeMode
+			bpw -= b.contentBoxGutterW()
+			bph -= b.contentBoxGutterH()
+		}
 		if sh, ok := l.specH(b, cbH); ok {
 			h = sh
 		} else if r.ratio > 0 || b.Style.AspectRatio.Ratio > 0 {

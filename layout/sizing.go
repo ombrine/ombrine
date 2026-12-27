@@ -479,6 +479,12 @@ func (l *lctx) replacedSizeMode(b *Box, cbW, cbH float64, intrinsic bool) (float
 	cs := b.Style
 	bpw := b.border.H() + b.padding.H()
 	bph := b.border.V() + b.padding.V()
+	if isTextarea(b) {
+		// its scrollbars take their room from the content box: the outer
+		// size does not depend on whether the text overflows
+		bpw -= b.contentBoxGutterW()
+		bph -= b.contentBoxGutterH()
+	}
 	toContent := func(v, bp float64) float64 {
 		if cs.BoxSizing == css.BoxSizingBorderBox {
 			return math.Max(0, v-bp)

@@ -1015,6 +1015,11 @@ func (db *dlBuilder) inlineContent(b *Box) {
 	if len(b.lines) > 0 {
 		db.lineFrags(b, nil, b.csp, b.cclip)
 	}
+	db.scrollbarsItem(b)
+}
+
+// scrollbarsItem emits the scrollbars of b if it is a scroll container.
+func (db *dlBuilder) scrollbarsItem(b *Box) {
 	if b.isScrollContainer() && b.Parent != nil {
 		b.setCustomSB(db.t.customParts(b)) // ::-webkit-scrollbar (webkitscrollbar.go)
 		db.emit(ditem{kind: dScrollbars, box: b, sp: b.sp, clip: b.clip, rect: borderRect(b)})
@@ -1060,6 +1065,9 @@ func (db *dlBuilder) lineFrags(root *Box, owner *Box, sp *spatial, clip *clipNod
 				if c.kind == kindReplaced {
 					db.boxItem(c)
 					db.replacedItem(c)
+					if isTextarea(c) {
+						db.scrollbarsItem(c)
+					}
 					continue
 				}
 				db.paintPseudo(c)
