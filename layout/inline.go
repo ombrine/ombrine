@@ -156,29 +156,7 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 	walk(root, base, rootLang, 0)
 	collected := d.items
 	d.para = sb.String()
-	opts := text.LineBreakOptions{}
-	switch root.Style.WordBreak {
-	case css.WordBreakBreakAll:
-		opts.WordBreak = text.WordBreakBreakAll
-	case css.WordBreakKeepAll:
-		opts.WordBreak = text.WordBreakKeepAll
-	}
-	if root.Style.LineBreak == css.LineBreakAnywhere {
-		opts.Anywhere = true
-	}
-	switch root.Style.LineBreak {
-	case css.LineBreakStrict:
-		opts.Strict = true
-	case css.LineBreakNormal:
-		opts.Normal = true
-	case css.LineBreakLoose:
-		opts.Loose = true
-	}
-	opts.Lang = rootLang
-	d.breaks = l.t.lineBreaksLong(d.para, opts)
-	if !opts.Anywhere && opts.WordBreak != text.WordBreakBreakAll {
-		d.breaks = tailorBreaks(d.para, d.breaks)
-	}
+	d.breaks = l.lineBreaks(d, root.Style, rootLang)
 	d.breaks = d.breakSpaces(d.breaks)
 	d.computeAllowed()
 	d.hasBidi = d.rtl || len(d.bidiCtl) > 0 || needsBidi(d.para)
@@ -219,6 +197,132 @@ func (l *lctx) keepItems(d *ifcData, buf, collected []inlineItem) {
 		clear(collected) // the items hold boxes and styles
 		l.itemBuf = collected[:0]
 	}
+}
+
+// lineBreakOptions returns the soft wrap rules of word-break and line-break.
+func lineBreakOptions(cs *css.ComputedStyle, lang string) text.LineBreakOptions {
+	opts := text.LineBreakOptions{Lang: lang}
+	switch cs.WordBreak {
+	case css.WordBreakBreakAll:
+		opts.WordBreak = text.WordBreakBreakAll
+	case css.WordBreakKeepAll:
+		opts.WordBreak = text.WordBreakKeepAll
+	}
+	switch cs.LineBreak {
+	case css.LineBreakAnywhere:
+		opts.Anywhere = true
+	case css.LineBreakStrict:
+		opts.Strict = true
+	case css.LineBreakNormal:
+		opts.Normal = true
+	case css.LineBreakLoose:
+		opts.Loose = true
+	}
+	return opts
+}
+
+// lineSpan is the part of the paragraph one content item takes, with the
+// indexes of the rules for the soft wrap opportunities inside it and at
+// its start.
+type lineSpan struct {
+	start, end int
+	in, before int
+}
+
+// lineBreaks returns the soft wrap opportunities of d's paragraph.
+// word-break and line-break of a text's own element apply inside it; at
+// the boundary of two elements those of their nearest common ancestor do,
+// and after a space those of the element holding the space (CSS Text 3
+// §5.1).
+func (l *lctx) lineBreaks(d *ifcData, root *css.ComputedStyle, lang string) []text.Break {
+	// the distinct rules in use, the block's first: at most one per pair
+	// of word-break and line-break values
+	rules := []text.LineBreakOptions{lineBreakOptions(root, lang)}
+	ruleOf := func(cs *css.ComputedStyle) int {
+		o := lineBreakOptions(cs, lang)
+		for i := range rules {
+			if rules[i] == o {
+				return i
+			}
+		}
+		rules = append(rules, o)
+		return len(rules) - 1
+	}
+	find := func(o text.LineBreakOptions) []text.Break {
+		br := l.t.lineBreaksLong(d.para, o)
+		if !o.Anywhere && o.WordBreak != text.WordBreakBreakAll {
+			br = tailorBreaks(d.para, br)
+		}
+		return br
+	}
+	differs := false
+	for i := range d.items {
+		it := &d.items[i]
+		if (it.kind == itText || it.kind == itOpen) && (it.style.WordBreak != root.WordBreak || it.style.LineBreak != root.LineBreak) {
+			differs = true
+			break
+		}
+	}
+	if !differs {
+		return find(rules[0])
+	}
+	var spans []lineSpan
+	open := []int{0} // the rules of the root and the open inline boxes
+	common := 0      // the fewest of them open since the last content
+	for i := range d.items {
+		it := &d.items[i]
+		switch {
+		case it.kind == itOpen:
+			open = append(open, ruleOf(it.style))
+		case it.kind == itClose:
+			if len(open) > 1 {
+				open = open[:len(open)-1]
+				common = min(common, len(open)-1)
+			}
+		case it.end > it.start:
+			sp := lineSpan{start: it.start, end: it.end, before: open[common]}
+			if it.kind == itText {
+				sp.in = ruleOf(it.style)
+			}
+			spans = append(spans, sp)
+			common = len(open) - 1
+		}
+	}
+	used := make([]bool, len(rules))
+	used[0] = true
+	for i := range spans {
+		used[spans[i].in], used[spans[i].before] = true, true
+	}
+	// Every position belongs to one rule. One rule at a time, so that a long
+	// paragraph never holds the unfiltered lists of all of them.
+	var out []text.Break
+	for r := range rules {
+		if !used[r] {
+			continue
+		}
+		j := 0
+		for _, br := range find(rules[r]) {
+			l.t.tick()
+			for j < len(spans) && spans[j].end <= br.Pos {
+				j++
+			}
+			rule := 0
+			switch {
+			case j == len(spans):
+			case br.Pos > spans[j].start:
+				rule = spans[j].in
+			case j > 0 && d.para[br.Pos-1] == ' ':
+				rule = spans[j-1].in
+			default:
+				rule = spans[j].before
+			}
+			if rule == r {
+				out = append(out, br)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Pos < out[j].Pos })
+	return out
 }
 
 // tailorBreaks applies Blink's (and WebKit's) ASCII line break table
