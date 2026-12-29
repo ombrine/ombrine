@@ -13,6 +13,7 @@
   "i18n_names.list_ubo_badware": {"en": "uBlock Badware risks", "zh-CN": "uBlock 恶意软件风险"},
   "i18n_names.list_urlhaus": {"en": "URLhaus malicious hosts", "zh-CN": "URLhaus 恶意主机"},
   "i18n_names.list_phishing_database": {"en": "Phishing.Database (large)", "zh-CN": "Phishing.Database（大型）"},
+  "i18n_names.list_netapi_compromised": {"en": "NetAPI compromised domains", "zh-CN": "NetAPI 遭入侵域名"},
   "i18n_names.list_browser_config": {"en": "Browser configuration", "zh-CN": "浏览器配置"},
   "i18n_names.doh_cloudflare": {"en": "No filtering.", "zh-CN": "无过滤。"},
   "i18n_names.doh_quad9": {"en": "Non-profit (Switzerland); blocks known malicious domains.", "zh-CN": "非营利组织（瑞士）；拦截已知恶意域名。"},

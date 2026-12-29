@@ -26,7 +26,7 @@ a difference, please report it as a bug.
 | Security update check | `ombrine.org` | Weekly by default, or on request | Two [metadata requests](#security-update-checks) |
 | Ad and tracker lists (EasyList, EasyPrivacy) | `easylist.to` | At start (on a new profile: once you choose a starting point, press Start browsing or open a site), then when each list asks to be refreshed (every 6 hours to 14 days) | A plain download request |
 | uBlock filters and uBlock filters – Quick fixes | `ublockorigin.github.io` | While the lists are on. The Strict and Balanced starting points turn them on, so a new profile has them; then when each list asks to be refreshed (Quick fixes every few hours) | A plain download request |
-| Phishing and malware lists | `ublockorigin.github.io`, `malware-filter.gitlab.io` (and `phish.co.za` if you turn on Phishing.Database) | Only while a list is on. Every starting point turns on the three recommended lists, so a new profile has them; they're downloaded like the ad lists | A plain download request |
+| Phishing and malware lists | `ublockorigin.github.io`, `malware-filter.gitlab.io` (and `phish.co.za` if you turn on Phishing.Database, `netapi.com` if you turn on NetAPI compromised domains) | Only while a list is on. Every starting point turns on the three recommended lists, so a new profile has them; they're downloaded like the ad lists | A plain download request |
 | Certificate Transparency (off in every preset) | The HTTPS addresses you enter | Only after you confirm **Download**, on **Refresh**, or daily if you also select **Keep the list up to date** | A plain download request for the log list and, if configured, one for its detached signature |
 | Optional filter lists | `pgl.yoyo.org`, `ublockorigin.github.io`, `secure.fanboy.co.nz` | Only if you turn the list on (the two cookie-banner lists follow **Hide cookie banners**) | A plain download request |
 | Spelling dictionaries | `raw.githubusercontent.com` (the LibreOffice dictionaries project) | Once, the first time a text field gets the focus (usually when you click into one), if spell checking is on (the default) and no dictionary for your language is installed on your system or in your profile. A note names the server | A plain download request |
@@ -128,6 +128,7 @@ starting point, which turns on the three recommended lists:
 | URLhaus malicious hosts | `https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh-online.txt` |
 | Phishing URL Blocklist | `https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt` |
 | Phishing.Database (large, opt-in only) | `https://phish.co.za/latest/phishing-domains-ACTIVE.txt` |
+| NetAPI compromised domains (opt-in only) | `https://netapi.com/api2/netapi-compromised-domains-short.txt` |
 
 They are downloaded and refreshed like the filter lists. **The lookups are
 local**: Ombrine compares the sites you open with the downloaded lists on

@@ -283,6 +283,34 @@ func newThreatService(t *testing.T, enabled bool) (*Service, *fakeFetch) {
 	return s, ff
 }
 
+// TestThreatNetAPIList follows the NetAPI list from its catalog entry to
+// a blocked page: opt-in, plain text with one host per line.
+func TestThreatNetAPIList(t *testing.T) {
+	const id = "netapi-compromised"
+	if !IsThreatList(id) || slices.Contains(RecommendedThreatLists(), id) {
+		t.Fatalf("%s must be a threat list that is not recommended", id)
+	}
+	ff := newFake()
+	ff.body[listURL(id)] = "phish.test\nlogin.shop.test\n"
+	s := New(Options{Fetch: ff.fetch, Policy: &Policy{Lists: []string{id}}})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	s.Start(ctx)
+	waitFor(t, "threat list built", func() bool { return !s.ThreatIndex().Empty() })
+	for u, want := range map[string]bool{
+		"https://phish.test/":          true,
+		"https://www.phish.test/a?b=c": true,
+		"https://login.shop.test/":     true,
+		"https://shop.test/":           false,
+		"https://notphish.test/":       false,
+	} {
+		m, ok := s.ThreatFor(mustURL(u))
+		if ok != want || ok && (m.List != id || m.Category != ThreatDeceptive) {
+			t.Errorf("ThreatFor(%s) = %+v, %v; want %v", u, m, ok, want)
+		}
+	}
+}
+
 func TestThreatServiceBlocks(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		s, _ := newThreatService(t, enabled)

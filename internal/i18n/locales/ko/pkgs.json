@@ -13,6 +13,7 @@
   "i18n_names.list_ubo_badware": {"en": "uBlock Badware risks", "ko": "uBlock 악성 소프트웨어 위험"},
   "i18n_names.list_urlhaus": {"en": "URLhaus malicious hosts", "ko": "URLhaus 악성 호스트"},
   "i18n_names.list_phishing_database": {"en": "Phishing.Database (large)", "ko": "Phishing.Database (대용량)"},
+  "i18n_names.list_netapi_compromised": {"en": "NetAPI compromised domains", "ko": "NetAPI 침해된 도메인"},
   "i18n_names.list_browser_config": {"en": "Browser configuration", "ko": "브라우저 구성"},
   "i18n_names.doh_cloudflare": {"en": "No filtering.", "ko": "필터링 없음."},
   "i18n_names.doh_quad9": {"en": "Non-profit (Switzerland); blocks known malicious domains.", "ko": "비영리 단체(스위스). 알려진 악성 도메인을 차단합니다."},

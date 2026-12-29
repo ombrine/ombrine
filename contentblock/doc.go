@@ -180,14 +180,15 @@
 //
 // Threat lists (threat_lists.go: uBlock's Badware risks, URLhaus online
 // hosts and the Phishing URL Blocklist of the malware-filter project,
-// Phishing.Database) are catalog entries with a Threat category, none on
-// by default: nothing is fetched until the user turns one on or a
-// posture does (RecommendedThreatLists, WithThreatLists). They are not
-// compiled into the Engine but into a ThreatIndex (threat.go): sorted
-// 64-bit hashes of hosts (a host covers its subdomains, hashed from the
-// right so a request's suffixes are one pass) and of host+path prefixes
-// cut at `^` separators, about 11 bytes per entry (400k hosts: under
-// 5 MB) and a few hundred nanoseconds per request. Matching is local; no
+// Phishing.Database, NetAPI compromised domains) are catalog entries
+// with a Threat category, none on by default: nothing is fetched until
+// the user turns one on or a posture does (RecommendedThreatLists,
+// WithThreatLists). They are not compiled into the Engine but into a
+// ThreatIndex (threat.go): sorted 64-bit hashes of hosts (a host covers
+// its subdomains, hashed from the right so a request's suffixes are one
+// pass) and of host+path prefixes cut at `^` separators, about 11 bytes
+// per entry (400k hosts: under 5 MB) and a few hundred nanoseconds per
+// request. Matching is local; no
 // address is sent anywhere. A match blocks top-level navigations (the
 // engine shows a full-page "Deceptive site ahead" / "Dangerous site"
 // warning naming the list) and frames, downloads (also after the user

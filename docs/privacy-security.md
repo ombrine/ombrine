@@ -216,6 +216,7 @@ and tick the lists you want, or click **Turn on the recommended lists**:
 | URLhaus malicious hosts | malware | Yes |
 | Phishing URL Blocklist | phishing and scams | Yes |
 | Phishing.Database (large) | phishing and scams | No |
+| NetAPI compromised domains | phishing and scams | No |
 
 Every starting point (Strict, Balanced and Permissive) turns on the three
 recommended lists, so a new profile has them, in text mode and in a

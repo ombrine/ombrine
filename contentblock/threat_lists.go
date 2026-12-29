@@ -24,6 +24,10 @@ var threatCatalog = []ListInfo{
 		URL:      "https://phish.co.za/latest/phishing-domains-ACTIVE.txt",
 		Homepage: "https://github.com/Phishing-Database/Phishing.Database", Threat: ThreatDeceptive,
 		License: "MIT"},
+	{ID: "netapi-compromised", Name: "NetAPI compromised domains",
+		URL:      "https://netapi.com/api2/netapi-compromised-domains-short.txt",
+		Homepage: "https://netapi.com/compromised-urls/", Threat: ThreatDeceptive,
+		License: "CC BY 4.0"},
 }
 
 func init() { Catalog = append(Catalog, threatCatalog...) }

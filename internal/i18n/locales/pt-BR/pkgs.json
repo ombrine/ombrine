@@ -13,6 +13,7 @@
   "i18n_names.list_ubo_badware": {"en": "uBlock Badware risks", "pt-BR": "uBlock – Riscos de software malicioso"},
   "i18n_names.list_urlhaus": {"en": "URLhaus malicious hosts", "pt-BR": "URLhaus – Hosts maliciosos"},
   "i18n_names.list_phishing_database": {"en": "Phishing.Database (large)", "pt-BR": "Phishing.Database (grande)"},
+  "i18n_names.list_netapi_compromised": {"en": "NetAPI compromised domains", "pt-BR": "NetAPI – Domínios comprometidos"},
   "i18n_names.list_browser_config": {"en": "Browser configuration", "pt-BR": "Configuração do navegador"},
   "i18n_names.doh_cloudflare": {"en": "No filtering.", "pt-BR": "Sem filtragem."},
   "i18n_names.doh_quad9": {"en": "Non-profit (Switzerland); blocks known malicious domains.", "pt-BR": "Sem fins lucrativos (Suíça); bloqueia domínios maliciosos conhecidos."},

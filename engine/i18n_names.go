@@ -68,6 +68,8 @@ func ContentListName(id string) string {
 		return i18n.T("i18n_names.list_urlhaus", "URLhaus malicious hosts")
 	case "phishing-database":
 		return i18n.T("i18n_names.list_phishing_database", "Phishing.Database (large)")
+	case "netapi-compromised":
+		return i18n.T("i18n_names.list_netapi_compromised", "NetAPI compromised domains")
 	}
 	n := contentblock.ListName(id)
 	if n == "Browser configuration" { // the browser's own rules (unexported ID)

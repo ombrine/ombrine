@@ -14,6 +14,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   notice names the site, and Esc always brings the pointer back, as do
   switching tabs or windows. On Linux (X11, and Wayland compositors
   with pointer constraints), Windows and macOS.
+- NetAPI compromised domains, a second opt-in list in Settings ›
+  Privacy and security › Phishing and malware protection: phishing and
+  malware sites seen in the last 48 hours. Off until you turn it on.
 
 ### Fixed
 
