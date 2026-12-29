@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // text-indent and the first formatted line: an anonymous block after a
 // block sibling is not indented, and intrinsic widths count the indent on
@@ -31,17 +34,96 @@ span{display:inline-block;width:20px;height:10px}.mn{width:min-content}.mx{width
 	}
 }
 
-// white-space: pre keeps trailing spaces in the max-content width (they do
-// not hang); pre-wrap ones hang.
+// Trailing spaces of pre and pre-wrap count in the max-content width (the
+// pre-wrap ones hang only conditionally before the end of the block), but not
+// in pre-wrap's min-content width; collapsible ones never count.
 func TestPreTrailingSpacesMaxContent(t *testing.T) {
-	p := layoutHTML(t, `<!doctype html><style>body{margin:0}div{width:max-content;font:20px monospace}</style>
-<div id=pre style="white-space:pre">ab   </div><div id=bare style="white-space:pre">ab</div><div id=wrap style="white-space:pre-wrap">ab   </div>`, 800, 600)
-	pre, bare, wrap := p.box("pre").W(), p.box("bare").W(), p.box("wrap").W()
-	if bare <= 0 || pre < bare*2 {
-		t.Errorf("pre with trailing spaces %v wide, bare %v: want the spaces counted", pre, bare)
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0}div{width:max-content;font:20px monospace}.mn{width:min-content}</style>
+<div id=pre style="white-space:pre">ab   </div><div id=bare style="white-space:pre">ab</div><div id=five style="white-space:pre">abcde</div>
+<div id=wrap style="white-space:pre-wrap">ab   </div><div id=min class=mn style="white-space:pre-wrap">ab   </div>
+<div id=forced style="white-space:pre-wrap">ab   &#10;c</div><div id=line style="white-space:pre-line">ab   </div>
+<div id=coll>ab   </div>`, 800, 600)
+	bare, five := p.box("bare").W(), p.box("five").W()
+	if bare <= 0 || five <= bare {
+		t.Fatalf("widths: bare %v, five %v", bare, five)
 	}
-	if !near(wrap, bare) {
-		t.Errorf("pre-wrap trailing spaces: %v wide, want %v (hanging)", wrap, bare)
+	for _, c := range []struct {
+		id string
+		w  float64
+	}{{"pre", five}, {"wrap", five}, {"forced", five}, {"min", bare}, {"line", bare}, {"coll", bare}} {
+		if w := p.box(c.id).W(); !near(w, c.w) {
+			t.Errorf("#%s width %v, want %v", c.id, w, c.w)
+		}
+	}
+}
+
+// pre-wrap spaces before a forced break or the end of the block stay on the
+// line, and take part in alignment, as far as they fit; before a soft wrap
+// they all hang (CSS Text 3 §4.1.2).
+func TestPreWrapConditionallyHangingSpaces(t *testing.T) {
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0}div{font:20px monospace;white-space:pre-wrap;text-align:right;width:74px}</style>
+<div><span id=ch>a</span></div>
+<div><span id=end>ab  </span></div>
+<div><span id=forced>ab  </span>&#10;x</div>
+<div><span id=part>abcd    </span></div>
+<div><span id=soft>abcd  </span>efgh</div>
+<div style="white-space:pre-line"><span id=line>ab  </span></div>`, 800, 600)
+	ch := p.box("ch").W()
+	edge := p.box("ch").Max.X
+	for _, c := range []struct {
+		id string
+		n  float64 // characters left in the span, flush right
+	}{{"end", 4}, {"forced", 4}, {"part", 6}, {"soft", 4}, {"line", 2}} {
+		r := p.box(c.id)
+		if !near(r.W(), c.n*ch) || !near(r.Max.X, edge) {
+			t.Errorf("#%s spans %v..%v, want %v wide ending at %v", c.id, r.Min.X, r.Max.X, c.n*ch, edge)
+		}
+	}
+}
+
+// The same with the newline in the same text as the spaces: the kept ones
+// have their full width, and the glyphs end at the edge.
+func TestPreWrapSpacesBeforeNewlineInText(t *testing.T) {
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0}div{font:20px monospace;white-space:pre-wrap;text-align:right;width:200px}</style>
+<div id=want>abcd</div><div id=two>ab  &#10;x</div><div id=one>abc &#10;x</div>`, 800, 600)
+	want := textFrags(p, "want")[0]
+	for _, id := range []string{"two", "one"} {
+		got := textFrags(p, id)[0]
+		end := got.x
+		for _, g := range got.glyphs {
+			end += g.Advance
+		}
+		if !near(got.x, want.x) || !near(got.w, want.w) || !near(end, 200) {
+			t.Errorf("#%s: x %v, %v wide, glyphs end at %v; want %v, %v, 200", id, got.x, got.w, end, want.x, want.w)
+		}
+	}
+}
+
+// Overflowing spaces alone never cause an ellipsis, also where the width of
+// the kept ones is rounded up past the edge.
+func TestPreWrapHangingSpacesNoEllipsis(t *testing.T) {
+	for w := 60.0; w < 60.3; w += 0.001 {
+		p := layoutHTML(t, fmt.Sprintf(`<!doctype html><style>body{margin:0}div{font:20px monospace;white-space:pre-wrap;overflow:hidden;text-overflow:ellipsis;width:%.3fpx}</style>
+<div id=a>ab          </div>`, w), 800, 600)
+		if n := p.doc.GetElementByID("a"); p.tr.boxOf[n].lines[0].ellX1 != 0 {
+			t.Fatalf("ellipsis at width %.3f", w)
+		}
+	}
+}
+
+// A tab that overflows the end of the block hangs and leaves nothing behind:
+// the line is measured again without its tab stop, so the text stays one
+// fragment. (Letter-spacing makes the tab stop wider than the line breaker's
+// estimate, which is what lets the tab onto the line.)
+func TestPreWrapOverflowingTabHangs(t *testing.T) {
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0}div{font:20px monospace;letter-spacing:20px;white-space:pre-wrap;text-align:right;width:230px}</style>
+<div id=want>a b</div><div id=tab>a b&#9;</div>`, 800, 600)
+	want, got := textFrags(p, "want"), textFrags(p, "tab")
+	if len(want) != 1 || len(got) != 1 {
+		t.Fatalf("%d fragments with the tab, %d without, want 1 each", len(got), len(want))
+	}
+	if g, w := got[0], want[0]; !near(g.x, w.x) || !near(g.w, w.w) || len(g.glyphs) != len(w.glyphs) {
+		t.Errorf("with the tab: x %v, %v wide, %d glyphs; want %v, %v, %d", g.x, g.w, len(g.glyphs), w.x, w.w, len(w.glyphs))
 	}
 }
 

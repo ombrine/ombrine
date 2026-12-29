@@ -444,7 +444,13 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 		}
 		tr := it.textWidth(k, b)
 		seg.add(w, tr, k == a)
-		line.add(w, tr, k == a)
+		// a max-content line ends at a forced break or the end of the
+		// block, where preserved spaces hang only if they don't fit
+		if it.ws == css.WhiteSpaceCollapsePreserve {
+			line.add(w, 0, false)
+		} else {
+			line.add(w, tr, k == a)
+		}
 	}
 	addText = func(it *inlineItem, a, b int) {
 		cs := it.style
