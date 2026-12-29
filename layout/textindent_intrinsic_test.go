@@ -45,6 +45,21 @@ func TestPreTrailingSpacesMaxContent(t *testing.T) {
 	}
 }
 
+// The last character before a newline in the same text has its full width,
+// so the line ends at the edge like one without a newline.
+func TestNewlineTakesNoWidth(t *testing.T) {
+	for _, ws := range []string{"pre", "pre-wrap", "pre-line"} {
+		p := layoutHTML(t, `<!doctype html><style>body{margin:0}div{font:20px monospace;text-align:right;width:200px;white-space:`+ws+`}</style>
+<div id=want>ab</div><div id=nl>ab&#10;x</div><div id=nls>ab&#10;&#10;&#10;x</div>`, 800, 600)
+		want := textFrags(p, "want")[0]
+		for _, id := range []string{"nl", "nls"} {
+			if got := textFrags(p, id)[0]; !near(got.x, want.x) || !near(got.w, want.w) {
+				t.Errorf("%s #%s: x %v, %v wide; want %v, %v", ws, id, got.x, got.w, want.x, want.w)
+			}
+		}
+	}
+}
+
 // The size attribute sets the width of text-like inputs only; size=0 is
 // invalid (Chromium: both use the default 20).
 func TestInputSizeAttributeTypes(t *testing.T) {

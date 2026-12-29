@@ -921,6 +921,11 @@ func (it *inlineItem) splitLigatures(s string) {
 		if k+1 < len(g) {
 			end = int(g[k+1].Cluster)
 		}
+		// a newline has no glyph and falls into the cluster before it, but
+		// takes no share of that glyph's advance
+		for end > c+1 && end <= len(s) && s[end-1] == '\n' {
+			end--
+		}
 		if c < 0 || end > len(s) || end-c < 2 || g[k].Advance == 0 {
 			continue
 		}
