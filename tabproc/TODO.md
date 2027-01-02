@@ -124,6 +124,17 @@
   tokens; CSP sandbox headers do). The tab would have to report the
   attribute's tokens, intersected with the opener's broker policy as
   popupsandbox.go does for CSP.
+- Favicons now reach the browser through the whole pipeline in a tab
+  process, each under its own document's URL (TestTabFavicon). An icon
+  still in flight when its document is replaced is dropped twice, and
+  only the second gate can be tested: the engine refuses to publish an
+  icon once its document was replaced, and the browser's broker record
+  drops one that was already on the wire. The engine and the broker
+  commit the replacement within one relay of each other, so a
+  well-behaved tab can only produce the second case inside a
+  sub-millisecond wire race that no test can arrange; the host's gate
+  for such a message is covered by
+  TestFaviconIsBoundToTheCommittedDocument's forged payloads.
 - Accessibility now transports bounded incremental engine updates, actions,
   and text geometry queries (TextQuerier.CharRects/OffsetAt). Strings are
   cut to the transport's bound before an update is sent. An update the
