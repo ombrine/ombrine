@@ -143,12 +143,36 @@
   the browser inflate up to 4 MiB a frame, 1024 frames a second.
 - A view-source page records no visited URL: Back to it loads its
   source with the tab's own authority (no SameSite=Strict cookies).
-- Tab-mode UI behavior still differing (each has a test that skips with
-  BROWSER_TAB_PROCESS=1): memory-pressure frame trim of a background tab
-  process, PRIMARY selection from the search box, queued pointer-lock grants, back/forward
-  cache across discard, the touch scroll indicator overlay, UA-identity
-  reloads, and remotePage retention after a run ends (leak check
-  needed).
+- Tab-mode UI coverage, measured 2027-01-02
+  (BROWSER_TAB_PROCESS=1 go test ./ui/: 582 pass, 65 tab-mode
+  skips; 11 more skip for environment gates - screenshots, soak,
+  profiling, dictionaries - in any mode). Three groups:
+  1. the behaviour is missing in tab mode (a product gap): the
+     agent and the assistant cannot drive tab-process tabs (8
+     tests); a tab process's user agent is fixed at its start, so
+     a UA-identity change never reaches its reload
+     (TestSiteInfoUAIdentity); memory-pressure frame trim of a
+     background tab process differs, frames living in shared slots
+     (TestMemoryPressureDiscards); PRIMARY selection from the
+     search box is not written (TestSearchBoxSelectionFlow); the
+     touch scroll indicator overlay is not shown
+     (TestTouchScrollIndicator); a top-level file: navigation is
+     refused (TestShowInFolderFallback); single-page logins offer
+     no password bubble (TestUIPasswordBubbleDoesNotStealKeys).
+  2. the behaviour works but the test reads in-process state
+     (51 tests skip on "no in-process engine page"): they call
+     engine.Page directly - Eval, WaitIdle, in-process memory
+     figures, discard internals, PDF zoom, the reader button,
+     passkey dialogs, theme and spelling settings, touch sheets,
+     translate, the inspector and its dock, the memory governor.
+     Each needs a rewrite that drives the browser the way a user
+     does, or a protocol surface to ask the tab.
+  3. not meant to exist in tab mode: back/forward cache across a
+     discard (TestDiscardDropsBFCache) - a discarded process keeps
+     nothing by design.
+  No longer gaps: queued pointer-lock grants (all pointer-lock
+  tests pass in tab mode) and remotePage retention after a run
+  ends (TestRunEndReleasesProfileRegistries passes in tab mode).
 - A top-level file: navigation is refused in a tab process (the
   sandbox cannot open files; the broker's navigation tokens are
   http/https only), so "Show in folder"'s folder listing and file:
