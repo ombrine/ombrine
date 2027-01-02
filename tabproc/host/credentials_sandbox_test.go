@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -292,4 +293,74 @@ func TestTabCredentialsConditional(t *testing.T) {
 	watch.until(t, "conditional wait", func(s proto.State, _ *image.RGBA) bool { return s.Title == "conditional ready" })
 	click(tab, 50, 30)
 	watch.until(t, "conditional result", func(s proto.State, _ *image.RGBA) bool { return s.Title == "conditional success" })
+}
+
+// TestTabGeneratedPasswordPresaved: a generated password the user
+// accepts is presaved by the browser, as afPresave does in one process,
+// so a failed or abandoned sign-up cannot lose it - and only the one
+// the browser generated for that document, which the presave is checked
+// against before the vault sees it.
+func TestTabGeneratedPasswordPresaved(t *testing.T) {
+	skipUnavailable(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<body style="margin:0"><input name=u autocomplete=username style="display:block;width:220px;height:40px"><input name=p type=password autocomplete=new-password style="display:block;width:220px;height:40px"><script>document.title='ready';setInterval(()=>{if(document.querySelector('[name=p]').value)document.title='filled:'+document.querySelector('[name=u]').value},50)</script>`))
+	}))
+	defer srv.Close()
+	v := vault.OpenMemory(vault.Options{})
+	defer v.Close()
+	watch := newWatcher()
+	var mu sync.Mutex
+	generated := ""
+	tab, e := Start(Options{W: 400, H: 300, Scripting: true, Loader: netload.NewLoader(), OnFrame: watch.onFrame, OnState: watch.onState,
+		Credentials: engine.Config{Vault: v, OnPasswordOffer: func(engine.PasswordOffer) {}, OnPasskeyRequest: func(r engine.PasskeyRequest, done func(engine.PasskeyDecision)) {
+			a := engine.PasskeyDecision{OK: true}
+			if len(r.Accounts) > 0 {
+				a.Account = r.Accounts[0].ID
+				mu.Lock()
+				generated = r.Accounts[0].Detail
+				mu.Unlock()
+			}
+			done(a)
+		}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tab.Close()
+	tab.Navigate(srv.URL)
+	watch.until(t, "form", func(s proto.State, _ *image.RGBA) bool { return s.Title == "ready" })
+	click := func(x, y int) {
+		tab.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseDown, Button: platform.ButtonLeft, Buttons: platform.ButtonsLeft})
+		tab.SendInput(platform.MouseEvent{X: x, Y: y, Kind: platform.MouseUp, Button: platform.ButtonLeft})
+	}
+	click(50, 20)
+	for _, k := range []string{"a", "d", "a"} {
+		tab.SendInput(platform.KeyEvent{Key: k, Text: k, Down: true})
+	}
+	// A human paces the two clicks: the user name field's own login
+	// request consumes its click's activation, and the password field
+	// click must bring a fresh one.
+	time.Sleep(200 * time.Millisecond)
+	click(50, 60) // the new-password field: the tab asks, the browser generates
+	watch.until(t, "generated password filled", func(s proto.State, _ *image.RGBA) bool { return s.Title == "filled:ada" })
+	deadline := time.After(15 * time.Second)
+	for {
+		for _, m := range v.Matches(srv.URL) {
+			mu.Lock()
+			pw := generated
+			mu.Unlock()
+			if m.Username == "ada" {
+				if pw == "" || m.Password != pw {
+					t.Fatalf("presaved %q, want the generated %q", m.Password, pw)
+				}
+				return
+			}
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the generated login was not presaved")
+		default:
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
