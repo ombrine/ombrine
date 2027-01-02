@@ -64,6 +64,10 @@ func CanRender(ct string) bool {
 	return false
 }
 
+// XMLDoc reports whether ct is a MIME type the engine renders as an XML
+// document (XHTML, XML or another +xml essence; not SVG, an image).
+func XMLDoc(ct string) bool { return isXMLDocMIME(ct) }
+
 func isXMLDocMIME(ct string) bool {
 	switch ct {
 	case "application/xhtml+xml", "application/xml", "text/xml":

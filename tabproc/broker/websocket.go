@@ -30,6 +30,11 @@ func (n *Net) WebSocketRequest(id DocID, target string, protocols []string) (net
 	if !ok {
 		return netload.WebSocketRequest{}, ErrDenied
 	}
+	// connect-src (connectcsp.go): as the engine's WebSocket
+	// constructor checks the target, ws: URL and all.
+	if !connectAllowedWebSocket(d.connect, u) {
+		return netload.WebSocketRequest{}, ErrDenied
+	}
 	seen := map[string]bool{}
 	for _, p := range protocols {
 		if len(p) > 1024 || !token(p) || seen[p] {

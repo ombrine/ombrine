@@ -1,10 +1,9 @@
 package engine
 
 import (
-	"strings"
-
 	"browser/dom"
 	"browser/internal/i18n"
+	"browser/internal/navmime"
 	"browser/netload"
 	"browser/xml"
 )
@@ -15,16 +14,9 @@ import (
 // document, running scripts as their end tags are parsed.
 
 // isXMLDocMIME reports whether a navigation response of MIME type ct (an
-// essence) makes an XML document.
-func isXMLDocMIME(ct string) bool {
-	switch ct {
-	case "application/xhtml+xml", "application/xml", "text/xml":
-		return true
-	case "image/svg+xml":
-		return false
-	}
-	return strings.HasSuffix(ct, "+xml")
-}
+// essence) makes an XML document. The rule lives in internal/navmime,
+// shared with the tab-process broker (a document that carries a CSP).
+func isXMLDocMIME(ct string) bool { return navmime.XMLDoc(ct) }
 
 // xmlRendersAsDocument reports whether an XML document with no
 // presentation namespace would be better shown as source: a top-level

@@ -16,6 +16,7 @@ import (
 
 	"browser/contentblock"
 	"browser/internal/coi"
+	"browser/internal/csp"
 	"browser/internal/navmime"
 	"browser/internal/origin"
 	"browser/internal/widgetid"
@@ -50,6 +51,7 @@ type Doc struct {
 	Parent            DocID
 	Sandbox           bool // the sandbox forces an opaque origin
 	sandboxPolicy     PopupSandbox
+	connect           *csp.List // enforced header CSP, for connect-src (connectcsp.go)
 	DownloadsBlocked  bool
 	ModalsBlocked     bool
 	// Embedder is the document's Cross-Origin-Embedder-Policy (secure
@@ -805,6 +807,14 @@ func (n *Net) buildGrant(r NetRequest, grant *navGrant) (netload.Request, error)
 		if !ok {
 			return deny()
 		}
+		// connect-src (connectcsp.go): the parent holds the
+		// document's own response policy, so the tab can neither
+		// skip nor widen it. A WebSocket is checked at its ws: URL
+		// (websocket.go), not at the handshake's http form.
+		if r.Dest == netload.DestEmpty && r.wsTarget == nil && !connectAllowed(d.connect, u, false) {
+			return deny()
+		}
+		client := d
 		if r.Dest == netload.DestIframe {
 			if r.FrameParent != r.Client {
 				return deny()
@@ -850,6 +860,25 @@ func (n *Net) buildGrant(r NetRequest, grant *navGrant) (netload.Request, error)
 			initiator := origin.FromURL(q.Initiator)
 			q.CheckRedirect = func(h *netload.RedirectHop) error {
 				if !origin.SameOriginURL(initiator, h.URL) {
+					return ErrDenied
+				}
+				return nil
+			}
+		}
+		if r.Dest == netload.DestEmpty && r.wsTarget == nil && !client.connect.Empty() {
+			// CSP3 §4.1.3: connect-src holds for every redirect
+			// hop too, and the parent follows the tab's redirects.
+			prev := q.CheckRedirect
+			q.CheckRedirect = func(h *netload.RedirectHop) error {
+				if prev != nil {
+					if err := prev(h); err != nil {
+						return err
+					}
+				}
+				if h == nil || h.URL == nil || h.Index > 32 {
+					return nil
+				}
+				if !connectAllowed(client.connect, h.URL, true) {
 					return ErrDenied
 				}
 				return nil
@@ -1117,6 +1146,9 @@ func (n *Net) do(ctx context.Context, r NetRequest, q netload.Request, grant nav
 		}
 		v.Sandbox = viewSource || r.Dest == netload.DestDocument && navmime.Book(resp) != ""
 		v.applySandbox(policy)
+		// connect-src (connectcsp.go): from the response the parent
+		// fetched, as the engine's document list.
+		v.connect = connectCSP(resp, viewSource)
 		v.ViewSource = viewSource
 		policyURL := resp.URL
 		if viewSource {
@@ -1220,6 +1252,13 @@ func (n *Net) OpaqueClient(parent, id DocID, sandbox bool, claimed string) (DocI
 		}
 	}
 	doc := Doc{URL: u, Parent: parent}
+	if p, ok := n.Docs.Get(parent); ok {
+		// A local-scheme document inherits its creator's enforced
+		// header policies, as the engine's policy container does
+		// (connectcsp.go): the tab cannot shed connect-src by moving
+		// its fetches into its about:blank frame.
+		doc.connect = p.connect
+	}
 	doc.applySandbox(PopupSandbox{On: sandbox})
 	return n.Docs.add(doc)
 }
@@ -1273,7 +1312,7 @@ func (n *Net) BlobDocument(parent DocID) (DocID, error) {
 	if !ok || p.BlobAuthority != 0 {
 		return 0, ErrDenied
 	}
-	return n.Docs.add(Doc{URL: &url.URL{Scheme: "about", Opaque: "blank"}, Parent: parent, Origin: p.Origin, BlobAuthority: parent})
+	return n.Docs.add(Doc{URL: &url.URL{Scheme: "about", Opaque: "blank"}, Parent: parent, Origin: p.Origin, BlobAuthority: parent, connect: p.connect})
 }
 
 // RecordCount includes auxiliary lifetime records for resource admission.
