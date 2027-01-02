@@ -52,11 +52,12 @@ func (t *Tab) RestoreHistory(entries []proto.RestoreEntry, current int, scrollX,
 	if b == nil {
 		return broker.ErrDenied
 	}
+	lo := 0
 	if len(us) > maxVisited {
-		lo := min(max(0, cur-maxVisited/2), len(us)-maxVisited)
+		lo = min(max(0, cur-maxVisited/2), len(us)-maxVisited)
 		us = us[lo : lo+maxVisited]
 	}
-	t.net.Restored(us)
+	t.net.Restored(us, cur-lo)
 	return t.mux.Notify(proto.KRestore, b)
 }
 

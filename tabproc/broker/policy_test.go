@@ -826,7 +826,7 @@ func TestViewSourceReloadAndAttachment(t *testing.T) {
 	if err != nil || resp.Client == 0 || string(body) != "source text" {
 		t.Fatalf("source view of an attachment: %v %q %v", resp, body, err)
 	}
-	e.n.GrantHistory()
+	e.n.GrantHistory(0) // the reload button
 	_, resp, err = e.fetch(NetRequest{URL: u.String(), Client: DocID(resp.Client), Dest: netload.DestDocument, Mode: "navigate"})
 	if err != nil || resp.Client == 0 {
 		t.Fatalf("reload: %v %v", resp, err)
@@ -843,7 +843,7 @@ func TestCommitLocalFramesAndGrant(t *testing.T) {
 	e := newPolicyEnv(t, nil)
 	e.serve(typed("text/html", "frame"))
 	e.n.Loader.AllowPrivateNetwork = true // an opaque page may not reach the loopback test server otherwise
-	e.n.GrantHistory()
+	e.n.GrantHistory(-1)
 	id, err := e.n.CommitLocal()
 	if err != nil {
 		t.Fatal(err)

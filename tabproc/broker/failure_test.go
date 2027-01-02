@@ -71,7 +71,7 @@ func TestVisitedOrigin(t *testing.T) {
 	n.visitOrigin(a)
 	// an opaque document's or a restored entry's URL vouches for itself
 	op, _ := url.Parse("https://sandboxed.example/page")
-	n.Restored([]*url.URL{op})
+	n.Restored([]*url.URL{op}, 0)
 	for s, want := range map[string]bool{
 		"https://bank.example/pushed?x":    true,
 		"https://sandboxed.example/page#f": true,

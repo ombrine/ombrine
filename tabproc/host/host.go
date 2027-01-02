@@ -829,7 +829,18 @@ func (t *Tab) Command(c proto.Command) error {
 	switch c.Op {
 	case proto.CmdBack, proto.CmdForward, proto.CmdGoTo, proto.CmdReload:
 		t.authorizeUnload()
-		t.net.GrantHistory()
+		// The grant is for the entry the user's step lands on, and
+		// that entry alone (broker.GrantHistory).
+		switch c.Op {
+		case proto.CmdBack:
+			t.net.GrantHistory(-1)
+		case proto.CmdForward:
+			t.net.GrantHistory(1)
+		case proto.CmdGoTo:
+			t.net.GrantHistory(c.N)
+		default:
+			t.net.GrantHistory(0)
+		}
 		t.searchHistory() // search.go
 	}
 	return t.mux.Notify(proto.KCommand, b)

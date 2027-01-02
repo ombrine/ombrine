@@ -351,9 +351,11 @@ func TestNavTokenSuperseded(t *testing.T) {
 	}
 }
 
-// After the user's back (GrantHistory), one top-level GET of a page the
-// tab was on goes as the browser's navigation; without the grant, or to
-// a page it never visited, the current document is the initiator.
+// After the user's back (GrantHistory), one top-level GET of the entry
+// the step lands on goes as the browser's navigation — that entry
+// alone: not a page the tab was on but did not step to, not one it
+// never visited. Without the grant the current document is the
+// initiator.
 func TestHistoryStep(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -373,7 +375,8 @@ func TestHistoryStep(t *testing.T) {
 		return DocID(resp.Client)
 	}
 	nav(srv.URL + "/a")
-	cur := nav(srv.URL + "/b")
+	nav(srv.URL + "/b")
+	cur := nav(srv.URL + "/c")
 	build := func(raw string) netload.Request {
 		q, err := n.Build(NetRequest{URL: raw, Client: cur, Mode: "navigate", Credentials: "include", Dest: netload.DestDocument})
 		if err != nil {
@@ -384,15 +387,53 @@ func TestHistoryStep(t *testing.T) {
 	if q := build(srv.URL + "/a"); q.Initiator == nil {
 		t.Fatal("a page's navigation went as the browser's")
 	}
-	n.GrantHistory()
+	n.GrantHistory(-1) // the user's back: one step, to /b
 	if q := build(srv.URL + "/never"); q.Initiator == nil {
 		t.Fatal("history grant used for a page never visited")
 	}
-	if q := build(srv.URL + "/a#top"); q.Initiator != nil || q.Referrer != nil {
+	if q := build(srv.URL + "/a"); q.Initiator == nil {
+		t.Fatal("history grant used for a page visited but not the entry stepped to")
+	}
+	if q := build(srv.URL + "/b#top"); q.Initiator != nil || q.Referrer != nil {
 		t.Fatalf("history step: initiator %v", q.Initiator)
 	}
-	if q := build(srv.URL + "/a"); q.Initiator == nil {
+	if q := build(srv.URL + "/b"); q.Initiator == nil {
 		t.Fatal("one grant, two history steps")
+	}
+}
+
+// A session the browser restored: the entries it steps back and forward
+// in are the ones it restored, and only the one the step lands on.
+func TestHistoryStepRestored(t *testing.T) {
+	n := NewNet(NewDocs(), netload.NewLoader())
+	a, _ := url.Parse("https://a.example/1")
+	b, _ := url.Parse("https://b.example/2")
+	c, _ := url.Parse("https://c.example/3")
+	n.Restored([]*url.URL{a, b, c}, 1) // showing b
+	id, err := n.Docs.add(Doc{URL: copyURL(b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(u *url.URL, offset int64) bool {
+		n.GrantHistory(offset)
+		q, err := n.Build(NetRequest{Client: id, URL: u.String(), Mode: "navigate", Credentials: "include", Dest: netload.DestDocument})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q.Initiator == nil
+	}
+	if !step(a, -1) {
+		t.Error("back to the restored entry before the current one refused")
+	}
+	if !step(b, 1) {
+		t.Error("forward to the restored entry after the back refused")
+	}
+	if step(a, -2) {
+		t.Error("a jump past the restored entry granted")
+	}
+	d, _ := url.Parse("https://d.example/4")
+	if step(d, -1) {
+		t.Error("the step's grant used for a page the tab was never on")
 	}
 }
 

@@ -312,12 +312,22 @@ type Net struct {
 	// last), and until when the user's last back, forward or reload
 	// lets one of them be fetched as the browser's navigation.
 	visited []string
+	// hist and histPos are the tab's session history as the broker
+	// recorded it: the entries' URLs (without fragments; "" for a
+	// local document the broker cannot name), oldest first, and the
+	// entry the last commit was. histUntil is when the user's grant
+	// ends; histOffset is the step the user asked for (back -1,
+	// forward +1, a menu jump its offset): the grant is for that
+	// entry alone, not for any page the tab was on.
+	hist       []string
+	histPos    int
+	histOffset int
+	histUntil  time.Time
 	// histOrigins: origins of the top-level documents the tab committed
 	// with their own (not opaque) origin, newest last, at most
 	// maxVisited: a session history entry the tab reports may name any
 	// URL of these (VisitedOrigin).
 	histOrigins []string
-	histUntil   time.Time
 	// sourceView: the URLs (requested, final) of the top-level source
 	// view on screen, whose reload stays a source view.
 	sourceView []string
@@ -533,11 +543,14 @@ func (n *Net) commitLocal(gen uint64) (DocID, error) {
 	}
 	clear(n.tokens)
 	n.nextNav()
-	n.histUntil, n.sourceView = time.Time{}, nil // a history grant ends here too
+	n.histUntil, n.histOffset, n.sourceView = time.Time{}, 0, nil // a history grant ends here too
 	// Opaque by its Origin, not by Sandbox: the frames it hosts keep
 	// their own origins and credentials (a sandbox would pass down).
 	local := Doc{URL: &url.URL{Scheme: "about", Opaque: "blank"}}
 	local.applySandbox(n.Popup)
+	// A local document is an entry too (its URL is nothing the broker
+	// records): back from it steps to the entry before it.
+	n.histEntry("")
 	id, err := n.Docs.replaceAll(local)
 	n.mu.Unlock()
 	if err == nil && n.OnCommit != nil {
@@ -549,15 +562,34 @@ func (n *Net) commitLocal(gen uint64) (DocID, error) {
 // maxVisited bounds Net.visited.
 const maxVisited = 64
 
-// GrantHistory: the user pressed back, forward or reload. For a short
-// while, one top-level GET of a URL this tab already committed goes as
-// the browser's navigation (no initiator: SameSite=Strict cookies are
-// sent, as for any history step), not with the current document's
-// authority. A tab can use it only for a page it was on.
-func (n *Net) GrantHistory() {
+// GrantHistory: the user pressed back, forward or reload (offset: the
+// history step, as the tab's engine takes it). For a short while, one
+// top-level GET of the entry the step lands on goes as the browser's
+// navigation (no initiator: SameSite=Strict cookies are sent, as for
+// any history step), not with the current document's authority. The
+// entry is one the broker recorded at commit, and it is that entry
+// alone: a tab cannot spend the user's back on another page it was on.
+func (n *Net) GrantHistory(offset int64) {
+	if offset > maxVisited {
+		offset = maxVisited
+	} else if offset < -maxVisited {
+		offset = -maxVisited
+	}
 	n.mu.Lock()
-	n.histUntil = time.Now().Add(15 * time.Second)
+	n.histUntil, n.histOffset = time.Now().Add(15*time.Second), int(offset)
 	n.mu.Unlock()
+}
+
+// histEntry records a new session history entry (its URL without a
+// fragment, or "" for a local document the broker cannot name): the
+// entries after the current one are gone, as in the engine; n.mu is held.
+func (n *Net) histEntry(s string) {
+	n.hist = append(n.hist[:min(n.histPos+1, len(n.hist))], s)
+	n.histPos = len(n.hist) - 1
+	if len(n.hist) > maxVisited {
+		n.hist = n.hist[1:]
+		n.histPos--
+	}
 }
 
 // visit records a committed top-level URL; n.mu is held.
@@ -609,26 +641,38 @@ func (n *Net) visitOrigin(u *url.URL) {
 	}
 }
 
-// Restored records the URLs of a session history the browser restores in
-// the tab (its own list, from the saved session), as committed ones: the
-// user's back and forward to them are history steps, as in one process.
-func (n *Net) Restored(us []*url.URL) {
+// Restored records the session history the browser restores in the tab
+// (its own list, from the saved session, and current the entry it
+// shows), as committed ones: the user's back and forward to them are
+// history steps, as in one process.
+func (n *Net) Restored(us []*url.URL, current int) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.hist = n.hist[:0]
 	for _, u := range us {
+		n.hist = append(n.hist, withoutFragment(u))
 		n.visit(u)
+	}
+	n.histPos = len(n.hist) - 1
+	if current >= 0 && current < len(n.hist) {
+		n.histPos = current
 	}
 }
 
 // historyStep reports (and uses up) the user's grant for a history step
-// to u.
+// to u: the entry the user's back, forward or jump lands on, one the
+// broker recorded at commit.
 func (n *Net) historyStep(u *url.URL) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if time.Now().After(n.histUntil) || !slices.Contains(n.visited, withoutFragment(u)) {
+	if time.Now().After(n.histUntil) {
 		return false
 	}
-	n.histUntil = time.Time{}
+	i := n.histPos + n.histOffset
+	if i < 0 || i >= len(n.hist) || n.hist[i] == "" || n.hist[i] != withoutFragment(u) {
+		return false
+	}
+	n.histUntil, n.histPos = time.Time{}, i
 	return true
 }
 
@@ -1195,6 +1239,11 @@ func (n *Net) do(ctx context.Context, r NetRequest, q netload.Request, grant nav
 				// restored entry), an authority the view never had.
 				if !viewSource {
 					n.visit(resp.URL)
+					if !grant.history {
+						// A new entry, unless this commit was the
+						// user's step to one already recorded.
+						n.histEntry(withoutFragment(resp.URL))
+					}
 				}
 				if v.Origin != "" && !v.Sandbox && !viewSource {
 					n.visitOrigin(resp.URL)

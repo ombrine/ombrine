@@ -23,14 +23,6 @@
   browser-owned and retained across crash and Memory Saver process
   replacement (host/sessionstorage.go); file and opaque-top documents
   still use the engine's memory path.
-- `broker/navdownload.go` copies the engine's download decision
-  (engine/downloads.go `mustDownload`, `canRender`, `bookType`,
-  `isComic`). Engine: export it from a small shared package so the two
-  cannot drift (a type the engine downloads but the broker commits
-  gives a tab that origin's authority).
-- History steps get a 15 s browser-class grant limited to URLs the tab
-  committed; a per-entry record (as the engine's session history) would
-  be tighter.
 - Input coalescing, if added in tabproc, must sum MouseEvent.DX/DY
   (locked pointer moves).
 - Windows: frames.release is a no-op (Linux frees hidden tabs' frame
