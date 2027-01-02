@@ -9,6 +9,7 @@ import (
 	"browser/download"
 	htmlp "browser/html"
 	"browser/internal/dataview"
+	"browser/internal/navmime"
 	"browser/netload"
 	"browser/platform"
 )
@@ -141,11 +142,6 @@ func (ds *docState) previewAction(action string) bool {
 }
 
 // Only the top-level navigation may preview an inline table. Frame and
-// attachment handling stays on the regular download path.
-func inlineTable(resp *netload.Response) bool {
-	if !dataview.CSV(resp.ContentType) {
-		return false
-	}
-	values := resp.Header.Values("Content-Disposition")
-	return len(values) == 0 || !download.ParseContentDisposition(values[0]).Attachment
-}
+// attachment handling stays on the regular download path. The rule
+// lives in internal/navmime, shared with the tab-process broker.
+func inlineTable(resp *netload.Response) bool { return navmime.Table(resp) }

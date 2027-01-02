@@ -10,6 +10,7 @@ import (
 	"browser/dom"
 	htmlp "browser/html"
 	"browser/internal/i18n"
+	"browser/internal/navmime"
 	"browser/internal/textview"
 	"browser/netload"
 )
@@ -24,7 +25,7 @@ func isTextPreview(u *url.URL, r *netload.Response) bool {
 		return false
 	}
 	ct := r.ContentType
-	return ct == "application/javascript" || strings.HasPrefix(ct, "text/") && ct != "text/html" && !isXMLDocMIME(ct) && !unsupportedText[ct]
+	return ct == "application/javascript" || strings.HasPrefix(ct, "text/") && ct != "text/html" && !isXMLDocMIME(ct) && !navmime.UnsupportedText(ct)
 }
 
 func (ds *docState) loadTextPreview(resp *netload.Response) {

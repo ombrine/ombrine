@@ -16,6 +16,7 @@ import (
 
 	"browser/contentblock"
 	"browser/internal/coi"
+	"browser/internal/navmime"
 	"browser/internal/origin"
 	"browser/internal/widgetid"
 	"browser/netload"
@@ -1114,7 +1115,7 @@ func (n *Net) do(ctx context.Context, r NetRequest, q netload.Request, grant nav
 		if r.Dest == netload.DestDocument {
 			policy = policy.restrict(n.Popup)
 		}
-		v.Sandbox = viewSource || r.Dest == netload.DestDocument && bookFile(resp, strings.ToLower(strings.TrimSpace(resp.ContentType)))
+		v.Sandbox = viewSource || r.Dest == netload.DestDocument && navmime.Book(resp) != ""
 		v.applySandbox(policy)
 		v.ViewSource = viewSource
 		policyURL := resp.URL

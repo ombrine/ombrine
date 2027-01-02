@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html"
 	"math"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,33 +13,15 @@ import (
 	"browser/dom"
 	"browser/ebook"
 	"browser/internal/i18n"
+	"browser/internal/navmime"
 	"browser/netload"
 	"browser/profile"
 	"browser/reader"
 )
 
-func bookType(r *netload.Response) string {
-	if r == nil || r.URL == nil || r.Status < 200 || r.Status >= 300 || r.Status == 204 || r.Status == 205 {
-		return ""
-	}
-	// Only generic file responses need the extension fallback.
-	switch r.ContentType {
-	case "application/epub+zip":
-		return "epub"
-	case "application/x-fictionbook+xml", "application/fb2+xml", "application/x-fictionbook":
-		return "fb2"
-	case "", "application/octet-stream", "application/zip", "application/x-zip-compressed", "application/xml", "text/xml", "text/plain":
-	default:
-		return ""
-	}
-	switch strings.ToLower(path.Ext(r.URL.Path)) {
-	case ".epub":
-		return "epub"
-	case ".fb2":
-		return "fb2"
-	}
-	return ""
-}
+// bookType returns the e-book viewer's type of r; the rule lives in
+// internal/navmime, shared with the tab-process broker.
+func bookType(r *netload.Response) string { return navmime.Book(r) }
 
 type bookViewer struct {
 	key              string

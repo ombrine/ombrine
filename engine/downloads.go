@@ -8,7 +8,7 @@ import (
 
 	"browser/dom"
 	"browser/download"
-	"browser/internal/dataview"
+	"browser/internal/navmime"
 	"browser/internal/origin"
 	"browser/netload"
 )
@@ -37,58 +37,14 @@ import (
 // Insecure downloads (http: from an https: page) are held for the
 // user's confirmation by the manager.
 
-// unsupportedText are text/* types Chromium downloads rather than shows
-// (blink's kUnsupportedTextTypes).
-var unsupportedText = map[string]bool{
-	"text/calendar": true, "text/x-calendar": true, "text/x-vcalendar": true, "text/vcalendar": true,
-	"text/vcard": true, "text/x-vcard": true, "text/directory": true, "text/ldif": true, "text/qif": true,
-	"text/x-qif": true, "text/x-csv": true, "text/x-vcf": true, "text/rtf": true,
-	"text/comma-separated-values": true, "text/csv": true, "text/tab-separated-values": true, "text/tsv": true,
-	"text/ofx": true, "text/vnd.sun.j2me.app-descriptor": true, "text/x-ms-iqy": true, "text/x-ms-odc": true,
-	"text/x-ms-rqy": true, "text/x-ms-contact": true,
-}
-
-// renderableImages are the image types the image viewer document shows
-// (our decoders: imagecodec).
-var renderableImages = map[string]bool{
-	"image/png": true, "image/apng": true, "image/jpeg": true, "image/jpg": true, "image/pjpeg": true,
-	"image/gif": true, "image/webp": true, "image/bmp": true, "image/x-bmp": true, "image/x-ms-bmp": true,
-	"image/x-icon": true, "image/vnd.microsoft.icon": true, "image/avif": true, "image/svg+xml": true,
-}
-
 // canRender reports whether a navigation response of MIME type ct is
-// shown as a document (doc.go loadResponse); anything else is downloaded.
-func canRender(ct string) bool {
-	ct = strings.ToLower(strings.TrimSpace(ct))
-	switch {
-	case ct == "" || ct == "text/html" || isXMLDocMIME(ct):
-		return true
-	case ct == comicType || ct == "application/x-cbz":
-		return true
-	case isPDFMIME(ct):
-		return true // the PDF viewer (pdfview.go)
-	case strings.HasPrefix(ct, "image/"):
-		return renderableImages[ct]
-	case strings.HasPrefix(ct, "text/"):
-		return !unsupportedText[ct]
-	case dataview.JSON(ct) || ct == "application/javascript" || ct == "application/x-javascript" ||
-		ct == "application/ecmascript" || ct == "application/xml" ||
-		strings.HasSuffix(ct, "+xml"):
-		return true
-	}
-	return false
-}
+// shown as a document (doc.go loadResponse); anything else is
+// downloaded. The rule lives in internal/navmime, shared with the
+// tab-process broker, which must decide as the engine does.
+func canRender(ct string) bool { return navmime.CanRender(ct) }
 
 // mustDownload reports whether a navigation response is a download.
-func mustDownload(resp *netload.Response) bool {
-	if resp == nil || resp.Status < 200 || resp.Status > 299 || resp.Status == 204 || resp.Status == 205 || isMHTMLFile(resp) {
-		return false
-	}
-	if cd := resp.Header.Values("Content-Disposition"); len(cd) > 0 && download.ParseContentDisposition(cd[0]).Attachment {
-		return true
-	}
-	return bookType(resp) == "" && !isComic(resp) && !canRender(resp.ContentType)
-}
+func mustDownload(resp *netload.Response) bool { return navmime.Download(resp) }
 
 // downloadsBlocked reports a document whose downloads are blocked by
 // sandboxing.

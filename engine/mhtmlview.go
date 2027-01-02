@@ -17,9 +17,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 
+	"browser/internal/navmime"
 	"browser/netload"
 	"browser/pagesave"
 )
@@ -64,21 +64,9 @@ func (ds *docState) archived() bool { return ds != nil && archiveOf(ds.ctx) != n
 var archiveSandbox = sandboxFlags{on: true, popups: true, popupsEscape: true}
 
 // isMHTMLFile reports a navigation response that is an MHTML archive read
-// from a local file.
-func isMHTMLFile(resp *netload.Response) bool {
-	if resp == nil || resp.URL == nil || !strings.EqualFold(resp.URL.Scheme, "file") {
-		return false
-	}
-	switch strings.ToLower(path.Ext(resp.URL.Path)) {
-	case ".mhtml", ".mht":
-		return true
-	}
-	switch resp.ContentType {
-	case "multipart/related", "message/rfc822", "application/x-mimearchive":
-		return true
-	}
-	return false
-}
+// from a local file; the rule lives in internal/navmime, shared with the
+// tab-process broker.
+func isMHTMLFile(resp *netload.Response) bool { return navmime.MHTMLFile(resp) }
 
 // openArchive parses the archive of a navigation response (nil when it is
 // not a usable archive: the document then shows an error page).

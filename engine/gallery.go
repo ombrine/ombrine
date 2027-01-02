@@ -16,27 +16,25 @@ import (
 	htmlp "browser/html"
 	"browser/imagecodec"
 	"browser/internal/i18n"
+	"browser/internal/navmime"
 	"browser/internal/ziplimit"
 	"browser/netload"
 	"browser/platform"
 	"golang.org/x/image/draw"
 )
 
-const comicType = "application/vnd.comicbook+zip"
+// comicType is the comic archive type (internal/navmime, shared with the
+// tab-process broker).
+const comicType = navmime.ComicType
 
 func galleryRaster(ct string) bool {
-	return renderableImages[ct] && ct != "image/svg+xml"
+	return navmime.RenderableImage(ct) && ct != "image/svg+xml"
 }
 
-func isComic(resp *netload.Response) bool {
-	switch resp.ContentType {
-	case comicType, "application/x-cbz":
-		return true
-	case "application/zip", "application/octet-stream", "application/x-zip-compressed":
-		return resp.URL != nil && strings.EqualFold(path.Ext(resp.URL.Path), ".cbz")
-	}
-	return false
-}
+// isComic reports whether a navigation response is a comic archive the
+// gallery viewer shows; the rule lives in internal/navmime, shared with
+// the tab-process broker.
+func isComic(resp *netload.Response) bool { return navmime.Comic(resp) }
 
 type galleryItem struct {
 	name string
