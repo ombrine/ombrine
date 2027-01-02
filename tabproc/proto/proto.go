@@ -6,6 +6,7 @@ package proto
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -290,7 +291,8 @@ const (
 )
 
 // Init starts the page: viewport in device pixels, scale, scripting, and
-// the frame layout in the shared memory.
+// the frame layout in the shared memory. It is the first message of a
+// session and carries the wire protocol's version.
 type Init struct {
 	UserAgent string // browser-selected fixed identity, never child-selected
 
@@ -329,12 +331,20 @@ const MaxSandboxAllow = 1024
 // MaxZone bounds a time zone name.
 const MaxZone = 64
 
+// Protocol is the version of the browser–tab wire protocol, carried by
+// the Init message (the first of a session). The browser and the tab
+// binary ship together; the version refuses a mismatch clearly, as the
+// Init call's error, instead of failing later on a message that does
+// not decode. Bump it whenever a message changes shape.
+const Protocol = 1
+
 func validSize(w, h int, dpr float64) bool {
 	return w > 0 && h > 0 && w <= 16384 && h <= 16384 && dpr >= 0.25 && dpr <= 8
 }
 
 func (m Init) Encode() []byte {
 	var w wire.Writer
+	w.U32(Protocol)
 	w.U32(uint32(m.W))
 	w.U32(uint32(m.H))
 	w.F64(m.DPR)
@@ -363,6 +373,9 @@ func (m Init) Encode() []byte {
 // DecodeInit checks the layout against the shared memory size.
 func DecodeInit(b []byte, shm int64) (Init, error) {
 	r := wire.NewReader(b)
+	if v := r.U32(); v != Protocol {
+		return Init{}, fmt.Errorf("proto: Init protocol version %d, this tab speaks %d (a browser and tab binary mismatch)", v, Protocol)
+	}
 	m := Init{W: int(r.U32()), H: int(r.U32()), DPR: r.F64(), Scripting: r.Bool(), Zone: r.Str(MaxZone), MaxTouchPoints: int(r.U8())}
 	m.MobileViewport, m.PhoneUI, m.Sheets = r.Bool(), r.Bool(), r.Bool()
 	m.Widget, m.Online, m.Servers = r.Str(33), r.Bool(), r.Str(8*270)

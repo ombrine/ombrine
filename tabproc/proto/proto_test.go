@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"browser/netload"
@@ -15,6 +16,28 @@ import (
 )
 
 const shm = 64 << 20
+
+// TestInitProtocolVersion: the first field of an Init message is the
+// wire protocol version, and a mismatch is refused with an error that
+// names it (the browser and the tab binary do not match), not with a
+// malformed message somewhere later in the session.
+func TestInitProtocolVersion(t *testing.T) {
+	l, err := frames.Plan(shm, 64, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Init{W: 64, H: 64, DPR: 1, Layout: l}.Encode()
+	if _, err := DecodeInit(b, shm); err != nil {
+		t.Fatalf("current version refused: %v", err)
+	}
+	b[0]++ // a version this tab does not speak
+	if _, err := DecodeInit(b, shm); err == nil || !strings.Contains(err.Error(), "protocol version") {
+		t.Fatalf("version mismatch: %v, want an error naming the protocol version", err)
+	}
+	if _, err := DecodeInit(nil, shm); err == nil {
+		t.Fatal("empty Init accepted")
+	}
+}
 
 func TestRoundTrips(t *testing.T) {
 	l, err := frames.Plan(shm, 640, 480)
