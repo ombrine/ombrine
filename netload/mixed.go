@@ -44,6 +44,17 @@ func isSecureScheme(u *url.URL) bool {
 	return s == "https" || s == "wss"
 }
 
+// MixedContext is the document context the Mixed Content rules judge a
+// request by when its Initiator or TopLevel is a stand-in: a tab-process
+// broker passes an opaque document's about:blank there (for SameSite,
+// Sec-Fetch-Site and the cache partition), and the committed URLs here,
+// as the engine inside the tab would pass them — an opaque https
+// document is still a secure context (Request.MixedContext).
+type MixedContext struct {
+	Initiator *url.URL
+	TopLevel  *url.URL
+}
+
 // ProhibitsMixedContent reports whether a request made by the document
 // at initiator, nested in the top-level document topLevel (may be nil),
 // is subject to mixed content restrictions: either document's context is
@@ -74,7 +85,11 @@ func MixedContentPolicy(req *Request, target *url.URL) MixedContentAction {
 	if req == nil || target == nil || req.Dest == DestDocument {
 		return MixedContentAllow
 	}
-	if !ProhibitsMixedContent(req.Initiator, req.TopLevel) {
+	initiator, topLevel := req.Initiator, req.TopLevel
+	if req.MixedContext != nil {
+		initiator, topLevel = req.MixedContext.Initiator, req.MixedContext.TopLevel
+	}
+	if !ProhibitsMixedContent(initiator, topLevel) {
 		return MixedContentAllow
 	}
 	if isAPrioriAuthenticated(target) {

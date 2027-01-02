@@ -840,6 +840,14 @@ func (n *Net) buildGrant(r NetRequest, grant *navGrant) (netload.Request, error)
 			// its creator's (data:, about:): not public by its origin
 			q.InitiatorAddressSpace = n.docSpace(d)
 		}
+		if d.Origin == "" || top.Origin == "" {
+			// The real context for the Mixed Content rules: an
+			// opaque https document is still a secure context, and
+			// the about:blank stand-ins above would let its http
+			// subresources through (websocket.go passes the
+			// committed URLs for the same reason).
+			q.MixedContext = &netload.MixedContext{Initiator: copyURL(d.URL), TopLevel: copyURL(top.URL)}
+		}
 		site := netload.CookiePartitionKey(top.URL)
 		for i := 0; i < MaxDocs; i++ {
 			if d.Origin == "" || site == "" || netload.CookiePartitionKey(d.URL) != site {

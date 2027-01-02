@@ -197,6 +197,13 @@ type Request struct {
 	// partition, whatever its Initiator URL (about:srcdoc and about:blank
 	// documents of a cross-site frame, A>B>A nesting; isolation.go).
 	CrossSiteAncestor bool
+	// MixedContext, if set, is the real document context the Mixed
+	// Content rules judge the request by (mixed.go) when Initiator or
+	// TopLevel is a stand-in for an opaque document's (a tab-process
+	// broker passes about:blank there, for SameSite, Sec-Fetch-Site
+	// and the cache partition): the committed URLs, as the engine
+	// inside the tab would pass. nil: judge by Initiator and TopLevel.
+	MixedContext *MixedContext
 	// Earlier: the URLs of the redirect hops a caller that follows
 	// redirects itself (RedirectManual, internal/secfetch) already
 	// fetched for this request, oldest first. They count as earlier hops
