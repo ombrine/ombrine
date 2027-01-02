@@ -18,6 +18,9 @@ import (
 // reloads the page with it, impossible systems are disabled, and "Use
 // the default" forgets it.
 func TestSiteInfoUAIdentity(t *testing.T) {
+	if remoteTabsEnabled(false) {
+		t.Skip("tab-process mode: a tab process's user agent is fixed at its start, so the identity change does not reach its reload")
+	}
 	var mu sync.Mutex
 	var uas []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
