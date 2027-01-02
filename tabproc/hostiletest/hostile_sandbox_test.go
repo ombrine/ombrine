@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/engine"
 	"browser/netload"
 	"browser/platform"
 	"browser/platform/headless"
@@ -114,6 +115,33 @@ func (h *hostile) handle(m wire.Msg, r wire.Responder) {
 		r.Reply(m.Kind, []byte{0}) // malicious veto without a browser dialog
 	case proto.KInit, proto.KResize:
 		r.Reply(m.Kind, nil)
+	case proto.KPrint:
+		if m.ID == 0 {
+			return
+		}
+		q, err := proto.DecodePrintReq(m.Payload)
+		if err != nil || q.Op != "save" {
+			r.Error("invalid print request")
+			return
+		}
+		// A save head whose resource climbs out of the companion
+		// folder: the browser must refuse the whole response, not
+		// write what a tab names.
+		s := r.Stream()
+		meta := []byte(`{"Title":"t","URL":"http://host/","Saved":1,"Skipped":0,"DataSize":2,"Files":[{"Name":"../escape.txt","Size":2}]}`)
+		if _, err := s.Write(proto.EncodePrintHead(meta)); err != nil {
+			s.Close(err)
+			return
+		}
+		if _, err := s.Write([]byte("<h")); err != nil {
+			s.Close(err)
+			return
+		}
+		if _, err := s.Write([]byte("xx")); err != nil {
+			s.Close(err)
+			return
+		}
+		s.Close(nil)
 	case proto.KPointerUnlock, proto.KFullscreenState:
 		// The browser ended it: take it again at once (/relock).
 		h.mu.Lock()
@@ -1856,7 +1884,28 @@ func TestOwnShmemCharged(t *testing.T) {
 	}
 }
 
-func TestHostileMemoryClaimStopsOnlyItself(t *testing.T) {	skipUnavailable(t)
+// A save response that names a resource outside the companion folder
+// ("../escape.txt") is refused whole: none of what a tab names is
+// written, the save fails rather than dropping the one file.
+func TestSaveTraversalNameRefused(t *testing.T) {
+	skipUnavailable(t)
+	srv := server(t)
+	tab, err := host.Start(host.Options{W: 64, H: 64, Loader: netload.NewLoader()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tab.Close()
+	tab.Navigate(srv.URL + "/quiet")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	saved, err := tab.SavePage(ctx, engine.SaveOptions{Format: engine.SaveComplete})
+	if err == nil {
+		t.Fatalf("a save with a traversal resource name was accepted: %+v", saved)
+	}
+}
+
+func TestHostileMemoryClaimStopsOnlyItself(t *testing.T) {
+	skipUnavailable(t)
 	srv := server(t)
 	quiet, err := host.Start(host.Options{W: 64, H: 64, Loader: netload.NewLoader()})
 	if err != nil {
