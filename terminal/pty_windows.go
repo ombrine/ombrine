@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -49,7 +50,7 @@ type securityAttributes struct {
 // attribute list.
 type startupInfoEx struct {
 	syscall.StartupInfo
-	attributeList uintptr
+	attributeList unsafe.Pointer
 }
 
 // A ConPTY session: the shell runs on a hidden console whose host
@@ -191,13 +192,16 @@ func startOnPseudoConsole(hpc uintptr, shell string, args, env []string, dir str
 		return 0, fmt.Errorf("terminal: start %s: no attribute list size", shell)
 	}
 	list := make([]byte, size)
-	lpList := uintptr(unsafe.Pointer(&list[0]))
-	if r, _, e := procInitProcThreadAttrList.Call(lpList, 1, 0, uintptr(unsafe.Pointer(&size))); r == 0 {
+	lpList := unsafe.Pointer(&list[0])
+	if r, _, e := procInitProcThreadAttrList.Call(uintptr(lpList), 1, 0, uintptr(unsafe.Pointer(&size))); r == 0 {
 		return 0, fmt.Errorf("terminal: initialize attribute list: %w", e)
 	}
-	defer procDeleteProcThreadAttrList.Call(lpList)
+	defer func() {
+		procDeleteProcThreadAttrList.Call(uintptr(lpList))
+		runtime.KeepAlive(list)
+	}()
 	// The attribute's value is the handle itself, with its own size.
-	if r, _, e := procUpdateProcThreadAttribute.Call(lpList, 0, procThreadAttributePseudoConsole,
+	if r, _, e := procUpdateProcThreadAttribute.Call(uintptr(lpList), 0, procThreadAttributePseudoConsole,
 		hpc, unsafe.Sizeof(hpc), 0, 0); r == 0 {
 		return 0, fmt.Errorf("terminal: set pseudo-console attribute: %w", e)
 	}
@@ -232,8 +236,10 @@ func startOnPseudoConsole(hpc uintptr, shell string, args, env []string, dir str
 func (p *ptyProcess) wait() {
 	_, _ = syscall.WaitForSingleObject(p.proc, syscall.INFINITE)
 	var code uint32
-	_ = syscall.GetExitCodeProcess(p.proc, &code)
 	p.mu.Lock()
+	_ = syscall.GetExitCodeProcess(p.proc, &code)
+	_ = syscall.CloseHandle(p.proc)
+	p.proc = 0
 	if code != 0 {
 		p.exitErr = fmt.Errorf("exit status %d", code)
 	}
@@ -266,9 +272,8 @@ func (p *ptyProcess) write(b []byte) (int, error) {
 
 func (p *ptyProcess) resize(cols, rows int) error {
 	p.mu.Lock()
-	closed := p.closed
-	p.mu.Unlock()
-	if closed {
+	defer p.mu.Unlock()
+	if p.closed {
 		return errors.New("terminal: closed")
 	}
 	if cols < 1 {
@@ -320,7 +325,11 @@ func (p *ptyProcess) close() error {
 	select {
 	case <-p.waitCh:
 	case <-time.After(closeWait / 2):
-		_ = syscall.TerminateProcess(p.proc, 1)
+		p.mu.Lock()
+		if !p.exited {
+			_ = syscall.TerminateProcess(p.proc, 1)
+		}
+		p.mu.Unlock()
 		select {
 		case <-p.waitCh:
 		case <-time.After(closeWait / 2):

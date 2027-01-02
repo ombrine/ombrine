@@ -31,11 +31,23 @@ type ptyProcess struct {
 	closed  bool
 }
 
-func ioctl(fd, req uintptr, arg uintptr) error {
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, req, arg); e != 0 {
-		return e
+func ioctl(f *os.File, req uintptr, arg unsafe.Pointer) error {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return err
 	}
-	return nil
+	var ioctlErr error
+	// File.Fd switches a pollable PTY back to blocking mode. Keep it
+	// nonblocking so closing the file interrupts pending reads and writes.
+	err = raw.Control(func(fd uintptr) {
+		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(arg)); e != 0 {
+			ioctlErr = e
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return ioctlErr
 }
 
 // startPTY allocates a pseudo-terminal and starts shell with it as its
@@ -56,7 +68,7 @@ func startPTY(shell string, args, env []string, dir string, cols, rows int) (*pt
 		rows = 24
 	}
 	ws := winsize{Row: uint16(rows), Col: uint16(cols)}
-	_ = ioctl(master.Fd(), syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(&ws)))
+	_ = ioctl(master, syscall.TIOCSWINSZ, unsafe.Pointer(&ws))
 
 	cmd := exec.Command(shell, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
@@ -116,7 +128,7 @@ func (p *ptyProcess) resize(cols, rows int) error {
 		rows = 65535
 	}
 	ws := winsize{Row: uint16(rows), Col: uint16(cols)}
-	return ioctl(p.master.Fd(), syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(&ws)))
+	return ioctl(p.master, syscall.TIOCSWINSZ, unsafe.Pointer(&ws))
 }
 
 func (p *ptyProcess) exitError() error {

@@ -6,6 +6,32 @@ import (
 	"time"
 )
 
+func TestSessionReleasesProcessHandle(t *testing.T) {
+	shell := os.Getenv("COMSPEC")
+	if shell == "" {
+		shell = "cmd.exe"
+	}
+	s, err := Start(New(40, 6), Config{
+		Shell: shell,
+		Args:  []string{"/d", "/q", "/c", "exit 0"},
+	})
+	if err != nil {
+		t.Skipf("no pseudo-console here: %v", err)
+	}
+	defer s.Close()
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("session did not finish")
+	}
+	s.pty.mu.Lock()
+	handle, exited := s.pty.proc, s.pty.exited
+	s.pty.mu.Unlock()
+	if !exited || handle != 0 {
+		t.Fatalf("finished shell retained process handle %v (exited=%v)", handle, exited)
+	}
+}
+
 // The shell's output reaches the screen, typed lines reach the shell as
 // commands, and a resize gets through.
 func TestSessionPTYInputOutputResize(t *testing.T) {

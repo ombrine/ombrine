@@ -21,7 +21,7 @@ const (
 )
 
 func openPTY() (master, slave *os.File, err error) {
-	master, err = os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
+	master, err = os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("terminal: open /dev/ptmx: %w", err)
 	}
@@ -32,14 +32,14 @@ func openPTY() (master, slave *os.File, err error) {
 	var name [128]int8
 	// Grant makes the slave the user's own: until then only root may
 	// open it.
-	if err := ioctl(master.Fd(), tiocPtyGrant, 0); err != nil {
+	if err := ioctl(master, tiocPtyGrant, nil); err != nil {
 		return fail("grant pty", err)
 	}
-	if err := ioctl(master.Fd(), tiocPtyGName, uintptr(unsafe.Pointer(&name[0]))); err != nil {
+	if err := ioctl(master, tiocPtyGName, unsafe.Pointer(&name[0])); err != nil {
 		return fail("pty name", err)
 	}
 	var unlock int32
-	if err := ioctl(master.Fd(), tiocPtyUnlk, uintptr(unsafe.Pointer(&unlock))); err != nil {
+	if err := ioctl(master, tiocPtyUnlk, unsafe.Pointer(&unlock)); err != nil {
 		return fail("unlock pty", err)
 	}
 	if name[0] == 0 {

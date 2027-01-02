@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"errors"
+	"io"
 	"os"
 	"runtime"
 	"strings"
@@ -9,6 +10,14 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+const (
+	maxInputBytes  = 2 << 20
+	maxInputWrites = 256
+)
+
+// ErrInputFull means the child has not consumed enough queued input.
+var ErrInputFull = errors.New("terminal: input buffer full")
 
 // Config configures a PTY-backed terminal session. Zero values use the
 // user's shell, environment and home directory.
@@ -37,6 +46,13 @@ type Session struct {
 	closeOnce sync.Once
 	done      chan struct{}
 
+	inputMu     sync.Mutex
+	inputQueue  [][]byte
+	inputBytes  int // includes the write in progress
+	inputClosed bool
+	inputWake   chan struct{}
+	inputDone   chan struct{}
+
 	titleMu   sync.Mutex
 	lastTitle string
 }
@@ -61,7 +77,11 @@ func Start(emu *Emulator, cfg Config) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{emu: emu, cfg: cfg, pty: p, done: make(chan struct{})}
+	s := &Session{
+		emu: emu, cfg: cfg, pty: p, done: make(chan struct{}),
+		inputWake: make(chan struct{}, 1), inputDone: make(chan struct{}),
+	}
+	go s.writeLoop()
 	go s.readLoop()
 	return s, nil
 }
@@ -73,12 +93,78 @@ func (s *Session) Emulator() *Emulator { return s.emu }
 // finished.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
-// Write sends input bytes to the child.
+// Write copies input into a bounded queue without waiting for the child.
+// Success means the input was queued. ErrInputFull rejects the entire write.
 func (s *Session) Write(p []byte) (int, error) {
 	if s == nil || s.pty == nil || s.closing.Load() {
 		return 0, errors.New("terminal: session closed")
 	}
-	return s.pty.write(p)
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	if s.inputClosed || s.closing.Load() {
+		return 0, errors.New("terminal: session closed")
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if len(p) > maxInputBytes-s.inputBytes || len(s.inputQueue) >= maxInputWrites {
+		return 0, ErrInputFull
+	}
+	s.inputQueue = append(s.inputQueue, append([]byte(nil), p...))
+	s.inputBytes += len(p)
+	s.wakeWriter()
+	return len(p), nil
+}
+
+func (s *Session) wakeWriter() {
+	select {
+	case s.inputWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Session) stopInput() {
+	s.inputMu.Lock()
+	s.inputClosed = true
+	s.inputQueue = nil
+	s.inputBytes = 0
+	s.inputMu.Unlock()
+	s.wakeWriter()
+}
+
+func (s *Session) writeLoop() {
+	defer close(s.inputDone)
+	for range s.inputWake {
+		for {
+			s.inputMu.Lock()
+			if s.inputClosed {
+				s.inputMu.Unlock()
+				return
+			}
+			if len(s.inputQueue) == 0 {
+				s.inputMu.Unlock()
+				break
+			}
+			p := s.inputQueue[0]
+			s.inputQueue[0] = nil
+			s.inputQueue = s.inputQueue[1:]
+			s.inputMu.Unlock()
+
+			n, err := s.pty.write(p)
+			if err == nil && n != len(p) {
+				err = io.ErrShortWrite
+			}
+			if err != nil {
+				s.stopInput()
+				return
+			}
+			s.inputMu.Lock()
+			if !s.inputClosed {
+				s.inputBytes -= len(p)
+			}
+			s.inputMu.Unlock()
+		}
+	}
 }
 
 // Resize resizes the screen and tells the kernel the new character grid
@@ -103,12 +189,18 @@ func (s *Session) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
 		s.closing.Store(true)
+		s.stopInput()
 		if s.pty != nil {
 			err = s.pty.close()
 		}
-		select {
-		case <-s.done:
-		case <-time.After(closeWait):
+		timer := time.NewTimer(closeWait)
+		defer timer.Stop()
+		for _, done := range []<-chan struct{}{s.done, s.inputDone} {
+			select {
+			case <-done:
+			case <-timer.C:
+				return
+			}
 		}
 	})
 	return err
@@ -116,12 +208,13 @@ func (s *Session) Close() error {
 
 func (s *Session) readLoop() {
 	defer close(s.done)
+	defer s.stopInput()
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := s.pty.read(buf)
 		if n > 0 {
 			if reply := s.emu.Feed(buf[:n]); len(reply) > 0 {
-				_, _ = s.pty.write(reply)
+				_, _ = s.Write(reply)
 			}
 			s.checkTitle()
 			if s.cfg.OnOutput != nil {
