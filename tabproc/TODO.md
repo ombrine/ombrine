@@ -151,9 +151,7 @@
      agent and the assistant cannot drive tab-process tabs (8
      tests); a tab process's user agent is fixed at its start, so
      a UA-identity change never reaches its reload
-     (TestSiteInfoUAIdentity); memory-pressure frame trim of a
-     background tab process differs, frames living in shared slots
-     (TestMemoryPressureDiscards); PRIMARY selection from the
+     (TestSiteInfoUAIdentity); PRIMARY selection from the
      search box is not written (TestSearchBoxSelectionFlow); the
      touch scroll indicator overlay is not shown
      (TestTouchScrollIndicator); a top-level file: navigation is
@@ -169,7 +167,10 @@
      does, or a protocol surface to ask the tab.
   3. not meant to exist in tab mode: back/forward cache across a
      discard (TestDiscardDropsBFCache) - a discarded process keeps
-     nothing by design.
+     nothing by design - and the engine's frame trim under memory
+     pressure (a tab process's frames live in shared slots the
+     browser owns); TestMemoryPressureDiscards asserts the frame
+     trim in one process and the discard itself in both.
   No longer gaps: queued pointer-lock grants (all pointer-lock
   tests pass in tab mode) and remotePage retention after a run
   ends (TestRunEndReleasesProfileRegistries passes in tab mode).
