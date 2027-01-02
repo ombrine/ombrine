@@ -438,6 +438,20 @@ func (h *hostile) loop() {
 		case strings.HasSuffix(u, "/silent"):
 			other := strings.TrimSuffix(u, "/silent") + "/other"
 			h.fetch(broker.NetRequest{URL: other, Client: broker.DocID(client), Dest: netload.DestDocument, Mode: "navigate", Credentials: "include"})
+		case strings.HasSuffix(u, "/shmem"):
+			// Map shared memory of its own and touch it, as a
+			// compromised tab could to slip past a budget that
+			// subtracts the frame reservation from resident shared
+			// memory: the browser must charge it in full.
+			b, err := mapOwnShmem(64 << 20)
+			if err != nil {
+				h.report("shmem " + err.Error())
+				break
+			}
+			for i := 0; i < len(b); i += 4096 {
+				b[i] = 1 // resident, so RssShmem counts it
+			}
+			h.report("mapped")
 		case strings.HasSuffix(u, "/clip"):
 			h.copy("unprompted")
 			h.report("first " + h.clipRead())
@@ -1798,8 +1812,51 @@ func TestHostileNonStreamReplies(t *testing.T) {
 	}
 }
 
-func TestHostileMemoryClaimStopsOnlyItself(t *testing.T) {
+// A tab that maps shared memory of its own is charged for it: the
+// process budget counts resident shared memory in full, not under the
+// frame reservation (d30212378), so a tab cannot slip 64 MiB past a
+// budget that only anonymous memory would cross.
+func TestOwnShmemCharged(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the accounting of a tab's own shared memory is a Linux case")
+	}
 	skipUnavailable(t)
+	srv := server(t)
+	titles := make(chan string, 8)
+	tab, err := host.Start(host.Options{W: 64, H: 64, Loader: netload.NewLoader(),
+		OnState: func(s proto.State) { titles <- s.Title }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tab.Close()
+	before, ok := tab.ProcessMemory()
+	if !ok || before <= 0 {
+		t.Fatalf("idle tab: %d %v", before, ok)
+	}
+	tab.Navigate(srv.URL + "/shmem")
+	select {
+	case s := <-titles:
+		if s != "mapped" {
+			t.Fatalf("report %q", s)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tab never mapped its shared memory")
+	}
+	const sz = 64 << 20
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		n, ok := tab.ProcessMemory()
+		if ok && n >= before+sz-(4<<20) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("memory %d -> %d: the mapped %d MiB are not charged", before, n, sz>>20)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestHostileMemoryClaimStopsOnlyItself(t *testing.T) {	skipUnavailable(t)
 	srv := server(t)
 	quiet, err := host.Start(host.Options{W: 64, H: 64, Loader: netload.NewLoader()})
 	if err != nil {
