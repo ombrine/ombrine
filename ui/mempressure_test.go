@@ -29,16 +29,17 @@ func TestPressureDue(t *testing.T) {
 }
 
 // A critical memory report discards the background tabs (not the active
-// one) and drops their frames.
+// one) and drops their frames. The discard itself is checked in both
+// modes; the frame trim reads the engine's own frame memory, so it is
+// asserted in one process only (a tab process keeps its frames in shared
+// slots, trimmed by the browser that owns them).
 func TestMemoryPressureDiscards(t *testing.T) {
-	if remoteTabsEnabled(false) {
-		t.Skip("tab-process mode: memory-pressure frame trim of a background tab process differs (frames live in shared slots)")
-	}
 	t.Cleanup(func() {
 		lastPressure.mu.Lock()
 		lastPressure.at, lastPressure.level = time.Time{}, 0
 		lastPressure.mu.Unlock()
 	})
+	oneProcess := !remoteTabsEnabled(false)
 	srv := tabServer(t)
 	h := startTabs(t, Config{Home: srv.URL + "/p/1"}, false)
 	h.waitFor("p1", func() bool { return !h.b.cur().loading && tabTitle(h.b.cur()) != "New Tab" })
@@ -50,7 +51,7 @@ func TestMemoryPressureDiscards(t *testing.T) {
 		h.b.handle(platform.MemoryPressureEvent{Level: platform.MemoryModerate})
 	})
 	h.on(func() {
-		if tabHasFrame(bg) { // (framemem.go)
+		if oneProcess && tabHasFrame(bg) { // (framemem.go)
 			t.Error("moderate pressure: background tab kept its frame")
 		}
 		if bg.x.disc != nil {
